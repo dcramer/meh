@@ -1,0 +1,628 @@
+//! Claude Code, through the Agent SDK in `sidecar/claude`.
+//!
+//! [`Translator`] is the whole mapping from the SDK's messages to meh's events,
+//! with no I/O. `tests/data/claude.jsonl` is a recording of a real conversation.
+
+use super::{Capabilities, Output};
+use meh_proto::{
+    content::{Block, Data},
+    event::{EventKind, FileChange, Live, Step, StepKind, StepStatus, TurnEnd, Usage},
+    id::MessageId,
+    quota::Reading,
+};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::{Path, PathBuf},
+};
+
+pub const CAPABILITIES: Capabilities = Capabilities {
+    // New messages wait for the turn to end; interrupt to redirect.
+    steer: false,
+    fork: true,
+    switch_model: true,
+    subthreads: true,
+    quotas: true,
+    inline_apps: true,
+};
+
+pub struct Translator {
+    folder: PathBuf,
+    in_turn: bool,
+    interrupting: bool,
+    /// The text being written: Claude's message ID, the block in it, and ours.
+    /// One message can hold several texts, so Claude's ID alone isn't enough.
+    writing: Option<(u64, MessageId)>,
+    steps: HashMap<String, Step>,
+    /// Claude reports running totals for the session, not for each turn.
+    total: Usage,
+    readings: BTreeMap<String, Reading>,
+    /// The window that refused the last request, and when it resets.
+    full: Option<(String, u64)>,
+}
+
+impl Translator {
+    pub fn new(folder: impl Into<PathBuf>) -> Self {
+        Self {
+            folder: folder.into(),
+            in_turn: false,
+            interrupting: false,
+            writing: None,
+            steps: HashMap::new(),
+            total: Usage::default(),
+            readings: BTreeMap::new(),
+            full: None,
+        }
+    }
+
+    pub fn in_turn(&self) -> bool {
+        self.in_turn
+    }
+
+    /// The turn that ends next was stopped on purpose, so it isn't a failure.
+    pub fn interrupting(&mut self) {
+        self.interrupting = self.in_turn;
+    }
+
+    /// Claude doesn't say when a turn starts. It's when we send something, or when
+    /// Claude carries on by itself after a background task.
+    pub fn begin(&mut self) -> Vec<Output> {
+        if std::mem::replace(&mut self.in_turn, true) {
+            return vec![];
+        }
+        vec![Output::Event(EventKind::TurnStarted)]
+    }
+
+    pub fn message(&mut self, message: &Value, now_ms: u64) -> Vec<Output> {
+        let helper = message["parent_tool_use_id"].as_str();
+        match message["type"].as_str() {
+            Some("stream_event") if helper.is_none() => self.live(&message["event"], now_ms),
+            Some("assistant") => {
+                let mut out = if helper.is_none() {
+                    self.begin()
+                } else {
+                    vec![]
+                };
+                for block in message["message"]["content"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                {
+                    out.extend(self.said(block, helper, now_ms));
+                }
+                out
+            }
+            Some("user") => {
+                let blocks = message["message"]["content"]
+                    .as_array()
+                    .into_iter()
+                    .flatten();
+                blocks
+                    .filter_map(|b| self.step_done(b, &message["tool_use_result"]))
+                    .collect()
+            }
+            Some("system") if message["subtype"] == "api_retry" => {
+                let text = super::retrying("Anthropic", message["error_status"].as_u64());
+                vec![Output::Live(Live::Trouble { text })]
+            }
+            Some("rate_limit_event") => self.limits(&message["rate_limit_info"], now_ms),
+            Some("result") => self.turn_finished(message, now_ms),
+            _ => vec![],
+        }
+    }
+
+    fn live(&mut self, event: &Value, now_ms: u64) -> Vec<Output> {
+        let (Some(index), Some(text)) = (event["index"].as_u64(), event["delta"]["text"].as_str())
+        else {
+            self.writing = None;
+            return vec![];
+        };
+        let message = match self.writing {
+            Some((at, id)) if at == index => id,
+            _ => MessageId::new(now_ms),
+        };
+        self.writing = Some((index, message));
+        vec![Output::Live(Live::Text {
+            message,
+            append: text.to_owned(),
+        })]
+    }
+
+    fn said(&mut self, block: &Value, helper: Option<&str>, now_ms: u64) -> Option<Output> {
+        match block["type"].as_str()? {
+            // Only the thread's own agent talks in its conversation (H2).
+            "text" if helper.is_none() => {
+                let text = block["text"]
+                    .as_str()
+                    .filter(|text| !text.trim().is_empty())?;
+                let id = self
+                    .writing
+                    .take()
+                    .map_or_else(|| MessageId::new(now_ms), |(_, id)| id);
+                Some(Output::Event(EventKind::AgentMessage {
+                    id,
+                    content: vec![Block::text(text)],
+                }))
+            }
+            "tool_use" => {
+                let step = self.step(block, helper)?;
+                self.steps.insert(step.id.clone(), step.clone());
+                Some(Output::Event(EventKind::Step(step)))
+            }
+            _ => None,
+        }
+    }
+
+    fn step(&self, block: &Value, helper: Option<&str>) -> Option<Step> {
+        let name = block["name"].as_str()?;
+        let input = |key: &str| block["input"][key].as_str().unwrap_or_default();
+        let (kind, subject) = match name {
+            "Read" => (StepKind::Read, self.relative(input("file_path"))),
+            "Edit" | "Write" => (StepKind::Edit, self.relative(input("file_path"))),
+            "NotebookEdit" => (StepKind::Edit, self.relative(input("notebook_path"))),
+            "Bash" => (StepKind::Run, input("command").to_owned()),
+            "Grep" | "Glob" => (StepKind::Search, input("pattern").to_owned()),
+            "WebSearch" => (StepKind::Search, input("query").to_owned()),
+            "WebFetch" => (StepKind::Read, input("url").to_owned()),
+            "Task" | "Agent" => (StepKind::Other, input("description").to_owned()),
+            // How Claude finds its own tools, which is nobody else's business. What
+            // meh's tools do is logged by meh.
+            "ToolSearch" => return None,
+            _ if name.starts_with("mcp__meh__") => return None,
+            _ => {
+                let name = name.strip_prefix("mcp__").unwrap_or(name);
+                (StepKind::Other, name.replacen("__", ".", 1))
+            }
+        };
+        Some(Step {
+            id: block["id"].as_str()?.to_owned(),
+            kind,
+            subject,
+            status: StepStatus::Running,
+            files: vec![],
+            result: vec![],
+            helper: helper.map(str::to_owned),
+            tool: Some(name.to_owned()),
+        })
+    }
+
+    fn step_done(&mut self, block: &Value, detail: &Value) -> Option<Output> {
+        let mut step = self.steps.remove(block["tool_use_id"].as_str()?)?;
+        if self.interrupting && block["is_error"] == true {
+            // It didn't fail, you stopped it. Claude is told you rejected it.
+            return None;
+        }
+        step.status = match block["is_error"].as_bool() {
+            Some(true) => StepStatus::Failed,
+            _ => StepStatus::Done,
+        };
+        step.result = match &block["content"] {
+            Value::String(text) if !text.is_empty() => vec![Block::text(text)],
+            Value::Array(items) => items.iter().filter_map(read_block).collect(),
+            _ => vec![],
+        };
+        if step.kind == StepKind::Read {
+            let file = step.subject.rsplit(['/', '\\']).next().unwrap_or_default();
+            for block in &mut step.result {
+                if let Block::Image {
+                    name: name @ None, ..
+                } = block
+                {
+                    *name = Some(file.to_owned());
+                }
+            }
+        }
+        if step.kind == StepKind::Edit && step.status == StepStatus::Done {
+            let (added, removed) = count_changes(detail);
+            step.files = vec![FileChange {
+                path: step.subject.clone(),
+                added,
+                removed,
+            }];
+        }
+        Some(Output::Event(EventKind::Step(step)))
+    }
+
+    fn limits(&mut self, info: &Value, now_ms: u64) -> Vec<Output> {
+        // `unifiedWindows` isn't in the SDK's types, so it may go away. The one
+        // window that is documented comes second, as the fallback.
+        for (name, window) in info["unifiedWindows"].as_object().into_iter().flatten() {
+            self.read_window(name, window, now_ms);
+        }
+        if let Some(name) = info["rateLimitType"].as_str() {
+            if info["unifiedWindows"][name].is_null() {
+                self.read_window(name, info, now_ms);
+            }
+            if info["status"] == "rejected"
+                && let Some(at) = info["resetsAt"].as_u64()
+            {
+                self.full = Some((window_name(name).1, at * 1000));
+            }
+        }
+        vec![Output::Quota(self.readings.values().cloned().collect())]
+    }
+
+    fn read_window(&mut self, name: &str, window: &Value, now_ms: u64) {
+        let Some(used) = window["utilization"].as_f64() else {
+            return;
+        };
+        let (limit, short) = window_name(name);
+        let reading = Reading {
+            limit,
+            window: short,
+            used_percent: used * 100.0,
+            resets_at_ms: window["resetsAt"].as_u64().map(|s| s * 1000),
+            as_of_ms: now_ms,
+        };
+        self.readings.insert(name.to_owned(), reading);
+    }
+
+    fn turn_finished(&mut self, result: &Value, now_ms: u64) -> Vec<Output> {
+        let total = read_total(result);
+        let usage = since(total, self.total);
+        self.total = total;
+        self.in_turn = false;
+        self.writing = None;
+        self.steps.clear();
+
+        let full = self.full.take().filter(|(_, at)| *at > now_ms);
+        let stopped = std::mem::take(&mut self.interrupting);
+        // An API error can arrive as a "success" whose text is the error.
+        let failed = result["is_error"] == true || result["subtype"] != "success";
+        let mut out = vec![];
+        let end = match full {
+            _ if !failed => TurnEnd::Finished,
+            _ if stopped => TurnEnd::Interrupted,
+            Some((window, until_ms)) => {
+                out.push(Output::Event(EventKind::Paused {
+                    window,
+                    until_ms,
+                    auto_resume: true,
+                }));
+                TurnEnd::Interrupted
+            }
+            None => TurnEnd::Failed {
+                error: error_text(result),
+            },
+        };
+        out.push(Output::Event(EventKind::TurnFinished { end, usage }));
+        out
+    }
+
+    fn relative(&self, path: &str) -> String {
+        Path::new(path)
+            .strip_prefix(&self.folder)
+            .map_or_else(|_| path.to_owned(), |p| p.display().to_string())
+    }
+}
+
+/// Which limit a window belongs to, and its name in "71% of 5-hour left".
+fn window_name(name: &str) -> (String, String) {
+    let (window, model) = match name.strip_prefix("seven_day") {
+        Some(model) => ("week", model.trim_start_matches('_')),
+        None if name == "five_hour" => ("5-hour", ""),
+        None => (name, ""),
+    };
+    let limit = if model.is_empty() { "claude" } else { model };
+    (limit.to_owned(), window.replace('_', " "))
+}
+
+fn error_text(result: &Value) -> String {
+    let errors = result["errors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str);
+    let errors = errors.collect::<Vec<_>>().join("\n");
+    match result["result"].as_str() {
+        Some(text) if !text.is_empty() => text.to_owned(),
+        _ if !errors.is_empty() => errors,
+        _ => "Claude stopped without saying why".to_owned(),
+    }
+}
+
+fn read_total(result: &Value) -> Usage {
+    let mut total = Usage::default();
+    for (_, model) in result["modelUsage"].as_object().into_iter().flatten() {
+        let count = |key: &str| model[key].as_u64().unwrap_or(0);
+        total.input += count("inputTokens");
+        total.output += count("outputTokens");
+        total.cache_read += count("cacheReadInputTokens");
+        total.cache_write += count("cacheCreationInputTokens");
+    }
+    total.cost_micros = result["total_cost_usd"]
+        .as_f64()
+        .map(|usd| (usd * 1e6).round() as u64);
+    total
+}
+
+fn since(total: Usage, before: Usage) -> Usage {
+    Usage {
+        input: total.input.saturating_sub(before.input),
+        output: total.output.saturating_sub(before.output),
+        cache_read: total.cache_read.saturating_sub(before.cache_read),
+        cache_write: total.cache_write.saturating_sub(before.cache_write),
+        cost_micros: total
+            .cost_micros
+            .map(|c| c.saturating_sub(before.cost_micros.unwrap_or(0))),
+    }
+}
+
+/// Claude's own tools return images in the Messages API's shape, not MCP's.
+fn read_block(item: &Value) -> Option<Block> {
+    let source = &item["source"];
+    if item["type"] == "image" && source["type"] == "base64" {
+        return Some(Block::Image {
+            mime: source["media_type"].as_str()?.to_owned(),
+            data: Data::Base64(source["data"].as_str()?.to_owned()),
+            name: None,
+        });
+    }
+    Block::from_mcp(item)
+}
+
+fn count_changes(detail: &Value) -> (u32, u32) {
+    if detail["type"] == "create" {
+        return (
+            detail["content"]
+                .as_str()
+                .unwrap_or_default()
+                .lines()
+                .count() as u32,
+            0,
+        );
+    }
+    let hunks = detail["structuredPatch"].as_array().into_iter().flatten();
+    let lines = hunks.flat_map(|h| h["lines"].as_array().into_iter().flatten());
+    lines
+        .filter_map(Value::as_str)
+        .fold((0, 0), |(added, removed), line| {
+            match line.as_bytes().first() {
+                Some(b'+') => (added + 1, removed),
+                Some(b'-') => (added, removed + 1),
+                _ => (added, removed),
+            }
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const NOW: u64 = 1_797_310_000_000;
+    const RECORDING: &str = include_str!("../../tests/data/claude.jsonl");
+
+    fn replay(claude: &mut Translator) -> Vec<Output> {
+        let messages = RECORDING
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap());
+        messages
+            .flat_map(|m: Value| claude.message(&m, NOW))
+            .collect()
+    }
+
+    fn events(output: Vec<Output>) -> Vec<EventKind> {
+        output
+            .into_iter()
+            .filter_map(|o| match o {
+                Output::Event(kind) => Some(kind),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_real_conversation_reads_as_a_short_story() {
+        let story: Vec<_> = events(replay(&mut Translator::new("/work")))
+            .into_iter()
+            .map(|kind| match kind {
+                EventKind::TurnStarted => "start".to_owned(),
+                EventKind::Step(s) => {
+                    let files = s
+                        .files
+                        .iter()
+                        .map(|f| format!(" +{} -{}", f.added, f.removed));
+                    let files: String = files.collect();
+                    format!("{:?} {} {:?}{files}", s.kind, s.subject, s.status)
+                }
+                EventKind::AgentMessage { content, .. } => match &content[0] {
+                    Block::Text { text } => format!("say {text}"),
+                    other => format!("{other:?}"),
+                },
+                EventKind::TurnFinished { end, usage } => {
+                    format!("{end:?} {} {}", usage.output, usage.cost_micros.unwrap())
+                }
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            story,
+            [
+                "start",
+                "Read calc.py Running",
+                "Read calc.py Done",
+                "Edit calc.py Running",
+                "Edit calc.py Done +1 -1",
+                "say Fixed `add` in calc.py to return `a + b` and sent the \"fixed\" notification.",
+                "Finished 637 5571",
+                "start",
+                "say ok",
+                // Not 641 and 5913, which are Claude's running totals.
+                "Finished 4 342",
+            ]
+        );
+    }
+
+    #[test]
+    fn live_text_becomes_the_message_with_the_same_id() {
+        let output = replay(&mut Translator::new("/work"));
+        let mut live: HashMap<MessageId, String> = HashMap::new();
+        let mut checked = 0;
+        for item in output {
+            match item {
+                Output::Live(Live::Text { message, append }) => {
+                    live.entry(message).or_default().push_str(&append);
+                }
+                Output::Event(EventKind::AgentMessage { id, content }) => {
+                    assert_eq!(content, [Block::text(live.remove(&id).unwrap())]);
+                    checked += 1;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!((checked, live.len()), (2, 0));
+    }
+
+    #[test]
+    fn two_texts_in_one_message_do_not_overwrite_each_other() {
+        let mut claude = Translator::new("/work");
+        let text = |t: &str| json!({"type": "assistant", "message": {"id": "m", "content": [{"type": "text", "text": t}]}});
+        let ids: Vec<_> = ["one", "two"]
+            .into_iter()
+            .flat_map(|t| events(claude.message(&text(t), NOW)))
+            .filter_map(|kind| match kind {
+                EventKind::AgentMessage { id, .. } => Some(id),
+                _ => None,
+            })
+            .collect();
+        assert!(ids.len() == 2 && ids[0] != ids[1]);
+    }
+
+    #[test]
+    fn reads_whatever_windows_are_reported() {
+        let mut claude = Translator::new("/work");
+        replay(&mut claude);
+        let info = json!({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed",
+            "rateLimitType": "five_hour", "utilization": 0.29, "resetsAt": 1,
+            "unifiedWindows": {"seven_day_opus": {"utilization": 0.5, "resetsAt": 2}}}});
+        let Output::Quota(readings) = claude.message(&info, NOW).remove(0) else {
+            panic!()
+        };
+        let mut read: Vec<_> = readings
+            .iter()
+            .map(|r| (r.limit.as_str(), r.window.as_str(), r.used_percent.round()))
+            .collect();
+        read.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let expected = [
+            ("claude", "5-hour", 29.0),
+            ("claude", "week", 4.0),
+            ("opus", "week", 50.0),
+        ];
+        assert_eq!(read, expected);
+    }
+
+    fn failed() -> Value {
+        json!({"type": "result", "subtype": "success", "is_error": true, "result": "Overloaded"})
+    }
+
+    #[test]
+    fn a_picture_is_named_after_its_file() {
+        let mut claude = Translator::new("/work");
+        let read = json!({"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "/work/docs/a.png"}});
+        claude.message(
+            &json!({"type": "assistant", "message": {"id": "m1", "content": [read]}}),
+            NOW,
+        );
+        let picture = json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AA=="}});
+        let result = json!({"type": "tool_result", "tool_use_id": "t1", "content": [picture]});
+        let events = events(claude.message(
+            &json!({"type": "user", "message": {"content": [result]}}),
+            NOW,
+        ));
+        let [EventKind::Step(step)] = &events[..] else {
+            panic!("{events:?}")
+        };
+        assert_eq!(step.subject, "docs/a.png");
+        assert!(
+            matches!(&step.result[..], [Block::Image { name: Some(name), .. }] if name == "a.png")
+        );
+    }
+
+    #[test]
+    fn it_says_why_it_is_trying_again() {
+        let retry = |status: Value| {
+            let message = json!({"type": "system", "subtype": "api_retry", "attempt": 1, "error_status": status});
+            Translator::new("/work").message(&message, NOW)
+        };
+        let trouble = |text: &str| {
+            vec![Output::Live(Live::Trouble {
+                text: text.to_owned(),
+            })]
+        };
+        assert_eq!(
+            retry(Value::Null),
+            trouble("Can't reach Anthropic. Trying again.")
+        );
+        assert_eq!(
+            retry(529.into()),
+            trouble("Anthropic is overloaded. Trying again.")
+        );
+        assert_eq!(
+            retry(500.into()),
+            trouble("Anthropic answered with an error (500). Trying again.")
+        );
+    }
+
+    #[test]
+    fn tells_a_limit_from_a_failure_from_a_stop() {
+        let mut claude = Translator::new("/work");
+        claude.begin();
+        let error = TurnEnd::Failed {
+            error: "Overloaded".into(),
+        };
+        let usage = Usage::default();
+        let end = |end| EventKind::TurnFinished { end, usage };
+        assert_eq!(events(claude.message(&failed(), NOW)), [end(error)]);
+
+        claude.begin();
+        let reset = NOW / 1000 + 60;
+        let full = json!({"type": "rate_limit_event", "rate_limit_info":
+            {"status": "rejected", "rateLimitType": "five_hour", "resetsAt": reset}});
+        claude.message(&full, NOW);
+        let window = "5-hour".to_owned();
+        let paused = EventKind::Paused {
+            window,
+            until_ms: reset * 1000,
+            auto_resume: true,
+        };
+        assert_eq!(
+            events(claude.message(&failed(), NOW)),
+            [paused, end(TurnEnd::Interrupted)]
+        );
+
+        claude.begin();
+        let run = json!({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "r", "name": "Bash", "input": {"command": "ping"}}]}});
+        assert_eq!(claude.message(&run, NOW).len(), 1);
+        claude.interrupting();
+        let rejected = json!({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "r", "is_error": true, "content": "You didn't want this"}]}});
+        assert_eq!(
+            events(claude.message(&rejected, NOW)),
+            [],
+            "you stopped it, so it didn't fail"
+        );
+        assert_eq!(
+            events(claude.message(&failed(), NOW)),
+            [end(TurnEnd::Interrupted)]
+        );
+    }
+
+    #[test]
+    fn helpers_work_quietly() {
+        let mut claude = Translator::new("/work");
+        let message = json!({"type": "assistant", "parent_tool_use_id": "task1", "message": {"content": [
+            {"type": "text", "text": "looking"},
+            {"type": "tool_use", "id": "s", "name": "Grep", "input": {"pattern": "refresh"}}]}});
+        let events = events(claude.message(&message, NOW));
+        let [EventKind::Step(step)] = events.as_slice() else {
+            panic!("{events:?}")
+        };
+        assert_eq!(
+            (step.helper.as_deref(), step.subject.as_str()),
+            (Some("task1"), "refresh")
+        );
+        assert!(!claude.in_turn());
+    }
+}

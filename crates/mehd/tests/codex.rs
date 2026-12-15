@@ -1,0 +1,385 @@
+//! The real Codex, talking to a made-up model on this computer. It needs no
+//! sign-in and spends nothing, but it does need `npm ci` in `agents/`.
+//!
+//!     cargo test -p mehd --test codex -- --ignored
+
+mod host;
+
+use axum::{
+    Json, Router,
+    extract::State,
+    http::{
+        HeaderMap, StatusCode,
+        header::{AUTHORIZATION, CONTENT_TYPE},
+    },
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use host::Meh;
+use meh_proto::{
+    content::Block,
+    event::{EventKind, ModelChoice, StepStatus, TurnEnd},
+    id::{ProfileId, ProjectId, ThreadId},
+    profile::Harness,
+};
+use mehd::{
+    adapter::{
+        Launcher, SignIn, Work,
+        agents::{Agents, Programs},
+    },
+    door::Door,
+    store::Store,
+    worker::{NewThread, Update, Worker},
+};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    path::PathBuf,
+    process::Command,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+/// Says what it's told to, and remembers what it was sent.
+#[derive(Clone, Default)]
+struct Model {
+    script: Arc<Mutex<VecDeque<Value>>>,
+    asked: Arc<Mutex<Vec<Value>>>,
+    keys: Arc<Mutex<Vec<String>>>,
+    /// What it accepts now.
+    key: Arc<Mutex<String>>,
+    /// The plan is used up.
+    out: Arc<Mutex<bool>>,
+    /// Codex's own list, as OpenAI gives it for a plan.
+    models: Arc<Mutex<Value>>,
+}
+
+async fn list(State(model): State<Model>) -> Json<Value> {
+    Json(model.models.lock().unwrap().clone())
+}
+
+async fn respond(
+    State(model): State<Model>,
+    headers: HeaderMap,
+    Json(request): Json<Value>,
+) -> Response {
+    let key = headers.get(AUTHORIZATION).and_then(|key| key.to_str().ok());
+    let key = key.unwrap_or_default().to_owned();
+    let wanted = format!("Bearer {}", model.key.lock().unwrap());
+    let known = key == wanted;
+    model.keys.lock().unwrap().push(key);
+    if !known {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if *model.out.lock().unwrap() {
+        let error = json!({"error": {"code": "subscription_sharing_usage_limit_exceeded",
+            "message": "Usage limit exceeded.", "param": null, "type": "invalid_request_error"}});
+        return (StatusCode::TOO_MANY_REQUESTS, Json(error)).into_response();
+    }
+    model.asked.lock().unwrap().push(request);
+    let say = json!({"type": "message", "role": "assistant", "id": "m",
+        "content": [{"type": "output_text", "text": "Nothing more to do."}]});
+    let item = model.script.lock().unwrap().pop_front().unwrap_or(say);
+    let usage = json!({"input_tokens": 100, "input_tokens_details": {"cached_tokens": 40},
+        "output_tokens": 7, "output_tokens_details": {"reasoning_tokens": 0}, "total_tokens": 107});
+    let events = [
+        json!({"type": "response.created", "response": {"id": "r"}}),
+        json!({"type": "response.output_item.done", "output_index": 0, "item": item}),
+        json!({"type": "response.completed", "response": {"id": "r", "usage": usage}}),
+    ];
+    let body: String = events
+        .iter()
+        .map(|event| {
+            format!(
+                "event: {}\ndata: {event}\n\n",
+                event["type"].as_str().unwrap()
+            )
+        })
+        .collect();
+    ([(CONTENT_TYPE, "text/event-stream")], body).into_response()
+}
+
+fn call(namespace: Option<&str>, name: &str, arguments: &Value) -> Value {
+    let id = format!("call-{:x}", rand::random::<u32>());
+    json!({"type": "function_call", "id": id, "call_id": id, "name": name,
+        "namespace": namespace, "arguments": arguments.to_string()})
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs `npm ci` in agents/"]
+async fn codex_uses_mehs_tools_and_heeds_its_hooks() {
+    try_with(false).await;
+}
+
+/// With a token that runs out, borrowed from the gateway.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs `npm ci` in agents/"]
+async fn codex_works_on_a_chatgpt_plan() {
+    try_with(true).await;
+}
+
+async fn try_with(plan: bool) {
+    let model = Model::default();
+    let first = if plan { "access-1" } else { "sk-made-up" };
+    *model.key.lock().unwrap() = first.to_owned();
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../agents");
+    let programs = Programs {
+        node: "node".into(),
+        folder,
+        openai: String::new(),
+    };
+    *model.models.lock().unwrap() = json!({"models": [], "data": []});
+    if plan {
+        let mut codex = Command::new(programs.codex().unwrap());
+        let listed = codex
+            .args(["debug", "models", "--bundled"])
+            .output()
+            .unwrap();
+        *model.models.lock().unwrap() = serde_json::from_slice(&listed.stdout).unwrap();
+    }
+    let app = Router::new()
+        .route("/v1/responses", post(respond))
+        .route("/v1/models", get(list))
+        .with_state(model.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+
+    let dir = std::env::temp_dir().join(format!("meh-codex-{}", ThreadId::new(1)));
+    let (repo, account) = (dir.join("repo"), dir.join("account"));
+    for folder in [&repo, &account, &dir.join("trees")] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let config = format!(
+        "model_provider = \"fake\"\n[model_providers.fake]\nname = \"Fake\"\n\
+         base_url = \"http://{address}/v1\"\nwire_api = \"responses\"\n\
+         requires_openai_auth = true\n"
+    );
+    if !plan {
+        std::fs::write(account.join("config.toml"), config).unwrap();
+    }
+    let git = "git init -q -b main && git -c user.name=T -c user.email=t@example.com \
+               -c commit.gpgsign=false commit -q --allow-empty -m first";
+    assert!(
+        Command::new("sh")
+            .args(["-c", git])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    let meh = Arc::new(Meh::default());
+    let door = Door::new(&dir.join("run"), env!("CARGO_BIN_EXE_mehd").into());
+    // What the gateway has lent this computer, which is what the model accepts.
+    let lent = model.key.clone();
+    let owner = Arc::new(move |method: String, params: Value| {
+        let known = method == "token" && params["name"] == "codex-chatgpt-one";
+        let token = known.then(|| json!(*lent.lock().unwrap()));
+        Box::pin(async move { token.ok_or_else(|| "no".to_owned()) }) as Work<_>
+    });
+    door.clone().open(meh.clone(), owner).await.unwrap();
+    let agents = Arc::new(Agents::new(
+        Programs {
+            openai: format!("http://{address}/v1"),
+            ..programs
+        },
+        meh.clone(),
+        door,
+    ));
+    let profile = ProfileId::new(1);
+    let sign_in = SignIn {
+        home: Some(account.clone()),
+        api_key: (!plan).then(|| "sk-made-up".into()),
+        plan: plan.then(|| agents.plan("codex-chatgpt-one")),
+    };
+    agents.set_profile(profile, Harness::Codex, sign_in);
+    let worker = Worker::start(Store::open(&dir.join("threads.db")).unwrap(), agents).unwrap();
+
+    let shell = |command: &str| call(None, "exec_command", &json!({"cmd": command}));
+    *model.script.lock().unwrap() = VecDeque::from([
+        shell("echo port $PORT; meh notify 'from the shell'"),
+        shell("git push origin main"),
+        call(
+            Some("mcp__meh"),
+            "notify",
+            &json!({"message": "from a tool"}),
+        ),
+    ]);
+    let mut updates = worker.updates();
+    let new = |model: &str| NewThread {
+        id: ThreadId::new(1),
+        title: None,
+        setup: Default::default(),
+        project: ProjectId::new(1),
+        profile,
+        choice: ModelChoice {
+            model: model.into(),
+            effort: None,
+        },
+        repo: repo.clone(),
+        root: dir.join("trees"),
+        from: "main".into(),
+        parent: None,
+        content: vec![Block::text("Go")],
+        device: None,
+    };
+    let first = if plan { "gpt-5.5" } else { "fake-model" };
+    let thread = worker.create(new(first)).await.unwrap();
+    let mut renewed = false;
+    let end = loop {
+        if plan && !renewed && model.asked.lock().unwrap().len() == 2 {
+            *model.key.lock().unwrap() = "access-2".to_owned();
+            renewed = true;
+        }
+        let update = tokio::time::timeout(Duration::from_secs(90), updates.recv());
+        if let Update::Event { event, .. } = update.await.expect("Codex took too long").unwrap()
+            && let EventKind::TurnFinished { end, usage } = event.kind
+        {
+            assert!(usage.output > 0);
+            break end;
+        }
+    };
+    let asked = model.asked.lock().unwrap().clone();
+    let calls = meh.0.lock().unwrap().clone();
+    if std::env::var_os("SHOW").is_some() {
+        let tools = asked[0]["tools"].as_array().unwrap();
+        for tool in tools {
+            println!("tool: {} {}", tool["type"], tool["name"]);
+            if tool.to_string().contains("Leave a note") {
+                println!("{tool:#}");
+            }
+        }
+        for item in asked.last().unwrap()["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .skip(4)
+        {
+            println!("sent: {item}");
+        }
+        println!("calls: {calls:#?}");
+        for event in worker.after(thread, 0, 100).unwrap() {
+            println!("{}", serde_json::to_string(&event.kind).unwrap());
+        }
+    }
+    assert_eq!(end, TurnEnd::Finished);
+    let port = worker.local(thread).unwrap().port.unwrap();
+    let last = asked.last().unwrap()["input"].to_string();
+    assert!(
+        last.contains(&format!("port {port}")),
+        "the thread's port reached its commands"
+    );
+    assert!(
+        last.contains("Use pr_open"),
+        "the push was refused, with a reason"
+    );
+    assert!(
+        last.contains("Remember to run the checks."),
+        "the note followed the result"
+    );
+    assert!(
+        last.contains("Noted for the person."),
+        "the tool's answer came back"
+    );
+    let keys = model.keys.lock().unwrap().clone();
+    if plan {
+        assert_eq!(keys.first().unwrap(), "Bearer access-1");
+        assert_eq!(keys.last().unwrap(), "Bearer access-2", "{keys:?}");
+        assert_allowed(&asked);
+    } else {
+        assert_eq!(keys.len(), asked.len());
+        assert!(
+            keys.iter().all(|key| key == "Bearer sk-made-up"),
+            "{keys:?}"
+        );
+    }
+    assert!(!account.join("auth.json").exists(), "Codex kept the key");
+    let notes: Vec<_> = calls
+        .iter()
+        .filter(|(_, name, _)| name == "notify")
+        .collect();
+    assert_eq!(
+        notes.len(),
+        2,
+        "one from the shell, one over MCP: {calls:?}"
+    );
+    assert!(calls.iter().all(|(by, ..)| *by == thread));
+    let log = worker.after(thread, 0, 100).unwrap();
+    // Logged once when it starts and again when it ends.
+    let steps = log.iter().filter_map(|event| match &event.kind {
+        EventKind::Step(step) => Some((step.subject.clone(), step.status)),
+        _ => None,
+    });
+    let ended: BTreeMap<_, _> = steps.collect();
+    assert_eq!(
+        ended["echo port $PORT; meh notify 'from the shell'"],
+        StepStatus::Done
+    );
+    assert_eq!(ended.len(), 1, "meh's own tools show themselves: {ended:?}");
+    worker.delete(thread).await.unwrap();
+    // Codex sends tools differently for each kind of model.
+    let mut kinds = BTreeMap::new();
+    for about in model.models.lock().unwrap()["models"].as_array().unwrap() {
+        if about["visibility"] == "list" {
+            let kind = format!("{} {}", about["tool_mode"], about["multi_agent_version"]);
+            kinds.insert(kind, about["slug"].as_str().unwrap().to_owned());
+        }
+    }
+    assert_eq!(kinds.len() > 1, plan);
+    for name in kinds.values() {
+        model.asked.lock().unwrap().clear();
+        let thread = worker.create(new(name)).await.unwrap();
+        loop {
+            let update = tokio::time::timeout(Duration::from_secs(90), updates.recv());
+            if let Update::Event { event, .. } = update.await.expect("Codex took too long").unwrap()
+                && let EventKind::TurnFinished { end, .. } = event.kind
+            {
+                assert_eq!(end, TurnEnd::Finished, "{name}");
+                break;
+            }
+        }
+        let asked = model.asked.lock().unwrap().clone();
+        assert_eq!(asked[0]["model"], *name);
+        assert!(
+            asked[0].to_string().contains("Leave a note"),
+            "{name} has meh's tools"
+        );
+        assert_allowed(&asked);
+        worker.delete(thread).await.unwrap();
+    }
+    if plan {
+        // Used up, which OpenAI says in its own way here.
+        *model.out.lock().unwrap() = true;
+        let thread = worker.create(new("gpt-5.5")).await.unwrap();
+        let end = loop {
+            let update = tokio::time::timeout(Duration::from_secs(90), updates.recv());
+            if let Update::Event { event, .. } = update.await.expect("Codex took too long").unwrap()
+                && let EventKind::TurnFinished { end, .. } = event.kind
+            {
+                break end;
+            }
+        };
+        let TurnEnd::Failed { error } = end else {
+            panic!("{end:?}");
+        };
+        assert!(error.contains("chatgpt.com/settings/usage"), "{error}");
+        worker.delete(thread).await.unwrap();
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// OpenAI refuses anything else that Codex can ask for on a ChatGPT plan.
+fn assert_allowed(asked: &[Value]) {
+    for asked in asked {
+        let input = asked["input"].as_array().unwrap().iter();
+        let later = input.filter(|item| item["type"] == "additional_tools");
+        for tools in later.chain([asked]) {
+            for tool in tools["tools"].as_array().into_iter().flatten() {
+                let kind = tool["type"].as_str().unwrap();
+                let fine = ["function", "custom", "namespace", "web_search"];
+                assert!(fine.contains(&kind), "{}: {tool}", asked["model"]);
+            }
+        }
+    }
+}

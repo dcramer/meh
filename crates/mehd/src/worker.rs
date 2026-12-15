@@ -1,0 +1,2088 @@
+//! Runs this computer's threads.
+//!
+//! Each thread is one task that handles one thing at a time, so two apps acting
+//! on it at once are put in order here and nowhere else (GW5).
+
+use crate::{
+    adapter::{Agent, Launch, Launcher, Output},
+    now_ms, processes,
+    store::{Local, Store, StoreError},
+    traced::Traced,
+    worktree::{self, GitError, Unsaved},
+};
+use meh_link::shared::Setup;
+use meh_proto::{
+    content::Block,
+    event::{
+        Archived, Event, EventKind, Live, ModelChoice, PrState, Step, StepKind, StepStatus,
+        TurnEnd, Usage,
+    },
+    id::{BlobId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
+    quota::Reading,
+    thread::Summary,
+};
+use std::{
+    collections::{BTreeMap, HashMap},
+    future::Future,
+    path::{Path, PathBuf},
+    pin::Pin,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, SemaphorePermit, broadcast, mpsc, oneshot};
+use tracing::Instrument;
+
+#[derive(Debug, thiserror::Error)]
+pub enum WorkerError {
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Git(#[from] GitError),
+    #[error("{0}")]
+    Agent(String),
+    #[error("nothing is running")]
+    NotRunning,
+    #[error("that question was already answered or withdrawn")]
+    NoQuestion,
+    #[error("a message can't be empty")]
+    Empty,
+    #[error("this thread has stopped")]
+    Gone,
+    #[error("ask one question at a time: the last one hasn't been answered yet")]
+    AlreadyAsking,
+    #[error("the turn ended before there was an answer; if one comes, it will be a new message")]
+    Withdrawn,
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+}
+
+type Result<T> = std::result::Result<T, WorkerError>;
+
+/// Times in a row a pull request can start a turn by itself.
+const MOST_WAKES: u32 = 3;
+
+/// Something for apps, sent as it happens.
+#[derive(Clone, Debug)]
+pub enum Update {
+    Event {
+        thread: ThreadId,
+        project: ProjectId,
+        event: Event,
+        summary: Box<Summary>,
+    },
+    Live {
+        thread: ThreadId,
+        live: Live,
+    },
+    Quota {
+        profile: ProfileId,
+        readings: Vec<Reading>,
+    },
+    Gone {
+        thread: ThreadId,
+    },
+}
+
+pub struct NewThread {
+    pub id: ThreadId,
+    pub title: Option<String>,
+    pub project: ProjectId,
+    pub profile: ProfileId,
+    pub choice: ModelChoice,
+    pub repo: PathBuf,
+    /// Where new worktrees go.
+    pub root: PathBuf,
+    /// Branch to start from: the default one, or a parent's.
+    pub from: String,
+    pub parent: Option<ThreadId>,
+    pub content: Vec<Block>,
+    pub device: Option<DeviceId>,
+    pub setup: Setup,
+}
+
+/// What becomes of an archived thread's folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cleanup {
+    Removed,
+    /// Something in it exists nowhere else (C1).
+    Kept,
+}
+
+enum Command {
+    Send {
+        content: Vec<Block>,
+        device: Option<DeviceId>,
+        /// The trace it's part of.
+        traceparent: Option<String>,
+    },
+    Interrupt,
+    Answer {
+        question: QuestionId,
+        answer: String,
+        device: DeviceId,
+    },
+    Choose(ModelChoice),
+    Rename(String),
+    /// Ignored if somebody named it meanwhile.
+    Suggest(String),
+    StepAside,
+    Wake(String),
+    DontResume,
+    Ask {
+        question: String,
+        choices: Vec<String>,
+        pick: Option<usize>,
+        reply: Reply,
+    },
+    Record(EventKind),
+    Note(String),
+    Context {
+        from: String,
+        text: String,
+    },
+    Pin(bool),
+    Archive(Archived),
+    Restore,
+    Clean {
+        cleanup: Option<String>,
+        done: oneshot::Sender<Cleanup>,
+    },
+    Delete,
+    Quit,
+}
+
+type Reply = oneshot::Sender<String>;
+
+/// An error of meh's own, which starts small so that it fits after other words.
+fn sentence(error: &str) -> String {
+    let mut letters = error.chars();
+    let first = letters.next().map(|first| first.to_ascii_uppercase());
+    let end = error.ends_with(char::is_alphanumeric).then_some('.');
+    first.into_iter().chain(letters).chain(end).collect()
+}
+
+/// How a turn ends when mehd goes away under it.
+fn cut_off() -> TurnEnd {
+    TurnEnd::Failed {
+        error: "meh stopped while this was running.".to_owned(),
+    }
+}
+
+type Ask = (Command, oneshot::Sender<Result<()>>);
+
+struct Shared {
+    store: Mutex<Store>,
+    /// How many turns can run at once. The rest wait, in order.
+    slots: Arc<Semaphore>,
+    most: u32,
+    launcher: Arc<dyn Launcher>,
+    updates: broadcast::Sender<Update>,
+    /// Where each running turn is in its trace.
+    traces: Mutex<HashMap<ThreadId, String>>,
+}
+
+impl Shared {
+    fn trace(&self, thread: ThreadId, traceparent: Option<String>) {
+        let mut traces = self.traces.lock().unwrap();
+        match traceparent {
+            Some(traceparent) => traces.insert(thread, traceparent),
+            None => traces.remove(&thread),
+        };
+    }
+}
+
+#[derive(Clone)]
+pub struct Worker {
+    shared: Arc<Shared>,
+    threads: Arc<Mutex<HashMap<ThreadId, mpsc::UnboundedSender<Ask>>>>,
+}
+
+/// A first title from the first message, until the agent suggests a better one.
+pub fn first_title(content: &[Block]) -> String {
+    const MAX: usize = 48;
+    let text = content.iter().find_map(|block| match block {
+        Block::Text { text } => text.lines().map(str::trim).find(|line| !line.is_empty()),
+        _ => None,
+    });
+    let Some(line) = text else {
+        return "New thread".to_owned();
+    };
+    // Not at the dot in "index.html".
+    let end = line
+        .match_indices(['.', '?', '!'])
+        .map(|(at, _)| at + 1)
+        .find(|&end| line[end..].chars().next().is_none_or(char::is_whitespace));
+    let sentence = line[..end.unwrap_or(line.len())].trim_end_matches(['.', '!']);
+    if sentence.chars().count() <= MAX {
+        return sentence.to_owned();
+    }
+    let cut: String = sentence.chars().take(MAX).collect();
+    let words = cut
+        .rsplit_once(' ')
+        .map_or(cut.as_str(), |(words, _)| words);
+    format!("{}…", words.trim_end_matches([',', ';', ':']))
+}
+
+impl Worker {
+    pub fn start(store: Store, launcher: Arc<dyn Launcher>) -> Result<Self> {
+        let cores = std::thread::available_parallelism().map_or(4, usize::from);
+        Self::start_with(store, launcher, cores.clamp(4, 16))
+    }
+
+    /// Take over the threads in `store`, including any that were cut off when
+    /// mehd last stopped, and run at most this many turns at once.
+    pub fn start_with(store: Store, launcher: Arc<dyn Launcher>, most: usize) -> Result<Self> {
+        let (updates, _) = broadcast::channel(1024);
+        let threads = store.all()?;
+        let most = u32::try_from(most.max(1)).unwrap_or(1);
+        let slots = Arc::new(Semaphore::new(most as usize));
+        let shared = Arc::new(Shared {
+            store: Mutex::new(store),
+            slots,
+            most,
+            launcher,
+            updates,
+            traces: Mutex::default(),
+        });
+        let worker = Self {
+            shared,
+            threads: Arc::default(),
+        };
+        for thread in threads.into_keys() {
+            let mut actor = worker.actor(thread)?;
+            if actor.summary.running {
+                actor.log(EventKind::TurnFinished {
+                    end: cut_off(),
+                    usage: Usage::default(),
+                })?;
+            }
+            worker.run(thread, actor);
+        }
+        Ok(worker)
+    }
+
+    /// If no turn is running, keep any from starting until mehd starts again. What's
+    /// sent meanwhile is in the log, and goes to the agent then.
+    pub fn hold_turns(&self) -> bool {
+        self.shared
+            .slots
+            .try_acquire_many(self.shared.most)
+            .map(SemaphorePermit::forget)
+            .is_ok()
+    }
+
+    /// After [`Self::hold_turns`], if mehd doesn't start again after all.
+    pub fn let_turns(&self) {
+        self.shared.slots.add_permits(self.shared.most as usize);
+    }
+
+    /// End every turn, because mehd is going away. The next message carries on from
+    /// there, once it's back.
+    pub async fn stop(&self) {
+        let threads: Vec<_> = self.threads.lock().unwrap().values().cloned().collect();
+        let mut stopping = vec![];
+        for thread in threads {
+            let (reply, wait) = oneshot::channel();
+            let _ = thread.send((Command::Quit, reply));
+            stopping.push(wait);
+        }
+        for wait in stopping {
+            let _ = wait.await;
+        }
+    }
+
+    /// Where a thread's turn is in its trace, for what its agent asks for meanwhile.
+    pub fn traceparent(&self, thread: ThreadId) -> Option<String> {
+        self.shared.traces.lock().unwrap().get(&thread).cloned()
+    }
+
+    pub fn updates(&self) -> broadcast::Receiver<Update> {
+        self.shared.updates.subscribe()
+    }
+
+    pub fn after(&self, thread: ThreadId, after: u64, limit: usize) -> Result<Vec<Event>> {
+        Ok(self
+            .shared
+            .store
+            .lock()
+            .unwrap()
+            .after(thread, after, limit)?)
+    }
+
+    pub fn summary(&self, thread: ThreadId) -> Result<Summary> {
+        let summary = self.shared.store.lock().unwrap().summary(thread)?;
+        Ok(summary.ok_or(StoreError::NoThread)?)
+    }
+
+    pub fn all(&self) -> Result<BTreeMap<ThreadId, (ProjectId, Summary)>> {
+        Ok(self.shared.store.lock().unwrap().all()?)
+    }
+
+    pub fn project(&self, thread: ThreadId) -> Result<ProjectId> {
+        Ok(self.shared.store.lock().unwrap().project(thread)?)
+    }
+
+    pub fn local(&self, thread: ThreadId) -> Result<Local> {
+        Ok(self.shared.store.lock().unwrap().local(thread)?)
+    }
+
+    pub fn last_message(&self, thread: ThreadId) -> Result<Option<String>> {
+        Ok(self.shared.store.lock().unwrap().last_message(thread)?)
+    }
+
+    /// When each turn ended, and what it used.
+    pub fn turns(&self, thread: ThreadId) -> Result<Vec<(u64, Usage)>> {
+        Ok(self.shared.store.lock().unwrap().turns(thread)?)
+    }
+
+    pub fn blob(&self, thread: ThreadId, blob: BlobId) -> Result<Option<(String, Vec<u8>)>> {
+        Ok(self.shared.store.lock().unwrap().blob(blob, thread)?)
+    }
+
+    pub fn put_blob(&self, thread: ThreadId, mime: &str, bytes: &[u8]) -> Result<BlobId> {
+        let id = BlobId::new(now_ms());
+        self.shared
+            .store
+            .lock()
+            .unwrap()
+            .put_blob(id, thread, mime, bytes)?;
+        Ok(id)
+    }
+
+    pub fn setting<T: serde::de::DeserializeOwned + Default>(&self, key: &str) -> Result<T> {
+        Ok(self.shared.store.lock().unwrap().setting(key)?)
+    }
+
+    pub fn set_setting(&self, key: &str, value: &impl serde::Serialize) -> Result<()> {
+        Ok(self.shared.store.lock().unwrap().set_setting(key, value)?)
+    }
+
+    /// Asking again with the same ID changes nothing, so an app that lost the reply
+    /// can safely repeat itself.
+    pub async fn create(&self, new: NewThread) -> Result<ThreadId> {
+        if new.content.is_empty() {
+            return Err(WorkerError::Empty);
+        }
+        let thread = new.id;
+        if self.summary(thread).is_ok() {
+            return Ok(thread);
+        }
+        let title = new.title.filter(|title| !title.trim().is_empty());
+        let titled = title.is_some();
+        let title = title.unwrap_or_else(|| first_title(&new.content));
+        let (repo, root, from, name) = (new.repo.clone(), new.root, new.from, title.clone());
+        let tree = blocking(move || worktree::create(&repo, &root, &name, &from)).await??;
+
+        let (profile, choice, parent) = (new.profile, new.choice, new.parent);
+        let kind = EventKind::Created {
+            title,
+            profile,
+            choice,
+            parent,
+        };
+        let setup = Some(new.setup).filter(|setup| *setup != Setup::default());
+        let (repo, port) = (new.repo, free_port());
+        let local = Local {
+            repo,
+            worktree: tree,
+            delivered: 1,
+            setup,
+            port,
+            titled,
+            ..Local::default()
+        };
+        let (event, summary) = {
+            let mut store = self.shared.store.lock().unwrap();
+            store.create(thread, new.project, now_ms(), kind, &local)?
+        };
+        let summary = Box::new(summary);
+        let project = new.project;
+        let _ = self.shared.updates.send(Update::Event {
+            thread,
+            project,
+            event,
+            summary,
+        });
+        self.run(thread, self.actor(thread)?);
+        self.send(thread, new.content, new.device).await?;
+        Ok(thread)
+    }
+
+    /// Accepted means it's in the log. It may still be waiting its turn.
+    pub async fn send(
+        &self,
+        thread: ThreadId,
+        content: Vec<Block>,
+        device: Option<DeviceId>,
+    ) -> Result<()> {
+        let command = Command::Send {
+            content,
+            device,
+            traceparent: meh_telemetry::here(),
+        };
+        self.ask(thread, command).await
+    }
+
+    pub async fn interrupt(&self, thread: ThreadId) -> Result<()> {
+        self.ask(thread, Command::Interrupt).await
+    }
+
+    pub async fn answer(
+        &self,
+        thread: ThreadId,
+        question: QuestionId,
+        answer: String,
+        device: DeviceId,
+    ) -> Result<()> {
+        self.ask(
+            thread,
+            Command::Answer {
+                question,
+                answer,
+                device,
+            },
+        )
+        .await
+    }
+
+    pub async fn choose(&self, thread: ThreadId, choice: ModelChoice) -> Result<()> {
+        self.ask(thread, Command::Choose(choice)).await
+    }
+
+    pub async fn rename(&self, thread: ThreadId, title: String) -> Result<()> {
+        self.ask(thread, Command::Rename(title)).await
+    }
+
+    /// A title from a model, which gives way to one from a person.
+    pub async fn suggest_title(&self, thread: ThreadId, title: String) -> Result<()> {
+        self.ask(thread, Command::Suggest(title)).await
+    }
+
+    /// Something happened that the thread should act on (JS4). After a few times
+    /// without you saying anything, it's only noted, so a check that can't be fixed
+    /// doesn't use up your limit.
+    pub async fn wake(&self, thread: ThreadId, why: String) -> Result<()> {
+        self.ask(thread, Command::Wake(why)).await
+    }
+
+    /// This thread is only waiting for others, so one of them can have its slot.
+    /// Otherwise parents could take every slot and wait forever.
+    pub async fn step_aside(&self, thread: ThreadId) -> Result<()> {
+        self.ask(thread, Command::StepAside).await
+    }
+
+    pub async fn dont_resume(&self, thread: ThreadId) -> Result<()> {
+        self.ask(thread, Command::DontResume).await
+    }
+
+    /// Ask the person something, and wait for as long as it takes (NY1).
+    pub async fn ask_user(
+        &self,
+        thread: ThreadId,
+        question: String,
+        choices: Vec<String>,
+        pick: Option<usize>,
+    ) -> Result<String> {
+        let (reply, answer) = oneshot::channel();
+        self.ask(
+            thread,
+            Command::Ask {
+                question,
+                choices,
+                pick,
+                reply,
+            },
+        )
+        .await?;
+        answer.await.map_err(|_| WorkerError::Withdrawn)
+    }
+
+    /// Log something meh itself did or noticed.
+    pub async fn record(&self, thread: ThreadId, kind: EventKind) -> Result<()> {
+        self.ask(thread, Command::Record(kind)).await
+    }
+
+    /// Tell the agent something with its next message (JS5).
+    pub async fn note(&self, thread: ThreadId, text: String) -> Result<()> {
+        self.ask(thread, Command::Note(text)).await
+    }
+
+    /// What an app wants the agent to know with its next message. A newer one from the
+    /// same app takes its place.
+    pub async fn set_context(&self, thread: ThreadId, from: String, text: String) -> Result<()> {
+        self.ask(thread, Command::Context { from, text }).await
+    }
+
+    pub async fn pin(&self, thread: ThreadId, pinned: bool) -> Result<()> {
+        self.ask(thread, Command::Pin(pinned)).await
+    }
+
+    pub async fn archive(&self, thread: ThreadId, why: Archived) -> Result<()> {
+        self.ask(thread, Command::Archive(why)).await
+    }
+
+    pub async fn restore(&self, thread: ThreadId) -> Result<()> {
+        self.ask(thread, Command::Restore).await
+    }
+
+    /// Delete an archived thread's folder, if nothing would be lost (C1 to C3).
+    pub async fn clean(&self, thread: ThreadId, cleanup: Option<String>) -> Result<Cleanup> {
+        let (done, result) = oneshot::channel();
+        self.ask(thread, Command::Clean { cleanup, done }).await?;
+        result.await.map_err(|_| WorkerError::Gone)
+    }
+
+    /// Delete the thread and its folder. Its branch stays in the repository.
+    pub async fn delete(&self, thread: ThreadId) -> Result<()> {
+        self.ask(thread, Command::Delete).await?;
+        self.threads.lock().unwrap().remove(&thread);
+        Ok(())
+    }
+
+    async fn ask(&self, thread: ThreadId, command: Command) -> Result<()> {
+        let sender = self.threads.lock().unwrap().get(&thread).cloned();
+        let (reply, wait) = oneshot::channel();
+        sender
+            .ok_or(StoreError::NoThread)?
+            .send((command, reply))
+            .map_err(|_| WorkerError::Gone)?;
+        wait.await.map_err(|_| WorkerError::Gone)?
+    }
+
+    fn actor(&self, thread: ThreadId) -> Result<Actor> {
+        let store = self.shared.store.lock().unwrap();
+        let summary = store.summary(thread)?.ok_or(StoreError::NoThread)?;
+        let (local, project) = (store.local(thread)?, store.project(thread)?);
+        let shared = self.shared.clone();
+        Ok(Actor {
+            outlived: summary.question.is_some() && !summary.running,
+            shared,
+            thread,
+            project,
+            summary,
+            local,
+            agent: None,
+            asked: None,
+            setup: None,
+            readings: HashMap::new(),
+            slot: None,
+            waiting: None,
+            traced: Traced::default(),
+        })
+    }
+
+    fn run(&self, thread: ThreadId, actor: Actor) {
+        let (sender, commands) = mpsc::unbounded_channel();
+        self.threads.lock().unwrap().insert(thread, sender);
+        tokio::spawn(actor.run(commands));
+    }
+}
+
+type WaitingForSlot = Pin<Box<dyn Future<Output = Option<OwnedSemaphorePermit>> + Send>>;
+
+type SettingUp = Pin<Box<dyn Future<Output = std::result::Result<(), String>> + Send>>;
+
+struct Actor {
+    shared: Arc<Shared>,
+    thread: ThreadId,
+    project: ProjectId,
+    summary: Summary,
+    local: Local,
+    agent: Option<(Box<dyn Agent>, mpsc::UnboundedReceiver<Output>)>,
+    /// A question asked through meh's own tool, and who's waiting for the answer.
+    asked: Option<(QuestionId, Reply)>,
+    /// The open question's turn ended, so its answer starts another.
+    outlived: bool,
+    /// The project's setup, while it runs.
+    setup: Option<SettingUp>,
+    /// The last reading of each limit, by limit and window.
+    readings: HashMap<(String, String), f64>,
+    /// Held while a turn runs.
+    slot: Option<OwnedSemaphorePermit>,
+    /// Its place in the queue for one.
+    waiting: Option<WaitingForSlot>,
+    traced: Traced,
+}
+
+impl Actor {
+    async fn run(mut self, mut commands: mpsc::UnboundedReceiver<Ask>) {
+        self.deliver().await;
+        loop {
+            let resume = self.resume_in();
+            tokio::select! {
+                command = commands.recv() => {
+                    let Some((command, reply)) = command else { return };
+                    if matches!(command, Command::Delete) {
+                        let _ = reply.send(self.delete().await);
+                        return;
+                    }
+                    if matches!(command, Command::Quit) {
+                        if self.summary.running {
+                            self.stop(cut_off()).await;
+                        }
+                        let _ = reply.send(Ok(()));
+                        return;
+                    }
+                    // The app hears back as soon as it's logged. Starting an agent
+                    // can take seconds.
+                    let result = self.command(command).await;
+                    let _ = reply.send(result);
+                    self.deliver().await;
+                }
+                output = next_output(&mut self.agent) => self.output(output).await,
+                () = sleep(resume), if resume.is_some() => self.resume().await,
+                result = finished(&mut self.setup) => {
+                    self.set_up(result);
+                    self.deliver().await;
+                }
+                slot = turn_came(&mut self.waiting) => {
+                    (self.slot, self.waiting) = (slot, None);
+                    self.deliver().await;
+                }
+            }
+        }
+    }
+
+    fn log(&mut self, kind: EventKind) -> Result<u64> {
+        let (event, summary) =
+            self.shared
+                .store
+                .lock()
+                .unwrap()
+                .append(self.thread, now_ms(), kind)?;
+        let seq = event.seq;
+        self.summary = summary.clone();
+        if event.kind == EventKind::TurnStarted {
+            // Usually it has begun already. Agents also start some by themselves.
+            self.begin_trace(&[]);
+        }
+        if matches!(event.kind, EventKind::Asked { .. }) {
+            self.outlived = false;
+        }
+        self.traced.saw(&event.kind);
+        self.shared.trace(self.thread, self.traced.here());
+        if matches!(
+            event.kind,
+            EventKind::TurnFinished { .. } | EventKind::Paused { .. }
+        ) {
+            self.slot = None;
+        }
+        let summary = Box::new(summary);
+        let (thread, project) = (self.thread, self.project);
+        let _ = self.shared.updates.send(Update::Event {
+            thread,
+            project,
+            event,
+            summary,
+        });
+        Ok(seq)
+    }
+
+    async fn command(&mut self, command: Command) -> Result<()> {
+        match command {
+            Command::Send {
+                content,
+                device,
+                traceparent,
+            } => {
+                if content.is_empty() {
+                    return Err(WorkerError::Empty);
+                }
+                self.traced.asked_by(traceparent);
+                let id = MessageId::new(now_ms());
+                self.log(EventKind::UserMessage {
+                    id,
+                    content,
+                    device,
+                })?;
+                self.local.wakes = 0;
+            }
+            Command::Interrupt => {
+                let Some((agent, _)) = self.agent.as_ref().filter(|_| self.summary.running) else {
+                    return Err(WorkerError::NotRunning);
+                };
+                agent.interrupt().await.map_err(WorkerError::Agent)?;
+            }
+            Command::Answer {
+                question,
+                answer,
+                device,
+            } => {
+                if self.summary.question != Some(question) {
+                    return Err(WorkerError::NoQuestion);
+                }
+                match self.asked.take() {
+                    _ if self.outlived => {
+                        let text = format!("The person answered your question: {answer}");
+                        self.nudge(text);
+                        self.local.wakes = 0;
+                        self.save();
+                    }
+                    Some((id, reply)) if id == question => {
+                        reply
+                            .send(answer.clone())
+                            .map_err(|_| WorkerError::NoQuestion)?;
+                    }
+                    other => {
+                        self.asked = other;
+                        let (agent, _) = self.agent.as_ref().ok_or(WorkerError::NoQuestion)?;
+                        agent
+                            .answer(question, &answer)
+                            .map_err(WorkerError::Agent)?;
+                    }
+                }
+                // If the agent asks its next question at once, that waits in its
+                // outputs until this is logged.
+                self.log(EventKind::Answered {
+                    id: question,
+                    answer,
+                    device,
+                })?;
+            }
+            Command::Choose(choice) if choice != self.summary.choice => {
+                self.log(EventKind::ModelChanged { choice })?;
+            }
+            Command::Choose(_) => {}
+            Command::Rename(title) => {
+                let title = title.trim().to_owned();
+                if title.is_empty() {
+                    return Err(WorkerError::Empty);
+                }
+                self.log(EventKind::Renamed { title })?;
+                self.local.titled = true;
+                self.save();
+            }
+            Command::Suggest(title) => {
+                if !self.local.titled {
+                    self.local.titled = true;
+                    self.save();
+                    if title != self.summary.title {
+                        self.log(EventKind::Renamed { title })?;
+                    }
+                }
+            }
+            Command::StepAside => self.slot = None,
+            Command::Wake(why) => {
+                let busy = self.summary.running || self.summary.archived.is_some();
+                if !busy && self.local.wakes < MOST_WAKES {
+                    self.local.wakes += 1;
+                    self.nudge(why);
+                } else {
+                    self.local.notes.push(why);
+                }
+                self.save();
+            }
+            Command::DontResume => {
+                let Some(until_ms) = self.summary.paused_until_ms else {
+                    return Err(WorkerError::NotRunning);
+                };
+                let window = String::new();
+                self.log(EventKind::Paused {
+                    window,
+                    until_ms,
+                    auto_resume: false,
+                })?;
+            }
+            Command::Ask {
+                question,
+                choices,
+                pick,
+                reply,
+            } => {
+                if self.summary.question.is_some() && !self.outlived {
+                    return Err(WorkerError::AlreadyAsking);
+                }
+                let id = QuestionId::new(now_ms());
+                self.log(EventKind::Asked {
+                    id,
+                    question,
+                    choices,
+                    pick,
+                })?;
+                self.asked = Some((id, reply));
+                // A person may take all night.
+                self.slot = None;
+            }
+            Command::Record(kind) => {
+                self.log(kind)?;
+            }
+            Command::Note(text) => {
+                self.local.notes.push(text);
+                self.save();
+            }
+            Command::Context { from, text } => {
+                self.local.contexts.insert(from, text);
+                self.save();
+            }
+            Command::Pin(pinned) if pinned != self.summary.pinned => {
+                self.log(EventKind::Pinned { pinned })?;
+            }
+            Command::Pin(_) => {}
+            Command::Archive(why) if self.summary.archived.is_none() => {
+                self.stop(TurnEnd::Interrupted).await;
+                self.log(EventKind::Archived { why })?;
+            }
+            Command::Archive(_) => {}
+            Command::Restore if self.summary.archived.is_some() => {
+                self.unpack().await?;
+                self.log(EventKind::Restored)?;
+            }
+            Command::Restore => {}
+            Command::Clean { cleanup, done } => {
+                let _ = done.send(self.clean(cleanup).await?);
+            }
+            Command::Delete | Command::Quit => unreachable!("handled by the loop, which they end"),
+        }
+        Ok(())
+    }
+
+    /// Stop the agent and everything it started (C2).
+    async fn stop(&mut self, end: TurnEnd) {
+        if let Some((agent, _)) = self.agent.take()
+            && self.summary.running
+        {
+            // It's going away either way. This only lets it save its place.
+            let _ = tokio::time::timeout(Duration::from_secs(5), agent.interrupt()).await;
+        }
+        self.setup = None;
+        self.asked = None;
+        (self.slot, self.waiting) = (None, None);
+        if self.summary.running {
+            self.record(EventKind::TurnFinished {
+                end,
+                usage: Usage::default(),
+            });
+        }
+        processes::stop_soon(self.thread).await;
+    }
+
+    async fn delete(&mut self) -> Result<()> {
+        self.stop(TurnEnd::Interrupted).await;
+        let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
+        blocking(move || worktree::discard(&repo, &tree)).await??;
+        self.shared.store.lock().unwrap().delete(self.thread)?;
+        let _ = self.shared.updates.send(Update::Gone {
+            thread: self.thread,
+        });
+        Ok(())
+    }
+
+    async fn clean(&mut self, cleanup: Option<String>) -> Result<Cleanup> {
+        if self.local.removed {
+            return Ok(Cleanup::Removed);
+        }
+        let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
+        if self.summary.archived.is_none() || self.summary.running {
+            return Ok(Cleanup::Kept);
+        }
+        let saved = {
+            let tree = tree.clone();
+            async || blocking(move || worktree::unsaved(&tree)).await
+        };
+        // A merged branch can be deleted on GitHub, which makes its commits look
+        // unpushed. They were merged, so they aren't lost.
+        let merged = self
+            .summary
+            .pr
+            .as_ref()
+            .is_some_and(|pr| pr.state == PrState::Merged);
+        let nothing_lost =
+            move |unsaved: Unsaved| !unsaved.uncommitted && (unsaved.unpushed == 0 || merged);
+        if !nothing_lost(saved().await??) {
+            return Ok(Cleanup::Kept);
+        }
+        self.stop(TurnEnd::Interrupted).await;
+        if let Some(script) = cleanup {
+            run_script(&script, &tree.path, self.thread, self.local.port)
+                .await
+                .map_err(WorkerError::Agent)?;
+        }
+        blocking(move || {
+            // Whatever was still running may have written something since.
+            if !nothing_lost(worktree::unsaved(&tree)?) {
+                return Ok(Cleanup::Kept);
+            }
+            worktree::remove(&repo, &tree).map(|()| Cleanup::Removed)
+        })
+        .await?
+        .inspect(|cleanup| {
+            if *cleanup == Cleanup::Removed {
+                self.local.removed = true;
+                self.save();
+            }
+        })
+        .map_err(Into::into)
+    }
+
+    /// Bring back a folder that was cleaned up.
+    async fn unpack(&mut self) -> Result<()> {
+        if self.local.removed {
+            let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
+            blocking(move || worktree::restore(&repo, &tree)).await??;
+            self.local.removed = false;
+            self.save();
+        }
+        Ok(())
+    }
+
+    /// Start the project's setup if it hasn't run yet. Commands still work while it
+    /// does. True if there's something to wait for.
+    fn begin_setup(&mut self) -> bool {
+        if self.setup.is_some() {
+            return true;
+        }
+        let Some(setup) = self.local.setup.clone() else {
+            return false;
+        };
+        self.record(EventKind::TurnStarted);
+        if let Some(script) = &setup.script {
+            self.record(setup_step(script, StepStatus::Running, None));
+        }
+        let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
+        let (thread, port) = (self.thread, self.local.port);
+        self.setup = Some(Box::pin(async move {
+            let (folder, files) = (tree.path.clone(), setup.copy);
+            blocking(move || worktree::copy(&repo, &tree, &files))
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| format!("couldn't copy the project's files: {e}"))?;
+            match setup.script {
+                Some(script) => run_script(&script, &folder, thread, port).await,
+                None => Ok(()),
+            }
+        }));
+        true
+    }
+
+    fn set_up(&mut self, result: std::result::Result<(), String>) {
+        self.setup = None;
+        let script = self.local.setup.take().and_then(|setup| setup.script);
+        let status = if result.is_ok() {
+            StepStatus::Done
+        } else {
+            StepStatus::Failed
+        };
+        let error = result.err();
+        if let Some(script) = script {
+            self.record(setup_step(&script, status, error.clone()));
+        }
+        if let Some(error) = error {
+            // The agent can often fix it, or at least needs to know.
+            self.local
+                .notes
+                .push(format!("The project's setup script failed:\n{error}"));
+        }
+        self.save();
+    }
+
+    fn save(&self) {
+        let saved = self
+            .shared
+            .store
+            .lock()
+            .unwrap()
+            .set_local(self.thread, &self.local);
+        if let Err(error) = saved {
+            tracing::error!("exception.message" = %error, "gen_ai.conversation.id" = %self.thread, "couldn't save a thread");
+        }
+    }
+
+    /// Hand queued messages to the agent, if it can take them now.
+    async fn deliver(&mut self) {
+        if self.summary.paused_until_ms.is_some() {
+            return;
+        }
+        let (content, last) = match self.queued() {
+            Ok(Some((content, last))) => (content, Some(last)),
+            Ok(None) => match &self.local.nudge {
+                Some(nudge) => (vec![Block::text(nudge)], None),
+                None => return,
+            },
+            Err(error) => return self.fail(error.to_string()),
+        };
+        if !self.summary.running && !self.has_slot() {
+            return;
+        }
+        if self.begin_setup() {
+            return;
+        }
+        // Running without an agent means its setup has only just finished.
+        if self.summary.running
+            && let Some((agent, _)) = &self.agent
+        {
+            // If it can't be steered right now, the message goes in the next turn.
+            if !agent.capabilities().steer || agent.steer(&content).await.is_err() {
+                return;
+            }
+            return last.into_iter().for_each(|seq| self.delivered(seq));
+        }
+        if let Some(nudge) = self.local.nudge.take() {
+            // You said something before it could go. It still has to be heard.
+            if last.is_some() {
+                self.local.notes.push(nudge);
+            }
+            self.save();
+        }
+        self.start_turn(&content, last).await;
+    }
+
+    /// Take a slot if there's one free, or get in line.
+    fn has_slot(&mut self) -> bool {
+        if self.slot.is_some() {
+            return true;
+        }
+        if self.waiting.is_some() {
+            return false;
+        }
+        let slots = self.shared.slots.clone();
+        if let Ok(slot) = slots.clone().try_acquire_owned() {
+            self.slot = Some(slot);
+            return true;
+        }
+        self.waiting = Some(Box::pin(async move { slots.acquire_owned().await.ok() }));
+        let text =
+            "Waiting for another thread to finish. This computer is running as many as it can.";
+        self.record(EventKind::Note {
+            text: text.to_owned(),
+        });
+        false
+    }
+
+    /// Everything you've said that the agent hasn't seen, as one message.
+    fn queued(&self) -> Result<Option<(Vec<Block>, u64)>> {
+        let store = self.shared.store.lock().unwrap();
+        let mut content = vec![];
+        let mut last = None;
+        let mut after = self.local.delivered;
+        loop {
+            let page = store.after(self.thread, after, 500)?;
+            let Some(end) = page.last() else { break };
+            after = end.seq;
+            for event in page {
+                if let EventKind::UserMessage { content: more, .. } = event.kind {
+                    content.extend(more);
+                    last = Some(event.seq);
+                }
+            }
+        }
+        Ok(last.map(|last| (content, last)))
+    }
+
+    fn begin_trace(&mut self, content: &[Block]) {
+        let harness = self.shared.launcher.harness(self.summary.profile);
+        let choice = &self.summary.choice;
+        self.traced.begin(self.thread, harness, choice, content);
+        self.shared.trace(self.thread, self.traced.here());
+    }
+
+    async fn start_turn(&mut self, content: &[Block], delivers: Option<u64>) {
+        self.begin_trace(content);
+        let span = self.traced.span();
+        self.launch_and_send(content, delivers)
+            .instrument(span)
+            .await;
+    }
+
+    async fn launch_and_send(&mut self, content: &[Block], delivers: Option<u64>) {
+        if self.agent.is_none() {
+            if let Err(error) = self.unpack().await {
+                delivers.into_iter().for_each(|seq| self.delivered(seq));
+                return self.fail(error.to_string());
+            }
+            let launch = Launch {
+                thread: self.thread,
+                profile: self.summary.profile,
+                folder: self.local.worktree.path.clone(),
+                resume: self.local.session.clone(),
+                choice: self.summary.choice.clone(),
+                port: self.local.port,
+            };
+            match self.shared.launcher.launch(launch).await {
+                Ok(running) => {
+                    self.local.session = Some(running.0.session());
+                    self.agent = Some(running);
+                }
+                Err(error) => {
+                    tracing::error!(
+                        "exception.message" = error,
+                        "gen_ai.conversation.id" = %self.thread,
+                        "couldn't start an agent"
+                    );
+                    // Counts as delivered, or it would fail again forever.
+                    delivers.into_iter().for_each(|seq| self.delivered(seq));
+                    return self.fail(error);
+                }
+            }
+        }
+        // Set before sending: after a crash, a message sent twice could run
+        // something twice, while one left out is there in the log to send again.
+        delivers.into_iter().for_each(|seq| self.delivered(seq));
+        let choice = self.summary.choice.clone();
+        let content = self.with_notes(content, delivers.is_none());
+        let Some((agent, _)) = &mut self.agent else {
+            return;
+        };
+        if let Err(error) = agent.send(&content, &choice).await {
+            self.fail(error);
+        }
+    }
+
+    /// What waited for the next message goes after yours. When meh itself has news, it
+    /// goes `first`, or what happened before would read as the latest.
+    fn with_notes(&mut self, content: &[Block], first: bool) -> Vec<Block> {
+        let mut content = content.to_vec();
+        let mut notes = std::mem::take(&mut self.local.notes);
+        notes.extend(std::mem::take(&mut self.local.contexts).into_values());
+        if !notes.is_empty() {
+            let notes = notes.join("\n\n");
+            let note = Block::text(format!("<meh-note>\n{notes}\n</meh-note>"));
+            content.insert(if first { 0 } else { content.len() }, note);
+            self.save();
+        }
+        content
+    }
+
+    fn delivered(&mut self, seq: u64) {
+        self.local.delivered = seq;
+        self.save();
+    }
+
+    fn fail(&mut self, error: String) {
+        let end = TurnEnd::Failed {
+            error: sentence(&error),
+        };
+        self.record(EventKind::TurnFinished {
+            end,
+            usage: Usage::default(),
+        });
+    }
+
+    fn record(&mut self, kind: EventKind) {
+        if let Err(error) = self.log(kind) {
+            tracing::error!("exception.message" = %error, "gen_ai.conversation.id" = %self.thread, "couldn't log an event");
+        }
+    }
+
+    async fn output(&mut self, output: Option<Output>) {
+        match output {
+            Some(Output::Event(kind)) => {
+                let ended = matches!(kind, EventKind::TurnFinished { .. });
+                self.record(kind);
+                if ended {
+                    self.asked = None;
+                    self.outlived = self.summary.question.is_some();
+                    self.deliver().await;
+                }
+            }
+            Some(Output::Live(live)) => {
+                let _ = self.shared.updates.send(Update::Live {
+                    thread: self.thread,
+                    live,
+                });
+            }
+            Some(Output::Quota(readings)) => {
+                self.share(&readings);
+                let profile = self.summary.profile;
+                let _ = self
+                    .shared
+                    .updates
+                    .send(Update::Quota { profile, readings });
+            }
+            // It stopped. The next message starts it again where it left off.
+            None => {
+                self.agent = None;
+                self.asked = None;
+                if self.summary.running {
+                    self.traced.span().in_scope(|| {
+                        tracing::error!(
+                            "gen_ai.conversation.id" = %self.thread,
+                            "an agent stopped unexpectedly"
+                        );
+                    });
+                    self.fail("the agent stopped unexpectedly".to_owned());
+                }
+            }
+        }
+    }
+
+    /// Add what a limit moved by since this thread's last reading. Other threads on
+    /// the same account move it too, so it's an estimate and shown as one.
+    fn share(&mut self, readings: &[Reading]) {
+        for reading in readings {
+            let key = (reading.limit.clone(), reading.window.clone());
+            let before = self.readings.insert(key, reading.used_percent);
+            let moved = before.map_or(0.0, |before| reading.used_percent - before);
+            // It goes down when the window resets.
+            if moved > 0.0 {
+                *self.local.shares.entry(reading.window.clone()).or_default() += moved;
+                self.save();
+            }
+        }
+    }
+
+    fn resume_in(&self) -> Option<Duration> {
+        let until = self
+            .summary
+            .paused_until_ms
+            .filter(|_| self.summary.auto_resume)?;
+        Some(Duration::from_millis(until.saturating_sub(now_ms())))
+    }
+
+    async fn resume(&mut self) {
+        self.record(EventKind::Resumed);
+        // Only if there's nothing else to go on with.
+        if self.local.nudge.is_none() && matches!(self.queued(), Ok(None)) {
+            let text = "Your usage limit has reset. Carry on where you left off.";
+            self.nudge(text.to_owned());
+            self.save();
+        }
+        self.deliver().await;
+    }
+
+    /// Start a turn with this, after anything that's already waiting to.
+    fn nudge(&mut self, text: String) {
+        let before = self.local.nudge.take();
+        let all: Vec<_> = before.into_iter().chain([text]).collect();
+        self.local.nudge = Some(all.join("\n\n"));
+    }
+}
+
+async fn next_output(
+    agent: &mut Option<(Box<dyn Agent>, mpsc::UnboundedReceiver<Output>)>,
+) -> Option<Output> {
+    match agent {
+        Some((_, outputs)) => outputs.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn finished(setup: &mut Option<SettingUp>) -> std::result::Result<(), String> {
+    match setup {
+        Some(setup) => setup.await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn turn_came(waiting: &mut Option<WaitingForSlot>) -> Option<OwnedSemaphorePermit> {
+    match waiting {
+        Some(waiting) => waiting.await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T> {
+    let span = tracing::Span::current();
+    tokio::task::spawn_blocking(move || span.in_scope(work))
+        .await
+        .map_err(|_| WorkerError::Gone)
+}
+
+fn setup_step(script: &str, status: StepStatus, error: Option<String>) -> EventKind {
+    EventKind::Step(Step {
+        id: "setup".to_owned(),
+        kind: StepKind::Run,
+        subject: script.to_owned(),
+        status,
+        files: vec![],
+        result: error.map(Block::text).into_iter().collect(),
+        helper: None,
+        tool: Some("setup".to_owned()),
+    })
+}
+
+/// Run one of the project's own scripts. The error holds the end of its output,
+/// which is where the reason usually is.
+async fn run_script(
+    script: &str,
+    folder: &Path,
+    thread: ThreadId,
+    port: Option<u16>,
+) -> std::result::Result<(), String> {
+    let mut command = tokio::process::Command::new("sh");
+    command
+        .args(["-c", &format!("exec 2>&1\n{script}")])
+        .current_dir(folder)
+        .envs(processes::environment(thread, port))
+        .stdin(std::process::Stdio::null())
+        .process_group(0)
+        .kill_on_drop(true);
+    let output = command.output().await.map_err(|e| e.to_string())?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let lines = text.lines().collect::<Vec<_>>();
+    let end = lines[lines.len().saturating_sub(40)..].join("\n");
+    Err(if end.trim().is_empty() {
+        output.status.to_string()
+    } else {
+        end
+    })
+}
+
+/// Picked once and kept, so the thread's dev server stays at the same address.
+fn free_port() -> Option<u16> {
+    (0..50)
+        .map(|_| rand::random_range(20_000..30_000))
+        .find(|port| std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok())
+}
+
+async fn sleep(duration: Option<Duration>) {
+    tokio::time::sleep(duration.unwrap_or_default()).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adapter::{Capabilities, Inspected, Reply, Running, SignIn};
+    use meh_proto::{profile::Harness, thread::Mark};
+    use std::process::Command as Process;
+
+    /// What the agent was told, and a way to make it say things.
+    #[derive(Default)]
+    struct Script {
+        heard: Vec<String>,
+        launches: Vec<Option<String>>,
+        say: Option<mpsc::UnboundedSender<Output>>,
+        steerable: bool,
+        broken: bool,
+    }
+
+    #[derive(Clone, Default)]
+    struct Fake(Arc<Mutex<Script>>);
+
+    impl Fake {
+        fn say(&self, kind: EventKind) {
+            self.0
+                .lock()
+                .unwrap()
+                .say
+                .as_ref()
+                .unwrap()
+                .send(Output::Event(kind))
+                .unwrap();
+        }
+
+        fn heard(&self) -> Vec<String> {
+            self.0.lock().unwrap().heard.clone()
+        }
+
+        fn hear(&self, verb: &str, content: &[Block]) {
+            let text = content.iter().map(|b| match b {
+                Block::Text { text } => text.as_str(),
+                _ => "?",
+            });
+            let text = format!("{verb} {}", text.collect::<Vec<_>>().join("+"));
+            self.0.lock().unwrap().heard.push(text);
+        }
+    }
+
+    impl Agent for Fake {
+        fn session(&self) -> String {
+            "session-1".into()
+        }
+        fn capabilities(&self) -> Capabilities {
+            let steer = self.0.lock().unwrap().steerable;
+            Capabilities {
+                steer,
+                ..crate::adapter::codex::CAPABILITIES
+            }
+        }
+        fn send<'a>(&'a mut self, content: &'a [Block], _: &'a ModelChoice) -> Reply<'a, ()> {
+            self.hear("send", content);
+            self.say(EventKind::TurnStarted);
+            Box::pin(async { Ok(()) })
+        }
+        fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, ()> {
+            self.hear("steer", content);
+            Box::pin(async { Ok(()) })
+        }
+        fn interrupt(&self) -> Reply<'_, ()> {
+            self.say(finished(TurnEnd::Interrupted));
+            Box::pin(async { Ok(()) })
+        }
+        fn answer(&self, _: QuestionId, answer: &str) -> std::result::Result<(), String> {
+            self.hear("answer", &[Block::text(answer)]);
+            Ok(())
+        }
+    }
+
+    impl Launcher for Fake {
+        fn launch(&self, launch: Launch) -> Reply<'_, Running> {
+            let mut script = self.0.lock().unwrap();
+            script.launches.push(launch.resume);
+            if script.broken {
+                return Box::pin(async { Err("Codex isn't signed in here".to_owned()) });
+            }
+            let (say, outputs) = mpsc::unbounded_channel();
+            script.say = Some(say);
+            let agent: Box<dyn Agent> = Box::new(self.clone());
+            Box::pin(async { Ok((agent, outputs)) })
+        }
+        fn set_profile(&self, _: ProfileId, _: Harness, _: SignIn) {}
+        fn inspect<'a>(&'a self, _: Harness, _: &'a SignIn) -> Reply<'a, Inspected> {
+            Box::pin(async { Ok((None, vec![])) })
+        }
+        fn sign_in(
+            &self,
+            _: Harness,
+            _: Option<&Path>,
+        ) -> std::result::Result<crate::adapter::Command, String> {
+            Err("nothing to sign in to".into())
+        }
+    }
+
+    fn finished(end: TurnEnd) -> EventKind {
+        EventKind::TurnFinished {
+            end,
+            usage: Usage::default(),
+        }
+    }
+
+    struct Bench {
+        dir: PathBuf,
+        fake: Fake,
+        worker: Worker,
+        updates: broadcast::Receiver<Update>,
+        setup: Setup,
+    }
+
+    impl Bench {
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!("meh-worker-{}", ThreadId::new(1)));
+            std::fs::create_dir_all(dir.join("repo")).unwrap();
+            std::fs::create_dir_all(dir.join("trees")).unwrap();
+            let git = "git init -q -b main && git -c user.name=T -c user.email=t@example.com \
+                       -c commit.gpgsign=false commit -q --allow-empty -m first";
+            let status = Process::new("sh")
+                .args(["-c", git])
+                .current_dir(dir.join("repo"))
+                .status();
+            assert!(status.unwrap().success());
+            let fake = Fake::default();
+            let store = Store::open(&dir.join("threads.db")).unwrap();
+            let worker = Worker::start(store, Arc::new(fake.clone())).unwrap();
+            let updates = worker.updates();
+            Self {
+                dir,
+                fake,
+                worker,
+                updates,
+                setup: Setup::default(),
+            }
+        }
+
+        fn restart(&mut self) {
+            let store = Store::open(&self.dir.join("threads.db")).unwrap();
+            self.worker = Worker::start(store, Arc::new(self.fake.clone())).unwrap();
+            self.updates = self.worker.updates();
+        }
+
+        async fn thread(&self, text: &str) -> ThreadId {
+            let new = NewThread {
+                id: ThreadId::new(now_ms()),
+                title: None,
+                setup: self.setup.clone(),
+                project: ProjectId::new(1),
+                profile: ProfileId::new(1),
+                choice: ModelChoice {
+                    model: "m".into(),
+                    effort: None,
+                },
+                repo: self.dir.join("repo"),
+                root: self.dir.join("trees"),
+                from: "main".into(),
+                parent: None,
+                content: vec![Block::text(text)],
+                device: None,
+            };
+            self.worker.create(new).await.unwrap()
+        }
+
+        async fn tell(&self, thread: ThreadId, text: &str) {
+            self.worker
+                .send(thread, vec![Block::text(text)], None)
+                .await
+                .unwrap();
+        }
+
+        /// Wait until the log says something, so tests never sleep and hope.
+        async fn until(&mut self, mut wanted: impl FnMut(&EventKind) -> bool) -> Summary {
+            loop {
+                let wait = tokio::time::timeout(Duration::from_secs(5), self.updates.recv());
+                if let Update::Event { event, summary, .. } =
+                    wait.await.expect("timed out").unwrap()
+                    && wanted(&event.kind)
+                {
+                    return *summary;
+                }
+            }
+        }
+
+        async fn started(&mut self) {
+            self.until(|kind| *kind == EventKind::TurnStarted).await;
+        }
+    }
+
+    impl Drop for Bench {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    #[test]
+    fn titles_are_short() {
+        let title = |text: &str| first_title(&[Block::text(text)]);
+        assert_eq!(title("\n Fix the race. Then test it."), "Fix the race");
+        assert_eq!(title("Why is CI red?"), "Why is CI red?");
+        assert_eq!(
+            title("Make index.html teal. Then commit."),
+            "Make index.html teal"
+        );
+        let long = title("Two concurrent requests can both see an expired token and refresh");
+        assert_eq!(long, "Two concurrent requests can both see an expired…");
+        assert_eq!(first_title(&[]), "New thread");
+    }
+
+    #[tokio::test]
+    async fn messages_sent_during_a_turn_wait_and_go_together() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        bench.tell(thread, "two").await;
+        bench.tell(thread, "three").await;
+        assert_eq!(bench.fake.heard(), ["send one"]);
+        bench.fake.say(finished(TurnEnd::Finished));
+        bench.started().await;
+        assert_eq!(bench.fake.heard(), ["send one", "send two+three"]);
+        assert_eq!(
+            bench.fake.0.lock().unwrap().launches.len(),
+            1,
+            "one agent throughout"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_busy_computer_runs_threads_in_turn() {
+        let mut bench = Bench::new();
+        let store = Store::open(&bench.dir.join("threads.db")).unwrap();
+        bench.worker = Worker::start_with(store, Arc::new(bench.fake.clone()), 1).unwrap();
+        bench.updates = bench.worker.updates();
+        let first = bench.thread("one").await;
+        bench.started().await;
+        let first_says = bench.fake.0.lock().unwrap().say.clone().unwrap();
+        let second = bench.thread("two").await;
+        bench
+            .until(|kind| matches!(kind, EventKind::Note { .. }))
+            .await;
+        assert_eq!(bench.fake.heard(), ["send one"]);
+        // Waiting for others isn't work, and one of them may need the slot.
+        bench.worker.step_aside(first).await.unwrap();
+        bench.started().await;
+        assert_eq!(bench.fake.heard(), ["send one", "send two"]);
+        let third = bench.thread("three").await;
+        bench
+            .until(|kind| matches!(kind, EventKind::Note { .. }))
+            .await;
+        first_says
+            .send(Output::Event(finished(TurnEnd::Finished)))
+            .unwrap();
+        bench
+            .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+            .await;
+        assert!(
+            !bench.worker.summary(third).unwrap().running,
+            "it had given up its slot already"
+        );
+        bench
+            .worker
+            .archive(second, Archived::ByHand)
+            .await
+            .unwrap();
+        bench.started().await;
+        assert_eq!(bench.fake.heard().last().unwrap(), "send three");
+    }
+
+    #[tokio::test]
+    async fn a_pull_request_wakes_a_thread_a_few_times_at_most() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        for n in 1..=3 {
+            bench.fake.say(finished(TurnEnd::Finished));
+            bench
+                .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+                .await;
+            bench.worker.wake(thread, format!("fix {n}")).await.unwrap();
+            bench.started().await;
+        }
+        bench.fake.say(finished(TurnEnd::Finished));
+        bench
+            .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+            .await;
+        bench.worker.wake(thread, "fix 4".into()).await.unwrap();
+        bench.tell(thread, "two").await;
+        bench.started().await;
+        let heard = bench.fake.heard();
+        assert_eq!(
+            heard[..4],
+            ["send one", "send fix 1", "send fix 2", "send fix 3"]
+        );
+        assert_eq!(heard[4], "send two+<meh-note>\nfix 4\n</meh-note>");
+    }
+
+    #[tokio::test]
+    async fn a_name_from_a_person_beats_one_from_a_model() {
+        let bench = Bench::new();
+        let title = |thread| bench.worker.summary(thread).unwrap().title;
+        let thread = bench.thread("one").await;
+        bench
+            .worker
+            .suggest_title(thread, "Suggested".into())
+            .await
+            .unwrap();
+        assert_eq!(title(thread), "Suggested");
+        bench
+            .worker
+            .suggest_title(thread, "Again".into())
+            .await
+            .unwrap();
+        assert_eq!(title(thread), "Suggested", "one is enough");
+        let thread = bench.thread("two").await;
+        bench.worker.rename(thread, "Mine".into()).await.unwrap();
+        bench
+            .worker
+            .suggest_title(thread, "Suggested".into())
+            .await
+            .unwrap();
+        assert_eq!(title(thread), "Mine");
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_can_be_steered_hears_at_once() {
+        let mut bench = Bench::new();
+        bench.fake.0.lock().unwrap().steerable = true;
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        bench.tell(thread, "two").await;
+        bench.worker.rename(thread, "Renamed".into()).await.unwrap();
+        assert_eq!(bench.fake.heard(), ["send one", "steer two"]);
+        bench.fake.say(finished(TurnEnd::Finished));
+        bench
+            .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+            .await;
+        bench.worker.rename(thread, "Again".into()).await.unwrap();
+        assert_eq!(bench.fake.heard().len(), 2, "not sent a second time");
+    }
+
+    #[tokio::test]
+    async fn an_update_waits_for_the_turn_and_starts_no_other() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        assert!(!bench.worker.hold_turns(), "a turn is running");
+        bench.fake.say(finished(TurnEnd::Finished));
+        bench
+            .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+            .await;
+        for _ in 0..100 {
+            if bench.worker.hold_turns() {
+                bench.tell(thread, "two").await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                assert_eq!(
+                    bench.fake.heard(),
+                    ["send one"],
+                    "kept for after the update"
+                );
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the turn is over, so the update can go ahead");
+    }
+
+    #[tokio::test]
+    async fn a_limit_holds_messages_then_resumes_by_itself() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        bench.tell(thread, "two").await;
+        let until_ms = now_ms() + 300;
+        let window = "5-hour".to_owned();
+        bench.fake.say(EventKind::Paused {
+            window,
+            until_ms,
+            auto_resume: true,
+        });
+        bench.fake.say(finished(TurnEnd::Interrupted));
+        let paused = bench
+            .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+            .await;
+        assert_eq!(paused.mark(), Mark::Paused);
+        assert_eq!(bench.fake.heard(), ["send one"], "held while paused");
+        bench.started().await;
+        assert!(now_ms() >= until_ms);
+        assert_eq!(bench.fake.heard(), ["send one", "send two"]);
+    }
+
+    #[tokio::test]
+    async fn you_can_say_not_to_resume() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        let until_ms = now_ms() + 150;
+        bench.fake.say(EventKind::Paused {
+            window: "w".into(),
+            until_ms,
+            auto_resume: true,
+        });
+        bench.fake.say(finished(TurnEnd::Interrupted));
+        bench
+            .until(|kind| matches!(kind, EventKind::Paused { .. }))
+            .await;
+        bench.worker.dont_resume(thread).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(bench.worker.summary(thread).unwrap().mark(), Mark::Paused);
+        assert_eq!(bench.fake.heard(), ["send one"]);
+    }
+
+    #[tokio::test]
+    async fn a_restart_ends_the_cut_off_turn_and_keeps_the_queue() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        bench.tell(thread, "two").await;
+        bench.restart();
+        bench.started().await;
+        assert_eq!(
+            bench.fake.heard(),
+            ["send one", "send two"],
+            "'one' isn't run twice"
+        );
+        let launches = bench.fake.0.lock().unwrap().launches.clone();
+        assert_eq!(
+            launches,
+            [None, Some("session-1".into())],
+            "resumes the same conversation"
+        );
+        let log = bench.worker.after(thread, 0, 100).unwrap();
+        assert!(log.iter().any(|event| matches!(
+            &event.kind,
+            EventKind::TurnFinished {
+                end: TurnEnd::Failed { .. },
+                ..
+            }
+        )));
+    }
+
+    #[tokio::test]
+    async fn stopping_says_what_happened_and_starts_nothing_new() {
+        let mut bench = Bench::new();
+        let idle = bench.thread("zero").await;
+        bench.started().await;
+        bench.fake.say(finished(TurnEnd::Finished));
+        bench
+            .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+            .await;
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        bench.tell(thread, "two").await;
+        bench.worker.stop().await;
+        let end = |thread| {
+            let log = bench.worker.after(thread, 0, 100).unwrap().into_iter();
+            let ends = log.filter_map(|event| match event.kind {
+                EventKind::TurnFinished { end, .. } => Some(end),
+                _ => None,
+            });
+            ends.collect::<Vec<_>>()
+        };
+        assert_eq!(
+            (end(idle), end(thread)),
+            (vec![TurnEnd::Finished], vec![cut_off()])
+        );
+        assert_eq!(
+            bench.fake.heard().len(),
+            2,
+            "'two' waits for mehd to come back"
+        );
+        bench.restart();
+        bench.started().await;
+        assert_eq!(bench.fake.heard().last().unwrap(), "send two");
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_will_not_start_says_why_and_can_be_retried() {
+        let mut bench = Bench::new();
+        bench.fake.0.lock().unwrap().broken = true;
+        let thread = bench.thread("one").await;
+        let failed = bench
+            .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+            .await;
+        assert_eq!(failed.mark(), Mark::Failed);
+        bench.fake.0.lock().unwrap().broken = false;
+        bench.tell(thread, "again").await;
+        bench.started().await;
+        assert_eq!(bench.fake.heard(), ["send again"]);
+    }
+
+    #[tokio::test]
+    async fn a_question_is_answered_once() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        let (id, device) = (QuestionId::new(1), DeviceId::new(1));
+        let (question, choices) = ("Which?".to_owned(), vec![]);
+        bench.fake.say(EventKind::Asked {
+            id,
+            question,
+            choices,
+            pick: None,
+        });
+        bench
+            .until(|kind| matches!(kind, EventKind::Asked { .. }))
+            .await;
+        let answer = || bench.worker.answer(thread, id, "A".into(), device);
+        let (first, second) = tokio::join!(answer(), answer());
+        assert!(
+            first.is_ok() != second.is_ok(),
+            "two devices answering: one wins"
+        );
+        assert_eq!(bench.fake.heard(), ["send one", "answer A"]);
+        assert_eq!(bench.worker.summary(thread).unwrap().mark(), Mark::Running);
+    }
+
+    #[tokio::test]
+    async fn a_new_folder_is_set_up_before_the_agent_starts() {
+        let mut bench = Bench::new();
+        std::fs::write(bench.dir.join("repo/.env"), "KEY=1").unwrap();
+        bench.setup = Setup {
+            script: Some("cat .env > seen; echo port=$PORT >> seen".into()),
+            copy: vec![".env".into(), "missing".into()],
+            cleanup: None,
+        };
+        let thread = bench.thread("one").await;
+        let done = |kind: &EventKind| matches!(kind, EventKind::Step(step) if step.status == StepStatus::Done);
+        assert_eq!(
+            bench.until(done).await.mark(),
+            Mark::Running,
+            "it counts as work"
+        );
+        bench.started().await;
+        assert_eq!(bench.fake.heard(), ["send one"]);
+        let local = bench.worker.local(thread).unwrap();
+        let seen = std::fs::read_to_string(local.worktree.path.join("seen")).unwrap();
+        assert_eq!(seen, format!("KEY=1port={}\n", local.port.unwrap()));
+        assert_eq!(local.setup, None, "only once");
+    }
+
+    #[tokio::test]
+    async fn the_agent_hears_why_setup_failed() {
+        let mut bench = Bench::new();
+        bench.setup.script = Some("echo no such package >&2; exit 3".into());
+        bench.thread("one").await;
+        bench.started().await;
+        bench.started().await;
+        let heard = bench.fake.heard();
+        assert!(heard[0].starts_with("send one+<meh-note>"), "{heard:?}");
+        assert!(heard[0].contains("no such package"), "{heard:?}");
+    }
+
+    #[tokio::test]
+    async fn a_tools_question_gets_its_answer_or_is_withdrawn() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        let ask = |worker: Worker| async move {
+            worker
+                .ask_user(thread, "Which?".into(), vec!["A".into()], Some(0))
+                .await
+        };
+        let waiting = tokio::spawn(ask(bench.worker.clone()));
+        let asked = bench
+            .until(|kind| matches!(kind, EventKind::Asked { .. }))
+            .await;
+        assert_eq!(asked.mark(), Mark::NeedsYou);
+        let second = ask(bench.worker.clone()).await;
+        assert!(matches!(second, Err(WorkerError::AlreadyAsking)));
+        let device = DeviceId::new(1);
+        bench
+            .worker
+            .answer(thread, asked.question.unwrap(), "A".into(), device)
+            .await
+            .unwrap();
+        assert_eq!(waiting.await.unwrap().unwrap(), "A");
+        assert_eq!(
+            bench.fake.heard(),
+            ["send one"],
+            "the tool returns it, not the agent's own way"
+        );
+
+        let waiting = tokio::spawn(ask(bench.worker.clone()));
+        bench
+            .until(|kind| matches!(kind, EventKind::Asked { .. }))
+            .await;
+        bench.worker.interrupt(thread).await.unwrap();
+        assert!(matches!(
+            waiting.await.unwrap(),
+            Err(WorkerError::Withdrawn)
+        ));
+    }
+
+    /// Codex lets a slow tool run on by itself, and may end its turn meanwhile.
+    #[tokio::test]
+    async fn a_question_outlives_a_turn_that_finished() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        let ask = |worker: Worker| async move {
+            let choices = vec!["A".into()];
+            worker
+                .ask_user(thread, "Which?".into(), choices, None)
+                .await
+        };
+        let first = tokio::spawn(ask(bench.worker.clone()));
+        let is_asked = |kind: &EventKind| matches!(kind, EventKind::Asked { .. });
+        bench.until(is_asked).await;
+        bench.fake.say(finished(TurnEnd::Finished));
+        let is_over = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });
+        assert_eq!(bench.until(is_over).await.mark(), Mark::NeedsYou);
+        assert!(first.await.unwrap().is_err());
+
+        // It can ask again, in place of the last one.
+        let second = tokio::spawn(ask(bench.worker.clone()));
+        let question = bench.until(is_asked).await.question.unwrap();
+        assert!(!second.is_finished());
+        bench.fake.say(finished(TurnEnd::Finished));
+        bench.until(is_over).await;
+        let device = DeviceId::new(1);
+        let answer = |id| bench.worker.answer(thread, id, "A".into(), device);
+        answer(question).await.unwrap();
+        assert!(answer(question).await.is_err());
+        bench.started().await;
+        assert_eq!(
+            bench.fake.heard(),
+            ["send one", "send The person answered your question: A"]
+        );
+        assert_eq!(bench.worker.summary(thread).unwrap().mark(), Mark::Running);
+    }
+
+    #[tokio::test]
+    async fn notes_go_with_the_next_message() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        bench.fake.say(finished(TurnEnd::Finished));
+        bench
+            .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+            .await;
+        bench
+            .worker
+            .note(thread, "#482 was approved.".into())
+            .await
+            .unwrap();
+        assert_eq!(bench.fake.heard().len(), 1, "a note alone doesn't wake it");
+        bench.tell(thread, "two").await;
+        bench.started().await;
+        let expected = "send two+<meh-note>\n#482 was approved.\n</meh-note>";
+        assert_eq!(bench.fake.heard()[1], expected);
+    }
+
+    #[tokio::test]
+    async fn old_news_comes_before_what_wakes_it() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        bench.fake.say(finished(TurnEnd::Finished));
+        bench
+            .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+            .await;
+        let passed = "Both checks passed.".to_owned();
+        bench.worker.note(thread, passed).await.unwrap();
+        let failed = "Checks failed: test.".to_owned();
+        bench.worker.wake(thread, failed).await.unwrap();
+        bench.started().await;
+        let expected = "send <meh-note>\nBoth checks passed.\n</meh-note>+Checks failed: test.";
+        assert_eq!(bench.fake.heard()[1], expected);
+    }
+
+    #[tokio::test]
+    async fn news_that_waited_isnt_lost_when_you_say_something_first() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        bench.fake.say(finished(TurnEnd::Finished));
+        bench
+            .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+            .await;
+        while !bench.worker.hold_turns() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        for news in ["It failed.", "It has conflicts."] {
+            bench.worker.wake(thread, news.into()).await.unwrap();
+        }
+        bench.tell(thread, "two").await;
+        assert_eq!(bench.fake.heard(), ["send one"]);
+        bench.worker.let_turns();
+        bench.started().await;
+        let expected = "send two+<meh-note>\nIt failed.\n\nIt has conflicts.\n</meh-note>";
+        assert_eq!(bench.fake.heard()[1], expected);
+    }
+
+    #[tokio::test]
+    async fn an_archived_folder_goes_only_when_nothing_is_lost_and_comes_back() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        let (worker, tree) = (
+            bench.worker.clone(),
+            bench.worker.local(thread).unwrap().worktree,
+        );
+        assert_eq!(
+            worker.clean(thread, None).await.unwrap(),
+            Cleanup::Kept,
+            "still in use"
+        );
+        worker.archive(thread, Archived::ByHand).await.unwrap();
+        let summary = worker.summary(thread).unwrap();
+        assert_eq!(
+            (summary.archived, summary.running),
+            (Some(Archived::ByHand), false)
+        );
+
+        std::fs::write(tree.path.join("work.txt"), "unsaved").unwrap();
+        assert_eq!(worker.clean(thread, None).await.unwrap(), Cleanup::Kept);
+        assert!(tree.path.join("work.txt").exists());
+        std::fs::remove_file(tree.path.join("work.txt")).unwrap();
+        assert_eq!(worker.clean(thread, None).await.unwrap(), Cleanup::Removed);
+        assert!(!tree.path.exists());
+
+        bench.tell(thread, "two").await;
+        bench.started().await;
+        assert!(tree.path.exists(), "a message brings it back");
+        assert_eq!(worker.summary(thread).unwrap().archived, None);
+    }
+
+    #[tokio::test]
+    async fn deleting_stops_the_agent_and_leaves_the_branch() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        let tree = bench.worker.local(thread).unwrap().worktree;
+        std::fs::write(tree.path.join("work.txt"), "unsaved").unwrap();
+        bench.worker.delete(thread).await.unwrap();
+        assert!(!tree.path.exists());
+        assert!(bench.worker.summary(thread).is_err());
+        assert!(
+            bench
+                .worker
+                .send(thread, vec![Block::text("x")], None)
+                .await
+                .is_err()
+        );
+        let branch = format!("git rev-parse --verify {}", tree.branch);
+        let mut git = Process::new("sh");
+        git.args(["-c", &branch])
+            .current_dir(bench.dir.join("repo"));
+        assert!(git.output().unwrap().status.success());
+    }
+}

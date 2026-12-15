@@ -1,0 +1,34 @@
+[package]
+name = "mehd"
+description = "Runs coding agents on this computer, and optionally serves as the gateway"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+meh-link.workspace = true
+meh-proto.workspace = true
+meh-telemetry.workspace = true
+axum.workspace = true
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+base64.workspace = true
+futures-core.workspace = true
+tokio-rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+rand.workspace = true
+rusqlite.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+jiff.workspace = true
+portable-pty.workspace = true
+reqwest.workspace = true
+sha2.workspace = true
+shlex.workspace = true
+url = "2"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+meh-telemetry = { workspace = true, features = ["test"] }

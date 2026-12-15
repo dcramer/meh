@@ -1,0 +1,306 @@
+//! What this computer is to meh: a gateway, a worker, or neither yet.
+
+use crate::{desk::Home, secrets::write_private};
+use meh_link::{
+    api::DEFAULT_PORT,
+    client::{self, ClientError, Paired},
+    keys::DeviceKey,
+    pairing::{CODE_LIFETIME_MS, Code, DeviceKind, Introduction},
+};
+use meh_proto::id::DeviceId;
+use serde::{Deserialize, Serialize};
+use std::{
+    io,
+    net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
+    os::unix::fs::PermissionsExt,
+    path::PathBuf,
+    process::Command,
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Config {
+    pub device: DeviceId,
+    pub name: String,
+    #[serde(default)]
+    pub role: Role,
+    /// Where to report errors and traces. A service has no environment to say so in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sentry_dsn: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "role", rename_all = "snake_case")]
+pub enum Role {
+    #[default]
+    Undecided,
+    Gateway {
+        /// Empty means the local network and Tailscale, wherever this computer is.
+        #[serde(default)]
+        listen: Vec<IpAddr>,
+        port: u16,
+        /// What it was before, until the gateway it takes over from has stepped down.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<Before>,
+        /// The one it's handing over to, which may not have started.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<Box<Paired>>,
+    },
+    Worker {
+        paired: Box<Paired>,
+        /// It was the gateway before, and tells devices that were away where to go.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hosted: Option<Hosted>,
+    },
+    /// Told which gateway to join, but it hasn't worked yet.
+    Joining { address: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Before {
+    pub paired: Box<Paired>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hosted: Option<Hosted>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Hosted {
+    pub listen: Vec<IpAddr>,
+    pub port: u16,
+    pub until_ms: u64,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum JoinError {
+    #[error("this computer already belongs to {0}. To join another gateway, run: meh reset")]
+    Taken(String),
+    #[error(transparent)]
+    Client(#[from] ClientError),
+    #[error(transparent)]
+    File(#[from] io::Error),
+}
+
+pub fn home() -> Home {
+    let folder = std::env::var_os("MEH_HOME").map(PathBuf::from);
+    Home(folder.unwrap_or_else(|| crate::desk::home_folder().join(".meh")))
+}
+
+impl Config {
+    pub fn load(home: &Home) -> io::Result<Self> {
+        let path = home.0.join("meh.json");
+        match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{}: {error}", path.display()),
+                )
+            }),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let device = DeviceId::new(crate::now_ms());
+                let config = Self {
+                    device,
+                    name: host_name(),
+                    role: Role::default(),
+                    sentry_dsn: None,
+                };
+                config.save(home)?;
+                Ok(config)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn save(&self, home: &Home) -> io::Result<()> {
+        std::fs::create_dir_all(&home.0)?;
+        // Conversations and worktrees are nobody else's business.
+        std::fs::set_permissions(&home.0, std::fs::Permissions::from_mode(0o700))?;
+        write_private(&home.0.join("meh.json"), &serde_json::to_vec_pretty(self)?)
+    }
+
+    /// Which computer this one belongs to, if that's settled.
+    pub fn belongs_to(&self) -> Option<&str> {
+        match &self.role {
+            Role::Gateway { .. } => Some("itself, as a gateway"),
+            Role::Worker { paired, .. } => Some(&paired.gateway_name),
+            Role::Undecided | Role::Joining { .. } => None,
+        }
+    }
+
+    pub fn become_gateway(&mut self, home: &Home, listen: Vec<IpAddr>) -> Result<(), JoinError> {
+        match &mut self.role {
+            Role::Worker { paired, .. } => {
+                return Err(JoinError::Taken(paired.gateway_name.clone()));
+            }
+            Role::Gateway { listen: held, .. } if listen.is_empty() || *held == listen => {
+                return Ok(());
+            }
+            role => {
+                *role = Role::Gateway {
+                    listen,
+                    port: DEFAULT_PORT,
+                    from: None,
+                    to: None,
+                }
+            }
+        }
+        Ok(self.save(home)?)
+    }
+
+    /// Join a gateway. Without a code this computer makes one up, gives it to
+    /// `show`, and keeps trying until somebody types it into an app (AD3).
+    pub async fn join(
+        &mut self,
+        home: &Home,
+        address: &str,
+        code: Option<&Code>,
+        show: impl Fn(&str),
+    ) -> Result<(), JoinError> {
+        if let Some(name) = self.belongs_to() {
+            return Err(JoinError::Taken(name.to_owned()));
+        }
+        let address = client::read_address(address);
+        self.role = Role::Joining {
+            address: address.clone(),
+        };
+        // It may have been here before.
+        self.device = DeviceId::new(crate::now_ms());
+        self.save(home)?;
+        let key = DeviceKey::renew(&home.0.join("device.key"))?;
+        let introduction = Introduction {
+            id: self.device,
+            key: key.public(),
+            name: self.name.clone(),
+            kind: DeviceKind::Computer,
+        };
+        let (paired, another_name) = match code {
+            Some(code) => client::pair(&address, code, false, introduction).await?,
+            None => {
+                let code = Code::generate();
+                show(code.reveal());
+                let until = Instant::now() + Duration::from_millis(CODE_LIFETIME_MS);
+                loop {
+                    match client::pair(&address, &code, true, introduction.clone()).await {
+                        Ok(paired) => break paired,
+                        // Nobody has typed it in yet, or they made a typo.
+                        Err(ClientError::Refused {
+                            status: 403 | 410, ..
+                        }) if Instant::now() < until => {
+                            tokio::time::sleep(Duration::from_secs(2)).await;
+                        }
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+            }
+        };
+        self.role = Role::Worker {
+            paired: Box::new(paired),
+            hosted: None,
+        };
+        if let Some(name) = another_name {
+            self.name = name;
+        }
+        Ok(self.save(home)?)
+    }
+}
+
+fn host_name() -> String {
+    let output = Command::new("hostname").output().ok();
+    let name = output.map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned());
+    let name = name.filter(|name| !name.is_empty());
+    // `atlas.local` is just atlas to people.
+    name.map_or_else(
+        || "computer".to_owned(),
+        |n| n.split('.').next().unwrap_or(&n).to_owned(),
+    )
+}
+
+/// Where a gateway listens: the local network, Tailscale and this computer, but
+/// never a public address (T9).
+pub fn addresses(listen: &[IpAddr], port: u16) -> Vec<SocketAddr> {
+    let mut found: Vec<IpAddr> = if listen.is_empty() {
+        // Connecting a UDP socket sends nothing. It only asks the system which of its
+        // addresses it would use to get there.
+        let towards = |target: &str| {
+            let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+            socket.connect(target).ok()?;
+            Some(socket.local_addr().ok()?.ip())
+        };
+        // The internet, for the local network's address, then Tailscale's own.
+        ["1.1.1.1:80", "100.100.100.100:80"]
+            .into_iter()
+            .filter_map(towards)
+            .collect()
+    } else {
+        listen.to_vec()
+    };
+    found.push(Ipv4Addr::LOCALHOST.into());
+    found.retain(|address| !listen.is_empty() || is_private(*address));
+    let mut unique = vec![];
+    for address in found {
+        if !unique.contains(&address) {
+            unique.push(address);
+        }
+    }
+    unique
+        .into_iter()
+        .map(|address| SocketAddr::new(address, port))
+        .collect()
+}
+
+fn is_private(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            // Tailscale uses the range set aside for carriers.
+            v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || (a == 100 && b & 0xC0 == 64)
+        }
+        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn never_listens_on_a_public_address_by_itself() {
+        for (address, private) in [
+            ("192.168.1.24", true),
+            ("100.101.2.3", true),
+            ("100.128.0.1", false),
+            ("8.8.8.8", false),
+            ("2606:4700::1", false),
+        ] {
+            assert_eq!(is_private(address.parse().unwrap()), private, "{address}");
+        }
+        let found = addresses(&[], 7433);
+        assert!(
+            found.iter().all(|address| is_private(address.ip())),
+            "{found:?}"
+        );
+        assert!(found.contains(&"127.0.0.1:7433".parse().unwrap()));
+    }
+
+    #[test]
+    fn one_gateway_at_a_time() {
+        let dir = std::env::temp_dir().join(format!("meh-config-{:x}", rand::random::<u64>()));
+        let home = Home(dir.clone());
+        let mut config = Config::load(&home).unwrap();
+        config.become_gateway(&home, vec![]).unwrap();
+        assert_eq!(Config::load(&home).unwrap(), config);
+        assert_eq!(
+            std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let joined = runtime.block_on(config.join(&home, "atlas", None, |_| ()));
+        assert!(matches!(joined, Err(JoinError::Taken(_))));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

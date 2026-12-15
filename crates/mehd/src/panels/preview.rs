@@ -1,0 +1,164 @@
+//! Pages from the thread's dev server, brought through the gateway (GW4).
+
+use super::{Context, Panel, say, show};
+use crate::adapter::Reply;
+use meh_link::{
+    api::{Fetch, Fetched},
+    pairing::Bytes,
+};
+use meh_proto::{
+    content::Block,
+    event::EventKind,
+    ui::{Shown, View},
+};
+use serde_json::Value;
+use std::{sync::OnceLock, time::Duration};
+
+pub struct Preview;
+
+impl Panel for Preview {
+    fn id(&self) -> &'static str {
+        "preview"
+    }
+
+    fn name(&self) -> &'static str {
+        "Preview"
+    }
+
+    /// Whatever the agent last showed, or this thread's own port if something is
+    /// listening on it.
+    fn act<'a>(&'a self, context: Context<'a>, _: Value) -> Reply<'a, Shown> {
+        Box::pin(async move {
+            let worker = context.desk.worker();
+            let mut url = None;
+            let mut after = 0;
+            loop {
+                let page = worker.after(context.thread, after, 500).map_err(say)?;
+                let Some(last) = page.last() else { break };
+                after = last.seq;
+                for event in page {
+                    if let EventKind::Shown { content, by } = event.kind
+                        && by == "preview"
+                        && let Some(Block::ResourceLink { uri, .. }) = content.into_iter().next()
+                    {
+                        url = Some(uri);
+                    }
+                }
+            }
+            if url.is_none()
+                && let Some(port) = worker.local(context.thread).map_err(say)?.port
+                && tokio::net::TcpStream::connect(("127.0.0.1", port))
+                    .await
+                    .is_ok()
+            {
+                url = Some(format!("http://localhost:{port}/"));
+            }
+            Ok(show(View::Page { url }))
+        })
+    }
+}
+
+/// Headers about one hop's connection, which mustn't be passed on.
+const HOP: [&str; 8] = [
+    "connection",
+    "content-length",
+    "host",
+    "keep-alive",
+    "proxy-authorization",
+    "te",
+    "transfer-encoding",
+    "upgrade",
+];
+const LARGEST: usize = 32 * 1024 * 1024;
+
+/// Load something from a port on this computer, and only from this computer.
+pub async fn fetch(fetch: Fetch) -> Result<Fetched, String> {
+    static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
+    let http = HTTP.get_or_init(|| {
+        meh_link::tls::internet()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(60))
+            .build()
+            .expect("these settings are valid")
+    });
+    let method: reqwest::Method = fetch.method.parse().map_err(say)?;
+    // The path can't change the host: what comes before it ends in a port.
+    let path = fetch.path.trim_start_matches('/');
+    let mut request = http.request(method, format!("http://localhost:{}/{path}", fetch.port));
+    for (name, value) in &fetch.headers {
+        if !HOP.contains(&name.to_ascii_lowercase().as_str()) {
+            request = request.header(name, value);
+        }
+    }
+    let mut response = request.body(fetch.body.0).send().await.map_err(|error| {
+        if error.is_connect() {
+            format!("nothing is listening on port {}", fetch.port)
+        } else {
+            say(error)
+        }
+    })?;
+    let header = |(name, value): (&reqwest::header::HeaderName, &reqwest::header::HeaderValue)| {
+        let kept = !HOP.contains(&name.as_str());
+        kept.then(|| Some((name.to_string(), value.to_str().ok()?.to_owned())))?
+    };
+    let headers = response.headers().iter().filter_map(header).collect();
+    let status = response.status().as_u16();
+    let mut body = vec![];
+    while let Some(chunk) = response.chunk().await.map_err(say)? {
+        body.extend_from_slice(&chunk);
+        if body.len() > LARGEST {
+            return Err("that's too big to preview".to_owned());
+        }
+    }
+    Ok(Fetched {
+        status,
+        headers,
+        body: Bytes(body),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn fetches_from_this_computer_only() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = vec![0; 4096];
+            let n = socket.read(&mut request).await.unwrap();
+            let reply = "HTTP/1.1 404 Not Found\r\nX-Mine: yes\r\nContent-Length: 2\r\n\r\nno";
+            socket.write_all(reply.as_bytes()).await.unwrap();
+            String::from_utf8_lossy(&request[..n]).into_owned()
+        });
+        let headers = vec![
+            ("accept".into(), "text/html".into()),
+            ("Host".into(), "evil".into()),
+        ];
+        // Would be another host if it were pasted straight after the port.
+        let path = "@example.com/a?b=1".to_owned();
+        let request = Fetch {
+            port,
+            method: "GET".into(),
+            path,
+            headers,
+            body: Bytes(vec![]),
+        };
+        let fetched = fetch(request).await.unwrap();
+        assert_eq!(
+            (fetched.status, fetched.body.0.as_slice()),
+            (404, &b"no"[..])
+        );
+        assert!(fetched.headers.contains(&("x-mine".into(), "yes".into())));
+        let heard = server.await.unwrap();
+        assert!(heard.starts_with("GET /@example.com/a?b=1 "), "{heard}");
+        assert!(
+            heard.contains(&format!("host: localhost:{port}")),
+            "{heard}"
+        );
+    }
+}

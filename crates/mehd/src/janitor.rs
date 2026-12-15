@@ -1,0 +1,307 @@
+//! Archives threads that are finished with, and deletes folders nobody needs.
+
+use crate::{
+    desk::{Desk, log_error},
+    now_ms,
+    worker::{Cleanup, WorkerError},
+    worktree,
+};
+use meh_link::shared::Archiving;
+use meh_proto::{
+    event::{Archived, PrState},
+    id::ThreadId,
+    thread::{Mark, Summary},
+};
+use std::{
+    collections::BTreeSet,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+const EVERY: Duration = Duration::from_secs(60);
+/// Time to change your mind before a folder goes, though it can come back anyway.
+const KEEP_FOLDER_MS: u64 = 24 * 60 * 60 * 1000;
+/// Folders on one computer before the oldest archived ones go early (C4).
+const MOST_FOLDERS: usize = 20;
+/// With work in it and no pull request, this long before meh asks (R5).
+const STALE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+/// Measuring folders reads every file's size, so not often.
+const MEASURE: Duration = Duration::from_secs(60 * 60);
+
+/// Whether a thread should be archived now, and why. `empty` is only asked when it
+/// matters, because it runs git.
+fn due(
+    summary: &Summary,
+    rules: &Archiving,
+    now_ms: u64,
+    empty: impl FnOnce() -> bool,
+) -> Option<Archived> {
+    // Never one that's running, waiting, paused or pinned (R5), or that you just brought
+    // back (R6). Subthreads go with their parent (R4).
+    let busy = matches!(
+        summary.mark(),
+        Mark::Running | Mark::NeedsYou | Mark::Paused
+    );
+    let wanted = summary.pinned || summary.restored;
+    if summary.archived.is_some() || wanted || busy || summary.parent.is_some() {
+        return None;
+    }
+    let idle = now_ms.saturating_sub(summary.last_active_ms);
+    let waited = |rule: Option<u64>| rule.is_some_and(|after| idle >= after);
+    match summary.pr.as_ref().map(|pr| pr.state) {
+        Some(PrState::Merged) => waited(rules.merged_after_ms).then_some(Archived::Merged),
+        Some(PrState::Closed) => waited(rules.closed_after_ms).then_some(Archived::Closed),
+        Some(PrState::Open | PrState::Draft) => None,
+        None => (waited(rules.empty_after_ms) && empty()).then_some(Archived::Empty),
+    }
+}
+
+/// Whether to ask about it. `kept_ms` is when you last said to keep it.
+fn stale(summary: &Summary, kept_ms: u64, now_ms: u64) -> bool {
+    let quiet = matches!(summary.mark(), Mark::Idle | Mark::Failed);
+    let since = summary.last_active_ms.max(kept_ms);
+    quiet
+        && summary.archived.is_none()
+        && !summary.pinned
+        && summary.parent.is_none()
+        && summary.pr.is_none()
+        && now_ms.saturating_sub(since) >= STALE_MS
+}
+
+fn kept_name(thread: ThreadId) -> String {
+    format!("kept/{thread}")
+}
+
+impl Desk {
+    pub async fn tidy(self) {
+        let (started, mut measured) = (Instant::now(), None::<Instant>);
+        loop {
+            // Right after a start, apps haven't said yet which threads they have open (R5).
+            if started.elapsed() >= EVERY {
+                log_error(
+                    "couldn't archive finished threads",
+                    self.archive_finished().await,
+                );
+            }
+            log_error("couldn't clean up old folders", self.clean_folders().await);
+            log_error("couldn't look for old threads", self.find_stale());
+            log_error(
+                "couldn't tell a thread its subthread finished",
+                self.tell_untold().await,
+            );
+            if measured.is_none_or(|at| at.elapsed() >= MEASURE) {
+                measured = Some(Instant::now());
+                let folder = self.home().worktrees();
+                let bytes = tokio::task::spawn_blocking(move || size(&folder))
+                    .await
+                    .unwrap_or(0);
+                self.set_info(|info| info.disk_bytes = bytes);
+            }
+            tokio::time::sleep(EVERY).await;
+        }
+    }
+
+    fn find_stale(&self) -> Result<(), WorkerError> {
+        let mut found = BTreeSet::new();
+        for (thread, (_, summary)) in self.worker().all()? {
+            let kept = self.worker().setting(&kept_name(thread))?;
+            if stale(&summary, kept, now_ms()) && !self.nothing_to_keep(thread).unwrap_or(true) {
+                found.insert(thread);
+            }
+        }
+        self.set_info(|info| info.stale = found);
+        Ok(())
+    }
+
+    pub fn keep(&self, thread: ThreadId) -> Result<(), WorkerError> {
+        self.worker().set_setting(&kept_name(thread), &now_ms())?;
+        self.set_info(|info| {
+            info.stale.remove(&thread);
+        });
+        Ok(())
+    }
+
+    async fn archive_finished(&self) -> Result<(), WorkerError> {
+        let state = self.state();
+        for (thread, (project, summary)) in self.worker().all()? {
+            // Without its project's settings there are no rules to go by.
+            let Some(project) = state.projects.get(&project) else {
+                continue;
+            };
+            let nothing_to_keep = || self.nothing_to_keep(thread).unwrap_or(false);
+            let Some(why) = due(&summary, &project.archiving, now_ms(), nothing_to_keep) else {
+                continue;
+            };
+            let busy = |id: ThreadId| {
+                self.is_open(id) || self.worker().summary(id).is_ok_and(|s| s.running)
+            };
+            let quiet = !busy(thread) && !self.family(thread)?.into_iter().any(busy);
+            if quiet && !self.has_busy_family(thread).await {
+                self.archive(thread, why).await?;
+            }
+        }
+        Ok(())
+    }
+
+    fn nothing_to_keep(&self, thread: ThreadId) -> Result<bool, WorkerError> {
+        let local = self.worker().local(thread)?;
+        if local.removed {
+            return Ok(true);
+        }
+        let tree = local.worktree;
+        Ok(worktree::changes(&tree)?.is_empty() && !worktree::has_commits(&tree)?)
+    }
+
+    async fn clean_folders(&self) -> Result<(), WorkerError> {
+        let state = self.state();
+        let mut folders = 0;
+        let mut archived = vec![];
+        for (thread, (project, summary)) in self.worker().all()? {
+            if self.worker().local(thread)?.removed {
+                continue;
+            }
+            folders += 1;
+            if let Some(at_ms) = summary.archived_at_ms {
+                archived.push((at_ms, thread, project));
+            }
+        }
+        archived.sort_unstable();
+        for (at_ms, thread, project) in archived {
+            if now_ms().saturating_sub(at_ms) < KEEP_FOLDER_MS && folders <= MOST_FOLDERS {
+                // Sorted by age, so the rest are newer still.
+                break;
+            }
+            let cleanup = state
+                .projects
+                .get(&project)
+                .and_then(|p| p.setup.cleanup.clone());
+            // One that can't be cleaned mustn't stop the others.
+            let what = format!("couldn't clean up thread {thread}");
+            if log_error(&what, self.worker().clean(thread, cleanup).await)
+                == Some(Cleanup::Removed)
+            {
+                folders -= 1;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Bytes under a folder. Links aren't followed, and what can't be read counts as none.
+fn size(folder: &Path) -> u64 {
+    let mut total = 0;
+    let mut folders = vec![folder.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            match entry.metadata() {
+                Ok(info) if info.is_dir() => folders.push(entry.path()),
+                Ok(info) => total += info.len(),
+                Err(_) => {}
+            }
+        }
+    }
+    total
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_proto::{
+        event::{Checks, Event, EventKind, ModelChoice, PullRequest},
+        id::ProfileId,
+    };
+
+    const HOUR: u64 = 60 * 60 * 1000;
+
+    fn thread(pr: Option<PrState>) -> Summary {
+        let choice = ModelChoice {
+            model: "m".into(),
+            effort: None,
+        };
+        let (title, profile) = ("t".into(), ProfileId::new(1));
+        let kind = EventKind::Created {
+            title,
+            profile,
+            choice,
+            parent: None,
+        };
+        let mut summary = Summary::start(&Event {
+            seq: 1,
+            at_ms: 0,
+            kind,
+        })
+        .unwrap();
+        summary.pr = pr.map(|state| PullRequest {
+            number: 1,
+            url: "u".into(),
+            state,
+            checks: Checks::None,
+            changes_requested: false,
+        });
+        summary
+    }
+
+    #[test]
+    fn each_kind_of_finished_has_its_own_wait() {
+        let rules = Archiving::default();
+        let at = |pr, now, empty| due(&thread(pr), &rules, now, || empty);
+        assert_eq!(at(Some(PrState::Merged), HOUR - 1, false), None);
+        assert_eq!(
+            at(Some(PrState::Merged), HOUR, false),
+            Some(Archived::Merged)
+        );
+        assert_eq!(at(Some(PrState::Closed), 71 * HOUR, true), None);
+        assert_eq!(
+            at(Some(PrState::Closed), 72 * HOUR, true),
+            Some(Archived::Closed)
+        );
+        assert_eq!(at(None, 24 * HOUR, true), Some(Archived::Empty));
+        assert_eq!(
+            at(None, 1000 * HOUR, false),
+            None,
+            "it has work and no pull request"
+        );
+        assert_eq!(at(Some(PrState::Open), 1000 * HOUR, true), None);
+        let off = Archiving {
+            merged_after_ms: None,
+            ..rules
+        };
+        assert_eq!(
+            due(&thread(Some(PrState::Merged)), &off, 1000 * HOUR, || true),
+            None
+        );
+    }
+
+    #[test]
+    fn meh_asks_about_work_left_for_a_week() {
+        let week = 7 * 24 * HOUR;
+        assert!(!stale(&thread(None), 0, week - 1));
+        assert!(stale(&thread(None), 0, week));
+        assert!(!stale(&thread(None), 1, week), "you said to keep it");
+        assert!(stale(&thread(None), 1, week + 1));
+        assert!(!stale(&thread(Some(PrState::Open)), 0, week));
+        let mut pinned = thread(None);
+        pinned.pinned = true;
+        assert!(!stale(&pinned, 0, week));
+    }
+
+    #[test]
+    fn never_while_someone_might_still_want_it() {
+        let busy: [fn(&mut Summary); 6] = [
+            |s| s.running = true,
+            |s| s.question = Some(meh_proto::id::QuestionId::new(1)),
+            |s| s.paused_until_ms = Some(1),
+            |s| s.pinned = true,
+            |s| s.restored = true,
+            |s| s.parent = Some(ThreadId::new(1)),
+        ];
+        for make_busy in busy {
+            let mut summary = thread(None);
+            make_busy(&mut summary);
+            assert_eq!(
+                due(&summary, &Archiving::default(), 1000 * HOUR, || true),
+                None
+            );
+        }
+    }
+}

@@ -1,0 +1,403 @@
+//! Runs Claude Code threads through the Node sidecar.
+//!
+//! One sidecar hosts every Claude thread on this worker, because it's the biggest
+//! memory cost meh adds.
+
+use super::{
+    Agent, Capabilities, Host, Output, Reply, SignIn,
+    claude::{CAPABILITIES, Translator},
+};
+use crate::now_ms;
+use crate::rpc::{self, Incoming, Peer, RpcError};
+use meh_proto::{
+    content::{Block, Data},
+    event::{EventKind, ModelChoice, TurnEnd, Usage},
+    id::{QuestionId, ThreadId},
+    profile::{Account, Model},
+};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+    process::Stdio,
+    sync::{Arc, Mutex},
+};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    process::{Child, Command},
+    sync::mpsc,
+};
+
+type Routes = Arc<Mutex<HashMap<ThreadId, mpsc::UnboundedSender<Note>>>>;
+
+enum Note {
+    Message(Value),
+    Closed(Option<String>),
+}
+
+pub struct Sidecar {
+    peer: Peer,
+    routes: Routes,
+    host: Arc<dyn Host>,
+    _process: Option<Child>,
+}
+
+/// Claude only accepts UUIDs for sessions. Choosing it here means a thread can be
+/// resumed even if mehd stops before Claude says anything.
+fn new_session_id() -> String {
+    let bits =
+        rand::random::<u128>() & !(0xF000 << 64 | 0xC000 << 48) | 0x4000 << 64 | 0x8000 << 48;
+    let hex = format!("{bits:032x}");
+    [
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..],
+    ]
+    .join("-")
+}
+
+impl Sidecar {
+    pub fn launch(node: &Path, script: &Path, host: Arc<dyn Host>) -> std::io::Result<Self> {
+        let mut process = Command::new(node)
+            .arg(script)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0)
+            .kill_on_drop(true)
+            .spawn()?;
+        rpc::log_errors("Claude Code", &mut process);
+        let (stdout, stdin) = (process.stdout.take(), process.stdin.take());
+        let (Some(stdout), Some(stdin)) = (stdout, stdin) else {
+            return Err(std::io::Error::other("the sidecar has no pipes"));
+        };
+        Ok(Self {
+            _process: Some(process),
+            ..Self::connect(stdout, stdin, host)
+        })
+    }
+
+    pub fn connect(
+        reader: impl AsyncRead + Unpin + Send + 'static,
+        writer: impl AsyncWrite + Unpin + Send + 'static,
+        host: Arc<dyn Host>,
+    ) -> Self {
+        let (peer, incoming) = rpc::connect(reader, writer);
+        let routes = Routes::default();
+        tokio::spawn(route(incoming, peer.clone(), routes.clone(), host.clone()));
+        Self {
+            peer,
+            routes,
+            host,
+            _process: None,
+        }
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.peer.is_closed()
+    }
+
+    /// Who is signed in, and which models they can use. Spends nothing.
+    pub async fn inspect(
+        &self,
+        sign_in: &SignIn,
+    ) -> Result<(Option<Account>, Vec<Model>), RpcError> {
+        let params = json!({"config_dir": sign_in.home, "api_key": sign_in.api_key});
+        let reply = self.peer.request("inspect", params).await?;
+        let models = reply["models"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(read_model);
+        Ok((read_account(&reply["account"]), models.collect()))
+    }
+
+    /// One short answer from a small model, outside any thread.
+    pub async fn ask(
+        &self,
+        sign_in: &SignIn,
+        system: &str,
+        prompt: &str,
+    ) -> Result<String, RpcError> {
+        let params = json!({"config_dir": sign_in.home, "api_key": sign_in.api_key,
+            "system": system, "prompt": prompt});
+        let reply = self.peer.request("ask", params).await?;
+        Ok(reply.as_str().unwrap_or_default().to_owned())
+    }
+
+    pub async fn start(
+        &self,
+        launch: super::Launch,
+        sign_in: &SignIn,
+        environment: &BTreeMap<String, String>,
+        instructions: &str,
+        program: &std::path::Path,
+    ) -> Result<(Claude, mpsc::UnboundedReceiver<Output>), RpcError> {
+        let (notes, inbox) = mpsc::unbounded_channel();
+        self.routes.lock().unwrap().insert(launch.thread, notes);
+        let session = launch.resume.clone().unwrap_or_else(new_session_id);
+        let fresh = launch.resume.is_none().then_some(&session);
+        let params = json!({
+            "thread": launch.thread,
+            "folder": launch.folder,
+            "session": fresh,
+            "resume": launch.resume,
+            "model": launch.choice.model,
+            "effort": launch.choice.effort,
+            "config_dir": sign_in.home,
+            "api_key": sign_in.api_key,
+            "env": environment,
+            "instructions": instructions,
+            "tools": self.host.tools(),
+            "program": program,
+            "servers": self.host.servers(launch.thread),
+        });
+        if let Err(error) = self.peer.request("start", params).await {
+            self.routes.lock().unwrap().remove(&launch.thread);
+            return Err(error);
+        }
+        let (outputs, receiver) = mpsc::unbounded_channel();
+        let translator = Arc::new(Mutex::new(Translator::new(launch.folder)));
+        tokio::spawn(pump(inbox, translator.clone(), outputs.clone()));
+        let peer = self.peer.clone();
+        Ok((
+            Claude {
+                peer,
+                thread: launch.thread,
+                session,
+                translator,
+                outputs,
+            },
+            receiver,
+        ))
+    }
+}
+
+async fn route(
+    mut incoming: mpsc::UnboundedReceiver<Incoming>,
+    peer: Peer,
+    routes: Routes,
+    host: Arc<dyn Host>,
+) {
+    while let Some(message) = incoming.recv().await {
+        match message {
+            Incoming::Notification { method, mut params } => {
+                let Ok(thread) = serde_json::from_value(params["thread"].take()) else {
+                    continue;
+                };
+                let mut routes = routes.lock().unwrap();
+                let note = if method == "closed" {
+                    Note::Closed(params["error"].as_str().map(str::to_owned))
+                } else {
+                    Note::Message(params["message"].take())
+                };
+                let ends = matches!(note, Note::Closed(_));
+                if let Some(notes) = routes.get(&thread) {
+                    let _ = notes.send(note);
+                }
+                if ends {
+                    routes.remove(&thread);
+                }
+            }
+            Incoming::Request {
+                id,
+                method,
+                mut params,
+            } => {
+                let Ok(thread) = serde_json::from_value(params["thread"].take()) else {
+                    let _ = peer.refuse(id, &method);
+                    continue;
+                };
+                let work = match method.as_str() {
+                    "tool" => {
+                        let name = params["name"].as_str().unwrap_or_default().to_owned();
+                        host.call(thread, name, params["arguments"].take())
+                    }
+                    "steer" => host.steer(thread, params),
+                    _ => {
+                        let _ = peer.refuse(id, &method);
+                        continue;
+                    }
+                };
+                // A question can wait for hours, and other threads can't.
+                let peer = peer.clone();
+                tokio::spawn(async move {
+                    let _ = peer.respond(id, work.await);
+                });
+            }
+        }
+    }
+    routes.lock().unwrap().clear();
+}
+
+async fn pump(
+    mut inbox: mpsc::UnboundedReceiver<Note>,
+    translator: Arc<Mutex<Translator>>,
+    outputs: mpsc::UnboundedSender<Output>,
+) {
+    let mut error = None;
+    while let Some(note) = inbox.recv().await {
+        match note {
+            Note::Message(message) => {
+                for output in translator.lock().unwrap().message(&message, now_ms()) {
+                    let _ = outputs.send(output);
+                }
+            }
+            Note::Closed(reason) => {
+                error = reason;
+                break;
+            }
+        }
+    }
+    if translator.lock().unwrap().in_turn() {
+        let error = error.unwrap_or_else(|| "Claude Code stopped unexpectedly".to_owned());
+        let end = TurnEnd::Failed { error };
+        let _ = outputs.send(Output::Event(EventKind::TurnFinished {
+            end,
+            usage: Usage::default(),
+        }));
+    }
+}
+
+fn read_account(account: &Value) -> Option<Account> {
+    let text = |key: &str| account[key].as_str().map(str::to_owned);
+    if let Some(plan) = text("subscriptionType") {
+        return Some(Account::Subscription {
+            email: text("email"),
+            plan: Some(plan),
+        });
+    }
+    let has_key = account["apiKeySource"]
+        .as_str()
+        .is_some_and(|source| source != "none");
+    has_key.then(Account::unknown_key)
+}
+
+fn read_model(model: &Value) -> Option<Model> {
+    let text = |key: &str| model[key].as_str().map(str::to_owned);
+    let id = text("value")?;
+    let efforts = model["supportedEffortLevels"]
+        .as_array()
+        .into_iter()
+        .flatten();
+    Some(Model {
+        is_default: id == "default",
+        id,
+        name: text("displayName")?,
+        description: text("description").unwrap_or_default(),
+        efforts: efforts
+            .filter_map(|e| e.as_str().map(str::to_owned))
+            .collect(),
+        // Claude doesn't say, so meh leaves it to Claude rather than guess.
+        default_effort: None,
+    })
+}
+
+pub struct Claude {
+    peer: Peer,
+    thread: ThreadId,
+    session: String,
+    translator: Arc<Mutex<Translator>>,
+    outputs: mpsc::UnboundedSender<Output>,
+}
+
+impl Drop for Claude {
+    fn drop(&mut self) {
+        let _ = self.peer.notify("stop", json!({"thread": self.thread}));
+    }
+}
+
+fn input(content: &[Block]) -> Vec<Value> {
+    let text = |text: &str| json!({"type": "text", "text": text});
+    content
+        .iter()
+        .filter_map(|block| match block {
+            Block::Text { text: t } => Some(text(t)),
+            Block::Image {
+                mime,
+                data: Data::Base64(data),
+                ..
+            } => Some(json!({
+                "type": "image",
+                "source": {"type": "base64", "media_type": mime, "data": data},
+            })),
+            Block::ResourceLink { uri, .. } => Some(text(uri)),
+            Block::Resource {
+                uri,
+                data: Data::Text(body),
+                ..
+            } => Some(text(&format!("{uri}:\n{body}"))),
+            _ => None,
+        })
+        .collect()
+}
+
+impl Agent for Claude {
+    fn session(&self) -> String {
+        self.session.clone()
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        CAPABILITIES
+    }
+
+    fn send<'a>(&'a mut self, content: &'a [Block], choice: &'a ModelChoice) -> Reply<'a, ()> {
+        Box::pin(async move {
+            // First, so the turn is under way before anything in it arrives.
+            for output in self.translator.lock().unwrap().begin() {
+                let _ = self.outputs.send(output);
+            }
+            let params = json!({
+                "thread": self.thread,
+                "content": input(content),
+                "model": choice.model,
+                "effort": choice.effort,
+            });
+            self.peer
+                .request("send", params)
+                .await
+                .map(drop)
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    fn steer<'a>(&'a self, _: &'a [Block]) -> Reply<'a, ()> {
+        Box::pin(async { Err("Claude Code takes new messages between turns".to_owned()) })
+    }
+
+    fn interrupt(&self) -> Reply<'_, ()> {
+        self.translator.lock().unwrap().interrupting();
+        Box::pin(async {
+            let params = json!({"thread": self.thread});
+            self.peer
+                .request("interrupt", params)
+                .await
+                .map(drop)
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    fn answer(&self, _: QuestionId, _: &str) -> Result<(), String> {
+        // Claude's own question tool is off. It asks through meh's, and those
+        // answers never come this way.
+        Err("Claude isn't waiting for an answer".to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_ids_are_valid_uuids() {
+        for _ in 0..100 {
+            let id = new_session_id();
+            let parts: Vec<_> = id.split('-').map(str::len).collect();
+            assert_eq!(parts, [8, 4, 4, 4, 12]);
+            assert_eq!(&id[14..15], "4");
+            assert!("89ab".contains(&id[19..20]), "{id}");
+        }
+    }
+}

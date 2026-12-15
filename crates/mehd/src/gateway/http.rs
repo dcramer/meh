@@ -1,0 +1,623 @@
+//! The gateway over HTTPS: meh's public API, and the links workers hold open.
+
+use super::{Gateway, GatewayError};
+use crate::moving;
+use axum::{
+    Json, Router,
+    body::Bytes as Body,
+    extract::{DefaultBodyLimit, FromRequestParts, MatchedPath, Path, Query, Request, State},
+    http::{HeaderMap, StatusCode, Version, header, request::Parts},
+    middleware::{Next, from_fn},
+    response::{
+        IntoResponse, Response,
+        sse::{Event as Sent, KeepAlive, Sse},
+    },
+    routing::{get, post},
+    serve::Listener,
+};
+use meh_link::{
+    api::{
+        BlobReply, ChatGptStarted, FinishChatGpt, Linked, MoveGateway, Moved, News, PairFinish,
+        PairStart, Problem, Report, SetSecret, SignIn, StartChatGpt, StartThread, ThreadCommand,
+        WantCode, WorkerCommand,
+    },
+    pairing::PairError,
+    shared::{Refused, Signed},
+};
+use meh_proto::{
+    event::Event,
+    id::{BlobId, DeviceId, ProjectId, ThreadId},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    convert::Infallible,
+    io,
+    net::SocketAddr,
+    pin::Pin,
+    sync::Arc,
+    task::{Context, Poll},
+    time::Duration,
+};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    sync::{broadcast, mpsc},
+};
+use tokio_rustls::{TlsAcceptor, server::TlsStream};
+use tracing::{Instrument, field::Empty};
+
+const KEEP_ALIVE: Duration = Duration::from_secs(15);
+const HANDSHAKE: Duration = Duration::from_secs(10);
+/// Strangers can only send this much, which is plenty for pairing.
+const SMALL: usize = 16 * 1024;
+/// Attachments and blobs travel inside JSON.
+const LARGE: usize = 64 * 1024 * 1024;
+
+type Result<T> = std::result::Result<T, GatewayError>;
+
+impl IntoResponse for GatewayError {
+    fn into_response(self) -> Response {
+        let status = match &self {
+            Self::SignedOut => StatusCode::UNAUTHORIZED,
+            Self::NotPaired | Self::Pairing(PairError::Mismatch) => StatusCode::FORBIDDEN,
+            Self::Refused(Refused::NotAMember | Refused::Removed | Refused::BadSignature) => {
+                StatusCode::FORBIDDEN
+            }
+            Self::Pairing(PairError::Expired) => StatusCode::GONE,
+            Self::Pairing(PairError::BadCode) | Self::Refused(_) => StatusCode::BAD_REQUEST,
+            Self::NoThread => StatusCode::NOT_FOUND,
+            Self::Offline(_) | Self::Moving(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Moved(_) => StatusCode::MISDIRECTED_REQUEST,
+            Self::Worker(_) | Self::ChatGpt(_) => StatusCode::CONFLICT,
+            Self::Store(_) | Self::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        let error = self.to_string();
+        let moved = match self {
+            Self::Moved(to) => Some(to),
+            _ => None,
+        };
+        (status, Json(Problem { error, moved })).into_response()
+    }
+}
+
+/// The device behind a request, from its token.
+struct Caller(DeviceId);
+
+impl FromRequestParts<Gateway> for Caller {
+    type Rejection = GatewayError;
+
+    async fn from_request_parts(parts: &mut Parts, gateway: &Gateway) -> Result<Self> {
+        let header = parts
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok());
+        let token = header
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .ok_or(GatewayError::SignedOut)?;
+        let device = gateway.check(token)?;
+        gateway.admits(device, parts.uri.path().starts_with("/link/"))?;
+        Ok(Self(device))
+    }
+}
+
+pub fn router(gateway: Gateway) -> Router {
+    let open = Router::new()
+        .route("/v1/pair/start", post(pair_start))
+        .route("/v1/pair/finish", post(pair_finish))
+        .route("/v1/challenge", post(challenge))
+        .route("/v1/token", post(sign_in))
+        .layer(DefaultBodyLimit::max(SMALL));
+    let members = Router::new()
+        .route("/v1/codes", post(new_code))
+        .route("/v1/index", get(index))
+        .route("/v1/news", get(news))
+        .route("/v1/changes", post(change))
+        .route("/v1/audit", get(audit))
+        .route("/v1/threads", post(start))
+        .route("/v1/threads/{thread}", post(command))
+        .route("/v1/threads/{thread}/log", get(log))
+        .route("/v1/threads/{thread}/events", get(events))
+        .route("/v1/threads/{thread}/blobs/{blob}", get(blob))
+        .route("/v1/workers/{worker}", post(worker))
+        .route("/v1/projects/{project}/secrets", post(set_secret))
+        .route("/v1/gateway", post(move_gateway))
+        .route("/v1/chatgpt", post(begin_chatgpt))
+        .route("/v1/chatgpt/finish", post(finish_chatgpt))
+        .route("/v1/terminals/{terminal}", get(terminal))
+        .route("/link/orders", get(orders))
+        .route("/link/reports", post(reports))
+        .layer(DefaultBodyLimit::max(LARGE));
+    open.merge(members)
+        .fallback(nothing_here)
+        .layer(from_fn(traced))
+        .with_state(gateway)
+}
+
+/// A span for each request, carrying on the caller's trace.
+async fn traced(request: Request, next: Next) -> Response {
+    let method = request.method().as_str();
+    let route = request.extensions().get::<MatchedPath>();
+    let route = route.map(MatchedPath::as_str);
+    let from = request.headers().get("traceparent");
+    let from = from.and_then(|value| value.to_str().ok());
+    let span = tracing::info_span!(
+        "http.server",
+        sentry.op = "http.server",
+        sentry.name = format!("{method} {}", route.unwrap_or_default()).trim_end(),
+        sentry.trace = meh_telemetry::resume(from),
+        otel.kind = "server",
+        otel.status_code = Empty,
+        "error.type" = Empty,
+        http.request.method = method,
+        http.route = route,
+        http.response.status_code = Empty,
+        url.scheme = "https",
+        url.path = request.uri().path(),
+        network.protocol.version = match request.version() {
+            Version::HTTP_2 => "2",
+            _ => "1.1",
+        },
+    );
+    let response = next.run(request).instrument(span.clone()).await;
+    let status = response.status();
+    span.record("http.response.status_code", status.as_u16());
+    // Only what's wrong with the gateway. A bad request is the caller's failure.
+    if status.is_server_error() {
+        meh_telemetry::failed(&span, status.as_str());
+    }
+    response
+}
+
+async fn nothing_here() -> Response {
+    let error = "the gateway doesn't know that request. It may need an update".to_owned();
+    let moved = None;
+    (StatusCode::NOT_FOUND, Json(Problem { error, moved })).into_response()
+}
+
+async fn pair_start(
+    State(gateway): State<Gateway>,
+    Json(start): Json<PairStart>,
+) -> Result<Response> {
+    Ok(Json(gateway.pair_start(&start)?).into_response())
+}
+
+async fn pair_finish(
+    State(gateway): State<Gateway>,
+    Json(finish): Json<PairFinish>,
+) -> Result<Response> {
+    Ok(Json(gateway.pair_finish(&finish)?).into_response())
+}
+
+async fn challenge(State(gateway): State<Gateway>) -> Response {
+    Json(gateway.challenge()).into_response()
+}
+
+async fn sign_in(State(gateway): State<Gateway>, Json(sign_in): Json<SignIn>) -> Result<Response> {
+    Ok(Json(gateway.sign_in(&sign_in)?).into_response())
+}
+
+async fn new_code(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Json(want): Json<WantCode>,
+) -> Result<Response> {
+    gateway.asked_for_code(device);
+    let Some(code) = want.code else {
+        return Ok(Json(gateway.new_code()).into_response());
+    };
+    gateway.accept_code(code.parse()?);
+    Ok(Json(()).into_response())
+}
+
+async fn index(State(gateway): State<Gateway>, _: Caller) -> Response {
+    Json(gateway.index()).into_response()
+}
+
+async fn change(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Json(changes): Json<Vec<Signed>>,
+) -> Result<Json<()>> {
+    gateway.change(device, &changes).map(Json)
+}
+
+#[derive(Deserialize)]
+struct Limit {
+    #[serde(default = "Limit::usual")]
+    limit: u32,
+}
+
+impl Limit {
+    fn usual() -> u32 {
+        200
+    }
+}
+
+async fn audit(
+    State(gateway): State<Gateway>,
+    _: Caller,
+    Query(Limit { limit }): Query<Limit>,
+) -> Result<Response> {
+    Ok(Json(gateway.audited(limit)?).into_response())
+}
+
+async fn start(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Json(start): Json<StartThread>,
+) -> Result<Json<Value>> {
+    gateway.start(device, start).await.map(Json)
+}
+
+async fn command(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path(thread): Path<ThreadId>,
+    Json(command): Json<ThreadCommand>,
+) -> Result<Json<Value>> {
+    gateway.command(device, thread, command).await.map(Json)
+}
+
+async fn worker(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path(worker): Path<DeviceId>,
+    Json(command): Json<WorkerCommand>,
+) -> Result<Json<Value>> {
+    gateway.ask_worker(device, worker, command).await.map(Json)
+}
+
+async fn move_gateway(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Json(MoveGateway { to }): Json<MoveGateway>,
+) -> Result<Json<Moved>> {
+    // On its own, because it mustn't stop halfway if the app goes away.
+    let moving = tokio::spawn(moving::hand_over(gateway, device, to));
+    let moved = moving.await.map_err(io::Error::other)?;
+    moved.map(Json)
+}
+
+async fn set_secret(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path(project): Path<ProjectId>,
+    Json(secret): Json<SetSecret>,
+) -> Result<Json<()>> {
+    gateway
+        .set_secret(device, project, &secret.name, &secret.value)
+        .map(Json)
+}
+
+async fn begin_chatgpt(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Json(start): Json<StartChatGpt>,
+) -> Result<Json<ChatGptStarted>> {
+    gateway.begin_chatgpt(device, start).await.map(Json)
+}
+
+async fn finish_chatgpt(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Json(finish): Json<FinishChatGpt>,
+) -> Result<Json<Value>> {
+    gateway.finish_chatgpt(device, finish).await.map(Json)
+}
+
+#[derive(Deserialize)]
+struct After {
+    #[serde(default)]
+    after: u64,
+}
+
+async fn log(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path(thread): Path<ThreadId>,
+    Query(After { after }): Query<After>,
+    Query(Limit { limit }): Query<Limit>,
+) -> Result<Json<Vec<Event>>> {
+    gateway
+        .events(device, thread, after, limit as usize)
+        .await
+        .map(Json)
+}
+
+async fn blob(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path((thread, blob)): Path<(ThreadId, BlobId)>,
+) -> Result<Response> {
+    let reply = gateway.blob(device, thread, blob).await?;
+    let blob: BlobReply =
+        serde_json::from_value(reply).map_err(|e| GatewayError::Worker(e.to_string()))?;
+    let mut headers = HeaderMap::new();
+    // A type that isn't valid in a header is just bytes. Never sniffed, because
+    // agents make these.
+    let mime = blob
+        .mime
+        .parse()
+        .unwrap_or(header::HeaderValue::from_static("application/octet-stream"));
+    headers.insert(header::CONTENT_TYPE, mime);
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        header::HeaderValue::from_static("nosniff"),
+    );
+    // A blob never changes.
+    let forever = header::HeaderValue::from_static("private, max-age=31536000, immutable");
+    headers.insert(header::CACHE_CONTROL, forever);
+    Ok((headers, Body::from(blob.bytes.0)).into_response())
+}
+
+// Streams.
+
+/// A receiver as the stream axum wants.
+struct Received(mpsc::Receiver<Sent>);
+
+impl futures_core::Stream for Received {
+    type Item = std::result::Result<Sent, Infallible>;
+
+    fn poll_next(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.0.poll_recv(context).map(|sent| sent.map(Ok))
+    }
+}
+
+fn sent(message: &impl Serialize) -> Sent {
+    Sent::default().data(serde_json::to_string(message).expect("messages always serialize"))
+}
+
+fn stream(received: mpsc::Receiver<Sent>) -> Response {
+    Sse::new(Received(received))
+        .keep_alive(KeepAlive::new().interval(KEEP_ALIVE))
+        .into_response()
+}
+
+async fn news(State(gateway): State<Gateway>, Caller(device): Caller) -> Response {
+    let (out, received) = mpsc::channel(64);
+    let mut session = gateway.session(device);
+    tokio::spawn(async move {
+        let follow = async {
+            loop {
+                let (index, mut news) = gateway.news();
+                if out
+                    .send(sent(&News::All {
+                        index: Box::new(index),
+                    }))
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+                loop {
+                    let news = tokio::select! {
+                        news = news.recv() => news,
+                        () = out.closed() => return,
+                    };
+                    match news {
+                        Ok((to, _)) if to.is_some_and(|to| to != device) => {}
+                        Ok((_, news)) if out.send(sent(&news)).await.is_err() => return,
+                        Ok(_) => {}
+                        // Too slow to keep up: start over with everything.
+                        Err(broadcast::error::RecvError::Lagged(_)) => break,
+                        Err(broadcast::error::RecvError::Closed) => return,
+                    }
+                }
+            }
+        };
+        tokio::select! {
+            () = follow => {}
+            _ = session.changed() => {}
+        }
+    });
+    stream(received)
+}
+
+async fn events(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path(thread): Path<ThreadId>,
+    Query(After { after }): Query<After>,
+) -> Result<Response> {
+    gateway.worker_of(thread)?;
+    let (out, received) = mpsc::channel(64);
+    let (news_out, mut news) = mpsc::channel(64);
+    let mut session = gateway.session(device);
+    tokio::spawn(async move {
+        let send = async {
+            while let Some(news) = news.recv().await {
+                if out.send(sent(&news)).await.is_err() {
+                    return;
+                }
+            }
+        };
+        tokio::select! {
+            result = gateway.follow(device, thread, after, news_out) => {
+                if let Err(error) = result {
+                    tracing::warn!("exception.message" = %error, "gen_ai.conversation.id" = %thread, "stopped following a thread");
+                }
+            }
+            () = send => {}
+            // A quiet thread sends nothing that would show the app has left.
+            () = out.closed() => {}
+            _ = session.changed() => {}
+        }
+    });
+    Ok(stream(received))
+}
+
+async fn terminal(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path(terminal): Path<String>,
+) -> Response {
+    let (out, received) = mpsc::channel(64);
+    let mut output = gateway.terminal(&terminal);
+    let mut session = gateway.session(device);
+    tokio::spawn(async move {
+        loop {
+            let bytes = tokio::select! {
+                bytes = output.recv() => bytes,
+                () = out.closed() => return,
+                _ = session.changed() => return,
+            };
+            // After falling behind, the app reads the whole screen again.
+            let Ok(bytes) = bytes else { return };
+            if out.send(sent(&bytes)).await.is_err() {
+                return;
+            }
+        }
+    });
+    stream(received)
+}
+
+// Worker links.
+
+async fn orders(State(gateway): State<Gateway>, Caller(worker): Caller) -> Response {
+    let (out, received) = mpsc::channel(64);
+    let mut session = gateway.session(worker);
+    let (link, mut orders) = gateway.link(worker);
+    tokio::spawn(async move {
+        let follow = async {
+            if out
+                .send(sent(&Linked {
+                    link,
+                    release: env!("CARGO_PKG_VERSION").to_owned(),
+                }))
+                .await
+                .is_err()
+            {
+                return;
+            }
+            loop {
+                let order = tokio::select! {
+                    order = orders.recv() => order,
+                    () = out.closed() => return,
+                };
+                let Some(order) = order else { return };
+                if out.send(sent(&order)).await.is_err() {
+                    return;
+                }
+            }
+        };
+        tokio::select! {
+            () = follow => {}
+            _ = session.changed() => {}
+        }
+        gateway.unlink(worker, link);
+    });
+    stream(received)
+}
+
+/// `false` tells the worker that its link was replaced, so it must connect again.
+async fn reports(
+    State(gateway): State<Gateway>,
+    Caller(worker): Caller,
+    body: Body,
+) -> Result<Json<bool>> {
+    // A report this version doesn't know is skipped, not fatal: workers update on
+    // their own (ON6).
+    #[derive(Deserialize)]
+    struct Loose {
+        link: u64,
+        reports: Vec<Value>,
+    }
+    let Loose { link, reports } =
+        serde_json::from_slice(&body).map_err(|e| GatewayError::Worker(e.to_string()))?;
+    let known = |report| serde_json::from_value::<Report>(report).ok();
+    let reports = reports.into_iter().filter_map(known).collect();
+    gateway.report(worker, link, reports).map(Json)
+}
+
+// TLS.
+
+/// Accepts connections and finishes their TLS handshake on the side, so one slow
+/// or hostile client can't hold up the rest.
+struct Encrypted {
+    ready: mpsc::Receiver<(TlsStream<TcpStream>, SocketAddr)>,
+    address: SocketAddr,
+}
+
+impl Listener for Encrypted {
+    type Io = TlsStream<TcpStream>;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        match self.ready.recv().await {
+            Some(connection) => connection,
+            None => std::future::pending().await,
+        }
+    }
+
+    fn local_addr(&self) -> io::Result<SocketAddr> {
+        Ok(self.address)
+    }
+}
+
+fn encrypt(listener: TcpListener, tls: TlsAcceptor) -> io::Result<Encrypted> {
+    let address = listener.local_addr()?;
+    let (out, ready) = mpsc::channel(64);
+    tokio::spawn(async move {
+        loop {
+            let (socket, from) = match listener.accept().await {
+                Ok(connection) => connection,
+                Err(error) => {
+                    // Out of file handles, say. Trying again at once would spin.
+                    tracing::error!("exception.message" = %error, "couldn't accept a connection");
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    continue;
+                }
+            };
+            let (tls, out) = (tls.clone(), out.clone());
+            tokio::spawn(async move {
+                let _ = socket.set_nodelay(true);
+                let handshake = tokio::time::timeout(HANDSHAKE, tls.accept(socket)).await;
+                if let Ok(Ok(encrypted)) = handshake {
+                    let _ = out.send((encrypted, from)).await;
+                }
+            });
+        }
+    });
+    Ok(Encrypted { ready, address })
+}
+
+/// Listen on exactly these addresses (T9). Returns once it's listening.
+pub async fn serve(gateway: Gateway, addresses: &[SocketAddr]) -> io::Result<Vec<SocketAddr>> {
+    if let Some(open) = addresses
+        .iter()
+        .find(|address| address.ip().is_unspecified())
+    {
+        let error = format!("{open} would listen on every network. Name the address to use");
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, error));
+    }
+    let mut tls = gateway
+        .certificate()
+        .server_config()
+        .map_err(io::Error::other)?;
+    tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    let tls = TlsAcceptor::from(Arc::new(tls));
+    let mut listening = vec![];
+    for address in addresses {
+        let encrypted = encrypt(TcpListener::bind(address).await?, tls.clone())?;
+        listening.push(encrypted.address);
+        let router = router(gateway.clone());
+        tokio::spawn(async move { axum::serve(encrypted, router).await });
+    }
+    Ok(listening)
+}
+
+/// Notice workers whose connection died without saying so.
+pub async fn drop_silent(gateway: Gateway) {
+    loop {
+        tokio::time::sleep(KEEP_ALIVE).await;
+        gateway.drop_silent();
+    }
+}
+
+/// Tokens for ChatGPT last an hour.
+pub async fn renew_chatgpts(gateway: Gateway) {
+    loop {
+        gateway.renew_chatgpts().await;
+        tokio::time::sleep(Duration::from_secs(60)).await;
+    }
+}

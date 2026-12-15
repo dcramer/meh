@@ -1,0 +1,37 @@
+pub mod adapter;
+pub mod cli;
+pub mod config;
+pub mod daemon;
+pub mod desk;
+pub mod doctor;
+pub mod door;
+pub mod elsewhere;
+pub mod follow;
+pub mod gateway;
+pub mod github;
+pub mod install;
+pub mod janitor;
+pub mod link;
+pub mod moving;
+pub mod panels;
+pub mod processes;
+pub mod proxy;
+pub mod prs;
+pub mod rpc;
+pub mod secrets;
+pub mod service;
+pub mod store;
+pub mod tags;
+pub mod terminal;
+pub mod tools;
+pub mod traced;
+pub mod update;
+pub mod worker;
+pub mod worktree;
+
+fn now_ms() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}

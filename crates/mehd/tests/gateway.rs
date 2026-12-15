@@ -1,0 +1,1406 @@
+//! A gateway, a worker on "another computer", and apps, over real TLS on loopback.
+//! Only the agent is made up.
+
+use meh_link::{
+    api::{Index, Moved, NewCode, News, StartThread, ThreadCommand, ThreadNews},
+    client::{self, Client, ClientError, Paired, Stream},
+    keys::DeviceKey,
+    pairing::{Bytes, DeviceKind, Introduction},
+    shared::{Change, McpServer, Op, Signed, Where},
+};
+use meh_proto::{
+    content::Block,
+    event::{EventKind, ModelChoice, TurnEnd, Usage},
+    hlc::Clock,
+    id::{DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
+    profile::{Account, Harness},
+    thread::Mark,
+};
+use mehd::{
+    adapter::{Agent, Capabilities, Inspected, Launch, Launcher, Output, Reply, Running, SignIn},
+    config::{Config, Role},
+    desk::{Desk, Home},
+    gateway::{Gateway, http},
+    link,
+    store::Store,
+    tools::Tools,
+    worker::Worker,
+};
+use serde_json::{Value, json};
+use std::{path::PathBuf, process::Command, sync::Arc, time::Duration};
+use tokio::{sync::mpsc, task::JoinHandle, time::timeout};
+
+/// Repeats what it's told, one turn per message.
+struct Echo(mpsc::UnboundedSender<Output>);
+
+impl Agent for Echo {
+    fn session(&self) -> String {
+        "echo".into()
+    }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            steer: false,
+            fork: false,
+            switch_model: true,
+            subthreads: false,
+            quotas: false,
+            inline_apps: false,
+        }
+    }
+    fn send<'a>(&'a mut self, content: &'a [Block], _: &'a ModelChoice) -> Reply<'a, ()> {
+        let content = content.to_vec();
+        for kind in [
+            EventKind::TurnStarted,
+            EventKind::AgentMessage {
+                id: MessageId::new(1),
+                content,
+            },
+            EventKind::TurnFinished {
+                end: TurnEnd::Finished,
+                usage: Usage::default(),
+            },
+        ] {
+            let _ = self.0.send(Output::Event(kind));
+        }
+        Box::pin(async { Ok(()) })
+    }
+    fn steer<'a>(&'a self, _: &'a [Block]) -> Reply<'a, ()> {
+        Box::pin(async { Err("no".into()) })
+    }
+    fn interrupt(&self) -> Reply<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn answer(&self, _: QuestionId, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+struct Echoes;
+
+impl Launcher for Echoes {
+    fn launch(&self, _: Launch) -> Reply<'_, Running> {
+        let (say, outputs) = mpsc::unbounded_channel();
+        Box::pin(async { Ok((Box::new(Echo(say)) as Box<dyn Agent>, outputs)) })
+    }
+    fn set_profile(&self, _: ProfileId, _: Harness, _: SignIn) {}
+    fn inspect<'a>(&'a self, harness: Harness, _: &'a SignIn) -> Reply<'a, Inspected> {
+        let account = (harness == Harness::Codex).then(|| Account::Subscription {
+            email: Some("dana@acme.dev".into()),
+            plan: None,
+        });
+        Box::pin(async { Ok((account, vec![])) })
+    }
+    fn check_key<'a>(&'a self, _: Harness, key: &'a str) -> Reply<'a, ()> {
+        let works = key.starts_with("sk-good");
+        Box::pin(async move {
+            works
+                .then_some(())
+                .ok_or_else(|| "OpenAI says that key doesn't work".to_owned())
+        })
+    }
+    fn sign_in(
+        &self,
+        _: Harness,
+        _: Option<&std::path::Path>,
+    ) -> Result<mehd::adapter::Command, String> {
+        Err("nothing to sign in to".into())
+    }
+}
+
+struct Net {
+    dir: PathBuf,
+    gateway: Gateway,
+    address: String,
+}
+
+impl Net {
+    async fn new() -> Self {
+        Self::with_openai("http://127.0.0.1:1".to_owned()).await
+    }
+
+    async fn with_openai(openai: String) -> Self {
+        let dir = std::env::temp_dir().join(format!("meh-net-{}", ThreadId::new(1)));
+        std::fs::create_dir_all(dir.join("atlas")).unwrap();
+        let (own, key) = (DeviceId::new(1), DeviceKey::generate());
+        let gateway = Gateway::open_with(&dir.join("atlas"), own, key, "atlas", openai).unwrap();
+        let listening = http::serve(gateway.clone(), &["127.0.0.1:0".parse().unwrap()])
+            .await
+            .unwrap();
+        Self {
+            dir,
+            gateway,
+            address: listening[0].to_string(),
+        }
+    }
+
+    async fn join(&self, name: &str, kind: DeviceKind) -> Client {
+        let code = self.gateway.new_code().code.parse().unwrap();
+        let key = DeviceKey::generate();
+        let introduction = Introduction {
+            id: DeviceId::new(1),
+            key: key.public(),
+            name: name.into(),
+            kind,
+        };
+        let (paired, _) = client::pair(&self.address, &code, false, introduction)
+            .await
+            .unwrap();
+        Client::new(paired, key).unwrap()
+    }
+
+    fn desk(&self, own: DeviceId, name: &str) -> Desk {
+        let home = self.dir.join(name);
+        std::fs::create_dir_all(&home).unwrap();
+        let store = Store::open(&home.join("threads.db")).unwrap();
+        let launcher = Arc::new(Echoes);
+        let worker = Worker::start(store, launcher.clone()).unwrap();
+        Desk::new(own, Home(home), worker, launcher).unwrap()
+    }
+
+    /// The gateway's own computer, which runs threads too.
+    fn own_desk(&self) -> Desk {
+        let desk = self.desk(self.gateway.id(), "own");
+        tokio::spawn(link::stay_here(self.gateway.clone(), desk.clone()));
+        tokio::spawn(desk.clone().follow());
+        desk
+    }
+
+    fn repository(&self) -> PathBuf {
+        let repo = self.dir.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = "git init -q -b main && git -c user.name=T -c user.email=t@example.com \
+                   -c commit.gpgsign=false commit -q --allow-empty -m first";
+        assert!(
+            Command::new("sh")
+                .args(["-c", git])
+                .current_dir(&repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        repo
+    }
+}
+
+impl Drop for Net {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+async fn soon<T>(what: impl Future<Output = T>) -> T {
+    timeout(Duration::from_secs(10), what)
+        .await
+        .expect("took too long")
+}
+
+/// Read news until the index satisfies `wanted`.
+async fn until(news: &mut Stream<News>, index: &mut Index, wanted: impl Fn(&Index) -> bool) {
+    soon(async {
+        while !wanted(index) {
+            match news.next().await.unwrap() {
+                News::All { index: all } => *index = *all,
+                News::State { state, .. } => index.state = *state,
+                News::Thread { thread, listed } => drop(index.threads.insert(thread, *listed)),
+                News::ThreadGone { thread } => drop(index.threads.remove(&thread)),
+                News::Worker { worker, info } => drop(index.workers.insert(worker, *info)),
+                News::Quota { .. } | News::Alert { .. } | News::Moved { .. } => {}
+            }
+        }
+    })
+    .await;
+}
+
+/// The numbers and texts that arrive until the log has been quiet for a turn.
+async fn turn(events: &mut Stream<ThreadNews>, seen: &mut Vec<u64>) -> String {
+    let mut said = String::new();
+    soon(async {
+        loop {
+            let ThreadNews::Event { event } = events.next().await.unwrap() else {
+                continue;
+            };
+            seen.push(event.seq);
+            match event.kind {
+                EventKind::AgentMessage { content, .. } => {
+                    if let [Block::Text { text }] = content.as_slice() {
+                        said = text.clone();
+                    }
+                }
+                EventKind::TurnFinished { .. } => return,
+                _ => {}
+            }
+        }
+    })
+    .await;
+    said
+}
+
+struct Remote {
+    net: Net,
+    app: Client,
+    desk: Desk,
+    worker: DeviceId,
+    link: JoinHandle<Moved>,
+    client: Client,
+    project: ProjectId,
+    profile: ProfileId,
+}
+
+/// An app and a second computer, with a project and a profile on it.
+async fn remote() -> Remote {
+    remote_in(Net::new().await).await
+}
+
+async fn remote_in(net: Net) -> Remote {
+    let app = net.join("laptop", DeviceKind::App).await;
+    let client = net.join("gpu-01", DeviceKind::Computer).await;
+    let worker = client.paired().device;
+    let desk = net.desk(worker, "gpu-01");
+    let link = tokio::spawn(link::stay_linked(
+        client.clone(),
+        desk.clone(),
+        Default::default(),
+        |_| {},
+    ));
+
+    let (project, profile) = (ProjectId::new(1), ProfileId::new(1));
+    let account = Account::Subscription {
+        email: Some("dana@acme.dev".into()),
+        plan: None,
+    };
+    let mut clock = Clock::new(app.paired().device);
+    let index: Index = app.get("/v1/index").await.unwrap();
+    let now = index.newest.unwrap().ms;
+    clock.observe(index.newest.unwrap(), now).unwrap();
+    let ops = [
+        Op::Project {
+            id: project,
+            name: "api".into(),
+        },
+        Op::Profile {
+            id: profile,
+            harness: Harness::Codex,
+            account,
+        },
+        Op::ProjectProfile {
+            id: project,
+            profile: Some(profile),
+        },
+    ];
+    let changes: Vec<_> = ops
+        .map(|op| {
+            Signed::new(
+                &Change {
+                    stamp: clock.tick(now),
+                    op,
+                },
+                app.key(),
+            )
+        })
+        .into();
+    app.post::<()>("/v1/changes", &changes).await.unwrap();
+    Remote {
+        net,
+        app,
+        desk,
+        worker,
+        link,
+        client,
+        project,
+        profile,
+    }
+}
+
+impl Remote {
+    async fn ready(&self) -> (Stream<News>, Index) {
+        let mut news = self.app.stream::<News>("/v1/news").await.unwrap();
+        let mut index = Index::default();
+        let online = |index: &Index| index.workers.get(&self.worker).is_some_and(|w| w.online);
+        until(&mut news, &mut index, online).await;
+        let path = self.net.repository().display().to_string();
+        let found = serde_json::json!({"do": "find_accounts"});
+        self.app
+            .post::<Value>(&format!("/v1/workers/{}", self.worker), &found)
+            .await
+            .unwrap();
+        let checkout = serde_json::json!({"do": "checkout", "project": self.project, "path": path});
+        self.app
+            .post::<Value>(&format!("/v1/workers/{}", self.worker), &checkout)
+            .await
+            .unwrap();
+        let set_up = |index: &Index| {
+            let info = &index.workers[&self.worker];
+            info.projects.contains(&self.project) && info.profiles.contains(&self.profile)
+        };
+        until(&mut news, &mut index, set_up).await;
+        (news, index)
+    }
+
+    async fn start(&self, text: &str) -> ThreadId {
+        let start = StartThread {
+            id: ThreadId::new(1),
+            on: Where::Computer { id: self.worker },
+            project: self.project,
+            profile: self.profile,
+            choice: ModelChoice {
+                model: "m".into(),
+                effort: None,
+            },
+            content: vec![Block::text(text)],
+            parent: None,
+            title: None,
+        };
+        let id: ThreadId = self.app.post("/v1/threads", &start).await.unwrap();
+        assert_eq!(id, start.id);
+        // An app that lost the reply asks again.
+        assert_eq!(
+            self.app
+                .post::<ThreadId>("/v1/threads", &start)
+                .await
+                .unwrap(),
+            id
+        );
+        id
+    }
+
+    async fn send(&self, thread: ThreadId, text: &str) -> Result<Value, ClientError> {
+        let command = ThreadCommand::Send {
+            content: vec![Block::text(text)],
+        };
+        self.app
+            .post(&format!("/v1/threads/{thread}"), &command)
+            .await
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_on_another_computer_from_start_to_catching_up() {
+    let mut remote = remote().await;
+    let (mut news, mut index) = remote.ready().await;
+    let thread = remote.start("one").await;
+    let path = format!("/v1/threads/{thread}/events");
+    let mut seen = vec![];
+    let mut events = remote.app.stream::<ThreadNews>(&path).await.unwrap();
+    assert_eq!(turn(&mut events, &mut seen).await, "one");
+    remote.send(thread, "two").await.unwrap();
+    assert_eq!(turn(&mut events, &mut seen).await, "two");
+    until(&mut news, &mut index, |index| {
+        index
+            .threads
+            .get(&thread)
+            .is_some_and(|t| t.summary.mark() == Mark::Idle)
+    })
+    .await;
+    assert_eq!(index.threads[&thread].worker, remote.worker);
+
+    // The laptop sleeps, and more happens meanwhile.
+    drop(events);
+    remote.send(thread, "three").await.unwrap();
+    let last = *seen.last().unwrap();
+    let mut events = remote
+        .app
+        .stream::<ThreadNews>(&format!("{path}?after={last}"))
+        .await
+        .unwrap();
+    assert_eq!(turn(&mut events, &mut seen).await, "three");
+
+    // The worker's network drops while this app is watching.
+    remote.link.abort();
+    let offline = |index: &Index| !index.workers[&remote.worker].online;
+    until(&mut news, &mut index, offline).await;
+    let refused = remote.send(thread, "lost").await.unwrap_err();
+    assert_eq!(refused.to_string(), "gpu-01 is offline");
+    assert!(index.threads.contains_key(&thread), "still listed");
+    // It carries on by itself, and nothing it did is missed once it's back.
+    let content = vec![Block::text("four")];
+    remote
+        .desk
+        .worker()
+        .send(thread, content, None)
+        .await
+        .unwrap();
+    remote.link = tokio::spawn(link::stay_linked(
+        remote.client.clone(),
+        remote.desk.clone(),
+        Default::default(),
+        |_| {},
+    ));
+    assert_eq!(turn(&mut events, &mut seen).await, "four");
+    let expected: Vec<u64> = (1..=seen.len() as u64).collect();
+    assert_eq!(seen, expected, "each event once, in order, none missing");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_computer_is_cut_off_at_once() {
+    let remote = remote().await;
+    let (mut news, mut index) = remote.ready().await;
+    let thread = remote.start("one").await;
+    until(&mut news, &mut index, |index| {
+        index.threads.contains_key(&thread)
+    })
+    .await;
+    let mut own = remote.client.stream::<News>("/v1/news").await.unwrap();
+    own.next().await.unwrap();
+
+    remote
+        .net
+        .gateway
+        .set(Op::DeviceGone { id: remote.worker })
+        .unwrap();
+    until(&mut news, &mut index, |index| {
+        !index.state.devices.contains_key(&remote.worker) && index.threads.is_empty()
+    })
+    .await;
+    // Its open stream ends, and its key no longer gets it a token.
+    soon(async { while own.next().await.is_ok() {} }).await;
+    let refused = remote.client.get::<Index>("/v1/index").await.unwrap_err();
+    assert!(
+        matches!(refused, ClientError::Refused { status: 403, .. }),
+        "{refused}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_is_only_open_while_an_app_shows_it() {
+    let remote = remote().await;
+    let (mut news, mut index) = remote.ready().await;
+    let thread = remote.start("one").await;
+    until(&mut news, &mut index, |index| {
+        index.threads.contains_key(&thread)
+    })
+    .await;
+    let open = async |wanted: bool| {
+        soon(async {
+            while remote.desk.is_open(thread) != wanted {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+    };
+    let path = format!("/v1/threads/{thread}/events");
+    let mut stream = remote.client.stream::<ThreadNews>(&path).await.unwrap();
+    open(true).await;
+    while stream.next().await.unwrap() != ThreadNews::CaughtUp {}
+    drop(stream);
+    // Nothing happens in it that would tell the gateway.
+    open(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gateway_that_moves_is_found_again() {
+    let net = Net::new().await;
+    let key = DeviceKey::generate();
+    let code = net.gateway.new_code().code.parse().unwrap();
+    let introduction = Introduction {
+        id: DeviceId::new(1),
+        key: key.public(),
+        name: "gpu-01".into(),
+        kind: DeviceKind::Computer,
+    };
+    let (paired, _) = client::pair(&net.address, &code, false, introduction)
+        .await
+        .unwrap();
+    let client = Client::new(paired.clone(), key.clone()).unwrap();
+    let (tell, mut told) = mpsc::unbounded_channel();
+    let desk = net.desk(paired.device, "gpu-01");
+    let first = tokio::spawn(link::stay_linked(
+        client.clone(),
+        desk,
+        Default::default(),
+        move |addresses| drop(tell.send(addresses)),
+    ));
+
+    // It gets another address, and says so while the old one still works.
+    let new = http::serve(net.gateway.clone(), &["127.0.0.1:0".parse().unwrap()])
+        .await
+        .unwrap()[0]
+        .to_string();
+    let certificate = Bytes(net.gateway.certificate().fingerprint().to_vec());
+    let moved = Op::Gateway {
+        id: net.gateway.id(),
+        addresses: vec![new.clone()],
+        certificate,
+    };
+    net.gateway.set(moved).unwrap();
+    let known = soon(told.recv()).await.unwrap();
+    assert_eq!(known, [net.address.clone(), new.clone()]);
+    first.abort();
+
+    // The old one is gone by the next start.
+    let nowhere = "127.0.0.1:1".to_owned();
+    let addresses = vec![nowhere.clone(), new.clone()];
+    let client = Client::new(
+        Paired {
+            addresses,
+            ..paired
+        },
+        key,
+    )
+    .unwrap();
+    soon(client.get::<Index>("/v1/index")).await.unwrap();
+    assert_eq!(client.addresses(), [new, nowhere]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_computer_can_join_again() {
+    let net = Net::new().await;
+    let home = Home(net.dir.join("again"));
+    let mut config = Config::load(&home).unwrap();
+    let mut join = async || {
+        let code = net.gateway.new_code().code.parse().unwrap();
+        config.role = Role::Undecided;
+        config
+            .join(&home, &net.address, Some(&code), |_| {})
+            .await
+            .unwrap();
+        config.device
+    };
+    let first = join().await;
+    net.gateway.set(Op::DeviceGone { id: first }).unwrap();
+    let second = join().await;
+    let devices = net.gateway.index().state.devices;
+    assert!(!devices.contains_key(&first) && devices.contains_key(&second));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn computers_with_one_name_are_told_apart() {
+    let net = Net::new().await;
+    for kind in [DeviceKind::Computer, DeviceKind::Computer, DeviceKind::App] {
+        net.join("atlas", kind).await;
+    }
+    let devices = net.gateway.index().state.devices;
+    let mut names: Vec<_> = devices
+        .values()
+        .map(|d| (d.kind, d.name.as_str()))
+        .collect();
+    names.sort_by_key(|(kind, name)| (*kind == DeviceKind::App, *name));
+    // An app has its computer's name, and says that it's an app.
+    let expected = [
+        (DeviceKind::Computer, "atlas"),
+        (DeviceKind::Computer, "atlas 2"),
+        (DeviceKind::Computer, "atlas 3"),
+        (DeviceKind::App, "atlas"),
+    ];
+    assert_eq!(names, expected);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_deleted_while_its_computer_is_off_goes_when_it_is_back() {
+    let mut remote = remote().await;
+    let (mut news, mut index) = remote.ready().await;
+    let thread = remote.start("one").await;
+    until(&mut news, &mut index, |index| {
+        index.threads.contains_key(&thread)
+    })
+    .await;
+    remote.link.abort();
+    until(&mut news, &mut index, |index| {
+        !index.workers[&remote.worker].online
+    })
+    .await;
+    let path = format!("/v1/threads/{thread}");
+    remote
+        .app
+        .post::<Value>(&path, &ThreadCommand::Delete)
+        .await
+        .unwrap();
+    until(&mut news, &mut index, |index| index.threads.is_empty()).await;
+    assert!(remote.desk.worker().summary(thread).is_ok(), "not yet");
+    remote.link = tokio::spawn(link::stay_linked(
+        remote.client.clone(),
+        remote.desk.clone(),
+        Default::default(),
+        |_| {},
+    ));
+    soon(async {
+        while remote.desk.worker().summary(thread).is_ok() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn strangers_get_nothing() {
+    let net = Net::new().await;
+    let NewCode { code, .. } = net.gateway.new_code();
+    let key = DeviceKey::generate();
+    let introduction = |name: &str| Introduction {
+        id: DeviceId::new(1),
+        key: key.public(),
+        name: name.into(),
+        kind: DeviceKind::App,
+    };
+    let wrong = if code == "AAAAAA" { "BBBBBB" } else { "AAAAAA" };
+    let refused = client::pair(
+        &net.address,
+        &wrong.parse().unwrap(),
+        false,
+        introduction("x"),
+    )
+    .await;
+    assert!(refused.is_err());
+    let right = code.parse().unwrap();
+    let (paired, _) = client::pair(&net.address, &right, false, introduction("y"))
+        .await
+        .unwrap();
+    let again = client::pair(&net.address, &right, false, introduction("z")).await;
+    assert!(again.is_err(), "a code works once");
+
+    // Knowing about a device isn't being it.
+    let thief = Client::new(paired.clone(), DeviceKey::generate()).unwrap();
+    let refused = thief.get::<Index>("/v1/index").await.unwrap_err();
+    assert!(
+        matches!(refused, ClientError::Refused { status: 403, .. }),
+        "{refused}"
+    );
+    // Another gateway at the same address.
+    let other = Paired {
+        certificate: Bytes(vec![0; 32]),
+        ..paired
+    };
+    let refused = Client::new(other, key)
+        .unwrap()
+        .get::<Index>("/v1/index")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(refused, ClientError::WrongGateway { .. }),
+        "{refused}"
+    );
+
+    let everywhere = http::serve(net.gateway.clone(), &["0.0.0.0:0".parse().unwrap()]).await;
+    assert!(everywhere.is_err(), "never on every network");
+}
+
+fn git(folder: &std::path::Path, line: &str) -> String {
+    let script =
+        format!("git -c user.name=T -c user.email=t@example.com -c commit.gpgsign=false {line}");
+    let output = Command::new("sh")
+        .args(["-c", &script])
+        .current_dir(folder)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{line}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// Everything said to a thread's agent so far.
+fn told(desk: &Desk, thread: ThreadId) -> String {
+    let events = desk.worker().after(thread, 0, 1000).unwrap();
+    events
+        .iter()
+        .map(|event| format!("{:?}\n", event.kind))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_works_with_a_subthread_on_another_computer() {
+    let remote = remote().await;
+    let (_, _) = remote.ready().await;
+    let (here, there, gateway) = (
+        remote.net.own_desk(),
+        remote.desk.clone(),
+        remote.net.gateway.clone(),
+    );
+    tokio::spawn(there.clone().follow());
+    // Two clones of one remote, as two computers would have.
+    let origin = remote.net.dir.join("origin.git");
+    git(&remote.net.dir, "clone -q --bare repo origin.git");
+    git(&remote.net.dir, "clone -q origin.git own-repo");
+    git(
+        &remote.net.dir.join("repo"),
+        &format!("remote add origin {}", origin.display()),
+    );
+    let ready = async {
+        loop {
+            let index = gateway.index();
+            let info = index.workers.get(&here.own());
+            if info.is_some_and(|w| {
+                w.online
+                    && w.projects.contains(&remote.project)
+                    && w.profiles.contains(&remote.profile)
+            }) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let own = format!("/v1/workers/{}", here.own());
+    soon(async {
+        while !gateway
+            .index()
+            .workers
+            .get(&here.own())
+            .is_some_and(|w| w.online)
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    remote
+        .app
+        .post::<Value>(&own, &json!({"do": "find_accounts"}))
+        .await
+        .unwrap();
+    let path = remote.net.dir.join("own-repo").display().to_string();
+    let checkout = json!({"do": "checkout", "project": remote.project, "path": path});
+    remote.app.post::<Value>(&own, &checkout).await.unwrap();
+    soon(ready).await;
+    // Neither was told the remote, but a checkout has it.
+    let origin = Some(origin.display().to_string());
+    soon(async {
+        while gateway.index().state.projects[&remote.project].remote != origin {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    gateway
+        .set(Op::DeviceTag {
+            id: remote.worker,
+            tag: "big".into(),
+            on: true,
+        })
+        .unwrap();
+
+    let start = StartThread {
+        id: ThreadId::new(1),
+        on: Where::Computer { id: here.own() },
+        project: remote.project,
+        profile: remote.profile,
+        choice: ModelChoice {
+            model: "m".into(),
+            effort: None,
+        },
+        content: vec![Block::text("Parent")],
+        parent: None,
+        title: Some("Parent".into()),
+    };
+    let parent: ThreadId = remote.app.post("/v1/threads", &start).await.unwrap();
+    let folder = here.worker().local(parent).unwrap().worktree.path;
+    std::fs::write(folder.join("plan"), "plan").unwrap();
+    git(
+        &folder,
+        "add plan && git -c user.name=T -c user.email=t@example.com -c commit.gpgsign=false commit -qm plan",
+    );
+
+    let tools = Tools::new();
+    tools.connect(here.clone());
+    let use_tool = |name: &'static str, arguments: Value| {
+        let tools = tools.clone();
+        async move { soon(tools.run(parent, name, arguments)).await }
+    };
+    let listed = use_tool("computers", json!({"tag": "Big"})).await.unwrap();
+    assert!(
+        listed.starts_with("gpu-01: online, 0 running. Tags: big, "),
+        "{listed}"
+    );
+    assert!(
+        listed.ends_with("Profiles that can run there: Codex"),
+        "{listed}"
+    );
+    let refused = use_tool("thread_start", json!({"prompt": "x", "on": "huge"}))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused,
+        "No computer is tagged huge. The computers tool lists what there is"
+    );
+    let started = use_tool("thread_start", json!({"prompt": "Train it", "on": "big"}))
+        .await
+        .unwrap();
+    assert!(
+        started.starts_with("Started \"Train it\" on gpu-01 as thread "),
+        "{started}"
+    );
+    let child = there.worker().all().unwrap().into_keys().next().unwrap();
+    assert!(
+        here.worker().summary(child).is_err(),
+        "it isn't on this computer"
+    );
+    let its = there.worker().local(child).unwrap().worktree.path;
+    assert!(
+        its.join("plan").exists(),
+        "it starts from the parent's commits"
+    );
+
+    let waited = use_tool("thread_wait", json!({"threads": [child]}))
+        .await
+        .unwrap();
+    assert!(
+        waited.contains(
+            "finished. It runs on gpu-01. Its commits are here as computers/gpu-01/train-it."
+        ),
+        "{waited}"
+    );
+    // It does some work, then finishes another turn while the parent is idle.
+    std::fs::write(its.join("model"), "weights").unwrap();
+    git(
+        &its,
+        "add model && git -c user.name=T -c user.email=t@example.com -c commit.gpgsign=false commit -qm model",
+    );
+    use_tool("thread_send", json!({"thread": child, "message": "Again"}))
+        .await
+        .unwrap();
+    soon(async {
+        while told(&here, parent).matches("SubthreadFinished").count() < 2 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    git(&folder, "merge -q computers/gpu-01/train-it");
+    assert!(folder.join("model").exists(), "its commits came back");
+    let read = use_tool("thread_read", json!({"thread": child}))
+        .await
+        .unwrap();
+    assert!(
+        read.contains("model +1 -0") && read.contains("It runs on gpu-01"),
+        "{read}"
+    );
+    let list = use_tool("thread_list", json!({})).await.unwrap();
+    assert!(
+        list.ends_with("\"Train it\": finished, on gpu-01"),
+        "{list}"
+    );
+
+    // A child goes along when its parent is archived, even if it was away then.
+    remote.link.abort();
+    soon(async {
+        while gateway.index().workers[&remote.worker].online {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    remote
+        .app
+        .post::<Value>(&format!("/v1/threads/{parent}"), &ThreadCommand::Archive)
+        .await
+        .unwrap();
+    let refused = use_tool("thread_send", json!({"thread": child, "message": "x"}))
+        .await
+        .unwrap_err();
+    assert_eq!(refused, "gpu-01 is offline");
+    tokio::spawn(link::stay_linked(
+        remote.client.clone(),
+        there.clone(),
+        Default::default(),
+        |_| {},
+    ));
+    soon(async {
+        while there.worker().summary(child).unwrap().archived.is_none() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        while gateway.index().threads[&child].summary.archived.is_none() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+
+    // And it comes back, and goes for good, with it.
+    let path = format!("/v1/threads/{parent}");
+    remote
+        .app
+        .post::<Value>(&path, &ThreadCommand::Restore)
+        .await
+        .unwrap();
+    assert!(there.worker().summary(child).unwrap().archived.is_none());
+    remote
+        .app
+        .post::<Value>(&path, &ThreadCommand::Delete)
+        .await
+        .unwrap();
+    assert!(here.worker().summary(parent).is_err() && there.worker().summary(child).is_err());
+    soon(async {
+        while !gateway.index().threads.is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_refuses_profiles_that_may_not_run_there() {
+    let remote = remote().await;
+    let (_, _) = remote.ready().await;
+    let gateway = &remote.net.gateway;
+    let start = |on: Where| StartThread {
+        id: ThreadId::new(1),
+        on,
+        project: remote.project,
+        profile: remote.profile,
+        choice: ModelChoice {
+            model: "m".into(),
+            effort: None,
+        },
+        content: vec![Block::text("Hi")],
+        parent: None,
+        title: None,
+    };
+    let refused = async |on: Where| {
+        let result = remote.app.post::<ThreadId>("/v1/threads", &start(on)).await;
+        result.unwrap_err().to_string()
+    };
+    gateway
+        .set(Op::ProfileRunsOn {
+            id: remote.profile,
+            tag: Some("work".into()),
+        })
+        .unwrap();
+    assert_eq!(
+        refused(Where::Anywhere).await,
+        "Codex only runs on work computers"
+    );
+    // Even if a gateway were to ask for it anyway.
+    let own = Where::Computer { id: remote.worker };
+    let settled = async {
+        while remote.desk.state().profiles[&remote.profile]
+            .runs_on
+            .is_none()
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    soon(settled).await;
+    let direct = remote.desk.start(start(own.clone()), None, None).await;
+    assert_eq!(direct.unwrap_err(), "Codex only runs on work computers");
+    gateway
+        .set(Op::DeviceTag {
+            id: remote.worker,
+            tag: "work".into(),
+            on: true,
+        })
+        .unwrap();
+    gateway
+        .set(Op::DeviceReserved {
+            id: remote.worker,
+            reserved: true,
+        })
+        .unwrap();
+    remote
+        .app
+        .post::<ThreadId>("/v1/threads", &start(Where::Tag { tag: "work".into() }))
+        .await
+        .unwrap();
+    gateway
+        .set(Op::ProfileRunsOn {
+            id: remote.profile,
+            tag: None,
+        })
+        .unwrap();
+    assert_eq!(refused(own).await, "gpu-01 is reserved for other profiles");
+}
+
+/// The gateway keeps a key for as long as its profile is there, and every computer that may
+/// run it can. None of them writes it down.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_typed_once_works_on_every_computer() {
+    let remote = remote().await;
+    let (mut news, mut index) = remote.ready().await;
+    let gateway = &remote.net.gateway;
+    let kept = |word: &str| {
+        let file = remote.net.dir.join("atlas/secrets.json");
+        std::fs::read_to_string(file).is_ok_and(|text| text.contains(word))
+    };
+    let order = format!("/v1/workers/{}", remote.worker);
+    let set_key = |key: &str| json!({"do": "set_key", "harness": "codex", "key": key});
+
+    let (bad, good) = (set_key("sk-made-up"), set_key("sk-good-4f2a"));
+    let refused = remote.app.post::<Value>(&order, &bad).await;
+    assert_eq!(
+        refused.unwrap_err().to_string(),
+        "OpenAI says that key doesn't work"
+    );
+    let found = remote.app.post::<Value>(&order, &good).await;
+    assert!(!found.unwrap().to_string().contains("sk-good"));
+    assert!(!kept("sk-good-4f2a"), "no profile uses it yet");
+
+    let id = ProfileId::new(1);
+    let (harness, account) = (Harness::Codex, Account::key("sk-good-4f2a"));
+    gateway
+        .set(Op::Profile {
+            id,
+            harness,
+            account,
+        })
+        .unwrap();
+    let has = |worker: DeviceId| {
+        move |index: &Index| {
+            let info = index.workers.get(&worker);
+            info.is_some_and(|info| info.online && info.profiles.contains(&id))
+        }
+    };
+    until(&mut news, &mut index, has(remote.worker)).await;
+    assert!(kept("sk-good-4f2a"));
+
+    // This one joins later, and nobody signs in there.
+    let own = remote.net.own_desk();
+    until(&mut news, &mut index, has(own.own())).await;
+
+    let limited = |tag: Option<&str>| {
+        let tag = tag.map(str::to_owned);
+        gateway.set(Op::ProfileRunsOn { id, tag }).unwrap();
+    };
+    limited(Some("work"));
+    until(&mut news, &mut index, |index| !has(own.own())(index)).await;
+    limited(None);
+    until(&mut news, &mut index, has(own.own())).await;
+
+    // The app asks for a secret as it adds the server, so it may come first.
+    let secret = json!({"name": "TOKEN", "value": "hush"});
+    let path = format!("/v1/projects/{}/secrets", remote.project);
+    remote.app.post::<()>(&path, &secret).await.unwrap();
+    assert!(!kept("hush"), "no server uses it yet");
+    let docs = |server| Op::ProjectServer {
+        id: remote.project,
+        name: "docs".into(),
+        server,
+    };
+    let server = McpServer::Command {
+        command: "docs".into(),
+        args: vec![],
+        secrets: vec!["TOKEN".to_owned()],
+    };
+    gateway.set(docs(Some(server))).unwrap();
+    assert!(kept("hush"));
+    let thread = remote.start("Hello").await;
+    soon(async {
+        while remote.desk.mcp_server(thread, "docs").is_err() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    let setup = remote.desk.mcp_server(thread, "docs").unwrap();
+    assert_eq!(setup.secrets["TOKEN"], "hush");
+
+    for computer in ["gpu-01", "own"] {
+        let written = Command::new("grep")
+            .args(["-rlaE", "sk-good-4f2a|hush"])
+            .arg(remote.net.dir.join(computer))
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&written.stdout), "", "{computer}");
+    }
+    gateway.set(Op::ProfileGone { id }).unwrap();
+    gateway.set(docs(None)).unwrap();
+    assert!(!kept("sk-good-4f2a") && !kept("hush"));
+}
+
+/// OpenAI's side of "Sign in with ChatGPT", as its docs describe it.
+mod openai {
+    use aws_lc_rs::{
+        rand::SystemRandom,
+        rsa::{KeyPair, KeySize},
+        signature::{KeyPair as _, RSA_PKCS1_SHA256},
+    };
+    use axum::{Json, Router, extract::State, http::StatusCode, routing::get, routing::post};
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use serde_json::{Value, json};
+    use sha2::{Digest, Sha256};
+    use std::{
+        collections::BTreeMap,
+        sync::{Arc, Mutex},
+    };
+
+    pub type Fields = BTreeMap<String, String>;
+
+    #[derive(Clone)]
+    pub struct OpenAi {
+        pub at: String,
+        key: Arc<KeyPair>,
+        /// Not one of those it publishes.
+        strange: Arc<KeyPair>,
+        pub how: Arc<Mutex<How>>,
+    }
+
+    #[derive(Default)]
+    pub struct How {
+        /// What the browser's page was asked, for the exchange to check.
+        pub asked: Fields,
+        pub subject: String,
+        pub forged: bool,
+        pub without_plan: bool,
+        pub over: bool,
+        pub refresh: Option<String>,
+        pub issued: u32,
+        pub revoked: Vec<String>,
+    }
+
+    pub fn fields(text: &str) -> Fields {
+        url::form_urlencoded::parse(text.as_bytes())
+            .into_owned()
+            .collect()
+    }
+
+    impl OpenAi {
+        pub async fn start() -> Self {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let key = || Arc::new(KeyPair::generate(KeySize::Rsa2048).unwrap());
+            let how = How {
+                subject: "person-1".into(),
+                ..How::default()
+            };
+            let openai = Self {
+                at: format!("http://{}", listener.local_addr().unwrap()),
+                key: key(),
+                strange: key(),
+                how: Arc::new(Mutex::new(how)),
+            };
+            let router = Router::new()
+                .route("/.well-known/openid-configuration", get(discovery))
+                .route("/keys", get(keys))
+                .route("/token", post(token))
+                .route("/revoke", post(revoke))
+                .with_state(openai.clone());
+            tokio::spawn(async move { axum::serve(listener, router).await });
+            openai
+        }
+
+        /// What the browser would come back with, once the person said yes.
+        pub fn approve(&self, url: &str) -> String {
+            let (page, query) = url.split_once('?').unwrap();
+            assert_eq!(page, format!("{}/authorize", self.at));
+            let asked = fields(query);
+            let back = format!(
+                "{}?code=one-time&state={}&client_id=oaiapp_one",
+                asked["redirect_uri"], asked["state"]
+            );
+            self.how.lock().unwrap().asked = asked;
+            back
+        }
+    }
+
+    async fn discovery(State(openai): State<OpenAi>) -> Json<Value> {
+        let at = &openai.at;
+        Json(
+            json!({"issuer": at, "authorization_endpoint": format!("{at}/authorize"),
+            "token_endpoint": format!("{at}/token"), "jwks_uri": format!("{at}/keys"),
+            "revocation_endpoint": format!("{at}/revoke")}),
+        )
+    }
+
+    async fn keys(State(openai): State<OpenAi>) -> Json<Value> {
+        // PKCS #1: a sequence of the modulus, after a zero, and the exponent.
+        let der = openai.key.public_key().as_ref();
+        let n = URL_SAFE_NO_PAD.encode(&der[9..265]);
+        Json(json!({"keys": [{"kty": "RSA", "kid": "k1", "n": n, "e": "AQAB"}]}))
+    }
+
+    async fn token(State(openai): State<OpenAi>, body: String) -> (StatusCode, Json<Value>) {
+        let no = |error: &str| (StatusCode::BAD_REQUEST, Json(json!({"error": error})));
+        let sent = fields(&body);
+        let mut how = openai.how.lock().unwrap();
+        if sent["client_id"] != "oaiapp_one" || sent["resource"] != "https://api.openai.com/v1" {
+            return no("invalid_client");
+        }
+        if sent["grant_type"] == "refresh_token" {
+            // Used once, and then replaced.
+            if how.over || how.refresh.as_ref() != Some(&sent["refresh_token"]) {
+                return no("invalid_grant");
+            }
+        } else {
+            let proof = URL_SAFE_NO_PAD.encode(Sha256::digest(&sent["code_verifier"]));
+            if sent["code"] != "one-time"
+                || proof != how.asked["code_challenge"]
+                || sent["redirect_uri"] != how.asked["redirect_uri"]
+            {
+                return no("invalid_grant");
+            }
+        }
+        how.issued += 1;
+        let number = how.issued;
+        how.refresh = Some(format!("refresh-{number}"));
+        let exp = std::time::SystemTime::UNIX_EPOCH
+            .elapsed()
+            .unwrap()
+            .as_secs()
+            + 3600;
+        let part = |value: Value| URL_SAFE_NO_PAD.encode(value.to_string());
+        let message = format!(
+            "{}.{}",
+            part(json!({"alg": "RS256", "kid": "k1"})),
+            part(
+                json!({"iss": openai.at, "aud": "oaiapp_one", "sub": how.subject,
+                "email": "dana@acme.dev", "nonce": how.asked["nonce"], "exp": exp})
+            )
+        );
+        let key = if how.forged {
+            &openai.strange
+        } else {
+            &openai.key
+        };
+        let mut signature = vec![0; key.public_modulus_len()];
+        key.sign(
+            &RSA_PKCS1_SHA256,
+            &SystemRandom::new(),
+            message.as_bytes(),
+            &mut signature,
+        )
+        .unwrap();
+        let scope = if how.without_plan {
+            "openid email"
+        } else {
+            "openid email chatgpt.tokens.use.direct"
+        };
+        // The first ends soon, so it's due for renewal at once.
+        let lasts = if number == 1 { 600 } else { 3600 };
+        let id_token = format!("{message}.{}", URL_SAFE_NO_PAD.encode(signature));
+        (
+            StatusCode::OK,
+            Json(
+                json!({"access_token": format!("access-{number}"), "expires_in": lasts,
+                "refresh_token": format!("refresh-{number}"), "id_token": id_token,
+                "token_type": "Bearer", "scope": scope}),
+            ),
+        )
+    }
+
+    async fn revoke(State(openai): State<OpenAi>, body: String) {
+        let token = fields(&body)["token"].clone();
+        openai.how.lock().unwrap().revoked.push(token);
+    }
+}
+
+/// You sign in once. Every computer can use it, and none of them can keep it.
+#[tokio::test(flavor = "multi_thread")]
+async fn chatgpt_is_signed_in_to_once_for_every_computer() {
+    let openai = openai::OpenAi::start().await;
+    let remote = remote_in(Net::with_openai(openai.at.clone()).await).await;
+    let (mut news, mut index) = remote.ready().await;
+    let (gateway, app) = (&remote.net.gateway, &remote.app);
+    let redirect = "http://127.0.0.1:5000/auth/callback";
+    let begin = async |again: Option<ProfileId>| {
+        let start = json!({"redirect": redirect, "again": again});
+        let started = app.post::<Value>("/v1/chatgpt", &start).await.unwrap();
+        started["url"].as_str().unwrap().to_owned()
+    };
+    let finish = async |back: String| {
+        let finish = json!({"back": back, "worker": remote.worker});
+        app.post::<Value>("/v1/chatgpt/finish", &finish).await
+    };
+    let no = |result: Result<Value, client::ClientError>| result.unwrap_err().to_string();
+
+    let elsewhere = json!({"redirect": "http://evil.example/auth/callback"});
+    assert!(app.post::<Value>("/v1/chatgpt", &elsewhere).await.is_err());
+    let back = openai.approve(&begin(None).await);
+    let other = back.replace("state=", "state=x");
+    assert!(no(finish(other).await).contains("another sign-in"));
+    assert!(
+        no(finish(back).await).contains("isn't open"),
+        "one try each"
+    );
+    openai.how.lock().unwrap().forged = true;
+    let back = openai.approve(&begin(None).await);
+    assert!(no(finish(back).await).contains("make sure"));
+    {
+        let mut how = openai.how.lock().unwrap();
+        (how.forged, how.without_plan) = (false, true);
+    }
+    let back = openai.approve(&begin(None).await);
+    assert!(no(finish(back).await).contains("isn't allowed to use your ChatGPT plan"));
+    {
+        let mut how = openai.how.lock().unwrap();
+        (how.without_plan, how.issued) = (false, 0);
+    }
+
+    let url = begin(None).await;
+    let back = openai.approve(&url);
+    {
+        let asked = &openai.how.lock().unwrap().asked;
+        assert_eq!(asked["client_id"], "dynamic_agent_client");
+        assert_eq!(asked["agent_name_hint"], "meh");
+        assert!(asked["ext_agent_host_id"].starts_with("urn:ietf:params:oauth:jwk-thumbprint:"));
+    }
+    let found = finish(back).await.unwrap();
+    assert!(!found.to_string().contains("access-"), "apps never get it");
+    let account: Account = serde_json::from_value(found["account"].clone()).unwrap();
+    let expected = Account::ChatGpt {
+        id: "oaiapp_one".into(),
+        email: Some("dana@acme.dev".into()),
+    };
+    assert_eq!(account, expected);
+
+    let (id, harness) = (ProfileId::new(1), Harness::Codex);
+    let op = Op::Profile {
+        id,
+        harness,
+        account,
+    };
+    gateway.set(op).unwrap();
+    let own = remote.net.own_desk();
+    let has = |worker: DeviceId, wanted: bool| {
+        move |index: &Index| {
+            let info = index.workers.get(&worker);
+            info.is_some_and(|info| info.online && info.profiles.contains(&id) == wanted)
+        }
+    };
+    let both = |wanted: bool| {
+        let (one, two) = (has(remote.worker, wanted), has(own.own(), wanted));
+        move |index: &Index| one(index) && two(index)
+    };
+    until(&mut news, &mut index, both(true)).await;
+    let lent = async |token: Option<&str>| {
+        soon(async {
+            for desk in [&remote.desk, &own] {
+                while desk.chatgpt_token("codex-chatgpt-oaiapp_one").as_deref() != token {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }
+        })
+        .await;
+    };
+    lent(Some("access-1")).await;
+    gateway.renew_chatgpts().await;
+    lent(Some("access-2")).await;
+    gateway.renew_chatgpts().await;
+    lent(Some("access-2")).await;
+    for computer in ["gpu-01", "own"] {
+        let written = Command::new("grep")
+            .args(["-rlaE", "access-[0-9]|refresh-[0-9]"])
+            .arg(remote.net.dir.join(computer))
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&written.stdout), "", "{computer}");
+    }
+
+    // Disconnected in ChatGPT's settings.
+    let file = remote.net.dir.join("atlas/secrets.json");
+    let kept = std::fs::read_to_string(&file).unwrap();
+    assert!(kept.contains("refresh-2") && !kept.contains("refresh-1"));
+    openai.how.lock().unwrap().over = true;
+    gateway.end_chatgpts_soon();
+    gateway.renew_chatgpts().await;
+    until(&mut news, &mut index, both(false)).await;
+    lent(None).await;
+    openai.how.lock().unwrap().over = false;
+
+    let sign_in_as = async |subject: &str| {
+        let url = begin(Some(id)).await;
+        let back = openai.approve(&url);
+        let mut how = openai.how.lock().unwrap();
+        assert_eq!(how.asked["client_id"], "oaiapp_one");
+        assert_eq!(how.asked["login_hint"], "dana@acme.dev");
+        assert!(how.asked.contains_key("id_token_hint"));
+        how.subject = subject.to_owned();
+        back
+    };
+    let back = sign_in_as("person-2").await;
+    assert!(no(finish(back).await).contains("different ChatGPT account"));
+    let back = sign_in_as("person-1").await;
+    finish(back).await.unwrap();
+    until(&mut news, &mut index, both(true)).await;
+
+    let refresh = openai.how.lock().unwrap().refresh.clone().unwrap();
+    gateway.set(Op::ProfileGone { id }).unwrap();
+    lent(None).await;
+    soon(async {
+        while !openai.how.lock().unwrap().revoked.contains(&refresh) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(!std::fs::read_to_string(file).unwrap().contains("refresh-"));
+}

@@ -1,0 +1,664 @@
+//! Codex, through `codex app-server`.
+//!
+//! [`Translator`] is the whole mapping from Codex's notifications to meh's
+//! events, with no I/O, so it can be tested on recorded messages.
+
+use super::{Capabilities, Output};
+use meh_proto::{
+    content::Block,
+    event::{EventKind, FileChange, Live, Step, StepKind, StepStatus, TurnEnd, Usage},
+    id::MessageId,
+    quota::{Reading, window_name},
+};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::{Path, PathBuf},
+};
+
+pub const CAPABILITIES: Capabilities = Capabilities {
+    steer: true,
+    fork: true,
+    switch_model: true,
+    subthreads: true,
+    quotas: true,
+    inline_apps: true,
+};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Tokens {
+    input: u64,
+    cached: u64,
+    output: u64,
+}
+
+impl Tokens {
+    fn read(value: &Value) -> Self {
+        let count = |key: &str| value[key].as_u64().unwrap_or(0);
+        Self {
+            input: count("inputTokens"),
+            cached: count("cachedInputTokens"),
+            output: count("outputTokens"),
+        }
+    }
+
+    fn since(self, start: Self) -> Self {
+        Self {
+            input: self.input.saturating_sub(start.input),
+            cached: self.cached.saturating_sub(start.cached),
+            output: self.output.saturating_sub(start.output),
+        }
+    }
+}
+
+pub struct Translator {
+    /// Codex's ID for our thread. Its helpers have IDs of their own.
+    thread: String,
+    folder: PathBuf,
+    messages: HashMap<String, MessageId>,
+    /// Running total for the thread, and where it stood when the turn began.
+    total: Option<Tokens>,
+    turn_start: Option<Tokens>,
+    readings: BTreeMap<(String, String), Reading>,
+    /// It uses a ChatGPT plan through the gateway, and then OpenAI says less.
+    pub on_plan: bool,
+}
+
+/// Codex tries again and again, and then only says "429 Too Many Requests".
+const PLAN_USED_UP: &str = "OpenAI is refusing requests on your ChatGPT plan. Usually that means \
+the plan is used up, or a limit you set for meh is. You can see both at \
+https://chatgpt.com/settings/usage";
+
+impl Translator {
+    pub fn new(thread: impl Into<String>, folder: impl Into<PathBuf>) -> Self {
+        Self {
+            thread: thread.into(),
+            folder: folder.into(),
+            messages: HashMap::new(),
+            total: None,
+            turn_start: None,
+            readings: BTreeMap::new(),
+            on_plan: false,
+        }
+    }
+
+    pub fn notification(&mut self, method: &str, params: &Value, now_ms: u64) -> Vec<Output> {
+        // A helper's turn starting or ending says nothing about ours.
+        let helper = params["threadId"]
+            .as_str()
+            .filter(|id| *id != self.thread)
+            .map(str::to_owned);
+        match (method, &helper) {
+            ("turn/started", None) => {
+                self.turn_start = self.total;
+                vec![Output::Event(EventKind::TurnStarted)]
+            }
+            ("thread/tokenUsage/updated", None) => {
+                let usage = &params["tokenUsage"];
+                let total = Tokens::read(&usage["total"]);
+                // After a resume the first total covers earlier turns too, so
+                // work back from the request that was just made.
+                self.turn_start
+                    .get_or_insert(total.since(Tokens::read(&usage["last"])));
+                self.total = Some(total);
+                vec![]
+            }
+            ("error", None) if params["willRetry"] == true => {
+                let (error, info) = (&params["error"], &params["error"]["codexErrorInfo"]);
+                let connection = info.as_object().and_then(|info| info.values().next());
+                let text = match (info.as_str(), connection) {
+                    (Some("serverOverloaded"), _) => super::retrying("OpenAI", Some(503)),
+                    (_, Some(connection)) => {
+                        super::retrying("OpenAI", connection["httpStatusCode"].as_u64())
+                    }
+                    _ => format!(
+                        "{}. Trying again.",
+                        error["message"]
+                            .as_str()
+                            .unwrap_or("Codex had a problem")
+                            .trim_end_matches('.')
+                    ),
+                };
+                vec![Output::Live(Live::Trouble { text })]
+            }
+            ("turn/completed", None) => self.turn_completed(&params["turn"], now_ms),
+            ("item/agentMessage/delta", None) => {
+                let (Some(item), Some(text)) =
+                    (params["itemId"].as_str(), params["delta"].as_str())
+                else {
+                    return vec![];
+                };
+                let message = self.message_id(item, now_ms);
+                vec![Output::Live(Live::Text {
+                    message,
+                    append: text.to_owned(),
+                })]
+            }
+            ("item/started" | "item/completed", _) => {
+                self.item(&params["item"], helper, method == "item/completed", now_ms)
+            }
+            ("account/rateLimits/updated", _) => self.limits(&params["rateLimits"], now_ms),
+            _ => vec![],
+        }
+    }
+
+    /// Take in a rate-limit snapshot. Updates are sparse, so a window that's
+    /// missing from one keeps its last reading.
+    pub fn limits(&mut self, snapshot: &Value, now_ms: u64) -> Vec<Output> {
+        let limit = snapshot["limitId"].as_str().unwrap_or("codex").to_owned();
+        for window in [&snapshot["primary"], &snapshot["secondary"]] {
+            let (Some(used_percent), Some(minutes)) = (
+                window["usedPercent"].as_f64(),
+                window["windowDurationMins"].as_u64(),
+            ) else {
+                continue;
+            };
+            let name = window_name(minutes);
+            let reading = Reading {
+                limit: limit.clone(),
+                window: name.clone(),
+                used_percent,
+                resets_at_ms: window["resetsAt"].as_u64().map(|s| s * 1000),
+                as_of_ms: now_ms,
+            };
+            self.readings.insert((limit.clone(), name), reading);
+        }
+        vec![Output::Quota(self.readings.values().cloned().collect())]
+    }
+
+    fn message_id(&mut self, item: &str, now_ms: u64) -> MessageId {
+        *self
+            .messages
+            .entry(item.to_owned())
+            .or_insert_with(|| MessageId::new(now_ms))
+    }
+
+    fn turn_completed(&mut self, turn: &Value, now_ms: u64) -> Vec<Output> {
+        let used = match (self.total, self.turn_start.take()) {
+            (Some(total), Some(start)) => total.since(start),
+            _ => Tokens::default(),
+        };
+        let usage = Usage {
+            // Codex counts cached tokens as input; meh keeps them apart.
+            input: used.input.saturating_sub(used.cached),
+            output: used.output,
+            cache_read: used.cached,
+            ..Usage::default()
+        };
+        self.messages.clear();
+
+        let mut paused = None;
+        let end = match turn["status"].as_str() {
+            Some("completed") => TurnEnd::Finished,
+            Some("interrupted") => TurnEnd::Interrupted,
+            _ => {
+                let error = &turn["error"];
+                if error["codexErrorInfo"] == "usageLimitExceeded" {
+                    paused = self.full_window(now_ms);
+                }
+                let info = &error["codexErrorInfo"];
+                let refused = info == "usageLimitExceeded"
+                    || info["responseTooManyFailedAttempts"]["httpStatusCode"] == 429;
+                let error = if self.on_plan && refused {
+                    PLAN_USED_UP
+                } else {
+                    let said = error["message"].as_str();
+                    said.unwrap_or("Codex stopped without saying why")
+                };
+                TurnEnd::Failed {
+                    error: error.to_owned(),
+                }
+            }
+        };
+        // Pausing promises a time it will resume. Without one, it's a failure.
+        let Some((window, until_ms)) = paused else {
+            return vec![Output::Event(EventKind::TurnFinished { end, usage })];
+        };
+        // The pause comes first, so there's no moment when the turn looks over and
+        // queued messages could be sent into a full window.
+        vec![
+            Output::Event(EventKind::Paused {
+                window,
+                until_ms,
+                auto_resume: true,
+            }),
+            Output::Event(EventKind::TurnFinished {
+                end: TurnEnd::Interrupted,
+                usage,
+            }),
+        ]
+    }
+
+    /// The window that ran out. If several did, the one that takes longest.
+    fn full_window(&self, now_ms: u64) -> Option<(String, u64)> {
+        self.readings
+            .values()
+            .filter(|r| r.used_percent >= 100.0)
+            .filter_map(|r| Some((r.window.clone(), r.resets_at_ms.filter(|at| *at > now_ms)?)))
+            .max_by_key(|(_, at)| *at)
+    }
+
+    fn item(
+        &mut self,
+        item: &Value,
+        helper: Option<String>,
+        completed: bool,
+        now_ms: u64,
+    ) -> Vec<Output> {
+        let Some(id) = item["id"].as_str() else {
+            return vec![];
+        };
+        let (kind, subject, files, result) = match item["type"].as_str() {
+            Some("agentMessage") => {
+                // Only the thread's own agent talks in its conversation (H2).
+                let text = item["text"].as_str().unwrap_or_default();
+                if !completed || helper.is_some() || text.is_empty() {
+                    return vec![];
+                }
+                let id = self.message_id(id, now_ms);
+                let content = vec![Block::text(text)];
+                return vec![Output::Event(EventKind::AgentMessage { id, content })];
+            }
+            Some("commandExecution") => {
+                let (kind, subject) = self.command(item);
+                let output = item["aggregatedOutput"].as_str().filter(|o| !o.is_empty());
+                (
+                    kind,
+                    subject,
+                    vec![],
+                    output.map(Block::text).into_iter().collect(),
+                )
+            }
+            Some("fileChange") => {
+                let files: Vec<_> = item["changes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|change| self.file(change))
+                    .collect();
+                let paths: Vec<_> = files.iter().map(|f| f.path.as_str()).collect();
+                (StepKind::Edit, paths.join(", "), files, vec![])
+            }
+            // What meh's own tools do is logged by meh.
+            Some("mcpToolCall") if item["server"] == "meh" => return vec![],
+            Some("mcpToolCall") => {
+                let name = |key: &str| item[key].as_str().unwrap_or_default();
+                let mut result: Vec<_> = item["result"]["content"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Block::from_mcp)
+                    .collect();
+                result.extend(item["error"]["message"].as_str().map(Block::text));
+                (
+                    StepKind::Other,
+                    format!("{}.{}", name("server"), name("tool")),
+                    vec![],
+                    result,
+                )
+            }
+            Some("webSearch") => {
+                let query = item["query"].as_str().unwrap_or_default();
+                (StepKind::Search, query.to_owned(), vec![], vec![])
+            }
+            Some("collabAgentToolCall") => {
+                let subject = item["prompt"].as_str().or(item["tool"].as_str());
+                (
+                    StepKind::Other,
+                    subject.unwrap_or_default().to_owned(),
+                    vec![],
+                    vec![],
+                )
+            }
+            _ => return vec![],
+        };
+        let tool = match item["type"].as_str() {
+            Some("mcpToolCall") => subject.clone(),
+            other => other.unwrap_or_default().to_owned(),
+        };
+        let status = match item["status"].as_str() {
+            Some("failed" | "declined") => StepStatus::Failed,
+            _ if completed => StepStatus::Done,
+            _ => StepStatus::Running,
+        };
+        let id = id.to_owned();
+        vec![Output::Event(EventKind::Step(Step {
+            id,
+            kind,
+            subject,
+            status,
+            files,
+            result,
+            helper,
+            tool: Some(tool),
+        }))]
+    }
+
+    /// Codex reads and searches by running commands, and says which is which.
+    /// A command that does more than one kind of thing is shown as itself.
+    fn command(&self, item: &Value) -> (StepKind, String) {
+        let actions = item["commandActions"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let all = |wanted: &[&str]| {
+            !actions.is_empty()
+                && actions
+                    .iter()
+                    .all(|a| a["type"].as_str().is_some_and(|t| wanted.contains(&t)))
+        };
+        let subjects = |key: &str| {
+            let parts = actions.iter().filter_map(|a| a[key].as_str());
+            parts
+                .map(|part| self.relative(part))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let command = || unwrapped(item["command"].as_str().unwrap_or_default());
+        if all(&["read"]) {
+            (StepKind::Read, subjects("path"))
+        } else if all(&["search", "listFiles"]) {
+            let query = subjects("query");
+            (
+                StepKind::Search,
+                if query.is_empty() { command() } else { query },
+            )
+        } else {
+            (StepKind::Run, command())
+        }
+    }
+
+    fn file(&self, change: &Value) -> Option<FileChange> {
+        let diff = change["diff"].as_str().unwrap_or_default();
+        let lines = diff.lines().count() as u32;
+        let (added, removed) = match change["kind"]["type"].as_str()? {
+            // For these two Codex sends the file's text, not a diff.
+            "add" => (lines, 0),
+            "delete" => (0, lines),
+            _ => count_changes(diff),
+        };
+        Some(FileChange {
+            path: self.relative(change["path"].as_str()?),
+            added,
+            removed,
+        })
+    }
+
+    fn relative(&self, path: &str) -> String {
+        Path::new(path)
+            .strip_prefix(&self.folder)
+            .map_or_else(|_| path.to_owned(), |p| p.display().to_string())
+    }
+}
+
+/// Count changed lines in a unified diff, leaving out its `---` and `+++` header
+/// but not lines that merely look like one.
+fn count_changes(diff: &str) -> (u32, u32) {
+    let hunks = diff.lines().skip_while(|line| !line.starts_with("@@"));
+    hunks.fold((0, 0), |(added, removed), line| {
+        match line.as_bytes().first() {
+            Some(b'+') => (added + 1, removed),
+            Some(b'-') => (added, removed + 1),
+            _ => (added, removed),
+        }
+    })
+}
+
+/// Codex runs `ls` as `/bin/zsh -lc ls`. People only care about the `ls`.
+fn unwrapped(command: &str) -> String {
+    let words = shlex::split(command).unwrap_or_default();
+    match words.as_slice() {
+        [shell, flag, script] if shell.ends_with("sh") && matches!(flag.as_str(), "-c" | "-lc") => {
+            script.clone()
+        }
+        _ => command.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const NOW: u64 = 1_797_307_202_000;
+
+    fn codex() -> Translator {
+        Translator::new("main", "/work/fix-race")
+    }
+
+    fn step(output: Vec<Output>) -> Step {
+        match output.as_slice() {
+            [Output::Event(EventKind::Step(step))] => step.clone(),
+            other => panic!("expected one step, got {other:?}"),
+        }
+    }
+
+    fn completed(item: Value) -> Value {
+        json!({"threadId": "main", "turnId": "t", "item": item})
+    }
+
+    #[test]
+    fn live_text_and_the_final_message_share_an_id() {
+        let mut codex = codex();
+        let delta = json!({"threadId": "main", "itemId": "m1", "delta": "Hel"});
+        let live = codex.notification("item/agentMessage/delta", &delta, NOW);
+        let item = completed(json!({"type": "agentMessage", "id": "m1", "text": "Hello"}));
+        let done = codex.notification("item/completed", &item, NOW + 5);
+        let [Output::Live(Live::Text { message, .. })] = live.as_slice() else {
+            panic!("{live:?}")
+        };
+        let content = vec![Block::text("Hello")];
+        assert_eq!(
+            done,
+            [Output::Event(EventKind::AgentMessage {
+                id: *message,
+                content
+            })]
+        );
+    }
+
+    #[test]
+    fn a_helper_finishing_does_not_end_the_turn_or_talk_over_the_agent() {
+        let mut codex = codex();
+        for (method, extra) in [
+            ("turn/started", json!({})),
+            ("turn/completed", json!({"turn": {"status": "completed"}})),
+            (
+                "item/completed",
+                json!({"item": {"type": "agentMessage", "id": "x", "text": "hi"}}),
+            ),
+        ] {
+            let mut params = extra;
+            params["threadId"] = "helper".into();
+            assert_eq!(codex.notification(method, &params, NOW), [], "{method}");
+        }
+        let run = json!({"threadId": "helper", "item": {
+            "type": "commandExecution", "id": "c", "command": "ls", "commandActions": [],
+            "status": "completed"}});
+        assert_eq!(
+            step(codex.notification("item/completed", &run, NOW))
+                .helper
+                .unwrap(),
+            "helper"
+        );
+    }
+
+    #[test]
+    fn commands_are_described_by_what_they_do() {
+        let mut codex = codex();
+        let mut kind = |actions: Value| {
+            let item = json!({"type": "commandExecution", "id": "c", "command": "sh -c x",
+                "commandActions": actions, "status": "completed"});
+            let step = step(codex.notification("item/completed", &completed(item), NOW));
+            (step.kind, step.subject)
+        };
+        let read = json!({"type": "read", "path": "/work/fix-race/src/a.rs"});
+        let search = json!({"type": "search", "query": "refresh"});
+        assert_eq!(kind(json!([read])), (StepKind::Read, "src/a.rs".into()));
+        assert_eq!(kind(json!([search])), (StepKind::Search, "refresh".into()));
+        assert_eq!(
+            kind(json!([read, {"type": "unknown"}])),
+            (StepKind::Run, "x".into())
+        );
+        assert_eq!(kind(json!([])), (StepKind::Run, "x".into()));
+    }
+
+    #[test]
+    fn shows_what_was_typed_without_the_shell_around_it() {
+        let wrapped = r#"/usr/bin/zsh -lc 'echo $PORT; meh notify '"'"'hi'"'"''"#;
+        assert_eq!(unwrapped(wrapped), "echo $PORT; meh notify 'hi'");
+        for plain in ["cargo test -- -c x", "sh -c x y", "echo 'unclosed"] {
+            assert_eq!(unwrapped(plain), plain);
+        }
+    }
+
+    #[test]
+    fn counts_added_and_removed_lines() {
+        let item = json!({"type": "fileChange", "id": "f", "status": "completed", "changes": [
+            {"path": "/work/fix-race/a.rs", "kind": {"type": "update"},
+             "diff": "--- a\n+++ b\n@@ -1,2 +1,3 @@\n keep\n--- gone\n+new\n+++ also new\n"},
+            {"path": "/work/fix-race/new.rs", "kind": {"type": "add"}, "diff": "one\n-two\n"},
+        ]});
+        let step = step(codex().notification("item/completed", &completed(item), NOW));
+        assert_eq!(step.kind, StepKind::Edit);
+        let counts: Vec<_> = step
+            .files
+            .iter()
+            .map(|f| (f.path.as_str(), f.added, f.removed))
+            .collect();
+        assert_eq!(counts, [("a.rs", 2, 1), ("new.rs", 2, 0)]);
+    }
+
+    #[test]
+    fn a_failed_command_is_a_failed_step() {
+        let item = json!({"type": "commandExecution", "id": "c", "command": "false",
+            "commandActions": [], "status": "failed", "aggregatedOutput": "boom"});
+        let step = step(codex().notification("item/completed", &completed(item), NOW));
+        assert_eq!(
+            (step.status, step.result),
+            (StepStatus::Failed, vec![Block::text("boom")])
+        );
+    }
+
+    fn tokens(total: [u64; 3], last: [u64; 3]) -> Value {
+        let count = |[input, cached, output]: [u64; 3]| json!({"inputTokens": input, "cachedInputTokens": cached, "outputTokens": output});
+        json!({"threadId": "main", "tokenUsage": {"total": count(total), "last": count(last)}})
+    }
+
+    fn end_usage(codex: &mut Translator) -> Usage {
+        let end = json!({"threadId": "main", "turn": {"status": "completed"}});
+        match codex.notification("turn/completed", &end, NOW).remove(0) {
+            Output::Event(EventKind::TurnFinished { usage, .. }) => usage,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn it_says_why_it_is_trying_again() {
+        let trouble = |retry: bool, info: Value| {
+            let error = json!({"message": "It broke.", "codexErrorInfo": info});
+            let params = json!({"threadId": "main", "willRetry": retry, "error": error});
+            match codex().notification("error", &params, NOW).pop() {
+                Some(Output::Live(Live::Trouble { text })) => text,
+                None => String::new(),
+                other => panic!("{other:?}"),
+            }
+        };
+        let lost = json!({"responseStreamDisconnected": {"httpStatusCode": null}});
+        assert_eq!(
+            trouble(true, lost.clone()),
+            "Can't reach OpenAI. Trying again."
+        );
+        assert_eq!(
+            trouble(true, "serverOverloaded".into()),
+            "OpenAI is overloaded. Trying again."
+        );
+        assert_eq!(trouble(true, "other".into()), "It broke. Trying again.");
+        assert_eq!(trouble(false, lost), "");
+    }
+
+    #[test]
+    fn usage_is_per_turn_even_after_resuming_an_old_thread() {
+        let mut codex = codex();
+        let main = json!({"threadId": "main"});
+        codex.notification("turn/started", &main, NOW);
+        // 1000 of these tokens were spent before meh restarted.
+        codex.notification(
+            "thread/tokenUsage/updated",
+            &tokens([1100, 40, 10], [100, 40, 10]),
+            NOW,
+        );
+        codex.notification(
+            "thread/tokenUsage/updated",
+            &tokens([1300, 90, 30], [200, 50, 20]),
+            NOW,
+        );
+        let first = end_usage(&mut codex);
+        assert_eq!((first.input, first.cache_read, first.output), (210, 90, 30));
+
+        codex.notification("turn/started", &main, NOW);
+        codex.notification(
+            "thread/tokenUsage/updated",
+            &tokens([1350, 90, 31], [50, 0, 1]),
+            NOW,
+        );
+        let second = end_usage(&mut codex);
+        assert_eq!((second.input, second.cache_read, second.output), (50, 0, 1));
+    }
+
+    fn out_of_room(codex: &mut Translator) -> Vec<Output> {
+        let turn = json!({"status": "failed", "error": {
+            "message": "You've hit your usage limit.", "codexErrorInfo": "usageLimitExceeded"}});
+        codex.notification(
+            "turn/completed",
+            &json!({"threadId": "main", "turn": turn}),
+            NOW,
+        )
+    }
+
+    #[test]
+    fn a_limit_pauses_until_the_last_full_window_resets() {
+        let mut codex = codex();
+        let reset = NOW / 1000 + 3600;
+        let limits = json!({"rateLimits": {"limitId": "codex",
+            "primary": {"usedPercent": 100, "windowDurationMins": 300, "resetsAt": reset},
+            "secondary": {"usedPercent": 62, "windowDurationMins": 10080, "resetsAt": reset * 2}}});
+        codex.notification("account/rateLimits/updated", &limits, NOW);
+        let paused = EventKind::Paused {
+            window: "5-hour".into(),
+            until_ms: reset * 1000,
+            auto_resume: true,
+        };
+        assert_eq!(out_of_room(&mut codex)[0], Output::Event(paused));
+    }
+
+    #[test]
+    fn a_limit_with_no_known_reset_is_a_failure_not_a_made_up_time() {
+        let output = out_of_room(&mut codex());
+        assert!(matches!(
+            output.as_slice(),
+            [Output::Event(EventKind::TurnFinished {
+                end: TurnEnd::Failed { .. },
+                ..
+            })]
+        ));
+    }
+
+    #[test]
+    fn a_sparse_limit_update_keeps_the_other_window() {
+        let mut codex = codex();
+        let both = json!({"primary": {"usedPercent": 10, "windowDurationMins": 300},
+            "secondary": {"usedPercent": 20, "windowDurationMins": 10080}});
+        codex.limits(&both, NOW);
+        let one =
+            json!({"primary": {"usedPercent": 15, "windowDurationMins": 300}, "secondary": null});
+        let Output::Quota(readings) = codex.limits(&one, NOW + 1).remove(0) else {
+            panic!()
+        };
+        let used: Vec<_> = readings
+            .iter()
+            .map(|r| (r.window.as_str(), r.used_percent))
+            .collect();
+        assert_eq!(used, [("5-hour", 15.0), ("week", 20.0)]);
+    }
+}
