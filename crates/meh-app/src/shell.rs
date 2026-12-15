@@ -615,6 +615,15 @@ impl Shell {
                     cx.notify();
                 }
             }
+            // Whatever it was over before would stay lit.
+            Said::Entered => window.defer(cx, |window, cx| {
+                let gone = MouseMoveEvent {
+                    position: point(px(-1.), px(-1.)),
+                    pressed_button: None,
+                    modifiers: Modifiers::default(),
+                };
+                window.dispatch_event(PlatformInput::MouseMove(gone), cx);
+            }),
             Said::App {
                 id,
                 block,

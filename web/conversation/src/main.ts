@@ -281,6 +281,7 @@ document.addEventListener(
   },
   { capture: true, passive: true },
 );
+document.documentElement.addEventListener("mouseenter", () => send({ call: "entered" }));
 // A click in an app's frame doesn't reach this page, but it takes the focus.
 window.addEventListener("blur", () => {
   if (document.activeElement instanceof HTMLIFrameElement) send({ call: "pressed" });

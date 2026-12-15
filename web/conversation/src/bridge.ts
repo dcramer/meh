@@ -110,6 +110,8 @@ export type Call =
   | { call: "key"; key: string; ctrl: boolean; meta: boolean; alt: boolean; shift: boolean }
   /** Something here was clicked, or an app took the focus. Closes any menu over the page. */
   | { call: "pressed" }
+  /** The mouse came in. The app doesn't see it leave for here. */
+  | { call: "entered" }
   /** `seq` is the `pr_changed` event with the comment or failure in it. */
   | { call: "askToFix"; seq: number }
   | { call: "copy"; text: string }

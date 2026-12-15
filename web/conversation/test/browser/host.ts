@@ -40,7 +40,13 @@ export async function start() {
   };
 }
 
-/** What a host would act on: only calls that carry the token. Leaves out the one every thread starts with. */
+/**
+ * What a host would act on: only calls that carry the token. Leaves out the one every thread
+ * starts with, and the mouse coming in.
+ */
 export async function calls(tab: Tab): Promise<Extract<Posted, { token: string }>[]> {
-  return tab.run(`return posted.filter((m) => m.token === ${JSON.stringify(TOKEN)} && m.call !== "system")`);
+  const all: Extract<Posted, { token: string }>[] = await tab.run(
+    `return posted.filter((m) => m.token === ${JSON.stringify(TOKEN)})`,
+  );
+  return all.filter((said) => said.call !== "system" && said.call !== "entered");
 }

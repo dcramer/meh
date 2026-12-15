@@ -93,6 +93,8 @@ pub enum Said {
     },
     /// Something in the page was clicked, which closes any menu over it.
     Pressed,
+    /// The mouse came in, which the window doesn't hear about.
+    Entered,
     App {
         id: u64,
         block: BlockRef,
