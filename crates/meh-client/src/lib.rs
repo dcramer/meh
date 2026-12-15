@@ -7,6 +7,7 @@ pub mod compose;
 pub mod frames;
 pub mod link;
 pub mod notes;
+pub mod pleasantries;
 pub mod prefs;
 pub mod setup;
 pub mod sidebar;

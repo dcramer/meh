@@ -23,6 +23,15 @@ pub enum Look {
     Light,
 }
 
+/// How much moves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Motion {
+    #[default]
+    System,
+    Less,
+}
+
 /// Which alerts this app shows. Each app has its own choices.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -67,6 +76,10 @@ pub struct Prefs {
     pub device: Option<DeviceId>,
     pub paired: Option<Paired>,
     pub look: Look,
+    pub motion: Motion,
+    /// What the system asks for, as the conversation page last found it. Remembered,
+    /// because the app starts before the page does.
+    pub system_less_motion: bool,
     pub notify: Notify,
     pub window: Window,
     pub thread: Option<ThreadId>,
