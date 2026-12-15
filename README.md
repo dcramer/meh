@@ -26,33 +26,45 @@ differs from the notes.
 
 ## Working on it
 
-mehd and the tests need Rust and git:
+With [Rust](https://rustup.rs) and [Node](https://nodejs.org) 22 or newer installed, this
+gets the rest, on Ubuntu, Debian or macOS. `--check` only says what's missing:
+
+```
+scripts/bootstrap.sh
+```
+
+Then:
 
 ```
 cargo test
-cargo build
-```
-
-The app also needs the system's web view. On Ubuntu:
-
-```
-sudo apt-get install -y --no-install-recommends clang cmake libgtk-3-dev \
-  libwayland-dev libwebkit2gtk-4.1-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev
 cargo run -p meh-app
 ```
 
-The page needs Node. `npm run build` also puts it where the app takes it from, so build
+After changing the page, build it. That also puts it where the app takes it from, so build
 the app again after it:
 
 ```
-cd web/conversation && npm install && npm test && npm run build
+cd web/conversation && npm test && npm run build
 ```
 
 The site is one HTML file with everything already in it, built with Vite:
 
 ```
-cd web/site && npm install && npm run dev
+cd web/site && npm run dev
 ```
+
+### The Windows app, from WSL
+
+mehd runs on Linux and macOS only. On Windows there's just the app, and it uses a mehd in
+WSL. This builds the app here and opens it on your Windows desktop:
+
+```
+scripts/windows.sh
+```
+
+Choose your WSL system in the first step. The app then uses the mehd from this checkout, so
+the Windows and Linux apps can share one gateway and its threads. What follows the command
+goes to the app, such as `--gallery`.
 
 To keep a test gateway apart from your own, give both programs a folder:
 
@@ -73,5 +85,23 @@ cargo test -p mehd --test real --test codex -- --ignored
 
 ## Releasing
 
-[`scripts/release.sh`](scripts/release.sh) says how. A build without the release key in it
-works, but never updates itself.
+[`scripts/release.sh`](scripts/release.sh) says how, for mehd. A build without the release
+key in it works, but never updates itself. Nothing packages the apps for people yet.
+
+What can be built where:
+
+| | On Linux | On a Mac |
+| --- | --- | --- |
+| mehd for Linux, x64 | Yes | |
+| mehd for Linux, ARM | On an ARM machine, not tried | |
+| mehd for macOS | Not tried | Not tried |
+| The Linux app | Yes | |
+| The Windows app | Yes: `scripts/windows.sh --only-build --release` | |
+| The macOS app | No: it needs Apple's Metal compiler and system files | Not tried |
+
+So a release needs Linux and a Mac, but no Windows. GitHub has both to run it on, and Linux
+on ARM.
+
+The Windows app's shaders are the one thing Linux can't compile. They're kept, compiled, in
+[`crates/meh-app/windows/shaders`](crates/meh-app/windows/shaders). `scripts/windows.sh`
+stops if a GPUI update has changed them, and says how to make them again.
