@@ -1105,18 +1105,21 @@ impl Shell {
 
     fn render_new(&self, project: ProjectId, cx: &mut Context<Self>) -> AnyElement {
         let name = meh_client::project_name(&self.hub.read(cx).index, project);
-        // Where a thread's title goes, so nothing moves when it gets one.
+        // Right above the composer, which stays where every thread has it.
         div()
             .size_full()
             .flex()
             .flex_col()
             .items_center()
+            .justify_end()
+            .overflow_hidden()
             .child(
                 div()
                     .w_full()
-                    .max_w(px(748.))
-                    .px(px(24.))
-                    .pt(px(28.))
+                    .px(self.margin())
+                    .max_w(px(700.) + self.margin() * 2.)
+                    .flex_none()
+                    .pb(px(20.))
                     .child(heading("New thread"))
                     .child(
                         ui::quiet(

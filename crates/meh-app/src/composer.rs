@@ -53,14 +53,24 @@ pub struct Composer {
 
 impl Composer {
     pub fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
-        let field = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 14));
-        cx.subscribe_in(&field, window, |shell, _, event, window, cx| match event {
-            InputEvent::Change => shell.composer_changed(cx),
-            InputEvent::PressEnter {
-                secondary: true, ..
-            } => shell.send(window, cx),
-            _ => {}
-        })
+        let field = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(1, 14)
+                .submit_on_enter(true)
+        });
+        cx.subscribe_in(
+            &field,
+            window,
+            |shell, field, event, window, cx| match event {
+                InputEvent::Change => shell.composer_changed(cx),
+                // The field only makes a new line of Shift+Enter by itself.
+                InputEvent::PressEnter {
+                    secondary: true, ..
+                } => field.update(cx, |field, cx| field.insert("\n", window, cx)),
+                InputEvent::PressEnter { shift: false, .. } => shell.send(window, cx),
+                _ => {}
+            },
+        )
         .detach();
         Self {
             field,
@@ -535,6 +545,15 @@ impl Shell {
         .detach();
     }
 
+    /// The conversation's own margins, so everything above the composer starts at its edge.
+    pub fn margin(&self) -> Pixels {
+        if self.room.get() <= px(520.) {
+            px(16.)
+        } else {
+            px(24.)
+        }
+    }
+
     pub fn render_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         self.ask_for_models(window, cx);
@@ -597,14 +616,10 @@ impl Shell {
         });
         // The buttons matter more than being told about the shortcut.
         let room = self.chips.get().size.width >= px(560.);
-        let hint =
-            Some(format!("{} to send", shortcut("Enter"))).filter(|_| running.is_none() && room);
+        let hint = Some(format!("{} for a new line", shortcut("Enter")))
+            .filter(|_| running.is_none() && room);
         let place = self.chips.clone();
-        let margin = if self.room.get() <= px(520.) {
-            px(16.)
-        } else {
-            px(24.)
-        };
+        let margin = self.margin();
         let chips = div()
             .relative()
             .flex()
@@ -668,7 +683,6 @@ impl Shell {
             .flex_col()
             .items_center()
             .w_full()
-            // The conversation's own margins, so both start at one edge.
             .px(margin)
             .pb(margin.min(px(18.)))
             .pt(px(4.))
