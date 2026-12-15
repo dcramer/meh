@@ -6,7 +6,7 @@ use crate::{
     doctor, door, service,
 };
 use clap::{Args, Parser, Subcommand};
-use meh_link::pairing::Code;
+use meh_link::{client, pairing::Code};
 use serde_json::{Map, Value, json};
 use std::{
     io::{self, BufRead, IsTerminal, Read, Write},
@@ -401,19 +401,19 @@ async fn set_up(command: Command) -> Result<(), String> {
             let shown = shown.ok_or("mehd is running, but isn't listening anywhere")?;
             let host = shown.rsplit_once(':').map_or(*shown, |(host, _)| host);
             println!("meh: {} is your gateway, listening on {host}", config.name);
-            let code = match code {
+            // An app that made up the code has it already.
+            let link = match code {
                 Some(code) => {
                     owner(&home, "offer", json!({"code": code.reveal()})).await?;
-                    None
+                    format!("https://{shown}")
                 }
-                None => owner(&home, "code", Value::Null).await?["code"]
-                    .as_str()
-                    .map(str::to_owned),
+                None => {
+                    let new = owner(&home, "code", Value::Null).await?;
+                    client::invitation(shown, new["code"].as_str().unwrap_or_default())
+                }
             };
-            println!("meh: to connect, paste this link into meh:\n\n  https://{shown}\n");
-            if let Some(code) = code {
-                println!("meh: then enter this code: {code}. It works once, for 10 minutes");
-            }
+            println!("meh: to connect, paste this link into meh:\n\n  {link}\n");
+            println!("meh: it works once, for 10 minutes. For another one, run: meh code");
             Ok(())
         }
         Command::Join { address, code } => {
@@ -439,9 +439,10 @@ async fn set_up(command: Command) -> Result<(), String> {
             let new = owner(&home, "code", Value::Null).await?;
             let code = new["code"].as_str().unwrap_or_default();
             let address = new["addresses"][0].as_str().unwrap_or_default();
-            println!("{code}\n");
-            println!("It works once, for 10 minutes. In the app, use the link https://{address}");
-            println!("On another computer, run: meh join {address} --code {code}");
+            println!("{}\n", client::invitation(address, code));
+            println!("Paste that link into meh on another device. It works once, for 10 minutes.");
+            println!("To run agents on another computer, run this on it instead:");
+            println!("meh join {address} --code {code}");
             Ok(())
         }
         Command::Audit { limit } => {

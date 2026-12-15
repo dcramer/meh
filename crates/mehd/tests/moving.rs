@@ -99,7 +99,8 @@ impl Computer {
         for _ in 0..100 {
             let output = self.command().arg("code").output().unwrap();
             let said = String::from_utf8(output.stdout).unwrap();
-            if let Some(code) = said.lines().next().filter(|line| line.len() == 6) {
+            let link = said.lines().next().unwrap_or_default();
+            if let Some((_, code)) = link.split_once("/#") {
                 return code.to_owned();
             }
             tokio::time::sleep(Duration::from_millis(100)).await;

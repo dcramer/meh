@@ -259,6 +259,7 @@ async fn post<T: DeserializeOwned>(
 
 /// `192.168.1.24`, `atlas:7433` and a pasted `https://atlas:7433/` all work.
 pub fn read_address(text: &str) -> String {
+    let text = text.split_once('#').map_or(text, |(address, _)| address);
     let text = text
         .trim()
         .trim_start_matches("https://")
@@ -275,6 +276,26 @@ pub fn read_address(text: &str) -> String {
         Err(_) if has_port => text.to_owned(),
         Err(_) => format!("{text}:{DEFAULT_PORT}"),
     }
+}
+
+/// A link that has the code in it too, so there's one thing to pass on. What's after the
+/// `#` isn't sent to anyone, even if it's opened in a browser.
+pub fn invitation(address: &str, code: &str) -> String {
+    format!("https://{address}/#{code}")
+}
+
+/// The address, and the code if it's there, in whatever somebody pasted: a link, an
+/// address, or everything a command printed.
+pub fn read_invitation(text: &str) -> Option<(String, Option<Code>)> {
+    let words = || text.split_whitespace();
+    let is_code = |word: &&str| word.parse::<Code>().is_ok() && *word == word.to_uppercase();
+    let link = words()
+        .find(|word| word.starts_with("https://"))
+        .or_else(|| words().find(|word| word.contains(['.', ':'])))
+        .or_else(|| words().find(|word| !is_code(word)))?;
+    let inside = link.split_once('#').map_or("", |(_, code)| code);
+    let beside = || words().find(is_code).and_then(|word| word.parse().ok());
+    Some((read_address(link), inside.parse().ok().or_else(beside)))
 }
 
 /// Join the gateway at `address`, such as `192.168.1.24:7433`. `own_code` is for a
@@ -572,6 +593,32 @@ mod tests {
             ("[fd7a::1]:80", "[fd7a::1]:80"),
         ] {
             assert_eq!(read_address(typed), read);
+        }
+    }
+
+    #[test]
+    fn a_link_is_found_in_whatever_was_pasted() {
+        let read = |text: &str| {
+            let (address, code) = read_invitation(text)?;
+            Some((address, code.map(|code| code.reveal().to_owned())))
+        };
+        let both = Some(("10.0.0.2:7433".to_owned(), Some("K7Q4M2".to_owned())));
+        let link = invitation("10.0.0.2:7433", "K7Q4M2");
+        for text in [
+            link.clone(),
+            format!(
+                "{link}\n\nPaste that link into meh on another device.\nmeh join 10.0.0.2:7433"
+            ),
+            // As older versions show them, in one go or typed over.
+            "https://10.0.0.2:7433 K7Q4M2".into(),
+            "K7Q4M2 https://10.0.0.2:7433".into(),
+            "10.0.0.2 K7Q4M2".into(),
+        ] {
+            assert_eq!(read(&text), both, "{text}");
+        }
+        assert_eq!(read("https://atlas"), Some(("atlas:7433".into(), None)));
+        for text in ["", "K7Q4M2"] {
+            assert_eq!(read(text), None, "there's nowhere to connect to in {text}");
         }
     }
 
