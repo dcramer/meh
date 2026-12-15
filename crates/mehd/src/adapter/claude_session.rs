@@ -25,13 +25,15 @@ use std::{
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     process::{Child, Command},
-    sync::mpsc,
+    sync::{mpsc, oneshot},
 };
 
 type Routes = Arc<Mutex<HashMap<ThreadId, mpsc::UnboundedSender<Note>>>>;
 
 enum Note {
     Message(Value),
+    /// Everything before this has been passed on.
+    Reached(oneshot::Sender<()>),
     Closed(Option<String>),
 }
 
@@ -210,8 +212,15 @@ async fn route(
                     let _ = peer.refuse(id, &method);
                     continue;
                 };
+                let mut reached = None;
                 let work = match method.as_str() {
                     "tool" => {
+                        // What Claude said first comes first in the conversation too.
+                        if let Some(notes) = routes.lock().unwrap().get(&thread) {
+                            let (tell, told) = oneshot::channel();
+                            let _ = notes.send(Note::Reached(tell));
+                            reached = Some(told);
+                        }
                         let name = params["name"].as_str().unwrap_or_default().to_owned();
                         host.call(thread, name, params["arguments"].take())
                     }
@@ -224,6 +233,9 @@ async fn route(
                 // A question can wait for hours, and other threads can't.
                 let peer = peer.clone();
                 tokio::spawn(async move {
+                    if let Some(reached) = reached {
+                        let _ = reached.await;
+                    }
                     let _ = peer.respond(id, work.await);
                 });
             }
@@ -244,6 +256,9 @@ async fn pump(
                 for output in translator.lock().unwrap().message(&message, now_ms()) {
                     let _ = outputs.send(output);
                 }
+            }
+            Note::Reached(tell) => {
+                let _ = tell.send(());
             }
             Note::Closed(reason) => {
                 error = reason;
@@ -399,5 +414,63 @@ mod tests {
             assert_eq!(&id[14..15], "4");
             assert!("89ab".contains(&id[19..20]), "{id}");
         }
+    }
+
+    /// Tells the test when a tool is called.
+    struct Told(mpsc::UnboundedSender<String>);
+
+    impl Host for Told {
+        fn tools(&self) -> Value {
+            json!([])
+        }
+        fn call(&self, _: ThreadId, name: String, _: Value) -> crate::adapter::Work<Value> {
+            let tell = self.0.clone();
+            Box::pin(async move {
+                let _ = tell.send(name);
+                json!({})
+            })
+        }
+        fn steer(&self, _: ThreadId, _: Value) -> crate::adapter::Work<Value> {
+            Box::pin(async { json!({}) })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_tool_waits_for_what_was_said_before_it() {
+        let thread = ThreadId::new(1);
+        let (notes, inbox) = mpsc::unbounded_channel();
+        let routes = Routes::default();
+        routes.lock().unwrap().insert(thread, notes);
+        let (ours, _theirs) = tokio::io::duplex(4096);
+        let (reader, writer) = tokio::io::split(ours);
+        let (peer, _) = rpc::connect(reader, writer);
+        let (call, mut called) = mpsc::unbounded_channel();
+        let (send, incoming) = mpsc::unbounded_channel();
+        tokio::spawn(route(incoming, peer, routes, Arc::new(Told(call))));
+
+        let said = json!({"type": "assistant", "message": {"id": "m",
+            "content": [{"type": "text", "text": "Two ways to do it."}]}});
+        let _ = send.send(Incoming::Notification {
+            method: "message".into(),
+            params: json!({"thread": thread, "message": said}),
+        });
+        let _ = send.send(Incoming::Request {
+            id: json!(1),
+            method: "tool".into(),
+            params: json!({"thread": thread, "name": "ask_user"}),
+        });
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        assert!(called.try_recv().is_err(), "nothing it said is through yet");
+
+        let (say, mut outputs) = mpsc::unbounded_channel();
+        let translator = Arc::new(Mutex::new(Translator::new("/work")));
+        tokio::spawn(pump(inbox, translator, say));
+        assert_eq!(called.recv().await.as_deref(), Some("ask_user"));
+        let mut before = std::iter::from_fn(|| outputs.try_recv().ok());
+        assert!(
+            before.any(|output| matches!(output, Output::Event(EventKind::AgentMessage { .. })))
+        );
     }
 }

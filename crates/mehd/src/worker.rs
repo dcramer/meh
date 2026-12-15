@@ -623,6 +623,10 @@ impl Actor {
                         let _ = reply.send(Ok(()));
                         return;
                     }
+                    // The agent's own tools do these.
+                    if matches!(command, Command::Ask { .. } | Command::Record(_)) {
+                        self.catch_up().await;
+                    }
                     // The app hears back as soon as it's logged. Starting an agent
                     // can take seconds.
                     let result = self.command(command).await;
@@ -1160,6 +1164,18 @@ impl Actor {
     fn record(&mut self, kind: EventKind) {
         if let Err(error) = self.log(kind) {
             tracing::error!("exception.message" = %error, "gen_ai.conversation.id" = %self.thread, "couldn't log an event");
+        }
+    }
+
+    /// Take in what the agent said before it used one of meh's tools. The two arrive
+    /// separately, and a question would land above the words that lead up to it.
+    async fn catch_up(&mut self) {
+        while let Some(output) = self
+            .agent
+            .as_mut()
+            .and_then(|(_, outputs)| outputs.try_recv().ok())
+        {
+            self.output(Some(output)).await;
         }
     }
 
@@ -1926,6 +1942,31 @@ mod tests {
             waiting.await.unwrap(),
             Err(WorkerError::Withdrawn)
         ));
+    }
+
+    #[tokio::test]
+    async fn a_question_comes_after_what_led_up_to_it() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        for n in 0..30 {
+            bench.fake.say(EventKind::AgentMessage {
+                id: MessageId::new(n),
+                content: vec![Block::text(format!("Reason {n}"))],
+            });
+        }
+        // Asked before the worker has taken in any of it.
+        let worker = bench.worker.clone();
+        let mut said = 0;
+        tokio::select! {
+            biased;
+            _ = worker.ask_user(thread, "Which?".into(), vec![], None) => unreachable!(),
+            _ = bench.until(|kind| {
+                said += usize::from(matches!(kind, EventKind::AgentMessage { .. }));
+                matches!(kind, EventKind::Asked { .. })
+            }) => {}
+        }
+        assert_eq!(said, 30);
     }
 
     /// Codex lets a slow tool run on by itself, and may end its turn meanwhile.
