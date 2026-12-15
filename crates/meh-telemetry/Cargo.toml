@@ -1,0 +1,21 @@
+[package]
+name = "meh-telemetry"
+description = "Errors, traces, logs and metrics, sent to Sentry or to `sentry local`"
+version.workspace = true
+edition.workspace = true
+
+[features]
+# For other crates' tests: see what would be sent.
+test = ["sentry/test"]
+
+[dependencies]
+reqwest.workspace = true
+rustls.workspace = true
+sentry.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+sentry = { workspace = true, features = ["test"] }
