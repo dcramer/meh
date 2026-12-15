@@ -23,6 +23,7 @@ differs from the notes.
 | [`docs/api.md`](docs/api.md) | The gateway's API, for your own client |
 | [`docs/telemetry.md`](docs/telemetry.md) | Traces, logs and errors, and how to see them with `sentry local` |
 | [`docs/motion.md`](docs/motion.md) | How meh moves, its small words, and a gallery of both |
+| [`docs/website-docs.md`](docs/website-docs.md) | The plan for docs on meh.tools |
 
 ## Working on it
 
