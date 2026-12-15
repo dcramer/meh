@@ -2,7 +2,7 @@
 //! gateway is usually in one of its WSL systems. This finds them, sets one up, and
 //! starts it again later.
 
-use crate::setup::{LocalError, complaint, link_in};
+use crate::setup::{LocalError, brought, complaint, link_in};
 use meh_link::{client, pairing::Code};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -51,12 +51,45 @@ pub fn systems() -> Vec<System> {
     looked_at.collect()
 }
 
+/// Put the mehd that came with this app into that system, if it has none or an older one.
+fn bring(system: &str) -> Result<(), LocalError> {
+    if std::env::var_os("MEHD").is_some() {
+        return Ok(());
+    }
+    let wants = ask(system, "wants", env!("CARGO_PKG_VERSION"))?;
+    let wants = String::from_utf8_lossy(&wants.stdout);
+    // Without one, as in a build of your own, the script downloads the latest release.
+    let Some(brought) = brought(wants.trim()) else {
+        return Ok(());
+    };
+    let size = brought.metadata().map_err(failed)?.len();
+    let mut brought = std::fs::File::open(brought).map_err(failed)?;
+    // As input rather than by its Windows path, which not every system can open.
+    let put = "cd && mkdir -p .local/bin && cat > .local/bin/mehd.new";
+    let mut child = wsl(&["--distribution", system, "--exec", "/bin/sh", "-c", put])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(failed)?;
+    if let Some(mut input) = child.stdin.take() {
+        // If that breaks off, what it says is why.
+        let _ = std::io::copy(&mut brought, &mut input);
+    }
+    let output = child.wait_with_output().map_err(failed)?;
+    if !output.status.success() {
+        return Err(complaint(&output));
+    }
+    let output = ask(system, "place", &size.to_string())?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(complaint(&output))
+    }
+}
+
 fn is_gateway(system: &str) -> bool {
-    let asked = inside(system, "is-gateway", "-").and_then(|mut child| {
-        drop(child.stdin.take());
-        child.wait_with_output().map_err(failed)
-    });
-    asked.is_ok_and(|output| output.status.success())
+    ask(system, "is-gateway", "-").is_ok_and(|output| output.status.success())
 }
 
 fn listed(arguments: &[&str]) -> Vec<String> {
@@ -81,13 +114,11 @@ fn read_systems(listed: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// Make that system the gateway, or connect to the one it already is. Answers with its
-/// link, and the code to pair with.
+/// Make that system the gateway, or connect to the one it already is. Installs mehd there
+/// first if it has to. Answers with its link, and the code to pair with.
 pub fn set_up(system: &str, code: &Code) -> Result<(String, Code), LocalError> {
-    let mut child = inside(system, "up", code.reveal())?;
-    // Or it would wait for more of the script.
-    drop(child.stdin.take());
-    read_set_up(&child.wait_with_output().map_err(failed)?, code)
+    bring(system)?;
+    read_set_up(&ask(system, "up", code.reveal())?, code)
 }
 
 fn read_set_up(output: &Output, code: &Code) -> Result<(String, Code), LocalError> {
@@ -103,6 +134,7 @@ fn read_set_up(output: &Output, code: &Code) -> Result<(String, Code), LocalErro
 /// services running in it. So this leaves something behind that uses it for as long as
 /// mehd runs, whether or not this app does.
 pub fn keep(system: &str) -> Result<(), LocalError> {
+    bring(system)?;
     let mut child = inside(system, "keep", "-")?;
     drop(child.stdin.take());
     let mut said = String::new();
@@ -117,11 +149,18 @@ pub fn keep(system: &str) -> Result<(), LocalError> {
     Err(complaint(&child.wait_with_output().map_err(failed)?))
 }
 
-fn inside(system: &str, action: &str, code: &str) -> Result<std::process::Child, LocalError> {
+fn ask(system: &str, action: &str, more: &str) -> Result<Output, LocalError> {
+    let mut child = inside(system, action, more)?;
+    // Or it would wait for more of the script.
+    drop(child.stdin.take());
+    child.wait_with_output().map_err(failed)
+}
+
+fn inside(system: &str, action: &str, more: &str) -> Result<std::process::Child, LocalError> {
     // For working on meh: a mehd you built, as that system names it.
     let mehd = std::env::var("MEHD").unwrap_or_else(|_| "-".into());
     let mut child = wsl(&["--distribution", system, "--exec", "/bin/sh", "-s", "--"])
-        .args([action, &mehd, code])
+        .args([action, &mehd, more])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -161,27 +200,43 @@ mod tests {
         assert!(read_systems(b"\r\n").is_empty());
     }
 
+    #[cfg(unix)]
+    fn write_program(at: &std::path::Path, does: &str) {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, format!("#!/bin/sh\n{does}\n")).unwrap();
+        std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn new_home() -> std::path::PathBuf {
+        let name = format!("meh-wsl-{}", DeviceId::new(crate::now_ms()));
+        std::env::temp_dir().join(name)
+    }
+
     /// The script, with a stand-in for mehd that says what it was asked.
     #[cfg(unix)]
     fn run(mehd: &str) -> Output {
-        use std::os::unix::fs::PermissionsExt as _;
-        let name = format!("meh-wsl-{}", DeviceId::new(crate::now_ms()));
-        let folder = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&folder).unwrap();
+        let folder = new_home();
         let program = folder.join("mehd");
-        std::fs::write(&program, format!("#!/bin/sh\n{mehd}\n")).unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&program, mehd);
+        let output = run_in(&folder, "up", program.to_str().unwrap(), "K7Q4M2");
+        std::fs::remove_dir_all(folder).unwrap();
+        output
+    }
+
+    #[cfg(unix)]
+    fn run_in(folder: &std::path::Path, action: &str, mehd: &str, more: &str) -> Output {
         // Its login shell adds a folder to the PATH, and has something to say first.
         let shell = folder.join("shell");
-        let own = "#!/bin/sh\necho Welcome back\nPATH=/own/tools:$PATH exec sh -c \"$2\"\n";
-        std::fs::write(&shell, own).unwrap();
-        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(
+            &shell,
+            "echo Welcome back\nPATH=/own/tools:$PATH exec sh -c \"$2\"",
+        );
         let mut child = Command::new("sh")
-            .args(["-s", "--", "up"])
-            .arg(&program)
-            .arg("K7Q4M2")
+            .args(["-s", "--", action, mehd, more])
             .env("SHELL", &shell)
-            .env("HOME", &folder)
+            .env("HOME", folder)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -190,9 +245,39 @@ mod tests {
         let mut input = child.stdin.take().unwrap();
         input.write_all(SCRIPT.as_bytes()).unwrap();
         drop(input);
-        let output = child.wait_with_output().unwrap();
-        std::fs::remove_dir_all(folder).unwrap();
-        output
+        child.wait_with_output().unwrap()
+    }
+
+    /// Only where no mehd runs, because a running one is never replaced.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn the_apps_mehd_goes_where_there_is_none_or_an_older_one() {
+        let running = Command::new("pgrep").args(["-x", "mehd"]).output();
+        if running.is_ok_and(|output| output.status.success()) {
+            return;
+        }
+        let home = new_home();
+        std::fs::create_dir_all(home.join(".local/bin")).unwrap();
+        let said = |output: Output| String::from_utf8(output.stdout).unwrap();
+        let wants = |version: &str| said(run_in(&home, "wants", "-", version));
+        assert!(wants("0.9.0").starts_with("mehd-linux-"));
+
+        let new = home.join(".local/bin/mehd.new");
+        let place = |missing: u64| {
+            write_program(&new, "echo meh 0.9.0");
+            let size = new.metadata().unwrap().len() + missing;
+            run_in(&home, "place", "-", &size.to_string())
+        };
+        // Only part of it arrived.
+        assert!(!place(1).status.success());
+        assert!(!new.exists());
+        assert!(place(0).status.success());
+        assert!(home.join(".local/bin/meh").exists());
+
+        assert_eq!(wants("0.9.0"), "");
+        assert_eq!(wants("0.8.12"), "");
+        assert!(wants("0.10.0").starts_with("mehd-linux-"));
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

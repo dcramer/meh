@@ -87,23 +87,79 @@ pub enum LocalError {
         program: String,
         error: std::io::Error,
     },
+    #[error("couldn't put mehd in {at}: {error}")]
+    Install { at: String, error: std::io::Error },
     /// mehd's own words.
     #[error("{0}")]
     Said(String),
 }
 
-/// Where this app's `mehd` is: next to it, or already installed.
-fn find_mehd() -> Option<PathBuf> {
+/// A `mehd` that came with this app. An app you download has one next to it, under the
+/// name it has in a release.
+pub(crate) fn brought(name: &str) -> Option<PathBuf> {
+    let beside = std::env::current_exe().ok()?.with_file_name(name);
+    (!name.is_empty() && beside.is_file()).then_some(beside)
+}
+
+/// Where this computer's `mehd` is: one you built, next to this app, or an installed one.
+/// Installs the one that came with the app if there's none, or an older one.
+fn find_mehd() -> Result<PathBuf, LocalError> {
     let named = std::env::var_os("MEHD").map(PathBuf::from);
-    let beside = std::env::current_exe()
-        .ok()
-        .and_then(|app| Some(app.parent()?.join("mehd")));
-    let installed = std::env::home_dir().map(|home| home.join(".local/bin/mehd"));
-    named
-        .into_iter()
-        .chain(beside)
-        .chain(installed)
-        .find(|path| path.is_file())
+    let built = named.or_else(|| brought("mehd"));
+    if let Some(built) = built.filter(|path| path.is_file()) {
+        return Ok(built);
+    }
+    let home = std::env::home_dir().ok_or(LocalError::Missing)?;
+    let installed = home.join(".local/bin/mehd");
+    let system = if cfg!(target_os = "macos") {
+        "darwin"
+    } else {
+        "linux"
+    };
+    let chip = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x64"
+    };
+    if let Some(brought) = brought(&format!("mehd-{system}-{chip}"))
+        && version_of(&installed) < version_of(&brought)
+    {
+        install(&brought, &installed).map_err(|error| LocalError::Install {
+            at: installed.display().to_string(),
+            error,
+        })?;
+    }
+    if installed.is_file() {
+        Ok(installed)
+    } else {
+        Err(LocalError::Missing)
+    }
+}
+
+/// `None`, which is less than any, if it isn't there or doesn't run.
+fn version_of(mehd: &Path) -> Option<Vec<u32>> {
+    let output = run(mehd, &["--version"]).ok()?;
+    let said = String::from_utf8(output.stdout).ok()?;
+    let version = said.trim().rsplit(' ').next()?.split('.');
+    version.map(|part| part.parse().ok()).collect()
+}
+
+/// Its own copy, outside the app. The service runs it from there, wherever you move the
+/// app, and it can update itself.
+fn install(brought: &Path, installed: &Path) -> std::io::Result<()> {
+    let folder = installed.parent().unwrap_or(installed);
+    std::fs::create_dir_all(folder)?;
+    let new = installed.with_extension("new");
+    std::fs::copy(brought, &new)?;
+    // A rename, because a program that's running can't be written to.
+    std::fs::rename(&new, installed)?;
+    #[cfg(unix)]
+    {
+        let meh = folder.join("meh");
+        let _ = std::fs::remove_file(&meh);
+        std::os::unix::fs::symlink("mehd", meh)?;
+    }
+    Ok(())
 }
 
 /// Where to reach that gateway if it's on this computer, going by what mehd keeps here.
@@ -123,7 +179,7 @@ fn read_address_here(config: &[u8], gateway: DeviceId) -> Option<String> {
 
 /// Start this computer's mehd again, set up as it was.
 pub fn start_here() -> Result<(), LocalError> {
-    let mehd = find_mehd().ok_or(LocalError::Missing)?;
+    let mehd = find_mehd()?;
     let output = run(&mehd, &["start"])?;
     if output.status.success() {
         Ok(())
@@ -135,7 +191,7 @@ pub fn start_here() -> Result<(), LocalError> {
 /// Make this computer the gateway. Answers with its link. On Windows that's one of its
 /// WSL systems instead: [`crate::wsl`].
 pub fn set_up_here(code: &Code) -> Result<String, LocalError> {
-    let mehd = find_mehd().ok_or(LocalError::Missing)?;
+    let mehd = find_mehd()?;
     run_gateway(&mehd, code)
 }
 
