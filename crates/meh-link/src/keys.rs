@@ -1,0 +1,210 @@
+//! A device is its key (GW14).
+
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    io::{self, Write},
+    path::Path,
+};
+
+/// What a signature is for. A signature made for one purpose is never valid for
+/// another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    /// Proving who's connecting, to get a short-lived token (T5).
+    SignIn,
+    /// Making a change to the shared state (GW11).
+    Change,
+}
+
+impl Purpose {
+    fn wrap(self, message: &[u8]) -> Vec<u8> {
+        let label: &[u8] = match self {
+            Self::SignIn => b"meh sign-in v1\0",
+            Self::Change => b"meh change v1\0",
+        };
+        [label, message].concat()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PublicKey([u8; 32]);
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("that signature isn't right")]
+pub struct BadSignature;
+
+impl PublicKey {
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    pub fn verify(
+        &self,
+        purpose: Purpose,
+        message: &[u8],
+        signature: &[u8],
+    ) -> Result<(), BadSignature> {
+        let key = VerifyingKey::from_bytes(&self.0).map_err(|_| BadSignature)?;
+        let signature = Signature::from_slice(signature).map_err(|_| BadSignature)?;
+        // Strict, because some malformed keys accept signatures nobody made.
+        key.verify_strict(&purpose.wrap(message), &signature)
+            .map_err(|_| BadSignature)
+    }
+}
+
+impl std::fmt::Display for PublicKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&URL_SAFE_NO_PAD.encode(self.0))
+    }
+}
+
+impl std::fmt::Debug for PublicKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "PublicKey({self})")
+    }
+}
+
+impl Serialize for PublicKey {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for PublicKey {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let bytes = URL_SAFE_NO_PAD
+            .decode(String::deserialize(d)?)
+            .map_err(serde::de::Error::custom)?;
+        bytes
+            .try_into()
+            .map(Self)
+            .map_err(|_| serde::de::Error::custom("a key is 32 bytes"))
+    }
+}
+
+#[derive(Clone)]
+pub struct DeviceKey(SigningKey);
+
+impl PublicKey {
+    /// A name for this key that others can't turn back into it (RFC 7638, RFC 9278).
+    pub fn thumbprint(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let x = URL_SAFE_NO_PAD.encode(self.0);
+        let key = format!(r#"{{"crv":"Ed25519","kty":"OKP","x":"{x}"}}"#);
+        let hash = URL_SAFE_NO_PAD.encode(Sha256::digest(key));
+        format!("urn:ietf:params:oauth:jwk-thumbprint:sha-256:{hash}")
+    }
+}
+
+impl DeviceKey {
+    pub fn generate() -> Self {
+        Self(SigningKey::from_bytes(&rand::random()))
+    }
+
+    /// Read the key, making one the first time. Only this user can read the file.
+    pub fn load_or_create(path: &Path) -> io::Result<Self> {
+        match fs::read(path) {
+            Ok(bytes) => {
+                let bytes: [u8; 32] = bytes
+                    .try_into()
+                    .map_err(|_| io::Error::other(format!("{} is damaged", path.display())))?;
+                Ok(Self(SigningKey::from_bytes(&bytes)))
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let key = Self::generate();
+                write_private(path, key.0.as_bytes())?;
+                Ok(key)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// A new one in place of any old one. A removed device stays removed (GW12), so
+    /// whoever pairs again does it as somebody new.
+    pub fn renew(path: &Path) -> io::Result<Self> {
+        match fs::remove_file(path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Self::load_or_create(path),
+        }
+    }
+
+    pub fn public(&self) -> PublicKey {
+        PublicKey(self.0.verifying_key().to_bytes())
+    }
+
+    pub fn sign(&self, purpose: Purpose, message: &[u8]) -> Vec<u8> {
+        self.0.sign(&purpose.wrap(message)).to_bytes().to_vec()
+    }
+}
+
+/// Create a file that only this user can read. Fails if it exists, so two
+/// processes starting at once can't each think their key is the one.
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_signature_is_only_good_for_its_message_purpose_and_key() {
+        let key = DeviceKey::generate();
+        let signature = key.sign(Purpose::SignIn, b"hello");
+        let public = key.public();
+        assert_eq!(public.verify(Purpose::SignIn, b"hello", &signature), Ok(()));
+        assert!(
+            public
+                .verify(Purpose::SignIn, b"hullo", &signature)
+                .is_err()
+        );
+        assert!(
+            public
+                .verify(Purpose::Change, b"hello", &signature)
+                .is_err()
+        );
+        assert!(public.verify(Purpose::SignIn, b"hello", b"short").is_err());
+        let other = DeviceKey::generate().public();
+        assert!(other.verify(Purpose::SignIn, b"hello", &signature).is_err());
+    }
+
+    #[test]
+    fn the_key_is_kept_and_private() {
+        let dir = std::env::temp_dir().join(format!("meh-key-{}", rand::random::<u64>()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("device.key");
+        let first = DeviceKey::load_or_create(&path).unwrap().public();
+        assert_eq!(DeviceKey::load_or_create(&path).unwrap().public(), first);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        fs::write(&path, b"short").unwrap();
+        assert!(
+            DeviceKey::load_or_create(&path).is_err(),
+            "never silently replaced"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn keys_survive_json() {
+        let key = DeviceKey::generate().public();
+        let json = serde_json::to_string(&key).unwrap();
+        assert_eq!(serde_json::from_str::<PublicKey>(&json).unwrap(), key);
+        assert!(serde_json::from_str::<PublicKey>("\"AAAA\"").is_err());
+    }
+}

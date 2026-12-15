@@ -1,0 +1,26 @@
+[package]
+name = "meh-link"
+description = "Keys, pairing and TLS, shared by gateways and everything that connects to one"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+meh-proto.workspace = true
+meh-telemetry.workspace = true
+base64.workspace = true
+ed25519-dalek.workspace = true
+hkdf.workspace = true
+hmac.workspace = true
+rand.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+spake2.workspace = true
+strum.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+tracing.workspace = true
