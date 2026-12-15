@@ -30,15 +30,19 @@ With [Rust](https://rustup.rs) and [Node](https://nodejs.org) 22 or newer instal
 gets the rest, on Ubuntu, Debian or macOS. `--check` only says what's missing:
 
 ```
-scripts/bootstrap.sh
+./dev setup
 ```
 
 Then:
 
 ```
-cargo test
-cargo run -p meh-app
+./dev run       # build the app and open it
+./dev test
 ```
+
+`./dev` on its own lists the rest. It takes `windows`, `linux` or `mac`, and without one it
+means this computer. In WSL that's Windows, so for the Linux app there, say
+`./dev run linux`. What follows `--` goes to the app: `./dev run -- --gallery`.
 
 After changing the page, build it. That also puts it where the app takes it from, so build
 the app again after it:
@@ -56,15 +60,11 @@ cd web/site && npm run dev
 ### The Windows app, from WSL
 
 mehd runs on Linux and macOS only. On Windows there's just the app, and it uses a mehd in
-WSL. This builds the app here and opens it on your Windows desktop:
+WSL. `./dev run windows` builds the app here and opens it on your Windows desktop. Choose
+your WSL system in the first step, and it uses the mehd from this checkout. So the Windows
+and Linux apps can share one gateway and its threads.
 
-```
-scripts/windows.sh
-```
-
-Choose your WSL system in the first step. The app then uses the mehd from this checkout, so
-the Windows and Linux apps can share one gateway and its threads. What follows the command
-goes to the app, such as `--gallery`.
+An app that people download has mehd with it, and puts it into WSL by itself.
 
 To keep a test gateway apart from your own, give both programs a folder:
 
@@ -85,23 +85,56 @@ cargo test -p mehd --test real --test codex -- --ignored
 
 ## Releasing
 
-[`scripts/release.sh`](scripts/release.sh) says how, for mehd. A build without the release
-key in it works, but never updates itself. Nothing packages the apps for people yet.
+[A workflow](.github/workflows/release.yml) builds everything on GitHub: mehd for Linux and
+macOS, a Windows installer, a `.deb` and a `.tar.gz` for Linux, and a `.dmg` for macOS. The
+apps carry the mehd they install, so setting up a computer, or WSL, downloads nothing more.
+
+To release, change `version` in [`Cargo.toml`](Cargo.toml), commit it with `Cargo.lock`, and
+push a tag:
+
+```bash
+git tag v0.2.0 && git push origin main v0.2.0
+```
+
+That drafts a release. Publish it on GitHub and it's out: the site's install command and
+downloads use the latest one, and gateways update to it by themselves. To only try the
+builds, run the workflow by hand: `gh workflow run release.yml`.
+
+It needs this once:
+
+1. A key to sign with. mehd only updates to what this key signed, and only the public half
+   goes in the program. Keep `key.pem` somewhere safe and out of this folder. Without it, no
+   installed mehd can ever update.
+
+   ```bash
+   openssl ecparam -name prime256v1 -genkey -noout -out ~/key.pem
+   gh secret set MEH_RELEASE_PRIVATE_KEY < ~/key.pem
+   gh variable set MEH_RELEASE_KEY --body "$(scripts/release.sh --public ~/key.pem)"
+   ```
+
+2. A public repository, or nobody else can download from its releases.
+3. For macOS, an Apple developer certificate. Without one, people have to allow the app in
+   System Settings before it opens. Set the secrets `MAC_CERTIFICATE` (a "Developer ID
+   Application" `.p12`, in base64), `MAC_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_TEAM` and
+   `APPLE_PASSWORD` (an app-specific one).
+
+Windows also warns about programs it doesn't know. Signing the installer isn't set up.
 
 What can be built where:
 
 | | On Linux | On a Mac |
 | --- | --- | --- |
-| mehd for Linux, x64 | Yes | |
-| mehd for Linux, ARM | On an ARM machine, not tried | |
-| mehd for macOS | Not tried | Not tried |
-| The Linux app | Yes | |
-| The Windows app | Yes: `scripts/windows.sh --only-build --release` | |
-| The macOS app | No: it needs Apple's Metal compiler and system files | Not tried |
+| mehd for Linux | Yes, on the same kind of processor | |
+| mehd for macOS | | Yes |
+| The Linux app | Yes, on the same kind of processor | |
+| The Windows app | Yes | |
+| The macOS app | No: it needs Apple's Metal compiler and system files | Yes |
 
-So a release needs Linux and a Mac, but no Windows. GitHub has both to run it on, and Linux
-on ARM.
-
-The Windows app's shaders are the one thing Linux can't compile. They're kept, compiled, in
+So a release needs Linux and a Mac, but no Windows. The Windows app's shaders are the one
+thing Linux can't compile. They're kept, compiled, in
 [`crates/meh-app/windows/shaders`](crates/meh-app/windows/shaders). `scripts/windows.sh`
 stops if a GPUI update has changed them, and says how to make them again.
+
+`./dev package` makes the same packages on your own computer, and
+[`scripts/release.sh`](scripts/release.sh) signs a release. The icon is drawn by
+[`scripts/icons.ts`](scripts/icons.ts).

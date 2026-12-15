@@ -5187,6 +5187,7 @@ dependencies = [
  "alacritty_terminal",
  "anyhow",
  "base64 0.23.1",
+ "embed-resource",
  "gpui-kit",
  "gtk",
  "meh-client",

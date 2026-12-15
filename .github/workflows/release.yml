@@ -1,0 +1,182 @@
+# Builds meh for every system. For a tag like v0.2.0 it also signs everything and drafts a
+# release, which reaches people once you publish it. Run by hand, it only builds.
+#
+# README.md says what it needs once, and how to release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: release-${{ github.ref }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # First, because the rest takes a while.
+      - name: The tag is this version, and there's a key
+        if: github.ref_type == 'tag'
+        env:
+          KEY: ${{ vars.MEH_RELEASE_KEY }}
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but Cargo.toml says $version"
+            exit 1
+          fi
+          if [ -z "$KEY" ]; then
+            echo "::error::There's no MEH_RELEASE_KEY variable, so mehd would never update itself"
+            exit 1
+          fi
+      - run: cargo test --locked --workspace --exclude meh-app
+
+  mehd:
+    needs: check
+    strategy:
+      matrix:
+        include:
+          # Built for musl, they need nothing from the system, so they run on every Linux.
+          - { name: mehd-linux-x64, target: x86_64-unknown-linux-musl, runner: ubuntu-24.04 }
+          - { name: mehd-linux-arm64, target: aarch64-unknown-linux-musl, runner: ubuntu-24.04-arm }
+          - { name: mehd-darwin-arm64, target: aarch64-apple-darwin, runner: macos-15 }
+          - { name: mehd-darwin-x64, target: x86_64-apple-darwin, runner: macos-15 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      - name: Build it
+        env:
+          MEH_RELEASE_KEY: ${{ vars.MEH_RELEASE_KEY }}
+          NAME: ${{ matrix.name }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          # An empty key isn't the same as none.
+          [ -n "$MEH_RELEASE_KEY" ] || unset MEH_RELEASE_KEY
+          rustup target add "$TARGET"
+          cargo build --locked --release -p mehd --target "$TARGET"
+          mkdir out
+          cp "target/$TARGET/release/mehd" "out/$NAME"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: out/
+          if-no-files-found: error
+
+  app:
+    needs: mehd
+    strategy:
+      matrix:
+        include:
+          # The oldest Ubuntu there is here, because the app doesn't run on older ones.
+          - { name: meh-linux-x64, mehd: mehd-linux-x64, runner: ubuntu-22.04 }
+          - { name: meh-linux-arm64, mehd: mehd-linux-arm64, runner: ubuntu-22.04-arm }
+          - { name: meh-windows-x64, mehd: mehd-linux-x64, runner: ubuntu-24.04, for: --windows }
+          # This one still has Metal's compiler in Xcode. Later ones download it.
+          - { name: meh-mac-arm64, mehd: mehd-darwin-arm64, runner: macos-15 }
+          - { name: meh-mac-x64, mehd: mehd-darwin-x64, runner: macos-15 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      SIGN: ${{ secrets.MAC_CERTIFICATE != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.mehd }}
+          path: mehds
+      - if: runner.os == 'Linux'
+        run: scripts/bootstrap.sh --build
+      - if: runner.os == 'macOS'
+        env:
+          MEHD: ${{ matrix.mehd }}
+        run: rustup target add "$([ "$MEHD" = mehd-darwin-x64 ] && echo x86_64 || echo aarch64)-apple-darwin"
+      - name: Get Apple's certificate ready
+        if: runner.os == 'macOS' && env.SIGN == 'true'
+        env:
+          CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM: ${{ secrets.APPLE_TEAM }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+        run: |
+          # A keychain of its own, which goes away with this machine.
+          keychain="$RUNNER_TEMP/meh.keychain-db"
+          security create-keychain -p meh "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p meh "$keychain"
+          security list-keychains -d user -s "$keychain"
+          echo "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k meh "$keychain" > /dev/null
+          xcrun notarytool store-credentials meh --keychain "$keychain" \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM" --password "$APPLE_PASSWORD"
+          identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(.*\)"/\1/p' | head -n 1)
+          echo "MAC_IDENTITY=$identity" >> "$GITHUB_ENV"
+          echo "MAC_NOTARY=--keychain-profile meh --keychain $keychain" >> "$GITHUB_ENV"
+      - name: Build it and pack it
+        env:
+          MEHD: ${{ matrix.mehd }}
+          FOR: ${{ matrix.for }}
+        run: |
+          chmod +x "mehds/$MEHD"
+          scripts/package.sh ${FOR:+"$FOR"} "mehds/$MEHD" out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: out/
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [mehd, app]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: built
+          merge-multiple: true
+      - name: Sign it and draft the release
+        env:
+          KEY: ${{ secrets.MEH_RELEASE_PRIVATE_KEY }}
+          PUBLIC: ${{ vars.MEH_RELEASE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          key="$RUNNER_TEMP/key.pem"
+          (umask 077 && printf '%s\n' "$KEY" > "$key")
+          # Or no mehd would accept it, and none could update to one that does.
+          if [ "$(scripts/release.sh --public "$key")" != "$PUBLIC" ]; then
+            echo "::error::MEH_RELEASE_PRIVATE_KEY and MEH_RELEASE_KEY aren't a pair"
+            exit 1
+          fi
+          scripts/release.sh "$key" out built/*
+          rm "$key"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "meh ${GITHUB_REF_NAME#v}" --generate-notes \
+            out/install out/latest "out/${GITHUB_REF_NAME#v}"/*

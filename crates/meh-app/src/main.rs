@@ -194,6 +194,13 @@ fn main() {
             std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
         }
     }
+    // Or the web view keeps its files next to the program, and they'd stay when it's removed.
+    #[cfg(windows)]
+    // SAFETY: nothing else reads or changes the environment yet.
+    if let Some(data) = std::env::var_os("LOCALAPPDATA") {
+        let data = std::path::Path::new(&data).join("meh/web");
+        unsafe { std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", data) };
+    }
     // Last, because it starts a thread, and the environment mustn't change after that.
     let telemetry = meh_telemetry::start("meh-app", &environment, None);
     gpui_kit::application()

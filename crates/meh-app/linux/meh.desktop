@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=meh
+Comment=Run coding agents on your computers
+Exec=/usr/lib/meh/meh-app
+Icon=meh
+Categories=Development;
+StartupWMClass=meh

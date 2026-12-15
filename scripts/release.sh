@@ -1,5 +1,7 @@
 #!/bin/sh
 # Puts a release together: scripts/release.sh <key.pem> <folder> <mehd-system-chip>...
+# The apps scripts/package.sh makes can follow, so their checksums are signed too.
+# .github/workflows/release.yml does all of this.
 #
 # Build the programs first, with the public key inside, or they'll never update:
 #
@@ -39,7 +41,8 @@ for program in "$@"; do
   name=$(basename "$program")
   case "$name" in
     mehd-linux-x64 | mehd-linux-arm64 | mehd-darwin-x64 | mehd-darwin-arm64) ;;
-    *) echo "$name isn't a name mehd looks for" >&2; exit 1 ;;
+    meh-windows-*.exe | meh-mac-*.dmg | meh-linux-*.deb | meh-linux-*.tar.gz) ;;
+    *) echo "$name isn't a name a release has" >&2; exit 1 ;;
   esac
   cp "$program" "$folder/$name"
   (cd "$folder" && { sha256sum "$name" 2> /dev/null || shasum -a 256 "$name"; }) >> "$list"

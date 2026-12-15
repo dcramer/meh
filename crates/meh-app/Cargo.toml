@@ -24,6 +24,9 @@ tokio.workspace = true
 tracing.workspace = true
 wry = "0.58"
 
+[build-dependencies]
+embed-resource = "3"
+
 [target.'cfg(windows)'.dependencies]
 # Icons go into the program in debug builds too. They'd be read from the folder it was
 # built in, and that one is in Linux.
