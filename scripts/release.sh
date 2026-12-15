@@ -9,6 +9,11 @@
 # https://meh.tools/install serves. Make a key once, and keep it somewhere safe:
 #
 #   openssl ecparam -name prime256v1 -genkey -noout -out key.pem
+#
+# meh.tools sends both to GitHub Releases (web/site/vercel.json), so put all of it in one
+# release, with a v before the version in its tag:
+#
+#   gh release create v0.1.0 <folder>/install <folder>/latest <folder>/0.1.0/*
 
 set -eu
 here=$(dirname "$0")
