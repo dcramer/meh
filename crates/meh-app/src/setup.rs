@@ -873,9 +873,19 @@ impl Shell {
             .flex_col()
             .items_center()
             .px(px(24.))
-            .py(px(44.))
+            .pb(px(44.))
+            // A fifth of the way down, so a title keeps its place from step to step. A step
+            // that needs the room moves up, and only then scrolls.
             .child(
                 div()
+                    .flex_grow(1.)
+                    .flex_shrink_0()
+                    .min_h(px(44.))
+                    .max_h((window.viewport_size().height * 0.2).max(px(44.))),
+            )
+            .child(
+                div()
+                    .flex_none()
                     .w_full()
                     .max_w(px(620.))
                     .flex()
@@ -1011,17 +1021,17 @@ impl Shell {
             "Continue"
         };
         let no_wsl = cfg!(windows) && setup.systems.as_ref().is_some_and(Vec::is_empty);
-        let note = if no_wsl {
-            "To run agents on this PC, install WSL first: open a terminal, run wsl --install, then open meh again."
-        } else {
-            "That computer and this one need to reach each other, on the same network or a VPN like Tailscale."
-        };
-        vec![
+        let mut content = vec![
             heading("Where should your agents run?").into_any_element(),
             choices,
-            text(note, cx)
-                .when(looking || *on != Pick::Another, |text| text.invisible())
-                .into_any_element(),
+        ];
+        if no_wsl {
+            content.push(
+                text("To run agents on this PC, install WSL first: open a terminal, run wsl --install, then open meh again.", cx)
+                    .into_any_element(),
+            );
+        }
+        content.push(
             self.foot(
                 Some(
                     div()
@@ -1043,7 +1053,8 @@ impl Shell {
                 vec![self.next_button(label, !looking, cx)],
                 cx,
             ),
-        ]
+        );
+        content
     }
 
     fn pick(&mut self, pick: Pick, cx: &mut Context<Self>) {
@@ -1067,7 +1078,8 @@ impl Shell {
             heading("Set up your gateway").into_any_element(),
             text("Run this on that computer, in any terminal:", cx).into_any_element(),
             self.command_box(setup::gateway_command(code), cx),
-            text("Works once, for 10 minutes.", cx).into_any_element(),
+            text("Works once, for 10 minutes. The two computers need to reach each other, on the same network or a VPN like Tailscale.", cx)
+                .into_any_element(),
             field("Then paste the link it prints", &setup.field, cx),
             self.foot(
                 None,
