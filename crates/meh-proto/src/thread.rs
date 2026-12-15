@@ -1,0 +1,437 @@
+//! What a thread looks like in the sidebar, worked out from its events.
+//!
+//! The worker, the index and every app fold events through [`Summary::apply`], so
+//! they can't disagree about what state a thread is in.
+
+use crate::{
+    event::{
+        Archived, Checks, Event, EventKind, ModelChoice, PrState, PullRequest, TurnEnd, Usage,
+    },
+    id::{ProfileId, QuestionId, ThreadId},
+};
+use serde::{Deserialize, Serialize};
+
+/// One mark per state, everywhere (V7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mark {
+    NeedsYou,
+    Running,
+    Failed,
+    Done,
+    Paused,
+    Idle,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Summary {
+    pub seq: u64,
+    pub title: String,
+    pub profile: ProfileId,
+    pub choice: ModelChoice,
+    pub parent: Option<ThreadId>,
+    pub running: bool,
+    pub question: Option<QuestionId>,
+    /// When the oldest thing still waiting on you was asked (NV3).
+    pub waiting_since_ms: Option<u64>,
+    pub paused_until_ms: Option<u64>,
+    /// Whether it picks up by itself then, or you said not to.
+    pub auto_resume: bool,
+    pub failed: bool,
+    pub pr: Option<PullRequest>,
+    pub usage: Usage,
+    pub last_active_ms: u64,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub archived: Option<Archived>,
+    #[serde(default)]
+    pub archived_at_ms: Option<u64>,
+    /// You brought it back, and nothing has happened in it since.
+    #[serde(default)]
+    pub restored: bool,
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum ApplyError {
+    #[error("the first event of a thread must create it")]
+    NotCreated,
+    #[error("expected event {expected}, got {got}")]
+    Gap { expected: u64, got: u64 },
+}
+
+impl Summary {
+    pub fn start(event: &Event) -> Result<Self, ApplyError> {
+        if event.seq != 1 {
+            return Err(ApplyError::Gap {
+                expected: 1,
+                got: event.seq,
+            });
+        }
+        let EventKind::Created {
+            title,
+            profile,
+            choice,
+            parent,
+        } = &event.kind
+        else {
+            return Err(ApplyError::NotCreated);
+        };
+        Ok(Self {
+            seq: 1,
+            title: title.clone(),
+            profile: *profile,
+            choice: choice.clone(),
+            parent: *parent,
+            running: false,
+            question: None,
+            waiting_since_ms: None,
+            paused_until_ms: None,
+            auto_resume: false,
+            failed: false,
+            pr: None,
+            usage: Usage::default(),
+            last_active_ms: event.at_ms,
+            pinned: false,
+            archived: None,
+            archived_at_ms: None,
+            restored: false,
+        })
+    }
+
+    /// Events already seen are ignored, so catching up twice does no harm.
+    pub fn apply(&mut self, event: &Event) -> Result<(), ApplyError> {
+        if event.seq <= self.seq {
+            return Ok(());
+        }
+        if event.seq != self.seq + 1 {
+            return Err(ApplyError::Gap {
+                expected: self.seq + 1,
+                got: event.seq,
+            });
+        }
+        match &event.kind {
+            EventKind::Created { .. } => return Err(ApplyError::NotCreated),
+            EventKind::Renamed { title } => self.title.clone_from(title),
+            EventKind::TurnStarted => {
+                self.running = true;
+                self.failed = false;
+                self.paused_until_ms = None;
+                self.restored = false;
+            }
+            EventKind::Asked { id, .. } => {
+                self.question = Some(*id);
+                self.waiting_since_ms = Some(event.at_ms);
+            }
+            EventKind::Answered { id, .. } if self.question == Some(*id) => self.stop_waiting(),
+            EventKind::ModelChanged { choice } => self.choice = choice.clone(),
+            EventKind::Paused {
+                until_ms,
+                auto_resume,
+                ..
+            } => {
+                self.running = false;
+                self.auto_resume = *auto_resume;
+                self.paused_until_ms = Some(*until_ms);
+            }
+            EventKind::Resumed => self.paused_until_ms = None,
+            EventKind::TurnFinished { end, usage } => {
+                self.running = false;
+                self.failed = matches!(end, TurnEnd::Failed { .. });
+                // Some agents ask and end their turn. Your answer then starts the next.
+                if *end != TurnEnd::Finished {
+                    self.stop_waiting();
+                }
+                self.add(usage);
+            }
+            EventKind::PrChanged { pr, .. } => {
+                self.pr = Some(pr.clone());
+                self.restored = false;
+            }
+            EventKind::Pinned { pinned } => self.pinned = *pinned,
+            EventKind::Archived { why } => {
+                self.archived = Some(*why);
+                self.archived_at_ms = Some(event.at_ms);
+                self.stop_waiting();
+            }
+            EventKind::Restored => {
+                self.restore();
+                self.restored = true;
+            }
+            // Talking to an archived thread brings it back.
+            EventKind::UserMessage { .. } => {
+                self.restore();
+                // The agent isn't waiting anymore, and this is what it hears instead.
+                if !self.running {
+                    self.stop_waiting();
+                }
+            }
+            _ => {}
+        }
+        self.seq = event.seq;
+        if !matches!(
+            event.kind,
+            EventKind::Pinned { .. } | EventKind::Archived { .. }
+        ) {
+            self.last_active_ms = event.at_ms;
+        }
+        Ok(())
+    }
+
+    /// Only a question is amber, and only a failure or a change request is red
+    /// (NY1, FN3).
+    pub fn mark(&self) -> Mark {
+        if self.question.is_some() {
+            return Mark::NeedsYou;
+        }
+        if self.running {
+            return Mark::Running;
+        }
+        if self.paused_until_ms.is_some() {
+            return Mark::Paused;
+        }
+        match &self.pr {
+            Some(pr) if pr.state == PrState::Merged => Mark::Done,
+            _ if self.failed => Mark::Failed,
+            Some(pr)
+                if pr.state != PrState::Closed
+                    && (pr.checks == Checks::Failing || pr.changes_requested) =>
+            {
+                Mark::Failed
+            }
+            _ => Mark::Idle,
+        }
+    }
+
+    fn restore(&mut self) {
+        self.archived = None;
+        self.archived_at_ms = None;
+    }
+
+    fn stop_waiting(&mut self) {
+        self.question = None;
+        self.waiting_since_ms = None;
+    }
+
+    fn add(&mut self, more: &Usage) {
+        let total = &mut self.usage;
+        total.input += more.input;
+        total.output += more.output;
+        total.cache_read += more.cache_read;
+        total.cache_write += more.cache_write;
+        total.cost_micros = match (total.cost_micros, more.cost_micros) {
+            (None, None) => None,
+            (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::id::{DeviceId, MessageId};
+
+    struct Log(Summary);
+
+    impl Log {
+        fn new() -> Self {
+            let created = Event {
+                seq: 1,
+                at_ms: 1,
+                kind: EventKind::Created {
+                    title: "New thread".into(),
+                    profile: ProfileId::new(1),
+                    choice: ModelChoice {
+                        model: "opus".into(),
+                        effort: None,
+                    },
+                    parent: None,
+                },
+            };
+            Self(Summary::start(&created).unwrap())
+        }
+
+        fn push(&mut self, kind: EventKind) -> Mark {
+            let seq = self.0.seq + 1;
+            self.0
+                .apply(&Event {
+                    seq,
+                    at_ms: seq * 10,
+                    kind,
+                })
+                .unwrap();
+            self.0.mark()
+        }
+    }
+
+    fn finished(end: TurnEnd) -> EventKind {
+        EventKind::TurnFinished {
+            end,
+            usage: Usage {
+                input: 5,
+                ..Usage::default()
+            },
+        }
+    }
+
+    fn pr(state: PrState, checks: Checks, changes_requested: bool) -> EventKind {
+        let pr = PullRequest {
+            number: 482,
+            url: String::new(),
+            state,
+            checks,
+            changes_requested,
+        };
+        EventKind::PrChanged {
+            pr,
+            note: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_question_turns_it_amber_until_answered() {
+        let mut log = Log::new();
+        let id = QuestionId::new(1);
+        assert_eq!(log.push(EventKind::TurnStarted), Mark::Running);
+        let asked = EventKind::Asked {
+            id,
+            question: "Which?".into(),
+            choices: vec![],
+            pick: None,
+        };
+        assert_eq!(log.push(asked), Mark::NeedsYou);
+        assert_eq!(log.0.waiting_since_ms, Some(30));
+        let answer = |id| EventKind::Answered {
+            id,
+            answer: "1".into(),
+            device: DeviceId::new(1),
+        };
+        assert_eq!(
+            log.push(answer(QuestionId::new(2))),
+            Mark::NeedsYou,
+            "a different question"
+        );
+        assert_eq!(log.push(answer(id)), Mark::Running);
+        assert_eq!(log.push(finished(TurnEnd::Finished)), Mark::Idle);
+    }
+
+    #[test]
+    fn stopping_a_turn_withdraws_its_question_and_finishing_it_does_not() {
+        let asked = || {
+            let mut log = Log::new();
+            log.push(EventKind::TurnStarted);
+            log.push(EventKind::Asked {
+                id: QuestionId::new(1),
+                question: "?".into(),
+                choices: vec![],
+                pick: None,
+            });
+            log
+        };
+        let message = EventKind::UserMessage {
+            id: MessageId::new(1),
+            content: vec![],
+            device: None,
+        };
+        assert_eq!(asked().push(finished(TurnEnd::Interrupted)), Mark::Idle);
+        let mut log = asked();
+        assert_eq!(log.push(message.clone()), Mark::NeedsYou, "it's queued");
+        assert_eq!(log.push(finished(TurnEnd::Finished)), Mark::NeedsYou);
+        assert_eq!(log.push(message), Mark::Idle);
+        let mut log = asked();
+        log.push(finished(TurnEnd::Finished));
+        let why = Archived::ByHand;
+        assert_eq!(log.push(EventKind::Archived { why }), Mark::Idle);
+    }
+
+    #[test]
+    fn a_limit_pauses_rather_than_asking() {
+        let mut log = Log::new();
+        log.push(EventKind::TurnStarted);
+        let paused = EventKind::Paused {
+            window: "5-hour".into(),
+            until_ms: 99,
+            auto_resume: true,
+        };
+        assert_eq!(log.push(paused), Mark::Paused);
+        assert_eq!(log.push(EventKind::TurnStarted), Mark::Running);
+    }
+
+    #[test]
+    fn failures_are_red_and_a_new_turn_clears_them() {
+        let mut log = Log::new();
+        log.push(EventKind::TurnStarted);
+        let failed = finished(TurnEnd::Failed {
+            error: "overloaded".into(),
+        });
+        assert_eq!(log.push(failed), Mark::Failed);
+        assert_eq!(log.push(EventKind::TurnStarted), Mark::Running);
+    }
+
+    #[test]
+    fn only_a_failure_or_change_request_marks_a_pull_request() {
+        let mut log = Log::new();
+        assert_eq!(
+            log.push(pr(PrState::Open, Checks::Pending, false)),
+            Mark::Idle
+        );
+        assert_eq!(
+            log.push(pr(PrState::Open, Checks::Failing, false)),
+            Mark::Failed
+        );
+        assert_eq!(
+            log.push(pr(PrState::Open, Checks::Passing, true)),
+            Mark::Failed
+        );
+        assert_eq!(
+            log.push(pr(PrState::Closed, Checks::Failing, true)),
+            Mark::Idle
+        );
+        assert_eq!(
+            log.push(pr(PrState::Merged, Checks::Failing, false)),
+            Mark::Done
+        );
+    }
+
+    #[test]
+    fn one_you_brought_back_is_kept_until_something_happens_in_it() {
+        let mut log = Log::new();
+        log.push(EventKind::Archived {
+            why: Archived::Merged,
+        });
+        log.push(EventKind::Restored);
+        assert!(log.0.restored && log.0.archived.is_none());
+        log.push(EventKind::Renamed {
+            title: "Keep me".into(),
+        });
+        assert!(log.0.restored);
+        log.push(EventKind::TurnStarted);
+        assert!(!log.0.restored);
+    }
+
+    #[test]
+    fn catching_up_twice_is_harmless_but_a_gap_is_an_error() {
+        let mut log = Log::new();
+        log.push(finished(TurnEnd::Finished));
+        let before = log.0.clone();
+        let old = Event {
+            seq: 2,
+            at_ms: 20,
+            kind: finished(TurnEnd::Finished),
+        };
+        log.0.apply(&old).unwrap();
+        assert_eq!(log.0, before);
+        let skipped = Event {
+            seq: 9,
+            at_ms: 90,
+            kind: EventKind::TurnStarted,
+        };
+        assert_eq!(
+            log.0.apply(&skipped),
+            Err(ApplyError::Gap {
+                expected: 3,
+                got: 9
+            })
+        );
+    }
+}
