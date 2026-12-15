@@ -16,7 +16,7 @@ use gpui_kit::{
 };
 use meh_client::{
     compose,
-    prefs::Look,
+    prefs::{Look, Motion},
     sidebar::Page,
     words::{self, Room},
 };
@@ -149,7 +149,7 @@ impl Shell {
 
     fn render_general(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let prefs = &self.hub.read(cx).prefs;
-        let (now, notify) = (prefs.look, prefs.notify);
+        let (now, motion, notify) = (prefs.look, prefs.motion, prefs.notify);
         let looks = [
             (Look::System, "Same as the system"),
             (Look::Dark, "Dark"),
@@ -159,6 +159,19 @@ impl Shell {
             ui::choice(name, name, now == value, cx).on_click(cx.listener(
                 move |shell, _, _, cx| {
                     shell.hub.update(cx, |hub, cx| hub.set_look(value, cx));
+                },
+            ))
+        });
+        let motions = [
+            (Motion::System, "Same as the system"),
+            (Motion::Less, "Less"),
+        ];
+        let motions = motions.map(|(value, name)| {
+            ui::choice(("motion", value as usize), name, motion == value, cx).on_click(cx.listener(
+                move |shell, _, _, cx| {
+                    shell.hub.update(cx, |hub, cx| {
+                        hub.set_motion(cx, |prefs| prefs.motion = value)
+                    });
                 },
             ))
         });
@@ -189,6 +202,17 @@ impl Shell {
                     .gap(px(2.))
                     .ml(px(-10.))
                     .children(looks),
+                cx,
+            ),
+            setting(
+                "Motion",
+                "",
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(2.))
+                    .ml(px(-10.))
+                    .children(motions),
                 cx,
             ),
             section("Notify me when a thread", cx),

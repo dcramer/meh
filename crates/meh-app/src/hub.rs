@@ -1,7 +1,7 @@
 //! What every window shares: the link to a gateway, what's known through it, and what
 //! this app remembers.
 
-use crate::{look, tunnel::Tunnels};
+use crate::{look, motion, tunnel::Tunnels};
 use gpui_kit::*;
 use meh_client::{
     link::{Asked, Link, Network, Told},
@@ -331,6 +331,12 @@ impl Hub {
     pub fn set_look(&mut self, choice: meh_client::prefs::Look, cx: &mut Context<Self>) {
         self.remember(cx, |prefs| prefs.look = choice);
         look::apply(choice, cx);
+    }
+
+    /// Change how much moves: your choice, or what the system asks for.
+    pub fn set_motion(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Prefs)) {
+        self.remember(cx, change);
+        motion::apply(&self.prefs, cx);
     }
 
     pub fn device_name(&self, device: DeviceId) -> String {

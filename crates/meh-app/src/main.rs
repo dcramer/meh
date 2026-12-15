@@ -1,11 +1,14 @@
 //! The desktop app. It draws, and leaves the thinking to `meh-client`.
 
 mod composer;
+#[cfg(debug_assertions)]
+mod gallery;
 mod handoff;
 mod hub;
 mod jump;
 mod large;
 mod look;
+mod motion;
 mod over;
 mod page;
 mod panel;
@@ -133,10 +136,25 @@ fn menus() -> Vec<Menu> {
 fn start(cx: &mut App) -> anyhow::Result<()> {
     gpui_kit::init(cx);
     look::load_fonts(cx)?;
+    // For working on how meh looks and moves: docs/motion.md.
+    #[cfg(debug_assertions)]
+    {
+        let asked = |flag: &str| std::env::args().any(|argument| argument == flag);
+        if asked("--slow") {
+            cx.set_global(motion::Pace(motion::SLOWER));
+        }
+        if asked("--gallery") {
+            gallery::open(cx);
+            cx.activate(true);
+            return Ok(());
+        }
+    }
     web::start(cx)?;
     cx.bind_keys(bindings());
     let hub = hub::Hub::start(cx)?;
     look::apply(hub.read(cx).prefs.look, cx);
+    let prefs = hub.read(cx).prefs.clone();
+    motion::apply(&prefs, cx);
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.set_menus(menus());
     let last = hub.clone();

@@ -2,6 +2,7 @@
 
 use crate::{
     look::look,
+    motion,
     setup::Setup,
     shell::Shell,
     ui::{self, Weight},
@@ -12,6 +13,7 @@ use gpui_kit::{
     component::input::{Input, InputState},
     *,
 };
+use meh_client::pleasantries::{Moment, say};
 use meh_proto::{profile::Harness, thread::Mark};
 use std::{rc::Rc, time::Duration};
 
@@ -93,12 +95,15 @@ pub enum Kind {
 
 pub struct List {
     pub kind: Kind,
+    /// Another one each time something opens, so each arrives.
+    opened: usize,
     pub field: Option<Entity<InputState>>,
     pub chosen: usize,
     pub scroll: ScrollHandle,
 }
 
 pub struct Dialog {
+    opened: usize,
     pub title: String,
     pub text: String,
     pub field: Option<Entity<InputState>>,
@@ -114,6 +119,8 @@ pub enum Over {
 pub struct Toast {
     pub text: String,
     pub undo: Option<Then>,
+    opened: usize,
+    leaving: bool,
     _leaves: Task<()>,
 }
 
@@ -132,6 +139,7 @@ impl Shell {
             None => self.list_focus.focus(window, cx),
         }
         self.over = Some(Over::List(List {
+            opened: self.next_opened(),
             kind,
             field,
             chosen: 0,
@@ -191,6 +199,11 @@ impl Shell {
         }
     }
 
+    fn next_opened(&mut self) -> usize {
+        self.opened += 1;
+        self.opened
+    }
+
     /// Asks before something that can't be undone.
     pub fn confirm(
         &mut self,
@@ -204,6 +217,7 @@ impl Shell {
         self.let_go_of_page(cx);
         self.list_focus.focus(window, cx);
         self.over = Some(Over::Dialog(Dialog {
+            opened: self.next_opened(),
             title: title.into(),
             text: text.into(),
             field: None,
@@ -229,6 +243,7 @@ impl Shell {
             field.select_all(window, cx);
         });
         self.over = Some(Over::Dialog(Dialog {
+            opened: self.next_opened(),
             title: title.into(),
             text: String::new(),
             field: Some(field),
@@ -251,16 +266,27 @@ impl Shell {
     }
 
     pub fn toast(&mut self, text: impl Into<String>, undo: Option<Then>, cx: &mut Context<Self>) {
-        let leaves = cx.spawn(async |shell, cx| {
+        let leaving = motion::paced(motion::QUICK, cx);
+        let leaves = cx.spawn(async move |shell, cx| {
             cx.background_executor().timer(Duration::from_secs(6)).await;
+            let _ = shell.update(cx, |shell, cx| {
+                if let Some(toast) = &mut shell.toast {
+                    toast.leaving = true;
+                    cx.notify();
+                }
+            });
+            cx.background_executor().timer(leaving).await;
             let _ = shell.update(cx, |shell, cx| {
                 shell.toast = None;
                 cx.notify();
             });
         });
+        let opened = self.next_opened();
         self.toast = Some(Toast {
             text: text.into(),
             undo,
+            opened,
+            leaving: false,
             _leaves: leaves,
         });
         cx.notify();
@@ -371,7 +397,7 @@ impl Shell {
             .relative()
             .child(rows)
             .child(div().absolute().inset_0().right(px(-5.)).child(bar));
-        let box_ = ui::popup(&self.holes, cx)
+        let box_ = ui::popup(cx)
             .key_context("List")
             .track_focus(&self.list_focus)
             .w(width.min(size.width - px(24.)))
@@ -385,12 +411,14 @@ impl Shell {
             })
             .child(rows)
             .when(lines.is_empty(), |popup| {
-                popup.child(ui::quiet("Nothing by that name.", cx).p(px(9.)))
+                let words = say(Moment::NothingFound, meh_client::now_ms());
+                popup.child(ui::quiet(words, cx).p(px(9.)))
             })
             .when(matches!(list.kind, Kind::Models), |popup| {
                 popup.children(self.render_efforts(cx))
             })
             .on_mouse_down_out(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)));
+        let box_ = ui::float(box_, ("list", list.opened), &self.holes, cx);
         match &list.kind {
             Kind::Menu { at, .. } => anchored()
                 .position(*at)
@@ -570,7 +598,7 @@ impl Shell {
 
     fn render_dialog(&self, dialog: &Dialog, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
-        let box_ = ui::popup(&self.holes, cx)
+        let box_ = ui::popup(cx)
             .id("over")
             .key_context("List")
             .track_focus(&self.list_focus)
@@ -612,6 +640,7 @@ impl Shell {
                     ),
             )
             .on_mouse_down_out(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)));
+        let box_ = ui::float(box_, ("dialog", dialog.opened), &self.holes, cx);
         centred(px(160.), box_).into_any_element()
     }
 
@@ -633,7 +662,6 @@ impl Shell {
             .bg(look.raise_3)
             .text_size(px(13.5))
             .role(Role::Status)
-            .child(self.holes.record())
             .child(div().min_w_0().child(toast.text.clone()))
             .when_some(undo, |toast, undo| {
                 toast.child(
@@ -646,6 +674,12 @@ impl Shell {
                         })),
                 )
             });
+        let box_ = if toast.leaving {
+            motion::leave(box_, ("toast-leaves", toast.opened), cx)
+        } else {
+            motion::arrive(box_, ("toast", toast.opened), motion::USUAL, cx)
+        };
+        let box_ = div().relative().child(self.holes.record()).child(box_);
         let place = div()
             .absolute()
             .top(px(52.))

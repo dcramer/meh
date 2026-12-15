@@ -105,6 +105,17 @@ const fn hex(value: u32) -> Rgba {
     }
 }
 
+/// Partway from one colour to another.
+pub fn mix(from: Rgba, to: Rgba, at: f32) -> Rgba {
+    let between = |from: f32, to: f32| from + (to - from) * at.clamp(0., 1.);
+    Rgba {
+        r: between(from.r, to.r),
+        g: between(from.g, to.g),
+        b: between(from.b, to.b),
+        a: between(from.a, to.a),
+    }
+}
+
 pub fn look(cx: &App) -> Look {
     *cx.global::<Look>()
 }

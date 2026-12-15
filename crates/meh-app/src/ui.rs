@@ -1,7 +1,10 @@
 //! The few parts everything is made of. Type and background do the work: a border
 //! means a menu, a dialog, or a field you're typing in (V2, V3).
 
-use crate::look::{Look, MONO, look};
+use crate::{
+    look::{Look, MONO, look, mix},
+    motion::{self, News},
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_proto::{profile::Harness, thread::Mark};
@@ -110,6 +113,36 @@ pub fn mark(mark: Mark, id: impl Into<ElementId>, look: &Look) -> AnyElement {
     }
 }
 
+/// The mark of something you're watching. It moves once when it changes: a ring goes out
+/// from the one that needs you, and the others grow into place.
+pub fn live_mark(
+    mark: Mark,
+    id: impl Into<SharedString>,
+    news: &News,
+    look: &Look,
+    cx: &App,
+) -> AnyElement {
+    let id = id.into();
+    let (name, colour) = match mark {
+        Mark::NeedsYou => ("", look.needs_you),
+        Mark::Failed => ("x", look.failed),
+        Mark::Done => ("check", look.faint),
+        Mark::Paused => ("pause", look.faint),
+        Mark::Running | Mark::Idle => ("", look.running),
+    };
+    let news = news.of(id.clone(), mark as u8, motion::SLOW, cx);
+    match news {
+        Some(news) if mark == Mark::NeedsYou => {
+            let dot = div().size(px(8.)).rounded_full().bg(colour);
+            motion::ripple(dot, colour, news, cx)
+        }
+        Some(news) if !name.is_empty() => {
+            motion::pop(icon(name).size(px(13.)).text_color(colour), news, cx)
+        }
+        _ => self::mark(mark, id, look),
+    }
+}
+
 /// Stands for the agent, until its own icon can.
 pub fn tile(harness: Harness, look: &Look) -> Div {
     div()
@@ -140,6 +173,9 @@ pub trait Ring: StatefulInteractiveElement + Styled + Sized {
 
 impl Ring for Stateful<Div> {}
 
+/// What you're pressing gives a little.
+const PRESSED: f32 = 0.7;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Weight {
     Main,
@@ -169,6 +205,7 @@ pub fn button(
         .rounded(px(6.))
         .text_size(px(13.))
         .cursor_pointer()
+        .active(|style| style.opacity(PRESSED))
         .ring(look.focus)
         .child(label);
     match weight {
@@ -219,6 +256,7 @@ pub fn select(
         .text_size(px(13.))
         .cursor_pointer()
         .hover(|style| style.bg(look.raise_3))
+        .active(|style| style.opacity(PRESSED))
         .ring(look.focus)
         .children(lead)
         .when(!words.is_empty(), |select| {
@@ -252,8 +290,11 @@ pub fn checkbox(
     cx: &App,
 ) -> Stateful<Div> {
     let look = look(cx);
+    let id = id.into();
+    let tick = icon("check").size(px(12.)).text_color(look.text);
+    let share = if on { 1. } else { 0. };
     div()
-        .id(id.into())
+        .id(id.clone())
         .role(Role::CheckBox)
         .aria_label(label.into())
         .tab_index(0)
@@ -268,9 +309,17 @@ pub fn checkbox(
         .cursor_pointer()
         .hover(|style| style.border_color(look.text))
         .focus_visible(|style| style.border_color(look.focus))
-        .when(on, |box_| {
-            box_.child(icon("check").size(px(12.)).text_color(look.text))
-        })
+        .child(motion::follow(
+            tick,
+            (id, "tick"),
+            share,
+            |tick, on| {
+                let scale = 0.5 + 0.5 * on;
+                tick.opacity(on)
+                    .with_transformation(Transformation::scale(size(scale, scale)))
+            },
+            cx,
+        ))
 }
 
 pub fn icon_button(
@@ -296,6 +345,7 @@ pub fn icon_button(
         .text_color(look.quiet)
         .cursor_pointer()
         .hover(|style| style.bg(look.raise_2).text_color(look.text))
+        .active(|style| style.opacity(PRESSED))
         .ring(look.focus)
         .tooltip(tip(label, holes))
         .child(icon(name).text_color(look.quiet))
@@ -349,8 +399,20 @@ impl Render for Tip {
     }
 }
 
-/// A menu, a picker or a dialog: over everything, with an edge.
-pub fn popup(holes: &Holes, cx: &App) -> Div {
+/// Puts a popup on screen. The room for it over a web view is cut once and stays put,
+/// because each time that moves, the page has to draw itself again.
+pub fn float(
+    popup: impl Styled + IntoElement + 'static,
+    opened: impl Into<ElementId>,
+    holes: &Holes,
+    cx: &App,
+) -> Div {
+    let popup = motion::arrive(popup, opened, motion::QUICK, cx);
+    div().relative().child(holes.record()).child(popup)
+}
+
+/// A menu, a picker or a dialog: over everything, with an edge. [`float`] shows it.
+pub fn popup(cx: &App) -> Div {
     let look = look(cx);
     div()
         .relative()
@@ -364,7 +426,6 @@ pub fn popup(holes: &Holes, cx: &App) -> Div {
         .text_color(look.text)
         .text_size(px(13.5))
         .p(px(5.))
-        .child(holes.record())
 }
 
 /// A line in a menu.
@@ -431,28 +492,33 @@ pub fn switch(
     cx: &App,
 ) -> Stateful<Div> {
     let look = look(cx);
+    let id = id.into();
+    let share = if on { 1. } else { 0. };
     div()
-        .id(id.into())
+        .id(id.clone())
         .role(Role::Switch)
         .aria_label(label.into())
         .tab_index(0)
         .flex_none()
-        .flex()
-        .items_center()
         .w(px(34.))
         .h(px(20.))
-        .p(px(1.))
         .rounded_full()
         .cursor_pointer()
-        .bg(if on { look.text } else { look.raise_3 })
-        .when(on, |track| track.justify_end())
         .ring(look.focus)
-        .child(
-            div()
-                .size(px(16.))
-                .rounded_full()
-                .bg(if on { look.ink } else { look.quiet }),
-        )
+        .child(motion::follow(
+            div().size_full().rounded_full().p(px(1.)),
+            (id, "knob"),
+            share,
+            move |track, on| {
+                let knob = div()
+                    .size(px(16.))
+                    .ml(px(14. * on))
+                    .rounded_full()
+                    .bg(mix(look.quiet, look.ink, on));
+                track.bg(mix(look.raise_3, look.text, on)).child(knob)
+            },
+            cx,
+        ))
 }
 
 /// A few choices side by side.

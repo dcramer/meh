@@ -86,6 +86,11 @@ pub enum Said {
         alt: bool,
         shift: bool,
     },
+    /// What the system asks for, which a web view knows on every system.
+    System {
+        #[serde(rename = "lessMotion")]
+        less_motion: bool,
+    },
     /// Something in the page was clicked, which closes any menu over it.
     Pressed,
     App {
@@ -218,10 +223,12 @@ impl Page {
     }
 
     /// Names, theme and so on. Sent again whenever they change.
-    pub fn set_up(&mut self, theme: &str, names: Value) {
+    pub fn set_up(&mut self, theme: &str, motion: &str, pace: f32, names: Value) {
         let setup = json!({
             "token": self.token,
             "theme": theme,
+            "motion": motion,
+            "pace": pace,
             "capabilities": {"device": "desktop", "frames": format!("{}/", origin("meh-app", "frame"))},
             "names": names,
         });
@@ -234,6 +241,9 @@ impl Page {
         }
         if was["theme"] != self.setup["theme"] {
             self.call("theme", &[&self.setup["theme"]]);
+        }
+        if was["motion"] != self.setup["motion"] {
+            self.call("motion", &[&self.setup["motion"]]);
         }
         if was["names"] != self.setup["names"] {
             self.call("names", &[&self.setup["names"]]);

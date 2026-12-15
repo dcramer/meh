@@ -4,6 +4,7 @@
 use crate::{
     large::Large,
     look::{Look, look},
+    motion,
     over::then,
     page::BlockRef,
     preview::Preview,
@@ -716,7 +717,10 @@ impl Shell {
                 let say = |at: usize| meh_client::words::tokens(values[at].max(0.) as u64);
                 render_bars(label, values, [first, last], say, &self.holes, cx)
             }
-            View::Meter { label, percent } => render_meter(label, *percent, &look),
+            View::Meter { label, percent } => {
+                // Another thread's isn't this one's having moved.
+                render_meter(format!("{:?}.{key}", self.at), label, *percent, cx)
+            }
             View::Nothing { title, text } => div()
                 .pt(px(48.))
                 .flex()
@@ -1064,10 +1068,17 @@ pub fn render_bars(
         .into_any_element()
 }
 
-pub fn render_meter(label: &str, percent: f64, look: &Look) -> AnyElement {
+/// The label has the number in it, so the ID is what says it's the same meter.
+pub fn render_meter(
+    id: impl Into<SharedString>,
+    label: &str,
+    percent: f64,
+    cx: &App,
+) -> AnyElement {
+    let look = look(cx);
     let share = (percent / 100.).clamp(0., 1.) as f32;
     div()
-        .id(SharedString::from(label.to_owned()))
+        .id(id.into())
         .flex()
         .flex_col()
         .gap(px(6.))
@@ -1075,13 +1086,17 @@ pub fn render_meter(label: &str, percent: f64, look: &Look) -> AnyElement {
         .aria_label(label.to_owned())
         .child(div().text_size(px(13.5)).child(label.to_owned()))
         .child(
-            div().h(px(6.)).rounded_full().bg(look.raise_3).child(
-                div()
-                    .h_full()
-                    .w(relative(share))
-                    .rounded_full()
-                    .bg(look.quiet),
-            ),
+            div()
+                .h(px(6.))
+                .rounded_full()
+                .bg(look.raise_3)
+                .child(motion::follow(
+                    div().h_full().rounded_full().bg(look.quiet),
+                    "level",
+                    share,
+                    |level, share| level.w(relative(share)),
+                    cx,
+                )),
         )
         .into_any_element()
 }

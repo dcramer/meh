@@ -5,6 +5,7 @@ use crate::{
     handoff::{Handoff, Site},
     hub::{Hub, Status},
     look::look,
+    motion,
     profile::Adding,
     shell::{At, Shell, heading, sentence},
     terminal::Terminal,
@@ -1046,7 +1047,7 @@ impl Shell {
                 .flex()
                 .flex_col()
                 .gap(px(10.))
-                .children(lines)
+                .children(in_turn(lines, cx))
                 .into_any_element(),
             text(
                 format!(
@@ -1597,6 +1598,12 @@ pub fn again(on: bool, event: &ClickEvent) -> bool {
     on && matches!(event, ClickEvent::Keyboard(_))
 }
 
+/// What's becoming known, a line at a time. A line that changes stays where it is.
+fn in_turn(lines: Vec<AnyElement>, cx: &App) -> impl Iterator<Item = AnyElement> {
+    let turn = |(at, line)| motion::arrive_in_turn(div().child(line), ("line", at), at, cx);
+    lines.into_iter().enumerate().map(turn)
+}
+
 fn sign(icon: AnyElement, words: impl Into<SharedString>) -> AnyElement {
     div()
         .flex()
@@ -1613,13 +1620,9 @@ fn sign(icon: AnyElement, words: impl Into<SharedString>) -> AnyElement {
 }
 
 pub fn done(words: impl Into<SharedString>, cx: &App) -> AnyElement {
-    sign(
-        ui::icon("check")
-            .size(px(14.))
-            .text_color(look(cx).quiet)
-            .into_any_element(),
-        words,
-    )
+    let words = words.into();
+    let tick = ui::icon("check").size(px(14.)).text_color(look(cx).quiet);
+    sign(motion::pop(tick, words.clone(), cx), words)
 }
 
 fn failed(words: impl Into<SharedString>, cx: &App) -> AnyElement {

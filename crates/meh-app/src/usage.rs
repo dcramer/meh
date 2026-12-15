@@ -82,9 +82,10 @@ impl Shell {
                     .gap(px(8.))
                     .child(match window.left {
                         Some(left) => render_meter(
+                            format!("{}-{}", profile.profile, window.name),
                             &format!("{left:.0}% of {} left", window.name),
                             left,
-                            &look,
+                            cx,
                         ),
                         None => div()
                             .child(format!("{}: not reported", window.name))

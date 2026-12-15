@@ -7,6 +7,7 @@ use crate::{
     decode,
     hub::{Hub, HubEvent, Status, hub},
     look::look,
+    motion::{News, pace},
     over::{Kind, Over, Toast},
     page::{self, PageEvent, Said, Waiting},
     panel::Side,
@@ -20,6 +21,7 @@ use meh_client::{
     frames,
     link::{Asked, Link},
     notes,
+    pleasantries::{Moment, say},
     prefs::{self, Look},
     sidebar::{self, Page, Showing},
 };
@@ -62,6 +64,9 @@ pub struct Shell {
     forward: Vec<At>,
     pub composer: Composer,
     pub over: Option<Over>,
+    /// How many menus, dialogs and toasts there have been.
+    pub opened: usize,
+    pub news: News,
     pub toast: Option<Toast>,
     pub side: Side,
     pub setup: Option<Setup>,
@@ -212,6 +217,8 @@ impl Shell {
             forward: vec![],
             composer,
             over: None,
+            opened: 0,
+            news: News::default(),
             toast: None,
             side: Side::default(),
             setup: None,
@@ -357,11 +364,17 @@ impl Shell {
             .collect();
         let names = json!({"devices": devices, "profiles": profiles, "models": models});
         let theme = if look(cx).dark { "dark" } else { "light" };
+        // The page finds out what the system asks for by itself.
+        let less = self.hub.read(cx).prefs.motion == prefs::Motion::Less;
+        let motion = if less { "less" } else { "system" };
+        let pace = pace(cx);
         for page in [self.page.as_ref(), self.large_page()]
             .into_iter()
             .flatten()
         {
-            page.update(cx, |page, _| page.set_up(theme, names.clone()));
+            page.update(cx, |page, _| {
+                page.set_up(theme, motion, pace, names.clone())
+            });
         }
     }
 
@@ -519,8 +532,9 @@ impl Shell {
             .iter()
             .position(|thread| self.at == At::Thread(*thread));
         let next = waiting.get(here.map_or(0, |at| (at + 1) % waiting.len()));
-        if let Some(thread) = next {
-            self.go(At::Thread(*thread), window, cx);
+        match next {
+            Some(thread) => self.go(At::Thread(*thread), window, cx),
+            None => self.toast(say(Moment::AllQuiet, meh_client::now_ms()), None, cx),
         }
     }
 
@@ -588,6 +602,12 @@ impl Shell {
                     window,
                     cx,
                 );
+            }
+            Said::System { less_motion } => {
+                let less = *less_motion;
+                self.hub.update(cx, |hub, cx| {
+                    hub.set_motion(cx, |prefs| prefs.system_less_motion = less)
+                });
             }
             Said::Pressed => {
                 if self.over.is_some() {
@@ -1088,7 +1108,8 @@ impl Shell {
                     .child(
                         ui::quiet(
                             format!(
-                                "Ask for a change, a fix or a question about {name}. Each thread gets its own worktree."
+                                "{} Ask for a change, a fix or a question about {name}. Each thread gets its own worktree.",
+                                say(Moment::NewThread, meh_client::now_ms())
                             ),
                             cx,
                         )

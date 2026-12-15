@@ -381,10 +381,12 @@ impl Shell {
                     .flex_none()
                     .flex()
                     .justify_center()
-                    .child(ui::mark(
+                    .child(ui::live_mark(
                         row.mark,
-                        SharedString::from(format!("mark-{key}")),
+                        format!("mark-{key}"),
+                        &self.news,
                         &look,
+                        cx,
                     )),
             )
             .child(div().flex_1().min_w_0().truncate().child(title.clone()))
