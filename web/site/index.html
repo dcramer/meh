@@ -1,32 +1,52 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-time="night">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>meh</title>
-<meta name="description" content="Run Claude Code and Codex across your own computers, from one app. It only interrupts you for a real question.">
-<meta property="og:title" content="Nothing needs you.">
-<meta property="og:description" content="Run Claude Code and Codex across your own computers, from one app. It only interrupts you for a real question.">
+<meta name="description" content="A meta-harness that runs on your devices and works with any client. We named it accordingly.">
+<meta property="og:title" content="Go to bed.">
+<meta property="og:description" content="A meta-harness that runs on your devices and works with any client. We named it accordingly.">
 <meta property="og:url" content="https://meh.tools/">
+<meta name="theme-color" content="#161719">
 <link rel="canonical" href="https://meh.tools/">
 <link rel="icon" href="data:,">
-<link rel="preload" href="/node_modules/@fontsource/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<script>
+  // Sun from 6:00 to 20:00 on the visitor's own clock, moon the rest of the time.
+  // Here, so the page is never painted as the wrong one first.
+  function tellTime() {
+    const hour = new Date().getHours();
+    const time = hour >= 6 && hour < 20 ? "day" : "night";
+    document.documentElement.dataset.time = time;
+    document.querySelector("meta[name=theme-color]").content = time === "day" ? "#f0b341" : "#161719";
+    return time;
+  }
+  tellTime();
+</script>
+<link rel="preload" href="/node_modules/@fontsource/besley/files/besley-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
+<canvas aria-hidden="true"></canvas>
 <header>meh</header>
 <main>
-  <h1>Nothing <br>needs you.</h1>
-  <p>Run Claude Code and Codex across your own computers, from one app. It only interrupts you for a real question.</p>
+  <h1><span class="at-night">Go to <br>bed.</span><span class="at-day">Go <br>outside.</span></h1>
+  <p>A meta-harness that runs on your devices and works with any client. <span class="together">We named it accordingly.</span></p>
   <div class="get">
-    <a class="download" href="/download">Download the app</a>
-    <div class="command">
-      <code>curl -fsSL https://meh.tools/install | sh</code>
-      <button type="button" aria-live="polite" hidden>Copy</button>
+    <div class="download">
+      <a href="/download"><b>Download</b><small>For macOS, Windows and Linux</small></a>
+      <button type="button" aria-label="Choose another system" title="Choose another system" aria-expanded="false" aria-controls="systems" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg>
+      </button>
     </div>
+    <div class="systems" id="systems" hidden>
+      <div role="group" aria-labelledby="mac"><span id="mac">macOS</span><button type="button" value="mac-arm64">Apple silicon</button><button type="button" value="mac-x64">Intel</button></div>
+      <div role="group" aria-labelledby="windows"><span id="windows">Windows</span><button type="button" value="windows-x64">64-bit</button></div>
+      <div role="group" aria-labelledby="linux"><span id="linux">Linux</span><button type="button" value="linux-x64">x86_64</button><button type="button" value="linux-arm64">arm64</button></div>
+    </div>
+    <small class="phone" hidden>There’s no phone app. This is for your computer.</small>
   </div>
 </main>
-<footer>Linux and macOS, and Windows through WSL.</footer>
-<script type="module" src="/src/copy.js"></script>
+<script type="module" src="/src/main.js"></script>
 </body>
 </html>
