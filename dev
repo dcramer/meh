@@ -1,0 +1,105 @@
+#!/bin/sh
+# Builds meh, opens it, tests it and packs it. On its own it says how.
+
+set -eu
+cd "$(dirname "$0")"
+
+usage() {
+  cat << 'USAGE'
+./dev setup             install what working on meh takes, or --check what's missing
+./dev run [app]         build the app and open it
+./dev build [app]       only build it
+./dev test              run the tests that need no accounts
+./dev package [app]     make what people download, in target/packages
+
+The app is windows, linux or mac. Without one it's this computer's: on Linux in WSL,
+that's windows, and it opens on your Windows desktop.
+
+--release builds it the way people get it. Anything after -- goes to the app:
+./dev run windows -- --gallery
+USAGE
+}
+fail() { echo "$*" >&2; exit 1; }
+
+command=${1:-}
+[ $# = 0 ] || shift
+case "$command" in
+  setup) exec scripts/bootstrap.sh "$@" ;;
+  run | build | package | test) ;;
+  '' | help | --help | -h) usage; exit ;;
+  *) usage >&2; exit 1 ;;
+esac
+
+app=''
+release=''
+while [ $# -gt 0 ]; do
+  case "$1" in
+    windows | linux | mac) app=$1 ;;
+    --release) release=$1 ;;
+    --) shift; break ;;
+    *) fail "don't know $1. ./dev says what there is" ;;
+  esac
+  shift
+done
+
+case "$(uname -s)" in
+  Darwin) system=mac ;;
+  Linux) system=linux ;;
+  *) fail 'meh is built on Linux or macOS. On Windows, run this in WSL' ;;
+esac
+if [ -z "$app" ]; then
+  app=$system
+  if command -v wslpath > /dev/null; then app=windows; fi
+fi
+
+if [ "$command" = test ]; then
+  cargo test --locked --workspace --exclude meh-app
+  [ "$system" = mac ] || pkg-config --exists webkit2gtk-4.1 || fail "the app's tests need ./dev setup first"
+  exec cargo test --locked -p meh-app
+fi
+
+case "$app-$system" in
+  windows-linux | linux-linux | mac-mac) ;;
+  mac-*) fail "the Mac app can only be built on a Mac, or by the release workflow on GitHub" ;;
+  windows-*) fail 'the Windows app is built on Linux' ;;
+  linux-*) fail 'the Linux app is built on Linux' ;;
+esac
+[ "$app" != linux ] || pkg-config --exists webkit2gtk-4.1 || fail 'run ./dev setup first'
+
+if [ "$command" = package ]; then
+  # Each carries the mehd it installs. The one for Linux runs on every Linux, and in WSL.
+  case "$app-$(uname -m)" in
+    windows-*) target=x86_64-unknown-linux-musl name=mehd-linux-x64 ;;
+    linux-x86_64) target=x86_64-unknown-linux-musl name=mehd-linux-x64 ;;
+    linux-*) target=aarch64-unknown-linux-musl name=mehd-linux-arm64 ;;
+    mac-x86_64) target=x86_64-apple-darwin name=mehd-darwin-x64 ;;
+    mac-*) target=aarch64-apple-darwin name=mehd-darwin-arm64 ;;
+  esac
+  rustup target list --installed | grep -qx "$target" || fail 'run ./dev setup first'
+  cargo build --locked --release -p mehd --target "$target"
+  mkdir -p target/packages
+  built=${CARGO_TARGET_DIR:-target}/$target/release/mehd
+  trap 'rm -f "target/packages/$name"' EXIT
+  cp "$built" "target/packages/$name"
+  if [ "$app" = windows ]; then
+    scripts/package.sh --windows "target/packages/$name" target/packages
+  else
+    scripts/package.sh "target/packages/$name" target/packages
+  fi
+  exit
+fi
+
+if [ "$app" = windows ]; then
+  only=''
+  [ "$command" = run ] || only=--only-build
+  exec scripts/windows.sh $only $release -- "$@"
+fi
+
+# Next to each other, so the app starts the mehd you just built.
+cargo build --locked $release -p mehd -p meh-app
+program=${CARGO_TARGET_DIR:-target}/$([ -n "$release" ] && echo release || echo debug)/meh-app
+if [ "$command" = build ]; then
+  echo "built $program"
+  exit
+fi
+exec "$program" "$@"

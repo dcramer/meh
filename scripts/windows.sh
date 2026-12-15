@@ -1,10 +1,10 @@
 #!/bin/sh
-# The Windows app, built on Linux. In WSL it can also run it, on your Windows desktop:
+# The Windows app, built on Linux. ./dev calls this. In WSL it can also run it, on your
+# Windows desktop:
 #
-#   scripts/windows.sh                 build it and run it
-#   scripts/windows.sh --gallery       what follows goes to the app
+#   scripts/windows.sh [--release] [-- <for the app>]     build it and run it
 #   scripts/windows.sh --only-build [--release]
-#   scripts/windows.sh --shaders       after updating GPUI, from WSL
+#   scripts/windows.sh --shaders                          after updating GPUI, from WSL
 #
 # It ends up in target/windows: meh-app.exe, and a DLL that has to stay next to it.
 
@@ -12,7 +12,8 @@ set -eu
 cd "$(dirname "$0")/.."
 TARGET=x86_64-pc-windows-gnu
 SHADERS=crates/meh-app/windows/shaders
-SYSTEM32=/mnt/c/Windows/System32
+# Only WSL has this command, and knows where it put the Windows disk.
+SYSTEM32=$(wslpath 'C:\Windows\System32' 2> /dev/null || true)
 
 fail() { echo "$*" >&2; exit 1; }
 powershell() { "$SYSTEM32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -NonInteractive "$@" < /dev/null | tr -d '\r'; }
@@ -37,15 +38,18 @@ fi
 
 run=yes
 profile=debug
-if [ "${1:-}" = --only-build ]; then
-  run=''
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --only-build) run='' ;;
+    --release) profile=release ;;
+    --) shift; break ;;
+    *) fail "don't know $1" ;;
+  esac
   shift
-  if [ "${1:-}" = --release ]; then profile=release; shift; fi
-  [ $# = 0 ] || fail "don't know $1"
-fi
+done
 
-rustup target list --installed | grep -qx "$TARGET" || fail "Rust can't build for Windows yet. Run: rustup target add $TARGET"
-command -v x86_64-w64-mingw32-gcc > /dev/null || fail "this needs a C compiler for Windows. On Ubuntu, run: sudo apt-get install gcc-mingw-w64-x86-64"
+rustup target list --installed | grep -qx "$TARGET" || fail "Rust can't build for Windows yet. Run: ./dev setup"
+command -v x86_64-w64-mingw32-gcc > /dev/null || fail "this needs a C compiler for Windows. Run: ./dev setup"
 [ "$(checksum "$(shaders_source)")" = "$(cat "$SHADERS/source.sha256")" ] ||
   fail "GPUI's shaders have changed. In WSL, run: scripts/windows.sh --shaders"
 
