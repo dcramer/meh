@@ -1,0 +1,698 @@
+//! What can be over everything else: one list or one dialog at a time, and a toast.
+
+use crate::{
+    look::look,
+    setup::Setup,
+    shell::Shell,
+    ui::{self, Weight},
+};
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    component::input::{Input, InputState},
+    *,
+};
+use meh_proto::{profile::Harness, thread::Mark};
+use std::{rc::Rc, time::Duration};
+
+pub type Then = Rc<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
+
+pub fn then(run: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static) -> Then {
+    Rc::new(run)
+}
+
+/// One line of a list.
+#[derive(Clone, Default)]
+pub struct Line {
+    pub icon: Option<&'static str>,
+    pub harness: Option<Harness>,
+    pub mark: Option<Mark>,
+    pub title: String,
+    pub detail: String,
+    pub right: String,
+    /// Greyed, such as a profile with no room. It may still say why it can't be used.
+    pub off: bool,
+    pub danger: bool,
+    /// Has a tick: it's what's chosen now.
+    pub on: bool,
+    /// Words about the whole list, under it.
+    pub note: bool,
+    /// Nothing to click, such as a heading.
+    pub then: Option<Then>,
+}
+
+impl Line {
+    pub fn new(
+        title: impl Into<String>,
+        run: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            then: Some(then(run)),
+            ..Self::default()
+        }
+    }
+
+    /// Dimmed, with the reason. Choosing it only says so again (WR11).
+    pub fn refused(self, why: String) -> Self {
+        let said = format!("{why}.");
+        let tell = then(move |shell, _, cx| shell.toast(said.clone(), None, cx));
+        // Its name is right there already.
+        let after = why
+            .strip_prefix(&format!("{} is ", self.title))
+            .map(str::to_owned);
+        let detail = after.map_or(why, |rest| rest[..1].to_uppercase() + &rest[1..]);
+        Self {
+            detail,
+            off: true,
+            then: Some(tell),
+            ..self
+        }
+    }
+
+    pub fn heading(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Clone)]
+pub enum Kind {
+    /// Where you clicked.
+    Menu {
+        at: Point<Pixels>,
+        lines: Vec<Line>,
+    },
+    Jump,
+    Computers,
+    Profiles,
+    Models,
+}
+
+pub struct List {
+    pub kind: Kind,
+    pub field: Option<Entity<InputState>>,
+    pub chosen: usize,
+    pub scroll: ScrollHandle,
+}
+
+pub struct Dialog {
+    pub title: String,
+    pub text: String,
+    pub field: Option<Entity<InputState>>,
+    pub button: String,
+    pub then: Rc<dyn Fn(&mut Shell, String, &mut Window, &mut Context<Shell>)>,
+}
+
+pub enum Over {
+    List(List),
+    Dialog(Dialog),
+}
+
+pub struct Toast {
+    pub text: String,
+    pub undo: Option<Then>,
+    _leaves: Task<()>,
+}
+
+impl Shell {
+    pub fn show_list(
+        &mut self,
+        kind: Kind,
+        placeholder: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.let_go_of_page(cx);
+        let field = placeholder.map(|placeholder| self.new_field(placeholder, "", window, cx));
+        match &field {
+            Some(field) => field.update(cx, |field, cx| field.focus(window, cx)),
+            None => self.list_focus.focus(window, cx),
+        }
+        self.over = Some(Over::List(List {
+            kind,
+            field,
+            chosen: 0,
+            scroll: ScrollHandle::new(),
+        }));
+        let lines = self.lines(cx);
+        let start = lines.iter().position(|line| line.on && line.then.is_some());
+        self.choose(start.or_else(|| next(&lines, None, 1)).unwrap_or(0));
+        cx.notify();
+    }
+
+    pub fn show_menu(
+        &mut self,
+        at: Point<Pixels>,
+        lines: Vec<Line>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_list(Kind::Menu { at, lines }, None, window, cx);
+    }
+
+    /// A field whose changes redraw whatever is open.
+    pub fn new_field(
+        &self,
+        placeholder: impl Into<SharedString>,
+        value: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        let value = value.to_owned();
+        let field = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(placeholder)
+                .default_value(value)
+        });
+        cx.subscribe_in(&field, window, |shell, _, event, _, cx| {
+            if matches!(event, component::input::InputEvent::Change) {
+                shell.typed(cx);
+            }
+        })
+        .detach();
+        field
+    }
+
+    fn typed(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.over, Some(Over::List(_))) {
+            let first = next(&self.lines(cx), None, 1).unwrap_or(0);
+            self.choose(first);
+        }
+        cx.notify();
+    }
+
+    fn choose(&mut self, at: usize) {
+        if let Some(Over::List(list)) = &mut self.over {
+            list.chosen = at;
+            list.scroll.scroll_to_item(at);
+        }
+    }
+
+    /// Asks before something that can't be undone.
+    pub fn confirm(
+        &mut self,
+        title: impl Into<String>,
+        text: impl Into<String>,
+        button: &str,
+        run: Then,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.let_go_of_page(cx);
+        self.list_focus.focus(window, cx);
+        self.over = Some(Over::Dialog(Dialog {
+            title: title.into(),
+            text: text.into(),
+            field: None,
+            button: button.into(),
+            then: Rc::new(move |shell, _, window, cx| run(shell, window, cx)),
+        }));
+        cx.notify();
+    }
+
+    pub fn ask_for(
+        &mut self,
+        title: impl Into<String>,
+        value: &str,
+        button: &str,
+        run: impl Fn(&mut Self, String, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.let_go_of_page(cx);
+        let field = self.new_field("", value, window, cx);
+        field.update(cx, |field, cx| {
+            field.focus(window, cx);
+            field.select_all(window, cx);
+        });
+        self.over = Some(Over::Dialog(Dialog {
+            title: title.into(),
+            text: String::new(),
+            field: Some(field),
+            button: button.into(),
+            then: Rc::new(run),
+        }));
+        cx.notify();
+    }
+
+    pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.over.take().is_some() {
+            self.focus_main(window, cx);
+            cx.notify();
+        } else if let Some(large) = self.side.large.as_mut().filter(|large| large.wide) {
+            large.wide = false;
+            cx.notify();
+        } else if self.setup.as_ref().is_some_and(Setup::closable) {
+            self.close_setup(window, cx);
+        }
+    }
+
+    pub fn toast(&mut self, text: impl Into<String>, undo: Option<Then>, cx: &mut Context<Self>) {
+        let leaves = cx.spawn(async |shell, cx| {
+            cx.background_executor().timer(Duration::from_secs(6)).await;
+            let _ = shell.update(cx, |shell, cx| {
+                shell.toast = None;
+                cx.notify();
+            });
+        });
+        self.toast = Some(Toast {
+            text: text.into(),
+            undo,
+            _leaves: leaves,
+        });
+        cx.notify();
+    }
+
+    fn lines(&self, cx: &App) -> Vec<Line> {
+        let Some(Over::List(list)) = &self.over else {
+            return vec![];
+        };
+        let typed = list
+            .field
+            .as_ref()
+            .map(|field| field.read(cx).value().to_string())
+            .unwrap_or_default();
+        match &list.kind {
+            Kind::Menu { lines, .. } => lines.clone(),
+            Kind::Jump => self.jump_lines(&typed, cx),
+            Kind::Computers => self.computer_lines(cx),
+            Kind::Profiles => self.profile_lines(&typed, cx),
+            Kind::Models => self.model_lines(cx),
+        }
+    }
+
+    pub fn move_choice(&mut self, by: isize, cx: &mut Context<Self>) {
+        let lines = self.lines(cx);
+        let Some(Over::List(list)) = &self.over else {
+            return;
+        };
+        if let Some(to) = next(&lines, Some(list.chosen), by) {
+            self.choose(to);
+            cx.notify();
+        }
+    }
+
+    pub fn take_choice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.over {
+            Some(Over::List(list)) => {
+                let chosen = list.chosen;
+                if let Some(run) = self
+                    .lines(cx)
+                    .get(chosen)
+                    .and_then(|line| line.then.clone())
+                {
+                    self.over = None;
+                    self.focus_main(window, cx);
+                    run(self, window, cx);
+                    cx.notify();
+                }
+            }
+            Some(Over::Dialog(_)) => self.agree(window, cx),
+            None => {}
+        }
+    }
+
+    fn agree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Over::Dialog(dialog)) = &self.over else {
+            return;
+        };
+        let typed = dialog
+            .field
+            .as_ref()
+            .map(|field| field.read(cx).value().trim().to_owned());
+        if typed.as_ref().is_some_and(String::is_empty) {
+            return;
+        }
+        let run = dialog.then.clone();
+        self.over = None;
+        self.focus_main(window, cx);
+        run(self, typed.unwrap_or_default(), window, cx);
+        cx.notify();
+    }
+
+    pub fn render_over(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let element = match self.over.as_ref()? {
+            Over::List(list) => self.render_list(list, window, cx),
+            Over::Dialog(dialog) => self.render_dialog(dialog, cx),
+        };
+        Some(deferred(element).with_priority(10).into_any_element())
+    }
+
+    fn render_list(&self, list: &List, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let lines = self.lines(cx);
+        let size = window.viewport_size();
+        let (width, most) = match list.kind {
+            // Under what opened it when it fits there. Otherwise it moves up until it does.
+            Kind::Menu { .. } => (ui::MENU, px(420.)),
+            Kind::Jump => (px(560.), px(400.)),
+            Kind::Computers | Kind::Profiles => (px(400.), px(420.)),
+            Kind::Models => (px(360.), px(420.)),
+        };
+        // A picker says two things about each of its answers. A menu has only words.
+        let tall = matches!(list.kind, Kind::Computers | Kind::Profiles | Kind::Models);
+        let rows = lines
+            .iter()
+            .enumerate()
+            .map(|(at, line)| self.render_line(at, line, at == list.chosen, tall, cx));
+        let rows = div()
+            .id("lines")
+            .flex()
+            .flex_col()
+            .max_h(most.min(size.height * 0.65))
+            .overflow_y_scroll()
+            .track_scroll(&list.scroll)
+            .children(rows);
+        // Always there when it goes on, or nothing would say so.
+        let bar = Scrollbar::vertical(&list.scroll).mode(ScrollbarMode::Always);
+        let rows = div()
+            .relative()
+            .child(rows)
+            .child(div().absolute().inset_0().right(px(-5.)).child(bar));
+        let box_ = ui::popup(&self.holes, cx)
+            .key_context("List")
+            .track_focus(&self.list_focus)
+            .w(width.min(size.width - px(24.)))
+            .when_some(list.field.as_ref(), |popup, field| {
+                popup.child(
+                    div()
+                        .px(px(5.))
+                        .py(px(3.))
+                        .child(Input::new(field).appearance(tall)),
+                )
+            })
+            .child(rows)
+            .when(lines.is_empty(), |popup| {
+                popup.child(ui::quiet("Nothing by that name.", cx).p(px(9.)))
+            })
+            .when(matches!(list.kind, Kind::Models), |popup| {
+                popup.children(self.render_efforts(cx))
+            })
+            .on_mouse_down_out(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)));
+        match &list.kind {
+            Kind::Menu { at, .. } => anchored()
+                .position(*at)
+                .snap_to_window_with_margin(px(8.))
+                .child(box_)
+                .into_any_element(),
+            Kind::Jump => centred(px(80.), box_).into_any_element(),
+            kind => {
+                let at = self.spots.over(match kind {
+                    Kind::Computers => "where",
+                    Kind::Profiles => "profile",
+                    _ => "model",
+                });
+                anchored()
+                    .anchor(Anchor::BottomLeft)
+                    .position(at)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(box_)
+                    .into_any_element()
+            }
+        }
+    }
+
+    fn render_line(
+        &self,
+        at: usize,
+        line: &Line,
+        chosen: bool,
+        tall: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = look(cx);
+        let Some(run) = line.then.clone() else {
+            if line.title.is_empty() {
+                return div()
+                    .flex_none()
+                    .h(px(1.))
+                    .mx(px(4.))
+                    .my(px(5.))
+                    .bg(look.line)
+                    .into_any_element();
+            }
+            let heading = ui::label(line.title.clone(), cx)
+                .px(px(9.))
+                .pt(px(8.))
+                .pb(px(4.));
+            // Whose models these are.
+            return match line.harness {
+                Some(harness) => heading
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .flex_row_reverse()
+                    .justify_start()
+                    .child(ui::tile(harness, &look))
+                    .into_any_element(),
+                None => heading.into_any_element(),
+            };
+        };
+        let title = if line.danger {
+            look.failed
+        } else if line.off {
+            look.faint
+        } else {
+            look.text
+        };
+        // All as wide, so the words under each other start at one edge.
+        let lead = line
+            .icon
+            .map(|name| {
+                ui::icon(name)
+                    .size(px(15.))
+                    .text_color(look.quiet)
+                    .into_any_element()
+            })
+            .or_else(|| {
+                line.harness
+                    .map(|harness| ui::tile(harness, &look).into_any_element())
+            })
+            .or_else(|| line.mark.map(|mark| ui::mark(mark, ("mark", at), &look)));
+        let lead = lead.map(|lead| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .w(px(18.))
+                .h(px(22.))
+                .child(lead)
+        });
+        let two = tall && !line.detail.is_empty();
+        let words = if line.note {
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_color(look.faint)
+                .text_size(px(12.5))
+                .line_height(relative(1.45))
+                .child(line.title.clone())
+        } else if tall {
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .truncate()
+                        .text_color(title)
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(line.title.clone()),
+                )
+                .when(two, |words| {
+                    words.child(
+                        div()
+                            .text_color(if line.off { look.faint } else { look.quiet })
+                            .text_size(px(12.5))
+                            .line_height(relative(1.4))
+                            .child(line.detail.clone()),
+                    )
+                })
+        } else {
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .flex_none()
+                        .max_w(px(330.))
+                        .truncate()
+                        .text_color(title)
+                        .child(line.title.clone()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(look.faint)
+                        .text_size(px(12.5))
+                        .child(line.detail.clone()),
+                )
+        };
+        ui::item(("line", at), chosen, cx)
+            .flex_none()
+            .when(two, |row| row.items_start().py(px(7.)))
+            .when(tall && !two, |row| row.min_h(px(36.)))
+            .when(line.note, |row| row.py(px(5.)))
+            .children(lead)
+            .child(words)
+            .when(!line.right.is_empty(), |row| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .text_color(if line.off { look.faint } else { look.quiet })
+                        .text_size(px(12.5))
+                        .child(line.right.clone()),
+                )
+            })
+            .when(line.on, |row| {
+                row.child(
+                    ui::icon("check")
+                        .size(px(14.))
+                        .when(two, |tick| tick.mt(px(2.)))
+                        .text_color(look.quiet),
+                )
+            })
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.over = None;
+                shell.focus_main(window, cx);
+                run(shell, window, cx);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    fn render_dialog(&self, dialog: &Dialog, cx: &mut Context<Self>) -> AnyElement {
+        let look = look(cx);
+        let box_ = ui::popup(&self.holes, cx)
+            .id("over")
+            .key_context("List")
+            .track_focus(&self.list_focus)
+            .role(Role::Dialog)
+            .w(px(400.))
+            .p(px(18.))
+            .gap(px(8.))
+            .child(
+                div()
+                    .text_size(px(16.))
+                    .font_weight(FontWeight::BOLD)
+                    .child(dialog.title.clone()),
+            )
+            .when(!dialog.text.is_empty(), |popup| {
+                popup.child(
+                    div()
+                        .text_color(look.quiet)
+                        .line_height(relative(1.5))
+                        .child(dialog.text.clone()),
+                )
+            })
+            .when_some(dialog.field.as_ref(), |popup, field| {
+                popup.child(div().py(px(4.)).child(Input::new(field)))
+            })
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(8.))
+                    .pt(px(8.))
+                    .child(
+                        ui::button("cancel", "Cancel", Weight::Plain, cx).on_click(
+                            cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)),
+                        ),
+                    )
+                    .child(
+                        ui::button("agree", dialog.button.clone(), Weight::Main, cx)
+                            .on_click(cx.listener(|shell, _, window, cx| shell.agree(window, cx))),
+                    ),
+            )
+            .on_mouse_down_out(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)));
+        centred(px(160.), box_).into_any_element()
+    }
+
+    pub fn render_toast(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let toast = self.toast.as_ref()?;
+        let look = look(cx);
+        let undo = toast.undo.clone();
+        let box_ = div()
+            .id("toast")
+            .relative()
+            .occlude()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .max_w(px(560.))
+            .px(px(14.))
+            .py(px(9.))
+            .rounded(px(10.))
+            .bg(look.raise_3)
+            .text_size(px(13.5))
+            .role(Role::Status)
+            .child(self.holes.record())
+            .child(div().min_w_0().child(toast.text.clone()))
+            .when_some(undo, |toast, undo| {
+                toast.child(
+                    ui::button("undo", "Undo", Weight::Quiet, cx)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .on_click(cx.listener(move |shell, _, window, cx| {
+                            shell.toast = None;
+                            undo(shell, window, cx);
+                            cx.notify();
+                        })),
+                )
+            });
+        let place = div()
+            .absolute()
+            .top(px(52.))
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(box_);
+        Some(deferred(place).with_priority(20).into_any_element())
+    }
+}
+
+fn centred(top: Pixels, child: impl IntoElement) -> Div {
+    div()
+        .absolute()
+        .top(top)
+        .left_0()
+        .right_0()
+        .flex()
+        .justify_center()
+        .child(child)
+}
+
+/// The next line that does something, going round at the ends.
+fn next(lines: &[Line], from: Option<usize>, by: isize) -> Option<usize> {
+    let count = lines.len() as isize;
+    let start = from.map_or(if by > 0 { -1 } else { count }, |at| at as isize);
+    (1..=count)
+        .map(|step| (start + by * step).rem_euclid(count) as usize)
+        .find(|at| lines[*at].then.is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // GPUI has one of its own.
+    use std::prelude::v1::test;
+
+    #[test]
+    fn moving_skips_headings_and_goes_round() {
+        let line = || Line::new("a", |_, _, _| {});
+        let lines = [Line::heading("h"), line(), Line::heading("h"), line()];
+        assert_eq!(next(&lines, None, 1), Some(1));
+        assert_eq!(next(&lines, Some(1), 1), Some(3));
+        assert_eq!(next(&lines, Some(3), 1), Some(1));
+        assert_eq!(next(&lines, Some(1), -1), Some(3));
+        assert_eq!(next(&[Line::heading("h")], None, 1), None);
+        assert_eq!(next(&[], None, 1), None);
+    }
+}

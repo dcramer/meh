@@ -1,0 +1,1351 @@
+//! A window: what's in it, how you get around, and what the conversation says.
+
+use crate::{
+    Back, CloseWindow, Confirm, Dismiss, Down, Forward, Jump, NewThread, NextWaiting, OpenSettings,
+    ToggleSidebar, Up,
+    composer::Composer,
+    decode,
+    hub::{Hub, HubEvent, Status, hub},
+    look::look,
+    over::{Kind, Over, Toast},
+    page::{self, PageEvent, Said, Waiting},
+    panel::Side,
+    settings::Fields,
+    setup::Setup,
+    ui::{self, Holes, Spots, Weight, shortcut},
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use meh_client::{
+    frames,
+    link::{Asked, Link},
+    notes,
+    prefs::{self, Look},
+    sidebar::{self, Page, Showing},
+};
+use meh_link::api::ThreadCommand;
+use meh_proto::{
+    content::{Block, Data},
+    event::EventKind,
+    id::{ProfileId, ProjectId, ThreadId},
+    profile::Model,
+};
+use serde_json::{Value, json};
+use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
+
+/// How long after a key you count as having paused.
+const PAUSE: Duration = Duration::from_millis(200);
+
+/// What the main area shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum At {
+    Nothing,
+    Thread(ThreadId),
+    New(ProjectId),
+    Settings(Page),
+    Project(ProjectId),
+    Usage,
+}
+
+pub struct Shell {
+    pub hub: Entity<Hub>,
+    pub page: Option<Entity<page::Page>>,
+    page_failed: Option<String>,
+    pub holes: Holes,
+    pub spots: Spots,
+    /// How wide the middle was drawn last.
+    pub room: Rc<Cell<Pixels>>,
+    /// The pointer is outside what GPUI draws, such as over a web view.
+    away: Rc<Cell<bool>>,
+    pub at: At,
+    back: Vec<At>,
+    forward: Vec<At>,
+    pub composer: Composer,
+    pub over: Option<Over>,
+    pub toast: Option<Toast>,
+    pub side: Side,
+    pub setup: Option<Setup>,
+    pub fields: Fields,
+    pub showing: Showing,
+    pub models: BTreeMap<ProfileId, Vec<Model>>,
+    pub kept: prefs::Window,
+    pub focus: FocusHandle,
+    pub list_focus: FocusHandle,
+    /// Where the conversation goes, and the row of chips that pickers open above.
+    region: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub chips: Rc<Cell<Bounds<Pixels>>>,
+    /// Asked for from outside: open this once there's an index to find it in.
+    wanted: Option<At>,
+    _watching: Vec<Subscription>,
+    _ticking: Task<()>,
+    /// Takes the keyboard back from the conversation, once you pause.
+    taking_keys: Task<()>,
+}
+
+impl Focusable for Shell {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Shell {
+    /// A new window. With nowhere to go, it opens where you left off (NV1).
+    pub fn open(at: Option<At>, cx: &mut App) {
+        let kept = hub(cx).read(cx).prefs.window.clone();
+        let bounds = match kept.bounds {
+            Some([x, y, width, height]) if at.is_none() => Bounds {
+                origin: point(px(x), px(y)),
+                size: size(px(width), px(height)),
+            },
+            _ => Bounds::centered(None, size(px(1180.), px(780.)), cx),
+        };
+        let titlebar = TitlebarOptions {
+            title: Some("meh".into()),
+            appears_transparent: cfg!(target_os = "macos"),
+            traffic_light_position: Some(point(px(13.), px(13.))),
+        };
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(titlebar),
+            window_min_size: Some(size(px(560.), px(420.))),
+            app_id: Some("meh".into()),
+            window_decorations: Some(WindowDecorations::Server),
+            ..Default::default()
+        };
+        let build =
+            move |window: &mut Window, cx: &mut App| cx.new(|cx| Self::new(at, kept, window, cx));
+        gpui_kit::open_window(options, cx, build).detach_and_log_err(cx);
+    }
+
+    fn new(
+        at: Option<At>,
+        kept: prefs::Window,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let hub = hub(cx);
+        let mut watching = vec![
+            cx.observe_in(&hub, window, |shell, _, window, cx| {
+                shell.hub_changed(window, cx)
+            }),
+            cx.subscribe_in(
+                &hub,
+                window,
+                |shell, _, event: &HubEvent, window, cx| match event {
+                    HubEvent::Problem(problem) if window.is_window_active() => {
+                        shell.toast(problem.clone(), None, cx)
+                    }
+                    HubEvent::Problem(_) => {}
+                    HubEvent::Moved(name) => {
+                        shell.reopen(cx);
+                        shell.toast(format!("{name} is your gateway now"), None, cx)
+                    }
+                    HubEvent::Open(thread) => {
+                        window.activate_window();
+                        shell.go(At::Thread(*thread), window, cx);
+                    }
+                },
+            ),
+            // What you pressed went away, as a file's row does when it opens. Without this,
+            // no shortcut works until you click something.
+            cx.on_focus_lost(window, |shell, window, cx| {
+                let next = window
+                    .focus_lost_restore_target(cx)
+                    .unwrap_or_else(|| shell.focus.clone());
+                next.focus(window, cx);
+            }),
+            cx.observe_window_appearance(window, |shell, _, cx| {
+                if shell.hub.read(cx).prefs.look == Look::System {
+                    crate::look::apply(Look::System, cx);
+                }
+            }),
+        ];
+        // Only the window you started with is remembered.
+        if at.is_none() {
+            watching.push(cx.observe_window_bounds(window, |shell, window, cx| {
+                let WindowBounds::Windowed(at) = window.window_bounds() else {
+                    return;
+                };
+                let bounds =
+                    [at.origin.x, at.origin.y, at.size.width, at.size.height].map(f32::from);
+                shell.keep(cx, |kept| kept.bounds = Some(bounds));
+            }));
+        }
+        let (page, page_failed) = match page::Page::new(window, cx) {
+            Ok(page) => {
+                watching.push(cx.observe(&page, |_, _, cx| cx.notify()));
+                watching.push(
+                    cx.subscribe_in(&page, window, |shell, page, event, window, cx| {
+                        let PageEvent::Said(thread, said) = event;
+                        shell.page_said(page, *thread, said, window, cx);
+                    }),
+                );
+                (Some(page), None)
+            }
+            Err(error) => (None, Some(error.to_string())),
+        };
+        let paired = hub.read(cx).link.is_some();
+        let last = hub.read(cx).prefs.thread.map(At::Thread);
+        // "Running for 3 minutes" and the reset times move on by themselves.
+        let ticking = cx.spawn(async |shell, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(20))
+                    .await;
+                if shell.update(cx, |_, cx| cx.notify()).is_err() {
+                    return;
+                }
+            }
+        });
+        let composer = Composer::new(window, cx);
+        let models = hub.read(cx).prefs.models.clone();
+        let mut shell = Self {
+            hub,
+            page,
+            page_failed,
+            holes: Holes::default(),
+            spots: Spots::default(),
+            room: Rc::default(),
+            away: Rc::default(),
+            at: At::Nothing,
+            back: vec![],
+            forward: vec![],
+            composer,
+            over: None,
+            toast: None,
+            side: Side::default(),
+            setup: None,
+            fields: Fields::default(),
+            showing: Showing::default(),
+            models,
+            kept,
+            focus: cx.focus_handle(),
+            list_focus: cx.focus_handle(),
+            region: Rc::default(),
+            chips: Rc::default(),
+            wanted: at.or(last),
+            _watching: watching,
+            _ticking: ticking,
+            taking_keys: Task::ready(()),
+        };
+        if !paired {
+            shell.setup = Some(Setup::first(window, cx));
+        }
+        shell.focus.focus(window, cx);
+        shell.hub_changed(window, cx);
+        shell
+    }
+
+    pub fn link(&self, cx: &App) -> Option<Link> {
+        self.hub.read(cx).link.clone()
+    }
+
+    pub fn tell(&self, thread: ThreadId, command: ThreadCommand, cx: &mut Context<Self>) {
+        self.hub.update(cx, |hub, cx| hub.tell(thread, command, cx));
+    }
+
+    /// Wait for an answer without holding anything up. Failures show as they are.
+    pub fn ask<T: Send + 'static>(
+        &self,
+        asked: Asked<T>,
+        window: &Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        self.ask_either(
+            asked,
+            window,
+            cx,
+            |shell, answer, window, cx| match answer {
+                Ok(answer) => then(shell, answer, window, cx),
+                Err(error) => shell.toast(sentence(&error), None, cx),
+            },
+        );
+    }
+
+    pub fn ask_either<T: Send + 'static>(
+        &self,
+        asked: Asked<T>,
+        window: &Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Result<T, String>, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        cx.spawn_in(window, async move |shell, cx| {
+            let answer = asked.await.map_err(|error| error.to_string());
+            let _ = shell.update_in(cx, |shell, window, cx| {
+                then(shell, answer, window, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// How this window was left. Only the first window's is saved.
+    pub fn keep(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut prefs::Window)) {
+        change(&mut self.kept);
+        let kept = self.kept.clone();
+        self.hub
+            .update(cx, |hub, cx| hub.remember(cx, |prefs| prefs.window = kept));
+        cx.notify();
+    }
+
+    fn hub_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let hub = self.hub.read(cx);
+        let known = match hub.status {
+            Status::Refused(_) => false,
+            Status::Online => true,
+            // Nothing to show until the gateway has been heard from once.
+            Status::Connecting | Status::Offline(_) => !hub.index.state.devices.is_empty(),
+        };
+        if known && self.setup.is_none() && self.at == At::Nothing {
+            let exists = |at: &At| match at {
+                At::Thread(thread) => hub.index.threads.contains_key(thread),
+                _ => true,
+            };
+            match self.wanted.take().filter(exists) {
+                Some(at) => self.go(at, window, cx),
+                None => self.new_thread(window, cx),
+            }
+        }
+        // Deleted, here or somewhere else.
+        if let At::Thread(thread) = self.at
+            && self.hub.read(cx).status == Status::Online
+            && !self.hub.read(cx).index.threads.contains_key(&thread)
+            && self.composer.starting != Some(thread)
+        {
+            self.at = At::Nothing;
+            self.new_thread(window, cx);
+        }
+        if let Some(setup) = &mut self.setup {
+            let step = setup.hub_changed(&self.hub, cx);
+            self.setup_moved(step, window, cx);
+        }
+        self.app_joined(cx);
+        self.complete_start(window, cx);
+        self.tell_page_names(cx);
+        self.side_changed(window, cx);
+        cx.notify();
+    }
+
+    pub fn tell_page_names(&self, cx: &mut Context<Self>) {
+        let hub = self.hub.read(cx);
+        let state = &hub.index.state;
+        let devices: BTreeMap<_, _> = state
+            .devices
+            .iter()
+            .map(|(id, device)| {
+                (
+                    *id,
+                    if *id == hub.device {
+                        "this computer".into()
+                    } else {
+                        device.name.clone()
+                    },
+                )
+            })
+            .collect();
+        let profiles: BTreeMap<_, _> = state
+            .profiles
+            .iter()
+            .map(|(id, p)| (*id, json!({"agent": agent_name(p.harness), "name": p.name})))
+            .collect();
+        let models: BTreeMap<_, _> = self
+            .models
+            .values()
+            .flatten()
+            .map(|model| (model.id.clone(), model.name.clone()))
+            .collect();
+        let names = json!({"devices": devices, "profiles": profiles, "models": models});
+        let theme = if look(cx).dark { "dark" } else { "light" };
+        for page in [self.page.as_ref(), self.large_page()]
+            .into_iter()
+            .flatten()
+        {
+            page.update(cx, |page, _| page.set_up(theme, names.clone()));
+        }
+    }
+
+    pub fn go(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
+        if self.at == at {
+            return self.focus_main(window, cx);
+        }
+        // Nothing is anywhere until there's a gateway.
+        if self.hub.read(cx).link.is_none() {
+            return;
+        }
+        if self.at != At::Nothing {
+            self.back.push(self.at);
+        }
+        self.forward.clear();
+        self.arrive(at, window, cx);
+    }
+
+    /// Back to the thread you came from.
+    pub fn leave_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let hub = self.hub.read(cx);
+        let there = self.back.iter().rev().copied().find(|at| match at {
+            At::Thread(thread) => hub.index.threads.contains_key(thread),
+            At::New(project) => hub.index.state.projects.contains_key(project),
+            _ => false,
+        });
+        match there {
+            Some(at) => self.go(at, window, cx),
+            None => self.new_thread(window, cx),
+        }
+    }
+
+    fn step(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (from, to) = if back {
+            (&mut self.back, &mut self.forward)
+        } else {
+            (&mut self.forward, &mut self.back)
+        };
+        // Skipping what's been deleted since.
+        let hub = self.hub.read(cx);
+        let next = std::iter::from_fn(|| from.pop()).find(|at| match at {
+            At::Thread(thread) => hub.index.threads.contains_key(thread),
+            At::New(project) | At::Project(project) => {
+                hub.index.state.projects.contains_key(project)
+            }
+            _ => true,
+        });
+        if let Some(at) = next {
+            to.push(self.at);
+            self.arrive(at, window, cx);
+        }
+    }
+
+    /// The gateway is another one now, and what's open still listens to the one before.
+    fn reopen(&mut self, cx: &mut Context<Self>) {
+        let At::Thread(thread) = self.at else { return };
+        let place = self.hub.read(cx).prefs.places.get(&thread).cloned();
+        if let (Some(page), Some(link)) = (&self.page, self.link(cx)) {
+            page.update(cx, |page, cx| {
+                page.close();
+                page.open(&link, thread, place, cx);
+            });
+        }
+        self.side_lost();
+    }
+
+    fn arrive(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
+        self.at = at;
+        self.over = None;
+        let project = self.current_project(cx);
+        self.hub.update(cx, |hub, cx| {
+            hub.remember(cx, |prefs| {
+                if let At::Thread(thread) = at {
+                    prefs.thread = Some(thread);
+                }
+                if project.is_some() {
+                    prefs.last_project = project;
+                }
+            });
+        });
+        let place = match at {
+            At::Thread(thread) => self.hub.read(cx).prefs.places.get(&thread).cloned(),
+            _ => None,
+        };
+        if let (Some(page), Some(link)) = (&self.page, self.link(cx)) {
+            page.update(cx, |page, cx| match at {
+                At::Thread(thread) => page.open(&link, thread, place, cx),
+                _ => page.close(),
+            });
+        }
+        self.fill_composer(window, cx);
+        self.fields = Fields::default();
+        self.arrive_at_settings(window, cx);
+        self.side_opened(window, cx);
+        self.tell_page_names(cx);
+        self.focus_main(window, cx);
+        let title = match at {
+            At::Thread(thread) => {
+                meh_client::path(&self.hub.read(cx).index, thread).map(|(_, title)| title)
+            }
+            _ => None,
+        };
+        window.set_window_title(&title.unwrap_or_else(|| "meh".into()));
+        cx.notify();
+    }
+
+    pub fn new_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.current_project(cx) {
+            Some(project) => self.go(At::New(project), window, cx),
+            None => {
+                self.arrive(At::Nothing, window, cx);
+                self.focus.focus(window, cx);
+            }
+        }
+    }
+
+    pub fn focus_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.let_go_of_page(cx);
+        self.point_main(window, cx);
+    }
+
+    fn point_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.at {
+            At::Thread(_) | At::New(_) if self.setup.is_none() => self.composer.focus(window, cx),
+            _ => self.focus.focus(window, cx),
+        }
+    }
+
+    /// To the list or the dialog that's open, or else where `focus_main` puts it. This
+    /// doesn't take the keyboard from the conversation.
+    fn point_top(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let field = match &self.over {
+            None => return self.point_main(window, cx),
+            Some(Over::List(list)) => list.field.clone(),
+            Some(Over::Dialog(dialog)) => dialog.field.clone(),
+        };
+        match field {
+            Some(field) => field.update(cx, |field, cx| field.focus(window, cx)),
+            None => self.list_focus.focus(window, cx),
+        }
+    }
+
+    /// The conversation is a window of its own, so it has to give the keyboard back.
+    pub fn let_go_of_page(&self, cx: &App) {
+        if let Some(page) = &self.page {
+            page.read(cx).web().let_go();
+        }
+        self.side.let_go(cx);
+    }
+
+    fn next_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let waiting = sidebar::waiting(&self.hub.read(cx).index);
+        // Round and round, if you're already on one.
+        let here = waiting
+            .iter()
+            .position(|thread| self.at == At::Thread(*thread));
+        let next = waiting.get(here.map_or(0, |at| (at + 1) % waiting.len()));
+        if let Some(thread) = next {
+            self.go(At::Thread(*thread), window, cx);
+        }
+    }
+
+    /// The conversation did, or the large view's page.
+    pub fn page_said(
+        &mut self,
+        page: &Entity<page::Page>,
+        thread: ThreadId,
+        said: &Said,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match said {
+            Said::Answer { question, text } => {
+                self.tell(
+                    thread,
+                    ThreadCommand::Answer {
+                        question: *question,
+                        answer: text.clone(),
+                    },
+                    cx,
+                );
+            }
+            Said::OpenPanel { name, detail } => self.open_from_page(name, detail, window, cx),
+            Said::OpenLink { url } => self.open_link(url, window, cx),
+            Said::DontResume => self.tell(thread, ThreadCommand::DontResume, cx),
+            Said::Broke { kind, error, stack } => tracing::error!(
+                "exception.type" = kind,
+                "exception.message" = error,
+                "exception.stacktrace" = stack,
+                "the conversation page broke"
+            ),
+            Said::AskToFix { seq } => self.ask_to_fix(thread, *seq, cx),
+            Said::Copy { text } => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                self.toast("Copied", None, cx);
+            }
+            Said::CopyBlock { block } => self.with_block(*block, window, cx, Self::copy_block),
+            Said::SaveBlock { block } => self.with_block(*block, window, cx, Self::save_block),
+            Said::Place { place } => {
+                let place = place.clone();
+                self.hub.update(cx, |hub, cx| {
+                    hub.remember(cx, |prefs| match place {
+                        Some(place) => drop(prefs.places.insert(thread, place)),
+                        None => drop(prefs.places.remove(&thread)),
+                    });
+                });
+            }
+            Said::Key {
+                key,
+                ctrl,
+                meta,
+                alt,
+                shift,
+            } => {
+                self.key_from_page(
+                    key,
+                    Modifiers {
+                        control: *ctrl,
+                        alt: *alt,
+                        shift: *shift,
+                        platform: *meta,
+                        function: false,
+                    },
+                    window,
+                    cx,
+                );
+            }
+            Said::Pressed => {
+                if self.over.is_some() {
+                    self.over = None;
+                    cx.notify();
+                }
+            }
+            Said::App {
+                id,
+                block,
+                method,
+                params,
+            } => {
+                self.app_called(
+                    page.clone(),
+                    thread,
+                    *id,
+                    *block,
+                    method,
+                    params,
+                    window,
+                    cx,
+                );
+            }
+            Said::NeedEvents { .. } => {}
+        }
+    }
+
+    /// Typing while the conversation has the keyboard goes to the composer, or to what's
+    /// open over it. Shortcuts work as they do anywhere.
+    fn key_from_page(
+        &mut self,
+        key: &str,
+        modifiers: Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.point_top(window, cx);
+        // Keys that come straight here would overtake those still on their way through the
+        // page, so it keeps the keyboard until you pause.
+        self.taking_keys = cx.spawn_in(window, async move |shell, cx| {
+            cx.background_executor().timer(PAUSE).await;
+            let _ = shell.update(cx, |shell, cx| shell.let_go_of_page(cx));
+        });
+        let name = match key {
+            " " => "space".into(),
+            key => key.trim_start_matches("Arrow").to_lowercase(),
+        };
+        let typed = (key.chars().count() == 1 && !modifiers.control && !modifiers.platform)
+            .then(|| key.to_owned());
+        let keystroke = Keystroke {
+            modifiers,
+            key: name,
+            key_char: typed,
+        };
+        // Focus moves with the next frame, and the key has to land after that.
+        window.on_next_frame(move |window, cx| {
+            window.dispatch_keystroke(keystroke, cx);
+        });
+        cx.notify();
+    }
+
+    pub fn open_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(thread) = meh_client::read_link(url) {
+            return self.go(At::Thread(thread), window, cx);
+        }
+        // A page or a plugin wrote it. Nothing but these may start another program.
+        if ["https://", "http://", "mailto:"]
+            .iter()
+            .any(|scheme| url.starts_with(scheme))
+        {
+            cx.open_url(url);
+        }
+    }
+
+    fn ask_to_fix(&mut self, thread: ThreadId, seq: u64, cx: &mut Context<Self>) {
+        let event = self
+            .page
+            .as_ref()
+            .and_then(|page| page.read(cx).event_at(seq));
+        let Some(EventKind::PrChanged { pr, note }) = event.map(|event| event.kind) else {
+            return;
+        };
+        let text = format!(
+            "{note}\n\nPlease look at pull request #{} and fix this. Fix only what this pull request caused, and never skip a check.",
+            pr.number
+        );
+        self.tell(
+            thread,
+            ThreadCommand::Send {
+                content: vec![Block::text(text)],
+            },
+            cx,
+        );
+        self.toast("Asked the agent to fix it", None, cx);
+    }
+
+    /// The bytes behind a block, fetched if they're still on its computer.
+    fn with_block(
+        &mut self,
+        at: page::BlockRef,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: fn(&mut Self, Block, Vec<u8>, &mut Window, &mut Context<Self>),
+    ) {
+        let Some(page) = &self.page else { return };
+        let page = page.read(cx);
+        let (Some(block), Some(thread), Some(link)) =
+            (page.block(at), page.thread(), self.link(cx))
+        else {
+            return;
+        };
+        let data = match &block {
+            Block::Image { data, .. }
+            | Block::Audio { data, .. }
+            | Block::Resource { data, .. } => data.clone(),
+            Block::App { html, .. } => html.clone(),
+            Block::Text { text } => Data::Text(text.clone()),
+            Block::Structured { value } => Data::Text(format!("{value:#}")),
+            Block::ResourceLink { uri, .. } => Data::Text(uri.clone()),
+        };
+        match data {
+            Data::Text(text) => then(self, block, text.into_bytes(), window, cx),
+            Data::Base64(text) => then(self, block, decode(&text).unwrap_or_default(), window, cx),
+            Data::Blob { id, .. } => self.ask(
+                link.blob(thread, id),
+                window,
+                cx,
+                move |shell, (_, bytes), window, cx| {
+                    then(shell, block, bytes, window, cx);
+                },
+            ),
+        }
+    }
+
+    fn copy_block(&mut self, block: Block, bytes: Vec<u8>, _: &mut Window, cx: &mut Context<Self>) {
+        let image = match &block {
+            Block::Image { mime, .. } => ImageFormat::from_mime_type(mime),
+            _ => None,
+        };
+        let item = match image {
+            Some(format) => ClipboardItem::new_image(&Image::from_bytes(format, bytes)),
+            None => ClipboardItem::new_string(String::from_utf8_lossy(&bytes).into_owned()),
+        };
+        cx.write_to_clipboard(item);
+        self.toast("Copied", None, cx);
+    }
+
+    fn save_block(
+        &mut self,
+        block: Block,
+        bytes: Vec<u8>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let folder = std::env::home_dir().unwrap_or_default();
+        let downloads = folder.join("Downloads");
+        let folder = if downloads.is_dir() {
+            downloads
+        } else {
+            folder
+        };
+        let asked = cx.prompt_for_new_path(&folder, Some(&frames::file_name(&block)));
+        cx.spawn_in(window, async move |shell, cx| {
+            let Ok(Ok(Some(path))) = asked.await else {
+                return;
+            };
+            let name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let saved = cx
+                .background_spawn(async move { std::fs::write(path, bytes) })
+                .await;
+            let _ = shell.update(cx, |shell, cx| match saved {
+                Ok(()) => shell.toast(format!("Saved {name}"), None, cx),
+                Err(error) => shell.toast(format!("Couldn't save {name}: {error}"), None, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// An inline app's own request, checked and answered by the worker (IA4).
+    fn app_called(
+        &mut self,
+        page: Entity<page::Page>,
+        thread: ThreadId,
+        id: u64,
+        block: page::BlockRef,
+        method: &str,
+        params: &Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(link) = self.link(cx) else { return };
+        let command = ThreadCommand::App {
+            seq: block.seq,
+            index: block.index,
+            method: method.to_owned(),
+            params: params.clone(),
+        };
+        self.ask_either(
+            link.tell_thread(thread, command),
+            window,
+            cx,
+            move |_, answer, _, cx| {
+                page.read(cx).app_reply(id, &answer);
+            },
+        );
+    }
+
+    fn render_top(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let look = look(cx);
+        let hub = self.hub.read(cx);
+        let hidden = self.kept.sidebar_hidden;
+        let setup = self.setup.as_ref();
+        let path = match self.at {
+            _ if setup.is_some() => {
+                let title = setup.map(|setup| setup.title()).unwrap_or_default();
+                Some((String::new(), title.to_owned()))
+            }
+            At::Thread(thread) => meh_client::path(&hub.index, thread),
+            At::New(project) => Some((
+                meh_client::project_name(&hub.index, project),
+                "New thread".into(),
+            )),
+            At::Settings(_) => Some((String::new(), "Settings".into())),
+            At::Project(project) => Some((
+                "Settings".into(),
+                meh_client::project_name(&hub.index, project),
+            )),
+            At::Usage => Some((String::new(), "Usage".into())),
+            At::Nothing => None,
+        };
+        let waiting = sidebar::waiting(&hub.index).len() as u64;
+        let trouble = match &hub.status {
+            Status::Offline(why) => Some((
+                format!("Can't reach {}. Trying again.", hub.gateway_name()),
+                sentence(why),
+            )),
+            _ => None,
+        };
+        // Where a sign-in or an install is happening.
+        let there = setup
+            .and_then(|setup| setup.worker())
+            .map(|worker| hub.device_name(worker));
+        let mac = cfg!(target_os = "macos") && !window.is_fullscreen();
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(2.))
+            .h(px(40.))
+            .pl(if mac { px(80.) } else { px(8.) })
+            .pr(px(8.))
+            .bg(look.rail)
+            .text_size(px(13.5))
+            // Setting something up fills the window, and has its own way out.
+            .when(self.setup.is_none(), |bar| {
+                bar.child(
+                    ui::icon_button(
+                        "sidebar",
+                        "panel-left",
+                        if hidden {
+                            "Show the sidebar"
+                        } else {
+                            "Hide the sidebar"
+                        },
+                        &self.holes,
+                        cx,
+                    )
+                    .on_click(cx.listener(|shell, _, _, cx| {
+                        shell.keep(cx, |kept| kept.sidebar_hidden = !kept.sidebar_hidden);
+                    })),
+                )
+                .child(
+                    ui::icon_button("back", "chevron-left", "Back", &self.holes, cx)
+                        .when(self.back.is_empty(), |button| button.opacity(0.35))
+                        .on_click(cx.listener(|shell, _, window, cx| shell.step(true, window, cx))),
+                )
+                .child(
+                    ui::icon_button("forward", "chevron-right", "Forward", &self.holes, cx)
+                        .when(self.forward.is_empty(), |button| button.opacity(0.35))
+                        .on_click(
+                            cx.listener(|shell, _, window, cx| shell.step(false, window, cx)),
+                        ),
+                )
+            })
+            .child(
+                div()
+                    .id("path")
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .pl(px(8.))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::BOLD)
+                            .child("meh"),
+                    )
+                    .children(path.map(|(first, second)| {
+                        div()
+                            .flex()
+                            .min_w_0()
+                            .gap(px(5.))
+                            .text_color(look.quiet)
+                            .when(!first.is_empty(), |path| {
+                                path.child(div().flex_none().child(first))
+                                    .child(div().text_color(look.faint).child("/"))
+                            })
+                            .child(div().min_w_0().truncate().child(second))
+                    })),
+            )
+            .children(there.map(|name| {
+                div()
+                    .flex_none()
+                    .px(px(8.))
+                    .text_size(px(12.5))
+                    .text_color(look.quiet)
+                    .child(name)
+            }))
+            .children(trouble.map(|(words, why)| {
+                div()
+                    .id("trouble")
+                    .flex_none()
+                    .px(px(8.))
+                    .text_size(px(12.5))
+                    .text_color(look.quiet)
+                    .child(words)
+                    .tooltip(ui::tip(why, &self.holes))
+            }))
+            // Hidden, not missed (NV3).
+            .when(waiting > 0 && hidden, |top| {
+                top.child(
+                    ui::button(
+                        "waiting",
+                        if waiting == 1 {
+                            "1 needs you".to_owned()
+                        } else {
+                            format!("{waiting} need you")
+                        },
+                        Weight::Quiet,
+                        cx,
+                    )
+                    .flex_row_reverse()
+                    .child(ui::mark(
+                        meh_proto::thread::Mark::NeedsYou,
+                        "waiting-mark",
+                        &look,
+                    ))
+                    .on_click(cx.listener(|shell, _, window, cx| shell.next_waiting(window, cx))),
+                )
+            })
+            .when(self.setup.is_none(), |top| {
+                top.child(
+                    div()
+                        .id("jump")
+                        .role(Role::Button)
+                        .tab_index(0)
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(12.))
+                        .h(px(28.))
+                        .px(px(10.))
+                        .rounded(px(6.))
+                        .bg(look.pick)
+                        .text_size(px(12.5))
+                        .text_color(look.quiet)
+                        .cursor_pointer()
+                        .hover(|style| style.bg(look.raise_3))
+                        .child("Jump to anything")
+                        .child(div().text_color(look.faint).child(shortcut("K")))
+                        .on_click(cx.listener(|shell, _, window, cx| shell.show_jump(window, cx))),
+                )
+            })
+    }
+
+    /// The daily note, or a question about a thread that's been left (R5, R6).
+    fn render_note(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let look = look(cx);
+        let hub = self.hub.read(cx);
+        let note = notes::current(
+            &hub.index,
+            hub.prefs.seen_note.as_deref(),
+            meh_client::now_ms(),
+        )?;
+        let mut row = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .h(px(38.))
+            .px(px(16.))
+            .bg(look.pick)
+            .text_size(px(13.))
+            .text_color(look.quiet)
+            .child(div().min_w_0().truncate().child(note.text().to_owned()));
+        for (at, (label, commands)) in note.choices().into_iter().enumerate() {
+            row = row.child(ui::button(("note", at), label, Weight::Quiet, cx).on_click(
+                cx.listener(move |shell, _, _, cx| {
+                    for (thread, command) in commands.clone() {
+                        shell.tell(thread, command, cx);
+                    }
+                }),
+            ));
+        }
+        if let notes::Note::Archived { day, .. } = note {
+            row = row.child(div().flex_1()).child(
+                ui::icon_button("dismiss-note", "x", "Dismiss", &self.holes, cx).on_click(
+                    cx.listener(move |shell, _, _, cx| {
+                        let day = day.clone();
+                        shell.hub.update(cx, |hub, cx| {
+                            hub.remember(cx, |prefs| prefs.seen_note = Some(day))
+                        });
+                    }),
+                ),
+            );
+        }
+        Some(row)
+    }
+
+    fn render_thread(&self, thread: ThreadId, cx: &mut Context<Self>) -> AnyElement {
+        let look = look(cx);
+        let hub = self.hub.read(cx);
+        let page = self.page.as_ref().map(|page| page.read(cx));
+        if let Some(page) = &page
+            && page.is_shown()
+        {
+            let region = self.region.clone();
+            return canvas(
+                move |bounds, _, _| region.set(Some(bounds)),
+                |_, (), _, _| {},
+            )
+            .size_full()
+            .into_any_element();
+        }
+        let listed = hub.index.threads.get(&thread);
+        let title = listed
+            .map(|listed| listed.summary.title.clone())
+            .unwrap_or_default();
+        let name = listed
+            .map(|listed| hub.device_name(listed.worker))
+            .unwrap_or_default();
+        let words = match (&self.page_failed, page.map(|page| page.waiting)) {
+            (Some(why), _) => format!("The conversation can't be shown: {why}."),
+            (_, Some(Waiting::Offline)) => {
+                format!(
+                    "{name} is offline, and its threads' conversations stay there. This one opens when it's back."
+                )
+            }
+            (_, Some(Waiting::Gone)) => "This thread was deleted.".into(),
+            _ => String::new(),
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(748.))
+                    .px(px(24.))
+                    .pt(px(28.))
+                    .child(heading(title))
+                    .child(
+                        div()
+                            .pt(px(6.))
+                            .text_color(look.quiet)
+                            .text_size(px(13.))
+                            .child(words),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_new(&self, project: ProjectId, cx: &mut Context<Self>) -> AnyElement {
+        let name = meh_client::project_name(&self.hub.read(cx).index, project);
+        // Where a thread's title goes, so nothing moves when it gets one.
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(748.))
+                    .px(px(24.))
+                    .pt(px(28.))
+                    .child(heading("New thread"))
+                    .child(
+                        ui::quiet(
+                            format!(
+                                "Ask for a change, a fix or a question about {name}. Each thread gets its own worktree."
+                            ),
+                            cx,
+                        )
+                        .pt(px(6.))
+                        .line_height(relative(1.5)),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_nothing(&self, cx: &mut Context<Self>) -> AnyElement {
+        let look = look(cx);
+        let hub = self.hub.read(cx);
+        let words = match &hub.status {
+            Status::Connecting if hub.starting => "Starting meh on this computer.".into(),
+            Status::Connecting => format!("Connecting to {}.", hub.gateway_name()),
+            Status::Offline(why) => {
+                format!("{} Trying again every few seconds.", sentence(why))
+            }
+            Status::Refused(why) => format!("{} won't let this app in: {why}.", hub.gateway_name()),
+            Status::Online => "Add a project to start a thread in it.".into(),
+        };
+        let refused = matches!(hub.status, Status::Refused(_));
+        let online = hub.status == Status::Online;
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(14.))
+            .text_color(look.quiet)
+            .child(div().max_w(px(460.)).text_center().child(words))
+            .when(online, |here| {
+                here.child(
+                    ui::button("add-first", "Add a project", Weight::Main, cx).on_click(
+                        cx.listener(|shell, _, window, cx| shell.add_project(window, cx)),
+                    ),
+                )
+            })
+            .when(refused, |here| {
+                here.child(
+                    ui::button("set-up-again", "Connect again", Weight::Main, cx).on_click(
+                        cx.listener(|shell, _, window, cx| {
+                            let link = shell.hub.read(cx).link.as_ref();
+                            let address = link.and_then(Link::address);
+                            shell.hub.update(cx, |hub, cx| hub.unpair(cx));
+                            shell.at = At::Nothing;
+                            shell.setup = Some(Setup::again(address, window, cx));
+                            cx.notify();
+                        }),
+                    ),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let refused = matches!(self.hub.read(cx).status, Status::Refused(_));
+        let (content, composer) = match self.at {
+            // Nothing else works until that's sorted out.
+            _ if refused => (self.render_nothing(cx), false),
+            At::Thread(thread) => (self.render_thread(thread, cx), true),
+            At::New(project) => (self.render_new(project, cx), true),
+            At::Settings(_) | At::Project(_) => (self.render_settings(window, cx), false),
+            At::Usage => (self.render_usage(cx), false),
+            At::Nothing => (self.render_nothing(cx), false),
+        };
+        let room = self.room.clone();
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .child(
+                canvas(
+                    move |bounds, _, _| room.set(bounds.size.width),
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .children(self.render_note(cx))
+            .child(div().flex_1().min_h_0().w_full().child(content))
+            .when(composer, |main| {
+                main.child(self.render_composer(window, cx))
+            })
+            .into_any_element()
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = look(cx);
+        self.holes.0.borrow_mut().clear();
+        self.holes.1.set(self.over.is_some() || self.away.get());
+        self.region.set(None);
+        for (_, bounds) in self.side.webs(cx) {
+            bounds.set(None);
+        }
+        let alone = self.is_side_alone(window);
+        let body = if self.setup.is_some() {
+            self.render_setup(window, cx)
+        } else {
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .when(!self.kept.sidebar_hidden, |row| {
+                    row.child(self.render_sidebar(cx))
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .bg(look.ink)
+                        .when(!self.kept.sidebar_hidden, |area| area.rounded_tl(px(10.)))
+                        .when(!alone, |area| area.child(self.render_main(window, cx)))
+                        .children(self.render_side(window, cx)),
+                )
+                .into_any_element()
+        };
+        let place = {
+            let (region, holes) = (self.region.clone(), self.holes.clone());
+            let page = self.page.as_ref().map(|page| page.read(cx).web().clone());
+            let side = self.side.webs(cx);
+            move |_: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+                // After everything has been laid out, tooltips included.
+                window.defer(cx, move |window, _| {
+                    let holes = holes.0.borrow();
+                    if let Some(page) = page {
+                        page.place(region.get(), &holes, window.scale_factor());
+                    }
+                    for (web, bounds) in side {
+                        web.place(bounds.get(), &holes, window.scale_factor());
+                    }
+                });
+            }
+        };
+        let watch = {
+            let (away, shell) = (self.away.clone(), cx.entity_id());
+            move |_: Bounds<Pixels>, (): (), window: &mut Window, _: &mut App| {
+                // GPUI takes a tooltip down when the pointer moves, and a web view is
+                // another window, so going straight into one would leave it there.
+                window.on_mouse_event({
+                    let away = away.clone();
+                    move |_: &MouseExitEvent, _, _, cx| {
+                        if !away.replace(true) {
+                            cx.notify(shell);
+                        }
+                    }
+                });
+                window.on_mouse_event(move |_: &MouseMoveEvent, _, _, cx| {
+                    if away.replace(false) {
+                        cx.notify(shell);
+                    }
+                });
+            }
+        };
+        div()
+            .id("shell")
+            .key_context("Shell")
+            .track_focus(&self.focus)
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(look.rail)
+            .text_color(look.text)
+            .font_family(crate::look::SANS)
+            .text_size(px(14.))
+            .on_key_down(cx.listener(|shell, event: &KeyDownEvent, window, cx| {
+                let enter = event.keystroke.key == "enter" && !event.keystroke.modifiers.modified();
+                if enter
+                    && shell.over.is_none()
+                    && shell.is_choosing_account()
+                    && shell.focus.is_focused(window)
+                {
+                    shell.setup_next(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|shell, _: &NewThread, window, cx| {
+                if shell.setup.is_none() {
+                    shell.new_thread(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|shell, _: &Jump, window, cx| shell.show_jump(window, cx)))
+            .on_action(cx.listener(|shell, _: &OpenSettings, window, cx| {
+                if shell.setup.is_none() {
+                    shell.go(At::Settings(Page::General), window, cx);
+                }
+            }))
+            .on_action(cx.listener(|shell, _: &ToggleSidebar, _, cx| {
+                shell.keep(cx, |kept| kept.sidebar_hidden = !kept.sidebar_hidden);
+            }))
+            .on_action(cx.listener(|shell, _: &Back, window, cx| shell.step(true, window, cx)))
+            .on_action(cx.listener(|shell, _: &Forward, window, cx| shell.step(false, window, cx)))
+            .on_action(
+                cx.listener(|shell, _: &NextWaiting, window, cx| shell.next_waiting(window, cx)),
+            )
+            .on_action(cx.listener(|_, _: &CloseWindow, window, _| window.remove_window()))
+            .on_action(cx.listener(|shell, _: &Dismiss, window, cx| shell.dismiss(window, cx)))
+            .on_action(cx.listener(|shell, _: &Up, _, cx| shell.move_choice(-1, cx)))
+            .on_action(cx.listener(|shell, _: &Down, _, cx| shell.move_choice(1, cx)))
+            .on_action(cx.listener(|shell, _: &Confirm, window, cx| shell.take_choice(window, cx)))
+            .capture_any_mouse_down(cx.listener(|shell, _, _, cx| shell.let_go_of_page(cx)))
+            .child(self.render_top(window, cx))
+            .child(body)
+            .children(self.render_over(window, cx))
+            .children(self.render_toast(cx))
+            .child(deferred(canvas(place, watch).absolute().size_0()).with_priority(100))
+    }
+}
+
+pub fn heading(text: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(26.))
+        .line_height(relative(1.2))
+        .font_weight(FontWeight::BOLD)
+        .child(text.into())
+}
+
+/// Errors are written to go in the middle of a sentence. This makes one of it.
+pub fn sentence(why: &str) -> String {
+    let mut letters = why.trim_end_matches('.').chars();
+    let end = if why.ends_with(['?', '!']) { "" } else { "." };
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().collect::<String>() + letters.as_str() + end
+    })
+}
+
+/// Which agent it is, in words. "Claude needs you", not "Claude Code needs you".
+pub fn agent_name(harness: meh_proto::profile::Harness) -> &'static str {
+    match harness {
+        meh_proto::profile::Harness::ClaudeCode => "Claude",
+        meh_proto::profile::Harness::Codex => "Codex",
+    }
+}
+
+impl Shell {
+    pub fn show_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.setup.is_none() {
+            self.show_list(
+                Kind::Jump,
+                Some("Jump to a thread, a project or a setting".into()),
+                window,
+                cx,
+            );
+        }
+    }
+
+    /// The thread or project whose computer matters here, by name.
+    pub fn worker_name(&self, cx: &App) -> Option<String> {
+        self.worker(cx)
+            .map(|worker| self.hub.read(cx).device_name(worker))
+    }
+}

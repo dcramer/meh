@@ -1,0 +1,495 @@
+//! The few parts everything is made of. Type and background do the work: a border
+//! means a menu, a dialog, or a field you're typing in (V2, V3).
+
+use crate::look::{Look, MONO, look};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use meh_proto::{profile::Harness, thread::Mark};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+    time::Duration,
+};
+
+/// Where something is drawn over a web view, this frame (see [`crate::web`]), and
+/// whether a list or a dialog is open, which nothing else goes on top of.
+#[derive(Clone, Default)]
+pub struct Holes(pub Rc<RefCell<Vec<Bounds<Pixels>>>>, pub Rc<Cell<bool>>);
+
+impl Holes {
+    /// Put this in anything that can be over a web view.
+    pub fn record(&self) -> impl IntoElement + use<> {
+        let holes = self.0.clone();
+        canvas(
+            move |bounds, _, _| holes.borrow_mut().push(bounds),
+            |_, (), _, _| {},
+        )
+        .absolute()
+        // Out over the border, which an element's own children stay inside of.
+        .inset(px(-1.))
+    }
+}
+
+/// Where the buttons that open a menu were drawn, so it opens right under them.
+#[derive(Clone, Default)]
+pub struct Spots(Rc<RefCell<HashMap<ElementId, Bounds<Pixels>>>>);
+
+/// How wide a menu is.
+pub const MENU: Pixels = px(236.);
+
+impl Spots {
+    fn record(&self, id: ElementId) -> impl IntoElement + use<> {
+        let spots = self.0.clone();
+        canvas(
+            move |bounds, _, _| {
+                spots.borrow_mut().insert(id, bounds);
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .inset_0()
+    }
+
+    fn of(&self, id: impl Into<ElementId>) -> Bounds<Pixels> {
+        self.0.borrow().get(&id.into()).copied().unwrap_or_default()
+    }
+
+    pub fn under(&self, id: impl Into<ElementId>) -> Point<Pixels> {
+        let bounds = self.of(id);
+        point(bounds.left(), bounds.bottom() + px(4.))
+    }
+
+    /// For a menu, whose button is at the right end of what it's about.
+    pub fn menu(&self, id: impl Into<ElementId>) -> Point<Pixels> {
+        let bounds = self.of(id);
+        point(bounds.right() - MENU, bounds.bottom() + px(4.))
+    }
+
+    pub fn over(&self, id: impl Into<ElementId>) -> Point<Pixels> {
+        let bounds = self.of(id);
+        point(bounds.left(), bounds.top() - px(8.))
+    }
+}
+
+pub fn icon(name: &'static str) -> Svg {
+    svg()
+        .path(SharedString::from(format!("icons/{name}.svg")))
+        .size(px(16.))
+        .flex_none()
+}
+
+/// The same mark everywhere, told apart by shape as well as colour (V7). Idle threads
+/// have none.
+pub fn mark(mark: Mark, id: impl Into<ElementId>, look: &Look) -> AnyElement {
+    let small = |name, colour: Rgba| {
+        icon(name)
+            .size(px(13.))
+            .text_color(colour)
+            .into_any_element()
+    };
+    match mark {
+        Mark::NeedsYou => div()
+            .size(px(8.))
+            .rounded_full()
+            .bg(look.needs_you)
+            .into_any_element(),
+        Mark::Running => icon("loader-circle")
+            .size(px(13.))
+            .text_color(look.running)
+            .with_animation(
+                id,
+                Animation::new(Duration::from_millis(1600)).repeat(),
+                |ring, at| ring.with_transformation(Transformation::rotate(percentage(at))),
+            )
+            .into_any_element(),
+        Mark::Failed => small("x", look.failed),
+        Mark::Done => small("check", look.faint),
+        Mark::Paused => small("pause", look.faint),
+        Mark::Idle => div().into_any_element(),
+    }
+}
+
+/// Stands for the agent, until its own icon can.
+pub fn tile(harness: Harness, look: &Look) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(17.))
+        .rounded(px(4.))
+        .bg(look.tile)
+        .text_color(look.code)
+        .text_size(px(8.5))
+        .font_weight(FontWeight::BOLD)
+        .child(meh_client::words::tile(harness))
+}
+
+/// Shows where the keyboard is.
+pub trait Ring: StatefulInteractiveElement + Styled + Sized {
+    /// The edge is always there, see-through until it's needed, so nothing moves when it
+    /// shows. It takes a pixel on each side.
+    fn ring(self, color: impl Into<Hsla>) -> Self {
+        let color = color.into();
+        self.border_1()
+            .border_color(transparent_black())
+            .focus_visible(move |style| style.border_color(color))
+    }
+}
+
+impl Ring for Stateful<Div> {}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Weight {
+    Main,
+    Plain,
+    /// Words that can be clicked, in a row of others.
+    Quiet,
+}
+
+pub fn button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    weight: Weight,
+    cx: &App,
+) -> Stateful<Div> {
+    let look = look(cx);
+    let label = label.into();
+    let base = div()
+        .id(id.into())
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .tab_index(0)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .h(px(28.))
+        .rounded(px(6.))
+        .text_size(px(13.))
+        .cursor_pointer()
+        .ring(look.focus)
+        .child(label);
+    match weight {
+        Weight::Main => base
+            .px(px(11.))
+            .bg(look.text)
+            .text_color(look.ink)
+            .font_weight(FontWeight::SEMIBOLD)
+            .hover(|style| style.opacity(0.9)),
+        Weight::Plain => base
+            .px(px(11.))
+            .bg(look.raise_2)
+            .text_color(look.text)
+            .hover(|style| style.bg(look.raise_3)),
+        Weight::Quiet => base
+            .h(px(24.))
+            .px(px(3.))
+            .text_color(look.text)
+            .hover(|style| style.bg(look.raise_2)),
+    }
+}
+
+/// Something with a few answers: what's chosen, and an arrow.
+pub fn select(
+    id: impl Into<ElementId>,
+    lead: Option<AnyElement>,
+    words: impl Into<SharedString>,
+    spots: &Spots,
+    cx: &App,
+) -> Stateful<Div> {
+    let look = look(cx);
+    let (id, words) = (id.into(), words.into());
+    div()
+        .id(id.clone())
+        .role(Role::Button)
+        .aria_label(words.clone())
+        .tab_index(0)
+        .relative()
+        .flex()
+        .flex_none()
+        .max_w_full()
+        .items_center()
+        .gap(px(7.))
+        .h(px(28.))
+        .px(px(8.))
+        .rounded(px(6.))
+        .bg(look.raise_2)
+        .text_size(px(13.))
+        .cursor_pointer()
+        .hover(|style| style.bg(look.raise_3))
+        .ring(look.focus)
+        .children(lead)
+        .when(!words.is_empty(), |select| {
+            select.child(div().min_w_0().truncate().child(words))
+        })
+        .child(icon("chevron-down").size(px(12.)).text_color(look.quiet))
+        .child(spots.record(id))
+}
+
+/// The same, as wide as the text fields around it, and drawn like them.
+pub fn wide_select(
+    id: impl Into<ElementId>,
+    words: impl Into<SharedString>,
+    spots: &Spots,
+    cx: &App,
+) -> Stateful<Div> {
+    let look = look(cx);
+    select(id, None, words, spots, cx)
+        .w_full()
+        .h(px(32.))
+        .justify_between()
+        .border_1()
+        .border_color(look.line)
+        .bg(look.raise)
+}
+
+pub fn checkbox(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let look = look(cx);
+    div()
+        .id(id.into())
+        .role(Role::CheckBox)
+        .aria_label(label.into())
+        .tab_index(0)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(16.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(look.faint)
+        .cursor_pointer()
+        .hover(|style| style.border_color(look.text))
+        .focus_visible(|style| style.border_color(look.focus))
+        .when(on, |box_| {
+            box_.child(icon("check").size(px(12.)).text_color(look.text))
+        })
+}
+
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    name: &'static str,
+    label: impl Into<SharedString>,
+    holes: &Holes,
+    cx: &App,
+) -> Stateful<Div> {
+    let look = look(cx);
+    let label = label.into();
+    div()
+        .id(id.into())
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .tab_index(0)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(28.))
+        .rounded(px(6.))
+        .text_color(look.quiet)
+        .cursor_pointer()
+        .hover(|style| style.bg(look.raise_2).text_color(look.text))
+        .ring(look.focus)
+        .tooltip(tip(label, holes))
+        .child(icon(name).text_color(look.quiet))
+}
+
+/// The button that opens a menu. Its place is recorded under its own ID.
+pub fn more(id: impl Into<ElementId>, spots: &Spots, holes: &Holes, cx: &App) -> Stateful<Div> {
+    let id = id.into();
+    icon_button(id.clone(), "ellipsis", "More", holes, cx)
+        .relative()
+        .child(spots.record(id))
+}
+
+pub fn tip(
+    text: impl Into<SharedString>,
+    holes: &Holes,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let (text, holes) = (text.into(), holes.clone());
+    move |_, cx| {
+        cx.new(|_| Tip {
+            text: text.clone(),
+            holes: holes.clone(),
+        })
+        .into()
+    }
+}
+
+/// What a button without words does.
+struct Tip {
+    text: SharedString,
+    holes: Holes,
+}
+
+impl Render for Tip {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = look(cx);
+        if self.holes.1.get() {
+            return div();
+        }
+        div()
+            .relative()
+            .max_w(px(360.))
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(6.))
+            .bg(look.raise_3)
+            .text_color(look.text)
+            .text_size(px(12.))
+            .child(self.text.clone())
+            .child(self.holes.record())
+    }
+}
+
+/// A menu, a picker or a dialog: over everything, with an edge.
+pub fn popup(holes: &Holes, cx: &App) -> Div {
+    let look = look(cx);
+    div()
+        .relative()
+        .occlude()
+        .flex()
+        .flex_col()
+        .rounded(px(10.))
+        .border_1()
+        .border_color(look.line)
+        .bg(look.pop)
+        .text_color(look.text)
+        .text_size(px(13.5))
+        .p(px(5.))
+        .child(holes.record())
+}
+
+/// A line in a menu.
+pub fn item(id: impl Into<ElementId>, chosen: bool, cx: &App) -> Stateful<Div> {
+    let look = look(cx);
+    div()
+        .id(id.into())
+        .role(Role::MenuItem)
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .min_h(px(30.))
+        .px(px(9.))
+        .rounded(px(6.))
+        .cursor_pointer()
+        .when(chosen, |row| row.bg(look.raise_3))
+        .hover(|style| style.bg(look.raise_3))
+}
+
+pub fn mono(text: impl Into<SharedString>) -> Div {
+    div()
+        .font_family(MONO)
+        .text_size(px(12.5))
+        .child(text.into())
+}
+
+pub fn quiet(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .text_color(look(cx).quiet)
+        .text_size(px(13.))
+        .child(text.into())
+}
+
+/// The heading of a group in a list or a page.
+pub fn label(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .text_color(look(cx).quiet)
+        .text_size(px(12.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(text.into())
+}
+
+/// One word about a computer. Yours are lighter than the ones it gives itself.
+pub fn tag(word: impl Into<SharedString>, own: bool, cx: &App) -> Div {
+    let look = look(cx);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(3.))
+        .h(px(20.))
+        .px(px(7.))
+        .rounded(px(5.))
+        .bg(if own { look.raise_3 } else { look.raise_2 })
+        .text_color(if own { look.text } else { look.quiet })
+        .text_size(px(12.))
+        .child(word.into())
+}
+
+pub fn switch(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let look = look(cx);
+    div()
+        .id(id.into())
+        .role(Role::Switch)
+        .aria_label(label.into())
+        .tab_index(0)
+        .flex_none()
+        .flex()
+        .items_center()
+        .w(px(34.))
+        .h(px(20.))
+        .p(px(1.))
+        .rounded_full()
+        .cursor_pointer()
+        .bg(if on { look.text } else { look.raise_3 })
+        .when(on, |track| track.justify_end())
+        .ring(look.focus)
+        .child(
+            div()
+                .size(px(16.))
+                .rounded_full()
+                .bg(if on { look.ink } else { look.quiet }),
+        )
+}
+
+/// A few choices side by side.
+pub fn choice(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let look = look(cx);
+    let label = label.into();
+    div()
+        .id(id.into())
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .tab_index(0)
+        .px(px(9.))
+        .h(px(26.))
+        .flex()
+        .items_center()
+        .rounded(px(6.))
+        .text_size(px(13.))
+        .cursor_pointer()
+        .text_color(if on { look.text } else { look.quiet })
+        .when(on, |choice| {
+            choice.bg(look.raise_3).font_weight(FontWeight::SEMIBOLD)
+        })
+        .hover(|style| style.bg(look.raise_3))
+        .ring(look.focus)
+        .child(label)
+}
+
+/// "⌘K" here, "Ctrl+K" elsewhere.
+pub fn shortcut(key: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("⌘{key}")
+    } else {
+        format!("Ctrl+{key}")
+    }
+}

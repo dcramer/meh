@@ -1,0 +1,618 @@
+//! Projects as labels, with their threads right under them (H3).
+
+use crate::{
+    hub::Status,
+    look::look,
+    over::{Line, then},
+    shell::{At, Shell},
+    ui::{self, Ring as _, shortcut},
+};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use meh_client::{
+    sidebar::{self, Page, Row, Section},
+    words,
+};
+use meh_link::api::ThreadCommand;
+use meh_proto::{
+    id::{ProjectId, ThreadId},
+    thread::Mark,
+};
+
+/// A thread being dragged to the Pinned group, or out of it (H5).
+#[derive(Clone)]
+struct Dragged {
+    thread: ThreadId,
+    title: SharedString,
+}
+
+impl Render for Dragged {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = look(cx);
+        div()
+            .px(px(10.))
+            .py(px(5.))
+            .rounded(px(6.))
+            .bg(look.raise_3)
+            .text_color(look.text)
+            .text_size(px(13.5))
+            .child(self.title.clone())
+    }
+}
+
+impl Shell {
+    /// Settings has its own list here, so there's one place to look for where you are.
+    fn render_pages(&self, cx: &mut Context<Self>) -> AnyElement {
+        let look = look(cx);
+        let pages =
+            Page::ALL.into_iter().map(|page| {
+                let on = self.at == At::Settings(page)
+                    || (page == Page::Projects && matches!(self.at, At::Project(_)));
+                div()
+                    .id(page.name())
+                    .role(Role::Link)
+                    .aria_label(page.name())
+                    .tab_index(0)
+                    .flex()
+                    .items_center()
+                    .h(px(32.))
+                    .px(px(11.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .text_color(if on { look.text } else { look.quiet })
+                    .when(on, |row| {
+                        row.bg(look.pick).font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .hover(|style| style.bg(look.pick))
+                    .ring(look.focus)
+                    .child(page.name())
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.go(At::Settings(page), window, cx)
+                    }))
+            });
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(252.))
+            .h_full()
+            .bg(look.rail)
+            .text_size(px(13.5))
+            .child(
+                div().px(px(8.)).pt(px(6.)).pb(px(10.)).child(
+                    line(
+                        "threads-again",
+                        "arrow-left",
+                        "Back to threads",
+                        "",
+                        false,
+                        cx,
+                    )
+                    .on_click(cx.listener(|shell, _, window, cx| shell.leave_settings(window, cx))),
+                ),
+            )
+            .child(
+                div()
+                    .id("pages")
+                    .role(Role::Navigation)
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .px(px(8.))
+                    .children(pages),
+            )
+            .into_any_element()
+    }
+
+    pub fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let look = look(cx);
+        let settings = matches!(self.at, At::Settings(_) | At::Project(_));
+        if settings && self.setup.is_none() {
+            return self.render_pages(cx);
+        }
+        let hub = self.hub.read(cx);
+        self.showing.open = match self.at {
+            At::Thread(thread) => Some(thread),
+            _ => None,
+        };
+        let sections = sidebar::sections(&hub.index, &self.showing);
+        let has_pinned = sections
+            .first()
+            .is_some_and(|section| section.project.is_none());
+        let empty = hub.index.state.projects.is_empty() && hub.status == Status::Online;
+        // A new thread is a row of its project's, unless there's no project yet.
+        let new = matches!(self.at, At::New(_)) && empty;
+        let mut list = div()
+            .id("threads")
+            .role(Role::Navigation)
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scrollbar()
+            .px(px(8.))
+            .pb(px(12.));
+        // Somewhere to drop the first one.
+        if !has_pinned && cx.has_active_drag() {
+            list = list.child(self.render_drop_to_pin(cx));
+        }
+        for section in sections {
+            list = list.child(self.render_section(section, cx));
+        }
+        if empty {
+            list = list.child(
+                line("add-project", "folder-plus", "Add a project", "", false, cx)
+                    .on_click(cx.listener(|shell, _, window, cx| shell.add_project(window, cx))),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(252.))
+            .h_full()
+            .bg(look.rail)
+            .text_size(px(13.5))
+            .child(
+                div().px(px(8.)).pt(px(6.)).pb(px(4.)).child(
+                    line("new", "plus", "New thread", &shortcut("N"), new, cx)
+                        .on_click(cx.listener(|shell, _, window, cx| shell.new_thread(window, cx))),
+                ),
+            )
+            .child(list)
+            .child(
+                div().px(px(8.)).py(px(6.)).child(
+                    line(
+                        "settings",
+                        "settings",
+                        "Settings",
+                        &shortcut(","),
+                        settings,
+                        cx,
+                    )
+                    .on_click(cx.listener(|shell, _, window, cx| {
+                        shell.go(At::Settings(Page::General), window, cx)
+                    })),
+                ),
+            )
+            .into_any_element()
+    }
+
+    fn render_drop_to_pin(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let look = look(cx);
+        div()
+            .mt(px(6.))
+            .h(px(34.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.))
+            .bg(look.pick)
+            .text_color(look.quiet)
+            .child("Drop here to pin")
+            .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.raise_3))
+            .on_drop(
+                cx.listener(|shell, dragged: &Dragged, _, cx| shell.pin(dragged.thread, true, cx)),
+            )
+    }
+
+    fn render_section(&self, section: Section, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let look = look(cx);
+        let project = section.project;
+        let id = project.map_or_else(|| "pinned".to_owned(), |id| id.to_string());
+        let holes = self.holes.clone();
+        let group = SharedString::from(format!("section-{id}"));
+        let name = div()
+            .group(group.clone())
+            .flex()
+            .items_center()
+            .h(px(28.))
+            .mt(px(14.))
+            .pl(px(9.))
+            .pr(px(3.))
+            .text_color(look.quiet)
+            .text_size(px(12.5))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(section.name.clone()),
+            )
+            .when_some(project, |name, project| {
+                let new = ui::icon_button(
+                    SharedString::from(format!("new-in-{id}")),
+                    "plus",
+                    format!("New thread in {}", section.name),
+                    &holes,
+                    cx,
+                );
+                let more = ui::icon_button(
+                    SharedString::from(format!("more-{id}")),
+                    "ellipsis",
+                    "Project settings",
+                    &holes,
+                    cx,
+                );
+                name.child(
+                    div()
+                        .flex()
+                        .invisible()
+                        .group_hover(group, |style| style.visible())
+                        .child(more.size(px(24.)).on_click(cx.listener(
+                            move |shell, _, window, cx| shell.go(At::Project(project), window, cx),
+                        )))
+                        .child(new.size(px(24.)).on_click(cx.listener(
+                            move |shell, _, window, cx| shell.go(At::New(project), window, cx),
+                        ))),
+                )
+            });
+        let archived = section.archived;
+        let new = project.is_some_and(|project| self.at == At::New(project));
+        div()
+            .id(SharedString::from(format!("rows-{id}")))
+            .child(name)
+            // Not a thread yet, but it's where you are.
+            .when(new, |rows| {
+                rows.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .h(px(32.))
+                        .pl(px(29.))
+                        .rounded(px(6.))
+                        .bg(look.pick)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("New thread"),
+                )
+            })
+            .children(
+                section
+                    .rows
+                    .into_iter()
+                    .map(|row| self.render_row(row, project.is_none(), cx)),
+            )
+            .when_some(project.filter(|_| archived > 0), |list, project| {
+                let shown = self.showing.archived.contains(&project);
+                let words = if shown {
+                    "Hide archived".into()
+                } else {
+                    format!("{archived} archived")
+                };
+                list.child(
+                    div()
+                        .id(SharedString::from(format!("archived-{id}")))
+                        .role(Role::Button)
+                        .h(px(26.))
+                        .pl(px(29.))
+                        .flex()
+                        .items_center()
+                        .text_color(look.faint)
+                        .text_size(px(12.5))
+                        .cursor_pointer()
+                        .hover(|style| style.text_color(look.text))
+                        .child(words)
+                        .on_click(cx.listener(move |shell, _, _, cx| {
+                            if !shell.showing.archived.remove(&project) {
+                                shell.showing.archived.insert(project);
+                            }
+                            cx.notify();
+                        })),
+                )
+            })
+            .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
+            .on_drop(cx.listener(move |shell, dragged: &Dragged, _, cx| {
+                shell.pin(dragged.thread, project.is_none(), cx)
+            }))
+    }
+
+    fn render_row(&self, row: Row, pinned: bool, cx: &mut Context<Self>) -> AnyElement {
+        let look = look(cx);
+        let thread = row.thread;
+        let key = format!("{}{thread}", if pinned { "pinned-" } else { "" });
+        let selected = self.at == At::Thread(thread);
+        let group = SharedString::from(format!("row-{key}"));
+        let title = SharedString::from(row.title.clone());
+        // One sentence for a screen reader: the mark is a picture.
+        let state = match row.mark {
+            Mark::NeedsYou => ", needs you",
+            Mark::Running => ", running",
+            Mark::Failed => ", failed",
+            Mark::Done => ", done",
+            Mark::Paused => ", paused",
+            Mark::Idle => "",
+        };
+        let own = SharedString::from(format!("menu-{key}"));
+        let more = ui::more(own.clone(), &self.spots, &self.holes, cx)
+            .size(px(22.))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                cx.stop_propagation();
+                let at = shell.spots.menu(own.clone());
+                shell.show_thread_menu(thread, at, window, cx);
+            }));
+        let folded = (row.folded > 0 || row.unfolded).then(|| {
+            let words = if row.unfolded {
+                "Fold finished".into()
+            } else {
+                format!("{} finished", words::count(row.folded as u64, "subthread"))
+            };
+            self.render_folded(thread, &key, words, cx)
+        });
+        let line = div()
+            .id(SharedString::from(format!("thread-{key}")))
+            .role(Role::Link)
+            .aria_label(SharedString::from(format!("{}{state}", row.title)))
+            .tab_index(0)
+            .group(group.clone())
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .h(if row.subthread { px(28.) } else { px(32.) })
+            .pl(if row.subthread { px(25.) } else { px(6.) })
+            .pr(px(5.))
+            .rounded(px(6.))
+            .cursor_pointer()
+            // What's finished steps back. Subthreads do too: their thread says what matters.
+            .text_color(if !selected && (row.subthread || row.mark == Mark::Done) {
+                look.quiet
+            } else {
+                look.text
+            })
+            .when(selected, |line| {
+                line.bg(look.pick).font_weight(FontWeight::SEMIBOLD)
+            })
+            .when(!selected, |line| line.hover(|style| style.bg(look.pick)))
+            .ring(look.focus)
+            .when(row.subthread, |line| {
+                line.child(
+                    div()
+                        .absolute()
+                        .left(px(14.))
+                        .top(px(-1.))
+                        .bottom(px(-1.))
+                        .w(px(1.))
+                        .bg(look.line),
+                )
+            })
+            .child(
+                div()
+                    .w(px(16.))
+                    .flex_none()
+                    .flex()
+                    .justify_center()
+                    .child(ui::mark(
+                        row.mark,
+                        SharedString::from(format!("mark-{key}")),
+                        &look,
+                    )),
+            )
+            .child(div().flex_1().min_w_0().truncate().child(title.clone()))
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(12.))
+                    .text_color(look.faint)
+                    .group_hover(group.clone(), |style| style.invisible())
+                    .child(row.detail.clone()),
+            )
+            .child(
+                // The title fades out under it, where there's no detail to make room.
+                div()
+                    .absolute()
+                    .right_0()
+                    .top_0()
+                    .bottom_0()
+                    .flex()
+                    .items_center()
+                    .pl(px(24.))
+                    .pr(px(4.))
+                    .rounded_r(px(6.))
+                    .bg(linear_gradient(
+                        90.,
+                        linear_color_stop(look.pick.alpha(0.), 0.),
+                        linear_color_stop(look.pick, 0.4),
+                    ))
+                    .invisible()
+                    .group_hover(group, |style| style.visible())
+                    .child(more),
+            )
+            .on_click(
+                cx.listener(move |shell, _, window, cx| shell.go(At::Thread(thread), window, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
+                    // The row would take the keyboard back from the menu.
+                    window.prevent_default();
+                    shell.show_thread_menu(thread, event.position, window, cx);
+                }),
+            )
+            .when(!row.subthread, |line| {
+                line.on_drag(Dragged { thread, title }, |dragged, _, _, cx| {
+                    cx.new(|_| dragged.clone())
+                })
+            });
+        div().child(line).children(folded).into_any_element()
+    }
+
+    fn render_folded(
+        &self,
+        thread: ThreadId,
+        key: &str,
+        words: String,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = look(cx);
+        div()
+            .id(SharedString::from(format!("fold-{key}")))
+            .role(Role::Button)
+            .h(px(24.))
+            .pl(px(48.))
+            .flex()
+            .items_center()
+            .text_color(look.faint)
+            .text_size(px(12.))
+            .cursor_pointer()
+            .hover(|style| style.text_color(look.text))
+            .child(words)
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                if !shell.showing.unfolded.remove(&thread) {
+                    shell.showing.unfolded.insert(thread);
+                }
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    pub fn pin(&mut self, thread: ThreadId, pinned: bool, cx: &mut Context<Self>) {
+        self.tell(thread, ThreadCommand::Pin { pinned }, cx);
+    }
+
+    /// Pin, Rename, Copy link, Open in new window, Archive and Delete (H6).
+    pub fn show_thread_menu(
+        &mut self,
+        thread: ThreadId,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let hub = self.hub.read(cx);
+        let Some(listed) = hub.index.threads.get(&thread) else {
+            return;
+        };
+        let (title, pinned, archived) = (
+            listed.summary.title.clone(),
+            listed.summary.pinned,
+            listed.summary.archived.is_some(),
+        );
+        let online = sidebar::is_online(&hub.index, listed);
+        let worker = hub.device_name(listed.worker);
+        let rename = title.clone();
+        let mut lines = vec![
+            Line::new(if pinned { "Unpin" } else { "Pin" }, move |shell, _, cx| {
+                shell.pin(thread, !pinned, cx)
+            }),
+            Line::new("Rename", move |shell, window, cx| {
+                shell.ask_for(
+                    "Rename this thread",
+                    &rename,
+                    "Rename",
+                    move |shell, title, _, cx| {
+                        shell.tell(thread, ThreadCommand::Rename { title }, cx);
+                    },
+                    window,
+                    cx,
+                );
+            }),
+            Line::new("Copy link", move |shell, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(meh_client::link_to(thread)));
+                shell.toast("Copied the link", None, cx);
+            }),
+            Line::new("Open in new window", move |_, _, cx| {
+                Self::open(Some(At::Thread(thread)), cx)
+            }),
+            Line::default(),
+        ];
+        lines.push(if archived {
+            Line::new("Restore", move |shell, _, cx| {
+                shell.tell(thread, ThreadCommand::Restore, cx)
+            })
+        } else {
+            Line::new("Archive", move |shell, _, cx| shell.archive(thread, cx))
+        });
+        let below = meh_link::api::family(&hub.index.threads, thread).len() as u64;
+        let (what, branch) = match below {
+            0 => ("Its conversation".to_owned(), "Its branch stays"),
+            1 => ("It and its subthread".to_owned(), "Their branches stay"),
+            _ => (
+                format!("It and its {}", words::count(below, "subthread")),
+                "Their branches stay",
+            ),
+        };
+        let when = if online {
+            "right away".into()
+        } else {
+            format!("once {worker} is back online")
+        };
+        lines.push(Line::default());
+        lines.push(Line {
+            danger: true,
+            ..Line::new("Delete…", move |shell, window, cx| {
+                shell.confirm(
+                    format!("Delete “{title}”?"),
+                    format!("{what} and anything not committed go for good, {when}. {branch} in the repository."),
+                    "Delete thread",
+                    then(move |shell, window, cx| {
+                        shell.tell(thread, ThreadCommand::Delete, cx);
+                        if shell.at == At::Thread(thread) {
+                            shell.new_thread(window, cx);
+                        }
+                    }),
+                    window,
+                    cx,
+                );
+            })
+        });
+        self.show_menu(at, lines, window, cx);
+    }
+
+    pub fn archive(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
+        self.tell(thread, ThreadCommand::Archive, cx);
+        let undo = then(
+            move |shell: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                shell.tell(thread, ThreadCommand::Restore, cx);
+            },
+        );
+        self.toast("Archived", Some(undo), cx);
+    }
+
+    /// The project you're in, or were in last.
+    pub fn current_project(&self, cx: &App) -> Option<ProjectId> {
+        let hub = self.hub.read(cx);
+        let here = match self.at {
+            At::Thread(thread) => hub.index.threads.get(&thread).map(|listed| listed.project),
+            At::New(project) | At::Project(project) => Some(project),
+            _ => None,
+        };
+        let exists = |id: &ProjectId| hub.index.state.projects.contains_key(id);
+        here.or(hub.prefs.last_project)
+            .filter(exists)
+            .or_else(|| hub.index.state.projects.keys().next().copied())
+    }
+}
+
+/// One of the sidebar's own rows.
+fn line(
+    id: &'static str,
+    icon: &'static str,
+    title: &'static str,
+    right: &str,
+    on: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let look = look(cx);
+    div()
+        .id(id)
+        .role(Role::Button)
+        .tab_index(0)
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .h(px(32.))
+        .px(px(7.))
+        .rounded(px(6.))
+        .cursor_pointer()
+        .text_color(if on { look.text } else { look.quiet })
+        .when(on, |line| line.bg(look.pick))
+        .hover(|style| style.bg(look.pick))
+        .ring(look.focus)
+        .child(ui::icon(icon).text_color(look.quiet))
+        .child(div().flex_1().child(title))
+        .child(
+            div()
+                .text_color(look.faint)
+                .text_size(px(12.))
+                .child(right.to_owned()),
+        )
+}
