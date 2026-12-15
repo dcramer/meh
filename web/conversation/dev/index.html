@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>meh conversation, dev host</title>
+<style>
+  body { margin: 0; height: 100vh; display: grid; grid-template-rows: auto 1fr auto; font: 13px system-ui; background: #111214; color: #a3a19c; }
+  nav { display: flex; gap: 8px; padding: 8px; align-items: center; flex-wrap: wrap; }
+  button, select, input { font: inherit; }
+  iframe { width: 100%; height: 100%; border: 0; }
+  pre { margin: 0; padding: 8px; height: 90px; overflow: auto; font-size: 12px; }
+</style>
+<nav>
+  <select id="scene" aria-label="Thread"></select>
+  <button id="theme">Light or dark</button>
+  <button id="gap">Skip two events</button>
+  <input id="reply" placeholder="Answer, as the composer would">
+</nav>
+<iframe id="page" src="/conversation.html" title="Conversation"></iframe>
+<pre id="calls"></pre>
+<script type="module" src="/host.js"></script>
+</html>

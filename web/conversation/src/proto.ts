@@ -1,0 +1,103 @@
+// The JSON of crates/meh-proto, field for field. That crate is the source of truth.
+
+export type Id = string;
+
+export type Data = { text: string } | { base64: string } | { blob: { id: Id; bytes: number } };
+
+export type Block =
+  | { type: "text"; text: string }
+  | { type: "image"; mime: string; data: Data; name?: string }
+  | { type: "audio"; mime: string; data: Data }
+  | { type: "resource_link"; uri: string; name: string; mime?: string }
+  | { type: "resource"; uri: string; mime: string; data: Data }
+  | { type: "structured"; value: unknown }
+  | {
+      type: "app";
+      server: string;
+      uri: string;
+      html: Data;
+      domains?: string[];
+      input: unknown;
+      result: unknown;
+    };
+
+export type Action = "read" | "edit" | "run" | "search" | "other";
+
+export interface Step {
+  id: string;
+  action: Action;
+  subject: string;
+  status: "running" | "done" | "failed";
+  files?: { path: string; added: number; removed: number }[];
+  result?: Block[];
+  helper?: string;
+}
+
+export interface ModelChoice {
+  model: string;
+  effort?: string;
+}
+
+export interface Usage {
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+  cost_micros?: number;
+}
+
+export interface PullRequest {
+  number: number;
+  url: string;
+  state: "draft" | "open" | "merged" | "closed";
+  checks: "none" | "pending" | "passing" | "failing";
+  changes_requested: boolean;
+}
+
+export type EventKind =
+  | { kind: "created"; title: string; profile: Id; choice: ModelChoice; parent?: Id }
+  | { kind: "renamed"; title: string }
+  | { kind: "user_message"; id: Id; content: Block[]; device: Id | null }
+  | { kind: "turn_started" }
+  | { kind: "agent_message"; id: Id; content: Block[] }
+  | ({ kind: "step" } & Step)
+  | { kind: "shown"; content: Block[]; by: string }
+  | { kind: "note"; text: string }
+  | { kind: "asked"; id: Id; question: string; choices: string[]; pick: number | null }
+  | { kind: "answered"; id: Id; answer: string; device: Id }
+  | { kind: "subthread_started"; thread: Id; title: string }
+  | { kind: "subthread_finished"; thread: Id; summary: string }
+  | { kind: "model_changed"; choice: ModelChoice }
+  | { kind: "paused"; window: string; until_ms: number; auto_resume: boolean }
+  | { kind: "resumed" }
+  | {
+      kind: "turn_finished";
+      outcome: "finished" | "interrupted" | "failed";
+      error?: string;
+      usage: Usage;
+    }
+  | { kind: "pr_changed"; pr: PullRequest; note: string }
+  | { kind: "pinned"; pinned: boolean }
+  | { kind: "archived"; why: "by_hand" | "merged" | "closed" | "empty" | "with_parent" }
+  | { kind: "restored" };
+
+export type Event = { seq: number; at_ms: number } & EventKind;
+
+export type Live = { live: "text"; message: Id; append: string } | { live: "trouble"; text: string };
+
+export interface Summary {
+  seq: number;
+  title: string;
+  profile: Id;
+  choice: ModelChoice;
+  parent: Id | null;
+  running: boolean;
+  question: Id | null;
+  waiting_since_ms: number | null;
+  paused_until_ms: number | null;
+  auto_resume: boolean;
+  failed: boolean;
+  pr: PullRequest | null;
+  usage: Usage;
+  last_active_ms: number;
+}

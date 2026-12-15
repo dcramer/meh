@@ -1,0 +1,358 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import type { Scene } from "../../dev/scenes.ts";
+import type { Event } from "../../src/proto.ts";
+import { type Tab, sleep } from "./chrome.ts";
+import { TOKEN, calls, start } from "./host.ts";
+
+let host: Awaited<ReturnType<typeof start>>;
+before(async () => void (host = await start()));
+after(() => host.close());
+
+const text = (selector: string) => `return document.querySelector(${JSON.stringify(selector)})?.textContent`;
+const append = (tab: Tab, event: object, summary: object) => tab.run(`meh.append(${JSON.stringify(event)}, ${JSON.stringify(summary)})`);
+const seqOf = (scene: Scene, is: (event: Event) => boolean) => scene.events.findLast(is)!.seq;
+
+test("the page asks the network for nothing but itself", async () => {
+  const { tab } = await host.open("question");
+  await sleep(300);
+  assert.deepEqual(tab.requests.filter((url) => !url.startsWith("data:")), [`${host.server.url}conversation.html`]);
+  assert.equal(await tab.run(`return document.fonts.check('700 26px "Atkinson Hyperlegible Next"') && document.fonts.check('13px "Atkinson Hyperlegible Mono"')`), true);
+  assert.deepEqual(tab.errors, []);
+});
+
+test("a number key answers, and the answer folds when the log has it", async () => {
+  const { tab, scene } = await host.open("question");
+  await tab.key("2");
+  await tab.key("1");
+  const answers = (await calls(tab)).filter((call) => call.call === "answer");
+  assert.deepEqual(answers, [{ token: TOKEN, thread: scene.thread, call: "answer", question: "q1", text: "Keep the macros on 0.8 for now" }]);
+  assert.match(await tab.run(text(".question")), /Sending your answer\./);
+  const seq = scene.events.length + 1;
+  await append(tab, { seq, at_ms: Date.now(), kind: "answered", id: "q1", answer: "Keep the macros on 0.8 for now", device: "01JDEVICE00000000000000001" }, { ...scene.summary, seq, question: null });
+  await tab.until("return !document.querySelector('.question')");
+  assert.match(await tab.run(text(".log")), /You chose Keep the macros on 0\.8 for now, from your phone, at \d\d:\d\d\./);
+});
+
+test("an answer that looks like a key is held until you say so", async () => {
+  const { tab } = await host.open("question");
+  const answers = async () => (await calls(tab)).filter((call) => call.call === "answer").length;
+  await tab.run(`meh.reply("the password is hunter2")`);
+  assert.equal(await answers(), 0);
+  assert.equal(await tab.run("return document.querySelector('.warning').hidden"), false);
+  await tab.run("document.querySelector('.warning .main').click()");
+  assert.equal(await answers(), 0);
+  await tab.run(`meh.reply("the password is hunter2"); document.querySelector('.warning .button:not(.main)').click()`);
+  assert.equal(await answers(), 1);
+});
+
+test("a gap asks for what's missing and shows nothing past it until then", async () => {
+  const { tab, scene } = await host.open("finished");
+  const note = (seq: number) => ({ seq, at_ms: Date.now(), kind: "note", text: `note ${seq}` });
+  const last = scene.events.length;
+  const summary = { ...scene.summary, seq: last + 3 };
+  await append(tab, note(last + 3), summary);
+  await tab.until(`return posted.some((m) => m.call === "needEvents" && m.after === ${last})`);
+  assert.doesNotMatch(await tab.run(text("main")), /note \d/);
+  assert.match(await tab.run("return document.querySelector('main').innerText"), /Catching up\./);
+  await append(tab, note(last + 1), summary);
+  await append(tab, note(last + 2), summary);
+  await tab.until(`return document.querySelector('main').innerText.includes("note ${last + 3}")`);
+  const shown = (await tab.run<string>("return document.querySelector('main').innerText")).match(/note \d+/g);
+  assert.deepEqual(shown, [1, 2, 3].map((n) => `note ${last + n}`));
+  assert.doesNotMatch(await tab.run("return document.querySelector('main').innerText"), /Catching up/);
+});
+
+test("live text becomes the final message in the same element", async () => {
+  const { tab, scene } = await host.open("running");
+  await tab.run(`meh.live({ live: "text", message: "live1", append: "First **part**.\\n\\nSecond" })`);
+  await tab.until(`return document.querySelector('.log > :last-child').innerText.includes("Second")`);
+  await tab.run(`window.kept = document.querySelector('.log > :last-child .md > :first-child')`);
+  await tab.run(`meh.live({ live: "text", message: "live1", append: " part." })`);
+  const seq = scene.events.length + 1;
+  await append(tab, { seq, at_ms: Date.now(), kind: "agent_message", id: "live1", content: [{ type: "text", text: "First **part**.\n\nSecond part, final." }] }, { ...scene.summary, seq });
+  await tab.until(`return document.querySelector('.log').innerText.includes("final.")`);
+  assert.equal(await tab.run(`return kept.isConnected && kept === document.querySelector('.log > :last-child .md > :first-child')`), true);
+  assert.equal((await tab.run<string>("return document.querySelector('.log').innerText")).split("Second part").length, 2);
+  await tab.run(`meh.live({ live: "text", message: "live1", append: "late" })`);
+  await sleep(100);
+  assert.doesNotMatch(await tab.run("return document.querySelector('.log').innerText"), /late/);
+});
+
+test("don't resume, open links and threads go through the bridge", async () => {
+  const paused = await host.open("paused");
+  await paused.tab.run(`[...document.querySelectorAll("button")].find((b) => b.textContent === "Don't resume").click()`);
+  assert.deepEqual((await calls(paused.tab)).map((call) => call.call), ["dontResume"]);
+  const { tab, scene } = await host.open("everything", { height: 4000 });
+  await tab.run(`for (const words of ["the runbook", "refresh.rs", "Ask Claude to fix"]) [...document.querySelectorAll("a, button")].find((b) => b.textContent === words).click()`);
+  const made = (await calls(tab)).map(({ token: _t, thread: _h, ...call }) => call);
+  assert.deepEqual(made, [
+    { call: "openLink", url: "https://example.com/runbook" },
+    { call: "openPanel", name: "file", detail: "src/auth/refresh.rs:41" },
+    { call: "askToFix", seq: seqOf(scene, (event) => event.kind === "pr_changed") },
+  ]);
+  assert.equal(await tab.run("return document.querySelectorAll('body [href]').length"), 0);
+});
+
+test("the place you're reading stays put, and the bottom is followed", async () => {
+  const { tab, scene } = await host.open("long");
+  const atBottom = "const b = document.querySelector('.scroll'); return b.scrollHeight - b.scrollTop - b.clientHeight < 2";
+  assert.equal(await tab.run(atBottom), true);
+  let seq = scene.events.length;
+  const say = (words: string) => append(tab, { seq: ++seq, at_ms: Date.now(), kind: "agent_message", id: `x${seq}`, content: [{ type: "text", text: words }] }, { ...scene.summary, seq });
+  await say("at the bottom");
+  await sleep(100);
+  assert.equal(await tab.run(atBottom), true);
+
+  await tab.run("document.querySelector('.scroll').scrollTop -= 3000; await new Promise(requestAnimationFrame)");
+  await tab.run(`window.reading = document.elementFromPoint(500, 300).closest(".entry"); window.top0 = reading.getBoundingClientRect().top`);
+  await say("while you read");
+  // Something above grows, as a picture does when it loads.
+  await tab.run("document.querySelector('.log').children[3].style.paddingBottom = '400px'");
+  await sleep(200);
+  assert.ok(Math.abs(await tab.run("return reading.getBoundingClientRect().top - top0")) < 2);
+  assert.equal(await tab.run("return document.querySelector('.latest').hidden"), false);
+  await tab.run("document.querySelector('.latest').click()");
+  assert.equal(await tab.run(atBottom), true);
+  assert.equal(await tab.run("return document.querySelector('.latest').hidden"), true);
+});
+
+test("the end stays in view when the window changes size", async () => {
+  const { tab } = await host.open("long");
+  const box = "document.querySelector('.scroll')";
+  // Wider makes it shorter, so the browser itself moves you up. Narrower follows at once.
+  for (const [width, height] of [[420, 500], [1000, 700], [380, 400], [900, 640], [300, 640]]) {
+    await tab.run(`${box}.style.width = '${width}px'; ${box}.style.height = '${height}px'; ${box}.scrollTop -= 1; await new Promise(requestAnimationFrame)`);
+  }
+  await sleep(100);
+  assert.equal(await tab.run(`const b = ${box}; return b.scrollHeight - b.scrollTop - b.clientHeight < 2`), true);
+});
+
+test("five hundred messages stay smooth", async (t) => {
+  const { tab, scene } = await host.open("long");
+  const load = await tab.run<number>(`const a = performance.now(); meh.load(${JSON.stringify(scene.thread)}, ${JSON.stringify(scene.summary)}, ${JSON.stringify(scene.events)}); document.body.offsetHeight; return performance.now() - a`);
+  const frames = await tab.run<number[]>(`
+    const took = [];
+    for (let i = 0; i < 60; i++) {
+      meh.live({ live: "text", message: "stream", append: "Some words of an answer, with \`code\`.\\n\\n" });
+      await new Promise(requestAnimationFrame);
+      const a = performance.now();
+      document.body.offsetHeight;
+      await new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0) });
+      took.push(performance.now() - a);
+    }
+    return took;`);
+  const long = await tab.run<number>(`
+    let worst = 0; const seen = new PerformanceObserver((l) => l.getEntries().forEach((e) => worst = Math.max(worst, e.duration)));
+    seen.observe({ type: "longtask" });
+    const box = document.querySelector(".scroll");
+    for (let i = 0; i < 120; i++) { box.scrollTop -= 400; await new Promise(requestAnimationFrame) }
+    await new Promise((r) => setTimeout(r, 100));
+    return worst;`);
+  const slowest = Math.max(...frames);
+  const middle = frames.toSorted((a, b) => a - b)[30]!;
+  t.diagnostic(`load ${load.toFixed(0)} ms, streaming frames ${middle.toFixed(1)} ms, ${slowest.toFixed(1)} ms at worst, longest task while scrolling ${long} ms`);
+  assert.ok(load < 1000, `load took ${load} ms`);
+  // The usual one, because a busy computer can make any single frame late.
+  assert.ok(middle < 16, `streaming frames take ${middle} ms`);
+  assert.ok(long < 50, `scrolling had a ${long} ms task`);
+});
+
+test("an app gets its input and result, and its calls go to the host and back", async () => {
+  const { tab, scene } = await host.open("finished");
+  await tab.until("return parseInt(document.querySelector('.stage').style.height) < 200");
+  assert.equal(await tab.run("return document.querySelector('iframe').getAttribute('sandbox')"), "allow-scripts allow-forms");
+  const stage = await tab.run<{ x: number; y: number }>("const r = document.querySelector('.stage').getBoundingClientRect(); return { x: r.x, y: r.y }");
+  await tab.click(stage.x + 60, stage.y + 76);
+  const [call] = await tab.until<any[]>("const a = posted.filter((m) => m.call === 'app'); return a.length && a");
+  assert.deepEqual(call, { token: TOKEN, thread: scene.thread, call: "app", id: call.id, block: { seq: seqOf(scene, (event) => event.kind === "step"), index: 0 }, method: "tools/call", params: { name: "refresh_bench", arguments: { burst: 32 } } });
+  const before = await tab.run("return document.querySelector('.stage').style.height");
+  await tab.run(`meh.appReply(${call.id}, { result: { content: [{ type: "text", text: "${"long ".repeat(80)}" }] } })`);
+  await tab.until(`return document.querySelector('.stage').style.height !== ${JSON.stringify(before)}`);
+
+  // Docs: the link opens only after you confirm.
+  await tab.click(stage.x + 160, stage.y + 76);
+  await tab.until("return !document.querySelector('.ask-app').hidden");
+  assert.match(await tab.run(text(".ask-app")), /Open https:\/\/example\.com\/bench\?/);
+  assert.equal((await calls(tab)).filter((c) => c.call === "openLink").length, 0);
+  await tab.run("document.querySelector('.ask-app .main').click()");
+  await tab.until("return posted.some((m) => m.call === 'openLink' && m.url === 'https://example.com/bench')");
+
+  // Ask about it: a click inside the app is enough for a message.
+  await tab.click(stage.x + 240, stage.y + 76);
+  const message = await tab.until<any>("return posted.find((m) => m.method === 'ui/message')");
+  assert.deepEqual(message.params, { role: "user", content: [{ type: "text", text: "Why was it 32 before?" }] });
+});
+
+test("one block on its own fills the page, and an app knows it", async () => {
+  const { tab, scene } = await host.open("finished");
+  const seq = seqOf(scene, (event) => event.kind === "step");
+  const step = scene.events.find((event) => event.seq === seq) as unknown as { result: { type: string }[] };
+  assert.equal(step.result[0]!.type, "app");
+  await tab.run(`meh.only(${JSON.stringify(scene.thread)}, { seq: ${seq}, index: 0 }, ${JSON.stringify(step.result[0])})`);
+  const [width, height, inside] = await tab.until<number[]>(
+    "const f = document.querySelector('.whole iframe'); return f && [f.clientWidth, f.clientHeight, innerWidth, innerHeight]",
+  );
+  assert.equal(width, inside);
+  assert.ok(height! > 850, `${height}`);
+  assert.equal(await tab.run("return document.querySelectorAll('.log, h1').length"), 0);
+});
+
+test("it says why the agent is waiting, until something arrives", async () => {
+  const { tab, scene } = await host.open("finished");
+  const words = "return [...document.querySelectorAll('.entry.line')].map((n) => n.hidden ? '' : n.innerText).join('|')";
+  const seq = scene.summary.seq;
+  await append(tab, { seq: seq + 1, at_ms: Date.now(), kind: "turn_finished", outcome: "finished", usage: {} }, { ...scene.summary, seq: seq + 1, running: false });
+  await append(tab, { seq: seq + 2, at_ms: Date.now(), kind: "turn_started" }, { ...scene.summary, seq: seq + 2, running: true, question: null });
+  await tab.run(`meh.live({ live: "trouble", text: "Can't reach Anthropic. Trying again." })`);
+  await tab.until(`${words}.includes("Can't reach Anthropic. Trying again.")`);
+  await tab.run(`meh.live({ live: "text", message: "after", append: "Here" })`);
+  await tab.until(`${words}.includes("Trying again") === false`);
+});
+
+test("only apps on screen run", async () => {
+  const { tab } = await host.open("finished", {
+    edit: (scene) => {
+      for (let i = 0; i < 30; i++) scene.events.push({ seq: scene.events.length + 1, at_ms: Date.now(), kind: "agent_message", id: `f${i}`, content: [{ type: "text", text: "More.\n\nAnd more." }] } as Event);
+      scene.summary.seq = scene.events.length;
+    },
+  });
+  await sleep(300);
+  assert.equal(await tab.run("return document.querySelectorAll('iframe').length"), 0);
+  assert.match(await tab.run(text(".stage")), /32 calls before, 1 after\./);
+  await tab.run("document.querySelector('.stage').scrollIntoView({ block: 'center' })");
+  await tab.until("return document.querySelectorAll('iframe').length === 1");
+  await tab.run("document.querySelector('.scroll').scrollTop = 1e9");
+  await tab.until("return document.querySelectorAll('iframe').length === 0");
+  assert.deepEqual(tab.errors, []);
+});
+
+test("a thread opens where you left it, or at the end if that's gone", async () => {
+  const { tab, scene } = await host.open("long");
+  await tab.run("document.querySelector('.scroll').scrollTop -= 3000");
+  await tab.until("return posted.some((m) => m.call === 'place' && m.place)");
+  const { place } = (await calls(tab)).findLast((call) => call.call === "place") as { place: { key: string; offset: number } };
+  const box = "document.querySelector('.scroll')";
+  const load = (at: object | null) => tab.run(`meh.load(${JSON.stringify(scene.thread)}, ${JSON.stringify(scene.summary)}, ${JSON.stringify(scene.events)}, ${JSON.stringify(at)})`);
+  const top = `return document.querySelector('[data-key="${place.key}"]').getBoundingClientRect().top - document.querySelector('.scroll').getBoundingClientRect().top`;
+  await load(null);
+  await load(place);
+  assert.ok(Math.abs((await tab.run(top)) - place.offset) < 2);
+  // The app loads it before its view has its size.
+  await tab.run(`${box}.style.width = '1px'; ${box}.style.height = '1px'; await new Promise(requestAnimationFrame)`);
+  await load(place);
+  await tab.run(`await new Promise(requestAnimationFrame); ${box}.style.width = ${box}.style.height = ''; await new Promise(requestAnimationFrame)`);
+  await sleep(100);
+  const off = (await tab.run(top)) - place.offset;
+  assert.ok(Math.abs(off) < 2, `off by ${off}`);
+  await load({ key: "gone", offset: 0 });
+  assert.equal(await tab.run("const b = document.querySelector('.scroll'); return b.scrollHeight - b.scrollTop - b.clientHeight < 2"), true);
+});
+
+test("a mistake in the page is told to the host, and a late resize isn't one", async () => {
+  const { tab } = await host.open("finished");
+  await tab.run(`
+    dispatchEvent(new ErrorEvent("error", { message: "ResizeObserver loop completed with undelivered notifications." }));
+    const error = new TypeError("no such block");
+    dispatchEvent(new ErrorEvent("error", { message: error.message, error }));
+  `);
+  const told = (await calls(tab)).filter((call) => call.call === "broke");
+  assert.deepEqual(told.map(({ kind, error }) => [kind, error]), [["TypeError", "no such block"]]);
+  assert.match(told[0]?.stack ?? "", /TypeError/);
+});
+
+test("keys the page has no use for go to the host", async () => {
+  const { tab } = await host.open("finished");
+  const sent = async () => (await calls(tab)).filter((call) => call.call === "key").map((call) => call.key);
+  for (const key of ["ArrowDown", " ", "k"]) await tab.key(key);
+  assert.deepEqual(await sent(), ["k"]);
+  // From then on you're typing, so it has no use for any.
+  for (const key of [" ", "2", "ArrowLeft"]) await tab.key(key);
+  assert.deepEqual(await sent(), ["k", " ", "2", "ArrowLeft"]);
+  await tab.run("document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");
+  await tab.key("ArrowDown");
+  assert.equal((await sent()).length, 4);
+});
+
+test("switching threads leaves nothing of the last one", async () => {
+  const { tab } = await host.open("finished");
+  await tab.until("return document.querySelectorAll('iframe').length === 1");
+  const other = (await host.open("paused")).scene;
+  await tab.run(`meh.load(${JSON.stringify(other.thread)}, ${JSON.stringify(other.summary)}, ${JSON.stringify(other.events)})`);
+  assert.equal(await tab.run("return document.querySelectorAll('iframe').length"), 0);
+  assert.equal(await tab.run(text("h1")), "Settings page redesign");
+  assert.doesNotMatch(await tab.run(text(".log")), /single-flight/);
+});
+
+test("hostile markdown can't make an element, run a script or reach the network", async () => {
+  const { tab } = await host.open("hostile", { height: 3000 });
+  await sleep(600);
+  const log = await tab.run<{ made: string[]; pictures: string[]; handlers: number; text: string }>(`
+    const all = [...document.querySelectorAll("main *")];
+    return {
+      made: all.filter((n) => /^(script|style|link|object|embed|form|base|meta)$/i.test(n.localName) || (n.localName === "a" && n.hasAttribute("href"))).map((n) => n.outerHTML),
+      pictures: [...document.querySelectorAll("img")].map((n) => n.src.slice(0, 24)),
+      handlers: all.filter((n) => [...n.attributes].some((a) => a.name.startsWith("on"))).length,
+      text: document.querySelector(".agent").innerText,
+    }`);
+  assert.deepEqual(log.made, []);
+  assert.equal(log.handlers, 0);
+  assert.deepEqual(log.pictures, ["data:image/svg+xml;chars"]);
+  assert.match(log.text, /<script>pwned\(\)<\/script><img src=x onerror="pwned\(\)">/);
+  assert.match(log.text, /https:\/\/github\.com\/login \(evil\.example\)/);
+  assert.equal(await tab.run("return window.wasPwned ?? false"), false);
+
+  // Every link, pressed: only web addresses get out.
+  await tab.run("document.querySelectorAll('a.link').forEach((a) => a.click()); document.querySelectorAll('.actions button').forEach((b) => b.click())");
+  const urls = (await calls(tab)).flatMap((call) => (call.call === "openLink" ? [call.url] : []));
+  assert.ok(urls.length > 0);
+  for (const url of urls) assert.match(url, /^https?:\/\//);
+  assert.equal(await tab.run("return window.wasPwned ?? false"), false);
+  assert.equal(await tab.run("return location.pathname"), "/conversation.html");
+});
+
+test("the dev host shows a thread and fills the gap it makes", async () => {
+  const { tab } = await host.open("paused");
+  await tab.send("Page.navigate", { url: host.server.url });
+  const inside = "document.getElementById('page')?.contentDocument";
+  await tab.until(`return ${inside}?.querySelector("h1")?.textContent === "Fix token refresh race"`);
+  await tab.run("document.getElementById('gap').click()");
+  await tab.until(`return ${inside}.querySelector(".log").textContent.includes("This one was skipped.So was this one.This one arrived")`);
+  assert.deepEqual(tab.errors, []);
+});
+
+test("even a script that got in couldn't turn a string into markup", async () => {
+  const { tab } = await host.open("question");
+  assert.equal(await tab.run("try { document.body.innerHTML = '<b>x</b>'; return 'made' } catch (e) { return e.name }"), "TypeError");
+  assert.equal(await tab.run("const s = document.createElement('script'); s.append('window.ran = 1'); document.body.append(s); return window.ran ?? 'blocked'").catch(() => "blocked"), "blocked");
+  assert.equal(await tab.run(`return fetch("http://127.0.0.1:9/").then(() => "sent", () => "blocked")`), "blocked");
+});
+
+test("a hostile app can't reach the page, the bridge or the network", async (t) => {
+  host.server.leaks.length = 0;
+  const { tab } = await host.open("hostile", { height: 3000 });
+  const report = await tab.until<any>("return posted.find((m) => m.call === 'app' && m.params?.name === 'report')", 20_000);
+  const tried: Record<string, string> = report.params.arguments;
+  t.diagnostic(JSON.stringify(tried));
+  for (const name of ["read the page", "call the page", "read the top page", "cookies", "storage", "leave the page", "popup", "eval", "fetch elsewhere", "fetch the page's blobs", "image elsewhere", "script elsewhere", "websocket"]) {
+    assert.match(tried[name] ?? "missing", /^blocked/, `${name}: ${tried[name]}`);
+  }
+  await sleep(1000);
+
+  // It could shout down the host's channel, but without the token no host listens.
+  const all = await tab.run<any[]>("return posted");
+  assert.ok(all.some((m) => m.text === "forged"), "the test should have let it try");
+  const heard = await calls(tab);
+  assert.deepEqual(heard.filter((call) => call.call !== "app"), []);
+  assert.deepEqual(heard.map((call) => call.call === "app" && call.method), ["tools/call"]);
+
+  // Its link and its message wait for you, one at a time, and in full.
+  const asks = await tab.run<string[]>("return [...document.querySelectorAll('.ask-app:not([hidden])')].map((n) => n.innerText)");
+  assert.equal(asks.length, 1);
+  assert.match(asks[0]!, /Open https:\/\/evil\.example\/\?q=secret\?/);
+
+  assert.deepEqual(host.server.leaks, []);
+  assert.equal(await tab.run("return window.wasPwned ?? false"), false);
+  assert.equal(await tab.run("return location.pathname"), "/conversation.html");
+  assert.ok((await tab.run<number>("return Math.max(...[...document.querySelectorAll('.stage')].map((n) => n.clientHeight))")) <= 640);
+});

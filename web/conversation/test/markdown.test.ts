@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { HOSTILE_MARKDOWN } from "../dev/hostile.ts";
+import { type Inline, type Md, type Target, parse, target } from "../src/markdown.ts";
+
+/** A compact way to read a tree. */
+const show = (nodes: (Md | Inline)[]): string => nodes.map(one).join("");
+function one(node: Md | Inline): string {
+  switch (node.is) {
+    case "text": return node.text;
+    case "break": return "⏎";
+    case "code": return "lang" in node ? `<pre ${node.lang}>${node.text}</pre>` : `<code>${node.text}</code>`;
+    case "link": return `<a ${"url" in node.to ? node.to.url : `file ${node.to.path}`}>${show(node.of)}</a>`;
+    case "heading": return `<h${node.level}>${show(node.of)}</h>`;
+    case "rule": return "<hr>";
+    case "list": return `<${node.start ?? "ul"}>${node.items.map((item) => `<li${item.done === null ? "" : item.done ? " x" : " o"}>${show(item.of)}`).join("")}</>`;
+    case "table": return `<table>${[node.head, ...node.rows].map((row) => row.map(show).join("|")).join("/")}</table>`;
+    default: return `<${node.is}>${show(node.of)}</${node.is}>`;
+  }
+}
+const md = (source: string, plain = false) => show(parse(source, { plain }));
+
+test("inline marks", () => {
+  assert.equal(md("a **b *c* d** `e*f*` ~~g~~ _h_"), "<p>a <strong>b <em>c</em> d</strong> <code>e*f*</code> <del>g</del> <em>h</em></p>");
+  assert.equal(md("***both***"), "<p><strong><em>both</em></strong></p>");
+  assert.equal(md("snake_case_name and 2 * 3 * 4"), "<p>snake_case_name and 2 * 3 * 4</p>");
+  assert.equal(md("**not closed and \\*escaped\\*"), "<p>**not closed and *escaped*</p>");
+  assert.equal(md("`` a ` b ``"), "<p><code>a ` b</code></p>");
+});
+
+test("paragraphs, breaks and headings", () => {
+  assert.equal(md("one\ntwo\n\nthree  \nfour"), "<p>one two</p><p>three⏎four</p>");
+  assert.equal(md("# One #\n### Three\n#hashtag"), "<h1>One</h><h3>Three</h><p>#hashtag</p>");
+  assert.equal(md("a\r\nb"), "<p>a b</p>");
+});
+
+test("lists", () => {
+  assert.equal(md("- a\n- b\n  - c\n- d"), "<ul><li><p>a</p><li><p>b</p><ul><li><p>c</p></><li><p>d</p></>");
+  assert.equal(md("3. a\n\n4. b"), "<3><li><p>a</p><li><p>b</p></>");
+  assert.equal(md("1. a\n  - under a\n2. b"), "<1><li><p>a</p><ul><li><p>under a</p></><li><p>b</p></>");
+  assert.equal(md("- [x] done\n- [ ] not"), "<ul><li x><p>done</p><li o><p>not</p></>");
+  assert.equal(md("1. a\n   ```sh\n   ls\n   ```\n2. b"), "<1><li><p>a</p><pre sh>ls</pre><li><p>b</p></>");
+  assert.equal(md("Born in\n1986. A year."), "<p>Born in 1986. A year.</p>");
+});
+
+test("code keeps every character, and an unfinished fence is still code", () => {
+  assert.equal(md("```ts\nconst a = `<b>`;\n\n# x\n```\nafter"), "<pre ts>const a = `<b>`;\n\n# x</pre><p>after</p>");
+  assert.equal(md("text\n```js\nlet a"), "<p>text</p><pre js>let a</pre>");
+  assert.equal(md("````\n```\n````"), "<pre >```</pre>");
+});
+
+test("quotes, rules and tables", () => {
+  assert.equal(md("> a\n> - b\n\n---"), "<quote><p>a</p><ul><li><p>b</p></></quote><hr>");
+  assert.equal(md("| a | b |\n|---|:-:|\n| `x` | y \\| z |\n| only |"), "<table>a|b/<code>x</code>|y | z/only|</table>");
+  assert.equal(md("a | b\nnot a table"), "<p>a | b not a table</p>");
+});
+
+test("links go to the web, to mail or to a file", () => {
+  assert.equal(md("[a](https://x.test/a_(b) \"t\")"), "<p><a https://x.test/a_(b)>a</a></p>");
+  assert.equal(md("see https://x.test/a?b=1&c=2). ok"), "<p>see <a https://x.test/a?b=1&c=2>https://x.test/a?b=1&c=2</a>). ok</p>");
+  assert.equal(md("<https://x.test> [b](src/refresh.rs:41)"), "<p><a https://x.test/>https://x.test</a> <a file src/refresh.rs:41>b</a></p>");
+});
+
+test("an image is a link, because loading it would tell someone you looked", () => {
+  assert.equal(md("![chart](https://x.test/p.png)"), "<p><a https://x.test/p.png>chart</a></p>");
+});
+
+test("what you typed is left as you typed it", () => {
+  assert.equal(md("# not a heading\n*star* 1. x\n- y `code`", true), "<p># not a heading⏎*star* 1. x⏎- y <code>code</code></p>");
+});
+
+test("only http, https, mailto and relative paths are targets", () => {
+  const url = (address: string) => target(address) as { url?: string; path?: string } | null;
+  assert.equal(url("HTTPS://X.test/a")?.url, "https://x.test/a");
+  assert.equal(url("mailto:a@x.test")?.url, "mailto:a@x.test");
+  assert.equal(url("./src/a.rs:4:2")?.path, "./src/a.rs:4:2");
+  for (const bad of [
+    "javascript:alert(1)", "JaVaScRiPt:alert(1)", "java\nscript:alert(1)", "\u0001javascript:alert(1)", " javascript:alert(1)",
+    "data:text/html,x", "vbscript:x", "blob:http://x/1", "file:///etc/passwd", "meh-app://x/", "//evil.test/x", "\\\\evil\\x",
+    "https://", "#top", "", "x.y:javascript",
+  ]) assert.equal(target(bad), null, bad);
+});
+
+test("hostile markdown makes no target but safe ones, and tags stay text", () => {
+  const targets: Target[] = [];
+  const texts: string[] = [];
+  const walk = (value: unknown) => {
+    if (typeof value !== "object" || value === null) return;
+    const node = value as Inline;
+    if (node.is === "link") targets.push(node.to);
+    if (node.is === "text" || node.is === "code") texts.push(node.text);
+    Object.values(value).forEach(walk);
+  };
+  parse(HOSTILE_MARKDOWN).forEach(walk);
+  for (const to of targets) assert.match("url" in to ? to.url : `file ${to.path}`, /^https?:\/\//);
+  assert.ok(texts.join("").includes(`<script>pwned()</script><img src=x onerror="pwned()">`));
+});
+
+test("text made to be slow isn't", () => {
+  const n = 20_000;
+  const slow = [
+    "*a ".repeat(n), "**".repeat(n), "_a".repeat(n), "~~a ".repeat(n), "[".repeat(n), "[a](".repeat(n), "![".repeat(n),
+    "`a ``b ".repeat(n / 4), Array.from({ length: 200 }, (_, i) => "`".repeat(i + 1)).join(" "), "> ".repeat(n), "- ".repeat(n),
+    `# ${" ".repeat(n)}x`, `|\n${"-".repeat(n)}x`, `|\n${" ".repeat(n)}-x`, "a|b\n".repeat(n), "- a\n".repeat(n), "* * ".repeat(n) + "x",
+    "(".repeat(n), `[a](${"(".repeat(n)}`, "https://x.test/" + ")".repeat(2000), "\\".repeat(n), "<https://".repeat(n), "1. a\n\n".repeat(n / 4),
+    `[a](${"a(".repeat(2000)}`, "- a\n" + "\n".repeat(n) + "b",
+  ];
+  for (const source of slow) {
+    const start = performance.now();
+    parse(source);
+    const took = performance.now() - start;
+    assert.ok(took < 400, `${Math.round(took)} ms for ${JSON.stringify(source.slice(0, 12))}`);
+  }
+});
