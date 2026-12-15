@@ -4,6 +4,7 @@
 use crate::{
     look::{self, look},
     motion::{self, News, Pace},
+    places::Places,
     ui::{self, Holes, Weight},
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -20,6 +21,14 @@ const MARKS: [(Mark, &str); 6] = [
     (Mark::Idle, "Idle"),
 ];
 
+const ROWS: [&str; 5] = [
+    "Fix the login page",
+    "Sort out the tests",
+    "Name the thing",
+    "Update packages",
+    "Look into the crash",
+];
+
 struct Gallery {
     /// Something new to arrive has a new ID.
     round: usize,
@@ -29,7 +38,10 @@ struct Gallery {
     level: f32,
     mark: usize,
     leaving: bool,
+    /// Which of the rows, the last one first.
+    pinned: Vec<usize>,
     news: News,
+    places: Places,
     holes: Holes,
 }
 
@@ -37,6 +49,10 @@ pub fn open(cx: &mut App) {
     look::apply(prefs::Look::System, cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::centered(None, size(px(860.), px(900.)), cx)),
+        titlebar: Some(TitlebarOptions {
+            title: Some("meh, how it moves".into()),
+            ..Default::default()
+        }),
         ..Default::default()
     };
     let gallery = |_: &mut Window, cx: &mut App| {
@@ -48,7 +64,9 @@ pub fn open(cx: &mut App) {
             level: 0.3,
             mark: 0,
             leaving: false,
+            pinned: vec![],
             news: News::default(),
+            places: Places::default(),
             holes: Holes::default(),
         })
     };
@@ -190,6 +208,47 @@ impl Gallery {
             )
     }
 
+    fn changing_places(&self, cx: &mut Context<Self>) -> Div {
+        let look = look(cx);
+        let row = |at: usize, cx: &mut Context<Self>| {
+            let line = div()
+                .id(ROWS[at])
+                .flex()
+                .items_center()
+                .h(px(32.))
+                .px(px(9.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(|style| style.bg(look.pick))
+                .child(ROWS[at])
+                .on_click(cx.listener(move |gallery, _, _, cx| {
+                    let before = gallery.pinned.len();
+                    gallery.pinned.retain(|other| *other != at);
+                    if gallery.pinned.len() == before {
+                        gallery.pinned.insert(0, at);
+                    }
+                    cx.notify();
+                }));
+            self.places.row(ROWS[at], div().child(line), look.ink, cx)
+        };
+        let label = |name: &'static str, cx: &mut Context<Self>| {
+            let label = div().px(px(9.)).pt(px(8.)).child(ui::label(name, cx));
+            self.places.label(name, label, cx)
+        };
+        let mut list = div().w(px(260.));
+        if !self.pinned.is_empty() {
+            list = list.child(label("Pinned", cx));
+        }
+        for at in &self.pinned {
+            list = list.child(row(*at, cx));
+        }
+        list = list.child(label("The rest", cx));
+        for at in (0..ROWS.len()).filter(|at| !self.pinned.contains(at)) {
+            list = list.child(row(at, cx));
+        }
+        list
+    }
+
     fn over(&self, cx: &mut Context<Self>) -> Div {
         let look = look(cx);
         let lines =
@@ -254,6 +313,7 @@ impl Render for Gallery {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = look(cx);
         self.holes.0.borrow_mut().clear();
+        self.places.next();
         let part = |name: &'static str, about: &'static str, what: Div| {
             div()
                 .flex()
@@ -281,6 +341,11 @@ impl Render for Gallery {
                 "Marks",
                 "live_mark: moves once when it changes, and never on the first look",
                 self.marks(cx),
+            ),
+            part(
+                "Changing places",
+                "Places: click a row to pin it, and again to put it back",
+                self.changing_places(cx),
             ),
             part("Over everything", "float and leave", self.over(cx)),
             part(

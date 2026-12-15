@@ -13,6 +13,7 @@ mod over;
 mod page;
 mod panel;
 mod pickers;
+mod places;
 mod preview;
 mod profile;
 mod settings;

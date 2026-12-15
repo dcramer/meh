@@ -53,7 +53,8 @@ pub fn paced(length: Duration, cx: &App) -> Duration {
     length.mul_f32(pace(cx))
 }
 
-fn curve() -> impl Fn(f32) -> f32 + 'static {
+/// From 0 to 1, the way everything here goes.
+pub fn curve() -> impl Fn(f32) -> f32 + 'static {
     let [x1, y1, x2, y2] = CURVE;
     let curve = Easing::cubic_bezier(x1, y1, x2, y2).ok();
     move |at| curve.as_ref().map_or(at, |curve| curve.sample(at))

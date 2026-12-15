@@ -11,6 +11,7 @@ use crate::{
     over::{Kind, Over, Toast},
     page::{self, PageEvent, Said, Waiting},
     panel::Side,
+    places::Places,
     settings::Fields,
     setup::Setup,
     ui::{self, Holes, Spots, Weight, shortcut},
@@ -67,6 +68,8 @@ pub struct Shell {
     /// How many menus, dialogs and toasts there have been.
     pub opened: usize,
     pub news: News,
+    /// Where the sidebar's rows are.
+    pub places: Places,
     pub toast: Option<Toast>,
     pub side: Side,
     pub setup: Option<Setup>,
@@ -219,6 +222,7 @@ impl Shell {
             over: None,
             opened: 0,
             news: News::default(),
+            places: Places::default(),
             toast: None,
             side: Side::default(),
             setup: None,
@@ -1218,6 +1222,7 @@ impl Render for Shell {
         self.holes.0.borrow_mut().clear();
         self.holes.1.set(self.over.is_some() || self.away.get());
         self.region.set(None);
+        self.places.next();
         for (_, bounds) in self.side.webs(cx) {
             bounds.set(None);
         }

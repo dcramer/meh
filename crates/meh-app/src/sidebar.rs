@@ -133,7 +133,8 @@ impl Shell {
             .pb(px(12.));
         // Somewhere to drop the first one.
         if !has_pinned && cx.has_active_drag() {
-            list = list.child(self.render_drop_to_pin(cx));
+            let drop = div().child(self.render_drop_to_pin(cx));
+            list = list.child(self.places.label("drop", drop, cx));
         }
         for section in sections {
             list = list.child(self.render_section(section, cx));
@@ -190,9 +191,9 @@ impl Shell {
             .text_color(look.quiet)
             .child("Drop here to pin")
             .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.raise_3))
-            .on_drop(
-                cx.listener(|shell, dragged: &Dragged, _, cx| shell.pin(dragged.thread, true, cx)),
-            )
+            .on_drop(cx.listener(|shell, dragged: &Dragged, window, cx| {
+                shell.drop_row(dragged.thread, true, window, cx)
+            }))
     }
 
     fn render_section(&self, section: Section, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -251,10 +252,10 @@ impl Shell {
         let new = project.is_some_and(|project| self.at == At::New(project));
         div()
             .id(SharedString::from(format!("rows-{id}")))
-            .child(name)
+            .child(self.places.label(format!("name-{id}"), name, cx))
             // Not a thread yet, but it's where you are.
             .when(new, |rows| {
-                rows.child(
+                let row = div().child(
                     div()
                         .flex()
                         .items_center()
@@ -264,7 +265,8 @@ impl Shell {
                         .bg(look.pick)
                         .font_weight(FontWeight::SEMIBOLD)
                         .child("New thread"),
-                )
+                );
+                rows.child(self.places.row(format!("new-{id}"), row, look.rail, cx))
             })
             .children(
                 section
@@ -279,7 +281,7 @@ impl Shell {
                 } else {
                     format!("{archived} archived")
                 };
-                list.child(
+                let line = div().child(
                     div()
                         .id(SharedString::from(format!("archived-{id}")))
                         .role(Role::Button)
@@ -298,11 +300,12 @@ impl Shell {
                             }
                             cx.notify();
                         })),
-                )
+                );
+                list.child(self.places.label(format!("archived-{id}"), line, cx))
             })
             .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
-            .on_drop(cx.listener(move |shell, dragged: &Dragged, _, cx| {
-                shell.pin(dragged.thread, project.is_none(), cx)
+            .on_drop(cx.listener(move |shell, dragged: &Dragged, window, cx| {
+                shell.drop_row(dragged.thread, project.is_none(), window, cx)
             }))
     }
 
@@ -435,7 +438,11 @@ impl Shell {
                     cx.new(|_| dragged.clone())
                 })
             });
-        div().child(line).children(folded).into_any_element()
+        let row = div().child(line).children(folded);
+        // The same row in the Pinned group and out of it.
+        self.places
+            .row(thread.to_string(), row, look.rail, cx)
+            .into_any_element()
     }
 
     fn render_folded(
@@ -465,6 +472,18 @@ impl Shell {
                 cx.notify();
             }))
             .into_any_element()
+    }
+
+    fn drop_row(
+        &mut self,
+        thread: ThreadId,
+        pinned: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.places
+            .dropped(thread.to_string(), window.mouse_position());
+        self.pin(thread, pinned, cx);
     }
 
     pub fn pin(&mut self, thread: ThreadId, pinned: bool, cx: &mut Context<Self>) {

@@ -6,6 +6,7 @@ this is when to use which.
 | | |
 | --- | --- |
 | `crates/meh-app/src/motion.rs` | The app's pieces |
+| `crates/meh-app/src/places.rs` | Rows that change places in a list |
 | `web/conversation/src/motion.ts`, `style.css` | The conversation page's |
 | `crates/meh-client/src/pleasantries.rs` | Every greeting and quiet-moment line |
 
@@ -31,6 +32,7 @@ For the conversation page, run `npm run dev` in `web/conversation` and choose th
 | You opened it: a menu, a dialog | `ui::float` | `open` |
 | It goes away | `leave` | |
 | A value changes: a switch, a meter | `follow` | a CSS transition |
+| A list's order changes | `Places` | |
 | A thread's mark changes | `ui::live_mark` | in the styles already |
 | Something finished | `pop` | in the styles already |
 | Something needs you | `ripple` | in the styles already |
@@ -46,6 +48,11 @@ have a copy of the numbers, and a test fails if they differ.
   what it shows now, and it answers only when that changed.
 - **IDs last.** An ID made from what's shown is a new thing at each change, and starts over
   instead of moving on. A menu is the opposite: it gets a new ID each time it opens.
+- **The one that moved goes on top.** When a list's order changes, every row slides from
+  where it was. The one you moved passes over the others and hides them, so two titles never
+  show through each other. A dragged row starts from where you let it go. `Places` does all
+  of it: give each row a key that lasts wherever in the list it goes, and call `next` once
+  a frame.
 - **Nothing pushes.** Fade and shift by a few pixels, and never animate what moves its
   neighbours.
 - **Nothing waits.** Everything can be clicked while it's still arriving.

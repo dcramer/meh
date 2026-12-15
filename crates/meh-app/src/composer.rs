@@ -422,6 +422,8 @@ impl Shell {
             move |shell, answer, window, cx| match answer {
                 Ok(thread) => {
                     if shell.at == At::New(project) {
+                        let row = format!("new-{project}");
+                        shell.places.became(&row, thread.to_string());
                         shell.go(At::Thread(thread), window, cx);
                     }
                 }
