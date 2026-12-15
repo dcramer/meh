@@ -1,9 +1,10 @@
 import { AppFrames } from "./app-frame.ts";
 import { drawWhole } from "./cards.ts";
-import type { AppReply, BlockRef, Call, Capabilities, Names, Page, Posted, Setup, Theme } from "./bridge.ts";
+import type { AppReply, BlockRef, Call, Capabilities, Motion, Names, Page, Posted, Setup, Theme } from "./bridge.ts";
 import { el, icon } from "./dom.ts";
 import { type Entry, build } from "./entries.ts";
 import { Log } from "./log.ts";
+import { onSystemMotion } from "./motion.ts";
 import type { Event, Id, Summary } from "./proto.ts";
 import { Scroll } from "./scroll.ts";
 import { duration } from "./time.ts";
@@ -157,12 +158,24 @@ function setTheme(next: Theme) {
   document.documentElement.dataset.theme = next;
 }
 
+const setMotion = (next: Motion) => void (document.documentElement.dataset.motion = next);
+
+/** Calls need a thread, so the first one says it. */
+let toldMotion = false;
+function tellMotion() {
+  if (toldMotion) return;
+  toldMotion = true;
+  onSystemMotion((lessMotion) => send({ call: "system", lessMotion }));
+}
+
 const page: Page = {
   start(setup: Setup) {
     token = setup.token;
     capabilities = setup.capabilities;
     names = setup.names;
     setTheme(setup.theme);
+    setMotion(setup.motion);
+    document.documentElement.style.setProperty("--pace", String(setup.pace ?? 1));
   },
   load(id, next, events, place) {
     for (const resolve of waiting.values()) resolve({ error: "The thread was closed." });
@@ -179,6 +192,7 @@ const page: Page = {
     seenAt = log.events.length;
     drawNow();
     if (!place || !scroll.goTo(place)) scroll.toBottom();
+    tellMotion();
   },
   only(id, ref, block) {
     thread = id;
@@ -203,6 +217,7 @@ const page: Page = {
     setTheme(next);
     frames.changed();
   },
+  motion: setMotion,
   capabilities(next) {
     capabilities = next;
     frames.changed();

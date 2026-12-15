@@ -11,6 +11,8 @@ export interface Scene {
   events: Event[];
   /** Sent bit by bit after loading, as an agent would. */
   live?: { message: string; text: string };
+  /** Sent one after another after that, each with what it changes in the summary. */
+  then?: [EventKind, Partial<Summary>?][];
 }
 
 const usage: Usage = { input: 1200, output: 800, cache_read: 40_000, cache_write: 900 };
@@ -185,6 +187,26 @@ export function scenes(now: number): Record<string, Scene> {
       [15, { kind: "asked", id: "q3", question: "Should I look into the Linux failure?", choices: [], pick: null }],
       [10, { kind: "turn_finished", outcome: "finished", usage }],
     ], now, { choice: { model: "claude-sonnet-5-5", effort: "medium" }, pr: { ...pr, state: "open", checks: "failing" } }),
+
+    // Everything that moves when it turns up. Slow it down in the dev host to look closely.
+    arriving: {
+      ...scene("Watch things arrive", [
+        [1, { kind: "user_message", id: "m1", device: DESK, content: text("Bump sqlx to 0.9, and open a pull request when it builds.") }],
+        [1, { kind: "turn_started" }],
+      ], now, { running: true }),
+      then: [
+        [{ kind: "agent_message", id: "a1", content: text("I'll start with what breaks.") }],
+        [{ kind: "step", id: "s1", action: "read", subject: "Cargo.toml", status: "done" }],
+        [{ kind: "step", id: "s2", action: "run", subject: "cargo build", status: "running" }],
+        [{ kind: "step", id: "s2", action: "run", subject: "cargo build", status: "done", result: text("    Finished `dev` profile in 4.1s") }],
+        [{ kind: "asked", id: "q1", question: "sqlx 0.9 has no offline mode. How should CI get its query data?", choices: ["Generate it with `cargo sqlx prepare`", "Start Postgres in CI"], pick: 0 }, { question: "q1", waiting_since_ms: now }],
+        [{ kind: "answered", id: "q1", answer: "Start Postgres in CI", device: PHONE }, { question: null, waiting_since_ms: null }],
+        [{ kind: "pr_changed", pr: { ...pr, checks: "failing" }, note: "Checks failed on #482: `test (linux)`." }],
+        [{ kind: "paused", window: "5-hour", until_ms: half, auto_resume: true }],
+        [{ kind: "pr_changed", pr: { ...pr, state: "merged" }, note: "Merged #482." }],
+        [{ kind: "turn_finished", outcome: "finished", usage }, { running: false }],
+      ],
+    },
 
     long: long(now),
 

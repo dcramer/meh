@@ -4,6 +4,7 @@ import { drawCard, drawValue } from "./cards.ts";
 import { el, icon } from "./dom.ts";
 import { type Entry, type Placed, type PlacedStep, standsAlone } from "./entries.ts";
 import { MarkdownView, type Send, codeBlock, diff, drawSaid } from "./markdown-view.ts";
+import { arrive, arriving, carryOn, open as opened } from "./motion.ts";
 import type { Id, Live, Summary } from "./proto.ts";
 import { looksSecret } from "./secret.ts";
 import { clock, clockOn } from "./time.ts";
@@ -27,6 +28,8 @@ export class Conversation {
   /** What you opened stays open when its entry is drawn again. */
   #opened = new Set<string>();
   #question: QuestionCard | null = null;
+  /** What's there when a thread opens isn't news. */
+  #opening = true;
 
   update(entries: Entry[], context: ViewContext) {
     const keep = new Set(entries.map((entry) => entry.key));
@@ -35,6 +38,7 @@ export class Conversation {
       drawn.el.remove();
       this.#drawn.delete(key);
     }
+    let turn = 0;
     for (const entry of entries) {
       const drawn = this.#drawn.get(entry.key);
       if (drawn?.rev === entry.rev) continue;
@@ -46,7 +50,11 @@ export class Conversation {
       }
       const next = this.#draw(entry, context);
       next.el.dataset.key = entry.key;
+      const at = drawn ? arriving(drawn.el) : null;
       drawn?.el.replaceWith(next.el);
+      // A question that was answered is another thing in the same place.
+      if (!this.#opening && drawn?.is !== next.is) arrive(next.el, turn++);
+      else carryOn(at, next.el);
       this.#drawn.set(entry.key, next);
     }
     // Moving a frame restarts it, so an element already in place is never touched.
@@ -57,12 +65,14 @@ export class Conversation {
       else this.el.insertBefore(node, at);
     }
     if (!entries.some((entry) => entry.is === "question")) this.#question = null;
+    this.#opening = false;
   }
 
   clear() {
     this.#drawn.clear();
     this.#opened.clear();
     this.#question = null;
+    this.#opening = true;
     this.el.replaceChildren();
   }
 
@@ -177,7 +187,10 @@ export class Conversation {
     const button = el("button", { class: "link", onclick: () => {
       details.hidden = !details.hidden;
       if (details.hidden) this.#opened.delete(key);
-      else this.#opened.add(key);
+      else {
+        this.#opened.add(key);
+        opened(details);
+      }
       draw();
     } });
     const draw = () => {

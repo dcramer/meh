@@ -1,5 +1,6 @@
 import type { Call } from "./bridge.ts";
 import { el } from "./dom.ts";
+import { arrive } from "./motion.ts";
 import { type Inline, type Md, type Options, type Target, inline, parse } from "./markdown.ts";
 
 export type Send = (call: Call) => void;
@@ -18,12 +19,16 @@ export class MarkdownView {
 
   update(text: string) {
     const blocks = parse(text, this.#options);
+    const growing = this.#raw.length > 0;
     blocks.forEach((block, i) => {
       if (this.#raw[i] === block.raw) return;
       const old = this.el.children[i];
       const node = drawBlock(block, this.#send);
       if (old) old.replaceWith(node);
-      else this.el.append(node);
+      else {
+        this.el.append(node);
+        if (growing) arrive(node);
+      }
     });
     while (this.el.children.length > blocks.length) this.el.lastElementChild!.remove();
     this.#raw = blocks.map((block) => block.raw);

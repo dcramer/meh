@@ -13,12 +13,23 @@ const capabilities: Capabilities = { device: "desktop", frames: `http://meh-app.
 let theme: Theme = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
 let scene: Scene = threads.finished!;
 let timer: ReturnType<typeof setInterval> | undefined;
+let less = false;
+let slow = false;
 
 function show(name: string) {
   clearInterval(timer);
   scene = structuredClone(threads[name]!);
   page.meh.load(scene.thread, scene.summary, scene.events);
-  const { live } = scene;
+  const { live, then } = scene;
+  if (then) {
+    const next = () => {
+      const [kind, change] = then.shift() ?? [];
+      if (!kind) return clearInterval(timer);
+      Object.assign(scene.summary, change);
+      push(kind);
+    };
+    timer = setInterval(next, slow ? 3000 : 1200);
+  }
   if (!live) return;
   let at = 0;
   timer = setInterval(() => {
@@ -60,7 +71,7 @@ function received(message: Posted) {
 
 page.addEventListener("load", () => {
   page.ipc = { postMessage: (message) => received(JSON.parse(message)) };
-  page.meh.start({ token, theme, capabilities, names });
+  page.meh.start({ token, theme, motion: "system", capabilities, names });
   show(location.hash.slice(1) || "finished");
 });
 
@@ -68,6 +79,17 @@ const picker = find<HTMLSelectElement>("scene");
 picker.append(...Object.keys(threads).map((name) => new Option(name, name, false, name === location.hash.slice(1))));
 picker.onchange = () => show((location.hash = picker.value).slice(1) || picker.value);
 find("theme").onclick = () => page.meh.theme((theme = theme === "dark" ? "light" : "dark"));
+find("motion").onclick = ({ target }) => {
+  less = !less;
+  page.meh.motion(less ? "less" : "system");
+  (target as HTMLElement).textContent = less ? "Full motion" : "Less motion";
+};
+find("slow").onclick = ({ target }) => {
+  slow = !slow;
+  page.document.documentElement.style.setProperty("--pace", slow ? "5" : "1");
+  (target as HTMLElement).textContent = slow ? "Real speed" : "Five times slower";
+};
+find("again").onclick = () => show(picker.value);
 find("gap").onclick = () => {
   push({ kind: "note", text: "This one was skipped." }, true);
   push({ kind: "note", text: "So was this one." }, true);

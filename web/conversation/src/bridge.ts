@@ -7,6 +7,9 @@ import type { Block, Event, Id, Live, Summary } from "./proto.ts";
 
 export type Theme = "light" | "dark";
 
+/** How much moves. `system` follows what the system asks for, which the page can see. */
+export type Motion = "system" | "less";
+
 export interface Capabilities {
   device: "desktop" | "phone";
   /**
@@ -35,6 +38,9 @@ export interface Setup {
    */
   token: string;
   theme: Theme;
+  motion: Motion;
+  /** How much longer things take to move, for looking closely. Usually 1. */
+  pace?: number;
   capabilities: Capabilities;
   names: Names;
 }
@@ -68,6 +74,7 @@ export interface Page {
   append(event: Event, summary: Summary): void;
   live(live: Live): void;
   theme(theme: Theme): void;
+  motion(motion: Motion): void;
   capabilities(capabilities: Capabilities): void;
   names(names: Names): void;
   /**
@@ -92,6 +99,8 @@ export type Call =
   | { call: "dontResume" }
   /** Something in the page itself went wrong. */
   | { call: "broke"; kind: string; error: string; stack: string }
+  /** What the system asks for: when a thread first loads, and whenever it changes. */
+  | { call: "system"; lessMotion: boolean }
   /** You stopped scrolling. Null means at the end. */
   | { call: "place"; place: Place | null }
   /**

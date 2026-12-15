@@ -32,6 +32,14 @@
   --series-6: light-dark(#008a17, #0aac23);
   --series-7: light-dark(#6a4ce2, #9887ef);
   --series-8: light-dark(#ec4647, #eb6263);
+  /* The app has the same ones, and a test there keeps them equal. */
+  --pace: 1;
+  --quick: calc(120ms * var(--pace));
+  --usual: calc(200ms * var(--pace));
+  --slow: calc(480ms * var(--pace));
+  --step: calc(40ms * var(--pace));
+  --rise: 6px;
+  --curve: cubic-bezier(0.2, 0.8, 0.2, 1);
   --sans: "Atkinson Hyperlegible Next", system-ui, sans-serif;
   --mono: "Atkinson Hyperlegible Mono", ui-monospace, monospace;
 }
@@ -39,6 +47,30 @@
 :root[data-theme="dark"] { color-scheme: dark; }
 
 * { box-sizing: border-box; }
+
+/* Motion. How something turns up, answers you, or happens. */
+.arrives { animation: arrive var(--usual) var(--curve) calc(var(--turn, 0) * var(--step)) backwards; }
+.opens, .latest, .warning { animation: arrive var(--quick) var(--curve) backwards; }
+/* A mark that has just become true draws itself. */
+.arrives > .mark .is-done path { stroke-dasharray: 1; animation: draw var(--slow) var(--curve) backwards; }
+.arrives > .mark :is(.is-failed, .is-paused, .is-pull) { animation: pop var(--usual) var(--curve) backwards; }
+.arrives .needs-you::after { content: ""; position: absolute; inset: 0; border: 1px solid var(--needs-you); border-radius: 50%; opacity: 0; animation: ripple var(--slow) var(--curve); }
+.icon.is-running { animation: spin 1.6s linear infinite; }
+button, .link { transition: background-color var(--quick), color var(--quick), opacity var(--quick), text-decoration-color var(--quick), scale var(--quick) var(--curve); }
+:is(.option, .button, .copy, .latest):active:enabled { scale: 0.98; }
+
+@keyframes arrive { from { opacity: 0; translate: 0 var(--rise); } }
+@keyframes pop { from { opacity: 0; scale: 0.4; } }
+@keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ripple { from { opacity: 0.8; } to { inset: -7px; opacity: 0; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Less motion: none at all, whatever is added above or below. */
+:root[data-motion="less"] *, :root[data-motion="less"] ::before, :root[data-motion="less"] ::after { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation: none !important; transition: none !important; }
+}
+
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
 body { background: var(--ink); color: var(--text); font: 15px/1.6 var(--sans); overflow: hidden; }
@@ -71,11 +103,7 @@ header p { margin-top: 6px; color: var(--quiet); font-size: 13px; line-height: 1
 .icon { flex: none; fill: none; stroke: var(--faint); stroke-linecap: round; stroke-linejoin: round; }
 .icon.is-failed { stroke: var(--failed); }
 .icon.is-running { stroke: var(--running); }
-.needs-you { width: 9px; height: 9px; border-radius: 50%; background: var(--needs-you); flex: none; }
-@media (prefers-reduced-motion: no-preference) {
-  .icon.is-running { animation: spin 1.6s linear infinite; }
-}
-@keyframes spin { to { transform: rotate(360deg); } }
+.needs-you { position: relative; width: 9px; height: 9px; border-radius: 50%; background: var(--needs-you); flex: none; }
 
 code { font-family: var(--mono); font-size: 13.5px; }
 .line code { font-size: 12.5px; color: var(--code); }

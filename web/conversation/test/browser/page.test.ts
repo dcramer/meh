@@ -356,3 +356,41 @@ test("a hostile app can't reach the page, the bridge or the network", async (t) 
   assert.equal(await tab.run("return location.pathname"), "/conversation.html");
   assert.ok((await tab.run<number>("return Math.max(...[...document.querySelectorAll('.stage')].map((n) => n.clientHeight))")) <= 640);
 });
+
+const MOVING = `document.getAnimations().map((a) => a.animationName).filter(Boolean)`;
+/** Without the ring that turns while it's working. */
+const NEWS = `${MOVING}.filter((name) => name !== "spin")`;
+
+test("only what's new moves, and a question that's answered counts", async () => {
+  const { tab, scene } = await host.open("arriving");
+  assert.deepEqual(await tab.run(`return ${NEWS}`), [], "nothing moves because a thread opened");
+  let seq = scene.events.length;
+  // Looks before the page has painted again, so it doesn't matter how slow this computer is.
+  const push = (kind: object, change: object = {}) =>
+    tab.run<string[]>(`meh.append(${JSON.stringify({ seq: ++seq, at_ms: Date.now(), ...kind })}, ${JSON.stringify({ ...scene.summary, ...change, seq })});
+      await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); return ${NEWS}`);
+  await tab.run("document.documentElement.style.setProperty('--pace', '20')");
+  const still = () => tab.run<string[]>("return [...document.querySelectorAll('.log > *')].filter((e) => !e.getAnimations().length).map((e) => e.innerText.trim())");
+  for (const [kind, change] of scene.then!) {
+    await push(kind, change);
+    // Steps are drawn again with every step, and go on arriving where they were.
+    assert.equal((await still()).length, 1, `only your message is still after ${JSON.stringify(kind)}`);
+  }
+  const moving = await tab.run<string[]>(`return ${NEWS}`);
+  assert.deepEqual([...new Set(moving)].sort(), ["arrive", "draw", "pop"]);
+});
+
+test("less motion turns all of it off, whoever asks", async () => {
+  const mine = await host.open("running", { motion: "less" });
+  assert.equal(await mine.tab.run("return document.querySelectorAll('.icon.is-running').length > 0"), true);
+  assert.deepEqual(await mine.tab.run(`return ${MOVING}`), []);
+  await mine.tab.run("meh.motion('system')");
+  assert.ok((await mine.tab.run<string[]>(`return ${MOVING}`)).includes("spin"));
+
+  const asks = () => mine.tab.run<boolean[]>("return posted.filter((m) => m.call === 'system').map((m) => m.lessMotion)");
+  assert.deepEqual(await asks(), [false]);
+  await mine.tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  await mine.tab.until("return posted.filter((m) => m.call === 'system').length === 2");
+  assert.deepEqual(await asks(), [false, true]);
+  assert.deepEqual(await mine.tab.run(`return ${MOVING}`), []);
+});

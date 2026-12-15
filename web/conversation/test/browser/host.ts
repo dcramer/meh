@@ -1,4 +1,4 @@
-import type { Capabilities, Posted, Theme } from "../../src/bridge.ts";
+import type { Capabilities, Motion, Posted, Theme } from "../../src/bridge.ts";
 import { type Scene, names, scenes } from "../../dev/scenes.ts";
 import { serve } from "../../dev/server.ts";
 import { type Tab, launch } from "./chrome.ts";
@@ -10,7 +10,7 @@ export async function start() {
   const server = await serve();
   const chrome = await launch();
 
-  async function open(name: string, options: { theme?: Theme; width?: number; height?: number; edit?: (scene: Scene) => void } = {}) {
+  async function open(name: string, options: { theme?: Theme; motion?: Motion; width?: number; height?: number; edit?: (scene: Scene) => void } = {}) {
     const tab = await chrome.tab();
     await tab.size(options.width ?? 1000, options.height ?? 900);
     // Like wry's own script, and like WebKit this gives every frame a way to post.
@@ -24,7 +24,7 @@ export async function start() {
     const scene = structuredClone(scenes(Date.now())[name]!);
     options.edit?.(scene);
     const capabilities: Capabilities = { device: "desktop", frames: server.frames };
-    await tab.run(`meh.start(${JSON.stringify({ token: TOKEN, theme: options.theme ?? "dark", capabilities, names })});
+    await tab.run(`meh.start(${JSON.stringify({ token: TOKEN, theme: options.theme ?? "dark", motion: options.motion ?? "system", capabilities, names })});
       meh.load(${JSON.stringify(scene.thread)}, ${JSON.stringify(scene.summary)}, ${JSON.stringify(scene.events)});
       await document.fonts.ready;`);
     return { tab, scene };
@@ -40,7 +40,7 @@ export async function start() {
   };
 }
 
-/** What a host would act on: only calls that carry the token. */
+/** What a host would act on: only calls that carry the token. Leaves out the one every thread starts with. */
 export async function calls(tab: Tab): Promise<Extract<Posted, { token: string }>[]> {
-  return tab.run(`return posted.filter((m) => m.token === ${JSON.stringify(TOKEN)})`);
+  return tab.run(`return posted.filter((m) => m.token === ${JSON.stringify(TOKEN)} && m.call !== "system")`);
 }

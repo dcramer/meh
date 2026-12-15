@@ -62,7 +62,8 @@ export function icon(name: IconName | "running"): SVGSVGElement {
     svg.append(make("circle", { cx: "12", cy: "12", r: "9", "stroke-width": "3.6", "stroke-dasharray": "36 20" }));
   } else {
     const [d, width] = ICONS[name];
-    svg.append(make("path", { d, "stroke-width": String(width) }));
+    // A length of 1, so a style can draw it without knowing how long it is.
+    svg.append(make("path", { d, "stroke-width": String(width), pathLength: "1" }));
   }
   return svg;
 }
