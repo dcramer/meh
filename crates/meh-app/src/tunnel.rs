@@ -83,7 +83,9 @@ async fn carry(host: String, gateway: String) {
     let mut wait = Duration::from_secs(2);
     loop {
         let started = std::time::Instant::now();
-        let mut ssh = Command::new("ssh");
+        let mut ssh = std::process::Command::new("ssh");
+        meh_client::without_window(&mut ssh);
+        let mut ssh = Command::from(ssh);
         ssh.args(arguments(&host, &gateway))
             .stdin(Stdio::piped())
             .stdout(Stdio::null())

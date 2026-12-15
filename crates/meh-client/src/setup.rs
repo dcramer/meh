@@ -47,6 +47,15 @@ pub async fn pair(
     Ok(paired.0)
 }
 
+/// The port in a link.
+pub fn port_of(link: &str) -> u16 {
+    let address = client::read_address(link);
+    let port = address
+        .rsplit_once(':')
+        .and_then(|(_, port)| port.parse().ok());
+    port.unwrap_or(meh_link::api::DEFAULT_PORT)
+}
+
 /// This computer's name, for the Devices page.
 pub fn own_name() -> String {
     let named = ["/etc/hostname", "/proc/sys/kernel/hostname"]
@@ -55,7 +64,9 @@ pub fn own_name() -> String {
     let named = named
         .or_else(|| std::env::var("COMPUTERNAME").ok())
         .or_else(|| {
-            let output = std::process::Command::new("hostname").output().ok()?;
+            let mut hostname = std::process::Command::new("hostname");
+            crate::without_window(&mut hostname);
+            let output = hostname.output().ok()?;
             String::from_utf8(output.stdout).ok()
         });
     let name = named.unwrap_or_default();
@@ -121,8 +132,8 @@ pub fn start_here() -> Result<(), LocalError> {
     }
 }
 
-/// Make this computer the gateway. Answers with its link. Not on Windows, where agents
-/// run in WSL, which is another computer to meh (AD6).
+/// Make this computer the gateway. Answers with its link. On Windows that's one of its
+/// WSL systems instead: [`crate::wsl`].
 pub fn set_up_here(code: &Code) -> Result<String, LocalError> {
     let mehd = find_mehd().ok_or(LocalError::Missing)?;
     run_gateway(&mehd, code)
@@ -130,14 +141,14 @@ pub fn set_up_here(code: &Code) -> Result<String, LocalError> {
 
 fn run_gateway(mehd: &Path, code: &Code) -> Result<String, LocalError> {
     let output = run(mehd, &["gateway", "--code", code.reveal()])?;
-    let said = String::from_utf8_lossy(&output.stdout);
-    if let Some(link) = said
-        .split_whitespace()
+    link_in(&String::from_utf8_lossy(&output.stdout)).ok_or_else(|| complaint(&output))
+}
+
+/// The link in what mehd says.
+pub(crate) fn link_in(said: &str) -> Option<String> {
+    said.split_whitespace()
         .find(|word| word.starts_with("https://"))
-    {
-        return Ok(link.to_owned());
-    }
-    Err(complaint(&output))
+        .map(str::to_owned)
 }
 
 fn run(mehd: &Path, arguments: &[&str]) -> Result<std::process::Output, LocalError> {
@@ -151,7 +162,7 @@ fn run(mehd: &Path, arguments: &[&str]) -> Result<std::process::Output, LocalErr
         })
 }
 
-fn complaint(output: &std::process::Output) -> LocalError {
+pub(crate) fn complaint(output: &std::process::Output) -> LocalError {
     let complaint = String::from_utf8_lossy(&output.stderr);
     let complaint = complaint.trim().trim_start_matches("meh: ");
     LocalError::Said(if complaint.is_empty() {

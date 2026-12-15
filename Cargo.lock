@@ -5195,10 +5195,12 @@ dependencies = [
  "meh-telemetry",
  "rand 0.10.5",
  "raw-window-handle",
+ "rust-embed",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
+ "windows 0.62.2",
  "wry",
  "x11rb",
 ]

@@ -13,6 +13,7 @@ pub mod setup;
 pub mod sidebar;
 pub mod usage;
 pub mod words;
+pub mod wsl;
 
 use meh_link::api::{Index, News};
 use meh_proto::id::{ProjectId, ThreadId};
@@ -22,6 +23,18 @@ pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Windows opens a terminal window for each program an app runs, unless it's told not to.
+pub fn without_window(command: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
 }
 
 /// Bring what the app knows up to date.

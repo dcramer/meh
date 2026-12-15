@@ -1167,11 +1167,9 @@ impl Shell {
                 here.child(
                     ui::button("set-up-again", "Connect again", Weight::Main, cx).on_click(
                         cx.listener(|shell, _, window, cx| {
-                            let link = shell.hub.read(cx).link.as_ref();
-                            let address = link.and_then(Link::address);
                             shell.hub.update(cx, |hub, cx| hub.unpair(cx));
                             shell.at = At::Nothing;
-                            shell.setup = Some(Setup::again(address, window, cx));
+                            shell.setup = Some(Setup::again(window, cx));
                             cx.notify();
                         }),
                     ),

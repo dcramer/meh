@@ -1,5 +1,8 @@
 //! The desktop app. It draws, and leaves the thinking to `meh-client`.
 
+// Or Windows opens a terminal along with it. While working on meh that's where its log is.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod composer;
 #[cfg(debug_assertions)]
 mod gallery;

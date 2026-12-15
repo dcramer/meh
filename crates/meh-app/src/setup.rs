@@ -18,9 +18,10 @@ use gpui_kit::{
     component::input::{Input, InputEvent, InputState},
     *,
 };
-use meh_client::{compose, setup, words};
+use meh_client::{compose, setup, words, wsl};
 use meh_link::{
     api::{FoundAccount, FoundRepository, NewCode, WorkerCommand},
+    client::{self, ClientError},
     pairing::Code,
     shared::{Profile, Where},
 };
@@ -30,10 +31,17 @@ use meh_proto::{
 };
 use std::collections::BTreeSet;
 
+/// Where agents will run.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pick {
+    Here,
+    /// A WSL system on this PC, by name.
+    Wsl(String),
+    Another,
+}
+
 pub enum Step {
-    Choose {
-        here: bool,
-    },
+    Choose(Pick),
     /// A command to run on the computer that will be the gateway, and a place for the
     /// link it prints.
     Command {
@@ -74,6 +82,8 @@ pub struct Setup {
     first: bool,
     /// Part of the first run even once it's paired.
     running_first: bool,
+    /// The WSL systems on this PC. `None` while it's still looking.
+    systems: Option<Vec<wsl::System>>,
     pub field: Entity<InputState>,
     pub second: Entity<InputState>,
     pub waiting: bool,
@@ -119,18 +129,13 @@ pub fn listen(field: &Entity<InputState>, window: &mut Window, cx: &mut Context<
 }
 
 impl Setup {
-    /// Back to a gateway this app was removed from, or whose key changed. Only the code
-    /// is missing.
-    pub fn again(address: Option<String>, window: &mut Window, cx: &mut Context<Shell>) -> Self {
+    /// Back to a gateway this app was removed from, or whose key changed.
+    pub fn again(window: &mut Window, cx: &mut Context<Shell>) -> Self {
         let setup = Self {
             step: Step::Existing,
             ..Self::first(window, cx)
         };
-        let Some(address) = address else { return setup };
-        setup.field.update(cx, |field, cx| {
-            field.set_value(format!("https://{address}"), window, cx)
-        });
-        setup.second.update(cx, |field, cx| field.focus(window, cx));
+        setup.field.update(cx, |field, cx| field.focus(window, cx));
         setup
     }
 
@@ -144,6 +149,7 @@ impl Setup {
             step,
             first: false,
             running_first: false,
+            systems: Some(vec![]),
             field: new_field(placeholder, window, cx),
             second: new_field("ABC234", window, cx),
             waiting: false,
@@ -161,14 +167,35 @@ impl Setup {
     }
 
     pub fn first(window: &mut Window, cx: &mut Context<Shell>) -> Self {
-        // mehd doesn't run on Windows, so there it's always another computer (A2).
-        let step = Step::Choose {
-            here: !cfg!(windows),
+        // mehd doesn't run on Windows, so there it's in WSL or on another computer (A2).
+        let pick = if cfg!(windows) {
+            Pick::Another
+        } else {
+            Pick::Here
         };
+        if cfg!(windows) {
+            let systems = cx.background_spawn(async { wsl::systems() });
+            cx.spawn(async move |shell, cx| {
+                let systems = systems.await;
+                let _ = shell.update(cx, |shell, cx| shell.found_systems(systems, cx));
+            })
+            .detach();
+        }
         Self {
             first: true,
             running_first: true,
-            ..Self::new(step, "https://…", window, cx)
+            systems: (!cfg!(windows)).then(Vec::new),
+            ..Self::new(Step::Choose(pick), "https://…", window, cx)
+        }
+    }
+
+    /// What's chosen until you say otherwise.
+    fn usual(&self) -> Pick {
+        let system = self.systems.iter().flatten().next();
+        match system {
+            Some(system) => Pick::Wsl(system.name.clone()),
+            None if cfg!(windows) => Pick::Another,
+            None => Pick::Here,
         }
     }
 
@@ -415,8 +442,13 @@ impl Shell {
         setup.trouble = None;
         let typed = setup.field.read(cx).value().trim().to_owned();
         match &setup.step {
-            Step::Choose { here: true } => self.set_up_here(cx),
-            Step::Choose { here: false } => {
+            Step::Choose(_) if setup.systems.is_none() => {}
+            Step::Choose(Pick::Here) => self.set_up_here(None, cx),
+            Step::Choose(Pick::Wsl(system)) => {
+                let system = system.clone();
+                self.set_up_here(Some(system), cx);
+            }
+            Step::Choose(Pick::Another) => {
                 setup.step = Step::Command {
                     code: Code::generate(),
                 }
@@ -425,12 +457,21 @@ impl Shell {
                 let code = code.clone();
                 self.pair(typed, code, cx);
             }
-            Step::Existing => match setup.second.read(cx).value().trim().parse::<Code>() {
-                Ok(code) => self.pair(typed, code, cx),
-                Err(_) => {
-                    setup.trouble = Some("That isn't a code. It's 6 letters and numbers.".into())
+            Step::Existing => {
+                let beside = setup.second.read(cx).value().trim().parse().ok();
+                match client::read_invitation(&typed) {
+                    None => {
+                        setup.trouble = Some("That isn't a link. It starts with https://".into())
+                    }
+                    Some((address, code)) => match code.or(beside) {
+                        Some(code) => self.pair(address, code, cx),
+                        None => {
+                            setup.trouble =
+                                Some("That isn't a code. It's 6 letters and numbers.".into())
+                        }
+                    },
                 }
-            },
+            }
             Step::SettingUp { .. } => {
                 if self.hub.read(cx).index.state.projects.is_empty() {
                     let next = Setup {
@@ -469,17 +510,33 @@ impl Shell {
         cx.notify();
     }
 
-    fn set_up_here(&mut self, cx: &mut Context<Self>) {
+    fn found_systems(&mut self, systems: Vec<wsl::System>, cx: &mut Context<Self>) {
+        if let Some(setup) = &mut self.setup {
+            setup.systems = Some(systems);
+            if matches!(setup.step, Step::Choose(_)) {
+                setup.step = Step::Choose(setup.usual());
+            }
+        }
+        cx.notify();
+    }
+
+    /// On this computer, or in a WSL system on it.
+    fn set_up_here(&mut self, system: Option<String>, cx: &mut Context<Self>) {
         let code = Code::generate();
         if let Some(setup) = &mut self.setup {
             setup.waiting = true;
         }
-        let run = code.clone();
-        let started = cx.background_spawn(async move { setup::set_up_here(&run) });
+        let within = system.clone();
+        let started = cx.background_spawn(async move {
+            match within {
+                Some(system) => wsl::set_up(&system, &code),
+                None => setup::set_up_here(&code).map(|link| (link, code)),
+            }
+        });
         cx.spawn(async move |shell, cx| {
             let started = started.await;
             let _ = shell.update(cx, |shell, cx| match started {
-                Ok(link) => shell.pair(link, code, cx),
+                Ok((link, code)) => shell.pair_in(system, link, code, cx),
                 Err(error) => shell.setup_failed(error.to_string(), cx),
             });
         })
@@ -494,6 +551,17 @@ impl Shell {
     }
 
     fn pair(&mut self, address: String, code: Code, cx: &mut Context<Self>) {
+        self.pair_in(None, address, code, cx);
+    }
+
+    /// Pair with the gateway at `address`, which is in this WSL system if there's one.
+    fn pair_in(
+        &mut self,
+        system: Option<String>,
+        address: String,
+        code: Code,
+        cx: &mut Context<Self>,
+    ) {
         if address.is_empty() {
             return self.setup_failed("Paste the link first. It starts with https://".into(), cx);
         }
@@ -507,16 +575,39 @@ impl Shell {
             setup.waiting = true;
         }
         let runtime = self.hub.read(cx).runtime();
+        let port = setup::port_of(&address);
+        // WSL's localhost first: its other address is a new one each time it starts.
+        let local = system.as_ref().map(|_| format!("127.0.0.1:{port}"));
         let pairing = runtime.spawn(async move {
-            setup::pair(&address, &code, device, &key, setup::own_name())
-                .await
-                .map_err(|error| error.to_string())
+            let pair = |address: String| {
+                let (code, key) = (&code, &key);
+                async move { setup::pair(&address, code, device, key, setup::own_name()).await }
+            };
+            if let Some(local) = local
+                && let Ok(paired) = pair(local).await
+            {
+                return Ok(paired);
+            }
+            pair(address).await.map_err(|error| match error {
+                ClientError::Unreachable { address } => format!(
+                    "Couldn't reach {address}. Check that the computer is on, that this one is on the same network or VPN, and that no firewall there blocks port {port}."
+                ),
+                error => error.to_string(),
+            })
         });
         cx.spawn(async move |shell, cx| {
             let paired = pairing.await.unwrap_or_else(|error| Err(error.to_string()));
             let _ = shell.update(cx, |shell, cx| match paired {
                 Ok(paired) => {
-                    shell.hub.update(cx, |hub, cx| hub.pair(paired, cx));
+                    let wsl = system.map(|system| wsl::InWsl {
+                        gateway: paired.gateway,
+                        system,
+                        port,
+                    });
+                    shell.hub.update(cx, |hub, cx| {
+                        hub.prefs.wsl = wsl;
+                        hub.pair(paired, cx);
+                    });
                     if let Some(setup) = &mut shell.setup {
                         (setup.waiting, setup.first) = (false, false);
                         setup.step = Step::SettingUp {
@@ -760,7 +851,7 @@ impl Shell {
         };
         let trouble = setup.trouble.clone();
         let content = match &setup.step {
-            Step::Choose { here } => self.render_choose(*here, cx),
+            Step::Choose(pick) => self.render_choose(pick, cx),
             Step::Command { code } => self.render_command(code, cx),
             Step::Existing => self.render_existing(cx),
             Step::SettingUp { found, .. } => self.render_setting_up(found.as_deref(), cx),
@@ -858,52 +949,78 @@ impl Shell {
             .into_any_element()
     }
 
-    fn render_choose(&self, here: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let waiting = self.setup.as_ref().is_some_and(|setup| setup.waiting);
+    fn render_choose(&self, on: &Pick, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(setup) = &self.setup else {
+            return vec![];
+        };
         let own = if cfg!(target_os = "macos") {
             "This Mac"
         } else {
             "This computer"
         };
-        let mut choices = vec![];
+        let mut picks = vec![];
         if !cfg!(windows) {
-            choices.push(
-                option(
-                    "here",
-                    own,
-                    "Simplest. Threads stop when it sleeps.",
-                    here,
-                    cx,
-                )
-                .on_click(cx.listener(move |shell, event, window, cx| {
-                    if again(here, event) {
-                        return shell.setup_next(window, cx);
-                    }
-                    shell.choose_here(true, cx);
-                })),
-            );
+            let detail = "Simplest. Threads stop when it sleeps.";
+            picks.push((Pick::Here, own.to_owned(), detail));
         }
-        choices.push(
-            option(
-                "there",
-                "Another computer",
-                "One that stays on: a server, a desktop, a cloud machine. It becomes your gateway: the one computer your apps connect to.",
-                !here,
-                cx,
-            )
-            .on_click(cx.listener(move |shell, event, window, cx| {
-                if again(!here, event) {
-                    return shell.setup_next(window, cx);
-                }
-                shell.choose_here(false, cx);
-            })),
-        );
-        let label = if waiting { "Setting it up" } else { "Continue" };
+        for system in setup.systems.iter().flatten() {
+            let detail = if system.gateway {
+                "Your gateway is already here. This app will connect to it."
+            } else {
+                "Simplest. It's on this PC, so threads stop when the PC sleeps."
+            };
+            picks.push((
+                Pick::Wsl(system.name.clone()),
+                format!("{}, in WSL", system.name),
+                detail,
+            ));
+        }
+        picks.push((
+            Pick::Another,
+            "Another computer".into(),
+            "One that stays on: a server, a desktop, a cloud machine. It becomes your gateway: the one computer your apps connect to.",
+        ));
+        let looking = setup.systems.is_none();
+        let choices = picks
+            .into_iter()
+            .enumerate()
+            .map(|(at, (pick, title, detail))| {
+                let on = *on == pick;
+                option(("where", at), &title, detail, on, cx).on_click(cx.listener(
+                    move |shell, event, window, cx| {
+                        if again(on, event) {
+                            return shell.setup_next(window, cx);
+                        }
+                        shell.pick(pick.clone(), cx);
+                    },
+                ))
+            });
+        let choices = if looking {
+            text("Looking for WSL on this PC", cx).into_any_element()
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .children(choices)
+                .into_any_element()
+        };
+        let label = if setup.waiting {
+            "Setting it up"
+        } else {
+            "Continue"
+        };
+        let no_wsl = cfg!(windows) && setup.systems.as_ref().is_some_and(Vec::is_empty);
+        let note = if no_wsl {
+            "To run agents on this PC, install WSL first: open a terminal, run wsl --install, then open meh again."
+        } else {
+            "That computer and this one need to reach each other, on the same network or a VPN like Tailscale."
+        };
         vec![
             heading("Where should your agents run?").into_any_element(),
-            div().flex().flex_col().gap(px(4.)).children(choices).into_any_element(),
-            text("This computer and that one need to reach each other, on the same network or a VPN like Tailscale.", cx)
-                .when(here, |text| text.invisible())
+            choices,
+            text(note, cx)
+                .when(looking || *on != Pick::Another, |text| text.invisible())
                 .into_any_element(),
             self.foot(
                 Some(
@@ -923,20 +1040,20 @@ impl Shell {
                         )
                         .into_any_element(),
                 ),
-                vec![self.next_button(label, true, cx)],
+                vec![self.next_button(label, !looking, cx)],
                 cx,
             ),
         ]
     }
 
-    fn choose_here(&mut self, yes: bool, cx: &mut Context<Self>) {
+    fn pick(&mut self, pick: Pick, cx: &mut Context<Self>) {
         if let Some(Setup {
-            step: Step::Choose { here },
+            step: Step::Choose(on),
             waiting: false,
             ..
         }) = &mut self.setup
         {
-            *here = yes;
+            *on = pick;
         }
         cx.notify();
     }
@@ -967,7 +1084,7 @@ impl Shell {
         ui::button("start-over", "Back", Weight::Plain, cx)
             .on_click(cx.listener(|shell, _, _, cx| {
                 if let Some(setup) = &mut shell.setup {
-                    setup.step = Step::Choose { here: false };
+                    setup.step = Step::Choose(Pick::Another);
                     setup.trouble = None;
                 }
                 cx.notify();
@@ -979,23 +1096,45 @@ impl Shell {
         let Some(setup) = &self.setup else {
             return vec![];
         };
-        let ready =
-            !setup.field.read(cx).value().is_empty() && !setup.second.read(cx).value().is_empty();
-        vec![
+        let typed = setup.field.read(cx).value();
+        let read = client::read_invitation(&typed);
+        let lacks_code = read.as_ref().is_some_and(|(_, code)| code.is_none());
+        let ready = read.is_some() && (!lacks_code || !setup.second.read(cx).value().is_empty());
+        let way = |title: &'static str, how: &'static str| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                .child(text(how, cx))
+        };
+        let mut content = vec![
             heading("Connect to your gateway").into_any_element(),
-            text("In a meh app that's already connected, open Settings, then Devices, and choose Add another app. It shows a link and a code.", cx)
+            text("That's the computer you set meh up on first. It gives you a link, and there are two ways to get it.", cx)
                 .into_any_element(),
-            field("Link", &setup.field, cx),
-            field("Code", &setup.second, cx),
-            self.foot(
-                None,
-                vec![
-                    self.back_to_choose(cx),
-                    self.next_button(connect(setup.waiting), ready, cx),
-                ],
-                cx,
-            ),
-        ]
+            way(
+                "From meh, on a device that's connected",
+                "Open Settings, then Devices. Under Add another app, choose Show a link.",
+            )
+            .into_any_element(),
+            way("On the gateway itself", "Run this in any terminal:")
+                .child(div().mt(px(6.)).child(self.command_box("meh code".into(), cx)))
+                .into_any_element(),
+            field("Paste the link here", &setup.field, cx),
+        ];
+        // Typed by hand, or from an older version.
+        if lacks_code {
+            content.push(field("And the code that goes with it", &setup.second, cx));
+        }
+        content.push(self.foot(
+            None,
+            vec![
+                self.back_to_choose(cx),
+                self.next_button(connect(setup.waiting), ready, cx),
+            ],
+            cx,
+        ));
+        content
     }
 
     fn render_setting_up(

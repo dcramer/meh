@@ -294,8 +294,65 @@ mod cutter {
     }
 }
 
-/// Elsewhere the web view steps aside while something is over it.
-#[cfg(not(target_os = "linux"))]
+/// Windows cuts a window to a region, and shows what's behind it through the rest.
+#[cfg(windows)]
+mod cutter {
+    use super::*;
+    use windows::Win32::Graphics::Gdi::{
+        CombineRgn, CreateRectRgn, DeleteObject, HRGN, RGN_DIFF, SetWindowRgn,
+    };
+    use wry::WebViewExtWindows as _;
+
+    pub struct Cutter;
+
+    pub fn take_down(drop: impl FnOnce()) {
+        drop();
+    }
+
+    pub fn build(
+        window: &Window,
+        builder: WebViewBuilder<'_>,
+    ) -> anyhow::Result<(WebView, Cutter)> {
+        Ok((builder.build_as_child(window)?, Cutter))
+    }
+
+    pub fn zoom(_: f32) -> f64 {
+        1.0
+    }
+
+    impl Cutter {
+        pub fn let_go(&self, view: &WebView) {
+            let _ = view.focus_parent();
+        }
+
+        pub fn show(&self, view: &WebView, visible: bool, holes: &[(i32, i32, u32, u32)]) {
+            // Before it's shown, so a menu that's already open is never covered.
+            // SAFETY: these are plain calls about a window that exists as long as `view`.
+            // Windows owns the region once it's set, and the others are deleted here.
+            unsafe {
+                let region = (!holes.is_empty()).then(|| {
+                    // Larger than any window, so resizing doesn't have to cut it again.
+                    let all = CreateRectRgn(0, 0, 32767, 32767);
+                    for &(x, y, width, height) in holes {
+                        let (right, bottom) = (x + width as i32, y + height as i32);
+                        let hole = CreateRectRgn(x, y, right, bottom);
+                        CombineRgn(Some(all), Some(all), Some(hole), RGN_DIFF);
+                        let _ = DeleteObject(hole.into());
+                    }
+                    all
+                });
+                if SetWindowRgn(view.hwnd(), region, true) == 0 {
+                    tracing::error!("couldn't make room over the conversation");
+                    let _ = region.map(|region: HRGN| DeleteObject(region.into()));
+                }
+            }
+            let _ = view.set_visible(visible);
+        }
+    }
+}
+
+/// On a Mac the web view steps aside while something is over it.
+#[cfg(not(any(target_os = "linux", windows)))]
 mod cutter {
     use super::*;
 

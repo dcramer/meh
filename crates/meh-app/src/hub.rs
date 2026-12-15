@@ -6,7 +6,7 @@ use gpui_kit::*;
 use meh_client::{
     link::{Asked, Link, Network, Told},
     prefs::{Folder, Prefs},
-    setup,
+    setup, wsl,
 };
 use meh_link::{
     api::{Index, News, ThreadCommand, Why},
@@ -153,6 +153,12 @@ impl Hub {
         Ok((self.device, self.key.clone()))
     }
 
+    /// The WSL system the gateway is in, if this app set it up in one.
+    fn in_wsl(&self, gateway: DeviceId) -> Option<&wsl::InWsl> {
+        let wsl = self.prefs.wsl.as_ref();
+        wsl.filter(|wsl| wsl.gateway == gateway)
+    }
+
     /// Use this gateway, from now on.
     pub fn pair(&mut self, paired: Paired, cx: &mut Context<Self>) {
         self.prefs.paired = Some(paired.clone());
@@ -161,7 +167,7 @@ impl Hub {
     }
 
     pub fn unpair(&mut self, cx: &mut Context<Self>) {
-        self.prefs.paired = None;
+        (self.prefs.paired, self.prefs.wsl) = (None, None);
         self.prefs.thread = None;
         self.save(cx);
         (self.link, self.following) = (None, None);
@@ -172,7 +178,9 @@ impl Hub {
     fn connect(&mut self, mut paired: Paired, cx: &mut Context<Self>) {
         self.status = Status::Connecting;
         // Whatever network this computer is on, it can always reach itself.
-        if let Some(address) = setup::address_here(paired.gateway) {
+        let in_wsl = self.in_wsl(paired.gateway).cloned();
+        let here = in_wsl.as_ref().map(wsl::InWsl::address);
+        if let Some(address) = here.or_else(|| setup::address_here(paired.gateway)) {
             paired.addresses.retain(|known| *known != address);
             paired.addresses.insert(0, address);
         }
@@ -193,6 +201,11 @@ impl Hub {
             }
         }));
         self.keep_tunnels();
+        if let Some(wsl) = in_wsl {
+            // Not only when it can't be reached: WSL would stop once nobody uses it.
+            self.tried = true;
+            self.starting(cx, move || wsl::keep(&wsl.system));
+        }
         cx.notify();
     }
 
@@ -245,8 +258,17 @@ impl Hub {
         if std::mem::replace(&mut self.tried, true) || !here {
             return;
         }
+        self.starting(cx, setup::start_here);
+    }
+
+    /// The gateway is being started, so not reaching it yet is no news.
+    fn starting(
+        &mut self,
+        cx: &mut Context<Self>,
+        start: impl FnOnce() -> Result<(), setup::LocalError> + Send + 'static,
+    ) {
         (self.starting, self.status) = (true, Status::Connecting);
-        let started = cx.background_spawn(async { setup::start_here() });
+        let started = cx.background_spawn(async move { start() });
         cx.spawn(async move |hub, cx| {
             let started = started.await;
             let _ = hub.update(cx, |hub, cx| {

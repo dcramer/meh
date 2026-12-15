@@ -22,6 +22,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{NewCode, UsageReport, WorkerCommand},
+    client,
     pairing::DeviceKind,
     place,
     shared::{Archiving, McpServer, Op, Rule, Setup, Where},
@@ -1500,7 +1501,7 @@ impl Shell {
         content.extend(offer(
             "Add another app",
             "meh on another desktop, with the same threads.",
-            ui::button("new-app", "Show a link and code", Weight::Plain, cx).on_click(cx.listener(
+            ui::button("new-app", "Show a link", Weight::Plain, cx).on_click(cx.listener(
                 |shell, _, window, cx| {
                     let Some(link) = shell.link(cx) else { return };
                     shell.ask(link.new_code(), window, cx, |shell, code, _, cx| {
@@ -1520,19 +1521,9 @@ impl Shell {
             cx,
         ));
         if let Some((code, _)) = &self.fields.code {
-            let link = format!(
-                "https://{}",
-                code.addresses.first().cloned().unwrap_or_default()
-            );
-            content.push(text("In meh there, choose “I already have a gateway” and enter these. They work once, for 10 minutes.", cx).into_any_element());
-            content.push(self.command_box(link, cx));
-            content.push(
-                div()
-                    .font_family(crate::look::MONO)
-                    .text_size(px(26.))
-                    .child(code.code.clone())
-                    .into_any_element(),
-            );
+            let address = code.addresses.first().map_or("", String::as_str);
+            content.push(text("In meh there, choose “I already have a gateway” and paste this. It works once, for 10 minutes.", cx).into_any_element());
+            content.push(self.command_box(client::invitation(address, &code.code), cx));
         }
         if !tunnels.is_empty() {
             content.push(section("Connected through SSH", cx));

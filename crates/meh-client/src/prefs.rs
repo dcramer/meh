@@ -2,6 +2,7 @@
 //! where you left off (NV1, GW27). Never anything secret, except the device's key,
 //! which has its own file.
 
+use crate::wsl::InWsl;
 use meh_link::{client::Paired, keys::DeviceKey};
 use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
@@ -75,6 +76,8 @@ pub struct Place {
 pub struct Prefs {
     pub device: Option<DeviceId>,
     pub paired: Option<Paired>,
+    /// Where that gateway is, if this app set it up in WSL.
+    pub wsl: Option<InWsl>,
     pub look: Look,
     pub motion: Motion,
     /// What the system asks for, as the conversation page last found it. Remembered,
