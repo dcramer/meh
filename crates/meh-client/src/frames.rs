@@ -1,0 +1,275 @@
+//! What an app hands its web view: the HTML for a frame, and the policy that keeps it
+//! walled off (IA5, T13).
+
+use meh_proto::{
+    content::{Block, Data},
+    event::{Event, EventKind},
+};
+
+/// The same policy as `frame-policy.ts` in the conversation page. It has to be a header
+/// on the frame's own response, so the host sends it.
+pub fn policy(domains: &[String]) -> String {
+    let domains: Vec<_> = domains
+        .iter()
+        .filter(|domain| is_domain(domain))
+        .map(String::as_str)
+        .collect();
+    let allowed = domains.join(" ");
+    let also = if allowed.is_empty() {
+        String::new()
+    } else {
+        format!(" {allowed}")
+    };
+    let connect = if allowed.is_empty() {
+        "'none'"
+    } else {
+        &allowed
+    };
+    [
+        "default-src 'none'".to_owned(),
+        format!("script-src 'unsafe-inline'{also}"),
+        format!("style-src 'unsafe-inline'{also}"),
+        format!("img-src data: blob:{also}"),
+        format!("media-src data: blob:{also}"),
+        format!("font-src data:{also}"),
+        format!("connect-src {connect}"),
+        "frame-src 'none'".to_owned(),
+        "form-action 'none'".to_owned(),
+        "base-uri 'none'".to_owned(),
+        "sandbox allow-scripts allow-forms".to_owned(),
+    ]
+    .join("; ")
+}
+
+/// A server writes these, so anything that isn't plainly a secure address is dropped.
+pub fn is_domain(domain: &str) -> bool {
+    let lower = domain.to_ascii_lowercase();
+    let Some(rest) = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("wss://"))
+    else {
+        return false;
+    };
+    let rest = rest.strip_prefix("*.").unwrap_or(rest);
+    let (host, port) = rest
+        .split_once(':')
+        .map_or((rest, None), |(host, port)| (host, Some(port)));
+    let label = |label: &str| {
+        !label.is_empty()
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    };
+    host.contains('.')
+        && host.split('.').all(label)
+        && port.is_none_or(|port| {
+            (1..=5).contains(&port.len()) && port.bytes().all(|b| b.is_ascii_digit())
+        })
+}
+
+/// The blocks the page counts by index.
+pub fn blocks(event: &Event) -> &[Block] {
+    match &event.kind {
+        EventKind::UserMessage { content, .. }
+        | EventKind::AgentMessage { content, .. }
+        | EventKind::Shown { content, .. } => content,
+        EventKind::Step(step) => &step.result,
+        _ => &[],
+    }
+}
+
+pub fn block(events: &[Event], seq: u64, index: usize) -> Option<&Block> {
+    // Numbered from 1 with no gaps, but only once everything has arrived.
+    let at = events.binary_search_by_key(&seq, |event| event.seq).ok()?;
+    blocks(&events[at]).get(index)
+}
+
+/// The HTML a block runs, and where it may reach. Only apps and HTML have any.
+pub fn html(block: &Block) -> Option<(&Data, &[String])> {
+    match block {
+        Block::App { html, domains, .. } => Some((html, domains)),
+        Block::Resource { mime, data, .. } if mime.split(';').next() == Some("text/html") => {
+            Some((data, &[]))
+        }
+        _ => None,
+    }
+}
+
+/// What to call a block when it's all there is to look at. The page's own cards say the same.
+pub fn name(block: &Block) -> String {
+    let last = |uri: &str| {
+        let path = uri
+            .split(['?', '#'])
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches('/');
+        decode(path.rsplit('/').next().unwrap_or(path))
+    };
+    match block {
+        Block::Image { name, .. } => name.clone().unwrap_or_else(|| "Image".into()),
+        Block::Audio { .. } => "Audio".into(),
+        Block::Resource { uri, .. } => last(uri),
+        Block::ResourceLink { name, uri, .. } => {
+            if name.is_empty() {
+                last(uri)
+            } else {
+                name.clone()
+            }
+        }
+        Block::App { uri, .. } => {
+            let name = last(uri).trim_end_matches(".html").replace(['-', '_'], " ");
+            let mut letters = name.chars();
+            letters
+                .next()
+                .map(|first| first.to_uppercase().chain(letters).collect())
+                .unwrap_or_default()
+        }
+        Block::Structured { .. } => "Data".into(),
+        Block::Text { .. } => "Text".into(),
+    }
+}
+
+/// "Loaves%20sold" as people write it. Anything that isn't text stays as it was.
+fn decode(text: &str) -> String {
+    let mut bytes = vec![];
+    let mut rest = text.as_bytes();
+    while let [first, more @ ..] = rest {
+        let hex = more.get(..2).and_then(|hex| std::str::from_utf8(hex).ok());
+        match hex
+            .filter(|_| *first == b'%')
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+        {
+            Some(byte) => {
+                bytes.push(byte);
+                rest = &more[2..];
+            }
+            None => {
+                bytes.push(*first);
+                rest = more;
+            }
+        }
+    }
+    String::from_utf8(bytes).unwrap_or_else(|_| text.to_owned())
+}
+
+/// A name for a file saved from a block.
+pub fn file_name(block: &Block) -> String {
+    let ending = |mime: &str| match mime.split(';').next().unwrap_or_default() {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/svg+xml" => "svg",
+        "text/html" => "html",
+        "text/markdown" => "md",
+        "text/csv" => "csv",
+        "application/json" => "json",
+        "application/pdf" => "pdf",
+        "audio/wav" => "wav",
+        "audio/mpeg" => "mp3",
+        _ => "txt",
+    };
+    let last = |uri: &str| {
+        uri.rsplit('/')
+            .next()
+            .filter(|name| name.contains('.'))
+            .map(str::to_owned)
+    };
+    let safe = |name: String| {
+        name.replace(['/', '\\', '\0', ':'], "-")
+            .trim_start_matches('.')
+            .to_owned()
+    };
+    match block {
+        Block::Image {
+            name: Some(name), ..
+        } if name.contains('.') => safe(name.clone()),
+        Block::Image { mime, name, .. } => safe(format!(
+            "{}.{}",
+            name.as_deref().unwrap_or("image"),
+            ending(mime)
+        )),
+        Block::Audio { mime, .. } => format!("audio.{}", ending(mime)),
+        Block::Resource { uri, mime, .. } => {
+            safe(last(uri).unwrap_or_else(|| format!("file.{}", ending(mime))))
+        }
+        Block::App { server, .. } => safe(format!("{server}.html")),
+        Block::Structured { .. } => "data.json".into(),
+        Block::Text { .. } | Block::ResourceLink { .. } => "text.txt".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_plain_secure_addresses_count() {
+        for good in [
+            "https://api.acme.dev",
+            "wss://a.b:443",
+            "https://*.acme.dev",
+        ] {
+            assert!(is_domain(good), "{good}");
+        }
+        for bad in [
+            "http://acme.dev",
+            "https://acme.dev; script-src *",
+            "https://localhost",
+            "https://a.b/path",
+            "*",
+            "https://*",
+            "https://a..b",
+            "https://a.b:",
+            "'unsafe-eval'",
+        ] {
+            assert!(!is_domain(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_frame_with_no_domains_reaches_nothing() {
+        let policy = policy(&["https://x.dev; connect-src *".into()]);
+        assert!(policy.contains("connect-src 'none'"), "{policy}");
+        assert!(policy.contains("sandbox allow-scripts allow-forms"));
+        assert!(!policy.contains("allow-same-origin"));
+        assert!(super::policy(&["https://x.dev".into()]).contains("connect-src https://x.dev;"));
+    }
+
+    #[test]
+    fn saved_files_get_sensible_names() {
+        let image = |name: Option<&str>| Block::Image {
+            mime: "image/png".into(),
+            data: Data::Text(String::new()),
+            name: name.map(str::to_owned),
+        };
+        assert_eq!(file_name(&image(None)), "image.png");
+        assert_eq!(file_name(&image(Some("shot"))), "shot.png");
+        assert_eq!(file_name(&image(Some("../../.bashrc"))), "-..-.bashrc");
+    }
+
+    #[test]
+    fn blocks_are_called_what_their_cards_call_them() {
+        let resource = |uri: &str| Block::Resource {
+            uri: uri.into(),
+            mime: "text/plain".into(),
+            data: Data::Text(String::new()),
+        };
+        assert_eq!(name(&resource("file:///work/sales.csv")), "sales.csv");
+        assert_eq!(
+            name(&resource("chart:///Loaves%20sold%20(made-up)")),
+            "Loaves sold (made-up)"
+        );
+        assert_eq!(name(&resource("file:///100%")), "100%");
+        assert_eq!(name(&resource("file:///%ff")), "%ff");
+        let app = Block::App {
+            server: "board".into(),
+            uri: "ui://board/task-list.html".into(),
+            html: Data::Text(String::new()),
+            domains: vec![],
+            input: serde_json::Value::Null,
+            result: serde_json::Value::Null,
+        };
+        assert_eq!(name(&app), "Task list");
+    }
+}

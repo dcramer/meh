@@ -1,0 +1,498 @@
+//! Holds the connection to the gateway. It runs on its own threads, so a slow
+//! network never holds up drawing.
+
+use crate::now_ms;
+use meh_link::{
+    api::{
+        ChatGptStarted, FinishChatGpt, FoundAccount, Index, MoveGateway, Moved, NewCode, News,
+        SetSecret, StartChatGpt, StartThread, TerminalChunk, ThreadCommand, ThreadNews, WantCode,
+        WorkerCommand,
+    },
+    client::{Client, ClientError, Paired, can_reach},
+    keys::DeviceKey,
+    shared::{Change, Op, Signed, State},
+};
+use meh_proto::{
+    event::Event,
+    hlc::{Clock, Stamp},
+    id::{BlobId, DeviceId, ProfileId, ProjectId, ThreadId},
+    ui::{Shown, Tab},
+};
+use serde::{Serialize, de::DeserializeOwned};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{
+    runtime::{Handle, Runtime},
+    sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+    task::{AbortHandle, JoinHandle},
+};
+
+/// How long to wait before each try to connect again. The last one repeats.
+const WAITS: [u64; 5] = [0, 1, 2, 5, 10];
+
+/// What the connection has to say.
+#[derive(Debug)]
+pub enum Told {
+    News(News),
+    /// Not reachable. Trying again by itself.
+    Offline(String),
+    /// Trying again won't help: this device was removed, or the gateway isn't the one
+    /// it paired with.
+    Refused(String),
+    /// Another computer is the gateway now. This is how to reach it.
+    Moved(Box<Paired>),
+}
+
+/// Runs what talks to the network.
+pub struct Network(Runtime);
+
+impl Network {
+    pub fn start() -> std::io::Result<Self> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("meh-network")
+            .enable_all()
+            .build()?;
+        Ok(Self(runtime))
+    }
+
+    pub fn handle(&self) -> Handle {
+        self.0.handle().clone()
+    }
+}
+
+#[derive(Clone)]
+pub struct Link {
+    client: Client,
+    runtime: Handle,
+    clock: Arc<Mutex<Clock>>,
+}
+
+type Result<T> = std::result::Result<T, ClientError>;
+
+/// The answer to something asked. Any executor can wait for it.
+pub struct Asked<T>(JoinHandle<Result<T>>);
+
+impl<T> Future for Asked<T> {
+    type Output = Result<T>;
+
+    fn poll(
+        mut self: std::pin::Pin<&mut Self>,
+        context: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<T>> {
+        std::pin::Pin::new(&mut self.0)
+            .poll(context)
+            .map(|done| done.unwrap_or(Err(ClientError::Lost)))
+    }
+}
+
+/// Stops when it's dropped.
+pub struct Following<T> {
+    pub news: UnboundedReceiver<T>,
+    task: AbortHandle,
+}
+
+impl<T> Drop for Following<T> {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Link {
+    pub fn new(paired: Paired, key: DeviceKey, runtime: Handle) -> Result<Self> {
+        let clock = Arc::new(Mutex::new(Clock::new(paired.device)));
+        // Building the HTTP client needs a runtime around it.
+        let _guard = runtime.enter();
+        Ok(Self {
+            client: Client::new(paired, key)?,
+            runtime,
+            clock,
+        })
+    }
+
+    pub fn paired(&self) -> &Paired {
+        self.client.paired()
+    }
+
+    /// Where the gateway is, as far as this app knows.
+    pub fn address(&self) -> Option<String> {
+        self.client.addresses().into_iter().next()
+    }
+
+    /// Answers with the gateway's addresses if it has a new one, to be kept.
+    pub fn learn(&self, state: &State) -> Option<Vec<String>> {
+        self.client.learn(state)
+    }
+
+    /// For work that follows from a request, such as passing on its answer.
+    pub fn spawn(&self, work: impl Future<Output = ()> + Send + 'static) {
+        self.runtime.spawn(work);
+    }
+
+    fn device(&self) -> DeviceId {
+        self.paired().device
+    }
+
+    /// Everything the gateway has to say, from now until it's dropped.
+    pub fn follow(&self) -> Following<Told> {
+        let link = self.clone();
+        self.following(move |out| async move {
+            let mut tries = 0;
+            loop {
+                let ended = link.listen(&out, &mut tries).await;
+                let told = match &ended {
+                    ClientError::Moved(to) => Told::Moved(Box::new(link.paired().with(to))),
+                    ClientError::Refused {
+                        status: 401 | 403,
+                        message,
+                    } => Told::Refused(message.clone()),
+                    ClientError::WrongGateway { .. } => Told::Refused(ended.to_string()),
+                    _ => Told::Offline(ended.to_string()),
+                };
+                let final_word = matches!(told, Told::Refused(_) | Told::Moved(_));
+                if out.send(told).is_err() || final_word {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_secs(WAITS[tries.min(WAITS.len() - 1)])).await;
+                tries += 1;
+            }
+        })
+    }
+
+    async fn listen(&self, out: &UnboundedSender<Told>, tries: &mut usize) -> ClientError {
+        let mut stream = match self.client.stream::<News>("/v1/news").await {
+            Ok(stream) => stream,
+            Err(error) => return error,
+        };
+        loop {
+            match stream.next().await {
+                Ok(news) => {
+                    *tries = 0;
+                    match &news {
+                        News::All { index } => self.observe(index.newest),
+                        News::State { newest, .. } => self.observe(*newest),
+                        News::Moved { to } => return ClientError::Moved(to.clone()),
+                        _ => {}
+                    }
+                    if out.send(Told::News(news)).is_err() {
+                        return ClientError::Lost;
+                    }
+                }
+                // News this version can't read is skipped: the gateway may be newer.
+                Err(ClientError::Unreadable(_)) => {}
+                Err(error) => return error,
+            }
+        }
+    }
+
+    fn observe(&self, newest: Option<Stamp>) {
+        if let Some(newest) = newest {
+            let _ = self.clock.lock().unwrap().observe(newest, now_ms());
+        }
+    }
+
+    /// One thread's events after `after`, in order and with none missing, for as long
+    /// as this is held.
+    pub fn follow_thread(&self, thread: ThreadId, after: u64) -> Following<ThreadNews> {
+        let link = self.clone();
+        self.following(move |out| async move {
+            let (mut after, mut tries) = (after, 0);
+            loop {
+                let path = format!("/v1/threads/{thread}/events?after={after}");
+                match link.client.stream::<ThreadNews>(&path).await {
+                    Ok(mut stream) => loop {
+                        let news = match stream.next().await {
+                            Ok(news) => news,
+                            Err(ClientError::Unreadable(_)) => continue,
+                            Err(_) => break,
+                        };
+                        tries = 0;
+                        if let ThreadNews::Event { event } = &news {
+                            after = after.max(event.seq);
+                        }
+                        let gone = matches!(news, ThreadNews::Gone);
+                        if out.send(news).is_err() || gone {
+                            return;
+                        }
+                    },
+                    Err(ClientError::Refused { status: 404, .. }) => {
+                        let _ = out.send(ThreadNews::Gone);
+                        return;
+                    }
+                    Err(_) => {}
+                }
+                tokio::time::sleep(Duration::from_secs(WAITS[tries.min(WAITS.len() - 1)])).await;
+                tries += 1;
+            }
+        })
+    }
+
+    /// What a terminal has shown so far, then what it shows next. Ends when it closes.
+    pub fn follow_terminal(&self, worker: DeviceId, terminal: String) -> Following<TerminalChunk> {
+        let link = self.clone();
+        self.following(move |out| async move {
+            let mut seen = 0;
+            loop {
+                // The stream first, so nothing falls between it and the replay.
+                let path = format!("/v1/terminals/{terminal}");
+                let Ok(mut stream) = link.client.stream::<TerminalChunk>(&path).await else {
+                    return;
+                };
+                let read = WorkerCommand::Terminal {
+                    terminal: terminal.clone(),
+                    action: meh_link::api::TerminalAction::Read,
+                };
+                let Ok(so_far) = link.ask_worker_now::<TerminalChunk>(worker, &read).await else {
+                    // It has already closed.
+                    let bytes = meh_link::pairing::Bytes(vec![]);
+                    let _ = out.send(TerminalChunk { at: seen, bytes });
+                    return;
+                };
+                if !pass_on(so_far, &mut seen, &out) {
+                    return;
+                }
+                while let Ok(chunk) = stream.next().await {
+                    let closed = chunk.bytes.0.is_empty();
+                    if closed {
+                        let _ = out.send(chunk);
+                        return;
+                    }
+                    if !pass_on(chunk, &mut seen, &out) {
+                        return;
+                    }
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        })
+    }
+
+    fn following<T: Send + 'static, F: Future<Output = ()> + Send + 'static>(
+        &self,
+        run: impl FnOnce(UnboundedSender<T>) -> F,
+    ) -> Following<T> {
+        let (out, news) = unbounded_channel();
+        let task = self.runtime.spawn(run(out)).abort_handle();
+        Following { news, task }
+    }
+
+    // Asking for things.
+
+    fn ask<T: Send + 'static>(
+        &self,
+        work: impl Future<Output = Result<T>> + Send + 'static,
+    ) -> Asked<T> {
+        Asked(self.runtime.spawn(work))
+    }
+
+    fn post<T: DeserializeOwned + Send + 'static>(
+        &self,
+        path: String,
+        body: impl Serialize + Send + Sync + 'static,
+    ) -> Asked<T> {
+        let client = self.client.clone();
+        self.ask(async move { client.post(&path, &body).await })
+    }
+
+    fn get<T: DeserializeOwned + Send + 'static>(&self, path: String) -> Asked<T> {
+        let client = self.client.clone();
+        self.ask(async move { client.get(&path).await })
+    }
+
+    /// Change what every device shares. Each change is signed by this device (GW11).
+    pub fn change(&self, ops: Vec<Op>) -> Asked<()> {
+        let signed: Vec<Signed> = {
+            let mut clock = self.clock.lock().unwrap();
+            let sign = |op| {
+                Signed::new(
+                    &Change {
+                        stamp: clock.tick(now_ms()),
+                        op,
+                    },
+                    self.client.key(),
+                )
+            };
+            ops.into_iter().map(sign).collect()
+        };
+        self.post("/v1/changes".into(), signed)
+    }
+
+    pub fn index(&self) -> Asked<Index> {
+        self.get("/v1/index".into())
+    }
+
+    /// Make another computer the gateway. When it's done, [`Told::Moved`] says so.
+    pub fn move_gateway(&self, to: DeviceId, name: String) -> Asked<Moved> {
+        let client = self.client.clone();
+        self.ask(async move {
+            let path = format!("/v1/workers/{to}");
+            let there: Moved = client.post(&path, &WorkerCommand::CouldHost).await?;
+            // Or this app would lock itself out.
+            if !can_reach(&there.addresses).await {
+                let at = there.addresses.join(" or ");
+                let message = format!("this app can't reach {name} at {at}, so nothing changed");
+                return Err(ClientError::Refused { status: 0, message });
+            }
+            client.post("/v1/gateway", &MoveGateway { to }).await
+        })
+    }
+
+    pub fn new_code(&self) -> Asked<NewCode> {
+        self.post("/v1/codes".into(), WantCode::default())
+    }
+
+    /// Let in a computer that made up its own code (AD3).
+    pub fn accept_code(&self, code: String) -> Asked<()> {
+        self.post("/v1/codes".into(), WantCode { code: Some(code) })
+    }
+
+    pub fn start_thread(&self, start: StartThread) -> Asked<ThreadId> {
+        self.post("/v1/threads".into(), start)
+    }
+
+    pub fn tell_thread(
+        &self,
+        thread: ThreadId,
+        command: ThreadCommand,
+    ) -> Asked<serde_json::Value> {
+        self.post(format!("/v1/threads/{thread}"), command)
+    }
+
+    pub fn tabs(&self, thread: ThreadId) -> Asked<Vec<Tab>> {
+        self.post(format!("/v1/threads/{thread}"), ThreadCommand::Panels)
+    }
+
+    pub fn panel(
+        &self,
+        thread: ThreadId,
+        panel: String,
+        action: serde_json::Value,
+    ) -> Asked<Shown> {
+        self.post(
+            format!("/v1/threads/{thread}"),
+            ThreadCommand::Panel { panel, action },
+        )
+    }
+
+    pub fn fetch(
+        &self,
+        thread: ThreadId,
+        fetch: meh_link::api::Fetch,
+    ) -> Asked<meh_link::api::Fetched> {
+        self.post(
+            format!("/v1/threads/{thread}"),
+            ThreadCommand::Fetch { fetch },
+        )
+    }
+
+    pub fn events(&self, thread: ThreadId, after: u64) -> Asked<Vec<Event>> {
+        self.get(format!("/v1/threads/{thread}/log?after={after}&limit=1000"))
+    }
+
+    pub fn blob(&self, thread: ThreadId, blob: BlobId) -> Asked<(String, Vec<u8>)> {
+        let client = self.client.clone();
+        self.ask(async move {
+            client
+                .bytes(&format!("/v1/threads/{thread}/blobs/{blob}"))
+                .await
+        })
+    }
+
+    pub fn ask_worker<T: DeserializeOwned + Send + 'static>(
+        &self,
+        worker: DeviceId,
+        command: WorkerCommand,
+    ) -> Asked<T> {
+        self.post(format!("/v1/workers/{worker}"), command)
+    }
+
+    /// For one of a project's MCP servers. The gateway keeps it.
+    pub fn set_secret(&self, project: ProjectId, name: String, value: String) -> Asked<()> {
+        let path = format!("/v1/projects/{project}/secrets");
+        self.post(path, SetSecret { name, value })
+    }
+
+    /// The page to open for signing in with ChatGPT, which comes back to `redirect`.
+    pub fn begin_chatgpt(
+        &self,
+        redirect: String,
+        again: Option<ProfileId>,
+    ) -> Asked<ChatGptStarted> {
+        self.post("/v1/chatgpt".into(), StartChatGpt { redirect, again })
+    }
+
+    pub fn finish_chatgpt(&self, back: String, worker: DeviceId) -> Asked<FoundAccount> {
+        let finish = FinishChatGpt { back, worker };
+        self.post("/v1/chatgpt/finish".into(), finish)
+    }
+
+    /// Run something else there, such as waiting for a browser.
+    pub fn run<T: Send + 'static>(
+        &self,
+        work: impl Future<Output = Result<T>> + Send + 'static,
+    ) -> Asked<T> {
+        self.ask(work)
+    }
+
+    async fn ask_worker_now<T: DeserializeOwned>(
+        &self,
+        worker: DeviceId,
+        command: &WorkerCommand,
+    ) -> Result<T> {
+        self.client
+            .post(&format!("/v1/workers/{worker}"), command)
+            .await
+    }
+
+    pub fn is_own(&self, device: DeviceId) -> bool {
+        device == self.device()
+    }
+}
+
+/// Send only what hasn't been sent. False once nobody is listening.
+fn pass_on(chunk: TerminalChunk, seen: &mut u64, out: &UnboundedSender<TerminalChunk>) -> bool {
+    let end = chunk.at + chunk.bytes.0.len() as u64;
+    if end <= *seen {
+        return true;
+    }
+    let skip = seen.saturating_sub(chunk.at) as usize;
+    let fresh = TerminalChunk {
+        at: chunk.at.max(*seen),
+        bytes: meh_link::pairing::Bytes(chunk.bytes.0[skip..].to_vec()),
+    };
+    *seen = end;
+    out.send(fresh).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_link::pairing::Bytes;
+
+    #[test]
+    fn a_terminal_shows_each_byte_once() {
+        let (out, mut shown) = unbounded_channel();
+        let mut seen = 0;
+        let mut say = |at, text: &str| {
+            assert!(pass_on(
+                TerminalChunk {
+                    at,
+                    bytes: Bytes(text.into())
+                },
+                &mut seen,
+                &out
+            ));
+        };
+        say(0, "hello");
+        say(0, "hel");
+        say(3, "lo, you");
+        say(10, "!");
+        let mut text = String::new();
+        while let Ok(chunk) = shown.try_recv() {
+            assert_eq!(chunk.at as usize, text.len());
+            text += std::str::from_utf8(&chunk.bytes.0).unwrap();
+        }
+        assert_eq!(text, "hello, you!");
+    }
+}

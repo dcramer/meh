@@ -1,0 +1,17 @@
+[package]
+name = "meh-client"
+description = "What an app knows and does, apart from drawing it"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+meh-link.workspace = true
+meh-proto.workspace = true
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+mehd = { path = "../mehd" }
