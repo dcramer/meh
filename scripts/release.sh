@@ -1,0 +1,46 @@
+#!/bin/sh
+# Puts a release together: scripts/release.sh <key.pem> <folder> <mehd-system-chip>...
+#
+# Build the programs first, with the public key inside, or they'll never update:
+#
+#   MEH_RELEASE_KEY=$(scripts/release.sh --public key.pem) cargo build --release -p mehd
+#
+# The folder is what https://meh.tools/releases serves, and its `install` is what
+# https://meh.tools/install serves. Make a key once, and keep it somewhere safe:
+#
+#   openssl ecparam -name prime256v1 -genkey -noout -out key.pem
+
+set -eu
+here=$(dirname "$0")
+
+public() { openssl ec -in "$1" -pubout 2> /dev/null | sed '/-----/d' | tr -d '\n'; }
+
+if [ "${1:-}" = --public ]; then
+  public "$2"
+  exit
+fi
+
+key=$1
+to=$2
+shift 2
+version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' "$here/../Cargo.toml")
+[ -n "$version" ] || { echo "couldn't find the version in Cargo.toml" >&2; exit 1; }
+
+folder="$to/$version"
+mkdir -p "$folder"
+list="$folder/release.txt"
+echo "mehd $version" > "$list"
+for program in "$@"; do
+  name=$(basename "$program")
+  case "$name" in
+    mehd-linux-x64 | mehd-linux-arm64 | mehd-darwin-x64 | mehd-darwin-arm64) ;;
+    *) echo "$name isn't a name mehd looks for" >&2; exit 1 ;;
+  esac
+  cp "$program" "$folder/$name"
+  (cd "$folder" && { sha256sum "$name" 2> /dev/null || shasum -a 256 "$name"; }) >> "$list"
+done
+openssl dgst -sha256 -sign "$key" -out "$list.sig" "$list"
+sed "s|@KEY@|$(public "$key")|" "$here/install.sh" > "$to/install"
+# Last, because this is what makes everyone take it.
+echo "$version" > "$to/latest"
+echo "$to has mehd $version"

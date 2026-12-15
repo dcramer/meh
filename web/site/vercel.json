@@ -1,0 +1,32 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "redirects": [
+    {
+      "source": "/install",
+      "destination": "https://github.com/dcramer/meh/releases/latest/download/install",
+      "permanent": false
+    },
+    {
+      "source": "/releases/latest",
+      "destination": "https://github.com/dcramer/meh/releases/latest/download/latest",
+      "permanent": false
+    },
+    {
+      "source": "/releases/:version(\\d+\\.\\d+\\.\\d+)/:file",
+      "destination": "https://github.com/dcramer/meh/releases/download/v:version/:file",
+      "permanent": false
+    },
+    {
+      "source": "/download",
+      "destination": "https://github.com/dcramer/meh/releases/latest",
+      "permanent": false
+    }
+  ],
+  "headers": [
+    {
+      "source": "/assets/(.*)",
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+    }
+  ]
+}

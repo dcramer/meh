@@ -1,0 +1,93 @@
+@import "@fontsource/atkinson-hyperlegible-next/latin-400.css";
+@import "@fontsource/atkinson-hyperlegible-next/latin-600.css";
+@import "@fontsource/atkinson-hyperlegible-next/latin-700.css";
+@import "@fontsource/atkinson-hyperlegible-mono/latin-400.css";
+
+/* The app's colours, from web/conversation/src/style.css. */
+:root {
+  color-scheme: light dark;
+  --ink: light-dark(#ffffff, #161719);
+  --raise: light-dark(#e8e7e3, #1f2024);
+  --deep: light-dark(#f3f2ef, #101113);
+  --text: light-dark(#1b1c1e, #eceae6);
+  --code: light-dark(#333438, #cfcdc8);
+  --quiet: light-dark(#5e5c57, #a3a19c);
+  --faint: light-dark(#73716b, #85837e);
+  --focus: light-dark(#1b5e80, #bfd8ea);
+  --sans: "Atkinson Hyperlegible Next", system-ui, sans-serif;
+  --mono: "Atkinson Hyperlegible Mono", ui-monospace, monospace;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100svh;
+  padding: clamp(20px, 3.2vw, 40px);
+  display: flex;
+  flex-direction: column;
+  background: var(--ink);
+  color: var(--text);
+  font: 17px/1.5 var(--sans);
+}
+
+header { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
+
+main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: clamp(28px, 3.4vw, 40px);
+  padding: 56px 0;
+}
+
+h1 { margin: 0; font-size: clamp(60px, 13vw, 176px); line-height: 0.9; letter-spacing: -0.04em; font-weight: 700; }
+p { margin: 0; max-width: 31em; font-size: clamp(19px, 2vw, 25px); line-height: 1.45; color: var(--quiet); text-wrap: pretty; }
+
+.get { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+.download {
+  display: inline-flex;
+  align-items: center;
+  height: 52px;
+  padding: 0 24px;
+  border-radius: 10px;
+  background: var(--text);
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+.command {
+  display: inline-flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 52px;
+  max-width: 100%;
+  padding: 4px 4px 4px 18px;
+  border-radius: 10px;
+  background: var(--deep);
+}
+code { font: 15px/1.5 var(--mono); color: var(--code); overflow-wrap: anywhere; }
+.command:has([hidden]) { padding-right: 18px; }
+button {
+  min-width: 76px;
+  height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--raise);
+  color: var(--text);
+  font: 600 14px var(--sans);
+  cursor: pointer;
+}
+
+footer { font-size: 14.5px; color: var(--faint); }
+
+/* So the address in the command stays on one line. */
+@media (max-width: 480px) {
+  .command { gap: 8px; padding-left: 14px; }
+  code { font-size: 13px; }
+}
