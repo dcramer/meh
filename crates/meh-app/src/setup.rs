@@ -1126,7 +1126,7 @@ impl Shell {
             .gap(px(18.))
             .child(
                 div()
-                    .text_size(px(16.))
+                    .text_size(px(15.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
@@ -1523,7 +1523,7 @@ pub fn trouble_line(trouble: &str, cx: &App) -> AnyElement {
         .flex()
         .gap(px(8.))
         .items_start()
-        .text_size(px(13.5))
+        .text_size(px(13.))
         .role(Role::Alert)
         .child(
             div()
@@ -1552,7 +1552,7 @@ pub fn terminal_box(terminal: Entity<Terminal>) -> AnyElement {
 pub fn text(words: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .text_color(look(cx).quiet)
-        .text_size(px(14.))
+        .text_size(px(13.))
         .line_height(relative(1.5))
         .child(words.into())
 }
@@ -1605,7 +1605,7 @@ fn answer(
                 .child(
                     div()
                         .text_color(look.quiet)
-                        .text_size(px(13.5))
+                        .text_size(px(13.))
                         .line_height(relative(1.45))
                         .child(detail.to_owned()),
                 ),

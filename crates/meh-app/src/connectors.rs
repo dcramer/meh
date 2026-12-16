@@ -85,7 +85,7 @@ impl Shell {
         let mut content = vec![Head::new("Connectors").action(add).render()];
         content.push(if rows.is_empty() {
             let words = "Give your agents more tools. A connector is an MCP server you add once.";
-            ui::quiet(words, cx).text_size(px(14.)).into_any_element()
+            ui::quiet(words, cx).text_size(px(13.)).into_any_element()
         } else {
             group(rows)
         });

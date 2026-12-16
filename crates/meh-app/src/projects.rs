@@ -31,7 +31,7 @@ impl Shell {
         let rows: Vec<_> = rows.collect();
         let list = if rows.is_empty() {
             ui::quiet("A project is a git repository that agents work on.", cx)
-                .text_size(px(14.))
+                .text_size(px(13.))
                 .into_any_element()
         } else {
             group(rows)
@@ -67,7 +67,7 @@ impl Shell {
         let from = if project.remote.is_some() {
             mono(from).text_color(look(cx).quiet).into_any_element()
         } else {
-            ui::quiet(from, cx).text_size(px(14.)).into_any_element()
+            ui::quiet(from, cx).text_size(px(13.)).into_any_element()
         };
         let more = ui::more("project", &self.spots, &self.holes, cx)
             .bg(look(cx).raise_2)

@@ -2,9 +2,9 @@ import { drawCard } from "./cards.ts";
 import { el } from "./dom.ts";
 import { Tiles } from "./gallery.ts";
 import { type ItemView, type ViewContext, row } from "./item-view.ts";
-import { type Item, type ItemOf, type Placed, type Turn, isPicture } from "./items.ts";
+import { type Item, type ItemOf, type Placed, isPicture } from "./items.ts";
 import { MarkdownView, copyButton } from "./markdown-view.ts";
-import { clock } from "./time.ts";
+import { clock, fully } from "./time.ts";
 
 const LINES_BEFORE_CUT = 12;
 
@@ -19,17 +19,17 @@ export class MessageView implements ItemView {
   #said = "";
   #yours: boolean;
 
-  constructor(item: ItemOf<"message" | "said" | "reply">, turn: Turn, context: ViewContext) {
+  constructor(item: ItemOf<"message" | "said" | "reply">, context: ViewContext) {
     this.#context = context;
     this.#key = item.key;
     this.#yours = item.is === "message";
-    this.el = row(item, item.is === "message", ...from(item), this.#words);
+    this.el = row(item, ...from(item), this.#words);
     this.el.classList.add(item.is === "message" ? "you" : "agent");
     this.el.firstElementChild!.append(copyButton(context.send, () => this.#said, "Copy message"));
-    this.update(item, turn);
+    this.update(item);
   }
 
-  update(item: Item, turn: Turn) {
+  update(item: Item) {
     const { content, ...what } = item as ItemOf<"message" | "said" | "reply">;
     const texts = content.flatMap(({ block }) => (block.type === "text" ? [block.text] : []));
     this.#said = texts.join("\n\n");
@@ -42,7 +42,9 @@ export class MessageView implements ItemView {
       }
       view.update(text, what.is === "said" && what.live);
     });
-    if (what.is === "reply" || (item === turn.answer && turn.state === "done")) this.el.querySelector("time")!.textContent = clock(what.at);
+    const when = this.el.querySelector("time")!;
+    when.textContent = clock(what.at);
+    when.title = fully(what.at);
     this.#attach(content.filter(({ block }) => block.type !== "text"));
   }
 

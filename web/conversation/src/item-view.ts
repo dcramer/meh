@@ -27,8 +27,8 @@ export interface ItemView {
   tick?(now: number): void;
 }
 
-export function row(item: { key: string; at: number }, timed: boolean, ...what: (Node | false)[]): HTMLElement {
-  const when = el("time", { title: fully(item.at) }, timed && clock(item.at));
+export function row(item: { key: string; at: number }, ...what: (Node | false)[]): HTMLElement {
+  const when = el("time", { title: fully(item.at) }, clock(item.at));
   return el("div", { class: "entry", key: item.key }, el("div", { class: "when" }, when), el("div", { class: "what" }, ...what));
 }
 
@@ -121,7 +121,7 @@ export class CardView implements ItemView {
 
   constructor(item: ItemOf<"card">, context: ViewContext) {
     const { block, ref } = item.placed;
-    this.el = row(item, false, drawCard(block, ref, drawParts(words.madeBy(item.by), context.send), context));
+    this.el = row(item, drawCard(block, ref, drawParts(words.madeBy(item.by), context.send), context));
   }
 
   update() {}
@@ -136,7 +136,7 @@ export class PlanView implements ItemView {
 
   constructor(item: ItemOf<"plan">, { send }: ViewContext) {
     this.#send = send;
-    this.el = row(item, false, this.#list);
+    this.el = row(item, this.#list);
     this.update(item);
   }
 

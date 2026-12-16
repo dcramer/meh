@@ -47,6 +47,7 @@ export interface Page {
   capabilities(capabilities: Capabilities): void;
   names(names: Names): void;
   inset(bottom: number): void;
+  round(corner: boolean): void;
   place(computer: string | null): void;
   reply(text: string): void;
   latest(): void;

@@ -467,7 +467,7 @@ impl Shell {
                 div()
                     .flex_none()
                     .text_color(look.quiet)
-                    .text_size(px(12.5))
+                    .text_size(px(12.))
                     .child(words::ago(touched_ms, now))
             });
             let is_next = at == 0 && !typed.trim().is_empty();

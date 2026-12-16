@@ -593,6 +593,14 @@ impl Shell {
         .detach();
     }
 
+    fn bleed(&self) -> Pixels {
+        if self.room.get() <= px(520.) {
+            px(10.)
+        } else {
+            px(12.)
+        }
+    }
+
     pub fn margin(&self) -> Pixels {
         if self.room.get() <= px(520.) {
             px(16.)
@@ -655,11 +663,6 @@ impl Shell {
             Some((_, Room::Out { until_ms })) => Some(until_ms),
             _ => None,
         };
-        let focused = self
-            .composer
-            .field
-            .focus_handle(cx)
-            .contains_focused(window, cx);
         let send = div()
             .id("send")
             .role(Role::Button)
@@ -705,7 +708,9 @@ impl Shell {
                 }))
         });
         let place = self.chips.clone();
-        let margin = self.margin();
+        let bleed = self.bleed();
+        let margin = self.margin() - bleed;
+        let widest = px(700.) + bleed * 2.;
         let chips = div()
             .flex()
             .items_center()
@@ -743,17 +748,15 @@ impl Shell {
             .flex_col()
             .gap(px(10.))
             .w_full()
-            .max_w(px(700.))
+            .max_w(widest)
             .relative()
             .rounded(px(12.))
-            .border_1()
-            .border_color(if focused { look.line } else { look.raise })
             .bg(look.raise)
-            .p(px(10.))
+            .p(px(11.))
             .children(self.render_attached(cx))
             .child(
                 div()
-                    .mx(px(-5.))
+                    .mx(bleed - px(21.))
                     .text_size(px(15.))
                     .line_height(px(23.))
                     .child(field)
@@ -772,7 +775,7 @@ impl Shell {
             .items_center()
             .w_full()
             .px(margin)
-            .pb(margin.min(px(18.)))
+            .pb(margin)
             .pt(px(4.))
             .children(notice.map(|words| {
                 div()
@@ -781,7 +784,7 @@ impl Shell {
                     .items_center()
                     .gap(px(8.))
                     .w_full()
-                    .max_w(px(700.))
+                    .max_w(widest)
                     .px(px(12.))
                     .py(px(6.))
                     .bg(look.ink)
@@ -829,7 +832,7 @@ impl Shell {
                     .px(px(6.))
                     .rounded(px(8.))
                     .bg(look.raise_2)
-                    .text_size(px(12.5))
+                    .text_size(px(12.))
                     .child(picture.unwrap_or_else(|| {
                         ui::icon("file").text_color(look.quiet).into_any_element()
                     }))

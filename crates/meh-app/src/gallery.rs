@@ -355,7 +355,7 @@ impl Render for Gallery {
             .bg(look.ink)
             .text_color(look.text)
             .font_family(look::SANS)
-            .text_size(px(14.))
+            .text_size(px(13.))
             .flex()
             .flex_col()
             .child(self.controls(cx).p(px(24.)).pb(px(14.)))

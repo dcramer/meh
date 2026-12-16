@@ -37,7 +37,7 @@ impl Render for Dragged {
             .rounded(px(6.))
             .bg(look.raise_3)
             .text_color(look.text)
-            .text_size(px(13.5))
+            .text_size(px(13.))
             .child(self.title.clone())
     }
 }
@@ -93,7 +93,7 @@ impl Shell {
             .w(px(252.))
             .h_full()
             .bg(look.rail)
-            .text_size(px(13.5))
+            .text_size(px(13.))
             .child(
                 div().px(px(8.)).pt(px(6.)).pb(px(10.)).child(
                     line(
@@ -166,7 +166,7 @@ impl Shell {
             .w(px(252.))
             .h_full()
             .bg(look.rail)
-            .text_size(px(13.5))
+            .text_size(px(13.))
             .child(
                 div().px(px(8.)).pt(px(6.)).pb(px(4.)).child(
                     line("new", "plus", "New thread", &shortcut("N"), new, cx)
@@ -232,7 +232,7 @@ impl Shell {
             .pl(px(9.))
             .pr(px(3.))
             .text_color(look.quiet)
-            .text_size(px(12.5))
+            .text_size(px(12.))
             .font_weight(FontWeight::SEMIBOLD)
             .child(
                 div()
@@ -311,7 +311,7 @@ impl Shell {
                         .flex()
                         .items_center()
                         .text_color(look.faint)
-                        .text_size(px(12.5))
+                        .text_size(px(12.))
                         .cursor_pointer()
                         .hover(|style| style.text_color(look.text))
                         .child(words)

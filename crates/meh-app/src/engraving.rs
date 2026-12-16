@@ -17,7 +17,7 @@ pub struct Sky {
 }
 
 pub const NIGHT: Sky = Sky {
-    ground: hex(0x161719),
+    ground: hex(0x191a1d),
     ink: hex(0xeceae6),
 };
 pub const DAY: Sky = Sky {

@@ -879,9 +879,13 @@ impl Shell {
                 let title = setup.map(|setup| setup.title()).unwrap_or_default();
                 Some((vec![], title.to_owned()))
             }
-            At::Thread(thread) => {
-                meh_client::path(&hub.index, thread).map(|(project, title)| (vec![project], title))
-            }
+            At::Thread(thread) => meh_client::path(&hub.index, thread).map(|(project, title)| {
+                if hidden {
+                    (vec![project], title)
+                } else {
+                    (vec![], project)
+                }
+            }),
             At::New(project) => Some((
                 vec![meh_client::project_name(&hub.index, project)],
                 "New thread".into(),
@@ -936,7 +940,7 @@ impl Shell {
             .pl(if mac { px(80.) } else { px(8.) })
             .pr(px(8.))
             .bg(look.rail)
-            .text_size(px(13.5))
+            .text_size(px(13.))
             .when(!self.is_covered(), |bar| {
                 bar.child(
                     ui::icon_button(
@@ -1004,7 +1008,7 @@ impl Shell {
                 div()
                     .flex_none()
                     .px(px(8.))
-                    .text_size(px(12.5))
+                    .text_size(px(12.))
                     .text_color(look.quiet)
                     .child(name)
             }))
@@ -1013,7 +1017,7 @@ impl Shell {
                     .id("trouble")
                     .flex_none()
                     .px(px(8.))
-                    .text_size(px(12.5))
+                    .text_size(px(12.))
                     .text_color(look.quiet)
                     .child(words)
                     .tooltip(ui::tip(why, &self.holes))
@@ -1054,7 +1058,7 @@ impl Shell {
                         .px(px(10.))
                         .rounded(px(6.))
                         .bg(look.pick)
-                        .text_size(px(12.5))
+                        .text_size(px(12.))
                         .text_color(look.quiet)
                         .cursor_pointer()
                         .hover(|style| style.bg(look.raise_3))
@@ -1367,11 +1371,15 @@ impl Render for Shell {
             let (region, holes) = (self.region.clone(), self.holes.clone());
             let (page, under) = (self.page.clone(), self.under.clone());
             let side = self.side.webs(cx);
+            let corner = !self.kept.sidebar_hidden;
             move |_: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
                 window.defer(cx, move |window, cx| {
                     let holes = holes.0.borrow();
                     if let Some(page) = page {
-                        page.update(cx, |page, _| page.set_inset(under.get()));
+                        page.update(cx, |page, _| {
+                            page.set_inset(under.get());
+                            page.set_corner(corner);
+                        });
                         let web = page.read(cx).web();
                         web.place(region.get(), &holes, window.scale_factor());
                     }
@@ -1412,7 +1420,7 @@ impl Render for Shell {
             .bg(look.rail)
             .text_color(look.text)
             .font_family(crate::look::SANS)
-            .text_size(px(14.))
+            .text_size(px(13.))
             .on_key_down(cx.listener(|shell, event: &KeyDownEvent, window, cx| {
                 let enter = event.keystroke.key == "enter" && !event.keystroke.modifiers.modified();
                 if enter
@@ -1461,7 +1469,7 @@ impl Render for Shell {
 
 pub fn heading(text: impl Into<SharedString>) -> Div {
     div()
-        .text_size(px(26.))
+        .text_size(px(22.))
         .line_height(relative(1.2))
         .font_weight(FontWeight::BOLD)
         .child(text.into())

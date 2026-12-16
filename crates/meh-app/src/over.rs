@@ -532,7 +532,7 @@ impl Shell {
                 .flex_1()
                 .min_w_0()
                 .text_color(look.faint)
-                .text_size(px(12.5))
+                .text_size(px(12.))
                 .line_height(relative(1.45))
                 .child(line.title.clone())
         } else if tall {
@@ -550,7 +550,7 @@ impl Shell {
                     words.child(
                         div()
                             .text_color(if line.off { look.faint } else { look.quiet })
-                            .text_size(px(12.5))
+                            .text_size(px(12.))
                             .line_height(relative(1.4))
                             .child(line.detail.clone()),
                     )
@@ -576,7 +576,7 @@ impl Shell {
                         .min_w_0()
                         .truncate()
                         .text_color(look.faint)
-                        .text_size(px(12.5))
+                        .text_size(px(12.))
                         .child(line.detail.clone()),
                 )
         };
@@ -615,7 +615,7 @@ impl Shell {
                     div()
                         .flex_none()
                         .text_color(if line.off { look.faint } else { look.quiet })
-                        .text_size(px(12.5))
+                        .text_size(px(12.))
                         .child(line.right.clone()),
                 )
             })
@@ -648,7 +648,7 @@ impl Shell {
             .gap(px(8.))
             .child(
                 div()
-                    .text_size(px(16.))
+                    .text_size(px(15.))
                     .font_weight(FontWeight::BOLD)
                     .child(dialog.title.clone()),
             )
@@ -722,7 +722,7 @@ impl Shell {
             .py(px(9.))
             .rounded(px(10.))
             .bg(look.raise_3)
-            .text_size(px(13.5))
+            .text_size(px(13.))
             .role(Role::Status)
             .child(div().min_w_0().child(toast.text.clone()))
             .when_some(undo, |toast, undo| {

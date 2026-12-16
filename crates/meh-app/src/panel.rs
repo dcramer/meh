@@ -613,7 +613,7 @@ impl Shell {
             }
             View::Heading { text } => ui::label(text.clone(), cx).pt(px(6.)).into_any_element(),
             View::Text { text } => div()
-                .text_size(px(13.5))
+                .text_size(px(13.))
                 .line_height(relative(1.5))
                 .child(text.clone())
                 .into_any_element(),
@@ -634,7 +634,7 @@ impl Shell {
                         .child(if is_code {
                             mono(value.clone())
                         } else {
-                            div().text_size(px(13.5)).child(value.clone())
+                            div().text_size(px(13.)).child(value.clone())
                         })
                 }))
                 .into_any_element(),
@@ -814,7 +814,7 @@ impl Shell {
         let title = if row.mono {
             mono(row.title.clone())
         } else {
-            div().text_size(px(13.5)).child(row.title.clone())
+            div().text_size(px(13.)).child(row.title.clone())
         };
         let head = div()
             .flex()
@@ -828,7 +828,7 @@ impl Shell {
                     div()
                         .flex_none()
                         .text_color(look.faint)
-                        .text_size(px(12.5))
+                        .text_size(px(12.))
                         .child(row.detail.clone()),
                 )
             })
@@ -1050,7 +1050,7 @@ pub fn render_meter(
         .gap(px(6.))
         .role(Role::Meter)
         .aria_label(label.to_owned())
-        .child(div().text_size(px(13.5)).child(label.to_owned()))
+        .child(div().text_size(px(13.)).child(label.to_owned()))
         .child(
             div()
                 .h(px(6.))

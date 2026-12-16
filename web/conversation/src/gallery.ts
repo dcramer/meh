@@ -16,7 +16,7 @@ export class GalleryView implements ItemView {
   constructor(item: ItemOf<"gallery">, context: ViewContext) {
     this.#context = context;
     this.#tiles = new Tiles(context);
-    this.el = row(item, false, el("figure", { class: "gallery" }, this.#tiles.el, this.#caption));
+    this.el = row(item, el("figure", { class: "gallery" }, this.#tiles.el, this.#caption));
     this.update(item);
   }
 

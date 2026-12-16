@@ -1,11 +1,10 @@
 import { el, setIcon } from "./dom.ts";
-import { type ItemView, type ViewContext, drawParts } from "./item-view.ts";
+import { type ItemView, type ViewContext, drawParts, row } from "./item-view.ts";
 import type { Item, ItemOf } from "./items.ts";
 import { MarkdownView, type Send, drawSaid } from "./markdown-view.ts";
 import { arrive } from "./motion.ts";
 import type { Id } from "./proto.ts";
 import { looksSecret } from "./secret.ts";
-import { clock, fully } from "./time.ts";
 import * as words from "./words.ts";
 
 export class QuestionView implements ItemView {
@@ -30,8 +29,7 @@ export class QuestionView implements ItemView {
     if (answer === "open") {
       if (this.card) return this.card.rename(agent);
       this.card = new QuestionCard(asked, agent, send);
-      const when = el("time", { title: fully(asked.at) }, clock(asked.at));
-      return this.el.replaceChildren(el("div", { class: "entry" }, el("div", { class: "when" }, when), el("div", { class: "what" }, this.card.el)));
+      return this.el.replaceChildren(row(asked, this.card.el));
     }
     const mark = el("span", { class: "mark" });
     setIcon(mark, answer !== "dropped" ? "done" : "note");
@@ -50,10 +48,9 @@ export class QuestionCard {
   #id: Id;
   #send: Send;
   #options: HTMLElement;
-  #hint = el("p", { class: "small" });
+  #hint = el("p", { class: "hint" });
   #warning = el("div", { class: "warning", hidden: true });
   #usual: string;
-  #title = el("span");
   #pick = el("span", { class: "pick" });
 
   constructor(entry: ItemOf<"question">, agent: string, send: Send) {
@@ -77,8 +74,7 @@ export class QuestionCard {
     this.el = el(
       "div",
       { class: "question" },
-      el("p", { class: "small" }, el("span", { class: "needs-you" }), this.#title),
-      question.el,
+      el("div", { class: "asks" }, el("span", { class: "needs-you" }), question.el),
       entry.choices.length > 0 && this.#options,
       this.#hint,
       this.#warning,
@@ -88,8 +84,7 @@ export class QuestionCard {
   }
 
   rename(agent: string) {
-    this.#title.textContent = `${agent} needs you`;
-    this.el.setAttribute("aria-label", this.#title.textContent);
+    this.el.setAttribute("aria-label", `${agent} needs you`);
     this.#pick.textContent = `${agent}'s pick`;
   }
 

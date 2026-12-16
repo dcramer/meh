@@ -204,7 +204,7 @@ impl LicenseList {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(12.5))
+                            .text_size(px(12.))
                             .text_color(look.faint)
                             .child(package.version.as_str()),
                     )
@@ -237,7 +237,7 @@ impl LicenseList {
                 .children(note.map(|note| ui::quiet(note, cx).text_color(look.text)))
                 .children(LICENSES.texts(package).map(|text| {
                     div()
-                        .text_size(px(12.5))
+                        .text_size(px(12.))
                         .line_height(relative(1.5))
                         .text_color(look.quiet)
                         .child(without_centering(text))

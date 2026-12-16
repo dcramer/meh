@@ -40,7 +40,7 @@ impl Shell {
         content.push(if cards.is_empty() {
             let words = "A profile is an agent and the account it uses, such as Claude with your work account.";
             ui::quiet(words, cx)
-                .text_size(px(14.))
+                .text_size(px(13.))
                 .line_height(relative(1.5))
                 .into_any_element()
         } else {
@@ -102,7 +102,7 @@ impl Shell {
                     .min_w(px(200.))
                     .child(
                         div()
-                            .text_size(px(16.))
+                            .text_size(px(15.))
                             .line_height(relative(1.3))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(profile.name.clone()),
@@ -159,7 +159,7 @@ impl Shell {
         let who = words::account(profile.harness, &profile.account);
         let mut head = Head::new(profile.name.clone())
             .lead(big_tile(profile.harness, cx))
-            .about(ui::quiet(who, cx).text_size(px(14.)));
+            .about(ui::quiet(who, cx).text_size(px(13.)));
         if let Some(sign_in) = sign_in {
             head = head.action(sign_in);
         }

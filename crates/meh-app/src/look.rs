@@ -38,21 +38,21 @@ pub const SLAB: &str = "Besley";
 
 const DARK: Look = Look {
     dark: true,
-    ink: hex(0x161719),
-    rail: hex(0x111214),
-    panel: hex(0x1b1c20),
-    pick: hex(0x1f2024),
-    raise: hex(0x1f2024),
-    raise_2: hex(0x26272b),
-    raise_3: hex(0x2e3035),
-    pop: hex(0x232428),
+    ink: hex(0x191a1d),
+    rail: hex(0x0c0d0e),
+    panel: hex(0x1e1f22),
+    pick: hex(0x202125),
+    raise: hex(0x232428),
+    raise_2: hex(0x2c2d32),
+    raise_3: hex(0x35373c),
+    pop: hex(0x26272b),
     tile: hex(0x3d3f45),
     bar: hex(0x5b5d64),
-    line: hex(0x34363b),
-    deep: hex(0x101113),
-    text: hex(0xeceae6),
+    line: hex(0x303237),
+    deep: hex(0x111214),
+    text: hex(0xf1efeb),
     quiet: hex(0xa3a19c),
-    faint: hex(0x85837e),
+    faint: hex(0x8f8d88),
     code: hex(0xcfcdc8),
     needs_you: hex(0xf0b341),
     running: hex(0x7cc4dc),
@@ -67,20 +67,20 @@ const DARK: Look = Look {
 const LIGHT: Look = Look {
     dark: false,
     ink: hex(0xffffff),
-    rail: hex(0xf3f2ef),
-    panel: hex(0xf6f5f2),
-    pick: hex(0xe4e2dd),
-    raise: hex(0xf3f2ef),
-    raise_2: hex(0xe8e7e3),
-    raise_3: hex(0xdddbd6),
+    rail: hex(0xebe9e5),
+    panel: hex(0xf8f7f5),
+    pick: hex(0xdedcd6),
+    raise: hex(0xf4f3f0),
+    raise_2: hex(0xe8e6e1),
+    raise_3: hex(0xdddbd5),
     pop: hex(0xffffff),
-    tile: hex(0xcfcdc7),
+    tile: hex(0xd3d1cb),
     bar: hex(0xaeaca5),
-    line: hex(0xd6d4ce),
+    line: hex(0xdcdad4),
     deep: hex(0xf7f6f4),
     text: hex(0x1b1c1e),
     quiet: hex(0x5e5c57),
-    faint: hex(0x73716b),
+    faint: hex(0x65635d),
     code: hex(0x333438),
     needs_you: hex(0xb87503),
     running: hex(0x1b7a99),
@@ -151,7 +151,7 @@ pub fn apply(choice: prefs::Look, cx: &mut App) {
     Theme::update(cx, |theme| {
         theme.font_family = SANS.into();
         theme.mono_font_family = MONO.into();
-        theme.font_size = px(15.5);
+        theme.font_size = px(15.);
         theme.radius = px(6.);
         theme.radius_lg = px(10.);
         theme.focus_ring = false;

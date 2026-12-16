@@ -340,8 +340,8 @@ Product rules, in the order you meet them.
 - **H3** **Flat where it can be.** Project names are section labels. Threads sit directly under
   them, not indented. Subthreads indent one step with a guide line and collapse when they
   finish. Deeper levels are listed under their top-level thread rather than indenting further.
-- **H4** **Status lives on threads.** PR number, checks and "needs you" show on the thread row,
-  never on the project.
+- **H4** **Status lives on threads.** PR number, checks and the "needs you" dot show on the
+  thread row, never on the project.
 - **H5** **Pinned threads come first,** in a Pinned group above every project, with their
   project named beside them. Pin from the row menu or by dragging. Pinned threads never archive
   on their own (R5).
@@ -367,8 +367,12 @@ Thread view
 
 The side panel starts closed; the icons on the right open Changes, Terminal, Preview, Files and
 Info. The button at the far left hides the sidebar (⌘\), and then the top bar shows how many
-threads need you. The header carries the thread's state, and the agent's words are the
-brightest text on the page.
+threads need you. The top bar names the project, and the thread too while the sidebar
+is hidden. The header carries the thread's state. Everything in the conversation starts at one
+left edge, which the composer shares. Pointing at a message shows its time and Copy.
+
+Once a thread has started, the composer keeps the chip you can still change, the model. The
+profile's stays while it has a limit to show, and the computer's when there's more than one.
 
 Pinned threads, row actions, and usage
 
@@ -681,7 +685,8 @@ color only when something happened.
 - **V2** **Type does the work, not boxes.** Hierarchy comes from size and weight. Areas are
   separated by a change of background, not by lines.
 - **V3** **A border means a boundary that matters.** Only an inline app (someone else's UI,
-  running sandboxed), a dialog or popover, and a focused input get one.
+  running sandboxed), a dialog or popover, and a field in a form get one. The composer doesn't:
+  its background is enough, and it nearly always has the cursor.
 - **V4** **Monospace is for machine text only:** code, file paths, commands and diffs. Never
   labels, times or metadata.
 - **V5** **Activity reads as sentences.** "Read 1 file, found 7 callers, edited refresh.rs"
@@ -697,19 +702,25 @@ One family with a matching mono: Atkinson Hyperlegible Next and Mono, from the B
 Institute. Easily confused characters (B and 8; 1, l and I) are drawn differently, which
 matters in code, paths and branch names.
 
-- Thread title · Fix token refresh race · 26 / bold
+- Title · Fix token refresh race · 22 / bold
+- Heading in a reply · What changed · 18 / bold
 - Conversation · The refresh path has no guard. · 15 / 1.6
-- Interface · Bump sqlx to 0.9 · 13.5
-- Code · auth/refresh.rs B8 Il1 · 13 mono
-- Small · Started 14 minutes ago · 12
+- Interface · Bump sqlx to 0.9 · 13
+- Code · auth/refresh.rs B8 Il1 · 13 mono, 12 in diffs and output
+- Small · Ctrl+N · 12
+
+These five sizes are all there is. The wordmark, the count on Changes and the letters on an
+agent's tile are drawn to fit, and aren't text to read.
 
 ### Color
 
-- **Ink** · #161719 conversation
-- **Rail** · #111214 sidebar, top bar
-- **Raise** · #1F2024 selected, inputs
-- **Text** · #ECEAE6
+- **Ink** · #191A1D conversation
+- **Rail** · #0C0D0E sidebar, top bar
+- **Pick** · #202125 selected
+- **Raise** · #232428 inputs, your messages, a question
+- **Text** · #F1EFEB titles, and #DEDCD7 for reading
 - **Quiet** · #A3A19C secondary text
+- **Faint** · #8F8D88 hints, still readable on Raise
 - **Needs you** · #F0B341
 - **Running** · #7CC4DC
 - **Failed** · #EF7B62
@@ -740,7 +751,8 @@ Each state differs in shape as well as color, so nothing depends on color alone.
   server that made them, e.g. "App from bench-tools".
 - **V11** **One format per fact.** Limits: "71% of 5-hour left", "38% of week left". Events:
   clock time, "12:44". Durations: in words, inside a sentence, "Running for 3 minutes". A
-  thread row's detail is its PR number or "needs you", nothing else.
+  thread row's detail is its PR number, or why it's stopped. The dot alone says "needs you", so
+  the title keeps its room.
 
 ## Architecture
 

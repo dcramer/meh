@@ -131,7 +131,7 @@ export class TurnView {
       case "message":
       case "said":
       case "reply":
-        return new MessageView(item, this.turn, context);
+        return new MessageView(item, context);
       case "steps":
         return new StepsView(item, context);
       case "gallery":
@@ -195,12 +195,12 @@ class WorkLine {
 }
 
 export function guess(turn: Turn, width: number): number {
-  const across = Math.max(20, (width - 64) / 7.4);
+  const across = Math.max(20, width / 7.4);
   const text = (item: Item) =>
     "content" in item ? item.content.reduce((sum, { block }) => {
       if (block.type !== "text") return sum + 260;
       return sum + 24 * Math.ceil(block.text.length / across) + 14 * (block.text.split("\n").length - 1);
-    }, 18) : item.is === "gallery" ? 240 : item.is === "card" ? 300 : item.is === "question" ? 220 : 40;
+    }, 20) : item.is === "gallery" ? 240 : item.is === "card" ? 300 : item.is === "question" ? 220 : 40;
   const { above, subthreads } = parts(turn);
-  return [...above, ...subthreads].reduce((sum, item) => sum + text(item), (turn.begun ? 40 : 0) + 14);
+  return [...above, ...subthreads].reduce((sum, item) => sum + text(item), (turn.begun ? 40 : 0) + 24);
 }

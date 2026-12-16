@@ -139,9 +139,6 @@ fn row(index: &Index, thread: ThreadId, subthread: bool) -> Row {
 
 fn detail(index: &Index, listed: &Listed) -> String {
     let summary = &listed.summary;
-    if summary.question.is_some() || summary.sign_in.is_some() {
-        return "needs you".into();
-    }
     if summary.archived.is_some() {
         return "archived".into();
     }
@@ -476,7 +473,7 @@ pub(crate) mod tests {
                 "api-server (1 archived)",
                 "  Fix race #482",
                 "    Write test",
-                "  Bump sqlx needs you",
+                "  Bump sqlx",
                 "  Retry on 502s #479"
             ],
         );

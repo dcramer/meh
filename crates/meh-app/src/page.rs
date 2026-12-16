@@ -143,6 +143,7 @@ pub struct Page {
     following: Option<Task<()>>,
     setup: Value,
     inset: f32,
+    corner: bool,
     elsewhere: Option<String>,
     only: Option<(BlockRef, Block)>,
 }
@@ -193,6 +194,7 @@ impl Page {
             following: None,
             setup: Value::Null,
             inset: 0.,
+            corner: false,
             elsewhere: None,
             only: None,
         });
@@ -255,6 +257,7 @@ impl Page {
     fn begin(&self) {
         self.call("start", &[&self.setup]);
         self.call("inset", &[&self.inset]);
+        self.call("round", &[&self.corner]);
         self.call("place", &[&self.elsewhere]);
     }
 
@@ -263,6 +266,13 @@ impl Page {
         if self.inset != bottom {
             self.inset = bottom;
             self.call("inset", &[&bottom]);
+        }
+    }
+
+    pub fn set_corner(&mut self, corner: bool) {
+        if self.corner != corner {
+            self.corner = corner;
+            self.call("round", &[&corner]);
         }
     }
 

@@ -311,6 +311,9 @@ const page: Page = {
     conversation.rename();
     draw();
   },
+  round(corner) {
+    root.toggleAttribute("data-corner", corner);
+  },
   inset(bottom) {
     root.style.setProperty("--inset", `${Math.max(0, bottom)}px`);
     scroll.settle();

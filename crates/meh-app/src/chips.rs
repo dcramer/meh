@@ -168,7 +168,8 @@ impl Shell {
                 Some(compose::where_name(&hub.index, on))
             }
             (At::New(_), _) => None,
-            _ => self.worker_name(cx),
+            _ if hub.index.workers.len() > 1 => self.worker_name(cx),
+            _ => None,
         };
         if let Some(name) = place {
             let mut chip = Chip::new("where", Lead::Icon("monitor"), name);
@@ -183,6 +184,7 @@ impl Shell {
             });
         }
         match profile {
+            Some(_) if started && limit.meter.is_none() => {}
             Some((_, profile)) => {
                 let tile = Lead::Tile(profile.harness);
                 let mut chip = Chip::new("profile", tile, profile.name.clone());
@@ -420,7 +422,7 @@ impl Shell {
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .text_size(px(12.5))
+                .text_size(px(12.))
                 .child(div().flex_none().w(px(86.)).truncate().child(window.name))
                 .child(meter(window.left.unwrap_or(0.), 64., window.old, &look))
                 .child(
@@ -462,7 +464,7 @@ impl Shell {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(12.5))
+                                .text_size(px(12.))
                                 .text_color(look.quiet)
                                 .child(words::account(profile.harness, &profile.account)),
                         ),
@@ -470,13 +472,13 @@ impl Shell {
                 .children(rows)
                 .children(limits.pace.map(|pace| {
                     div()
-                        .text_size(px(12.5))
+                        .text_size(px(12.))
                         .line_height(relative(1.45))
                         .child(pace)
                 }))
                 .children(spent.map(|spent| {
                     div()
-                        .text_size(px(12.5))
+                        .text_size(px(12.))
                         .text_color(look.quiet)
                         .child(format!("{spent}."))
                 }))

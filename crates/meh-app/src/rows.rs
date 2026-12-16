@@ -127,7 +127,7 @@ impl Row {
             .gap(px(1.))
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_size(px(13.))
                     .font_weight(weight)
                     .when(self.is_faint, |name| name.text_color(look.quiet))
                     .child(self.name.clone()),
@@ -250,7 +250,7 @@ pub fn section_with(
     rows: impl IntoIterator<Item = Stateful<Div>>,
 ) -> AnyElement {
     let title = div()
-        .text_size(px(16.))
+        .text_size(px(15.))
         .line_height(relative(1.3))
         .font_weight(FontWeight::SEMIBOLD)
         .child(title.into());

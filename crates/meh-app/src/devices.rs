@@ -309,7 +309,7 @@ impl Shell {
         let head = Head::new(device.name.clone()).action(more);
         let head = match about.is_empty() {
             true => head,
-            false => head.about(ui::quiet(about, cx).text_size(px(14.))),
+            false => head.about(ui::quiet(about, cx).text_size(px(13.))),
         };
         let mut rows = vec![];
         for problem in info.problems.iter().filter(|_| info.online) {
@@ -332,7 +332,7 @@ impl Shell {
         rows.push(runs.render(cx));
         let tags = self.render_tags(id, &device.name, &info.tags, &device.tags, cx);
         let name = div()
-            .text_size(px(14.))
+            .text_size(px(13.))
             .font_weight(FontWeight::MEDIUM)
             .child("Tags");
         rows.push(

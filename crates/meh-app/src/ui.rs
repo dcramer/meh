@@ -393,7 +393,7 @@ pub fn popup(cx: &App) -> Div {
         .border_color(look.line)
         .bg(look.pop)
         .text_color(look.text)
-        .text_size(px(13.5))
+        .text_size(px(13.))
         .p(px(5.))
 }
 
@@ -416,7 +416,7 @@ pub fn item(id: impl Into<ElementId>, chosen: bool, cx: &App) -> Stateful<Div> {
 pub fn mono(text: impl Into<SharedString>) -> Div {
     div()
         .font_family(MONO)
-        .text_size(px(12.5))
+        .text_size(px(12.))
         .child(text.into())
 }
 
