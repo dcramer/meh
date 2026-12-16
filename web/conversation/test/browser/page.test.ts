@@ -184,6 +184,14 @@ test("an app gets its input and result, and its calls go to the host and back", 
   assert.deepEqual(message.params, { role: "user", content: [{ type: "text", text: "Why was it 32 before?" }] });
 });
 
+test("a picture that can't be had says so", async () => {
+  const { tab, scene } = await host.open("finished");
+  const seq = scene.summary.seq + 1;
+  const image = { type: "image", mime: "image/png", data: { blob: { id: "gone", bytes: 9 } } };
+  await append(tab, { seq, at_ms: Date.now(), kind: "shown", by: "show", content: [image] }, { ...scene.summary, seq });
+  await tab.until("return [...document.querySelectorAll('.card .still')].some((n) => n.textContent.startsWith(\"It couldn't be loaded\"))");
+});
+
 test("one block on its own fills the page, and an app knows it", async () => {
   const { tab, scene } = await host.open("finished");
   const seq = seqOf(scene, (event) => event.kind === "step");

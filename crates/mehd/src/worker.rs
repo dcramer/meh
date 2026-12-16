@@ -339,16 +339,6 @@ impl Worker {
         Ok(self.shared.store.lock().unwrap().blob(blob, thread)?)
     }
 
-    pub fn put_blob(&self, thread: ThreadId, mime: &str, bytes: &[u8]) -> Result<BlobId> {
-        let id = BlobId::new(now_ms());
-        self.shared
-            .store
-            .lock()
-            .unwrap()
-            .put_blob(id, thread, mime, bytes)?;
-        Ok(id)
-    }
-
     pub fn setting<T: serde::de::DeserializeOwned + Default>(&self, key: &str) -> Result<T> {
         Ok(self.shared.store.lock().unwrap().setting(key)?)
     }
@@ -1069,6 +1059,7 @@ impl Actor {
                 }
             }
         }
+        store.whole(self.thread, &mut content)?;
         Ok(last.map(|last| (content, last)))
     }
 
@@ -1351,7 +1342,7 @@ async fn sleep(duration: Option<Duration>) {
 mod tests {
     use super::*;
     use crate::adapter::{Capabilities, Inspected, Reply, Running, SignIn};
-    use meh_proto::{profile::Harness, thread::Mark};
+    use meh_proto::{content::Data, profile::Harness, thread::Mark};
     use std::process::Command as Process;
 
     /// What the agent was told, and a way to make it say things.
@@ -1386,6 +1377,11 @@ mod tests {
         fn hear(&self, verb: &str, content: &[Block]) {
             let text = content.iter().map(|b| match b {
                 Block::Text { text } => text.as_str(),
+                // What the real ones leave out, because they can't read it.
+                Block::Image {
+                    data: Data::Blob { .. },
+                    ..
+                } => "missing",
                 _ => "?",
             });
             let text = format!("{verb} {}", text.collect::<Vec<_>>().join("+"));
@@ -1558,6 +1554,31 @@ mod tests {
         let long = title("Two concurrent requests can both see an expired token and refresh");
         assert_eq!(long, "Two concurrent requests can both see an expired…");
         assert_eq!(first_title(&[]), "New thread");
+    }
+
+    #[tokio::test]
+    async fn a_big_picture_reaches_the_agent() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        bench.fake.say(EventKind::TurnFinished {
+            end: TurnEnd::Finished,
+            usage: Usage::default(),
+        });
+        bench
+            .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+            .await;
+        let picture = Block::Image {
+            mime: "image/png".into(),
+            data: Data::Base64("AAAA".repeat(20_000)),
+            name: None,
+        };
+        let sent = bench.worker.send(thread, vec![picture], None).await;
+        sent.unwrap();
+        bench.started().await;
+        assert_eq!(bench.fake.heard().last().unwrap(), "send ?");
+        let log = bench.worker.after(thread, 0, 100).unwrap();
+        assert!(serde_json::to_string(&log).unwrap().len() < 5000);
     }
 
     #[tokio::test]

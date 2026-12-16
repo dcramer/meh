@@ -88,10 +88,15 @@ function drawPreview(block: Block, ref: BlockRef, context: CardContext): Node | 
   switch (block.type) {
     case "image": {
       const image = el("img");
+      const box = el("div", { class: "preview picture arriving" }, image);
       image.alt = block.name ?? "";
       image.decoding = "async";
+      // A long thread can have hundreds, and you see two.
+      image.loading = "lazy";
+      image.onload = () => box.classList.remove("arriving");
+      image.onerror = () => box.replaceWith(el("div", { class: "preview" }, el("p", { class: "still" }, NOT_LOADED)));
       image.src = address(block.mime, block.data);
-      return el("div", { class: "preview picture" }, image);
+      return box;
     }
     case "audio": {
       const audio = el("audio");
@@ -119,6 +124,8 @@ function drawPreview(block: Block, ref: BlockRef, context: CardContext): Node | 
   }
 }
 
+const NOT_LOADED = "It couldn't be loaded. The computer it's on may be offline.";
+
 /** Shows text now if it came with the event, or fetches it once from the host if not (TC5). */
 function later(data: Data, draw: (text: string) => Node): HTMLElement {
   const box = el("div", { class: "preview" });
@@ -130,7 +137,7 @@ function later(data: Data, draw: (text: string) => Node): HTMLElement {
       .then((response) => (response.ok ? response.text() : Promise.reject(new Error(String(response.status)))))
       .then(
         (text) => box.replaceChildren(draw(text)),
-        () => box.replaceChildren(el("p", { class: "still" }, "It couldn't be loaded. The computer it's on may be offline.")),
+        () => box.replaceChildren(el("p", { class: "still" }, NOT_LOADED)),
       );
   }
   return box;
@@ -156,7 +163,7 @@ export function address(mime: string, data: Data): string {
 }
 
 function isText(block: Extract<Block, { type: "resource" }>): boolean {
-  if ("text" in block.data) return true;
+  if ("text" in block.data || ("blob" in block.data && block.data.blob.text)) return true;
   return /^text\/|[/+](?:json|xml|yaml|toml|javascript|typescript|x-sh)\b/.test(block.mime);
 }
 

@@ -12,10 +12,17 @@ use serde_json::Value;
 pub enum Data {
     Text(String),
     Base64(String),
-    Blob { id: BlobId, bytes: u64 },
+    Blob {
+        id: BlobId,
+        bytes: u64,
+        /// It was [`Data::Text`].
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        text: bool,
+    },
 }
 
-/// Anything bigger than this is stored as a blob rather than sent in the stream.
+/// Anything bigger than this is stored as a blob rather than sent in the stream. Every
+/// app that opens the thread would get all of it, each time.
 pub const INLINE_LIMIT: usize = 16 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

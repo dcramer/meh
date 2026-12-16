@@ -2,7 +2,7 @@
 
 export type Id = string;
 
-export type Data = { text: string } | { base64: string } | { blob: { id: Id; bytes: number } };
+export type Data = { text: string } | { base64: string } | { blob: { id: Id; bytes: number; text?: boolean } };
 
 export type Block =
   | { type: "text"; text: string }

@@ -4,9 +4,10 @@
 //! produces are written together, so a crash can't leave them disagreeing.
 
 use crate::worktree::Worktree;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_link::shared::Setup;
 use meh_proto::{
-    content::Block,
+    content::{Block, Data, INLINE_LIMIT},
     event::{Event, EventKind, Usage},
     id::{BlobId, ProjectId, ThreadId},
     thread::{ApplyError, Summary},
@@ -129,7 +130,49 @@ impl Store {
             SCHEMA => {}
             _ => return Err(StoreError::TooNew),
         }
-        Ok(Self { db })
+        let mut store = Self { db };
+        store.lift_old()?;
+        Ok(store)
+    }
+
+    /// Everything used to be kept inside its event, however big.
+    fn lift_old(&mut self) -> Result<()> {
+        const DONE: &str = "lifted";
+        if self.setting::<bool>(DONE)? {
+            return Ok(());
+        }
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let big = {
+            let mut query = tx.prepare("SELECT thread, seq FROM events WHERE length(body) > ?1")?;
+            let rows = query.query_map([INLINE_LIMIT as i64], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })?;
+            rows.collect::<std::result::Result<Vec<_>, _>>()?
+        };
+        for (thread, seq) in big {
+            let body: String = tx.query_row(
+                "SELECT body FROM events WHERE thread = ?1 AND seq = ?2",
+                params![thread, seq],
+                |row| row.get(0),
+            )?;
+            // One from a newer mehd stays as it is.
+            let (Ok(mut event), Ok(id)) = (serde_json::from_str::<Event>(&body), thread.parse())
+            else {
+                continue;
+            };
+            lift(&tx, id, &mut event)?;
+            tx.execute(
+                "UPDATE events SET body = ?3 WHERE thread = ?1 AND seq = ?2",
+                params![thread, seq, serde_json::to_string(&event)?],
+            )?;
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, 'true')",
+            [DONE],
+        )?;
+        Ok(tx.commit()?)
     }
 
     /// Create a thread. `kind` must be [`EventKind::Created`].
@@ -175,12 +218,13 @@ impl Store {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut summary = read_summary(&tx, thread)?.ok_or(StoreError::NoThread)?;
-        let event = Event {
+        let mut event = Event {
             seq: summary.seq + 1,
             at_ms,
             kind,
         };
         summary.apply(&event)?;
+        lift(&tx, thread, &mut event)?;
         insert_event(&tx, thread, &event)?;
         tx.execute(
             "UPDATE threads SET summary = ?2 WHERE id = ?1",
@@ -322,11 +366,21 @@ impl Store {
         Ok(())
     }
 
-    pub fn put_blob(&self, id: BlobId, thread: ThreadId, mime: &str, bytes: &[u8]) -> Result<()> {
-        self.db.execute(
-            "INSERT INTO blobs (id, thread, mime, bytes) VALUES (?1, ?2, ?3, ?4)",
-            params![id.to_string(), thread.to_string(), mime, bytes],
-        )?;
+    /// Put back what [`lift`] took out, for an agent. It gets everything at once.
+    pub fn whole(&self, thread: ThreadId, content: &mut [Block]) -> Result<()> {
+        for (_, data) in content.iter_mut().filter_map(data) {
+            let Data::Blob { id, text, .. } = data else {
+                continue;
+            };
+            let Some((_, bytes)) = self.blob(*id, thread)? else {
+                continue;
+            };
+            *data = if *text {
+                Data::Text(String::from_utf8_lossy(&bytes).into_owned())
+            } else {
+                Data::Base64(STANDARD.encode(bytes))
+            };
+        }
         Ok(())
     }
 
@@ -352,6 +406,52 @@ impl Store {
             _ => Ok(()),
         }
     }
+}
+
+/// What a block holds that can be big, and its type.
+fn data(block: &mut Block) -> Option<(&str, &mut Data)> {
+    match block {
+        Block::Image { mime, data, .. }
+        | Block::Audio { mime, data }
+        | Block::Resource { mime, data, .. } => Some((mime, data)),
+        Block::App { html, .. } => Some(("text/html", html)),
+        Block::Text { .. } | Block::ResourceLink { .. } | Block::Structured { .. } => None,
+    }
+}
+
+/// Store what's too big to send with the event as a blob. Apps ask for one when it's
+/// shown (TC5).
+fn lift(db: &Connection, thread: ThreadId, event: &mut Event) -> Result<()> {
+    let content = match &mut event.kind {
+        EventKind::UserMessage { content, .. }
+        | EventKind::AgentMessage { content, .. }
+        | EventKind::Shown { content, .. } => content,
+        EventKind::Step(step) => &mut step.result,
+        _ => return Ok(()),
+    };
+    for (mime, data) in content.iter_mut().filter_map(data) {
+        let (bytes, text) = match &*data {
+            Data::Text(text) if text.len() > INLINE_LIMIT => (text.clone().into_bytes(), true),
+            Data::Base64(base64) if base64.len() > INLINE_LIMIT => {
+                let Ok(bytes) = STANDARD.decode(base64) else {
+                    continue;
+                };
+                (bytes, false)
+            }
+            _ => continue,
+        };
+        let id = BlobId::new(event.at_ms);
+        db.execute(
+            "INSERT INTO blobs (id, thread, mime, bytes) VALUES (?1, ?2, ?3, ?4)",
+            params![id.to_string(), thread.to_string(), mime, bytes],
+        )?;
+        *data = Data::Blob {
+            id,
+            bytes: bytes.len() as u64,
+            text,
+        };
+    }
+    Ok(())
 }
 
 fn insert_event(db: &Connection, thread: ThreadId, event: &Event) -> Result<()> {
@@ -382,7 +482,7 @@ mod tests {
     use super::*;
     use meh_proto::{
         event::{ModelChoice, TurnEnd},
-        id::ProfileId,
+        id::{MessageId, ProfileId},
         thread::Mark,
     };
 
@@ -513,12 +613,121 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    fn seen(picture: &[u8]) -> EventKind {
+        EventKind::UserMessage {
+            id: MessageId::new(1),
+            content: vec![
+                Block::Image {
+                    mime: "image/png".into(),
+                    data: Data::Base64(STANDARD.encode(picture)),
+                    name: None,
+                },
+                Block::text("x".repeat(20_000)),
+            ],
+            device: None,
+        }
+    }
+
+    fn content(event: &Event) -> &[Block] {
+        match &event.kind {
+            EventKind::UserMessage { content, .. } => content,
+            kind => panic!("{kind:?}"),
+        }
+    }
+
+    fn lifted(event: &Event) -> BlobId {
+        match &content(event)[0] {
+            Block::Image {
+                data: Data::Blob { id, .. },
+                ..
+            } => *id,
+            block => panic!("{block:?}"),
+        }
+    }
+
+    #[test]
+    fn whats_big_is_kept_apart_and_an_agent_still_gets_it_whole() {
+        let mut store = Store::in_memory().unwrap();
+        let (thread, _) = with_thread(&mut store);
+        let big = [7; 20_000];
+        let (event, _) = store.append(thread, 2, seen(&big)).unwrap();
+        let blob = store.blob(lifted(&event), thread).unwrap();
+        assert_eq!(blob, Some(("image/png".into(), big.to_vec())));
+        // An app that catches up gets what one that was there got.
+        assert_eq!(
+            store.after(thread, 1, 10).unwrap(),
+            std::slice::from_ref(&event)
+        );
+
+        let EventKind::UserMessage { content: sent, .. } = seen(&big) else {
+            unreachable!()
+        };
+        let mut back = content(&event).to_vec();
+        store.whole(thread, &mut back).unwrap();
+        assert_eq!(back, sent);
+
+        let small = seen(b"small");
+        let (event, _) = store.append(thread, 3, small.clone()).unwrap();
+        assert_eq!(event.kind, small, "small ones travel along");
+    }
+
+    #[test]
+    fn text_comes_back_as_text() {
+        let mut store = Store::in_memory().unwrap();
+        let (thread, _) = with_thread(&mut store);
+        let log = |data| Block::Resource {
+            uri: "file:///log".into(),
+            mime: "application/x-log".into(),
+            data,
+        };
+        let sent = vec![log(Data::Text("a line\n".repeat(4000)))];
+        let shown = EventKind::Shown {
+            content: sent.clone(),
+            by: "show".into(),
+        };
+        let (event, _) = store.append(thread, 2, shown).unwrap();
+        let EventKind::Shown { mut content, .. } = event.kind else {
+            unreachable!()
+        };
+        assert!(serde_json::to_string(&content).unwrap().len() < 300);
+        store.whole(thread, &mut content).unwrap();
+        assert_eq!(content, sent);
+    }
+
+    #[test]
+    fn old_threads_get_lighter_too() {
+        let path = std::env::temp_dir().join(format!("meh-store-{:x}.db", rand::random::<u64>()));
+        let mut store = Store::open(&path).unwrap();
+        let (thread, _) = with_thread(&mut store);
+        // As it was kept before.
+        let old = Event {
+            seq: 2,
+            at_ms: 2,
+            kind: seen(&[7; 20_000]),
+        };
+        insert_event(&store.db, thread, &old).unwrap();
+        store.set_setting("lifted", &false).unwrap();
+        drop(store);
+
+        let store = Store::open(&path).unwrap();
+        let event = store.after(thread, 1, 10).unwrap().remove(0);
+        assert!(store.blob(lifted(&event), thread).unwrap().is_some());
+        drop(store);
+        // Once is enough.
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.after(thread, 1, 10).unwrap(), [event]);
+        drop(store);
+        for ending in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{ending}", path.display()));
+        }
+    }
+
     #[test]
     fn deleting_takes_events_and_blobs_with_it() {
         let mut store = Store::in_memory().unwrap();
         let (thread, _) = with_thread(&mut store);
-        let blob = BlobId::new(1);
-        store.put_blob(blob, thread, "image/png", b"png").unwrap();
+        let (event, _) = store.append(thread, 2, seen(&[0; 20_000])).unwrap();
+        let blob = lifted(&event);
         assert_eq!(
             store.blob(blob, ThreadId::new(9)).unwrap(),
             None,

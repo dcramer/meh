@@ -12,7 +12,7 @@ use crate::{
 };
 use meh_link::shared::McpServer;
 use meh_proto::{
-    content::{Block, Data, INLINE_LIMIT},
+    content::{Block, Data},
     event::EventKind,
     id::{DeviceId, ThreadId},
 };
@@ -327,23 +327,11 @@ async fn show(
     result: &Value,
 ) -> Result<(), String> {
     let Page { html, domains } = server.page(uri).await?;
-    let html = if html.len() > INLINE_LIMIT {
-        let id = desk
-            .worker()
-            .put_blob(thread, "text/html", html.as_bytes())
-            .map_err(|e| e.to_string())?;
-        Data::Blob {
-            id,
-            bytes: html.len() as u64,
-        }
-    } else {
-        Data::Text(html)
-    };
     let (uri, input, result) = (uri.to_owned(), params["arguments"].clone(), result.clone());
     let app = Block::App {
         server: name.to_owned(),
         uri,
-        html,
+        html: Data::Text(html),
         domains,
         input,
         result,
