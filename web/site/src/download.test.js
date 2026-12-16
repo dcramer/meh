@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { BUILDS, guess, look } from "./download.js";
 
@@ -29,4 +30,22 @@ for (const [name, navigator, build, phone] of SEEN) {
 test("a browser that won't say which chip", async () => {
   const userAgentData = { getHighEntropyValues: () => Promise.reject(new Error("no")) };
   assert.equal(await look({ userAgent: `${MAC} Chrome/143`, userAgentData }), "mac-arm64");
+});
+
+test("every download is a file the release has", async () => {
+  const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
+  const { redirects } = JSON.parse(await read("../vercel.json"));
+  const packs = await read("../../../scripts/package.sh");
+  const latest = "https://github.com/dcramer/meh/releases/latest/download/";
+  for (const build of Object.keys(BUILDS)) {
+    const { destination } = redirects.find(({ source }) => {
+      const builds = source.match(/^\/download\/:build\((.*)\)$/)?.[1];
+      return builds?.split("|").includes(build);
+    });
+    const file = destination.replace(":build", build);
+    assert.ok(file.startsWith(latest), file);
+    const name = file.slice(latest.length);
+    const made = [name, name.replace(/-(x64|arm64)\./, "-$chip.")];
+    assert.ok(made.some((name) => packs.includes(`$to/${name}`)), `package.sh doesn't make ${name}`);
+  }
 });
