@@ -5,17 +5,24 @@ description: Where to put the gateway, and how to add devices and apps.
 
 import Ways from "../../../drawings/Ways.astro";
 
-Install the app. Before it does anything else, it asks whether meh may
-[report its own crashes and errors](/docs/logs/). Either answer is fine, and you can change it later.
-Then it asks where your agents should run, and that's where your [gateway](/docs/gateway/) will be.
+Install the app. It asks where your agents should run, and that's where your
+[gateway](/docs/gateway/) will be. On the same screen you can let meh
+[report its own crashes and errors](/docs/logs/). That's off unless you turn it on, and you can change
+it later.
 
 <Ways />
 
 You can [move it](/docs/gateway/#moving-it) later.
 
+Then pick a project. The app lists the git repos in the home folder there. In the same box you can paste
+a GitHub URL, which is cloned when its first thread starts, or the path of a folder. Meanwhile, meh gets
+[your agents](/docs/agents/) ready and makes a [profile](/docs/profiles/) for each account that's signed
+in there. If there's none, the first thread asks you to sign in.
+
 ## On another device
 
-The app shows a command. Run it there, and paste the link it prints back into the app.
+Choose **Another device**. The app shows a command. Run it there, and paste the link it prints back
+into the app.
 
 ```sh
 curl -fsSL https://meh.tools/install | sh -s -- --gateway --code K7Q4M2
@@ -61,7 +68,7 @@ Under **Settings > Devices**:
 | | |
 | --- | --- |
 | **Add a device** | Gives you a command to run there |
-| **Add another app** | Gives you a link. In the other app, choose **I already have a gateway** and paste it |
+| **Add another app** | Gives you a link. In the other app, choose **Another device**, then **It already has meh**, and paste it |
 
 :::caution[Agents can do anything your user can]
 If a device has things an agent shouldn't touch, have only the app there, and run agents on another

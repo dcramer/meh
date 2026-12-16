@@ -6,6 +6,7 @@ mod composer;
 mod connectors;
 mod engraving;
 mod face;
+mod first_run;
 #[cfg(debug_assertions)]
 mod gallery;
 mod general;

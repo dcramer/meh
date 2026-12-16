@@ -19,7 +19,8 @@ use gpui_kit::{
 };
 use meh_client::{
     compose::{self, Presence},
-    setup, words, wsl,
+    setup::{self, Offer},
+    words, wsl,
 };
 use meh_link::{
     api::{FoundAccount, FoundRepository, NewCode, WorkerCommand, WorkerInfo},
@@ -37,23 +38,20 @@ use std::collections::BTreeSet;
 pub enum Pick {
     Here,
     Wsl(String),
-    Another,
 }
 
 pub enum Step {
-    Welcome(Entity<Face>),
-    Diagnostics,
-    Choose(Pick),
-    Command {
+    Welcome,
+    Choose,
+    Another {
         code: Code,
+        has_meh: bool,
+        typed: usize,
     },
-    Existing,
-    SettingUp(Agents),
     Project {
         worker: Option<DeviceId>,
         found: Option<Vec<FoundRepository>>,
-        chosen: Option<String>,
-        clone: bool,
+        chosen: Option<Offer>,
     },
     Computer {
         code: Option<NewCode>,
@@ -92,21 +90,28 @@ impl Agents {
     }
 }
 
+pub struct Settling {
+    gateway: DeviceId,
+    agents: Agents,
+}
+
 pub struct Setup {
     pub step: Step,
-    first: bool,
-    running_first: bool,
-    systems: Option<Vec<wsl::System>>,
+    pub face: Option<Entity<Face>>,
+    pub picked: Option<Pick>,
+    pub systems: Option<Vec<wsl::System>>,
+    pub shares: Option<bool>,
+    is_paired: bool,
     pub field: Entity<InputState>,
     pub second: Entity<InputState>,
     pub waiting: bool,
     pub trouble: Option<String>,
-    pub declined_diagnostics: bool,
 }
 
 pub enum Moved {
     No,
     Done,
+    Connected(DeviceId),
     AskAccounts(DeviceId),
     Installed,
     AskRepositories(DeviceId),
@@ -126,27 +131,27 @@ fn new_field(
 pub fn listen(field: &Entity<InputState>, window: &mut Window, cx: &mut Context<Shell>) {
     cx.subscribe_in(field, window, |shell, _, event, window, cx| match event {
         InputEvent::PressEnter { .. } => shell.setup_next(window, cx),
-        InputEvent::Change => {
-            if let Some(setup) = &mut shell.setup {
-                setup.trouble = None;
-                if let Step::Project { chosen, .. } = &mut setup.step {
-                    *chosen = None;
-                }
-            }
-            cx.notify();
-        }
+        InputEvent::Change => shell.setup_typed(window, cx),
         _ => {}
     })
     .detach();
 }
 
+impl Step {
+    pub fn another(has_meh: bool) -> Self {
+        Self::Another {
+            code: Code::generate(),
+            has_meh,
+            typed: 0,
+        }
+    }
+}
+
 impl Setup {
-    pub fn again(window: &mut Window, cx: &mut Context<Shell>) -> Self {
-        let setup = Self {
-            step: Step::Existing,
-            ..Self::unpaired(window, cx)
-        };
-        setup.field.update(cx, |field, cx| field.focus(window, cx));
+    pub fn again(hub: &Entity<Hub>, window: &mut Window, cx: &mut Context<Shell>) -> Self {
+        let mut setup = Self::unpaired(hub, window, cx);
+        setup.step = Step::another(true);
+        setup.start_typing("https://…", window, cx);
         setup
     }
 
@@ -158,14 +163,15 @@ impl Setup {
     ) -> Self {
         Self {
             step,
-            first: false,
-            running_first: false,
+            face: None,
+            picked: None,
             systems: Some(vec![]),
+            shares: None,
+            is_paired: false,
             field: new_field(placeholder, window, cx),
             second: new_field("ABC234", window, cx),
             waiting: false,
             trouble: None,
-            declined_diagnostics: false,
         }
     }
 
@@ -178,29 +184,15 @@ impl Setup {
     }
 
     pub fn first(hub: &Entity<Hub>, window: &mut Window, cx: &mut Context<Shell>) -> Self {
-        let mut setup = Self::unpaired(window, cx);
-        setup.step = if hub.read(cx).prefs.welcomed {
-            setup.after_welcome(&hub.read(cx).prefs)
-        } else {
-            Step::Welcome(cx.new(|_| Face::new()))
-        };
+        let mut setup = Self::unpaired(hub, window, cx);
+        if !hub.read(cx).prefs.welcomed {
+            setup.step = Step::Welcome;
+            setup.face = Some(cx.new(|_| Face::new()));
+        }
         setup
     }
 
-    fn after_welcome(&self, prefs: &meh_client::prefs::Prefs) -> Step {
-        if meh_telemetry::is_built_in() && prefs.diagnostics.share.is_none() {
-            Step::Diagnostics
-        } else {
-            Step::Choose(self.usual())
-        }
-    }
-
-    fn unpaired(window: &mut Window, cx: &mut Context<Shell>) -> Self {
-        let pick = if cfg!(windows) {
-            Pick::Another
-        } else {
-            Pick::Here
-        };
+    fn unpaired(hub: &Entity<Hub>, window: &mut Window, cx: &mut Context<Shell>) -> Self {
         if cfg!(windows) {
             let systems = cx.background_spawn(async { wsl::systems() });
             cx.spawn(async move |shell, cx| {
@@ -209,26 +201,17 @@ impl Setup {
             })
             .detach();
         }
+        let answered = hub.read(cx).prefs.diagnostics.share.unwrap_or_default();
         Self {
-            first: true,
-            running_first: true,
+            face: Some(cx.new(|_| Face::beside_questions())),
             systems: (!cfg!(windows)).then(Vec::new),
-            ..Self::new(Step::Choose(pick), "https://…", window, cx)
-        }
-    }
-
-    pub fn usual(&self) -> Pick {
-        let system = self.systems.iter().flatten().next();
-        match system {
-            Some(system) => Pick::Wsl(system.name.clone()),
-            None if cfg!(windows) => Pick::Another,
-            None => Pick::Here,
+            shares: meh_telemetry::is_built_in().then_some(answered),
+            ..Self::new(Step::Choose, "https://…", window, cx)
         }
     }
 
     pub fn title(&self) -> &'static str {
         match self.step {
-            _ if self.running_first => "Set up",
             Step::Project { .. } => "Add a project",
             Step::Computer { .. } | Step::Joined { .. } => "Add a device",
             Step::Profile(_) => "Add a profile",
@@ -245,9 +228,12 @@ impl Setup {
         }
     }
 
+    pub fn is_first_run(&self) -> bool {
+        self.face.is_some()
+    }
+
     pub fn closable(&self) -> bool {
-        let over = matches!(self.step, Step::SettingUp(_) | Step::Joined { .. });
-        !self.first && !over && !self.running_first
+        !self.is_first_run() && !matches!(self.step, Step::Joined { .. })
     }
 
     pub fn profile(adding: Adding, window: &mut Window, cx: &mut Context<Shell>) -> Self {
@@ -258,18 +244,24 @@ impl Setup {
         let hub = hub.read(cx);
         let info = |id: &DeviceId| hub.index.workers.get(id);
         match &mut self.step {
-            Step::SettingUp(Agents { asked: None, .. })
-                if hub.status == Status::Online && !hub.index.state.projects.is_empty() =>
-            {
-                Moved::Done
-            }
-            Step::SettingUp(agents) if hub.status == Status::Online => {
-                let gateway = hub.link.as_ref().map(|link| link.paired().gateway);
-                match gateway.filter(|gateway| agents.asks(info(gateway))) {
-                    Some(worker) => Moved::AskAccounts(worker),
-                    None => Moved::No,
+            Step::Choose | Step::Another { .. } if self.is_paired => match &hub.status {
+                Status::Online if !hub.index.state.projects.is_empty() => Moved::Done,
+                Status::Online => {
+                    let gateway = hub.link.as_ref().map(|link| link.paired().gateway);
+                    gateway.map_or(Moved::No, Moved::Connected)
                 }
-            }
+                Status::Offline(_) => {
+                    let name = hub.gateway_name();
+                    self.trouble = Some(format!("Can't reach {name}. Trying again."));
+                    Moved::No
+                }
+                Status::Refused(why) => {
+                    (self.is_paired, self.waiting) = (false, false);
+                    self.trouble = Some(why.clone());
+                    Moved::No
+                }
+                Status::Connecting | Status::TooOld => Moved::No,
+            },
             Step::Profile(adding) if adding.has_its_agent(hub) => Moved::Installed,
             Step::Computer { known, .. } => {
                 let new = hub
@@ -295,7 +287,7 @@ impl Setup {
     }
 }
 
-fn online(hub: &Hub) -> Vec<DeviceId> {
+pub fn online(hub: &Hub) -> Vec<DeviceId> {
     hub.index
         .workers
         .iter()
@@ -309,12 +301,20 @@ impl Shell {
         match moved {
             Moved::No => {}
             Moved::Done => {
-                let setup = self.setup.as_ref();
-                let words = setup.and_then(|setup| self.shares_anyway(setup, cx));
+                self.say_it_shares_anyway(cx);
                 self.close_setup(window, cx);
-                if let Some(words) = words {
-                    self.toast(words, None, cx);
-                }
+            }
+            Moved::Connected(gateway) => {
+                self.say_it_shares_anyway(cx);
+                self.settling = Some(Settling {
+                    gateway,
+                    agents: Agents::default(),
+                });
+                let face = self.setup.take().and_then(|setup| setup.face);
+                let next = self.project_step(window, cx);
+                self.setup = Some(Setup { face, ..next });
+                self.setup_shown(window, cx);
+                self.settle(window, cx);
             }
             Moved::AskAccounts(worker) => self.find_accounts(worker, window, cx),
             Moved::Installed => self.agent_installed(window, cx),
@@ -332,18 +332,65 @@ impl Shell {
         }
     }
 
-    fn new_agents(&mut self) -> Option<&mut Agents> {
-        match &mut self.setup.as_mut()?.step {
-            Step::SettingUp(agents) | Step::Joined { agents, .. } => Some(agents),
-            _ => None,
+    fn new_agents(&mut self, on: DeviceId) -> Option<&mut Agents> {
+        if let Some(Setup {
+            step: Step::Joined { worker, agents },
+            ..
+        }) = &mut self.setup
+            && *worker == on
+        {
+            return Some(agents);
         }
+        let settling = self.settling.as_mut();
+        let settling = settling.filter(|settling| settling.gateway == on)?;
+        Some(&mut settling.agents)
+    }
+
+    fn say_it_shares_anyway(&mut self, cx: &mut Context<Self>) {
+        let setup = self.setup.as_ref();
+        if let Some(words) = setup.and_then(|setup| self.shares_anyway(setup, cx)) {
+            self.toast(words, None, cx);
+        }
+    }
+
+    pub fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let hub = self.hub.read(cx);
+        let Some(Settling { gateway, agents }) = &mut self.settling else {
+            return;
+        };
+        let (gateway, info) = (*gateway, hub.index.workers.get(gateway));
+        if agents.asks(info) {
+            return self.find_accounts(gateway, window, cx);
+        }
+        let has_a_profile = !hub.index.state.profiles.is_empty();
+        let is_settled = agents.found.as_ref().is_some_and(|found| {
+            info.is_some_and(compose::has_its_agents) && (found.is_empty() || has_a_profile)
+        });
+        if is_settled {
+            self.settling = None;
+        }
+    }
+
+    fn settling_problem(&self, cx: &App) -> Option<String> {
+        let gateway = self.settling.as_ref()?.gateway;
+        let info = self.hub.read(cx).index.workers.get(&gateway)?;
+        compose::agent_problem(info).map(|problem| sentence(problem))
+    }
+
+    pub fn is_getting_agents_ready(&self, cx: &App) -> bool {
+        self.settling.is_some() && self.settling_problem(cx).is_none()
+    }
+
+    pub fn why_no_agent_is_ready(&self, cx: &App) -> Option<String> {
+        let is_first = self.hub.read(cx).index.state.profiles.is_empty();
+        self.settling_problem(cx).filter(|_| is_first)
     }
 
     fn use_agent(&mut self, worker: DeviceId, harness: Harness, on: bool, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
         let asked = link.ask_worker::<()>(worker, WorkerCommand::UseAgent { harness, on });
         self.hub.update(cx, |hub, cx| hub.report(asked, cx));
-        if !on && let Some(agents) = self.new_agents() {
+        if !on && let Some(agents) = self.new_agents(worker) {
             let made = std::mem::take(&mut agents.made);
             let (gone, kept): (Vec<_>, _) = made.into_iter().partition(|(_, of)| *of == harness);
             agents.made = kept;
@@ -364,15 +411,17 @@ impl Shell {
 
     fn find_accounts(&mut self, worker: DeviceId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
-        let there = self.new_agents().and_then(|agents| agents.asked.clone());
+        let there = self
+            .new_agents(worker)
+            .and_then(|agents| agents.asked.clone());
         self.ask_who_on_github(&link, worker, window, cx);
         let asked = link.ask_worker::<Vec<FoundAccount>>(worker, WorkerCommand::FindAccounts);
-        self.ask_either(asked, window, cx, move |shell, accounts, _, cx| {
+        self.ask_either(asked, window, cx, move |shell, accounts, window, cx| {
             let accounts = accounts.unwrap_or_else(|error| {
                 shell.toast(sentence(&error), None, cx);
                 vec![]
             });
-            let agents = shell.new_agents();
+            let agents = shell.new_agents(worker);
             if agents.as_ref().is_some_and(|agents| agents.asked != there) {
                 return;
             }
@@ -382,8 +431,13 @@ impl Shell {
                 .into_iter()
                 .filter(|account| !known.contains(account))
                 .collect();
-            let ops = setup::profiles_for(&new, &shell.hub.read(cx).index.state);
-            if let Some(agents) = shell.new_agents() {
+            let state = &shell.hub.read(cx).index.state;
+            let ops = if shell.settling.is_some() {
+                setup::first_profiles_for(&new, state)
+            } else {
+                setup::profiles_for(&new, state)
+            };
+            if let Some(agents) = shell.new_agents(worker) {
                 agents.made.extend(ops.iter().filter_map(|op| match op {
                     Op::Profile { id, harness, .. } => Some((*id, *harness)),
                     _ => None,
@@ -392,6 +446,7 @@ impl Shell {
             if !ops.is_empty() {
                 shell.hub.update(cx, |hub, cx| hub.change(ops, cx));
             }
+            shell.settle(window, cx);
         });
     }
 
@@ -431,9 +486,9 @@ impl Shell {
             worker: None,
             found: None,
             chosen: None,
-            clone: false,
         };
-        Setup::new(step, "Filter", window, cx)
+        let like = "Search, or paste a GitHub URL or a folder's path";
+        Setup::new(step, like, window, cx)
     }
 
     pub fn add_computer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -494,36 +549,33 @@ impl Shell {
         setup.trouble = None;
         let typed = setup.field.read(cx).value().trim().to_owned();
         match &setup.step {
-            Step::Welcome(_) => {
+            Step::Welcome => {
                 self.hub.update(cx, |hub, cx| {
                     hub.remember(cx, |prefs| prefs.welcomed = true)
                 });
-                setup.step = setup.after_welcome(&self.hub.read(cx).prefs);
-            }
-            Step::Diagnostics => {}
-            Step::Choose(_) if setup.systems.is_none() => {}
-            Step::Choose(Pick::Here) => self.set_up_here(None, cx),
-            Step::Choose(Pick::Wsl(system)) => {
-                let system = system.clone();
-                self.set_up_here(Some(system), cx);
-            }
-            Step::Choose(Pick::Another) => {
-                setup.step = Step::Command {
-                    code: Code::generate(),
+                setup.step = Step::Choose;
+                if let Some(face) = &setup.face {
+                    face.update(cx, |face, cx| face.step_aside(cx));
                 }
             }
-            Step::Command { code } => {
-                let code = code.clone();
-                self.pair(typed, code, cx);
-            }
-            Step::Existing => {
-                let beside = setup.second.read(cx).value().trim().parse().ok();
+            Step::Choose => {}
+            Step::Another { code, has_meh, .. } => {
+                let own = (!has_meh).then(|| code.clone());
+                let beside = setup.second.read(cx).value().trim().to_owned();
                 match client::read_invitation(&typed) {
+                    _ if typed.is_empty() => {}
+                    _ if setup::is_a_command(&typed) => {
+                        setup.trouble = Some(
+                            "That's the command. Run it on the other device, then paste the link it prints"
+                                .into(),
+                        )
+                    }
                     None => {
                         setup.trouble = Some("That isn't a link. It starts with https://".into())
                     }
-                    Some((address, code)) => match code.or(beside) {
+                    Some((address, code)) => match code.or_else(|| beside.parse().ok()).or(own) {
                         Some(code) => self.pair(address, code, cx),
+                        None if beside.is_empty() => {}
                         None => {
                             setup.trouble =
                                 Some("That isn't a code. It's 6 letters and numbers.".into())
@@ -531,20 +583,12 @@ impl Shell {
                     },
                 }
             }
-            Step::SettingUp(_) => {
-                if self.hub.read(cx).index.state.projects.is_empty() {
-                    let next = Setup {
-                        first: false,
-                        running_first: true,
-                        ..self.project_step(window, cx)
-                    };
-                    self.setup = Some(next);
-                    self.setup_shown(window, cx);
-                } else {
-                    self.close_setup(window, cx);
+            Step::Project { .. } => {
+                let mut offers = self.project_offers(cx);
+                if !offers.is_empty() && (!typed.is_empty() || offers.len() == 1) {
+                    self.take_offer(offers.remove(0), window, cx);
                 }
             }
-            Step::Project { .. } => self.add_chosen_project(typed, window, cx),
             Step::Computer { .. } if !typed.is_empty() => self.accept_code(typed, window, cx),
             Step::Computer { .. } => {}
             Step::Joined { worker, .. } => {
@@ -568,12 +612,76 @@ impl Shell {
         cx.notify();
     }
 
+    fn setup_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+        let Some(setup) = &mut self.setup else { return };
+        if setup.waiting {
+            return;
+        }
+        setup.trouble = None;
+        match &mut setup.step {
+            Step::Project { chosen, .. } => *chosen = None,
+            Step::Another { typed, .. } => {
+                let now = setup.field.read(cx).value();
+                let is_pasted = now.len() > *typed + 1 && now.contains("https://");
+                *typed = now.len();
+                if is_pasted {
+                    self.setup_next(window, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn share_from_the_start(&mut self, share: bool, cx: &mut Context<Self>) {
+        if let Some(setup) = &mut self.setup {
+            setup.shares = Some(share);
+        }
+        self.hub
+            .update(cx, |hub, cx| hub.answer_diagnostics(share, cx));
+        cx.notify();
+    }
+
+    fn keep_diagnostics_answer(&mut self, cx: &mut Context<Self>) {
+        if let Some(share) = self.setup.as_ref().and_then(|setup| setup.shares) {
+            self.share_from_the_start(share, cx);
+        }
+    }
+
+    pub fn run_agents_on(&mut self, pick: Pick, cx: &mut Context<Self>) {
+        let Some(setup) = self.setup.as_mut().filter(|setup| !setup.waiting) else {
+            return;
+        };
+        (setup.trouble, setup.picked) = (None, Some(pick.clone()));
+        self.keep_diagnostics_answer(cx);
+        match pick {
+            Pick::Here => self.set_up_here(None, cx),
+            Pick::Wsl(system) => self.set_up_here(Some(system), cx),
+        }
+        cx.notify();
+    }
+
+    pub fn run_agents_elsewhere(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(setup) = self.setup.as_mut().filter(|setup| !setup.waiting) else {
+            return;
+        };
+        (setup.trouble, setup.picked) = (None, None);
+        setup.step = Step::another(false);
+        setup.start_typing("https://…", window, cx);
+        self.keep_diagnostics_answer(cx);
+        cx.notify();
+    }
+
+    pub fn back_to_choose(&mut self, cx: &mut Context<Self>) {
+        if let Some(setup) = self.setup.as_mut().filter(|setup| !setup.waiting) {
+            (setup.trouble, setup.step) = (None, Step::Choose);
+        }
+        cx.notify();
+    }
+
     fn found_systems(&mut self, systems: Vec<wsl::System>, cx: &mut Context<Self>) {
         if let Some(setup) = &mut self.setup {
             setup.systems = Some(systems);
-            if matches!(setup.step, Step::Choose(_)) {
-                setup.step = Step::Choose(setup.usual());
-            }
         }
         cx.notify();
     }
@@ -619,7 +727,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if address.is_empty() {
-            return self.setup_failed("Paste the link first. It starts with https://".into(), cx);
+            return self.setup_failed("That isn't a link. It starts with https://".into(), cx);
         }
         let (device, key) = match self.hub.update(cx, |hub, _| hub.renew()) {
             Ok(renewed) => renewed,
@@ -645,7 +753,7 @@ impl Shell {
             }
             pair(address).await.map_err(|error| match error {
                 ClientError::Unreachable { address } => format!(
-                    "Couldn't reach {address}. Check that the device is on, that this one is on the same network or VPN, and that no firewall there blocks port {port}."
+                    "Can't reach {address}. Put both devices on the same network, or on a VPN like Tailscale. A firewall there has to let port {port} in."
                 ),
                 error => error.to_string(),
             })
@@ -664,8 +772,7 @@ impl Shell {
                         hub.pair(paired, cx);
                     });
                     if let Some(setup) = &mut shell.setup {
-                        (setup.waiting, setup.first) = (false, false);
-                        setup.step = Step::SettingUp(Agents::default());
+                        setup.is_paired = true;
                     }
                     shell.hub.update(cx, |_, cx| cx.notify());
                 }
@@ -731,79 +838,61 @@ impl Shell {
         );
     }
 
-    fn add_chosen_project(&mut self, typed: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn project_offers(&self, cx: &App) -> Vec<Offer> {
         let Some(Setup {
-            step:
-                Step::Project {
-                    worker,
-                    found,
-                    chosen,
-                    clone,
-                },
+            step: Step::Project { found, .. },
+            field,
             ..
         }) = &self.setup
         else {
-            return;
+            return vec![];
         };
         let state = &self.hub.read(cx).index.state;
-        if *clone {
-            let Some((name, remote)) = setup::read_repository(&typed) else {
-                return self.setup_failed("Type it as owner/name, or paste its URL.".into(), cx);
-            };
-            let (project, ops) = setup::project_for(&name, Some(&remote), state);
-            return self.finish_project(project, ops, None, window, cx);
-        }
         let found = found.as_deref().unwrap_or_default();
-        let listed = setup::addable(found, state, &typed);
-        let one = match chosen {
-            Some(path) => listed.iter().find(|repository| repository.path == *path),
-            None if listed.len() == 1 => listed.first(),
-            None => None,
-        };
-        let (Some(repository), Some(worker)) = (one, *worker) else {
-            return;
-        };
-        let (project, ops) =
-            setup::project_for(&repository.name, repository.remote.as_deref(), state);
-        let checkout = WorkerCommand::Checkout {
-            project,
-            path: repository.path.clone(),
-        };
-        self.finish_project(project, ops, Some((worker, checkout)), window, cx);
+        setup::offers(found, state, &field.read(cx).value())
     }
 
-    fn choose_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ask_for(
-            "Which folder? Its full path on that device.",
-            "~/",
-            "Add this folder",
-            |shell, path, window, cx| {
-                let Some(Setup {
-                    step:
-                        Step::Project {
-                            worker: Some(worker),
-                            ..
-                        },
-                    ..
-                }) = &shell.setup
-                else {
-                    return;
-                };
-                let worker = *worker;
-                let name = path
-                    .trim_end_matches('/')
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or(&path)
-                    .to_owned();
-                let (project, ops) =
-                    setup::project_for(&name, None, &shell.hub.read(cx).index.state);
-                let checkout = WorkerCommand::Checkout { project, path };
-                shell.finish_project(project, ops, Some((worker, checkout)), window, cx);
-            },
-            window,
-            cx,
-        );
+    pub fn take_offer(&mut self, offer: Offer, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(setup) = self.setup.as_mut().filter(|setup| !setup.waiting) else {
+            return;
+        };
+        let Step::Project { worker, chosen, .. } = &mut setup.step else {
+            return;
+        };
+        *chosen = Some(offer.clone());
+        let worker = *worker;
+        setup.trouble = None;
+        let state = &self.hub.read(cx).index.state;
+        let (name, remote, path) = match offer {
+            Offer::Clone { name, remote } => (name, Some(remote), None),
+            Offer::Folder { name, path } => (name, None, Some(path)),
+            Offer::Found(repository) => (repository.name, repository.remote, Some(repository.path)),
+        };
+        let (project, ops) = setup::project_for(&name, remote.as_deref(), state);
+        let checkout = match (path, worker) {
+            (None, _) => None,
+            (Some(path), Some(worker)) => Some((worker, WorkerCommand::Checkout { project, path })),
+            (Some(_), None) => return,
+        };
+        self.finish_project(project, ops, checkout, window, cx);
+    }
+
+    pub fn look_for_projects_on(
+        &mut self,
+        worker: DeviceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(setup) = &mut self.setup {
+            setup.step = Step::Project {
+                worker: Some(worker),
+                found: None,
+                chosen: None,
+            };
+            setup.field.update(cx, |field, cx| field.focus(window, cx));
+        }
+        self.find_repositories(worker, window, cx);
+        cx.notify();
     }
 
     fn finish_project(
@@ -840,7 +929,12 @@ impl Shell {
                     shell.setup = None;
                     shell.go(At::New(project), window, cx);
                 }
-                Err(error) => shell.setup_failed(error, cx),
+                Err(error) => {
+                    shell.setup_failed(error, cx);
+                    if let Some(setup) = &shell.setup {
+                        setup.field.update(cx, |field, cx| field.focus(window, cx));
+                    }
+                }
             });
         })
         .detach();
@@ -898,15 +992,18 @@ impl Shell {
         let Some(setup) = &self.setup else {
             return div().into_any_element();
         };
-        let trouble = setup.trouble.clone();
+        let says_it_itself = matches!(setup.step, Step::Project { .. });
+        let trouble = setup.trouble.clone().filter(|_| !says_it_itself);
+        if let Some(face) = setup.face.clone() {
+            return self.render_first_run(&face, window, cx);
+        }
         let content = match &setup.step {
-            Step::Welcome(face) => return self.render_welcome(face, window, cx),
-            Step::Diagnostics => self.render_diagnostics_question(cx),
-            Step::Choose(pick) => self.render_choose(pick, cx),
-            Step::Command { code } => self.render_command(code, cx),
-            Step::Existing => self.render_existing(cx),
-            Step::SettingUp(agents) => self.render_setting_up(agents, cx),
-            Step::Project { .. } => self.render_add_project(cx),
+            Step::Welcome | Step::Choose | Step::Another { .. } => vec![],
+            Step::Project { .. } => {
+                let mut content = self.render_which_project("Add a project", cx);
+                content.push(self.foot(None, vec![], cx));
+                content
+            }
             Step::Computer { .. } => self.render_add_computer(cx),
             Step::Joined { worker, agents } => self.render_joined(*worker, agents, cx),
             Step::Profile(_) => self.render_add_profile(window, cx),
@@ -941,26 +1038,7 @@ impl Shell {
                     .flex_col()
                     .gap(px(16.))
                     .children(content)
-                    .children(trouble.map(|trouble| {
-                        div()
-                            .id("trouble")
-                            .flex()
-                            .gap(px(8.))
-                            .items_start()
-                            .text_size(px(13.5))
-                            .role(Role::Alert)
-                            .child(
-                                div()
-                                    .pt(px(2.))
-                                    .child(ui::icon("x").text_color(look.failed)),
-                            )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .line_height(relative(1.5))
-                                    .child(crate::shell::sentence(&trouble)),
-                            )
-                    })),
+                    .children(trouble.map(|trouble| trouble_line(&trouble, cx))),
             )
             .into_any_element()
     }
@@ -1006,259 +1084,6 @@ impl Shell {
                 }
             }))
             .into_any_element()
-    }
-
-    fn render_choose(&self, on: &Pick, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(setup) = &self.setup else {
-            return vec![];
-        };
-        let own = if cfg!(target_os = "macos") {
-            "This Mac"
-        } else {
-            "This device"
-        };
-        let mut picks = vec![];
-        if !cfg!(windows) {
-            let detail = "Simplest. Threads stop when it sleeps.";
-            picks.push((Pick::Here, own.to_owned(), detail));
-        }
-        for system in setup.systems.iter().flatten() {
-            let detail = if system.gateway {
-                "Your gateway is already here. This app will connect to it."
-            } else {
-                "Simplest. It's on this PC, so threads stop when the PC sleeps."
-            };
-            picks.push((
-                Pick::Wsl(system.name.clone()),
-                format!("{}, in WSL", system.name),
-                detail,
-            ));
-        }
-        picks.push((
-            Pick::Another,
-            "Another device".into(),
-            "One that stays on: a server, a desktop, a cloud machine. It becomes your gateway: the one device your clients connect to.",
-        ));
-        let looking = setup.systems.is_none();
-        let choices = picks
-            .into_iter()
-            .enumerate()
-            .map(|(at, (pick, title, detail))| {
-                let on = *on == pick;
-                option(("where", at), &title, detail, on, cx).on_click(cx.listener(
-                    move |shell, event, window, cx| {
-                        if again(on, event) {
-                            return shell.setup_next(window, cx);
-                        }
-                        shell.pick(pick.clone(), cx);
-                    },
-                ))
-            });
-        let choices = if looking {
-            text("Looking for WSL on this PC", cx).into_any_element()
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .children(choices)
-                .into_any_element()
-        };
-        let label = if setup.waiting {
-            "Setting it up"
-        } else {
-            "Continue"
-        };
-        let no_wsl = cfg!(windows) && setup.systems.as_ref().is_some_and(Vec::is_empty);
-        let mut content = vec![
-            heading("Where should your agents run?").into_any_element(),
-            choices,
-        ];
-        if no_wsl {
-            content.push(
-                text("To run agents on this PC, install WSL first: open a terminal, run wsl --install, then open meh again.", cx)
-                    .into_any_element(),
-            );
-        }
-        content.push(
-            self.foot(
-                Some(
-                    div()
-                        .flex()
-                        .ml(px(-4.))
-                        .child(
-                            ui::button("existing", "I already have a gateway", Weight::Quiet, cx)
-                                .text_color(look(cx).quiet)
-                                .on_click(cx.listener(|shell, _, window, cx| {
-                                    if let Some(setup) = &mut shell.setup {
-                                        setup.step = Step::Existing;
-                                        setup.field.update(cx, |field, cx| field.focus(window, cx));
-                                    }
-                                    cx.notify();
-                                })),
-                        )
-                        .into_any_element(),
-                ),
-                vec![self.next_button(label, !looking, cx)],
-                cx,
-            ),
-        );
-        content
-    }
-
-    fn pick(&mut self, pick: Pick, cx: &mut Context<Self>) {
-        if let Some(Setup {
-            step: Step::Choose(on),
-            waiting: false,
-            ..
-        }) = &mut self.setup
-        {
-            *on = pick;
-        }
-        cx.notify();
-    }
-
-    fn render_command(&self, code: &Code, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(setup) = &self.setup else {
-            return vec![];
-        };
-        let ready = !setup.field.read(cx).value().trim().is_empty();
-        vec![
-            heading("Set up your gateway").into_any_element(),
-            text("Run this on that device, in any terminal:", cx).into_any_element(),
-            self.command_box(setup::gateway_command(code), cx),
-            text("Works once, for 10 minutes. The two devices need to reach each other, on the same network or a VPN like Tailscale.", cx)
-                .into_any_element(),
-            field("Then paste the link it prints", &setup.field, cx),
-            self.foot(
-                None,
-                vec![
-                    self.back_to_choose(cx),
-                    self.next_button(connect(setup.waiting), ready, cx),
-                ],
-                cx,
-            ),
-        ]
-    }
-
-    fn back_to_choose(&self, cx: &mut Context<Self>) -> AnyElement {
-        ui::button("start-over", "Back", Weight::Plain, cx)
-            .on_click(cx.listener(|shell, _, _, cx| {
-                if let Some(setup) = &mut shell.setup {
-                    setup.step = Step::Choose(Pick::Another);
-                    setup.trouble = None;
-                }
-                cx.notify();
-            }))
-            .into_any_element()
-    }
-
-    fn render_existing(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(setup) = &self.setup else {
-            return vec![];
-        };
-        let typed = setup.field.read(cx).value();
-        let read = client::read_invitation(&typed);
-        let lacks_code = read.as_ref().is_some_and(|(_, code)| code.is_none());
-        let ready = read.is_some() && (!lacks_code || !setup.second.read(cx).value().is_empty());
-        let way = |title: &'static str, how: &'static str| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-                .child(text(how, cx))
-        };
-        let mut content = vec![
-            heading("Connect to your gateway").into_any_element(),
-            text("That's the device you set meh up on first. It gives you a link, and there are two ways to get it.", cx)
-                .into_any_element(),
-            way(
-                "From meh, on a device that's connected",
-                "Open Settings, then Devices. Under Add another app, choose Show a link.",
-            )
-            .into_any_element(),
-            way("On the gateway itself", "Run this in any terminal:")
-                .child(div().mt(px(6.)).child(self.command_box("meh setup code".into(), cx)))
-                .into_any_element(),
-            field("Paste the link here", &setup.field, cx),
-        ];
-        if lacks_code {
-            content.push(field("And the code that goes with it", &setup.second, cx));
-        }
-        content.push(self.foot(
-            None,
-            vec![
-                self.back_to_choose(cx),
-                self.next_button(connect(setup.waiting), ready, cx),
-            ],
-            cx,
-        ));
-        content
-    }
-
-    fn render_setting_up(&self, agents: &Agents, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let hub = self.hub.read(cx);
-        let Some(gateway) = hub.link.as_ref().map(|link| link.paired().clone()) else {
-            return vec![];
-        };
-        let name = hub.gateway_name();
-        let known = &gateway.addresses;
-        let address = known.iter().find(|known| !known.starts_with("127."));
-        let address = address.or(known.first()).cloned().unwrap_or_default();
-        let address = address.strip_suffix(":7433").unwrap_or(&address).to_owned();
-        let info = hub
-            .index
-            .workers
-            .get(&gateway.gateway)
-            .cloned()
-            .unwrap_or_default();
-        let mut lines = vec![done(format!("Connected to {name} at {address}"), cx)];
-        let nobody =
-            agents.found.as_ref().is_some_and(Vec::is_empty) && hub.index.state.profiles.is_empty();
-        lines.extend(self.agent_lines(gateway.gateway, &info, agents, false, cx));
-        let ready = agents.found.is_some() && compose::has_its_agents(&info);
-        let buttons = if ready && nobody {
-            let worker = gateway.gateway;
-            vec![
-                ui::button("skip-sign-in", "Skip for now", Weight::Quiet, cx)
-                    .h(px(28.))
-                    .px(px(10.))
-                    .text_color(look(cx).quiet)
-                    .on_click(cx.listener(|shell, _, window, cx| shell.setup_next(window, cx)))
-                    .into_any_element(),
-                ui::button("first-sign-in", "Sign in to an agent", Weight::Main, cx)
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.add_profile_on(worker, window, cx)
-                    }))
-                    .into_any_element(),
-            ]
-        } else {
-            vec![self.next_button("Continue", ready, cx)]
-        };
-        let mut content = vec![
-            heading(format!("Setting up {name}")).into_any_element(),
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .children(in_turn(lines, cx))
-                .into_any_element(),
-            text(
-                format!(
-                    "Agents on {name} can do anything your user can there. There's no sandbox yet."
-                ),
-                cx,
-            )
-            .into_any_element(),
-        ];
-        let anyway = self
-            .setup
-            .as_ref()
-            .and_then(|setup| self.shares_anyway(setup, cx));
-        content.extend(anyway.map(|words| text(words, cx).into_any_element()));
-        content.push(self.foot(None, buttons, cx));
-        content
     }
 
     fn agent_lines(
@@ -1358,173 +1183,6 @@ impl Shell {
             Some((_, profile)) => format!("{} works here, through your gateway.", profile.name),
             None => "Nobody's signed in here. It asks the first time you use it.".into(),
         }
-    }
-
-    fn render_add_project(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let look = look(cx);
-        let Some(setup) = &self.setup else {
-            return vec![];
-        };
-        let Step::Project {
-            worker,
-            found,
-            chosen,
-            clone,
-        } = &setup.step
-        else {
-            return vec![];
-        };
-        let hub = self.hub.read(cx);
-        let clone = *clone;
-        let mut places: Vec<_> = online(hub)
-            .into_iter()
-            .enumerate()
-            .map(|(at, id)| {
-                ui::choice(
-                    ("place", at),
-                    format!("On {}", hub.device_name(id)),
-                    !clone && *worker == Some(id),
-                    cx,
-                )
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    if let Some(setup) = &mut shell.setup {
-                        setup.step = Step::Project {
-                            worker: Some(id),
-                            found: None,
-                            chosen: None,
-                            clone: false,
-                        };
-                        setup.start_typing("Filter", window, cx);
-                    }
-                    shell.find_repositories(id, window, cx);
-                    cx.notify();
-                }))
-            })
-            .collect();
-        places.push(
-            ui::choice("clone", "Clone from GitHub", clone, cx).on_click(cx.listener(
-                |shell, _, window, cx| {
-                    if let Some(setup) = &mut shell.setup
-                        && let Step::Project { clone, .. } = &mut setup.step
-                    {
-                        *clone = true;
-                        setup.start_typing("acme/api", window, cx);
-                    }
-                    cx.notify();
-                },
-            )),
-        );
-        let mut content = vec![
-            heading("Add a project").into_any_element(),
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(px(4.))
-                .children(places)
-                .into_any_element(),
-        ];
-        let typed = setup.field.read(cx).value().to_string();
-        if clone {
-            content.push(
-                text(
-                    "Which repository? Its first thread clones it on the device it runs on.",
-                    cx,
-                )
-                .into_any_element(),
-            );
-            content.push(field("owner/name, or a URL", &setup.field, cx));
-            let next = self.next_button("Add this repository", !typed.trim().is_empty(), cx);
-            content.push(self.foot(None, vec![next], cx));
-            return content;
-        }
-        content.push(
-            names::field("Filter", Input::new(&setup.field).aria_label("Filter"))
-                .into_any_element(),
-        );
-        let Some(found) = found else {
-            content.push(busy("Looking for git repositories", cx));
-            content.push(self.foot(None, vec![], cx));
-            return content;
-        };
-        let listed = setup::addable(found, &hub.index.state, &typed);
-        let now = meh_client::now_ms();
-        let mut picked = chosen
-            .as_ref()
-            .and_then(|path| listed.iter().find(|r| r.path == *path))
-            .copied();
-        if picked.is_none() && listed.len() == 1 {
-            picked = listed.first().copied();
-        }
-        let rows = listed.iter().enumerate().map(|(at, repository)| {
-            let path = repository.path.clone();
-            ui::item(
-                ("repository", at),
-                picked.is_some_and(|p| p.path == path),
-                cx,
-            )
-            .named(repository.name.clone())
-            .child(div().flex_none().child(repository.name.clone()))
-            .child(
-                mono(repository.path.clone())
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(look.faint),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(look.quiet)
-                    .text_size(px(12.5))
-                    .child(if repository.touched_ms > 0 {
-                        words::ago(repository.touched_ms, now)
-                    } else {
-                        String::new()
-                    }),
-            )
-            .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
-                if let Some(Setup {
-                    step: Step::Project { chosen, .. },
-                    ..
-                }) = &mut shell.setup
-                {
-                    *chosen = Some(path.clone());
-                }
-                if event.click_count() > 1 {
-                    shell.setup_next(window, cx);
-                }
-                cx.notify();
-            }))
-        });
-        content.push(
-            div()
-                .id("repositories")
-                .max_h(px(330.))
-                .overflow_y_scrollbar()
-                .flex()
-                .flex_col()
-                .children(rows)
-                .into_any_element(),
-        );
-        if listed.is_empty() {
-            let words = if typed.is_empty() {
-                "No git repositories found in the home folder there."
-            } else {
-                "None by that name."
-            };
-            content.push(text(words, cx).into_any_element());
-        }
-        let label = picked.map_or_else(
-            || "Add".to_owned(),
-            |repository| format!("Add {}", repository.name),
-        );
-        let folder = ui::button("folder", "Choose another folder", Weight::Quiet, cx)
-            .text_color(look.quiet)
-            .on_click(cx.listener(|shell, _, window, cx| shell.choose_folder(window, cx)));
-        let folder = div().flex().ml(px(-4.)).child(folder).into_any_element();
-        let next = self.next_button(label, picked.is_some(), cx);
-        content.push(self.foot(Some(folder), vec![next], cx));
-        content
     }
 
     fn render_add_computer(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1703,8 +1361,26 @@ impl Shell {
     }
 }
 
-fn connect(waiting: bool) -> &'static str {
-    if waiting { "Connecting" } else { "Connect" }
+pub fn trouble_line(trouble: &str, cx: &App) -> AnyElement {
+    div()
+        .id("trouble")
+        .flex()
+        .gap(px(8.))
+        .items_start()
+        .text_size(px(13.5))
+        .role(Role::Alert)
+        .child(
+            div()
+                .pt(px(2.))
+                .child(ui::icon("x").text_color(look(cx).failed)),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .line_height(relative(1.5))
+                .child(sentence(trouble)),
+        )
+        .into_any_element()
 }
 
 pub fn terminal_box(terminal: Entity<Terminal>) -> AnyElement {
@@ -1808,11 +1484,6 @@ fn answer(
 
 pub fn again(on: bool, event: &ClickEvent) -> bool {
     on && matches!(event, ClickEvent::Keyboard(_))
-}
-
-fn in_turn(lines: Vec<AnyElement>, cx: &App) -> impl Iterator<Item = AnyElement> {
-    let turn = |(at, line)| motion::arrive_in_turn(div().child(line), ("line", at), at, cx);
-    lines.into_iter().enumerate().map(turn)
 }
 
 fn sign(icon: AnyElement, words: impl Into<SharedString>) -> AnyElement {

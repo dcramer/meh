@@ -41,7 +41,14 @@ impl Eyes {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Stands {
+    Alone,
+    BesideQuestions,
+}
+
 pub struct Face {
+    stands: Stands,
     is_day_shown: bool,
     clock_says_day: bool,
     eyes: Eyes,
@@ -55,6 +62,7 @@ impl Face {
     pub fn new() -> Self {
         let is_day_shown = sky::is_day(meh_client::now_ms());
         Self {
+            stands: Stands::Alone,
             is_day_shown,
             clock_says_day: is_day_shown,
             eyes: AHEAD,
@@ -63,6 +71,18 @@ impl Face {
             getting_bored: Task::ready(()),
             drawn: None,
         }
+    }
+
+    pub fn beside_questions() -> Self {
+        Self {
+            stands: Stands::BesideQuestions,
+            ..Self::new()
+        }
+    }
+
+    pub fn step_aside(&mut self, cx: &mut Context<Self>) {
+        self.stands = Stands::BesideQuestions;
+        cx.notify();
     }
 
     pub fn is_day(&self) -> bool {
@@ -79,6 +99,15 @@ impl Face {
     }
 
     pub fn center_and_radius(&self, window: Size<Pixels>) -> (Point<Pixels>, Pixels) {
+        if self.stands == Stands::BesideQuestions {
+            let (of_width, of_height) = if self.is_day_shown {
+                (0.42, 0.31)
+            } else {
+                (0.55, 0.4)
+            };
+            let radius = (window.width * of_width).min(window.height * of_height);
+            return (point(window.width * 0.77, window.height / 2.), radius);
+        }
         let room = window.height - ROOM_FOR_WORD_AND_BUTTON;
         let radius = if self.is_day_shown {
             (room * 0.33).min(window.width * 0.29)
@@ -128,8 +157,9 @@ impl Face {
         next.is_some()
     }
 
-    fn draw(&mut self, window: Size<Pixels>) -> Vec<(Path, Rgba)> {
-        let (center, radius) = self.center_and_radius(window);
+    fn draw(&mut self, sky_bounds: Bounds<Pixels>) -> Vec<(Path, Rgba)> {
+        let (center, radius) = self.center_and_radius(sky_bounds.size);
+        let center = sky_bounds.origin + center;
         let center = [center.x, center.y].map(f32::from);
         let kept = self.drawn.take().filter(|drawn| {
             let same = drawn.center == center && drawn.radius == f32::from(radius);
@@ -141,7 +171,7 @@ impl Face {
                 self.sky(),
                 center,
                 radius.into(),
-                window,
+                sky_bounds,
             )
         });
         drawn.redraw_eyes(self.eyes);
@@ -162,7 +192,7 @@ impl Render for Face {
         }
         let (face, watching) = (cx.entity(), cx.entity());
         canvas(
-            move |bounds, _, cx| face.update(cx, |face, _| face.draw(bounds.size)),
+            move |bounds, _, cx| face.update(cx, |face, _| face.draw(bounds)),
             move |_, drawn, window, _| {
                 for (path, colour) in drawn {
                     window.paint_path(path, colour);

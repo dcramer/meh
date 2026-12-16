@@ -12,7 +12,7 @@ use crate::{
     panel::Side,
     places::Places,
     settings::Fields,
-    setup::Setup,
+    setup::{Settling, Setup},
     ui::{self, Holes, Spots, Weight, shortcut},
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -79,6 +79,7 @@ pub struct Shell {
     pub toast: Option<Toast>,
     pub side: Side,
     pub setup: Option<Setup>,
+    pub settling: Option<Settling>,
     pub fields: Fields,
     pub showing: Showing,
     pub models: BTreeMap<ProfileId, Vec<Model>>,
@@ -226,6 +227,7 @@ impl Shell {
             toast: None,
             side: Side::default(),
             setup: None,
+            settling: None,
             fields: Fields::default(),
             showing: Showing::default(),
             models,
@@ -333,6 +335,7 @@ impl Shell {
             let step = setup.hub_changed(&self.hub, cx);
             self.setup_moved(step, window, cx);
         }
+        self.settle(window, cx);
         self.app_joined(cx);
         self.complete_start(window, cx);
         self.tell_page_names(cx);
@@ -1216,7 +1219,7 @@ impl Shell {
                         cx.listener(|shell, _, window, cx| {
                             shell.hub.update(cx, |hub, cx| hub.unpair(cx));
                             shell.at = At::Nothing;
-                            shell.setup = Some(Setup::again(window, cx));
+                            shell.setup = Some(Setup::again(&shell.hub, window, cx));
                             cx.notify();
                         }),
                     ),
@@ -1308,6 +1311,7 @@ impl Render for Shell {
             bounds.set(None);
         }
         let alone = self.is_side_alone(window);
+        let is_first_run = self.setup.as_ref().is_some_and(Setup::is_first_run);
         let body = if self.setup.is_some() {
             self.render_setup(window, cx)
         } else {
@@ -1415,7 +1419,7 @@ impl Render for Shell {
             .on_action(cx.listener(|shell, _: &Down, _, cx| shell.move_choice(1, cx)))
             .on_action(cx.listener(|shell, _: &Confirm, window, cx| shell.take_choice(window, cx)))
             .capture_any_mouse_down(cx.listener(|shell, _, _, cx| shell.let_go_of_page(cx)))
-            .when(!self.is_welcoming(), |shell| {
+            .when(!is_first_run, |shell| {
                 shell.child(self.render_top(window, cx))
             })
             .child(body)

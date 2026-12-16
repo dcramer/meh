@@ -13,7 +13,7 @@ pictures. Do it before saying a change to a screen is done.
 ```sh
 ./dev look start                 # as someone new sees it, from the welcome on
 ./dev look start --ready         # set up, with a project called calc
-./dev look start --asks          # a build that asks about diagnostics, after the welcome
+./dev look start --asks          # a build that asks about diagnostics, on the first question
 ./dev look do click:Message "type:Fix it" key:enter "wait:Fix it in place" shot:asks
 ./dev look see                   # what can be clicked now
 ./dev look stop

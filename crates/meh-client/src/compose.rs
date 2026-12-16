@@ -377,6 +377,21 @@ pub fn has_its_agents(info: &WorkerInfo) -> bool {
     }
 }
 
+fn is_about_an_agent(problem: &str) -> bool {
+    let mut agents = Harness::ALL.into_iter();
+    agents.any(|harness| problem.starts_with(harness.name()))
+}
+
+pub fn agent_problem(info: &WorkerInfo) -> Option<&String> {
+    let mut problems = info.problems.iter();
+    problems.find(|problem| is_about_an_agent(problem))
+}
+
+pub fn device_problems(info: &WorkerInfo) -> impl Iterator<Item = &String> {
+    let problems = info.problems.iter();
+    problems.filter(|problem| !is_about_an_agent(problem))
+}
+
 pub fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String> {
     let on = start.on.as_ref()?;
     let project_name = crate::project_name(index, project);
@@ -605,6 +620,18 @@ mod tests {
         };
         bench.index.state.profiles.insert(id, profile);
         id
+    }
+
+    #[test]
+    fn a_missing_git_is_not_an_agent_that_is_missing() {
+        let git = "git 2.20 or newer isn't installed. Threads can't start without it";
+        let codex = "Codex isn't installed yet: no network. It keeps trying";
+        let info = WorkerInfo {
+            problems: vec![git.into(), codex.into()],
+            ..Default::default()
+        };
+        assert_eq!(agent_problem(&info).unwrap(), codex);
+        assert_eq!(device_problems(&info).collect::<Vec<_>>(), [git]);
     }
 
     #[test]

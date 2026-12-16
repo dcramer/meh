@@ -1,0 +1,516 @@
+use crate::{
+    face::Face,
+    look::{SLAB, look},
+    names::{self, Named as _},
+    setup::{Pick, Setup, Step, busy, field, online, text, trouble_line},
+    shell::{Shell, heading, sentence},
+    ui::{self, Ring as _, Weight},
+};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{Sizable as _, input::Input};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use meh_client::{
+    compose,
+    setup::{self, Offer},
+    words,
+};
+use meh_link::client;
+use meh_proto::thread::Mark;
+
+const FACE_WIDTH: Pixels = px(440.);
+const ROOM_FOR_A_FACE: Pixels = px(900.);
+const ROOM_TO_SPARE: Pixels = px(700.);
+const CORNER: Pixels = px(10.);
+
+fn own_name() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Mac"
+    } else if cfg!(windows) {
+        "PC"
+    } else {
+        "device"
+    }
+}
+
+fn group(rows: Vec<Stateful<Div>>) -> Div {
+    let last = rows.len().saturating_sub(1);
+    let rows = rows.into_iter().enumerate().map(|(at, row)| {
+        row.when(at == 0, |row| row.rounded_t(CORNER))
+            .when(at == last, |row| row.rounded_b(CORNER))
+    });
+    div().flex().flex_col().gap(px(1.)).children(rows)
+}
+
+fn plain_row(
+    id: impl Into<ElementId>,
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    cx: &App,
+) -> Stateful<Div> {
+    let look = look(cx);
+    div()
+        .id(id.into())
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .min_h(px(60.))
+        .px(px(15.))
+        .py(px(10.))
+        .bg(look.raise)
+        .ring(look.focus)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(title.into()))
+                .child(
+                    div()
+                        .text_color(look.quiet)
+                        .text_size(px(13.))
+                        .line_height(relative(1.45))
+                        .child(detail.into()),
+                ),
+        )
+}
+
+fn answer(
+    id: impl Into<ElementId>,
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    is_off: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let look = look(cx);
+    let title = title.into();
+    plain_row(id, title.clone(), detail, cx)
+        .role(Role::Button)
+        .named(title)
+        .tab_index(0)
+        .children(names::off(is_off))
+        .when(!is_off, |row| {
+            row.cursor_pointer().hover(|style| style.bg(look.raise_2))
+        })
+}
+
+fn chevron(cx: &App) -> Svg {
+    ui::icon("chevron-right")
+        .size(px(14.))
+        .text_color(look(cx).quiet)
+}
+
+impl Shell {
+    pub fn render_first_run(
+        &mut self,
+        face: &Entity<Face>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(setup) = &self.setup else {
+            return div().into_any_element();
+        };
+        let content = match &setup.step {
+            Step::Welcome => return self.render_welcome(face, window, cx),
+            Step::Another { .. } => self.render_another(cx),
+            Step::Project { .. } => self.render_which_project("Which project?", cx),
+            _ => self.render_where_agents_run(cx),
+        };
+        let size = window.viewport_size();
+        let is_roomy = size.height >= ROOM_TO_SPARE;
+        let (look, sky) = (look(cx), face.read(cx).sky());
+        let is_day = face.read(cx).is_day();
+        let edge = || div().flex_grow(1.).flex_shrink_0().min_h(px(28.));
+        let questions = div()
+            .id("setup")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_y_scrollbar()
+            .id("setup")
+            .flex()
+            .flex_col()
+            .items_center()
+            .px(px(40.))
+            .child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .pt(if cfg!(target_os = "macos") {
+                        px(44.)
+                    } else {
+                        px(28.)
+                    })
+                    .font_family(SLAB)
+                    .font_weight(FontWeight::EXTRA_BOLD)
+                    .text_size(px(22.))
+                    .line_height(relative(1.))
+                    .child("meh"),
+            )
+            .child(edge())
+            .child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .max_w(px(520.))
+                    .when(is_roomy, |content| content.min_h(px(440.)))
+                    .flex()
+                    .flex_col()
+                    .gap(px(20.))
+                    .children(content),
+            )
+            .child(edge());
+        div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .bg(look.ink)
+            .child(questions)
+            .when(size.width >= ROOM_FOR_A_FACE, |row| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .w(FACE_WIDTH)
+                        .h_full()
+                        .overflow_hidden()
+                        .bg(sky.ground)
+                        .when(!is_day, |side| side.border_l_1().border_color(look.raise))
+                        .child(face.clone()),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_where_agents_run(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(setup) = &self.setup else {
+            return vec![];
+        };
+        let own = own_name();
+        let mut rows = vec![];
+        if !cfg!(windows) {
+            let detail = "Simplest. Threads stop when it sleeps.";
+            rows.push(self.place(setup, Pick::Here, format!("This {own}"), detail, 0, cx));
+        }
+        for (at, system) in setup.systems.iter().flatten().enumerate() {
+            let detail = if system.gateway {
+                "meh is already there. This app connects to it."
+            } else {
+                "Simplest. Threads stop when this PC sleeps."
+            };
+            let pick = Pick::Wsl(system.name.clone());
+            let title = format!("{}, in WSL", system.name);
+            rows.push(self.place(setup, pick, title, detail, at + 1, cx));
+        }
+        if setup.systems.is_none() {
+            let looking = plain_row("looking", "This PC", "Looking for WSL", cx).child(ui::mark(
+                Mark::Running,
+                "looking-mark",
+                &look(cx),
+            ));
+            rows.push(looking);
+        }
+        if cfg!(windows) && setup.systems.as_ref().is_some_and(Vec::is_empty) {
+            let how = "Needs WSL. Run this in a terminal, then open meh again.";
+            let install = self.command_box("wsl --install".into(), cx);
+            rows.push(
+                plain_row("no-wsl", "This PC", how, cx)
+                    .flex_col()
+                    .items_stretch()
+                    .child(install),
+            );
+        }
+        let waiting = setup.waiting;
+        let this = if own == "device" { "one" } else { own };
+        let reach = format!(
+            "One that stays on and this {this} can reach: a server, a desktop, a cloud machine."
+        );
+        rows.push(
+            answer("elsewhere", "Another device", reach, waiting, cx)
+                .when(waiting, |row| row.opacity(0.5))
+                .child(chevron(cx))
+                .on_click(
+                    cx.listener(|shell, _, window, cx| shell.run_agents_elsewhere(window, cx)),
+                ),
+        );
+        let mut content = vec![
+            heading("Where should your agents run?").into_any_element(),
+            group(rows).into_any_element(),
+        ];
+        if let Some(on) = setup.shares {
+            let switch = ui::switch("share", "Share diagnostics", on, cx)
+                .on_click(cx.listener(move |shell, _, _, cx| shell.share_from_the_start(!on, cx)));
+            content.push(
+                div()
+                    .px(px(16.))
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child("Share diagnostics"),
+                            )
+                            .child(
+                                text(
+                                    "Crashes, errors and timings. Never your messages, code or commands.",
+                                    cx,
+                                )
+                                .text_size(px(13.)),
+                            ),
+                    )
+                    .child(switch)
+                    .into_any_element(),
+            );
+        }
+        content
+    }
+
+    fn place(
+        &self,
+        setup: &Setup,
+        pick: Pick,
+        title: String,
+        detail: &'static str,
+        at: usize,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let look = look(cx);
+        let is_picked = setup.picked.as_ref() == Some(&pick);
+        let id = ("where", at);
+        match &setup.trouble {
+            Some(trouble) if is_picked && !setup.waiting => {
+                let again = ui::button("again", "Try again", Weight::Plain, cx).on_click(
+                    cx.listener(move |shell, _, _, cx| shell.run_agents_on(pick.clone(), cx)),
+                );
+                plain_row(id, title, sentence(trouble), cx)
+                    .role(Role::Alert)
+                    .child(again)
+            }
+            trouble if is_picked && setup.waiting => {
+                let doing = trouble.as_deref().unwrap_or("Setting it up");
+                plain_row(id, title, doing.to_owned(), cx).child(ui::mark(
+                    Mark::Running,
+                    "setting-up",
+                    &look,
+                ))
+            }
+            _ => answer(id, title, detail, setup.waiting, cx)
+                .when(setup.waiting, |row| row.opacity(0.5))
+                .child(chevron(cx))
+                .on_click(
+                    cx.listener(move |shell, _, _, cx| shell.run_agents_on(pick.clone(), cx)),
+                ),
+        }
+    }
+
+    fn render_another(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(setup) = &self.setup else {
+            return vec![];
+        };
+        let Step::Another { code, has_meh, .. } = &setup.step else {
+            return vec![];
+        };
+        let (look, has_meh, waiting) = (look(cx), *has_meh, setup.waiting);
+        let kinds = [(false, "It's new"), (true, "It already has meh")].map(|(has, name)| {
+            ui::choice(("has-meh", usize::from(has)), name, has == has_meh, cx).on_click(
+                cx.listener(move |shell, _, window, cx| {
+                    let Some(setup) = shell.setup.as_mut().filter(|setup| !setup.waiting) else {
+                        return;
+                    };
+                    if let Step::Another { has_meh, .. } = &mut setup.step {
+                        *has_meh = has;
+                    }
+                    setup.trouble = None;
+                    setup.field.update(cx, |field, cx| field.focus(window, cx));
+                    cx.notify();
+                }),
+            )
+        });
+        let command = if has_meh {
+            "meh setup code".to_owned()
+        } else {
+            setup::gateway_command(code)
+        };
+        let typed = setup.field.read(cx).value();
+        let read = client::read_invitation(&typed);
+        let lacks_code = has_meh && read.is_some_and(|(_, code)| code.is_none());
+        let mut content = vec![
+            heading("Set up another device").into_any_element(),
+            div()
+                .flex()
+                .self_start()
+                .gap(px(2.))
+                .p(px(2.))
+                .rounded(px(8.))
+                .bg(look.raise)
+                .children(kinds)
+                .into_any_element(),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(ui::label("Run this on it, in any terminal", cx))
+                .child(self.command_box(command, cx))
+                .into_any_element(),
+            field("Then paste the link it prints", &setup.field, cx),
+        ];
+        if lacks_code {
+            content.push(field("And the code that goes with it", &setup.second, cx));
+        }
+        content.extend(
+            setup
+                .trouble
+                .as_ref()
+                .map(|trouble| trouble_line(trouble, cx)),
+        );
+        let connect = match &setup.trouble {
+            _ if waiting => "Connecting",
+            Some(_) => "Try again",
+            None => "Connect",
+        };
+        let back = ui::button("start-over", "Back", Weight::Plain, cx)
+            .when(waiting, |button| button.opacity(0.5))
+            .children(names::off(waiting))
+            .on_click(cx.listener(|shell, _, _, cx| shell.back_to_choose(cx)));
+        content.push(
+            div()
+                .flex()
+                .gap(px(8.))
+                .child(back)
+                .when(!typed.trim().is_empty(), |foot| {
+                    foot.child(self.next_button(connect, true, cx))
+                })
+                .into_any_element(),
+        );
+        content
+    }
+
+    pub fn render_which_project(
+        &self,
+        title: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let Some(setup) = &self.setup else {
+            return vec![];
+        };
+        let Step::Project {
+            worker,
+            found,
+            chosen,
+        } = &setup.step
+        else {
+            return vec![];
+        };
+        let hub = self.hub.read(cx);
+        let mut content = vec![heading(title).into_any_element()];
+        let devices = online(hub);
+        if devices.len() > 1 {
+            let places = devices.into_iter().enumerate().map(|(at, id)| {
+                let name = format!("On {}", hub.device_name(id));
+                ui::choice(("place", at), name, *worker == Some(id), cx).on_click(cx.listener(
+                    move |shell, _, window, cx| shell.look_for_projects_on(id, window, cx),
+                ))
+            });
+            let places = div().flex().flex_wrap().gap(px(4.)).children(places);
+            content.push(places.into_any_element());
+        }
+        let box_name = "Search, or paste a GitHub URL or a folder's path";
+        content.push(
+            names::field(
+                box_name,
+                Input::new(&setup.field).large().aria_label(box_name),
+            )
+            .into_any_element(),
+        );
+        content.extend(
+            setup
+                .trouble
+                .as_ref()
+                .map(|trouble| trouble_line(trouble, cx)),
+        );
+        let info = worker.and_then(|worker| hub.index.workers.get(&worker));
+        let problems = info.into_iter().flat_map(compose::device_problems);
+        content.extend(problems.map(|problem| trouble_line(problem, cx)));
+
+        let typed = setup.field.read(cx).value();
+        let offers = self.project_offers(cx);
+        if found.is_none() && offers.is_empty() {
+            content.push(busy("Looking for git repos", cx));
+            return content;
+        }
+        if offers.is_empty() {
+            let words = if typed.trim().is_empty() {
+                let here = worker.is_some_and(|worker| hub.is_here(worker));
+                let whose = if here { "your" } else { "its" };
+                if found.as_ref().is_some_and(|found| !found.is_empty()) {
+                    format!("Every git repo in {whose} home folder is already a project.")
+                } else {
+                    format!("No git repos in {whose} home folder.")
+                }
+            } else {
+                "None by that name.".to_owned()
+            };
+            content.push(text(words, cx).into_any_element());
+            return content;
+        }
+        let waiting = setup.waiting;
+        let look = look(cx);
+        let now = meh_client::now_ms();
+        let rows = offers.into_iter().enumerate().map(|(at, offer)| {
+            let is_chosen = waiting && chosen.as_ref() == Some(&offer);
+            let (title, detail, touched_ms) = described(&offer);
+            let touched = (touched_ms > 0).then(|| {
+                div()
+                    .flex_none()
+                    .text_color(look.quiet)
+                    .text_size(px(12.5))
+                    .child(words::ago(touched_ms, now))
+            });
+            let is_next = at == 0 && !typed.trim().is_empty();
+            answer(("offer", at), title, detail, waiting, cx)
+                .when(is_next, |row| row.bg(look.raise_2))
+                .when(waiting && !is_chosen, |row| row.opacity(0.5))
+                .when(!is_chosen, |row| row.children(touched))
+                .when(is_chosen, |row| {
+                    row.child(ui::mark(Mark::Running, "adding", &look))
+                })
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.take_offer(offer.clone(), window, cx)
+                }))
+        });
+        let rows = group(rows.collect());
+        content.push(
+            div()
+                .id("offers")
+                .max_h(px(380.))
+                .overflow_y_scrollbar()
+                .child(rows)
+                .into_any_element(),
+        );
+        content
+    }
+}
+
+fn described(offer: &Offer) -> (String, String, u64) {
+    match offer {
+        Offer::Found(found) => (
+            found.name.clone(),
+            setup::folder_of(&found.path),
+            found.touched_ms,
+        ),
+        Offer::Clone { remote, .. } => {
+            let from = if remote.contains("github.com") {
+                "From GitHub, when its first thread starts"
+            } else {
+                "When its first thread starts"
+            };
+            let title = format!("Clone {}", setup::owner_and_name(remote));
+            (title, from.into(), 0)
+        }
+        Offer::Folder { name, path } => (format!("Add {name}"), path.clone(), 0),
+    }
+}

@@ -318,11 +318,7 @@ async function stop() {
   fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 
-const setup = (asks) => [
-  'click:Continue',
-  ...(asks ? ["click:Don't share"] : []),
-  ...['wait:This device', 'click:Continue', 'wait:Codex', 'click:Continue', 'click:Add calc', 'wait:Message'],
-];
+const setup = ['click:Continue', 'click:This device', 'click:calc', 'wait:Message', 'gone:Getting your agents ready'];
 
 async function start([app, mehd, ...options]) {
   const wanted = { agents: ['claude', 'codex'], look: 'dark', size: [1280, 860] };
@@ -360,7 +356,7 @@ async function start([app, mehd, ...options]) {
     fail(`${said}\nThis system doesn't let programs have a network of their own. On Ubuntu 24.04 and later:
 sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`);
   }
-  await tell(ready ? setup(wanted.asks) : []);
+  await tell(ready ? setup : []);
   console.log('meh is open. ./dev look see lists what can be clicked');
 }
 

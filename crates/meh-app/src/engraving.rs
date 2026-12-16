@@ -81,7 +81,7 @@ impl Engraving {
         sky: Sky,
         center: [f32; 2],
         radius: f32,
-        window: Size<Pixels>,
+        sky_bounds: Bounds<Pixels>,
     ) -> Self {
         let line_gap = (radius / LINES_PER_RADIUS).max(3.6);
         let face = Face {
@@ -126,8 +126,8 @@ impl Engraving {
         if is_moon {
             for Star { x, y, size } in STARS {
                 let [x, y] = [
-                    x * f32::from(window.width) - center[0],
-                    y * f32::from(window.height) - center[1],
+                    f32::from(sky_bounds.left() + sky_bounds.size.width * x) - center[0],
+                    f32::from(sky_bounds.top() + sky_bounds.size.height * y) - center[1],
                 ];
                 let is_beside_moon = x.hypot(y) > radius + size;
                 if is_beside_moon {

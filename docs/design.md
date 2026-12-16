@@ -1453,7 +1453,7 @@ may, and lends it out:
   call `http://localhost:…` directly, don't fully work in it.
 - Remote MCP servers that need OAuth aren't supported. A changed server list reaches an agent when
   it next starts, and progress notices from servers aren't passed on.
-- "Clone from GitHub" takes a typed `owner/name` or address, and clones on first use.
+- A GitHub repository is typed as `owner/name` or an address, and is cloned on first use.
 - An API key's organization isn't shown.
 - An app opened large is a second copy that starts from the logged result.
 
@@ -1462,6 +1462,9 @@ may, and lends it out:
 The [overview](https://claude.ai/artifact/CZegTt5Hr3facq1VAnPtXH) has the rules this was built from,
 with numbers of their own.
 
+- **The first run** has three screens. Diagnostics are a switch on the first one, and nothing says what
+  agents can do there: that's in the docs. Agents are installed and profiles made while a project is
+  picked, so an account found late is let into the project that's already there.
 - **The queue** is in the log. A message sent while the agent works can be edited and removed until
   the agent takes it, in between two tool calls or when its turn ends. meh holds it until then,
   because neither agent gives one back. An agent that's only writing hears when it's done.

@@ -19,6 +19,11 @@ pub fn gateway_command(code: &Code) -> String {
     format!("{INSTALL} --gateway --code {}", code.reveal())
 }
 
+pub fn is_a_command(typed: &str) -> bool {
+    let first = typed.split_whitespace().next();
+    first.is_some_and(|first| ["curl", "meh"].contains(&first))
+}
+
 pub fn join_command(address: &str, code: &str) -> String {
     let address = address.strip_suffix(":7433").unwrap_or(address);
     format!("{INSTALL} --join {address} --code {code}")
@@ -221,8 +226,16 @@ pub(crate) fn complaint(output: &std::process::Output) -> LocalError {
     LocalError::Said(if complaint.is_empty() {
         "mehd stopped without saying why".into()
     } else {
-        complaint.into()
+        on_one_line(complaint)
     })
+}
+
+fn on_one_line(complaint: &str) -> String {
+    let lines = complaint
+        .lines()
+        .map(|line| line.trim().trim_end_matches('.'));
+    let lines: Vec<_> = lines.filter(|line| !line.is_empty()).collect();
+    lines.join(". ")
 }
 
 pub fn name_for(harness: Harness, account: &Account, state: &State) -> String {
@@ -293,6 +306,24 @@ pub fn profile_for(found: &FoundAccount, state: &State) -> (ProfileId, Vec<Op>) 
 }
 
 pub fn profiles_for(found: &[FoundAccount], state: &State) -> Vec<Op> {
+    profiles_and_state_for(found, state).0
+}
+
+pub fn first_profiles_for(found: &[FoundAccount], state: &State) -> Vec<Op> {
+    let (mut ops, state) = profiles_and_state_for(found, state);
+    for (id, project) in &state.projects {
+        let has = |harness| {
+            let its = |profile| state.profiles.get(profile).map(|its| its.harness);
+            project.allowed.iter().any(|id| its(id) == Some(harness))
+        };
+        let mut firsts = one_per_agent(&state);
+        firsts.retain(|(harness, _)| !has(*harness));
+        ops.extend(allow(*id, &firsts, project.profile.is_none()));
+    }
+    ops
+}
+
+fn profiles_and_state_for(found: &[FoundAccount], state: &State) -> (Vec<Op>, State) {
     let mut state = state.clone();
     let mut ops = vec![];
     for account in found {
@@ -312,7 +343,31 @@ pub fn profiles_for(found: &[FoundAccount], state: &State) -> Vec<Op> {
         }
         ops.extend(new);
     }
-    ops
+    (ops, state)
+}
+
+fn one_per_agent(state: &State) -> Vec<(Harness, ProfileId)> {
+    let mut firsts: Vec<(Harness, ProfileId)> = vec![];
+    for (&profile, shared) in &state.profiles {
+        if !firsts.iter().any(|(harness, _)| *harness == shared.harness) {
+            firsts.push((shared.harness, profile));
+        }
+    }
+    firsts
+}
+
+fn allow(id: ProjectId, firsts: &[(Harness, ProfileId)], needs_usual: bool) -> Vec<Op> {
+    let usual = firsts.first().filter(|_| needs_usual);
+    let usual = usual.map(|(_, usual)| Op::ProjectProfile {
+        id,
+        profile: Some(*usual),
+    });
+    let allowed = firsts.iter().map(|(_, profile)| Op::ProjectAllows {
+        id,
+        profile: *profile,
+        allowed: true,
+    });
+    usual.into_iter().chain(allowed).collect()
 }
 
 pub fn project_for(name: &str, remote: Option<&str>, state: &State) -> (ProjectId, Vec<Op>) {
@@ -341,28 +396,20 @@ pub fn project_for(name: &str, remote: Option<&str>, state: &State) -> (ProjectI
             remote: Some(remote.to_owned()),
         });
     }
-    let mut firsts: Vec<(Harness, ProfileId)> = vec![];
-    for (&profile, shared) in &state.profiles {
-        if !firsts.iter().any(|(harness, _)| *harness == shared.harness) {
-            firsts.push((shared.harness, profile));
-        }
-    }
-    if let Some((_, usual)) = firsts.first() {
-        ops.push(Op::ProjectProfile {
-            id,
-            profile: Some(*usual),
-        });
-    }
-    ops.extend(firsts.into_iter().map(|(_, profile)| Op::ProjectAllows {
-        id,
-        profile,
-        allowed: true,
-    }));
+    ops.extend(allow(id, &one_per_agent(state), true));
     (id, ops)
 }
 
 pub fn read_repository(typed: &str) -> Option<(String, String)> {
     let typed = typed.trim().trim_end_matches('/');
+    let page = typed.strip_prefix("https://").unwrap_or(typed);
+    let page = page.strip_prefix("www.").unwrap_or(page);
+    if let Some(page) = page.strip_prefix("github.com/") {
+        let mut parts = page.split(['/', '?', '#']).filter(|part| !part.is_empty());
+        let (owner, name) = (parts.next()?, parts.next()?.trim_end_matches(".git"));
+        let remote = format!("https://github.com/{owner}/{name}.git");
+        return Some((name.to_owned(), remote));
+    }
     let bare = typed.trim_end_matches(".git");
     let name = bare
         .rsplit(['/', ':'])
@@ -375,8 +422,6 @@ pub fn read_repository(typed: &str) -> Option<(String, String)> {
     };
     let remote = if typed.contains("://") || typed.starts_with("git@") {
         typed.to_owned()
-    } else if let Some(path) = bare.strip_prefix("github.com/") {
-        format!("https://github.com/{path}.git")
     } else {
         let (owner, repo) = bare.split_once('/')?;
         if owner.is_empty() || !is_plain(owner) || !is_plain(repo) {
@@ -387,29 +432,78 @@ pub fn read_repository(typed: &str) -> Option<(String, String)> {
     Some((name, remote))
 }
 
-pub fn addable<'a>(
-    found: &'a [FoundRepository],
-    state: &State,
-    typed: &str,
-) -> Vec<&'a FoundRepository> {
-    let typed = typed.trim().to_lowercase();
+#[derive(Clone, Debug, PartialEq)]
+pub enum Offer {
+    Found(FoundRepository),
+    Clone { name: String, remote: String },
+    Folder { name: String, path: String },
+}
+
+pub fn offers(found: &[FoundRepository], state: &State, typed: &str) -> Vec<Offer> {
+    let typed = typed.trim();
+    let is_path = typed.starts_with('/') || typed.starts_with("~/");
+    let wanted = read_repository(typed).filter(|_| !is_path);
+    let is_wanted = |repo: &FoundRepository| match (&wanted, &repo.remote) {
+        (Some((_, wanted)), Some(remote)) => same_remote(wanted, remote),
+        _ => false,
+    };
     let is_project = |repo: &FoundRepository| {
-        state
-            .projects
-            .values()
-            .any(|project| match (&project.remote, &repo.remote) {
-                (Some(a), Some(b)) => same_remote(a, b),
-                (None, None) => project.name == repo.name,
-                _ => false,
-            })
+        let mut projects = state.projects.values();
+        projects.any(|project| match (&project.remote, &repo.remote) {
+            (Some(a), Some(b)) => same_remote(a, b),
+            (None, None) => project.name == repo.name,
+            _ => false,
+        })
+    };
+    let part = typed.strip_prefix('~').unwrap_or(typed).to_lowercase();
+    let part = if is_path {
+        part.trim_end_matches('/')
+    } else {
+        &part
     };
     let matches =
-        |repo: &&FoundRepository| typed.is_empty() || repo.path.to_lowercase().contains(&typed);
-    found
+        |repo: &FoundRepository| repo.path.to_lowercase().contains(part) || is_wanted(repo);
+    let listed: Vec<_> = found
         .iter()
-        .filter(|repo| !is_project(repo))
-        .filter(matches)
-        .collect()
+        .filter(|repo| !is_project(repo) && matches(repo))
+        .collect();
+    let is_here = listed.iter().any(|repo| is_wanted(repo));
+    let is_listed = listed
+        .iter()
+        .any(|repo| repo.path.to_lowercase().ends_with(part));
+    let mut offers: Vec<_> = listed.into_iter().cloned().map(Offer::Found).collect();
+    if let Some((name, remote)) = wanted.filter(|_| !is_here) {
+        offers.push(Offer::Clone { name, remote });
+    }
+    let path = typed.trim_end_matches('/');
+    let name = path.rsplit('/').next().unwrap_or_default();
+    if is_path && !is_listed && !["", "~"].contains(&name) {
+        offers.push(Offer::Folder {
+            name: name.to_owned(),
+            path: path.to_owned(),
+        });
+    }
+    offers
+}
+
+pub fn owner_and_name(remote: &str) -> String {
+    let plain = remote.trim_end_matches('/').trim_end_matches(".git");
+    let mut parts = plain.rsplit(['/', ':']);
+    match (parts.next(), parts.next()) {
+        (Some(name), Some(owner)) if !owner.is_empty() => format!("{owner}/{name}"),
+        _ => plain.to_owned(),
+    }
+}
+
+pub fn folder_of(path: &str) -> String {
+    let folder = path.rsplit_once('/').map_or(path, |(folder, _)| folder);
+    let mut parts = folder.splitn(4, '/').skip(1);
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some("home" | "Users"), Some(_), None) => "~".into(),
+        (Some("home" | "Users"), Some(_), Some(rest)) => format!("~/{rest}"),
+        _ if folder.is_empty() => "/".into(),
+        _ => folder.to_owned(),
+    }
 }
 
 #[cfg(test)]
@@ -552,6 +646,128 @@ mod tests {
     }
 
     #[test]
+    fn an_account_found_after_the_first_project_is_let_into_it() {
+        let state = State::default();
+        let (id, ops) = project_for("api", None, &state);
+        assert_eq!(ops.len(), 1, "nobody's known to be signed in yet");
+        let mut state = state;
+        state.projects.insert(id, Default::default());
+
+        let found = [person("dana@acme.dev"), person("dana@client.co")];
+        let ops = first_profiles_for(&found, &state);
+        let usual: Vec<_> = ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::ProjectProfile { profile, .. } => *profile,
+                _ => None,
+            })
+            .collect();
+        let allowed: Vec<_> = ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::ProjectAllows { profile, .. } => Some(*profile),
+                _ => None,
+            })
+            .collect();
+        assert_eq!((usual.len(), &usual), (1, &allowed));
+
+        let first = profiles_for(&found[..1], &state);
+        apply(&mut state, &first);
+        let claude = *state.profiles.keys().next().unwrap();
+        let project = state.projects.get_mut(&id).unwrap();
+        (project.profile, project.allowed) = (Some(claude), [claude].into());
+        let codex = FoundAccount {
+            harness: Harness::Codex,
+            ..person("dana@acme.dev")
+        };
+        let ops = first_profiles_for(&[codex], &state);
+        let lets_in = |op: &&Op| matches!(op, Op::ProjectAllows { .. });
+        assert_eq!(ops.iter().filter(lets_in).count(), 1, "one for each agent");
+        let sets_usual = |op: &Op| matches!(op, Op::ProjectProfile { .. });
+        assert!(!ops.iter().any(sets_usual), "the usual one stays");
+    }
+
+    fn repository(path: &str, remote: Option<&str>) -> FoundRepository {
+        FoundRepository {
+            path: path.into(),
+            name: path.rsplit('/').next().unwrap().into(),
+            remote: remote.map(str::to_owned),
+            touched_ms: 0,
+        }
+    }
+
+    #[test]
+    fn one_box_finds_a_repository_clones_one_and_takes_a_folder() {
+        let api = repository("/home/dana/src/api", Some("git@github.com:acme/api.git"));
+        let docs = repository("/home/dana/src/docs", None);
+        let found = [api.clone(), docs.clone()];
+        let state = State::default();
+        let offers = |typed: &str| super::offers(&found, &state, typed);
+        let clone = |name: &str| Offer::Clone {
+            name: name.into(),
+            remote: format!("https://github.com/acme/{name}.git"),
+        };
+        let folder = |name: &str, path: &str| Offer::Folder {
+            name: name.into(),
+            path: path.into(),
+        };
+        let (has_api, has_docs) = (Offer::Found(api), Offer::Found(docs));
+
+        assert_eq!(offers(""), [has_api.clone(), has_docs.clone()]);
+        assert_eq!(offers("DOC"), std::slice::from_ref(&has_docs));
+        assert_eq!(offers("nothing"), []);
+        assert_eq!(offers("acme/web"), [clone("web")]);
+        assert_eq!(offers("https://github.com/acme/web"), [clone("web")]);
+        assert_eq!(
+            offers("https://github.com/acme/api"),
+            std::slice::from_ref(&has_api),
+            "it's already there"
+        );
+        assert_eq!(offers("src/docs"), [has_docs, clone_of("src", "docs")]);
+        assert_eq!(offers("~/src/api/"), [has_api]);
+        assert_eq!(offers("/srv/web/"), [folder("web", "/srv/web")]);
+        assert_eq!(offers("~/work/web"), [folder("web", "~/work/web")]);
+        assert_eq!(offers("/"), offers(""));
+    }
+
+    fn clone_of(owner: &str, name: &str) -> Offer {
+        Offer::Clone {
+            name: name.into(),
+            remote: format!("https://github.com/{owner}/{name}.git"),
+        }
+    }
+
+    #[test]
+    fn what_is_already_a_project_is_not_offered_again() {
+        let found = [repository(
+            "/home/dana/api",
+            Some("git@github.com:acme/api"),
+        )];
+        let mut state = State::default();
+        let project = meh_link::shared::Project {
+            remote: Some("https://github.com/acme/api.git".into()),
+            ..Default::default()
+        };
+        state.projects.insert(ProjectId::made_at(1), project);
+        assert_eq!(offers(&found, &state, ""), []);
+    }
+
+    #[test]
+    fn places_are_said_the_way_people_say_them() {
+        for (path, folder) in [
+            ("/home/dana/src/api", "~/src"),
+            ("/Users/dana/api", "~"),
+            ("/srv/work/api", "/srv/work"),
+            ("/api", "/"),
+        ] {
+            assert_eq!(folder_of(path), folder);
+        }
+        for remote in ["https://github.com/acme/api.git", "git@github.com:acme/api"] {
+            assert_eq!(owner_and_name(remote), "acme/api");
+        }
+    }
+
+    #[test]
     fn repositories_can_be_typed_the_way_people_write_them() {
         let api = Some((
             "api".to_owned(),
@@ -561,14 +777,28 @@ mod tests {
             "acme/api",
             "github.com/acme/api",
             " https://github.com/acme/api.git ",
+            "https://github.com/acme/api/tree/main/src",
+            "https://www.github.com/acme/api/pull/7#issuecomment-1",
+            "https://github.com/acme/api?tab=readme",
         ] {
             assert_eq!(read_repository(typed), api, "{typed}");
         }
         let ssh = "git@github.com:acme/api.git";
         assert_eq!(read_repository(ssh), Some(("api".into(), ssh.into())));
-        for typed in ["", "api", "a b/c", "/api"] {
+        let elsewhere = "https://git.acme.dev/tools/api.git";
+        let read = Some(("api".into(), elsewhere.into()));
+        assert_eq!(read_repository(elsewhere), read);
+        for typed in ["", "api", "a b/c", "/api", "https://github.com/acme"] {
             assert_eq!(read_repository(typed), None, "{typed}");
         }
+    }
+
+    #[test]
+    fn a_complaint_and_its_hint_read_as_sentences() {
+        let said =
+            "this device already belongs to atlas\n  Try: meh setup reset, to leave it first";
+        let read = "this device already belongs to atlas. Try: meh setup reset, to leave it first";
+        assert_eq!(on_one_line(said), read);
     }
 
     #[test]
@@ -578,6 +808,8 @@ mod tests {
             gateway_command(&code),
             "curl -fsSL https://meh.tools/install | sh -s -- --gateway --code K7Q4M2"
         );
+        assert!(is_a_command(&gateway_command(&code)));
+        assert!(!is_a_command("https://192.168.1.24:7433#K7Q4M2"));
         assert_eq!(
             join_command("192.168.1.24:7433", "K7Q4M2"),
             "curl -fsSL https://meh.tools/install | sh -s -- --join 192.168.1.24 --code K7Q4M2"

@@ -3,8 +3,8 @@ use crate::{
     face::Face,
     look::SLAB,
     names::Named as _,
-    setup::{Setup, Step, text},
-    shell::{Shell, heading},
+    setup::{Setup, Step},
+    shell::Shell,
     ui::{self, Ring as _, Weight},
 };
 use gpui_kit::*;
@@ -23,7 +23,7 @@ fn focus_ring(sky: Sky) -> Vec<BoxShadow> {
 impl Shell {
     pub fn is_welcoming(&self) -> bool {
         let step = self.setup.as_ref().map(|setup| &setup.step);
-        matches!(step, Some(Step::Welcome(_)))
+        matches!(step, Some(Step::Welcome))
     }
 
     pub fn render_welcome(
@@ -104,67 +104,9 @@ impl Shell {
             .into_any_element()
     }
 
-    pub fn render_diagnostics_question(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let kind = |name: &'static str, what: &'static str| {
-            div()
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
-                .child(text(what, cx))
-        };
-        let kinds = div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(kind(
-                "Crash reports",
-                "When the app or mehd stops unexpectedly.",
-            ))
-            .child(kind("Errors", "Something that failed and shouldn't have."))
-            .child(kind(
-                "Traces",
-                "How long turns, tool calls and requests take.",
-            ));
-        let answers = [(false, "Don't share"), (true, "Share diagnostics")];
-        let answers = answers.map(|(share, words)| {
-            ui::button(words, words, Weight::Plain, cx)
-                .w(px(142.))
-                .justify_center()
-                .on_click(cx.listener(move |shell, _, _, cx| shell.answer_diagnostics(share, cx)))
-                .into_any_element()
-        });
-        vec![
-            heading("Share diagnostics?").into_any_element(),
-            text(
-                "Anonymized reports that help us find and fix problems in meh.",
-                cx,
-            )
-            .into_any_element(),
-            kinds.into_any_element(),
-            text(
-                "Never your messages, code, commands or their output, or file and device names.",
-                cx,
-            )
-            .into_any_element(),
-            self.foot(
-                Some(text("Change it any time in Settings.", cx).into_any_element()),
-                answers.into(),
-                cx,
-            ),
-        ]
-    }
-
-    fn answer_diagnostics(&mut self, share: bool, cx: &mut Context<Self>) {
-        self.hub
-            .update(cx, |hub, cx| hub.answer_diagnostics(share, cx));
-        if let Some(setup) = &mut self.setup {
-            setup.declined_diagnostics = !share;
-            setup.step = Step::Choose(setup.usual());
-        }
-        cx.notify();
-    }
-
     pub fn shares_anyway(&self, setup: &Setup, cx: &App) -> Option<String> {
         let hub = self.hub.read(cx);
-        let shares = hub.index.state.diagnostics.is_on() && setup.declined_diagnostics;
+        let shares = hub.index.state.diagnostics.is_on() && setup.shares == Some(false);
         shares.then(|| {
             format!(
                 "{} already shares diagnostics, so this app does too. You can turn that off in Settings.",

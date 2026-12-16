@@ -421,14 +421,18 @@ impl Shell {
         if let Some(words) = self.hub.read(cx).cut_off() {
             return self.toast(words, None, cx);
         }
+        let Some(profile) = self.composer.start.profile else {
+            if self.is_getting_agents_ready(cx) {
+                let words = "Still getting your agents ready. Send it in a moment.";
+                return self.toast(words, None, cx);
+            }
+            return self.add_profile(window, cx);
+        };
         let (Some(link), Some(choice)) = (self.link(cx), self.choice(cx)) else {
             return;
         };
         let Some(on) = self.composer.start.on.clone() else {
             return self.toast("Choose a device to run this on.", None, cx);
-        };
-        let Some(profile) = self.composer.start.profile else {
-            return self.add_profile(window, cx);
         };
         let worker = match place::pick(&self.hub.read(cx).index, project, profile, &on) {
             Ok(worker) => worker,
@@ -612,6 +616,8 @@ impl Shell {
         };
         let empty = self.composer.field.read(cx).value().trim().is_empty()
             && self.composer.attached.is_empty();
+        let has_no_agent = matches!(self.at, At::New(_)) && self.profile(cx).is_none();
+        let looks_off = empty || has_no_agent;
         let shell = cx.weak_entity();
         let field = Textarea::new(&self.composer.field)
             .text_size(px(15.))
@@ -640,7 +646,8 @@ impl Shell {
             .and_then(|(name, room)| limits::notice(name, room, others, now));
         let offers = out.is_some() && others;
         let notice = out.or_else(|| match self.at {
-            At::New(project) => compose::notice(&hub.index, project, &self.composer.start),
+            At::New(project) => compose::notice(&hub.index, project, &self.composer.start)
+                .or_else(|| self.why_no_agent_is_ready(cx)),
             _ => None,
         });
         let notice = notice.or_else(|| self.too_old_for_the_model(cx));
@@ -664,7 +671,7 @@ impl Shell {
             .justify_center()
             .size(px(28.))
             .rounded(px(7.))
-            .bg(if empty { look.raise_3 } else { look.text })
+            .bg(if looks_off { look.raise_3 } else { look.text })
             .when(!empty, |button| button.cursor_pointer())
             .children(names::off(empty))
             .tooltip(ui::tip(
@@ -677,11 +684,11 @@ impl Shell {
                     .px(px(10.))
                     .text_size(px(13.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(if empty { look.faint } else { look.ink })
+                    .text_color(if looks_off { look.faint } else { look.ink })
                     .child(format!("Send at {}", words::when(until, now)))
             })
             .when(send_at.is_none(), |button| {
-                button.child(ui::icon("arrow-up").text_color(if empty {
+                button.child(ui::icon("arrow-up").text_color(if looks_off {
                     look.faint
                 } else {
                     look.ink

@@ -17,6 +17,7 @@ use meh_proto::{id::ProfileId, profile::Harness};
 
 const GAP: f32 = 4.;
 const METER: f32 = 22.;
+const GETTING_READY: &str = "Getting your agents ready";
 
 #[derive(Clone, Copy)]
 enum Lead {
@@ -33,6 +34,7 @@ struct Chip {
     name: String,
     opens: Option<Kind>,
     open_ended: bool,
+    signs_in: bool,
 }
 
 impl Chip {
@@ -45,6 +47,7 @@ impl Chip {
             limit: limits::Chip::default(),
             opens: None,
             open_ended: false,
+            signs_in: false,
         }
     }
 
@@ -132,7 +135,13 @@ impl Shell {
         if fit == Fit::One {
             let lead = profile.map_or(Lead::None, |(_, profile)| Lead::Tile(profile.harness));
             let short = said(words::model_only);
-            let words = short.unwrap_or_else(|| "Sign in to an agent".into());
+            let words = short.unwrap_or_else(|| {
+                if self.is_getting_agents_ready(cx) {
+                    GETTING_READY.into()
+                } else {
+                    "Sign in to an agent".into()
+                }
+            });
             let mut chip = Chip::new("choices", lead, words).opens(Kind::Choices);
             let known = [
                 profile.map(|(_, profile)| profile.name.clone()),
@@ -190,9 +199,15 @@ impl Shell {
                 chips.push(chip);
             }
             None if started => {}
+            None if self.is_getting_agents_ready(cx) => {
+                chips.push(Chip::new("profile", Lead::None, GETTING_READY.into()));
+            }
             None => {
                 let words = "Sign in to an agent".to_owned();
-                chips.push(Chip::new("profile", Lead::None, words).opens(Kind::Profiles));
+                let mut chip = Chip::new("profile", Lead::None, words).opens(Kind::Profiles);
+                chip.signs_in = hub.index.state.profiles.is_empty();
+                chip.open_ended &= !chip.signs_in;
+                chips.push(chip);
             }
         }
         if let Some(full) = model {
@@ -247,7 +262,7 @@ impl Shell {
         };
         let shortened = chip.name != chip.words;
         let tip = ui::tip(chip.name.clone(), &self.holes);
-        let open_ended = chip.open_ended;
+        let (open_ended, signs_in) = (chip.open_ended, chip.signs_in);
         let row = div()
             .id(chip.id)
             .relative()
@@ -261,7 +276,12 @@ impl Shell {
             .text_size(px(13.))
             .ring(look.focus)
             .when(open_ended, |row| row.bg(look.raise_2))
-            .when(!open_ended, |row| row.text_color(look.quiet))
+            .when(!open_ended && !signs_in, |row| row.text_color(look.quiet))
+            .when(signs_in, |row| {
+                row.bg(look.text)
+                    .text_color(look.ink)
+                    .font_weight(FontWeight::SEMIBOLD)
+            })
             .children(lead)
             .when(!chip.words.is_empty(), |row| {
                 row.child(div().min_w_0().truncate().child(chip.words))
@@ -297,9 +317,14 @@ impl Shell {
                 .named(chip.name)
                 .tab_index(0)
                 .cursor_pointer()
-                .hover(|style| style.bg(look.raise_3))
+                .when(!signs_in, |row| row.hover(|style| style.bg(look.raise_3)))
+                .when(signs_in, |row| row.hover(|style| style.opacity(0.88)))
                 .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.open_picker(kind.clone(), window, cx)
+                    if signs_in {
+                        shell.add_profile(window, cx)
+                    } else {
+                        shell.open_picker(kind.clone(), window, cx)
+                    }
                 }))
                 .into_any_element(),
         }
