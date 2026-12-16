@@ -1,148 +1,137 @@
 ---
-title: The gateway
-description: The one computer your apps connect to. How to choose it, reach it and move it, and how it works.
+title: Gateway
+description: The one part of meh that listens. What it's responsible for, what it keeps, and how it passes things between apps and workers.
 ---
 
-The gateway is the one computer that your apps connect to. It passes messages between them and the
-computers that run your threads, and keeps what they share, such as settings and sign-ins.
+The gateway is the only part of meh that listens for connections. Apps and [workers](/docs/worker/)
+connect to it, and never to each other. It decides who gets in, keeps what they share, and passes
+everything between them.
 
-It's a role, not a machine you have to buy. If you have one computer, that's your gateway, and it
-runs your threads as well.
+There's exactly one. It isn't a separate program but a role of mehd, so the computer it's on is
+also a worker.
 
-## Use it
+## What it's responsible for
 
-### Choose one
-
-Choose a computer that stays on. While the gateway is off or asleep, no app can reach any thread,
-even one on another computer. A desktop, a home server or a cloud machine all work. A laptop is
-fine while it's your only computer.
-
-The first time you open meh, it asks **Where should your agents run?** What you choose becomes your
-gateway:
-
-- **This computer**, or **This Mac**, sets it up right there. On Windows you choose a WSL system
-  instead.
-- **Another computer** gives you a command. Run it on that computer, then paste the link it prints
-  into meh.
-
-If mehd is on the computer already, you can also start there:
-
-```sh
-meh gateway
-```
-
-It prints a link to paste into the app.
-
-### Connect another app
-
-1. Open **Settings > Devices**. Next to **Add another app**, choose **Show a link**.
-2. Open meh on the other device, choose **I already have a gateway**, and paste the link.
-
-A link works once, for 10 minutes. If no app is at hand, run `meh code` on the gateway to get one.
-
-To add a computer that runs threads, use **Add a computer** on the same page instead.
-
-### Reach it from anywhere
-
-The gateway listens on your local network and on [Tailscale](https://tailscale.com). With Tailscale
-on both devices, the app works wherever you are, with nothing to set up in meh.
-
-For another VPN, say which address to listen on. This takes the place of the local network and
-Tailscale, so repeat `--listen` for each address you want:
-
-```sh
-meh gateway --listen 10.8.0.2
-```
-
-This starts mehd again, which stops any thread that's working on that computer.
-
-If a new computer can't reach the gateway at all, your app can carry its connection over SSH. While
-you add the computer, choose **It can't, so connect it through SSH**. It stays connected as long as
-the app is open and its computer is awake.
-
-### Move it to another computer
-
-1. Open **Settings > Devices**.
-2. Under the computer that should take over, open **⋯** and choose **Make it the gateway…**
-
-Your apps and computers follow by themselves, and threads stay where they are. Before you start:
-
-- Both computers have to be on, and neither may be running a thread.
-- Your app and the old gateway have to be able to reach the new one.
-- The new one can't run an older meh than the old one.
-
-A device that was away for the move finds the new gateway through the old one, for 30 days. After
-that, add it again.
-
-### See who did what
-
-```sh
-meh audit
-```
-
-On the gateway, this lists what each of your devices did, with the newest last. It leaves out
-requests that only look at something.
+| It does | It doesn't |
+| --- | --- |
+| Let devices in, and cut them off | Run agents. That's the worker in the same mehd |
+| Keep projects, profiles and devices | Keep conversations. It asks the worker that has them |
+| Keep a list of all threads and their states | Decide what happens in a thread, or in which order |
+| Pick the worker for a new thread | Move a thread to another worker |
+| Pass orders to workers, and their reports to apps | Hold messages for a worker that's away |
+| Keep API keys and secrets, and lend them out | Give a key back to an app |
 
 ## How it works
 
-### Only the gateway listens
+### Two kinds of connection
 
-Your apps and your other computers connect to the gateway, never the other way round. So a computer
-behind a router, in the cloud or in WSL needs no open port. It only has to reach the gateway.
+**Apps** use the [public API](/docs/api/). They send requests, and keep two streams open: one with
+news about all threads, and one with everything that happens in the thread on screen.
 
-Each computer keeps one connection open. Messages for its threads come in over it, and everything
-that happens in them goes out. Terminals, files and previews take the same way.
+**Workers** each keep one connection open and get their orders through it. They send reports back:
+that something happened in a thread, that a limit moved, or the answer to an order. A worker says
+something at least every 15 seconds. After 45 seconds of silence, the gateway counts it as offline.
 
-### What's kept where
-
-| Where | What |
-| --- | --- |
-| The gateway | Projects, profiles and devices. The list of threads, with their titles and states. API keys, secrets of MCP servers, and "Sign in with ChatGPT" |
-| The computer that runs a thread | The whole conversation, the worktree and its branch. Claude's, Codex's and GitHub's own sign-ins |
-| The app | Messages you haven't sent yet, and how its window is laid out |
-
-The gateway lends keys and secrets to the computers that need them, which hold them in memory. On
-the gateway they're in a file that only your user can read. Apps can set a key but never read it
-back.
+The worker on the gateway's own computer gets the same orders and sends the same reports, only
+without a network in between. So there's one way for things to work, not two.
 
 ### Who gets in
 
-A device needs a link or a code once. That's when the two exchange keys, and from then on each
-recognises the other. Everything between them is encrypted, and somebody in the middle can't pass
-for either. [The gateway's API](/docs/api/#pairing) has the details.
+A device is its key. App or worker, it makes an Ed25519 key and shows it to the gateway once, with a
+pairing code that lasts 10 minutes. The code proves both sides to each other, even with somebody
+listening in between. The device also remembers the gateway's certificate and accepts no other.
 
-Removing a device under **Settings > Devices** cuts it off right away, for good. To let it back in,
-add it again.
+After that, a device signs in with its key and gets a token for 10 minutes at a time. Removing a
+device ends its connections at once and is final. It can only come back as a new device.
 
-### When something is off
+### What's shared
 
-| What's off | What happens |
+Projects, profiles and devices are the shared state. It's a set of small facts, such as "the name of
+this project". An app changes one by sending a new value, signed with its key. For each fact the
+newest change wins, whatever order they arrive in.
+
+Every worker gets the whole shared state when it connects, and again whenever it changes. So a
+worker always knows the project's settings without asking.
+
+### The list of threads
+
+For each thread the gateway keeps a summary: its title, which worker has it, whether it's running or
+waiting for you, its pull request, and what it has used. Workers send a new one whenever something
+changes. That's what the sidebar shows, and why threads on a computer that's off are still in it.
+
+The conversation itself isn't there. When an app opens a thread, the gateway asks the worker for the
+events, and tells it to send new ones as they happen until nobody has the thread open any more.
+
+### Picking a worker
+
+A new thread asks for a computer, a tag, or anywhere. The gateway goes through the workers that fit
+and drops the ones that:
+
+1. may not run this profile, because it's limited to a tag or the computer is reserved
+2. don't have the project and can't clone it
+3. are offline, or aren't signed in to this profile
+
+If none are left, it refuses and says why. Otherwise it prefers a worker that already has a
+checkout, and then the one with the fewest running threads. The worker checks the first rule again
+for itself.
+
+### Passing things on
+
+An order goes to a worker that's connected, or it's refused right away with "atlas is offline".
+Nothing waits in a queue, so a message can't surprise you hours later. The one exception is deleting
+a thread, which is remembered until its worker is back.
+
+News that's worth a notification goes to one app only: the one you used last, of those that are open.
+
+### Keys and secrets
+
+API keys, the secrets of MCP servers and "Sign in with ChatGPT" live on the gateway. It lends each
+worker only what it has a use for: keys of profiles that may run there, and secrets of projects it
+can have. Workers hold them in memory.
+
+A ChatGPT sign-in is never lent itself. The gateway renews it, and hands out tokens that last an
+hour. Claude's and GitHub's sign-ins aren't here at all. They stay on each worker.
+
+### Moving to another computer
+
+The role can move, and the old gateway alone decides whether it has. It checks that it can reach the
+new one, stops accepting changes, hands over everything it keeps, and waits until the new one
+answers. Only then does it step down. A failure before that changes nothing.
+
+Threads stay on their workers. Apps and workers follow by themselves, and the old gateway points
+the way for 30 days to those that were off.
+
+## When it's off
+
+Workers carry on with what they were doing, but no app can see or answer any thread. Workers try to
+connect again, at least every 30 seconds. Once they do, they send every thread's summary, so nothing
+is missed.
+
+If the computer is lost for good, so are the settings and keys on it. Conversations and worktrees
+are still on the workers.
+
+## What it keeps on disk
+
+| In `~/.meh` | |
 | --- | --- |
-| The gateway | Threads on other computers carry on, but you can't follow or answer them. Computers keep trying to connect, at least every 30 seconds, and nothing they did meanwhile is lost |
-| A computer | Its threads stay in the sidebar, but their conversations are on it, so they open when it's back. A message to it is refused and stays in the box. It's never sent later by surprise |
-| Your app | Nothing. Threads carry on, and the app catches up when you open it |
+| `gateway.db` | The shared state, the list of threads, and the last 50,000 lines of who did what |
+| `secrets.json` | Keys, secrets and ChatGPT sign-ins. Only your user can read it |
 
-A thread that uses "Sign in with ChatGPT" is the exception. Its computer has to reach the gateway
-about once an hour, or the sign-in it borrowed runs out.
+It listens on port 7433, on the local network, [Tailscale](https://tailscale.com) and the computer
+itself. It never uses a public address unless you name one.
 
-### How a move works
+## Setting it up
 
-The old gateway decides, alone. It first checks that it can reach the new one. Then it stops
-accepting changes, hands over everything it keeps, and waits until the new one works. Only then does
-it step down. If anything fails before that, it carries on as the gateway and nothing has changed.
+Choose a computer that stays on. The app makes one the gateway when you first open it, or run this
+there:
 
-This needs the old gateway to be working. If it's lost, the settings and sign-ins on it are lost
-too, and you set up a new one. The worktrees and branches are still on the computers that ran the
-threads.
+```sh
+meh gateway    # become the gateway
+meh code       # a link to connect one more app
+meh audit      # what each device did
+```
 
-## Good to know
+For a VPN other than Tailscale, name the address to listen on: `meh gateway --listen 10.8.0.2`.
 
-| | |
-| --- | --- |
-| Port | 7433. After a move, the next free one up to 7442 |
-| Addresses | Local network, Tailscale and the computer itself. Never a public address, unless you name one with `--listen` |
-| Links and codes | Work once, for 10 minutes. A code allows 5 tries |
-| A computer counts as offline | When it hasn't been heard from for 45 seconds |
-| `meh audit` | Keeps the last 50,000 lines, and shows 50 unless you add `--limit` |
-| Its files | `gateway.db` and `secrets.json`, in `~/.meh` |
-| How many | One. A second one that takes over by itself isn't built yet |
+To move it, open **Settings > Devices**, and under the other computer's **⋯** choose **Make it the
+gateway…** Neither of the two may be running a thread.

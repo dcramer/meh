@@ -1,7 +1,8 @@
 # Docs on meh.tools: the plan
 
 Turn [meh overview](https://claude.ai/artifact/CZegTt5Hr3facq1VAnPtXH), the design notes, into
-docs at `meh.tools/docs`. They're mostly about how each system works, and how to use it.
+docs at `meh.tools/docs`. They define the parts meh is made of and explain how each one works. How
+to use meh is a small part of it, about a tenth.
 
 The notes argue for a design that didn't exist. The docs explain a program that does. So the
 notes give the structure, the words and the reasons, and the code gives the facts. Where they
@@ -9,96 +10,103 @@ differ, the code is right.
 
 ## Who it's for
 
-1. **Someone running agents with meh.** They want to set it up, use it, and know what it does
-   to their computers. Most pages are for them.
-2. **Someone deciding whether to trust it, or building on it.** They want how it works,
-   security, the API and the tools.
+1. **Someone who wants to know how it works:** to trust it, to run it on more than one computer, or
+   to build on it. Most pages are for them.
+2. **Someone setting it up.** Three pages, and a few lines at the end of a component's page.
 
 People working on meh itself stay in this repo: the README, [motion.md](motion.md) and
 [v1.md](v1.md).
 
 ## The pages
 
-One page for each system, 22 in all, in six groups. A page says how to use the system and how it
-works, so nobody has to look in two places. Other pages link to it instead of explaining it
-again.
+23 pages in six groups. Each part of meh has one page that defines it, and other pages link there
+instead of explaining it again.
 
 "Notes" is the part of the artifact a page starts from. "Check against" is where the facts are.
 
 ### Start
 
+| Page | Defines | Notes | Check against |
+| --- | --- | --- | --- |
+| **What meh is** `/docs` | The parts, the words, and one message from end to end | Overview, Words; One message, end to end | `mehd/src/lib.rs`, `v1.md` |
+
+### Components
+
+| Page | Defines | Notes | Check against |
+| --- | --- | --- | --- |
+| **Gateway** `/docs/gateway` | The one part that listens: who gets in, what's shared, how things are passed on | Computers, gateways and apps | `mehd/src/gateway`, `moving.rs` |
+| **Worker** `/docs/worker` | What runs threads: its link, its log, how a message becomes a turn | Computers, gateways and apps | `mehd/src/worker.rs`, `desk.rs`, `link.rs` |
+| **App** `/docs/app` | What an app knows and keeps, its two streams, how it draws what workers send | How it looks | `meh-client/src`, `meh-app/src` |
+| **mehd** `/docs/mehd` | The program with both roles: what's installed, the service, updates | Installing mehd | `mehd/src/daemon.rs`, `install.rs`, `service.rs`, `update.rs` |
+| **Agent adapters** `/docs/adapters` | How Claude Code and Codex are run and translated, and what each can't do | Adapters | `mehd/src/adapter`, `agents/claude.mjs` |
+| **Agent tools** `/docs/agent-tools` | What an agent can ask of meh, and how meh knows which thread is asking | Tools for agents | `mehd/src/tools.rs`, `door.rs` |
+| **MCP proxy** `/docs/mcp` | What stands between agents and a project's MCP servers | The conversation and inline apps | `mehd/src/proxy.rs` |
+| **Conversation** `/docs/conversation` | The page that draws a thread, and how apps inside it are kept apart | The conversation and inline apps | `web/conversation/src`, `meh-proto/src/content.rs` |
+
+### What they work with
+
+| Page | Defines | Notes | Check against |
+| --- | --- | --- | --- |
+| **Threads** `/docs/threads` | Events, states, questions, limits, subthreads | 2, 3 and 4 | `meh-proto/src/event.rs`, `thread.rs` |
+| **Worktrees** `/docs/worktrees` | Where an agent works, when a thread is archived, when its folder goes | 5 | `mehd/src/worktree.rs`, `janitor.rs` |
+| **Projects** `/docs/projects` | What a project holds, its setup, reminders and limits | 8 | `meh-link/src/shared.rs` |
+| **Profiles** `/docs/profiles` | Accounts, where each kind of sign-in is kept, models, how much is left | 7, 8, Limits and quotas | `meh-proto/src/profile.rs`, `mehd/src/secrets.rs` |
+| **Pull requests** `/docs/pull-requests` | How meh follows one, and when it wakes the thread | 5, GitHub | `mehd/src/prs.rs`, `github.rs` |
+
+### How they connect
+
+| Page | Defines | Notes | Check against |
+| --- | --- | --- | --- |
+| **Pairing** `/docs/pairing` | Keys, codes, certificates and tokens | Security | `meh-link/src/pairing.rs`, `tls.rs`, `keys.rs` |
+| **Shared state** `/docs/shared-state` | Signed changes, and which one wins | Computers, gateways and apps | `meh-link/src/shared.rs`, `meh-proto/src/hlc.rs` |
+| **Where a thread runs** `/docs/placement` | Tags, reserved computers, and how a worker is picked | 6, with Where a thread runs | `meh-link/src/place.rs`, `mehd/src/tags.rs` |
+| **Security** `/docs/security` | What an agent can reach, what each part trusts, where keys are | Security | `v1.md`, and the three above |
+
+### Using meh
+
 | Page | Answers | Notes | Check against |
 | --- | --- | --- | --- |
-| **What meh is** `/docs` | What is this, what are its words, what doesn't it do yet? | Overview, Words, Principles | `README.md`, `v1.md` |
-| **Set up** `/docs/setup` | How do I get from nothing to a first thread? On this computer, another one, or WSL | Using meh, 1 | `meh-client/src/setup.rs`, `wsl.rs`, `scripts/install.sh` |
-| **How it fits together** `/docs/how-it-works` | What does each part hold, and what happens to one message? | Computers, gateways and apps; One message, end to end | `mehd/src/link.rs`, `meh-link/src` |
-
-### Threads
-
-| Page | Answers | Notes | Check against |
-| --- | --- | --- | --- |
-| **Threads** `/docs/threads` | How do I start, follow and redirect one? What are subthreads? | 2 and 3 | `meh-client/src/compose.rs`, `sidebar.rs` |
-| **When a thread needs you** `/docs/questions` | Why did it stop, and how do I answer? What happens at a limit? | 4 | `mehd/src/worker.rs` |
-| **Pull requests** `/docs/pull-requests` | How does work get reviewed, fixed and merged? | 5, GitHub | `mehd/src/prs.rs`, `github.rs` |
-| **Worktrees and archiving** `/docs/archiving` | Where does an agent work, where did my thread go, and is anything lost? | 5 | `mehd/src/janitor.rs`, `worktree.rs` |
-| **Projects** `/docs/projects` | Defaults, setup scripts, reminders, limits on subthreads | 8 | `meh-link/src/shared.rs`, `meh-app/src/settings.rs` |
-
-### Agents
-
-| Page | Answers | Notes | Check against |
-| --- | --- | --- | --- |
-| **Claude Code and Codex** `/docs/agents` | How does meh run them, and what can't they do in it? | Adapters | `mehd/src/adapter` |
-| **Profiles** `/docs/profiles` | Accounts, signing in, API keys, models, how much is left | 7, 8, Limits and quotas | `meh-app/src/profile.rs`, `mehd/src/gateway/chatgpt.rs` |
-| **Tools for agents** `/docs/agent-tools` | What can an agent ask of meh? | Tools for agents | `mehd/src/tools.rs` |
-| **MCP servers** `/docs/mcp` | Adding one, its secrets, apps in the conversation | The conversation and inline apps | `mehd/src/proxy.rs` |
-
-### Computers
-
-| Page | Answers | Notes | Check against |
-| --- | --- | --- | --- |
-| **The gateway** `/docs/gateway` | What it does, what it keeps, reaching it, when it's down, moving it | Computers, gateways and apps | `mehd/src/gateway`, `moving.rs` |
-| **Computers** `/docs/computers` | Adding one, tags, how a thread gets its computer, reserving one | 6, with Where a thread runs | `meh-link/src/place.rs`, `mehd/src/tags.rs` |
-| **mehd** `/docs/mehd` | What's installed, where, how it updates, how to remove it | Installing mehd | `mehd/src/install.rs`, `service.rs`, `update.rs` |
-| **Security** `/docs/security` | What can an agent do, who can connect, where are my keys? | Security | `v1.md`, `meh-link/src/tls.rs`, `pairing.rs` |
-
-### The app
-
-| Page | Answers | Notes | Check against |
-| --- | --- | --- | --- |
-| **The app** `/docs/app` | Sidebar, jump, side panel, notifications, shortcuts | 3, How it looks | `meh-app/src/main.rs`, `mehd/src/panels` |
-| **The conversation** `/docs/conversation` | What does it show, how is it drawn, and what keeps an app inside it from doing harm? | The conversation and inline apps | `web/conversation/src`, `meh-proto/src/content.rs` |
+| **Set up** `/docs/setup` | How do I get from nothing to a first thread? | Using meh, 1 | `meh-client/src/setup.rs`, `wsl.rs`, `scripts/install.sh` |
+| **The meh command** `/docs/command` | What are all the commands? | | `mehd/src/cli.rs` |
+| **When something's wrong** `/docs/trouble` | It doesn't connect, start or sign in. Now what? | | `mehd/src/doctor.rs` |
 
 ### Reference
 
 | Page | Answers | Notes | Check against |
 | --- | --- | --- | --- |
-| **The meh command** `/docs/command` | Every command, for you and for agents | | `mehd/src/cli.rs` |
 | **The gateway's API** `/docs/api` | How do I write my own client? | | `meh-link/src/api.rs` |
-| **Logs and reports** `/docs/logs` | What's logged, what's sent, and to whom | | [telemetry.md](telemetry.md), without the parts for working on meh |
-| **When something's wrong** `/docs/trouble` | It doesn't connect, start or sign in. Now what? | | `mehd/src/doctor.rs` |
+| **Logs and reports** `/docs/logs` | What's logged, what's sent, and to whom? | | [telemetry.md](telemetry.md), without the parts for working on meh |
+
+### Worker or computer
+
+The docs say **worker**, as the code and the API do. It's a role, like gateway, and one computer can
+have both. The app's settings say "computer", because there you're looking at the machine. The
+pages on both say so once.
 
 ## What a page looks like
 
-1. **What it is,** in one or two sentences, before anything else.
-2. **Use it.** What to do, in steps, with a screenshot where the app is involved.
-3. **How it works.** What happens underneath, and why it's done that way. A drawing, if
-   that says it better than words.
-4. **Good to know.** Defaults and limits, as a table.
+"Gateway" and "Worker" are the examples.
 
-"The gateway" is the example. Reference pages only have to be complete and easy to search.
+1. **What it is,** in one short paragraph.
+2. **What it's responsible for,** and what it isn't. A table.
+3. **How it works.** Most of the page. One short section for each thing it does, with the reason
+   where it isn't obvious. A drawing, if that says it better than words.
+4. **When it stops,** and what survives.
+5. **What it keeps on disk.**
+6. **Setting it up,** in a few lines.
 
 The voice is the app's: plain and brief. The dry lines stay on the landing page. Rule numbers
 such as `GW5` don't go in the docs.
 
-The artifact's mocks don't come along. They show what was planned, so pages use screenshots of
-the real app with a made-up project instead. Four drawings are worth making again:
+The artifact's mocks don't come along. They show what was planned. Screenshots of the real app go
+in "Set up", with a made-up project. These drawings are worth making again:
 
 | Drawing | Page |
 | --- | --- |
-| How the parts fit together | What meh is |
-| A thread from start to cleanup | Worktrees and archiving |
-| How a thread gets its computer | Computers |
-| The path of one message | How it fits together |
+| How the parts fit together (made) | What meh is |
+| What's inside a worker (made) | Worker |
+| A thread from start to cleanup | Worktrees |
+| How a thread gets its worker | Where a thread runs |
 
 ## What stays behind
 
@@ -106,7 +114,7 @@ the real app with a made-up project instead. Four drawings are worth making agai
 | --- | --- |
 | Plans: decided, open, risks, order of work, ideas | A record of the design, not help |
 | meh and other tools | It says meh doesn't exist yet, and the others change every week |
-| Type, colours and status marks | For people working on meh. Only the marks' meaning goes in "The app" |
+| Type, colours and status marks | For people working on meh. Only the marks' meaning goes in "App" |
 | Plugins in WebAssembly, sandbox, search, Pi, phone, a second gateway | Not built. "What meh is" says so in one short list. Security says it about the sandbox |
 
 ## Where the notes are wrong now
@@ -154,15 +162,15 @@ the behaviour, so the README says to change the page along with it.
 
 Each step can be merged by itself.
 
-- [x] **1. The frame.** Starlight, meh's look, the sidebar, "What meh is", the API, and The gateway
-  as the example. This settles the look and the shape before there's much to change.
-- [ ] **2. Start and Threads.** Seven pages, with the first screenshots.
-- [ ] **3. Computers and Agents.** Seven pages. Security is written first, straight from the code.
-- [ ] **4. The app.** Two pages.
+- [x] **1. The frame.** Starlight, meh's look, the sidebar, "What meh is", the API, and the two
+  examples: Gateway and Worker.
+- [ ] **2. The other components.** Six pages.
+- [ ] **3. What they work with, and how they connect.** Nine pages. Security is written last, from
+  the others.
+- [ ] **4. Using meh and the rest of Reference.** Four pages, with screenshots, and the test.
 - [ ] **5. Open the door.** "Docs" on the landing page, links from the app where people get stuck
   (setup, WSL, a computer that's offline), and the README. Set `site` in `astro.config.mjs` and
   take `noindex` out.
-- [ ] **6. The rest of Reference.** Three pages and the test.
 
 Until step 5 the pages are reachable but nothing links to them, and they ask search engines to
 stay away.

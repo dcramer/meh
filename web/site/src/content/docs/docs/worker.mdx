@@ -1,0 +1,134 @@
+---
+title: Worker
+description: The part of meh that runs threads. What it owns, how a message becomes a turn, and what survives when something stops.
+---
+
+import Worker from "../../../drawings/Worker.astro";
+
+A worker runs threads. It owns everything about them: the conversation, the folder the agent works
+in, and the agent itself. Every computer with mehd is a worker, including the one that's also the
+[gateway](/docs/gateway/). The app's settings call it a computer.
+
+<Worker />
+
+## What it's responsible for
+
+| It does | It doesn't |
+| --- | --- |
+| Keep each thread's conversation | Listen on the network. It connects to the gateway |
+| Decide the order of what happens in a thread | Choose which threads it gets. The gateway does |
+| Make worktrees, and clean them up | Talk to apps directly |
+| Start, resume and stop agents | Keep API keys on disk. It borrows them |
+| Run terminals, setup scripts and MCP servers | Share threads with other workers |
+| Use this computer's sign-ins to Claude, Codex and GitHub | |
+
+A thread stays on the worker it started on. That's where its files are.
+
+## How it works
+
+### The link to the gateway
+
+A worker opens one connection to the gateway and keeps it open. **Orders** come down: start this
+thread, pass on this message, show me these events. **Reports** go up.
+
+Each new link starts the same way. The gateway sends the shared state and the keys this worker may
+borrow. The worker says what it is and has: its tags, which projects are checked out, which profiles
+are signed in, and the state of every thread. So after a break of a second or a week, both know
+everything again, and there's no separate way to catch up.
+
+If the link breaks, the worker tries again after a second, then waits longer each time, up to 30
+seconds. Threads don't notice.
+
+### A thread is a log
+
+A thread is a list of events, numbered from 1 without gaps: your messages, the agent's, each step it
+took, questions, answers, and the end of each turn. Everything else about a thread, such as whether
+it's running, is worked out from its events.
+
+The worker writes an event to disk before anyone sees it. An app that was away asks for everything
+after the last number it has, and gets exactly what it missed. Text that's still being written is
+sent along live but isn't logged. The finished message is.
+
+Each thread handles one thing at a time. If two apps answer the same question, the worker is where
+one of them comes first.
+
+### From a message to a turn
+
+1. **It's logged.** The log is also the queue: the worker remembers which message the agent got
+   last, and everything after that is still waiting.
+2. **If the agent is busy,** Codex gets the message right away, in the middle of its turn. Claude
+   Code gets it when the turn ends.
+3. **It waits for a place.** A worker runs as many turns at once as the computer has cores, but at
+   least 4 and at most 16. A thread that's waiting for your answer gives its place to another.
+4. **The first time, the project is set up.** The worker copies the files you listed and runs the
+   setup script. If the script fails, the agent is told so and can try to fix it.
+5. **The agent starts,** in the worktree and with the profile's sign-in. If it ran before, it resumes
+   its own conversation.
+6. **What it does becomes events.** Each agent has an adapter that translates. Past that point,
+   nothing in meh needs to know which agent it is.
+7. **The turn ends.** If more messages came in meanwhile, the next one starts at once.
+
+### Worktrees
+
+Each thread gets its own git worktree, on a new branch called `meh/` and the thread's title. It
+starts from the project's default branch, freshly fetched, or from its parent's branch if another
+thread started it. If the project isn't on this computer yet, the worker clones it first.
+
+Each thread also gets a free port of its own in `PORT`, so two dev servers don't collide.
+
+### Agents
+
+The worker installs its own copies of the agents, at versions meh was tested with, and runs them as
+your user. How it runs them differs:
+
+| | Claude Code | Codex |
+| --- | --- | --- |
+| Driven through | The Agent SDK, in a small Node helper | `codex app-server` |
+| Processes | One helper for all Claude threads, and one Claude Code for each | One app-server for each thread |
+| A message during a turn | Waits for the turn to end | Goes in right away |
+
+### How agents talk back
+
+Agents can ask you something, start other threads, or open a pull request. They reach the worker for
+that through a socket on this computer, which only your user can open. Every thread has a key of its
+own for it. So a request is always about the thread it comes from, whatever the agent says.
+
+### What it tells the gateway
+
+A thread's summary goes up whenever it changes. The events themselves go up only while an app has
+the thread open. The rest of the time the conversation stays on the worker, apart from the text of a notification.
+
+## When something stops
+
+| What stops | What happens |
+| --- | --- |
+| The link | Threads carry on. Their states go up when it's back |
+| An agent | The turn ends as failed. Your next message starts the agent again, where it left off |
+| mehd, or the computer | Turns that were running end as failed. Messages that were still waiting are sent when mehd is back |
+| The worker is removed from the gateway | It can't connect any more. Its threads stay on the computer, but no app reaches them |
+
+## What it keeps on disk
+
+| In `~/.meh` | |
+| --- | --- |
+| `threads.db` | Every thread's events, and the files in its conversation |
+| `worktrees/` | One folder for each thread, by project |
+| `repositories/` | Projects the worker cloned itself |
+| `agents/` | The agents it installed, and the Node they need |
+| `accounts/` | Sign-ins made through meh. The ones you had before stay where they were |
+
+Borrowed keys aren't here. They're only in memory.
+
+## Setting one up
+
+In the app, open **Settings > Devices** and use **Add a computer**. It gives you a command to run on
+the new one. If mehd is there already:
+
+```sh
+meh join 192.168.1.24    # the gateway's address
+meh doctor               # check what it needs
+meh reset                # leave the gateway
+```
+
+Updates come by themselves. A worker takes the version its gateway has as soon as no turn is
+running, or after a day at the latest.

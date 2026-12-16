@@ -4,7 +4,7 @@ description: Everything an app can ask of a gateway, for writing your own client
 ---
 
 What the desktop app and the `meh` command use to talk to a gateway, and what your own
-client can use too. [The gateway](/docs/gateway/) says what one is.
+client can use too. [Gateway](/docs/gateway/) says what one is.
 
 The types are in meh's source, in `crates/meh-link/src/api.rs` and `crates/meh-proto`. Where
 this page and the types differ, the types are right. `crates/meh-client` is a complete client in
@@ -13,8 +13,7 @@ Rust.
 A gateway understands apps one release older than itself. For that to work both ways:
 
 - Ignore fields, events and news you don't know. New ones appear between releases.
-- A `worker` is a computer that runs threads. Requests under `/link/` are for those, and aren't
-  part of this API.
+- Requests under `/link/` are for [workers](/docs/worker/). They aren't part of this API.
 
 ## The basics
 
@@ -33,7 +32,7 @@ A gateway understands apps one release older than itself. For that to work both 
 | 401 | The token is missing or has run out. Sign in again |
 | 403 | This device isn't paired, or was removed. Pair again, as a new device |
 | 404 | No such thread, or no such request in this release |
-| 409 | The computer said no. `error` says why |
+| 409 | The worker said no. `error` says why |
 | 410 | The pairing code was used, or has run out |
 | 421 | Another computer is the gateway now. `moved` says which |
 | 503 | The thread's computer is offline, or the gateway is moving. Nothing is queued |

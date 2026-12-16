@@ -1,58 +1,62 @@
 ---
 title: What meh is
-description: meh runs coding agents on your own computers, and shows you what they're doing in one app.
+description: The parts meh is made of, what each one does, and how a message gets from you to an agent and back.
 ---
 
 import Parts from "../../../drawings/Parts.astro";
 
-meh runs coding agents on your own computers, and shows you what they're doing in one app. You
-give an agent some work, and it carries on by itself until it's done or has a question for you.
-
-The agents are Claude Code and Codex. meh doesn't replace them. It runs them with the accounts
-you already have, several at once, and keeps them out of each other's way.
-
-## The words
-
-| | |
-| --- | --- |
-| **Project** | A git repository, on one or more of your computers |
-| **Thread** | One conversation with one agent. It works in its own copy of the project, a git worktree, and has at most one pull request |
-| **Profile** | An agent and the account it uses, such as Claude with your work account |
-| **Computer** | A machine that runs threads. A small program called mehd does that in the background |
-| **Gateway** | The one computer that your apps connect to |
-| **Tag** | A word on a computer, such as `linux` or `gpu`, so a thread can ask for a kind of computer instead of one by name |
-| **App** | meh on your desktop. It shows threads and sends messages. The work happens on your computers, so you can close it |
-
-## How the parts fit
+meh runs coding agents, Claude Code and Codex, on your own computers. You follow and answer them
+from a desktop app. It has three parts: a gateway, workers and apps.
 
 <Parts />
 
-A thread lives on the computer it runs on, with its files and its whole conversation. The gateway
-passes messages between that computer and your apps. [The gateway](/docs/gateway/) explains the
-rest.
+## The parts
 
-## What to expect
+| Part | What it does | How many |
+| --- | --- | --- |
+| [**Gateway**](/docs/gateway/) | The only part that listens. It decides who gets in, keeps what's shared, such as projects and profiles, and passes messages between apps and workers | One |
+| [**Worker**](/docs/worker/) | Runs threads. It owns their conversations, their folders and the agents working on them. It connects to the gateway | One on every computer |
+| **App** | Shows threads and sends what you type. It holds nothing that matters, so closing it stops nothing | As many as you like |
 
-**Agents don't ask for permission.** You're only interrupted by real questions. It also means that
-an agent can do anything your user can do on that computer.
+The gateway and the worker aren't separate programs. Both are roles of **mehd**, the program that
+runs in the background on each computer. Every mehd is a worker, and one of them is the gateway as
+well. With a single computer, that one mehd is both.
 
-:::caution[There's no sandbox yet]
-A worktree keeps an agent's changes apart from yours, but it doesn't lock the agent in. If that's
-more than you want on your own computer, run agents on another one, or as another user.
-:::
+In the app's settings a worker is simply called a computer.
 
-**It's yours.** There's no meh account, and your threads don't pass through a server of ours. meh
-itself goes online for updates, for the agents it installs, and for GitHub. The agents talk to
-Anthropic or OpenAI, as they always do.
+## What they work with
 
-**It cleans up after itself.** You look after projects, threads and profiles. meh makes the
-worktrees, archives threads that are done, and removes their folders when nothing would be lost.
+| | |
+| --- | --- |
+| **Project** | A git repository. Workers can each have a checkout of it |
+| **Thread** | One conversation with one agent, in its own git worktree. It belongs to one worker for good |
+| **Profile** | An agent and the account it uses |
+| **Turn** | The agent's work between your message and the moment it stops |
+| **Event** | One thing that happened in a thread, such as a message or a finished step. A thread is a numbered list of them |
+| **Tag** | A word on a worker, such as `linux` or `gpu`, so a thread can ask for a kind of computer |
 
-## What it doesn't do yet
+## One message, end to end
 
-- **Phones.** There's an app for macOS, Windows and Linux.
-- **Agents right on Windows.** They run on macOS and Linux. On a Windows PC, they run in WSL.
-- **Other agents** than Claude Code and Codex.
-- **Search** in old conversations.
-- **Plugins** made by others.
-- **More than one gateway.** Another computer can take over from it, but there's one at a time.
+1. You press Enter. The app sends the message to the gateway over HTTPS.
+2. The gateway checks that the app is allowed in, looks up which worker has the thread, and sends
+   the message down that worker's connection. If the worker isn't connected, it refuses.
+3. The worker writes the message in the thread's log as its next event. From here on it can't get
+   lost, and the app is told so.
+4. The worker starts the agent in the thread's worktree, or wakes the one that's there, and gives
+   it the message.
+5. The agent talks to its model, reads and edits files, and runs commands. The worker turns all of
+   that into events and logs them too.
+6. The events go up to the gateway, and from there to every app that has the thread open.
+
+## Where the edges are
+
+**Agents aren't locked in.** They run without asking for permission, and there's no sandbox yet. A
+worktree keeps an agent's changes apart from yours, but the agent can do anything on that computer
+that your user can.
+
+**There's no server of ours in between.** Workers talk to your gateway, and the agents talk to
+Anthropic or OpenAI as they always do. meh itself goes online for updates, for the agents it
+installs, and for GitHub.
+
+**Not built yet:** a phone app, agents other than these two, search in old conversations, plugins
+made by others, and a second gateway. Workers run on macOS and Linux, and on Windows in WSL.

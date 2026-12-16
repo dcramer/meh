@@ -4,26 +4,26 @@
 
 <figure class="parts not-content">
   <div class="group">
-    <p>Your apps</p>
-    <div class="part"><b>Your laptop</b><span>meh, the app</span></div>
-    <div class="part"><b>Your other laptop</b><span>meh, the app</span></div>
+    <p>Apps</p>
+    <div class="part"><b>Your laptop</b><span>The desktop app</span></div>
+    <div class="part"><b>Your other laptop</b><span>The desktop app</span></div>
   </div>
-  <svg class="there" viewBox="0 0 40 12" role="img" aria-label="connect to"><path d="M1 6h36M32 1.5l5.500 4.500-5.500 4.500" /></svg>
+  <svg class="there" viewBox="0 0 40 12" role="img" aria-label="connect to"><path d="M1 6h36M32 1.5l5.5 4.5-5.5 4.5" /></svg>
   <div class="group">
-    <p>Your gateway</p>
+    <p>One mehd with both roles</p>
     <div class="part main">
-      <b>A computer that stays on</b>
-      <span>Keeps your settings, sign-ins and the list of threads</span>
-      <span>Can run threads too</span>
+      <b>Home server</b>
+      <span class="role"><i>Gateway</i> Listens, keeps what's shared, passes messages on</span>
+      <span class="role"><i>Worker</i> Runs threads</span>
     </div>
   </div>
-  <svg class="back" viewBox="0 0 40 12" role="img" aria-label="is connected to by"><path d="M1 6h36M32 1.5l5.500 4.500-5.500 4.500" /></svg>
+  <svg class="back" viewBox="0 0 40 12" role="img" aria-label="is connected to by"><path d="M1 6h36M32 1.5l5.5 4.5-5.5 4.5" /></svg>
   <div class="group">
-    <p>More computers, if you like</p>
-    <div class="part"><b>A desktop with a GPU</b><span>Runs threads</span></div>
-    <div class="part"><b>A cloud machine</b><span>Runs threads</span></div>
+    <p>mehd on other computers</p>
+    <div class="part"><b>Desktop with a GPU</b><span class="role"><i>Worker</i> Runs threads</span></div>
+    <div class="part"><b>Cloud machine</b><span class="role"><i>Worker</i> Runs threads</span></div>
   </div>
-  <figcaption>Everything connects to the gateway. With one computer, all of this is on it.</figcaption>
+  <figcaption>Arrows show who connects to whom. Only the gateway is ever connected to.</figcaption>
 </figure>
 
 <style>
@@ -49,6 +49,7 @@
   }
   .main { box-shadow: inset 0 0 0 1.5px var(--edge); }
   b { font-size: var(--sl-text-sm); font-weight: 600; color: var(--sl-color-white); }
+  i { font-style: normal; font-weight: 600; color: var(--sl-color-white); }
   svg { width: 34px; fill: none; stroke: var(--sl-color-gray-4); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; margin-top: 21px; }
   .back { transform: scaleX(-1); }
   figcaption { grid-column: 1 / -1; margin-top: 14px; font-size: var(--sl-text-sm); color: var(--sl-color-gray-3); }

@@ -18,7 +18,7 @@ export default defineConfig({
       // The plan for the rest is in docs/website-docs.md.
       sidebar: [
         { label: "Start", items: ["docs"] },
-        { label: "Computers", items: ["docs/gateway"] },
+        { label: "Components", items: ["docs/gateway", "docs/worker"] },
         { label: "Reference", items: ["docs/api"] },
       ],
     }),
