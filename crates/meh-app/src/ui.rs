@@ -50,11 +50,6 @@ impl Spots {
         self.0.borrow().get(&id.into()).copied().unwrap_or_default()
     }
 
-    pub fn under(&self, id: impl Into<ElementId>) -> Point<Pixels> {
-        let bounds = self.of(id);
-        point(bounds.left(), bounds.bottom() + px(4.))
-    }
-
     pub fn menu(&self, id: impl Into<ElementId>) -> Point<Pixels> {
         let bounds = self.of(id);
         point(bounds.right() - MENU, bounds.bottom() + px(4.))

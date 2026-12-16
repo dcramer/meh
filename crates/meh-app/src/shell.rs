@@ -487,7 +487,7 @@ impl Shell {
             });
         }
         self.fill_composer(window, cx);
-        self.fields = Fields::default();
+        self.fields = std::mem::take(&mut self.fields).start_over();
         self.arrive_at_settings(window, cx);
         self.side_opened(window, cx);
         self.tell_page_names(cx);
@@ -883,7 +883,7 @@ impl Shell {
             )),
             At::Settings(_) => Some((vec![], "Settings".into())),
             At::Project(project) => Some((
-                vec!["Settings".into()],
+                vec!["Settings".into(), "Projects".into()],
                 meh_client::project_name(&hub.index, project),
             )),
             At::Profile(profile) => {

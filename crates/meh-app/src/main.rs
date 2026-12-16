@@ -27,6 +27,7 @@ mod places;
 mod preview;
 mod profile;
 mod profiles;
+mod projects;
 mod relief;
 mod rows;
 mod settings;

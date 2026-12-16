@@ -1,12 +1,12 @@
 use crate::{
     groups::Grouped,
     look::look,
-    names::{self, Named as _},
+    names::Named as _,
     over::{Line, then},
     rows::Standing,
     setup::text,
     shell::{At, Shell, heading, sentence},
-    ui::{self, Ring as _, Weight, mono},
+    ui::{self, Ring as _, Weight},
     usage::page,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -24,13 +24,9 @@ use meh_link::{
     client,
     pairing::DeviceKind,
     place,
-    shared::{McpServer, Op, Setup},
+    shared::Op,
 };
-use meh_proto::{
-    id::{DeviceId, ProjectId},
-    profile::Harness,
-    thread::Mark,
-};
+use meh_proto::{id::DeviceId, profile::Harness, thread::Mark};
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
@@ -59,6 +55,14 @@ struct Held {
 }
 
 impl Fields {
+    pub fn start_over(self) -> Self {
+        Self {
+            usage: self.usage,
+            usage_known: self.usage_known,
+            ..Self::default()
+        }
+    }
+
     pub fn standing(&self, key: &str, window: &Window, cx: &App) -> Option<Standing> {
         let held = self.held.get(key)?;
         let field = held.field.read(cx);
@@ -183,385 +187,12 @@ impl Shell {
             _ => vec![],
         });
         let gap = match at {
-            At::Settings(Page::General | Page::Profiles) | At::Profile(_) => px(32.),
+            At::Settings(Page::General | Page::Profiles | Page::Projects)
+            | At::Profile(_)
+            | At::Project(_) => px(32.),
             _ => px(14.),
         };
         page(format!("{at:?}"), gap, content)
-    }
-
-    fn render_projects(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let hub = self.hub.read(cx);
-        let mut content = vec![heading("Projects").into_any_element()];
-        for (at, (&id, project)) in hub.index.state.projects.iter().enumerate() {
-            content.push(
-                row(cx)
-                    .id(("project", at))
-                    .role(Role::Link)
-                    .named(project.name.clone())
-                    .tab_index(0)
-                    .mx(px(-12.))
-                    .px(px(12.))
-                    .rounded(px(8.))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(look(cx).raise))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(project.name.clone()),
-                            )
-                            .child(ui::quiet(self.where_checked_out(id, cx), cx)),
-                    )
-                    .child(ui::icon("chevron-right").text_color(look(cx).faint))
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.go(At::Project(id), window, cx)
-                    }))
-                    .into_any_element(),
-            );
-        }
-        content.push(
-            add("add-project-here", "Add a project", cx)
-                .on_click(cx.listener(|shell, _, window, cx| shell.add_project(window, cx)))
-                .into_any_element(),
-        );
-        content
-    }
-
-    fn where_checked_out(&self, project: ProjectId, cx: &App) -> String {
-        let hub = self.hub.read(cx);
-        let places: Vec<_> = hub
-            .index
-            .workers
-            .iter()
-            .filter(|(_, info)| info.projects.contains(&project))
-            .map(|(worker, _)| hub.device_name(*worker))
-            .collect();
-        if places.is_empty() {
-            return "Not checked out anywhere yet. Its first thread clones it.".into();
-        }
-        format!("Checked out on {}.", words::all(&places))
-    }
-
-    fn render_project(
-        &mut self,
-        id: ProjectId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let look = look(cx);
-        let hub = self.hub.read(cx);
-        let Some(project) = hub.index.state.projects.get(&id).cloned() else {
-            return vec![];
-        };
-        let mut content = vec![
-            heading(project.name.clone()).into_any_element(),
-            text(self.where_checked_out(id, cx), cx).into_any_element(),
-        ];
-        content.extend(
-            project
-                .remote
-                .clone()
-                .map(|remote| mono(remote).text_color(look.quiet).into_any_element()),
-        );
-
-        let name = self.saved_field(
-            "name",
-            &project.name,
-            "",
-            move |shell, name, cx| {
-                if !name.is_empty() {
-                    shell.change(Op::Project { id, name }, cx);
-                }
-            },
-            window,
-            cx,
-        );
-        content.push(setting(
-            "Name",
-            "",
-            names::field("Name", name.aria_label("Name")),
-            cx,
-        ));
-
-        let it = Grouped::Project(id);
-        let words = project.group.clone().unwrap_or_else(|| "None".into());
-        let group = ui::select("project-group", None, words, &self.spots, cx).on_click(
-            cx.listener(move |shell, _, window, cx| {
-                let at = shell.spots.under("project-group");
-                shell.show_group_menu(it, at, window, cx);
-            }),
-        );
-        content.push(setting(
-            "Group",
-            "It uses that group's profiles, connectors and devices, and any in no group.",
-            group,
-            cx,
-        ));
-
-        self.render_worktrees(id, &project.setup, &mut content, window, cx);
-        if !project.servers.is_empty() {
-            self.render_servers(id, &project.servers, &mut content, cx);
-        }
-
-        let name = project.name;
-        content.push(
-            div()
-                .pt(px(18.))
-                .flex()
-                .child(ui::button("remove-project", "Remove this project", Weight::Plain, cx).text_color(look.failed).on_click(cx.listener(
-                    move |shell, _, window, cx| {
-                        shell.confirm(
-                            format!("Remove {name}?"),
-                            "It leaves meh on every device. Its folders stay where they are, and so do its threads' branches.",
-                            "Remove project",
-                            then(move |shell, window, cx| {
-                                shell.change(Op::ProjectGone { id }, cx);
-                                shell.go(At::Settings(Page::Projects), window, cx);
-                            }),
-                            window,
-                            cx,
-                        );
-                    },
-                )))
-                .into_any_element(),
-        );
-        content
-    }
-
-    fn render_worktrees(
-        &mut self,
-        id: ProjectId,
-        setup: &Setup,
-        content: &mut Vec<AnyElement>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        content.push(section("New worktrees", cx));
-        let set = move |change: fn(&mut Setup, String)| {
-            move |shell: &mut Self, value: String, cx: &mut Context<Self>| {
-                let mut setup = shell
-                    .hub
-                    .read(cx)
-                    .index
-                    .state
-                    .projects
-                    .get(&id)
-                    .map(|p| p.setup.clone())
-                    .unwrap_or_default();
-                change(&mut setup, value);
-                shell.change(Op::ProjectSetup { id, setup }, cx);
-            }
-        };
-        let script = self.saved_field(
-            "script",
-            setup.script.as_deref().unwrap_or(""),
-            "scripts/setup.sh",
-            set(|setup, text| {
-                setup.script = (!text.is_empty()).then_some(text);
-            }),
-            window,
-            cx,
-        );
-        let copy = self.saved_field(
-            "copy",
-            &setup.copy.join(", "),
-            ".env, target/",
-            set(|setup, text| {
-                setup.copy = text
-                    .split(',')
-                    .map(|part| part.trim().to_owned())
-                    .filter(|part| !part.is_empty())
-                    .collect();
-            }),
-            window,
-            cx,
-        );
-        let cleanup = self.saved_field(
-            "cleanup",
-            setup.cleanup.as_deref().unwrap_or(""),
-            "docker compose down",
-            set(|setup, text| {
-                setup.cleanup = (!text.is_empty()).then_some(text);
-            }),
-            window,
-            cx,
-        );
-        for (name, detail, input) in [
-            (
-                "Setup script",
-                "Runs in each new worktree before the agent starts.",
-                script,
-            ),
-            (
-                "Copy from checkout",
-                "Files git doesn't carry, separated by commas.",
-                copy,
-            ),
-            (
-                "Cleanup script",
-                "Runs before a worktree is deleted.",
-                cleanup,
-            ),
-        ] {
-            let input = input.font_family(crate::look::MONO).aria_label(name);
-            content.push(setting(name, detail, names::field(name, input), cx));
-        }
-    }
-
-    fn render_servers(
-        &self,
-        id: ProjectId,
-        servers: &BTreeMap<String, McpServer>,
-        content: &mut Vec<AnyElement>,
-        cx: &mut Context<Self>,
-    ) {
-        let look = look(cx);
-        content.push(section("Only for this project", cx));
-        content.push(text("MCP servers that no other project needs. Your gateway keeps their secrets, so you set each one once.", cx).into_any_element());
-        for (at, (name, server)) in servers.iter().enumerate() {
-            let what = match server {
-                McpServer::Command { command, args, .. } => {
-                    [std::slice::from_ref(command), args].concat().join(" ")
-                }
-                McpServer::Http { url, .. } => url.clone(),
-            };
-            let secrets: Vec<String> = match server {
-                McpServer::Command { secrets, .. } => secrets.clone(),
-                McpServer::Http { secrets, .. } => secrets.values().cloned().collect(),
-            };
-            let (own, server) = (name.clone(), server.clone());
-            content.push(
-                row(cx)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child(name.clone()))
-                            .child(mono(what).truncate().text_color(look.quiet)),
-                    )
-                    .child(
-                        ui::more(("server", at), &self.spots, &self.holes, cx)
-                            .bg(look.raise)
-                            .on_click(cx.listener(move |shell, _, window, cx| {
-                                shell.show_server_menu(
-                                    id,
-                                    own.clone(),
-                                    server.clone(),
-                                    secrets.clone(),
-                                    shell.spots.menu(("server", at)),
-                                    window,
-                                    cx,
-                                );
-                            })),
-                    )
-                    .into_any_element(),
-            );
-        }
-    }
-
-    fn show_server_menu(
-        &mut self,
-        id: ProjectId,
-        name: String,
-        server: McpServer,
-        secrets: Vec<String>,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let mut lines = vec![];
-        for secret in secrets {
-            lines.push(Line::new(
-                format!("Set {secret}…"),
-                move |shell, window, cx| shell.set_secret(id, secret.clone(), window, cx),
-            ));
-        }
-        let own = name.clone();
-        lines.push(Line::new("Add a secret…", move |shell, window, cx| {
-            let (name, server) = (own.clone(), server.clone());
-            let title = match &server {
-                McpServer::Command { .. } => "Which environment variable? Such as LINEAR_API_KEY.",
-                McpServer::Http { .. } => "Which header? Such as Authorization.",
-            };
-            shell.ask_for(
-                title,
-                "",
-                "Continue",
-                move |shell, secret, window, cx| {
-                    let mut server = server.clone();
-                    let secret = match &mut server {
-                        McpServer::Command { secrets, .. } => {
-                            secrets.push(secret.clone());
-                            secret
-                        }
-                        McpServer::Http { secrets, .. } => {
-                            let held = format!("{name} {secret}");
-                            secrets.insert(secret, held.clone());
-                            held
-                        }
-                    };
-                    shell.change(
-                        Op::ProjectServer {
-                            id,
-                            name: name.clone(),
-                            server: Some(server),
-                        },
-                        cx,
-                    );
-                    shell.set_secret(id, secret, window, cx);
-                },
-                window,
-                cx,
-            );
-        }));
-        lines.push(Line {
-            danger: true,
-            ..Line::new("Remove", move |shell, _, cx| {
-                shell.change(
-                    Op::ProjectServer {
-                        id,
-                        name: name.clone(),
-                        server: None,
-                    },
-                    cx,
-                );
-            })
-        });
-        self.show_menu(at, lines, window, cx);
-    }
-
-    fn set_secret(
-        &mut self,
-        project: ProjectId,
-        name: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let title = format!(
-            "What's {name}? Your gateway keeps it, for every device that runs this project."
-        );
-        self.ask_for(
-            title,
-            "",
-            "Save it",
-            move |shell, value, window, cx| {
-                let Some(link) = shell.link(cx) else { return };
-                let asked = link.set_secret(project, name.clone(), value);
-                shell.ask(asked, window, cx, |shell, (), _, cx| {
-                    shell.toast("Saved", None, cx)
-                });
-            },
-            window,
-            cx,
-        );
-        if let Some(crate::over::Over::Dialog(dialog)) = &self.over
-            && let Some(field) = &dialog.field
-        {
-            field.update(cx, |field, cx| field.set_masked(true, window, cx));
-        }
     }
 
     fn render_devices(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1146,47 +777,6 @@ pub fn section(name: &'static str, cx: &App) -> AnyElement {
         .font_weight(FontWeight::BOLD)
         .text_color(look(cx).text)
         .child(name)
-        .into_any_element()
-}
-
-pub fn setting(
-    name: impl Into<SharedString>,
-    detail: impl Into<SharedString>,
-    control: impl IntoElement,
-    cx: &App,
-) -> AnyElement {
-    let detail = detail.into();
-    div()
-        .flex()
-        .flex_wrap()
-        .items_start()
-        .gap_x(px(12.))
-        .gap_y(px(4.))
-        .child(
-            div()
-                .w(px(150.))
-                .flex_none()
-                .min_h(px(28.))
-                .flex()
-                .items_center()
-                .text_color(look(cx).quiet)
-                .child(name.into()),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(220.))
-                .min_h(px(28.))
-                .flex()
-                .flex_col()
-                .items_start()
-                .justify_center()
-                .gap(px(4.))
-                .child(control)
-                .when(!detail.is_empty(), |words| {
-                    words.child(ui::quiet(detail, cx).text_color(look(cx).faint))
-                }),
-        )
         .into_any_element()
 }
 

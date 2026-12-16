@@ -97,11 +97,6 @@ impl Row {
         self
     }
 
-    pub fn thing(mut self) -> Self {
-        self.is_a_thing = true;
-        self
-    }
-
     pub fn nested(mut self) -> Self {
         self.is_nested = true;
         self
