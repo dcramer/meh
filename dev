@@ -9,7 +9,8 @@ usage() {
 ./dev run [app]         build the app and open it
 ./dev build [app]       only build it
 ./dev test              check format, lints and types, and run the tests that need no accounts
-./dev test --staged     the same, for exactly what's staged. A command after it runs instead
+./dev test --staged     the same for exactly what's staged, leaving out tests of what it can't affect.
+                        A command after it runs instead: ./dev test --staged ./dev test leaves out nothing
 ./dev test --clean      what a release checks first, for the last commit, as on GitHub's computers
 ./dev audit             look for known security problems in what meh is built from. Needs the network
 ./dev clean             delete outdated builds, or --check how much that is. What --staged built stays,
@@ -78,10 +79,12 @@ esac
 
 app=''
 release=''
+changes=''
 while [ $# -gt 0 ]; do
   case "$1" in
     windows | linux | mac) app=$1 ;;
     --release) release=$1 ;;
+    --changes) changes=${2:?}; shift ;;
     --) shift; break ;;
     *) fail "don't know $1. ./dev says what there is" ;;
   esac
@@ -101,21 +104,7 @@ fi
 if [ "$command" = test ]; then
   [ -d web/conversation/node_modules ] || fail 'run ./dev setup first'
   [ "$system" = mac ] || pkg-config --exists webkit2gtk-4.1 || fail "the app's tests need ./dev setup first"
-  cargo fmt --all --check
-  web/conversation/node_modules/.bin/ast-grep scan --no-ignore hidden
-  npm --prefix web/conversation run check
-  npm --prefix web/conversation test
-  npm --prefix web/site test
-  if command -v "${CHROME:-google-chrome}" > /dev/null; then
-    npm --prefix web/conversation run test:browser
-  else
-    echo 'skipped the browser tests, which need Chrome. CHROME can say where it is'
-  fi
-  node --test scripts/licenses/licenses.test.mjs scripts/install.test.mjs scripts/clean.test.mjs agents/claude.test.mjs
-  node scripts/licenses/licenses.mjs --check
-  cargo clippy --locked --workspace --all-targets -- -D warnings
-  cargo test --locked --all-targets --workspace --exclude meh-app
-  exec cargo test --locked --all-targets -p meh-app
+  exec node scripts/checks.mjs ${changes:+--changes "$changes"}
 fi
 
 case "$app-$system" in

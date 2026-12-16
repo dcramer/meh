@@ -14,7 +14,16 @@ if command -v flock > /dev/null && ! flock --nonblock 9; then
   mkdir -p "$repo/target/staged"
 fi
 
-! git diff --cached --quiet || echo "nothing is staged, so this tests the last commit"
+changes=$repo/target/staged/changes
+git -c core.quotePath=false diff --cached --name-only --no-renames > "$changes"
+if [ $# != 0 ]; then
+  :
+elif [ -s "$changes" ]; then
+  set -- ./dev test --changes "$changes"
+else
+  echo "nothing is staged, so this tests the last commit"
+  set -- ./dev test
+fi
 tree=$(git write-tree)
 unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE
 
@@ -47,5 +56,4 @@ trap 'exit 1' INT TERM
 export CARGO_TARGET_DIR="$repo/target/staged/build"
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 cd "$copy"
-[ $# != 0 ] || set -- ./dev test
 "$repo/scripts/keep-log.sh" staged "$@"
