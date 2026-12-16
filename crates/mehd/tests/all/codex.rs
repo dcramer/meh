@@ -1,5 +1,4 @@
-mod host;
-
+use crate::host::Meh;
 use axum::{
     Json, Router,
     extract::State,
@@ -10,7 +9,6 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use host::Meh;
 use meh_proto::{
     content::Block,
     event::{EventKind, ModelChoice, StepStatus, TurnEnd},

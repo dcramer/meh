@@ -94,7 +94,7 @@ Some tests use real agents, so they cost a little and need you to be signed in. 
 public pull requests with `gh`:
 
 ```
-cargo test -p mehd --test real --test codex -- --ignored
+cargo test -p mehd --test all -- --ignored
 ```
 
 ## Releasing

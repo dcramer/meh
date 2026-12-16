@@ -114,8 +114,8 @@ if [ "$command" = test ]; then
   node --test scripts/licenses/licenses.test.mjs scripts/install.test.mjs scripts/clean.test.mjs agents/claude.test.mjs
   node scripts/licenses/licenses.mjs --check
   cargo clippy --locked --workspace --all-targets -- -D warnings
-  cargo test --locked --workspace --exclude meh-app
-  exec cargo test --locked -p meh-app
+  cargo test --locked --all-targets --workspace --exclude meh-app
+  exec cargo test --locked --all-targets -p meh-app
 fi
 
 case "$app-$system" in

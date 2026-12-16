@@ -1,6 +1,4 @@
-mod host;
-
-use host::Meh;
+use crate::host::Meh;
 use meh_proto::{
     content::Block,
     event::{Event, EventKind, ModelChoice, PrState, StepKind, TurnEnd},
