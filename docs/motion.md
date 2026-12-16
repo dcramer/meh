@@ -60,8 +60,7 @@ have a copy of the numbers, and a test fails if they differ.
 - **The web view is cut once.** A popup over the conversation needs an opening in it. The
   opening is there from the start and stays put while the popup rises inside it.
 - **Less motion means none.** The pieces see to it, and so does the page's stylesheet.
-  Anything that moves without them has to check for itself. It follows the system, or
-  Settings > General > Motion.
+  Anything that moves without them has to check for itself. It follows the system.
 
 ## Adding a line
 

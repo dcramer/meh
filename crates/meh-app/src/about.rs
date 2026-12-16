@@ -13,7 +13,6 @@ use meh_client::{
 };
 use std::sync::LazyLock;
 
-pub const SOURCE: &str = "https://github.com/dcramer/meh";
 pub const CHANGELOG: &str = "https://github.com/dcramer/meh/releases";
 
 pub static LICENSES: LazyLock<Licenses> = LazyLock::new(|| {
@@ -96,15 +95,4 @@ fn credit_row(it: &Credit, cx: &App) -> AnyElement {
                 .child(it.license),
         )
         .into_any_element()
-}
-
-pub fn web_link(
-    id: &'static str,
-    words: &'static str,
-    url: &'static str,
-    cx: &App,
-) -> Stateful<Div> {
-    ui::link(id, words, cx)
-        .role(Role::Link)
-        .on_click(move |_, _, cx| cx.open_url(url))
 }

@@ -3,6 +3,7 @@ use crate::{
     look::look,
     names::{self, Named as _},
     over::{Line, then},
+    rows::Standing,
     setup::text,
     shell::{At, Shell, heading, sentence},
     ui::{self, Ring as _, Weight, mono},
@@ -31,7 +32,7 @@ use meh_proto::{
     thread::Mark,
 };
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
 };
@@ -53,6 +54,20 @@ struct Held {
     field: Entity<InputState>,
     last_saved: Rc<RefCell<String>>,
     last_shared: String,
+    just_saved: Rc<Cell<bool>>,
+}
+
+impl Fields {
+    pub fn standing(&self, key: &str, window: &Window, cx: &App) -> Option<Standing> {
+        let held = self.held.get(key)?;
+        let field = held.field.read(cx);
+        let is_typing = field.focus_handle(cx).is_focused(window);
+        if is_typing && field.value().trim() != *held.last_saved.borrow() {
+            Some(Standing::Unsaved)
+        } else {
+            held.just_saved.get().then_some(Standing::Saved)
+        }
+    }
 }
 
 type Save = Rc<dyn Fn(&mut Shell, String, &mut Context<Shell>)>;
@@ -105,13 +120,21 @@ impl Shell {
         });
         let save: Save = Rc::new(save);
         let last_saved = Rc::new(RefCell::new(value.clone()));
-        let last = last_saved.clone();
+        let (last, just_saved) = (last_saved.clone(), Rc::new(Cell::new(false)));
+        let is_saved = just_saved.clone();
         cx.subscribe_in(&field, window, move |shell, field, event, _, cx| {
+            if matches!(event, InputEvent::Change) {
+                let typed = field.read(cx).value();
+                is_saved.set(is_saved.get() && typed.trim() == *last.borrow());
+                cx.notify();
+            }
             if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
                 let now = field.read(cx).value().trim().to_owned();
                 if now != *last.borrow() {
                     last.borrow_mut().clone_from(&now);
+                    is_saved.set(true);
                     save(shell, now, cx);
+                    cx.notify();
                 }
             }
         })
@@ -123,6 +146,7 @@ impl Shell {
                 field,
                 last_saved,
                 last_shared: value,
+                just_saved,
             },
         );
         input
@@ -156,7 +180,11 @@ impl Shell {
             At::Project(project) => self.render_project(project, window, cx),
             _ => vec![],
         });
-        page(format!("{at:?}"), content)
+        let gap = match at {
+            At::Settings(Page::General) => px(32.),
+            _ => px(14.),
+        };
+        page(format!("{at:?}"), gap, content)
     }
 
     fn render_profiles(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -942,73 +970,7 @@ impl Shell {
                 ));
             }
         }
-        let asking = self.fields.report.is_some();
-        let label = if asking {
-            "Asking your devices"
-        } else {
-            "Copy debug report"
-        };
-        content.extend(offer(
-            "If something's wrong",
-            "A debug report has what meh finds on each device, and the latest from its log. Secrets are taken out.",
-            ui::button("debug-report", label, Weight::Plain, cx).when(!asking, |button| {
-                button.on_click(cx.listener(Self::copy_debug_report))
-            }),
-            cx,
-        ));
         content
-    }
-
-    fn copy_debug_report(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(link) = self.link(cx) else { return };
-        let index = &self.hub.read(cx).index;
-        let name = |id: &DeviceId| {
-            index
-                .state
-                .devices
-                .get(id)
-                .map(|device| device.name.clone())
-        };
-        let computers = index.workers.iter().map(|(id, info)| {
-            (
-                *id,
-                name(id).unwrap_or_else(|| "A device".into()),
-                info.online,
-            )
-        });
-        let (online, offline): (Vec<_>, Vec<_>) = computers.partition(|(.., online)| *online);
-        let mut parts = vec![format!(
-            "meh app {} on {}",
-            env!("CARGO_PKG_VERSION"),
-            std::env::consts::OS
-        )];
-        parts.extend(
-            offline
-                .into_iter()
-                .map(|(_, name, _)| format!("== {name}\nOffline")),
-        );
-        if online.is_empty() {
-            return self.toast("None of your devices is online.", None, cx);
-        }
-        self.fields.report = Some((parts, online.len()));
-        for (worker, name, _) in online {
-            let asked = link.ask_worker::<String>(worker, WorkerCommand::DebugReport);
-            self.ask_either(asked, window, cx, move |shell, report, _, cx| {
-                let Some((parts, waiting)) = &mut shell.fields.report else {
-                    return;
-                };
-                let report = report.unwrap_or_else(|why| format!("No report: {why}"));
-                parts.push(format!("== {name}\n{report}"));
-                *waiting -= 1;
-                if *waiting == 0 {
-                    let text = parts.join("\n\n");
-                    shell.fields.report = None;
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
-                    shell.toast("Copied the debug report", None, cx);
-                }
-            });
-        }
-        cx.notify();
     }
 
     pub fn app_joined(&mut self, cx: &mut Context<Self>) {

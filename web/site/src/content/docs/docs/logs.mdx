@@ -7,7 +7,7 @@ mehd writes what it does to `~/.meh/mehd.log`. meh can also report crashes, erro
 itself: to meh's makers, or to a [Sentry](https://sentry.io) of your own.
 
 **Nothing is sent until you say yes.** meh asks once, when you set it up. The answer is in
-Settings, General. Every device and app follows it from that moment, without starting again. A copy
+**Settings > General**. Every device and app follows it from that moment, without starting again. A copy
 of meh that was built without an address to report to never asks.
 
 The address of meh's makers can [change without an update](/docs/mehd/#what-it-asks-mehtools). That
@@ -55,10 +55,10 @@ There's nothing in a report that says who or where you are, not even a made-up I
 
 ## Your own Sentry
 
-In Settings, General, choose **My own Sentry** and paste its address (its DSN). **Full details** then
-turns the cleaning off: messages, commands, paths and names are included, and only keys and tokens
-are still taken out. meh's own Sentry never gets full details. **Send a test report** tells you
-whether one arrives.
+In **Settings > General**, set **Share diagnostics** to **My own Sentry** and paste its address (its
+DSN). **Full details** then turns the cleaning off: messages, commands, paths and names are included,
+and only keys and tokens are still taken out. meh's own Sentry never gets full details. **Send a test
+report** tells you whether one arrives.
 
 That address is for everything: your gateway keeps it, and all your devices and apps use it. None of
 them can have another.

@@ -6,6 +6,7 @@ pub struct Look {
     pub dark: bool,
     pub ink: Rgba,
     pub rail: Rgba,
+    pub panel: Rgba,
     pub pick: Rgba,
     pub raise: Rgba,
     pub raise_2: Rgba,
@@ -39,6 +40,7 @@ const DARK: Look = Look {
     dark: true,
     ink: hex(0x161719),
     rail: hex(0x111214),
+    panel: hex(0x1b1c20),
     pick: hex(0x1f2024),
     raise: hex(0x1f2024),
     raise_2: hex(0x26272b),
@@ -66,6 +68,7 @@ const LIGHT: Look = Look {
     dark: false,
     ink: hex(0xffffff),
     rail: hex(0xf3f2ef),
+    panel: hex(0xf6f5f2),
     pick: hex(0xe4e2dd),
     raise: hex(0xf3f2ef),
     raise_2: hex(0xe8e7e3),
@@ -155,7 +158,7 @@ pub fn apply(choice: prefs::Look, cx: &mut App) {
         let colors = &mut theme.colors;
         colors.background = look.ink.into();
         colors.foreground = look.text.into();
-        colors.muted_foreground = look.faint.into();
+        colors.muted_foreground = look.quiet.into();
         colors.border = look.line.into();
         colors.input = look.line.into();
         colors.caret = look.text.into();

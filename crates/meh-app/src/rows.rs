@@ -1,0 +1,375 @@
+use crate::{
+    look::look,
+    names::{self, Named as _},
+    setup::done,
+    shell::{Shell, heading},
+    ui::{self, Ring as _},
+};
+use gpui_kit::component::input::Input;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+const FIELD: Pixels = px(300.);
+const CORNER: Pixels = px(10.);
+
+type Open = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+#[derive(Default)]
+pub struct Row {
+    name: SharedString,
+    detail: SharedString,
+    lead: Option<AnyElement>,
+    ends: Vec<AnyElement>,
+    opens: Option<(ElementId, Open)>,
+    is_nested: bool,
+    is_faint: bool,
+    is_a_thing: bool,
+    is_refused: bool,
+}
+
+impl Row {
+    pub fn new(name: impl Into<SharedString>) -> Self {
+        Self {
+            name: name.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.detail = detail.into();
+        self
+    }
+
+    pub fn lead(mut self, lead: impl IntoElement) -> Self {
+        self.lead = Some(lead.into_any_element());
+        self
+    }
+
+    pub fn icon(self, name: &'static str, cx: &App) -> Self {
+        let quiet = look(cx).quiet;
+        self.lead(ui::icon(name).text_color(quiet))
+    }
+
+    pub fn state(mut self, words: impl Into<SharedString>, cx: &App) -> Self {
+        let words = words.into();
+        if !words.is_empty() {
+            let words = ui::quiet(words, cx).flex_none();
+            self.ends.push(words.into_any_element());
+        }
+        self
+    }
+
+    pub fn show(mut self, it: impl IntoElement) -> Self {
+        self.ends.push(it.into_any_element());
+        self
+    }
+
+    pub fn show_some(mut self, it: Option<impl IntoElement>) -> Self {
+        self.ends.extend(it.map(IntoElement::into_any_element));
+        self
+    }
+
+    pub fn control(self, control: impl IntoElement) -> Self {
+        let keep = |_: &MouseDownEvent, _: &mut Window, cx: &mut App| cx.stop_propagation();
+        self.show(
+            div()
+                .flex()
+                .flex_none()
+                .max_w_full()
+                .on_mouse_down(MouseButton::Left, keep)
+                .child(control),
+        )
+    }
+
+    pub fn opens(
+        mut self,
+        id: impl Into<ElementId>,
+        open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.opens = Some((id.into(), Box::new(open)));
+        self.is_a_thing = true;
+        self
+    }
+
+    pub fn thing(mut self) -> Self {
+        self.is_a_thing = true;
+        self
+    }
+
+    pub fn nested(mut self) -> Self {
+        self.is_nested = true;
+        self
+    }
+
+    pub fn refused(mut self, is_refused: bool) -> Self {
+        self.is_refused = is_refused;
+        self
+    }
+
+    pub fn faint(mut self, is_faint: bool) -> Self {
+        self.is_faint = is_faint;
+        self
+    }
+
+    pub fn render(self, cx: &App) -> Stateful<Div> {
+        let look = look(cx);
+        let weight = if self.is_a_thing {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        };
+        let words = div()
+            .flex_1()
+            .min_w(px(200.))
+            .flex()
+            .flex_col()
+            .gap(px(1.))
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .font_weight(weight)
+                    .when(self.is_faint, |name| name.text_color(look.quiet))
+                    .child(self.name.clone()),
+            )
+            .when(!self.detail.is_empty(), |words| {
+                let mark = self.is_refused.then(|| {
+                    let mark = ui::icon("x").size(px(13.)).mt(px(3.));
+                    mark.text_color(look.failed)
+                });
+                let detail = ui::quiet(self.detail, cx).line_height(relative(1.45));
+                words.child(
+                    div()
+                        .flex()
+                        .gap(px(6.))
+                        .children(mark)
+                        .child(detail.min_w_0()),
+                )
+            });
+        let lead = self.lead.map(|lead| {
+            div()
+                .flex()
+                .flex_none()
+                .min_w(px(20.))
+                .justify_center()
+                .child(lead)
+        });
+        let opens = self.opens.is_some();
+        let row = panel(cx)
+            .min_h(px(if self.is_a_thing { 60. } else { 52. }))
+            .when(self.is_nested, |row| row.pl(px(32.)))
+            .children(lead)
+            .child(words)
+            .children(self.ends)
+            .when(opens, |row| {
+                row.child(ui::icon("chevron-right").text_color(look.faint))
+            });
+        match self.opens {
+            None => row.id(self.name),
+            Some((id, open)) => row
+                .id(id)
+                .role(Role::Link)
+                .named(self.name)
+                .relative()
+                .tab_index(0)
+                .cursor_pointer()
+                .hover(|style| style.bg(look.raise_2))
+                .ring(look.focus)
+                .on_click(open),
+        }
+    }
+}
+
+pub fn panel(cx: &App) -> Div {
+    div()
+        .w_full()
+        .bg(look(cx).panel)
+        .px(px(16.))
+        .py(px(10.))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(px(16.))
+        .gap_y(px(8.))
+}
+
+pub fn group(rows: impl IntoIterator<Item = Stateful<Div>>) -> AnyElement {
+    let mut rows: Vec<_> = rows.into_iter().collect();
+    rows = match rows.pop() {
+        None => return div().into_any_element(),
+        Some(last) => rows.into_iter().chain([last.rounded_b(CORNER)]).collect(),
+    };
+    let first = rows.remove(0).rounded_t(CORNER);
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(first)
+        .children(rows)
+        .into_any_element()
+}
+
+pub fn section(
+    title: impl Into<SharedString>,
+    rows: impl IntoIterator<Item = Stateful<Div>>,
+) -> AnyElement {
+    section_with(title, div(), rows)
+}
+
+pub fn section_with(
+    title: impl Into<SharedString>,
+    beside: impl IntoElement,
+    rows: impl IntoIterator<Item = Stateful<Div>>,
+) -> AnyElement {
+    let title = div()
+        .text_size(px(16.))
+        .line_height(relative(1.3))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(title.into());
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .child(
+            div()
+                .min_h(px(28.))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(px(12.))
+                .child(title)
+                .child(beside),
+        )
+        .child(group(rows))
+        .into_any_element()
+}
+
+#[derive(Default)]
+pub struct Head {
+    title: SharedString,
+    lead: Option<AnyElement>,
+    about: Option<AnyElement>,
+    actions: Vec<AnyElement>,
+}
+
+impl Head {
+    pub fn new(title: impl Into<SharedString>) -> Self {
+        Self {
+            title: title.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn action(mut self, action: impl IntoElement) -> Self {
+        self.actions.push(action.into_any_element());
+        self
+    }
+
+    pub fn render(self) -> AnyElement {
+        let title = div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .children(self.lead)
+            .child(heading(self.title).min_w_0());
+        div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_start()
+            .gap_x(px(16.))
+            .gap_y(px(12.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(240.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(title)
+                    .children(self.about),
+            )
+            .children(self.actions)
+            .into_any_element()
+    }
+}
+
+pub fn segments(choices: impl IntoIterator<Item = Stateful<Div>>, cx: &App) -> Div {
+    let look = look(cx);
+    div()
+        .flex()
+        .flex_none()
+        .gap(px(2.))
+        .p(px(2.))
+        .rounded(px(8.))
+        .bg(if look.dark { look.deep } else { look.raise_2 })
+        .children(choices)
+}
+
+pub fn segment(
+    id: impl Into<ElementId>,
+    words: impl Into<SharedString>,
+    on: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let look = look(cx);
+    let words = words.into();
+    let chosen = if look.dark { look.raise_3 } else { look.ink };
+    div()
+        .id(id.into())
+        .role(Role::RadioButton)
+        .aria_selected(on)
+        .named(words.clone())
+        .tab_index(0)
+        .relative()
+        .flex()
+        .items_center()
+        .h(px(26.))
+        .px(px(11.))
+        .rounded(px(6.))
+        .text_size(px(13.))
+        .cursor_pointer()
+        .text_color(if on { look.text } else { look.quiet })
+        .when(on, |it| it.bg(chosen).font_weight(FontWeight::SEMIBOLD))
+        .hover(|style| style.text_color(look.text))
+        .ring(look.focus)
+        .child(words)
+}
+
+impl Shell {
+    pub fn field_row(
+        &self,
+        row: Row,
+        key: Option<&str>,
+        input: Input,
+        is_code: bool,
+        window: &Window,
+        cx: &App,
+    ) -> Row {
+        let name = row.name.clone();
+        let input = input
+            .aria_label(name.clone())
+            .text_size(px(13.))
+            .when(is_code, |input| input.font_family(crate::look::MONO));
+        let note = key
+            .and_then(|key| self.fields.standing(key, window, cx))
+            .map(|standing| {
+                if standing == Standing::Saved {
+                    done("Saved", cx)
+                } else {
+                    ui::quiet("Press Enter to save", cx).into_any_element()
+                }
+            });
+        let field = names::field(name, input).w(FIELD).max_w_full();
+        row.show_some(note.map(|note| div().flex_none().text_size(px(13.)).child(note)))
+            .control(field)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    Unsaved,
+    Saved,
+}

@@ -205,13 +205,22 @@ impl Standing {
 }
 
 impl Shell {
-    pub fn render_app_update(
+    pub fn app_update(&self, cx: &mut Context<Self>) -> (Option<String>, Option<Stateful<Div>>) {
+        self.app_update_with("Restart to update", Weight::Plain, cx)
+    }
+
+    fn app_update_with(
         &self,
         restart: &'static str,
         weight: Weight,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> (Option<String>, Option<Stateful<Div>>) {
         let standing = self.hub.read(cx).updates.standing.clone();
+        let is_news = !matches!(
+            standing,
+            Standing::BuiltFromSource | Standing::Looking | Standing::Newest
+        );
+        let words = is_news.then(|| standing.words());
         let button = match standing {
             Standing::Ready(_) => Some(restart),
             Standing::Out(_) => Some("Update"),
@@ -220,7 +229,6 @@ impl Shell {
             _ => None,
         };
         let button = button.map(|name| {
-            let standing = standing.clone();
             ui::button("app-update", name, weight, cx).on_click(cx.listener(
                 move |shell, _, _, cx| match standing {
                     Standing::ByHand(..) => cx.open_url(DOWNLOAD),
@@ -229,13 +237,19 @@ impl Shell {
                 },
             ))
         });
+        (words, button)
+    }
+
+    pub fn render_app_update(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (_, button) = self.app_update_with("Update meh", Weight::Main, cx);
+        let words = self.hub.read(cx).updates.standing.words();
         div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap(px(12.))
             .w_full()
-            .child(div().min_w_0().child(standing.words()))
+            .child(div().min_w_0().child(words))
             .children(button)
             .into_any_element()
     }

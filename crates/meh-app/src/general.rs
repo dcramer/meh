@@ -1,22 +1,22 @@
 use crate::{
-    about::{CHANGELOG, SOURCE, web_link},
+    about::CHANGELOG,
     names,
-    settings::{section, setting},
-    setup::text,
-    shell::{At, Shell, heading, sentence},
+    rows::{Head, Row, section, segment, segments},
+    shell::{At, Shell, sentence},
     ui::{self, Weight},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::{
-    prefs::{Look, Motion, Notify},
-    words,
+use meh_client::{prefs::Look, words};
+use meh_link::{
+    api::WorkerCommand,
+    shared::{Diagnostics, Op},
 };
-use meh_link::shared::{Diagnostics, Op};
+use meh_proto::id::DeviceId;
 
 #[derive(Default)]
 pub struct UnsharedDiagnostics {
-    chose_own_sentry: Option<bool>,
+    chose_own_sentry: bool,
     dsn_before_a_bad_one: Option<Option<String>>,
     test_report: Option<TestReport>,
 }
@@ -26,223 +26,158 @@ enum TestReport {
     Done(String),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reports {
+    Off,
+    WithMeh,
+    MyOwn,
+}
+
+impl Reports {
+    fn now(now: &Diagnostics, chose_own: bool, meh_has_a_place: bool) -> Self {
+        let goes_somewhere = now.dsn.is_some() || meh_has_a_place;
+        match now.dsn {
+            None if chose_own => Self::MyOwn,
+            _ if !now.is_on() || !goes_somewhere => Self::Off,
+            Some(_) => Self::MyOwn,
+            None => Self::WithMeh,
+        }
+    }
+
+    fn change(self, now: &Diagnostics) -> Option<Diagnostics> {
+        let share = |on| Diagnostics {
+            share: Some(on),
+            ..now.clone()
+        };
+        match self {
+            Self::Off => Some(share(false)),
+            Self::WithMeh => Some(anonymized_to_meh(&share(true))),
+            Self::MyOwn => now.dsn.is_some().then(|| share(true)),
+        }
+    }
+}
+
 impl Shell {
     pub fn render_general(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let mut content = vec![heading("General").into_any_element()];
-        content.extend(self.render_this_app(cx));
-        content.extend(self.render_updates(cx));
-        content.extend(self.render_diagnostics(window, cx));
-        content.extend(self.render_about(cx));
-        content
-    }
-
-    fn render_this_app(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let prefs = &self.hub.read(cx).prefs;
-        let (now, motion, notify) = (prefs.look, prefs.motion, prefs.notify);
-        let looks = [
-            (Look::System, "Same as the system"),
-            (Look::Dark, "Dark"),
-            (Look::Light, "Light"),
-        ];
-        let looks = looks.map(|(value, name)| {
-            ui::choice(name, name, now == value, cx).on_click(cx.listener(
-                move |shell, _, _, cx| {
-                    shell.hub.update(cx, |hub, cx| hub.set_look(value, cx));
-                },
-            ))
-        });
-        let motions = [
-            (Motion::System, "Same as the system"),
-            (Motion::Less, "Less"),
-        ];
-        let motions = motions.map(|(value, name)| {
-            ui::choice(("motion", value as usize), name, motion == value, cx).on_click(cx.listener(
-                move |shell, _, _, cx| {
-                    shell.hub.update(cx, |hub, cx| {
-                        hub.set_motion(cx, |prefs| prefs.motion = value)
-                    });
-                },
-            ))
-        });
-        let toggle = |id: &'static str,
-                      words: &'static str,
-                      on: bool,
-                      flip: fn(&mut Notify),
-                      cx: &mut Context<Self>| {
-            setting(
-                words,
-                "",
-                ui::switch(id, words, on, cx).on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.hub.update(cx, |hub, cx| {
-                        hub.remember(cx, |prefs| flip(&mut prefs.notify))
-                    });
-                })),
-                cx,
-            )
-        };
         vec![
-            setting("Look", "", choices_aligned_with_text(looks), cx),
-            setting("Motion", "", choices_aligned_with_text(motions), cx),
-            section("Notify me when a thread", cx),
-            toggle(
-                "needs-you",
-                "Needs an answer",
-                notify.needs_you,
-                |n| n.needs_you = !n.needs_you,
-                cx,
-            ),
-            toggle(
-                "failed",
-                "Stops with an error",
-                notify.failed,
-                |n| n.failed = !n.failed,
-                cx,
-            ),
-            toggle(
-                "finished",
-                "Finishes",
-                notify.finished,
-                |n| n.finished = !n.finished,
-                cx,
-            ),
-            text(
-                "Each notification goes to one device: the one you used last.",
-                cx,
-            )
-            .into_any_element(),
+            Head::new("General").render(),
+            self.render_this_app(cx),
+            self.render_updates(cx),
+            self.render_diagnostics(window, cx),
+            self.render_about(cx),
         ]
     }
 
-    fn render_updates(&self, cx: &mut Context<Self>) -> [AnyElement; 3] {
+    fn render_this_app(&self, cx: &mut Context<Self>) -> AnyElement {
+        let prefs = &self.hub.read(cx).prefs;
+        let (now, finished) = (prefs.look, prefs.notify.finished);
+        let looks = [
+            (Look::System, "System"),
+            (Look::Light, "Light"),
+            (Look::Dark, "Dark"),
+        ];
+        let looks = looks.map(|(value, name)| {
+            segment(name, name, now == value, cx).on_click(cx.listener(move |shell, _, _, cx| {
+                shell.hub.update(cx, |hub, cx| hub.set_look(value, cx));
+            }))
+        });
+        let when = "Notify me when a thread finishes";
+        let notify =
+            ui::switch("finished", when, finished, cx).on_click(cx.listener(|shell, _, _, cx| {
+                shell.hub.update(cx, |hub, cx| {
+                    hub.remember(cx, |prefs| prefs.notify.finished = !prefs.notify.finished)
+                });
+            }));
+        let rows = [
+            Row::new("Theme").control(segments(looks, cx)),
+            Row::new(when)
+                .detail("You always hear when one needs you.")
+                .control(notify),
+        ];
+        section("This app", rows.map(|row| row.render(cx)))
+    }
+
+    fn render_updates(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = !self.hub.read(cx).index.state.no_updates;
-        let when = if on {
-            "Devices wait until no turn is running, for up to a day. This app updates when you quit it."
-        } else {
-            "You start each update yourself, here and in Devices."
-        };
         let switch = ui::switch("updates", "Update automatically", on, cx).on_click(
             cx.listener(move |shell, _, _, cx| shell.change(Op::AutomaticUpdates { on: !on }, cx)),
         );
-        [
-            section("Updates", cx),
-            setting(
-                "Automatically",
-                when,
-                switch_and_words(switch, "This app and every device"),
-                cx,
-            ),
-            setting(
-                "This app",
-                "",
-                self.render_app_update("Restart to update", Weight::Plain, cx),
-                cx,
-            ),
-        ]
+        let row = Row::new("Update automatically")
+            .detail("This app, and every device once no turn is running.")
+            .control(switch);
+        section("Updates", [row.render(cx)])
     }
 
-    fn render_diagnostics(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    fn render_diagnostics(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let now = self.hub.read(cx).index.state.diagnostics.clone();
-        let built_in = meh_telemetry::is_built_in();
-        if now.dsn.is_some() {
-            self.fields.diagnostics.chose_own_sentry = None;
-        }
-        let own = now.dsn.is_some()
-            || self
-                .fields
-                .diagnostics
-                .chose_own_sentry
-                .unwrap_or(!built_in);
-        let mut content = vec![section("Diagnostics", cx)];
-
-        let nowhere = !built_in && now.dsn.is_none();
-        let what = if nowhere {
-            "This copy of meh has nowhere to report to. Add your own Sentry."
-        } else if now.is_full() {
+        let meh_has_a_place = meh_telemetry::is_built_in();
+        let chose_own = self.fields.diagnostics.chose_own_sentry;
+        let chosen = Reports::now(&now, chose_own, meh_has_a_place);
+        let choices = [
+            (Reports::Off, "Off"),
+            (Reports::WithMeh, "With meh"),
+            (Reports::MyOwn, "My own Sentry"),
+        ];
+        let choices = choices
+            .into_iter()
+            .filter(|(to, _)| *to != Reports::WithMeh || meh_has_a_place)
+            .map(|(to, name)| {
+                segment(("reports", to as usize), name, chosen == to, cx)
+                    .on_click(cx.listener(move |shell, _, _, cx| shell.send_reports(to, cx)))
+            })
+            .collect::<Vec<_>>();
+        let what = if now.is_full() && chosen == Reports::MyOwn {
             "Crash reports, errors and traces, with full details."
         } else {
             "Crash reports, errors and traces, anonymized."
         };
-        content.push(if nowhere && !now.is_on() {
-            setting("Share", "", text(what, cx), cx)
-        } else {
-            let to = Diagnostics {
-                share: Some(!now.is_on()),
-                ..now.clone()
-            };
-            let switch = ui::switch("share", "Share diagnostics", now.is_on(), cx)
-                .on_click(cx.listener(move |shell, _, _, cx| shell.set_diagnostics(&to, cx)));
-            setting(
-                "Share",
-                what,
-                switch_and_words(switch, "From this app and every device"),
-                cx,
-            )
-        });
-
-        let choices = [(false, "meh"), (true, "My own Sentry")].map(|(yours, name)| {
-            ui::choice(("send-to", usize::from(yours)), name, own == yours, cx)
-                .on_click(cx.listener(move |shell, _, _, cx| shell.send_diagnostics_to(yours, cx)))
-        });
-        content.push(setting(
-            "Send to",
-            "",
-            choices_aligned_with_text(choices),
-            cx,
-        ));
-
-        if own {
-            content.push(self.render_dsn(&now, window, cx));
+        let mut rows = vec![
+            Row::new("Share diagnostics")
+                .detail(what)
+                .control(segments(choices, cx)),
+        ];
+        if chosen == Reports::MyOwn {
+            rows.push(self.dsn_row(&now, window, cx).nested());
         }
-        if now.dsn.is_some() {
+        if chosen == Reports::MyOwn && now.dsn.is_some() {
             let to = Diagnostics {
                 full: !now.full,
                 ..now.clone()
             };
-            let switch = ui::switch("full", "Don't anonymize", now.full, cx)
+            let switch = ui::switch("full", "Full details", now.full, cx)
                 .on_click(cx.listener(move |shell, _, _, cx| shell.set_diagnostics(&to, cx)));
-            content.push(setting(
-                "Full details",
-                "Adds messages, tool calls and their output, commands, paths and names. Keys and tokens are still removed. Only with your own Sentry.",
-                switch_and_words(switch, "Don't anonymize"),
-                cx,
-            ));
+            rows.push(
+                Row::new("Full details")
+                    .detail("Adds messages, commands, paths and names. Keys and tokens are still removed.")
+                    .control(switch)
+                    .nested(),
+            );
+            rows.push(self.test_row(cx).nested());
         }
-        if meh_telemetry::is_on() {
-            content.push(self.render_test(cx));
-        }
-        content
+        section("Diagnostics", rows.into_iter().map(|row| row.render(cx)))
     }
 
-    fn render_dsn(
-        &mut self,
-        now: &Diagnostics,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn dsn_row(&mut self, now: &Diagnostics, window: &mut Window, cx: &mut Context<Self>) -> Row {
         let refused = self.fields.diagnostics.dsn_before_a_bad_one.as_ref() == Some(&now.dsn);
         let detail = match (refused, &now.dsn) {
             (true, Some(_)) => "That isn't a DSN, so the last one is still used.",
-            (true, None) => {
-                "That isn't a DSN. Sentry shows yours in your project's settings, under Client Keys."
-            }
+            (true, None) => "That isn't a DSN. Yours is in Sentry, under Client Keys.",
             (false, None) if now.is_on() && meh_telemetry::is_built_in() => {
                 "Reports go to meh until you add it."
             }
-            _ => "",
+            (false, None) => "Nothing is sent until you add it.",
+            (false, Some(_)) => "",
         };
         let save = |shell: &mut Self, typed: String, cx: &mut Context<Self>| {
             let now = shell.hub.read(cx).index.state.diagnostics.clone();
             let unsaved = &mut shell.fields.diagnostics;
             unsaved.dsn_before_a_bad_one = None;
             if let Some(to) = with_dsn(&now, &typed) {
+                unsaved.chose_own_sentry = false;
                 shell.set_diagnostics(&to, cx);
             } else if !typed.is_empty() || now.dsn.is_some() {
                 unsaved.dsn_before_a_bad_one = Some(now.dsn);
@@ -257,15 +192,11 @@ impl Shell {
             window,
             cx,
         );
-        setting(
-            "DSN",
-            detail,
-            names::field("DSN", field.aria_label("DSN")),
-            cx,
-        )
+        let row = Row::new("DSN").detail(detail).refused(refused);
+        self.field_row(row, (!refused).then_some("dsn"), field, true, window, cx)
     }
 
-    fn render_test(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn test_row(&self, cx: &mut Context<Self>) -> Row {
         let test = self.fields.diagnostics.test_report.as_ref();
         let sending = matches!(test, Some(TestReport::Sending));
         let words = match test {
@@ -273,21 +204,13 @@ impl Shell {
             Some(TestReport::Sending) => "Sending".into(),
             Some(TestReport::Done(words)) => words.clone(),
         };
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(12.))
-            .child(
-                ui::button("test-report", "Send a test report", Weight::Plain, cx)
-                    .when(sending, |button| button.opacity(0.5))
-                    .children(names::off(sending))
-                    .on_click(cx.listener(|shell, _, window, cx| {
-                        shell.send_test_report(window, cx);
-                    })),
-            )
-            .child(ui::quiet(words, cx))
-            .into_any_element()
+        let button = ui::button("test-report", "Send a test report", Weight::Plain, cx)
+            .when(sending, |button| button.opacity(0.5))
+            .children(names::off(sending))
+            .on_click(cx.listener(|shell, _, window, cx| shell.send_test_report(window, cx)));
+        Row::new("Check that it works")
+            .detail(words)
+            .control(button)
     }
 
     fn send_test_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -323,70 +246,108 @@ impl Shell {
         cx.notify();
     }
 
-    fn send_diagnostics_to(&mut self, yours: bool, cx: &mut Context<Self>) {
+    fn send_reports(&mut self, to: Reports, cx: &mut Context<Self>) {
         let now = self.hub.read(cx).index.state.diagnostics.clone();
-        self.fields.diagnostics.chose_own_sentry = Some(yours);
-        self.fields.diagnostics.dsn_before_a_bad_one = None;
-        if !yours && now.dsn.is_some() {
-            self.set_diagnostics(&anonymized_to_meh(&now), cx);
+        let unsaved = &mut self.fields.diagnostics;
+        unsaved.chose_own_sentry = to == Reports::MyOwn && now.dsn.is_none();
+        unsaved.dsn_before_a_bad_one = None;
+        if let Some(to) = to.change(&now) {
+            self.set_diagnostics(&to, cx);
         }
         cx.notify();
     }
 
-    fn render_about(&self, cx: &mut Context<Self>) -> [AnyElement; 5] {
-        let credits = ui::button("credits", "Credits and licenses", Weight::Plain, cx)
-            .on_click(cx.listener(|shell, _, window, cx| shell.go(At::Credits, window, cx)));
-        let changelog = ui::button("changelog", "Changelog", Weight::Plain, cx)
+    fn render_about(&self, cx: &mut Context<Self>) -> AnyElement {
+        let changelog = ui::button("changelog", "Changelog", Weight::Quiet, cx)
             .on_click(|_, _, cx| cx.open_url(CHANGELOG));
-        [
-            section("About", cx),
-            setting(
-                "Version",
-                "",
-                concat!("meh ", env!("CARGO_PKG_VERSION")),
-                cx,
-            ),
-            setting(
-                "Source",
-                "",
-                web_link("source", "github.com/dcramer/meh", SOURCE, cx),
-                cx,
-            ),
-            setting("License", "", env!("CARGO_PKG_LICENSE"), cx),
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(px(8.))
-                .child(credits)
-                .child(changelog)
-                .into_any_element(),
-        ]
+        let credits = ui::button("credits", "Credits", Weight::Quiet, cx)
+            .on_click(cx.listener(|shell, _, window, cx| shell.go(At::Credits, window, cx)));
+        let asking = self.fields.report.is_some();
+        let words = if asking {
+            "Asking your devices"
+        } else {
+            "Copy"
+        };
+        let copy = ui::button("debug-report", words, Weight::Plain, cx)
+            .when(asking, |button| button.opacity(0.5))
+            .children(names::off(asking))
+            .on_click(cx.listener(Self::copy_debug_report));
+        let (update, button) = self.app_update(cx);
+        let version =
+            Row::new(concat!("meh ", env!("CARGO_PKG_VERSION")))
+                .detail(update.unwrap_or_else(|| {
+                    concat!("Open source, ", env!("CARGO_PKG_LICENSE")).to_owned()
+                }))
+                .control(changelog)
+                .control(credits)
+                .show_some(button);
+        let report = Row::new("Debug report")
+            .detail("What each device finds, and the end of its log. Secrets are taken out.")
+            .control(copy);
+        section("About", [version, report].map(|row| row.render(cx)))
     }
-}
 
-fn switch_and_words(switch: impl IntoElement, words: &'static str) -> Div {
-    div()
-        .min_h(px(28.))
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .child(switch)
-        .child(div().flex_1().min_w_0().child(words))
-}
-
-fn choices_aligned_with_text(choices: impl IntoIterator<Item = Stateful<Div>>) -> Div {
-    div()
-        .flex()
-        .flex_wrap()
-        .gap(px(2.))
-        .ml(px(-10.))
-        .children(choices)
+    fn copy_debug_report(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.fields.report.is_some() {
+            return;
+        }
+        let Some(link) = self.link(cx) else { return };
+        let index = &self.hub.read(cx).index;
+        let name = |id: &DeviceId| {
+            index
+                .state
+                .devices
+                .get(id)
+                .map(|device| device.name.clone())
+        };
+        let computers = index.workers.iter().map(|(id, info)| {
+            (
+                *id,
+                name(id).unwrap_or_else(|| "A device".into()),
+                info.online,
+            )
+        });
+        let (online, offline): (Vec<_>, Vec<_>) = computers.partition(|(.., online)| *online);
+        let mut parts = vec![format!(
+            "meh app {} on {}",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS
+        )];
+        parts.extend(
+            offline
+                .into_iter()
+                .map(|(_, name, _)| format!("== {name}\nOffline")),
+        );
+        if online.is_empty() {
+            return self.toast("None of your devices is online.", None, cx);
+        }
+        self.fields.report = Some((parts, online.len()));
+        for (worker, name, _) in online {
+            let asked = link.ask_worker::<String>(worker, WorkerCommand::DebugReport);
+            self.ask_either(asked, window, cx, move |shell, report, _, cx| {
+                let Some((parts, waiting)) = &mut shell.fields.report else {
+                    return;
+                };
+                let report = report.unwrap_or_else(|why| format!("No report: {why}"));
+                parts.push(format!("== {name}\n{report}"));
+                *waiting -= 1;
+                if *waiting == 0 {
+                    let text = parts.join("\n\n");
+                    shell.fields.report = None;
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    shell.toast("Copied the debug report", None, cx);
+                }
+            });
+        }
+        cx.notify();
+    }
 }
 
 fn with_dsn(now: &Diagnostics, typed: &str) -> Option<Diagnostics> {
     meh_telemetry::is_dsn(typed).then(|| Diagnostics {
+        share: Some(true),
         dsn: Some(typed.to_owned()),
-        ..now.clone()
+        full: now.full,
     })
 }
 
@@ -424,5 +385,22 @@ mod tests {
     fn meh_never_gets_full_details() {
         let to = anonymized_to_meh(&everything_to_your_own_sentry());
         assert_eq!((to.share, to.dsn, to.full), (Some(true), None, false));
+    }
+
+    #[test]
+    fn one_choice_says_where_reports_go() {
+        let own = everything_to_your_own_sentry();
+        let off = Reports::Off.change(&own).unwrap();
+        assert_eq!(Reports::now(&off, false, true), Reports::Off);
+        assert_eq!(off.dsn, own.dsn, "it's kept for next time");
+        assert_eq!(Reports::MyOwn.change(&off), Some(own.clone()));
+        assert_eq!(Reports::now(&own, false, true), Reports::MyOwn);
+
+        let meh = Reports::WithMeh.change(&off).unwrap();
+        assert_eq!(meh, anonymized_to_meh(&own));
+        assert_eq!(Reports::now(&meh, false, true), Reports::WithMeh);
+        assert_eq!(Reports::now(&meh, false, false), Reports::Off, "nowhere");
+        assert_eq!(Reports::now(&meh, true, true), Reports::MyOwn);
+        assert_eq!(Reports::MyOwn.change(&meh), None, "it needs an address");
     }
 }

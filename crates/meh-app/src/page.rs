@@ -228,11 +228,11 @@ impl Page {
         }
     }
 
-    pub fn set_up(&mut self, theme: &str, motion: &str, pace: f32, names: Value) {
+    pub fn set_up(&mut self, theme: &str, pace: f32, names: Value) {
         let setup = json!({
             "token": self.token,
             "theme": theme,
-            "motion": motion,
+            "motion": "system",
             "pace": pace,
             "capabilities": {"device": "desktop", "frames": format!("{}/", origin("meh-app", "frame"))},
             "names": names,
@@ -246,9 +246,6 @@ impl Page {
         }
         if was["theme"] != self.setup["theme"] {
             self.call("theme", &[&self.setup["theme"]]);
-        }
-        if was["motion"] != self.setup["motion"] {
-            self.call("motion", &[&self.setup["motion"]]);
         }
         if was["names"] != self.setup["names"] {
             self.call("names", &[&self.setup["names"]]);

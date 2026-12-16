@@ -27,6 +27,7 @@ mod places;
 mod preview;
 mod profile;
 mod relief;
+mod rows;
 mod settings;
 mod setup;
 mod shell;
@@ -164,7 +165,7 @@ fn start(cx: &mut App) -> anyhow::Result<()> {
     let hub = hub::Hub::start(cx)?;
     look::apply(hub.read(cx).prefs.look, cx);
     let prefs = hub.read(cx).prefs.clone();
-    motion::apply(&prefs, cx);
+    cx.set_reduce_motion(prefs.system_less_motion);
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.set_menus(menus());
     let last = hub.clone();

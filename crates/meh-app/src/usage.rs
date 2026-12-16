@@ -56,7 +56,7 @@ impl Shell {
                 )
                 .into_any_element()
             });
-            return page("usage", content);
+            return page("usage", px(14.), content);
         };
         let page_ = usage::page(&hub.index, reports, DAYS, meh_client::now_ms());
         content.push(
@@ -187,7 +187,7 @@ impl Shell {
                 cx,
             ),
         );
-        page("usage", content)
+        page("usage", px(14.), content)
     }
 
     fn render_table(
@@ -261,7 +261,7 @@ fn spark(used: &[f64], cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-pub fn page(name: impl Into<SharedString>, content: Vec<AnyElement>) -> AnyElement {
+pub fn page(name: impl Into<SharedString>, gap: Pixels, content: Vec<AnyElement>) -> AnyElement {
     let name = name.into();
     div()
         .id(name.clone())
@@ -280,7 +280,7 @@ pub fn page(name: impl Into<SharedString>, content: Vec<AnyElement>) -> AnyEleme
                 .pb(px(48.))
                 .flex()
                 .flex_col()
-                .gap(px(14.))
+                .gap(gap)
                 .children(content),
         )
         .into_any_element()

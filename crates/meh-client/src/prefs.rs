@@ -25,29 +25,9 @@ pub enum Look {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Motion {
-    #[default]
-    System,
-    Less,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Notify {
-    pub needs_you: bool,
-    pub failed: bool,
     pub finished: bool,
-}
-
-impl Default for Notify {
-    fn default() -> Self {
-        Self {
-            needs_you: true,
-            failed: true,
-            finished: false,
-        }
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -72,7 +52,6 @@ pub struct Prefs {
     pub paired: Option<Paired>,
     pub wsl: Option<InWsl>,
     pub look: Look,
-    pub motion: Motion,
     pub system_less_motion: bool,
     pub notify: Notify,
     pub window: Window,

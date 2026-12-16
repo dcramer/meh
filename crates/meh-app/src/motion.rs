@@ -1,5 +1,4 @@
 use gpui_kit::{base::motion::Easing, prelude::FluentBuilder as _, *};
-use meh_client::prefs::{Motion, Prefs};
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -22,10 +21,6 @@ impl Global for Pace {}
 
 #[cfg(debug_assertions)]
 pub const SLOWER: f32 = 6.;
-
-pub fn apply(prefs: &Prefs, cx: &mut App) {
-    cx.set_reduce_motion(prefs.motion == Motion::Less || prefs.system_less_motion);
-}
 
 pub fn pace(cx: &App) -> f32 {
     cx.try_global::<Pace>().map_or(1., |pace| pace.0)

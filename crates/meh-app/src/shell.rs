@@ -373,8 +373,6 @@ impl Shell {
             .collect();
         let names = json!({"devices": devices, "profiles": profiles, "models": models});
         let theme = if look(cx).dark { "dark" } else { "light" };
-        let less = self.hub.read(cx).prefs.motion == prefs::Motion::Less;
-        let motion = if less { "less" } else { "system" };
         let pace = pace(cx);
         let hub = self.hub.read(cx);
         let elsewhere = self
@@ -386,7 +384,7 @@ impl Shell {
             .flatten()
         {
             page.update(cx, |page, _| {
-                page.set_up(theme, motion, pace, names.clone());
+                page.set_up(theme, pace, names.clone());
                 page.set_elsewhere(elsewhere.clone());
             });
         }
@@ -643,9 +641,7 @@ impl Shell {
             }
             Said::System { less_motion } => {
                 let less = *less_motion;
-                self.hub.update(cx, |hub, cx| {
-                    hub.set_motion(cx, |prefs| prefs.system_less_motion = less)
-                });
+                self.hub.update(cx, |hub, cx| hub.set_less_motion(less, cx));
             }
             Said::Pressed => {
                 if self.over.is_some() {
@@ -1211,7 +1207,7 @@ impl Shell {
                 )
             })
             .when(hub.status == Status::TooOld, |here| {
-                here.child(self.render_app_update("Update meh", Weight::Main, cx))
+                here.child(self.render_app_update(cx))
             })
             .when(refused, |here| {
                 here.child(

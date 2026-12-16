@@ -1,4 +1,4 @@
-use crate::{look, motion, tunnel::Tunnels, updates::AppUpdates};
+use crate::{look, tunnel::Tunnels, updates::AppUpdates};
 use gpui_kit::*;
 use meh_client::{
     link::{Asked, Link, Network, Told},
@@ -285,8 +285,7 @@ impl Hub {
 
     fn alert(&mut self, thread: ThreadId, why: Why, text: &str, cx: &mut Context<Self>) {
         let wanted = match why {
-            Why::NeedsYou => self.prefs.notify.needs_you,
-            Why::Failed => self.prefs.notify.failed,
+            Why::NeedsYou | Why::Failed => true,
             Why::Finished => self.prefs.notify.finished,
         };
         let looking = cx.active_window().is_some() && self.prefs.thread == Some(thread);
@@ -371,9 +370,9 @@ impl Hub {
         look::apply(choice, cx);
     }
 
-    pub fn set_motion(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Prefs)) {
-        self.remember(cx, change);
-        motion::apply(&self.prefs, cx);
+    pub fn set_less_motion(&mut self, less: bool, cx: &mut Context<Self>) {
+        self.remember(cx, |prefs| prefs.system_less_motion = less);
+        cx.set_reduce_motion(less);
     }
 
     pub fn device_name(&self, device: DeviceId) -> String {
