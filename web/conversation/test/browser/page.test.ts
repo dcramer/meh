@@ -167,22 +167,21 @@ test("an app gets its input and result, and its calls go to the host and back", 
   const { tab, scene } = await host.open("finished");
   await tab.until("return parseInt(document.querySelector('.stage').style.height) < 200");
   assert.equal(await tab.run("return document.querySelector('iframe').getAttribute('sandbox')"), "allow-scripts allow-forms");
-  const stage = await tab.run<{ x: number; y: number }>("const r = document.querySelector('.stage').getBoundingClientRect(); return { x: r.x, y: r.y }");
-  await tab.click(stage.x + 60, stage.y + 76);
+  await tab.clickInFrame("#again");
   const [call] = await tab.until<any[]>("const a = posted.filter((m) => m.call === 'app'); return a.length && a");
   assert.deepEqual(call, { token: TOKEN, thread: scene.thread, call: "app", id: call.id, block: { seq: seqOf(scene, (event) => event.kind === "step"), index: 0 }, method: "tools/call", params: { name: "refresh_bench", arguments: { burst: 32 } } });
   const before = await tab.run("return document.querySelector('.stage').style.height");
   await tab.run(`meh.appReply(${call.id}, { result: { content: [{ type: "text", text: "${"long ".repeat(80)}" }] } })`);
   await tab.until(`return document.querySelector('.stage').style.height !== ${JSON.stringify(before)}`);
 
-  await tab.click(stage.x + 160, stage.y + 76);
+  await tab.clickInFrame("#docs");
   await tab.until("return !document.querySelector('.ask-app').hidden");
   assert.match(await tab.run(text(".ask-app")), /Open https:\/\/example\.com\/bench\?/);
   assert.equal((await calls(tab)).filter((c) => c.call === "openLink").length, 0);
   await tab.run("document.querySelector('.ask-app .main').click()");
   await tab.until("return posted.some((m) => m.call === 'openLink' && m.url === 'https://example.com/bench')");
 
-  await tab.click(stage.x + 240, stage.y + 76);
+  await tab.clickInFrame("#say");
   const message = await tab.until<any>("return posted.find((m) => m.method === 'ui/message')");
   assert.deepEqual(message.params, { role: "user", content: [{ type: "text", text: "Why was it 32 before?" }] });
 });
