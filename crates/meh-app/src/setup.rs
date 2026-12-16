@@ -1,4 +1,5 @@
 use crate::{
+    face::Face,
     handoff::{Handoff, Site},
     hub::{Hub, Status},
     look::look,
@@ -40,6 +41,8 @@ pub enum Pick {
 }
 
 pub enum Step {
+    Welcome(Entity<Face>),
+    Diagnostics,
     Choose(Pick),
     Command {
         code: Code,
@@ -98,6 +101,7 @@ pub struct Setup {
     pub second: Entity<InputState>,
     pub waiting: bool,
     pub trouble: Option<String>,
+    pub declined_diagnostics: bool,
 }
 
 pub enum Moved {
@@ -140,7 +144,7 @@ impl Setup {
     pub fn again(window: &mut Window, cx: &mut Context<Shell>) -> Self {
         let setup = Self {
             step: Step::Existing,
-            ..Self::first(window, cx)
+            ..Self::unpaired(window, cx)
         };
         setup.field.update(cx, |field, cx| field.focus(window, cx));
         setup
@@ -161,6 +165,7 @@ impl Setup {
             second: new_field("ABC234", window, cx),
             waiting: false,
             trouble: None,
+            declined_diagnostics: false,
         }
     }
 
@@ -172,7 +177,25 @@ impl Setup {
         });
     }
 
-    pub fn first(window: &mut Window, cx: &mut Context<Shell>) -> Self {
+    pub fn first(hub: &Entity<Hub>, window: &mut Window, cx: &mut Context<Shell>) -> Self {
+        let mut setup = Self::unpaired(window, cx);
+        setup.step = if hub.read(cx).prefs.welcomed {
+            setup.after_welcome(&hub.read(cx).prefs)
+        } else {
+            Step::Welcome(cx.new(|_| Face::new()))
+        };
+        setup
+    }
+
+    fn after_welcome(&self, prefs: &meh_client::prefs::Prefs) -> Step {
+        if meh_telemetry::is_built_in() && prefs.diagnostics.share.is_none() {
+            Step::Diagnostics
+        } else {
+            Step::Choose(self.usual())
+        }
+    }
+
+    fn unpaired(window: &mut Window, cx: &mut Context<Shell>) -> Self {
         let pick = if cfg!(windows) {
             Pick::Another
         } else {
@@ -194,7 +217,7 @@ impl Setup {
         }
     }
 
-    fn usual(&self) -> Pick {
+    pub fn usual(&self) -> Pick {
         let system = self.systems.iter().flatten().next();
         match system {
             Some(system) => Pick::Wsl(system.name.clone()),
@@ -285,7 +308,14 @@ impl Shell {
     pub fn setup_moved(&mut self, moved: Moved, window: &mut Window, cx: &mut Context<Self>) {
         match moved {
             Moved::No => {}
-            Moved::Done => self.close_setup(window, cx),
+            Moved::Done => {
+                let setup = self.setup.as_ref();
+                let words = setup.and_then(|setup| self.shares_anyway(setup, cx));
+                self.close_setup(window, cx);
+                if let Some(words) = words {
+                    self.toast(words, None, cx);
+                }
+            }
             Moved::AskAccounts(worker) => self.find_accounts(worker, window, cx),
             Moved::Installed => self.agent_installed(window, cx),
             Moved::AskRepositories(worker) => self.find_repositories(worker, window, cx),
@@ -464,6 +494,13 @@ impl Shell {
         setup.trouble = None;
         let typed = setup.field.read(cx).value().trim().to_owned();
         match &setup.step {
+            Step::Welcome(_) => {
+                self.hub.update(cx, |hub, cx| {
+                    hub.remember(cx, |prefs| prefs.welcomed = true)
+                });
+                setup.step = setup.after_welcome(&self.hub.read(cx).prefs);
+            }
+            Step::Diagnostics => {}
             Step::Choose(_) if setup.systems.is_none() => {}
             Step::Choose(Pick::Here) => self.set_up_here(None, cx),
             Step::Choose(Pick::Wsl(system)) => {
@@ -863,6 +900,8 @@ impl Shell {
         };
         let trouble = setup.trouble.clone();
         let content = match &setup.step {
+            Step::Welcome(face) => return self.render_welcome(face, window, cx),
+            Step::Diagnostics => self.render_diagnostics_question(cx),
             Step::Choose(pick) => self.render_choose(pick, cx),
             Step::Command { code } => self.render_command(code, cx),
             Step::Existing => self.render_existing(cx),
@@ -1140,7 +1179,7 @@ impl Shell {
             )
             .into_any_element(),
             way("On the gateway itself", "Run this in any terminal:")
-                .child(div().mt(px(6.)).child(self.command_box("meh code".into(), cx)))
+                .child(div().mt(px(6.)).child(self.command_box("meh setup code".into(), cx)))
                 .into_any_element(),
             field("Paste the link here", &setup.field, cx),
         ];
@@ -1197,7 +1236,7 @@ impl Shell {
         } else {
             vec![self.next_button("Continue", ready, cx)]
         };
-        vec![
+        let mut content = vec![
             heading(format!("Setting up {name}")).into_any_element(),
             div()
                 .flex()
@@ -1212,8 +1251,14 @@ impl Shell {
                 cx,
             )
             .into_any_element(),
-            self.foot(None, buttons, cx),
-        ]
+        ];
+        let anyway = self
+            .setup
+            .as_ref()
+            .and_then(|setup| self.shares_anyway(setup, cx));
+        content.extend(anyway.map(|words| text(words, cx).into_any_element()));
+        content.push(self.foot(None, buttons, cx));
+        content
     }
 
     fn agent_lines(

@@ -1,5 +1,5 @@
 use crate::wsl::InWsl;
-use meh_link::{client::Paired, keys::DeviceKey};
+use meh_link::{client::Paired, keys::DeviceKey, shared::Diagnostics};
 use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     profile::Model,
@@ -78,7 +78,9 @@ pub struct Prefs {
     pub last_worker: BTreeMap<ProjectId, DeviceId>,
     pub last_project: Option<ProjectId>,
     pub seen_note: Option<String>,
+    pub welcomed: bool,
     pub tunnels: Vec<String>,
+    pub diagnostics: Diagnostics,
     pub models: BTreeMap<ProfileId, Vec<Model>>,
 }
 

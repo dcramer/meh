@@ -1,0 +1,107 @@
+use crate::{
+    look::look,
+    settings::section,
+    setup::text,
+    shell::{At, Shell, heading},
+    ui::{self, Weight},
+};
+use flate2::read::GzDecoder;
+use gpui_kit::*;
+use meh_client::{
+    licenses::{BUILT_ON, Credit, INSTALLED, Kind, Licenses, TYPE},
+    words,
+};
+use std::sync::LazyLock;
+
+pub const SOURCE: &str = "https://github.com/dcramer/meh";
+pub const CHANGELOG: &str = "https://github.com/dcramer/meh/releases";
+
+pub static LICENSES: LazyLock<Licenses> = LazyLock::new(|| {
+    let packed = include_bytes!(concat!(env!("OUT_DIR"), "/licenses.gz"));
+    let read = serde_json::from_reader(GzDecoder::new(&packed[..]));
+    read.expect("build.rs packs a list that can be read")
+});
+
+impl Shell {
+    pub fn render_credits(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let count = |kind, thing: &str| words::count(LICENSES.count(kind) as u64, thing);
+        let all = format!(
+            "And {} and {}.",
+            count(Kind::Rust, "Rust crate"),
+            count(Kind::Npm, "npm package")
+        );
+        let mut content = vec![
+            heading("Credits").into_any_element(),
+            text(
+                "meh is a thin layer over other people's work. Thank you.",
+                cx,
+            )
+            .into_any_element(),
+            section("Built on", cx),
+        ];
+        content.extend(BUILT_ON.iter().map(|it| credit_row(it, cx)));
+        content.push(section("Type", cx));
+        content.extend(TYPE.iter().map(|it| credit_row(it, cx)));
+        content.push(section("Installed by meh, under their own terms", cx));
+        content.extend(INSTALLED.iter().map(|it| credit_row(it, cx)));
+        content.push(
+            div()
+                .pt(px(14.))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(px(12.))
+                .child(text(all, cx).max_w_full())
+                .child(
+                    ui::button("all-licenses", "All licenses", Weight::Plain, cx).on_click(
+                        cx.listener(|shell, _, window, cx| shell.go(At::Licenses, window, cx)),
+                    ),
+                )
+                .into_any_element(),
+        );
+        content
+    }
+}
+
+fn credit_row(it: &Credit, cx: &App) -> AnyElement {
+    let look = look(cx);
+    div()
+        .flex()
+        .flex_wrap()
+        .gap_x(px(16.))
+        .gap_y(px(2.))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(230.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_x(px(8.))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(it.name))
+                        .child(div().max_w_full().text_color(look.quiet).child(it.by)),
+                )
+                .child(ui::quiet(it.does, cx)),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_size(px(13.))
+                .text_color(look.quiet)
+                .child(it.license),
+        )
+        .into_any_element()
+}
+
+pub fn web_link(
+    id: &'static str,
+    words: &'static str,
+    url: &'static str,
+    cx: &App,
+) -> Stateful<Div> {
+    ui::link(id, words, cx)
+        .role(Role::Link)
+        .on_click(move |_, _, cx| cx.open_url(url))
+}

@@ -17,6 +17,7 @@ meh-telemetry.workspace = true
 alacritty_terminal = "0.26"
 anyhow.workspace = true
 base64.workspace = true
+flate2 = "1"
 gpui-kit = "1"
 rand.workspace = true
 serde.workspace = true
@@ -27,6 +28,7 @@ wry = "0.58"
 
 [build-dependencies]
 embed-resource = "3"
+flate2 = "1"
 
 [target.'cfg(windows)'.dependencies]
 rust-embed = { version = "8", features = ["debug-embed"] }

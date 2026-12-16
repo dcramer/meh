@@ -45,6 +45,19 @@ pub enum At {
     Settings(Page),
     Project(ProjectId),
     Usage,
+    Credits,
+    Licenses,
+}
+
+impl At {
+    pub fn page(self) -> Option<Page> {
+        match self {
+            Self::Settings(page) => Some(page),
+            Self::Project(_) => Some(Page::Projects),
+            Self::Credits | Self::Licenses => Some(Page::General),
+            _ => None,
+        }
+    }
 }
 
 pub struct Shell {
@@ -229,7 +242,11 @@ impl Shell {
             taking_keys: Task::ready(()),
         };
         if !paired {
-            shell.setup = Some(Setup::first(window, cx));
+            shell.setup = Some(Setup::first(&shell.hub, window, cx));
+        } else if !shell.hub.read(cx).prefs.welcomed {
+            shell.hub.update(cx, |hub, cx| {
+                hub.remember(cx, |prefs| prefs.welcomed = true)
+            });
         }
         shell.focus.focus(window, cx);
         shell.hub_changed(window, cx);
@@ -490,6 +507,9 @@ impl Shell {
     }
 
     fn point_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(list) = self.fields.licenses.clone() {
+            return list.update(cx, |list, cx| list.focus(window, cx));
+        }
         match self.at {
             At::Thread(_) | At::New(_) if self.setup.is_none() => self.composer.focus(window, cx),
             _ => self.focus.focus(window, cx),
@@ -837,19 +857,23 @@ impl Shell {
         let path = match self.at {
             _ if setup.is_some() => {
                 let title = setup.map(|setup| setup.title()).unwrap_or_default();
-                Some((String::new(), title.to_owned()))
+                Some((vec![], title.to_owned()))
             }
-            At::Thread(thread) => meh_client::path(&hub.index, thread),
+            At::Thread(thread) => {
+                meh_client::path(&hub.index, thread).map(|(project, title)| (vec![project], title))
+            }
             At::New(project) => Some((
-                meh_client::project_name(&hub.index, project),
+                vec![meh_client::project_name(&hub.index, project)],
                 "New thread".into(),
             )),
-            At::Settings(_) => Some((String::new(), "Settings".into())),
+            At::Settings(_) => Some((vec![], "Settings".into())),
             At::Project(project) => Some((
-                "Settings".into(),
+                vec!["Settings".into()],
                 meh_client::project_name(&hub.index, project),
             )),
-            At::Usage => Some((String::new(), "Usage".into())),
+            At::Usage => Some((vec![], "Usage".into())),
+            At::Credits => Some((vec!["Settings".into()], "Credits".into())),
+            At::Licenses => Some((vec!["Settings".into(), "Credits".into()], "Licenses".into())),
             At::Nothing => None,
         };
         let waiting = sidebar::waiting(&hub.index).len() as u64;
@@ -922,17 +946,19 @@ impl Shell {
                             .font_weight(FontWeight::BOLD)
                             .child("meh"),
                     )
-                    .children(path.map(|(first, second)| {
+                    .children(path.map(|(before, last)| {
+                        let before = before.into_iter().filter(|name| !name.is_empty());
+                        let before = before.flat_map(|name| {
+                            let slash = div().text_color(look.faint).child("/");
+                            [div().flex_none().child(name), slash]
+                        });
                         div()
                             .flex()
                             .min_w_0()
                             .gap(px(5.))
                             .text_color(look.quiet)
-                            .when(!first.is_empty(), |path| {
-                                path.child(div().flex_none().child(first))
-                                    .child(div().text_color(look.faint).child("/"))
-                            })
-                            .child(div().min_w_0().truncate().child(second))
+                            .children(before)
+                            .child(div().min_w_0().truncate().child(last))
                     })),
             )
             .children(there.map(|name| {
@@ -1189,9 +1215,10 @@ impl Shell {
             _ if refused => (self.render_nothing(cx), false),
             At::Thread(thread) => (self.render_thread(thread, cx), true),
             At::New(project) => (self.render_new(project, cx), true),
-            At::Settings(_) | At::Project(_) => (self.render_settings(window, cx), false),
+            At::Licenses => (self.render_licenses(), false),
+            _ if self.at.page().is_some() => (self.render_settings(window, cx), false),
             At::Usage => (self.render_usage(cx), false),
-            At::Nothing => (self.render_nothing(cx), false),
+            _ => (self.render_nothing(cx), false),
         };
         let room = self.room.clone();
         div()
@@ -1338,7 +1365,7 @@ impl Render for Shell {
                 let enter = event.keystroke.key == "enter" && !event.keystroke.modifiers.modified();
                 if enter
                     && shell.over.is_none()
-                    && shell.is_choosing_account()
+                    && (shell.is_choosing_account() || shell.is_welcoming())
                     && shell.focus.is_focused(window)
                 {
                     shell.setup_next(window, cx);
@@ -1369,7 +1396,9 @@ impl Render for Shell {
             .on_action(cx.listener(|shell, _: &Down, _, cx| shell.move_choice(1, cx)))
             .on_action(cx.listener(|shell, _: &Confirm, window, cx| shell.take_choice(window, cx)))
             .capture_any_mouse_down(cx.listener(|shell, _, _, cx| shell.let_go_of_page(cx)))
-            .child(self.render_top(window, cx))
+            .when(!self.is_welcoming(), |shell| {
+                shell.child(self.render_top(window, cx))
+            })
             .child(body)
             .children(self.render_over(window, cx))
             .children(self.render_toast(cx))

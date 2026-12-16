@@ -11,8 +11,9 @@ pictures. Do it before saying a change to a screen is done.
 ## Open it, use it, close it
 
 ```sh
-./dev look start                 # as someone new sees it, at the first step of setup
+./dev look start                 # as someone new sees it, from the welcome on
 ./dev look start --ready         # set up, with a project called calc
+./dev look start --asks          # a build that asks about diagnostics, after the welcome
 ./dev look do click:Message "type:Fix it" key:enter "wait:Fix it in place" shot:asks
 ./dev look see                   # what can be clicked now
 ./dev look stop
@@ -81,5 +82,6 @@ This is the Linux app. The Windows one can't be used from here, so say it wasn't
 | `nothing is called …` | Use a name from the list it gives. If it can be clicked and isn't in the list, give it one with `.named()` from `crates/meh-app/src/names.rs` |
 | `3 are called …` | Type more of the name, or `Remove#2` |
 | `the app closed` | Read the end of the log it prints |
+| nothing, but a field didn't save when you left it | Use `key:enter`. The hidden display has no window manager, so the app never hears that the field lost the keyboard |
 | `run ./dev setup first` | Ask the user to run `./dev setup`. It needs their password |
 | `have a network of their own` | Give the user the command it prints. It needs their password |

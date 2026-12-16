@@ -1,13 +1,18 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod about;
 mod chips;
 mod composer;
+mod engraving;
+mod face;
 #[cfg(debug_assertions)]
 mod gallery;
+mod general;
 mod handoff;
 mod hub;
 mod jump;
 mod large;
+mod licenses;
 mod look;
 mod motion;
 mod names;
@@ -18,6 +23,7 @@ mod pickers;
 mod places;
 mod preview;
 mod profile;
+mod relief;
 mod settings;
 mod setup;
 mod shell;
@@ -27,6 +33,7 @@ mod tunnel;
 mod ui;
 mod usage;
 mod web;
+mod welcome;
 
 use base64::prelude::*;
 use gpui_kit::*;

@@ -14,7 +14,6 @@ use gpui_kit::{
 };
 use meh_client::{
     compose::{self, Presence},
-    prefs::{Look, Motion},
     sidebar::Page,
     words::{self, Room},
 };
@@ -30,14 +29,20 @@ use meh_proto::{
     profile::{Account, Harness},
     thread::Mark,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 
 const HOUR: u64 = 60 * 60 * 1000;
 const DAY: u64 = 24 * HOUR;
 
 #[derive(Default)]
 pub struct Fields {
-    held: BTreeMap<String, Entity<InputState>>,
+    held: BTreeMap<String, Held>,
+    pub diagnostics: crate::general::UnsharedDiagnostics,
+    pub licenses: Option<Entity<crate::licenses::LicenseList>>,
     all_profiles: bool,
     pub usage: Option<Vec<UsageReport>>,
     pub report: Option<(Vec<String>, usize)>,
@@ -46,13 +51,23 @@ pub struct Fields {
     code: Option<(NewCode, BTreeSet<DeviceId>)>,
 }
 
-type Save = std::rc::Rc<dyn Fn(&mut Shell, String, &mut Context<Shell>)>;
+struct Held {
+    field: Entity<InputState>,
+    last_saved: Rc<RefCell<String>>,
+    last_shared: String,
+}
+
+type Save = Rc<dyn Fn(&mut Shell, String, &mut Context<Shell>)>;
 
 impl Shell {
     pub fn arrive_at_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.at {
             At::Usage => self.ask_usage(window, cx),
             At::Settings(Page::GitHub) => self.ask_github(window, cx),
+            At::Licenses => {
+                let list = cx.new(|cx| crate::licenses::LicenseList::new(window, cx));
+                self.fields.licenses = Some(list);
+            }
             At::Settings(Page::Profiles) => {
                 let index = &self.hub.read(cx).index;
                 let ready = |&profile: &ProfileId| {
@@ -70,11 +85,11 @@ impl Shell {
         }
     }
 
-    fn change(&self, op: Op, cx: &mut Context<Self>) {
+    pub fn change(&self, op: Op, cx: &mut Context<Self>) {
         self.hub.update(cx, |hub, cx| hub.change(vec![op], cx));
     }
 
-    fn saved_field(
+    pub fn saved_field(
         &mut self,
         key: &str,
         value: &str,
@@ -83,8 +98,18 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Input {
-        if let Some(field) = self.fields.held.get(key) {
-            return Input::new(field);
+        if let Some(held) = self.fields.held.get_mut(key) {
+            if held.last_shared != value {
+                held.last_shared = value.to_owned();
+                let mut last_saved = held.last_saved.borrow_mut();
+                if held.field.read(cx).value().trim() == *last_saved && *last_saved != value {
+                    value.clone_into(&mut last_saved);
+                    let value = value.to_owned();
+                    held.field
+                        .update(cx, |field, cx| field.set_value(value, window, cx));
+                }
+            }
+            return Input::new(&held.field);
         }
         let value = value.to_owned();
         let field = cx.new(|cx| {
@@ -92,29 +117,35 @@ impl Shell {
                 .placeholder(placeholder)
                 .default_value(value.clone())
         });
-        let save: Save = std::rc::Rc::new(save);
-        let mut last = value;
+        let save: Save = Rc::new(save);
+        let last_saved = Rc::new(RefCell::new(value.clone()));
+        let last = last_saved.clone();
         cx.subscribe_in(&field, window, move |shell, field, event, _, cx| {
             if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
                 let now = field.read(cx).value().trim().to_owned();
-                if now != last {
-                    last.clone_from(&now);
+                if now != *last.borrow() {
+                    last.borrow_mut().clone_from(&now);
                     save(shell, now, cx);
                 }
             }
         })
         .detach();
         let input = Input::new(&field);
-        self.fields.held.insert(key.to_owned(), field);
+        self.fields.held.insert(
+            key.to_owned(),
+            Held {
+                field,
+                last_saved,
+                last_shared: value,
+            },
+        );
         input
     }
 
     pub fn render_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let at = self.at;
         let tabs = Page::ALL.map(|page| {
-            let on = at == At::Settings(page)
-                || (page == Page::Projects && matches!(at, At::Project(_)));
-            ui::choice(page.name(), page.name(), on, cx).on_click(
+            ui::choice(page.name(), page.name(), at.page() == Some(page), cx).on_click(
                 cx.listener(move |shell, _, window, cx| shell.go(At::Settings(page), window, cx)),
             )
         });
@@ -129,7 +160,8 @@ impl Shell {
         });
         let mut content: Vec<_> = tabs.into_iter().collect();
         content.extend(match at {
-            At::Settings(Page::General) => self.render_general(cx),
+            At::Settings(Page::General) => self.render_general(window, cx),
+            At::Credits => self.render_credits(cx),
             At::Settings(Page::Profiles) => self.render_profiles(cx),
             At::Settings(Page::Projects) => self.render_projects(cx),
             At::Settings(Page::Devices) => self.render_devices(cx),
@@ -138,106 +170,6 @@ impl Shell {
             _ => vec![],
         });
         page(format!("{at:?}"), content)
-    }
-
-    fn render_general(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let prefs = &self.hub.read(cx).prefs;
-        let (now, motion, notify) = (prefs.look, prefs.motion, prefs.notify);
-        let looks = [
-            (Look::System, "Same as the system"),
-            (Look::Dark, "Dark"),
-            (Look::Light, "Light"),
-        ];
-        let looks = looks.map(|(value, name)| {
-            ui::choice(name, name, now == value, cx).on_click(cx.listener(
-                move |shell, _, _, cx| {
-                    shell.hub.update(cx, |hub, cx| hub.set_look(value, cx));
-                },
-            ))
-        });
-        let motions = [
-            (Motion::System, "Same as the system"),
-            (Motion::Less, "Less"),
-        ];
-        let motions = motions.map(|(value, name)| {
-            ui::choice(("motion", value as usize), name, motion == value, cx).on_click(cx.listener(
-                move |shell, _, _, cx| {
-                    shell.hub.update(cx, |hub, cx| {
-                        hub.set_motion(cx, |prefs| prefs.motion = value)
-                    });
-                },
-            ))
-        });
-        let toggle = |id: &'static str,
-                      words: &'static str,
-                      on: bool,
-                      flip: fn(&mut meh_client::prefs::Notify),
-                      cx: &mut Context<Self>| {
-            setting(
-                words,
-                "",
-                ui::switch(id, words, on, cx).on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.hub.update(cx, |hub, cx| {
-                        hub.remember(cx, |prefs| flip(&mut prefs.notify))
-                    });
-                })),
-                cx,
-            )
-        };
-        vec![
-            heading("General").into_any_element(),
-            setting(
-                "Look",
-                "",
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(2.))
-                    .ml(px(-10.))
-                    .children(looks),
-                cx,
-            ),
-            setting(
-                "Motion",
-                "",
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(2.))
-                    .ml(px(-10.))
-                    .children(motions),
-                cx,
-            ),
-            section("Notify me when a thread", cx),
-            toggle(
-                "needs-you",
-                "Needs an answer",
-                notify.needs_you,
-                |n| n.needs_you = !n.needs_you,
-                cx,
-            ),
-            toggle(
-                "failed",
-                "Stops with an error",
-                notify.failed,
-                |n| n.failed = !n.failed,
-                cx,
-            ),
-            toggle(
-                "finished",
-                "Finishes",
-                notify.finished,
-                |n| n.finished = !n.finished,
-                cx,
-            ),
-            text(
-                "Each notification goes to one device: the one you used last.",
-                cx,
-            )
-            .into_any_element(),
-            section("About", cx),
-            setting("Version", "", env!("CARGO_PKG_VERSION"), cx),
-        ]
     }
 
     fn render_profiles(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -2029,7 +1961,7 @@ fn after(ms: Option<u64>) -> String {
     }
 }
 
-fn section(name: &'static str, cx: &App) -> AnyElement {
+pub fn section(name: &'static str, cx: &App) -> AnyElement {
     div()
         .pt(px(14.))
         .text_size(px(15.))
@@ -2039,7 +1971,7 @@ fn section(name: &'static str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn setting(
+pub fn setting(
     name: impl Into<SharedString>,
     detail: impl Into<SharedString>,
     control: impl IntoElement,

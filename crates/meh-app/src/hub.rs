@@ -44,6 +44,7 @@ pub struct Hub {
     pub starting: bool,
     tried: bool,
     here: Option<DeviceId>,
+    answered: bool,
     following: Option<Task<()>>,
     saving: Option<Task<()>>,
     notified: BTreeSet<ThreadId>,
@@ -67,6 +68,7 @@ impl Hub {
             .device
             .get_or_insert_with(|| DeviceId::new(meh_client::now_ms()));
         folder.save(&prefs)?;
+        prefs.diagnostics.apply();
         let network = Network::start()?;
         let tunnels = Tunnels::new(network.handle());
         let hub = cx.new(|_| Self {
@@ -82,6 +84,7 @@ impl Hub {
             starting: false,
             tried: false,
             here: None,
+            answered: false,
             following: None,
             saving: None,
             notified: BTreeSet::new(),
@@ -164,6 +167,7 @@ impl Hub {
     fn connect(&mut self, mut paired: Paired, cx: &mut Context<Self>) {
         self.status = Status::Connecting;
         self.here = setup::worker_here();
+        self.answered = false;
         let in_wsl = self.in_wsl(paired.gateway).cloned();
         let here = in_wsl.as_ref().map(wsl::InWsl::address);
         if let Some(address) = here.or_else(|| setup::address_here(paired.gateway)) {
@@ -202,9 +206,13 @@ impl Hub {
         match told {
             Told::News(News::Alert { thread, why, text }) => self.alert(thread, why, &text, cx),
             Told::News(news) => {
+                let settings = matches!(news, News::All { .. } | News::State { .. });
                 self.status = Status::Online;
                 self.tried = true;
                 meh_client::apply(&mut self.index, news);
+                if settings {
+                    self.follow_diagnostics(cx);
+                }
                 self.learn_addresses(cx);
                 self.clear_answered(cx);
             }
@@ -325,6 +333,25 @@ impl Hub {
             }
         })
         .detach();
+    }
+
+    pub fn answer_diagnostics(&mut self, share: bool, cx: &mut Context<Self>) {
+        self.remember(cx, |prefs| prefs.diagnostics.share = Some(share));
+        self.prefs.diagnostics.apply();
+        if self.status == Status::Online {
+            self.follow_diagnostics(cx);
+        }
+    }
+
+    fn follow_diagnostics(&mut self, cx: &mut Context<Self>) {
+        let theirs = self.index.state.diagnostics.clone();
+        let ours = self.prefs.diagnostics.clone();
+        if theirs.share.is_some() || ours.share.is_none() {
+            self.remember(cx, |prefs| prefs.diagnostics = theirs);
+            self.index.state.apply_to_reports();
+        } else if !std::mem::replace(&mut self.answered, true) {
+            self.change(vec![Op::Diagnostics { diagnostics: ours }], cx);
+        }
     }
 
     pub fn set_look(&mut self, choice: meh_client::prefs::Look, cx: &mut Context<Self>) {

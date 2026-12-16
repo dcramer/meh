@@ -33,6 +33,7 @@ impl Global for Look {}
 
 pub const SANS: &str = "Atkinson Hyperlegible Next";
 pub const MONO: &str = "Atkinson Hyperlegible Mono";
+pub const SLAB: &str = "Besley";
 
 const DARK: Look = Look {
     dark: true,
@@ -88,7 +89,7 @@ const LIGHT: Look = Look {
     focus: hex(0x1b5e80),
 };
 
-const fn hex(value: u32) -> Rgba {
+pub const fn hex(value: u32) -> Rgba {
     Rgba {
         r: ((value >> 16) & 0xff) as f32 / 255.0,
         g: ((value >> 8) & 0xff) as f32 / 255.0,
@@ -112,13 +113,14 @@ pub fn look(cx: &App) -> Look {
 }
 
 pub fn load_fonts(cx: &App) -> anyhow::Result<()> {
-    let fonts: [&'static [u8]; 6] = [
+    let fonts: [&'static [u8]; 7] = [
         include_bytes!("../fonts/AtkinsonHyperlegibleNext-Regular.ttf"),
         include_bytes!("../fonts/AtkinsonHyperlegibleNext-Medium.ttf"),
         include_bytes!("../fonts/AtkinsonHyperlegibleNext-SemiBold.ttf"),
         include_bytes!("../fonts/AtkinsonHyperlegibleNext-Bold.ttf"),
         include_bytes!("../fonts/AtkinsonHyperlegibleMono-Regular.ttf"),
         include_bytes!("../fonts/AtkinsonHyperlegibleMono-SemiBold.ttf"),
+        include_bytes!("../fonts/Besley-ExtraBold.ttf"),
     ];
     cx.text_system()
         .add_fonts(fonts.into_iter().map(Into::into).collect())

@@ -456,6 +456,22 @@ pub fn label(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
+pub fn link(id: impl Into<ElementId>, words: &'static str, cx: &App) -> Stateful<Div> {
+    let look = look(cx);
+    div()
+        .id(id)
+        .role(Role::Button)
+        .named(words)
+        .tab_index(0)
+        .rounded(px(4.))
+        .cursor_pointer()
+        .underline()
+        .text_decoration_color(look.faint)
+        .hover(|style| style.text_decoration_color(look.text))
+        .ring(look.focus)
+        .child(words)
+}
+
 pub fn tag(word: impl Into<SharedString>, own: bool, cx: &App) -> Div {
     let look = look(cx);
     div()

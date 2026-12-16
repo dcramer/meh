@@ -1,6 +1,7 @@
 pub mod chatgpt;
 pub mod compose;
 pub mod frames;
+pub mod licenses;
 pub mod limits;
 pub mod link;
 pub mod notes;
@@ -8,6 +9,7 @@ pub mod pleasantries;
 pub mod prefs;
 pub mod setup;
 pub mod sidebar;
+pub mod sky;
 pub mod usage;
 pub mod words;
 pub mod wsl;

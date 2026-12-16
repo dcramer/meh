@@ -44,8 +44,7 @@ impl Shell {
         let look = look(cx);
         let pages =
             Page::ALL.into_iter().map(|page| {
-                let on = self.at == At::Settings(page)
-                    || (page == Page::Projects && matches!(self.at, At::Project(_)));
+                let on = self.at.page() == Some(page);
                 div()
                     .id(page.name())
                     .role(Role::Link)
@@ -104,7 +103,7 @@ impl Shell {
 
     pub fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
-        let settings = matches!(self.at, At::Settings(_) | At::Project(_));
+        let settings = self.at.page().is_some();
         if settings && self.setup.is_none() {
             return self.render_pages(cx);
         }

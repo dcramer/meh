@@ -12,6 +12,7 @@ const USAGE = `./dev look start            build meh and open it as someone new 
   --agents claude,codex     who's signed in: one, both, or none
   --look light              or dark, which it is without this
   --size 1280x860           the window's size
+  --asks                    a build that has somewhere to report to, so setup asks about it
 ./dev look do <step>...     use it, then take a picture
 ./dev look see              what can be clicked now
 ./dev look stop
@@ -285,14 +286,19 @@ async function stop() {
   fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 
-const SETUP = ['click:Continue', 'wait:Codex', 'click:Continue', 'click:Add calc', 'wait:Message'];
+const setup = (asks) => [
+  'click:Continue',
+  ...(asks ? ["click:Don't share"] : []),
+  ...['wait:This computer', 'click:Continue', 'wait:Codex', 'click:Continue', 'click:Add calc', 'wait:Message'],
+];
 
 async function start([app, mehd, ...options]) {
   const wanted = { agents: ['claude', 'codex'], look: 'dark', size: [1280, 860] };
-  let steps = [];
+  let ready = false;
   for (let at = 0; at < options.length; at++) {
     const value = () => options[++at] ?? fail(`${options[at - 1]} needs a value`);
-    if (options[at] === '--ready') steps = SETUP;
+    if (options[at] === '--ready') ready = true;
+    else if (options[at] === '--asks') wanted.asks = true;
     else if (options[at] === '--agents') wanted.agents = value().split(',');
     else if (options[at] === '--look') wanted.look = value();
     else if (options[at] === '--size') wanted.size = value().split('x').map(Number);
@@ -301,7 +307,7 @@ async function start([app, mehd, ...options]) {
   if (!wanted.agents.every((name) => ['claude', 'codex', 'none'].includes(name))) fail('--agents is claude, codex, both with a comma, or none');
   if (!['light', 'dark'].includes(wanted.look)) fail('--look is light or dark');
   if (wanted.size.length !== 2 || !wanted.size.every((side) => side > 0)) fail('--size is like 1280x860');
-  if (steps.length && wanted.agents.includes('none')) fail('--ready needs an agent');
+  if (ready && wanted.agents.includes('none')) fail('--ready needs an agent');
 
   await stop();
   fs.mkdirSync(base, { recursive: true, mode: 0o700 });
@@ -322,7 +328,7 @@ async function start([app, mehd, ...options]) {
     fail(`${said}\nThis system doesn't let programs have a network of their own. On Ubuntu 24.04 and later:
 sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`);
   }
-  await tell(steps);
+  await tell(ready ? setup(wanted.asks) : []);
   console.log('meh is open. ./dev look see lists what can be clicked');
 }
 

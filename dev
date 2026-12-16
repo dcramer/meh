@@ -29,6 +29,10 @@ case "$command" in
     [ "$(uname -s)" = Linux ] || fail 'this needs Linux, or WSL'
     if [ "${1:-}" = start ]; then
       for program in Xvfb xdotool; do command -v "$program" > /dev/null || fail 'run ./dev setup first'; done
+      case " $* " in
+        *' --asks '*) export MEH_SENTRY_DSN=https://meh@127.0.0.1:9/1 ;;
+        *) unset MEH_SENTRY_DSN ;;
+      esac
       cargo build --locked -p mehd -p meh-app
       built=${CARGO_TARGET_DIR:-target}/debug
       shift
@@ -67,6 +71,8 @@ if [ "$command" = test ]; then
   [ -d web/conversation/node_modules ] || fail 'run ./dev setup first'
   web/conversation/node_modules/.bin/ast-grep scan --no-ignore hidden
   npm --prefix web/conversation test
+  node --test scripts/licenses/licenses.test.mjs
+  node scripts/licenses/licenses.mjs --check
   cargo test --locked --workspace --exclude meh-app
   [ "$system" = mac ] || pkg-config --exists webkit2gtk-4.1 || fail "the app's tests need ./dev setup first"
   exec cargo test --locked -p meh-app
