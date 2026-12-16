@@ -3,52 +3,14 @@ use aws_lc_rs::{
     signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use std::{collections::BTreeMap, fmt, io, path::Path, str::FromStr, time::Duration};
+use std::{collections::BTreeMap, io, path::Path, time::Duration};
 use tokio::io::AsyncWriteExt;
+
+pub use meh_version::{VERSION, Version, name, name_and_commit};
 
 pub const KEYS: Option<&str> = option_env!("MEH_RELEASE_KEYS");
 const RELEASES: &str = "https://meh.tools/releases";
 pub const LOOK: Duration = Duration::from_secs(6 * 60 * 60);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Version([u32; 3]);
-
-impl Version {
-    pub const fn new(major: u32, minor: u32, patch: u32) -> Self {
-        Self([major, minor, patch])
-    }
-
-    pub fn own() -> Self {
-        env!("CARGO_PKG_VERSION").parse().unwrap_or(Self([0; 3]))
-    }
-}
-
-impl FromStr for Version {
-    type Err = ();
-
-    fn from_str(text: &str) -> Result<Self, ()> {
-        let mut parts = text.trim().split('.');
-        let mut part = || {
-            let part = parts
-                .next()
-                .filter(|part| part.bytes().all(|b| b.is_ascii_digit()));
-            part.and_then(|part| part.parse().ok()).ok_or(())
-        };
-        let version = [part()?, part()?, part()?];
-        if parts.next().is_some() {
-            Err(())
-        } else {
-            Ok(Self(version))
-        }
-    }
-}
-
-impl fmt::Display for Version {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let [major, minor, patch] = self.0;
-        write!(f, "{major}.{minor}.{patch}")
-    }
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum FetchError {
@@ -284,25 +246,6 @@ pub(crate) mod tests {
         ] {
             let read = Release::read(text, signature, keys);
             assert!(matches!(read, Err(ReleaseError::Signature)));
-        }
-    }
-
-    #[test]
-    fn versions_are_only_versions() {
-        let version = |text: &str| text.parse::<Version>();
-        assert!(version("0.10.0").unwrap() > version("0.9.12").unwrap());
-        assert_eq!(version("1.2.3\n").unwrap().to_string(), "1.2.3");
-        for wrong in [
-            "",
-            "1.2",
-            "1.2.3.4",
-            "../1.2.3",
-            "1.2.3-beta",
-            "1..3",
-            "+1.2.3",
-            "v1.2.3",
-        ] {
-            assert!(version(wrong).is_err(), "{wrong}");
         }
     }
 

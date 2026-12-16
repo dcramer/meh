@@ -9,6 +9,7 @@ license.workspace = true
 test = ["sentry/test"]
 
 [dependencies]
+meh-version.workspace = true
 regex.workspace = true
 reqwest.workspace = true
 rustls.workspace = true

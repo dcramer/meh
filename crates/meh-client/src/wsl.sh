@@ -1,11 +1,14 @@
 running() { pgrep -x -u "$(id -u)" mehd > /dev/null; }
 
+ordered() { echo "$1" | sed 's/+.*//; s/-/~/'; }
+
 wants() {
+  brings=$(ordered "$1")
   if [ -x "$own" ]; then
     running && return
-    has=$("$own" --version 2> /dev/null | sed 's/.* //')
-    [ "$has" != "$1" ] || return 0
-    [ "$(printf '%s\n%s\n' "$has" "$1" | sort -V | tail -n 1)" = "$1" ] || return 0
+    has=$(ordered "$("$own" --version 2> /dev/null | sed 's/.* //')")
+    [ "$has" != "$brings" ] || return 0
+    [ "$(printf '%s\n%s\n' "$has" "$brings" | sort -V | tail -n 1)" = "$brings" ] || return 0
   fi
   case $(uname -m) in
     x86_64) echo mehd-linux-x64 ;;

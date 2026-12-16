@@ -199,10 +199,10 @@ impl Standing {
             Self::BuiltFromSource => "You built this one, so it doesn't update itself.".into(),
             Self::Looking => "Looking for a newer version.".into(),
             Self::Newest => "This is the newest version.".into(),
-            Self::Out(version) => format!("Version {version} is out."),
-            Self::ByHand(version, why) => format!("Version {version} is out. {why}."),
-            Self::Getting(version) => format!("Getting version {version}."),
-            Self::Ready(version) => format!("Version {version} is ready."),
+            Self::Out(version) => format!("{} is out.", version.title()),
+            Self::ByHand(version, why) => format!("{} is out. {why}.", version.title()),
+            Self::Getting(version) => format!("Getting {}.", version.name()),
+            Self::Ready(version) => format!("{} is ready.", version.title()),
             Self::Failed(why) => sentence(&format!("couldn't update: {why}")),
         }
     }

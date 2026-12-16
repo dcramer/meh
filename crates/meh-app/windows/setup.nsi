@@ -15,7 +15,7 @@ ShowInstDetails nevershow
 ShowUninstDetails nevershow
 AutoCloseWindow true
 
-VIProductVersion "${VERSION}.0"
+VIProductVersion "${NUMBERS}"
 VIAddVersionKey "ProductName" "meh"
 VIAddVersionKey "FileDescription" "Installs meh"
 VIAddVersionKey "FileVersion" "${VERSION}"

@@ -161,7 +161,7 @@ pub async fn test() -> Result<(), String> {
     let event = sentry::protocol::Event {
         message: Some("A test report from meh".to_owned()),
         level: sentry::Level::Info,
-        release: Some(crate::RELEASE.into()),
+        release: Some(crate::release().into()),
         ..Default::default()
     };
     let body = repacked(&event.into(), &receiver).ok_or("Couldn't write the report")?;

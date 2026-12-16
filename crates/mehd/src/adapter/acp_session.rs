@@ -111,7 +111,7 @@ pub fn spawn(
 }
 
 pub async fn initialize(peer: &Peer, sign_in: &SignIn) -> Result<Value> {
-    let client = json!({"name": "meh", "title": "meh", "version": env!("CARGO_PKG_VERSION")});
+    let client = json!({"name": "meh", "title": "meh", "version": meh_link::release::VERSION});
     let can_do = json!({"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false});
     let hello = json!({"protocolVersion": 1, "clientInfo": client, "clientCapabilities": can_do});
     let about = peer.request("initialize", hello).await?;
@@ -592,7 +592,7 @@ pub fn install_hooks(settings: &Path) -> std::io::Result<()> {
         "name": "meh",
         "description": "Added by meh. Keeps pushes off the default branch, and passes on what \
                         you say mid-turn. It does nothing outside meh's threads.",
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": meh_link::release::VERSION,
     });
     let folder = settings.join(PLUGIN);
     std::fs::create_dir_all(&folder)?;

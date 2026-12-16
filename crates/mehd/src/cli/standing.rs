@@ -12,7 +12,10 @@ use crate::{
     problem::{Problem, Result},
     words,
 };
-use meh_link::api::{NewVersion, WorkerInfo};
+use meh_link::{
+    api::{NewVersion, WorkerInfo},
+    release::{VERSION, name},
+};
 use meh_proto::{
     event::EventKind,
     thread::{Mark, Summary},
@@ -20,13 +23,15 @@ use meh_proto::{
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
 const PATIENCE: Duration = Duration::from_secs(4);
 const MOST_LISTED: usize = 12;
 
 pub async fn show(out: Out) -> Result<()> {
     let Some(way) = reach::way()? else {
-        out.say(format!("meh {VERSION}. This device isn't set up yet.\n"));
+        out.say(format!(
+            "meh {}. This device isn't set up yet.\n",
+            name(VERSION)
+        ));
         out.say("  Make it your gateway       meh setup gateway");
         out.say("  Or join the one you have   meh setup join <address>\n");
         out.say("Everything else: meh --help");
@@ -136,7 +141,8 @@ fn headline(reach: &Reach) -> String {
     };
     let computers = words::count(all, "device");
     format!(
-        "meh {VERSION} {place}. {computers}, {} online.",
+        "meh {} {place}. {computers}, {} online.",
+        name(VERSION),
         online.count()
     )
 }
@@ -247,7 +253,7 @@ pub async fn status(out: Out) -> Result<()> {
     };
     out.say(format!(
         "mehd {} is running on {}, {place}.",
-        text("release"),
+        name(&text("release")),
         text("name")
     ));
     if let Some(addresses) = gateway {

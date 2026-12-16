@@ -181,7 +181,7 @@ pub fn spawn(
 }
 
 pub async fn initialize(peer: &Peer, api_key: Option<&str>) -> Result<()> {
-    let client = json!({"name": "meh", "title": "meh", "version": env!("CARGO_PKG_VERSION")});
+    let client = json!({"name": "meh", "title": "meh", "version": meh_link::release::VERSION});
     let capabilities = json!({"experimentalApi": true});
     peer.request(
         "initialize",

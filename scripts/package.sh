@@ -21,7 +21,10 @@ case "$name" in
   *) fail "$name isn't a name mehd has in a release" ;;
 esac
 chip=${name##*-}
-version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+version=${MEH_VERSION:-$(scripts/version.sh)}
+export MEH_VERSION="$version"
+numbers=${version%%-*}
+case "$version" in *-dev.*) build=${version#*-dev.} build=${build%%+*} ;; *) build=0 ;; esac
 if [ "$name" = mehd-darwin-x64 ] && ! arch -x86_64 /usr/bin/true 2> /dev/null; then
   echo "can't try $name here, because this Mac has no Rosetta"
 else
@@ -40,7 +43,7 @@ if [ -n "$windows" ]; then
   scripts/windows.sh --only-build --release
   cp "$target/windows/meh-app.exe" "$work/meh.exe"
   cp "$target/windows/WebView2Loader.dll" "$mehd" "$work/"
-  makensis -V2 -DVERSION="$version" -DFROM="$work" -DTO="$to/meh-windows-x64.exe" crates/meh-app/windows/setup.nsi
+  makensis -V2 -DVERSION="$version" -DNUMBERS="$numbers.$build" -DFROM="$work" -DTO="$to/meh-windows-x64.exe" crates/meh-app/windows/setup.nsi
   echo "made $to/meh-windows-x64.exe"
   exit
 fi
@@ -62,7 +65,7 @@ case "$name" in
     cp "$app" "$mehd" "$bundle/MacOS/"
     chmod 755 "$bundle/MacOS/"*
     cp "$icons/meh.icns" "$bundle/Resources/"
-    sed "s/@VERSION@/$version/" crates/meh-app/macos/Info.plist > "$bundle/Info.plist"
+    sed "s/@VERSION@/$version/; s/@NUMBERS@/$numbers/" crates/meh-app/macos/Info.plist > "$bundle/Info.plist"
     sign() {
       if [ -n "${MAC_IDENTITY:-}" ]; then
         codesign --force --options runtime --timestamp --sign "$MAC_IDENTITY" "$@"

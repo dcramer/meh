@@ -274,7 +274,7 @@ impl Updates {
             .output()
             .await?;
         let said = String::from_utf8_lossy(&output.stdout);
-        if !output.status.success() || !said.trim().ends_with(&version.to_string()) {
+        if !output.status.success() || !says_it_is(&said, version) {
             return Err(UpdateError::Broken(
                 String::from_utf8_lossy(&output.stderr).trim().to_owned(),
             ));
@@ -293,6 +293,11 @@ impl Updates {
         self.proven.send_replace(true);
         std::future::pending().await
     }
+}
+
+fn says_it_is(said: &str, version: Version) -> bool {
+    let last = said.split_whitespace().last();
+    last.and_then(|last| last.parse().ok()) == Some(version)
 }
 
 pub fn become_new(ready: &Ready, home: &Home, own: &Path) -> io::Error {

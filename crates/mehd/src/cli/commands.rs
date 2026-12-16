@@ -1,13 +1,13 @@
 use super::{completions, manual};
 use clap::{Args, Parser, Subcommand};
 use clap_complete::engine::ArgValueCompleter;
-use meh_link::pairing::Code;
+use meh_link::{pairing::Code, release::VERSION};
 use std::net::IpAddr;
 
 #[derive(Parser)]
 #[command(
     name = "meh",
-    version,
+    version = VERSION,
     disable_help_subcommand = true,
     override_help = manual::HELP
 )]
@@ -19,7 +19,7 @@ pub struct Cli {
 }
 
 #[derive(Parser)]
-#[command(name = "mehd", version, override_help = manual::SERVICE)]
+#[command(name = "mehd", version = VERSION, override_help = manual::SERVICE)]
 pub struct Service {
     #[command(flatten)]
     pub run: Run,

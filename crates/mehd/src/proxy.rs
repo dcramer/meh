@@ -503,7 +503,7 @@ impl Server {
         let hello = json!({
             "protocolVersion": PROTOCOL,
             "capabilities": {"extensions": {APPS: {"mimeTypes": [PAGE]}}},
-            "clientInfo": {"name": "meh", "version": env!("CARGO_PKG_VERSION")},
+            "clientInfo": {"name": "meh", "version": meh_link::release::VERSION},
         });
         let mut hello = link.request("initialize", hello).await?;
         if let Link::Web(web) = &link {

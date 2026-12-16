@@ -1,7 +1,7 @@
-use crate::words;
+use crate::{limits::capital, words};
 use meh_link::{
     api::{AgentVersion, AppInfo, Index, NewVersion, OldAgent, WorkerInfo},
-    release::Version,
+    release::{Version, name as version_name},
 };
 use meh_proto::id::DeviceId;
 
@@ -88,7 +88,7 @@ fn read(version: &str) -> Option<Version> {
 }
 
 fn new_version(new: &NewVersion, is_automatic: bool, now: u64) -> String {
-    let version = &new.version;
+    let version = capital(&version_name(&new.version));
     if let Some(problem) = &new.problem {
         let back = problem.strip_prefix("It went back, because it ");
         return match back {
@@ -169,6 +169,7 @@ pub fn progress(index: &Index) -> Option<String> {
     let workers = || index.workers.values();
     let newest = newest(index)?;
     let is_on_it = |info: &&WorkerInfo| read(&info.release) == Some(newest);
+    let newest = newest.name();
     let proving = workers().any(|info| info.online && info.is_proving);
     let updated = workers()
         .filter(is_on_it)
@@ -179,7 +180,7 @@ pub fn progress(index: &Index) -> Option<String> {
     match updated {
         _ if updated == all && !proving => None,
         0 if proving => Some(format!("Updating to {newest}")),
-        0 => Some(format!("{newest} is out")),
+        0 => Some(format!("{} is out", capital(&newest))),
         _ => Some(format!("{updated} of {all} updated to {newest}")),
     }
 }
@@ -359,6 +360,29 @@ mod tests {
         );
         bench.at(second).online = false;
         assert_eq!(bench.says(second).words, "Updates when it's back");
+    }
+
+    #[test]
+    fn builds_go_by_their_number() {
+        let mut bench = Bench::new();
+        let (first, second) = (bench.first, bench.second);
+        bench.at(first).release = "0.5.0-dev.114+e3a62bd".into();
+        bench.at(second).release = "0.5.0-dev.99+698edcc".into();
+        assert!(bench.says(second).is_behind);
+        assert!(!bench.says(first).is_behind);
+        assert!(is_old_app(&bench.index, "0.4.3"));
+        assert!(!is_old_app(&bench.index, "0.5.0"));
+        assert_eq!(
+            progress(&bench.index).as_deref(),
+            Some("1 of 2 updated to build 114")
+        );
+        bench.at(first).update = Some(NewVersion {
+            version: "0.5.0-dev.120".into(),
+            by_ms: None,
+            problem: None,
+        });
+        assert_eq!(bench.says(first).words, "Build 120 is on its way.");
+        assert_eq!(progress(&bench.index).as_deref(), Some("Build 120 is out"));
     }
 
     #[test]

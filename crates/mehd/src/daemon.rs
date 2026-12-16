@@ -19,6 +19,7 @@ use meh_link::{
     keys::DeviceKey,
     notice::Notice,
     pairing::Code,
+    release::{KEYS, VERSION},
     shared::Op,
 };
 use meh_proto::profile::Harness;
@@ -125,10 +126,12 @@ impl Daemon {
                 });
                 tokio::spawn(updates.clone().look());
                 let (offering, proven) = (gateway.clone(), updates.clone());
-                tokio::spawn(async move {
-                    proven.proven().await;
-                    offering.offer_release();
-                });
+                if KEYS.is_some() {
+                    tokio::spawn(async move {
+                        proven.proven().await;
+                        offering.offer_release();
+                    });
+                }
                 tokio::spawn(async move {
                     loop {
                         tokio::time::sleep(NETWORK).await;
@@ -404,7 +407,7 @@ fn owner(
                 "status" => Ok(json!({
                     "name": config.name,
                     "device": config.device,
-                    "release": env!("CARGO_PKG_VERSION"),
+                    "release": VERSION,
                     "gateway": gateway.as_ref().map(|_| listening.lock().unwrap().clone()),
                     "belongs_to": config.belongs_to(),
                     "linked": desk.is_linked(),

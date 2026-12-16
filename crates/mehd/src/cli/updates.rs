@@ -10,7 +10,7 @@ use crate::{
 };
 use meh_link::{
     api::{NewVersion, WorkerCommand, WorkerInfo},
-    release::KEYS,
+    release::{KEYS, name as version_name},
 };
 use meh_proto::id::DeviceId;
 use serde_json::{Value, json};
@@ -22,7 +22,7 @@ pub enum Whose {
 }
 
 pub fn say(update: &NewVersion, is_automatic: bool, now: u64) -> String {
-    let version = &update.version;
+    let version = version_name(&update.version);
     match (&update.problem, update.by_ms) {
         (Some(problem), _) => format!("{version} is out, but: {problem}"),
         (None, Some(by)) => format!(
@@ -94,7 +94,8 @@ pub async fn run(whose: Whose, check: bool, yes: bool, out: Out) -> Result<()> {
             Ok(_) => {
                 let version = version.unwrap_or_default();
                 out.say(format!(
-                    "{name} is getting {version}, and starts it right after."
+                    "{name} is getting {}, and starts it right after.",
+                    version_name(&version)
                 ));
                 data.push(json!({"device": id, "name": name, "version": version}));
             }
@@ -147,7 +148,7 @@ fn list(reach: &Reach, known: &[(DeviceId, WorkerInfo)], out: Out) -> Result<()>
             Some(update) => say(update, is_automatic, now_ms()),
             None => "no newer version that it knows of".to_owned(),
         };
-        rows.push(vec![name.clone(), info.release.clone(), next]);
+        rows.push(vec![name.clone(), version_name(&info.release), next]);
         data.push(json!({
             "device": id, "name": name, "release": info.release, "update": info.update,
             "online": info.online,

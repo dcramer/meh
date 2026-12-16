@@ -11,6 +11,7 @@ pub use outbox::{content, follow, follow_ours, is_on, test};
 pub use receiver::{Ours, Receiver, Setting, is_built_in, is_dsn};
 pub use trace::{exited, failed, here, process, resume, timed};
 
+use meh_version::VERSION;
 use outbox::Outbox;
 use sentry::protocol::{AppContext, Context, Event};
 use sentry::{
@@ -29,7 +30,9 @@ const OWN: [&str; 5] = ["mehd", "meh_app", "meh_link", "meh_client", "meh_teleme
 
 pub const OTHERS: &str = "others";
 
-pub(crate) const RELEASE: &str = concat!("meh@", env!("CARGO_PKG_VERSION"));
+pub(crate) fn release() -> String {
+    format!("meh@{VERSION}")
+}
 
 #[must_use]
 pub struct Telemetry(#[expect(dead_code)] sentry::ClientInitGuard);
@@ -44,7 +47,7 @@ pub fn start(service: &'static str) -> Telemetry {
     let guard = sentry::init(options(Outbox::open()));
     sentry::configure_scope(|scope| {
         scope.set_tag("service.name", service);
-        scope.set_tag("service.version", env!("CARGO_PKG_VERSION"));
+        scope.set_tag("service.version", VERSION);
     });
     let meh = |level| {
         Targets::new()
@@ -72,7 +75,7 @@ fn options(outbox: Arc<Outbox>) -> ClientOptions {
     ClientOptions::new()
         .dsn(outbox::NOWHERE)
         .transport(outbox)
-        .release(RELEASE)
+        .release(release())
         .environment(if cfg!(debug_assertions) {
             "development"
         } else {

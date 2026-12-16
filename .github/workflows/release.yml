@@ -57,6 +57,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
       - name: Build it
@@ -68,6 +69,8 @@ jobs:
         run: |
           # An empty key isn't the same as none.
           [ -n "$MEH_RELEASE_KEYS" ] || unset MEH_RELEASE_KEYS
+          MEH_VERSION=$(scripts/version.sh)
+          export MEH_VERSION
           rustup target add "$TARGET"
           cargo build --locked --release -p mehd --target "$TARGET"
           mkdir out
@@ -97,6 +100,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ matrix.mehd }}

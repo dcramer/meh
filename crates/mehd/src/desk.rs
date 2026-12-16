@@ -204,7 +204,7 @@ impl Desk {
             }
         }
         let info = WorkerInfo {
-            release: env!("CARGO_PKG_VERSION").to_owned(),
+            release: meh_link::release::VERSION.to_owned(),
             system: std::env::consts::OS.to_owned(),
             tags: tags::automatic(),
             machine: machine::id(&home),

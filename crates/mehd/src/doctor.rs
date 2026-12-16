@@ -194,7 +194,7 @@ pub async fn report(home: &Home) -> String {
     let checks = check(home).await;
     let mut lines = vec![format!(
         "meh {} on {} {}",
-        env!("CARGO_PKG_VERSION"),
+        meh_link::release::VERSION,
         std::env::consts::OS,
         std::env::consts::ARCH
     )];

@@ -234,7 +234,12 @@ fn run(command: &mut Command) -> Result<String> {
 
 fn says_it_is(program: &Path, version: Version) -> Result<()> {
     let said = run(Command::new(program).arg("--version"));
-    let is_it = said.is_ok_and(|said| said.trim() == format!("meh {version}"));
+    let is_it = said.is_ok_and(|said| {
+        said.trim()
+            .strip_prefix("meh ")
+            .and_then(|said| said.parse().ok())
+            == Some(version)
+    });
     is_it.then_some(()).ok_or(UpdateError::DoesntRun(version))
 }
 

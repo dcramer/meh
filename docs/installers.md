@@ -44,6 +44,10 @@ the Linux app and its menu entry.
   libraries on Linux.
 - **Nothing holds the Windows app's folder open.** The app moves to the user's folder when it starts,
   because what it starts in WSL outlives it, and Windows can't remove a folder a program was started in.
+- **Everything that's packed says which build it is,** so of any two, one is newer. The app puts its mehd
+  over an older one, and leaves the same or a newer one. [`version.sh`](../scripts/version.sh) makes the
+  version, and [`meh-version`](../crates/meh-version/src/lib.rs) compares two. `wsl.sh` does it too, so
+  change both.
 - **File names have no version.** The site's links to the latest release depend on it.
 
 ## How each one updates

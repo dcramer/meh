@@ -10,6 +10,7 @@ use gpui_kit::*;
 use meh_client::{prefs::Look, words};
 use meh_link::{
     api::WorkerCommand,
+    release::{VERSION, name_and_commit},
     shared::{Diagnostics, Op},
 };
 use meh_proto::id::DeviceId;
@@ -262,7 +263,7 @@ impl Shell {
             .on_click(cx.listener(Self::copy_debug_report));
         let (update, button) = self.app_update(cx);
         let version =
-            Row::new(concat!("meh ", env!("CARGO_PKG_VERSION")))
+            Row::new(format!("meh {}", name_and_commit(VERSION)))
                 .detail(update.unwrap_or_else(|| {
                     concat!("Open source, ", env!("CARGO_PKG_LICENSE")).to_owned()
                 }))
@@ -296,11 +297,7 @@ impl Shell {
             )
         });
         let (online, offline): (Vec<_>, Vec<_>) = computers.partition(|(.., online)| *online);
-        let mut parts = vec![format!(
-            "meh app {} on {}",
-            env!("CARGO_PKG_VERSION"),
-            std::env::consts::OS
-        )];
+        let mut parts = vec![format!("meh app {} on {}", VERSION, std::env::consts::OS)];
         parts.extend(
             offline
                 .into_iter()

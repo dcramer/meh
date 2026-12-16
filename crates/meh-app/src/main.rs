@@ -193,7 +193,7 @@ fn in_wsl() -> bool {
 
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--version") {
-        println!(concat!("meh ", env!("CARGO_PKG_VERSION")));
+        println!("meh {}", meh_link::release::VERSION);
         return;
     }
     #[cfg(target_os = "linux")]

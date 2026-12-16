@@ -5216,6 +5216,7 @@ dependencies = [
  "meh-link",
  "meh-proto",
  "meh-telemetry",
+ "meh-version",
  "rand 0.10.5",
  "raw-window-handle",
  "rust-embed",
@@ -5253,6 +5254,7 @@ dependencies = [
  "hmac 0.13.0",
  "meh-proto",
  "meh-telemetry",
+ "meh-version",
  "rand 0.10.5",
  "rcgen",
  "reqwest 0.13.5",
@@ -5282,6 +5284,7 @@ dependencies = [
 name = "meh-telemetry"
 version = "0.1.0"
 dependencies = [
+ "meh-version",
  "regex",
  "reqwest 0.13.5",
  "rustls",
@@ -5292,6 +5295,10 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
 ]
+
+[[package]]
+name = "meh-version"
+version = "0.1.0"
 
 [[package]]
 name = "mehd"

@@ -96,7 +96,7 @@ fn mcp(server: Option<String>) -> Result<()> {
                 "initialize" => Ok(json!({
                     "protocolVersion": params["protocolVersion"],
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "meh", "version": env!("CARGO_PKG_VERSION")},
+                    "serverInfo": {"name": "meh", "version": meh_link::release::VERSION},
                 })),
                 "ping" => Ok(json!({})),
                 "tools/list" => thread

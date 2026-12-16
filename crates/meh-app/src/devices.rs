@@ -20,7 +20,7 @@ use meh_client::{
 use meh_link::{
     api::{WorkerCommand, WorkerInfo},
     pairing::DeviceKind,
-    place,
+    place, release,
     shared::Op,
 };
 use meh_proto::{id::DeviceId, profile::Harness, thread::Mark};
@@ -195,7 +195,7 @@ impl Shell {
         };
         let info = hub.index.apps.get(&id).cloned();
         let release = match (is_own, &info) {
-            (true, _) => env!("CARGO_PKG_VERSION").to_owned(),
+            (true, _) => release::VERSION.to_owned(),
             (false, Some(info)) => info.release.clone(),
             (false, None) => String::new(),
         };
@@ -392,7 +392,8 @@ impl Shell {
     ) -> Vec<Stateful<Div>> {
         let mut rows = vec![];
         if !info.release.is_empty() {
-            let row = Row::new(format!("meh {}", info.release)).detail(update.words.clone());
+            let row = Row::new(format!("meh {}", release::name(&info.release)))
+                .detail(update.words.clone());
             let row = match update.is_proving {
                 true => row.show(busy_state("Making sure it works".into(), "proving", cx)),
                 false => row,
@@ -756,7 +757,7 @@ fn copy_update(at: usize, command: String, device: String, cx: &Context<Shell>) 
 
 fn version(release: &str, is_behind: bool, cx: &App) -> Option<Div> {
     (!release.is_empty()).then(|| {
-        let words = ui::quiet(release.to_owned(), cx).flex_none();
+        let words = ui::quiet(release::name(release), cx).flex_none();
         words.when(is_behind, |words| words.text_color(look(cx).text))
     })
 }

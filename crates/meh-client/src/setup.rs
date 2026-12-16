@@ -4,6 +4,7 @@ use meh_link::{
     client::{self, ClientError, Paired},
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction},
+    release::Version,
     shared::{Op, Project, State, same_owner, same_remote},
 };
 use meh_proto::{
@@ -130,11 +131,10 @@ fn find_mehd() -> Result<PathBuf, LocalError> {
     }
 }
 
-fn version_of(mehd: &Path) -> Option<Vec<u32>> {
+fn version_of(mehd: &Path) -> Option<Version> {
     let output = run(mehd, &["--version"]).ok()?;
     let said = String::from_utf8(output.stdout).ok()?;
-    let version = said.trim().rsplit(' ').next()?.split('.');
-    version.map(|part| part.parse().ok()).collect()
+    said.split_whitespace().last()?.parse().ok()
 }
 
 fn install(brought: &Path, installed: &Path) -> std::io::Result<()> {

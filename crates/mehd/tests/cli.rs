@@ -331,7 +331,7 @@ fn meh_alone_never_starts_or_makes_anything() {
 #[test]
 fn both_programs_say_their_version_and_what_they_are_for() {
     let place = Place::new();
-    let version = env!("CARGO_PKG_VERSION");
+    let version = meh_link::release::VERSION;
     assert_eq!(place.done("meh --version").out, format!("meh {version}\n"));
     assert_eq!(
         place.done("mehd --version").out,

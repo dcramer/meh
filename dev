@@ -113,6 +113,9 @@ if [ "$command" = package ]; then
     mac-*) target=aarch64-apple-darwin name=mehd-darwin-arm64 ;;
   esac
   rustup target list --installed | grep -qx "$target" || fail 'run ./dev setup first'
+  MEH_VERSION=${MEH_VERSION:-$(scripts/version.sh)}
+  export MEH_VERSION
+  echo "packing meh $MEH_VERSION"
   cargo build --locked --release -p mehd --target "$target"
   mkdir -p target/packages
   built=${CARGO_TARGET_DIR:-target}/$target/release/mehd

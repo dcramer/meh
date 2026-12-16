@@ -43,7 +43,7 @@ fn bring(system: &str) -> Result<(), LocalError> {
     if std::env::var_os("MEHD").is_some() {
         return Ok(());
     }
-    let wants = ask(system, "wants", env!("CARGO_PKG_VERSION"))?;
+    let wants = ask(system, "wants", meh_link::release::VERSION)?;
     let wants = String::from_utf8_lossy(&wants.stdout);
     let Some(brought) = brought(wants.trim()) else {
         return Ok(());
@@ -245,6 +245,15 @@ mod tests {
         assert_eq!(wants("0.9.0"), "");
         assert_eq!(wants("0.8.12"), "");
         assert!(wants("0.10.0").starts_with("mehd-linux-"));
+
+        write_program(
+            &home.join(".local/bin/mehd"),
+            "echo meh 0.9.0-dev.99+e3a62bd",
+        );
+        assert_eq!(wants("0.9.0-dev.98+698edcc"), "");
+        assert_eq!(wants("0.9.0-dev.99+698edcc"), "");
+        assert!(wants("0.9.0-dev.100+698edcc").starts_with("mehd-linux-"));
+        assert!(wants("0.9.0").starts_with("mehd-linux-"));
         std::fs::remove_dir_all(&home).unwrap();
     }
 

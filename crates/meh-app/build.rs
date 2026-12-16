@@ -1,4 +1,5 @@
 use flate2::{Compression, write::GzEncoder};
+use meh_version::{VERSION, Version};
 use std::{env, fs, io::Write as _, path::Path};
 
 const LICENSES: &str = "assets/licenses.json";
@@ -8,9 +9,9 @@ fn main() {
         println!("cargo:rerun-if-changed={file}");
     }
     pack_licenses();
-    let version = env!("CARGO_PKG_VERSION");
-    let numbers = format!("NUMBERS={},0", version.replace('.', ","));
-    let version = format!("VERSION={version}");
+    let [major, minor, patch, build] = Version::own().four_numbers();
+    let numbers = format!("NUMBERS={major},{minor},{patch},{build}");
+    let version = format!("VERSION={VERSION}");
     embed_resource::compile("windows/meh.rc", [numbers, version])
         .manifest_optional()
         .unwrap();

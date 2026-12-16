@@ -266,7 +266,7 @@ impl SignIns {
     async fn challenge(&self, server: &Url) -> Result<String> {
         let hello = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
             "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": {"name": "meh", "version": env!("CARGO_PKG_VERSION")},
+            "clientInfo": {"name": "meh", "version": meh_link::release::VERSION},
         }});
         let asking = self
             .http

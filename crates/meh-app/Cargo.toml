@@ -29,6 +29,7 @@ wry = "0.58"
 [build-dependencies]
 embed-resource = "3"
 flate2 = "1"
+meh-version.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 rust-embed = { version = "8", features = ["debug-embed"] }

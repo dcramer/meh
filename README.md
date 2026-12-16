@@ -109,6 +109,22 @@ That drafts a release. Publish it on GitHub and it's out: [another workflow](.gi
 puts its version on meh.tools, and gateways and apps update to it by themselves. To only try the
 builds, run the first one by hand: `gh workflow run release.yml`.
 
+### Builds between releases
+
+What `./dev package` and the release workflow make knows which build it is, from
+[`scripts/version.sh`](scripts/version.sh):
+
+| | `--version` says | People see |
+| --- | --- | --- |
+| The commit tagged `v0.1.0` | `0.1.0` | 0.1.0 |
+| A commit before that | `0.1.0-dev.114+e3a62bd` | build 114 |
+| A commit after it | `0.1.1-dev.131+698edcc` | build 131 |
+| `cargo build` or `./dev run` | `0.1.0-dev.0` | local build |
+
+The number counts the commits, so it only goes up on `main`, and a build is older than the release it
+leads to. After the `+` is the commit, with `.changed` when there was uncommitted work in it. It says
+which code it is, not which is newer.
+
 ### Changing something without a release
 
 Every gateway and app reads one small signed file, `meh.tools/releases/notice`, every 6 hours.
