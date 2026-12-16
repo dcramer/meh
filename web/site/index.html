@@ -39,10 +39,12 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg>
       </button>
     </div>
-    <div class="systems" id="systems" hidden>
-      <div role="group" aria-labelledby="mac"><span id="mac">macOS</span><button type="button" value="mac-arm64">Apple silicon</button><button type="button" value="mac-x64">Intel</button></div>
-      <div role="group" aria-labelledby="windows"><span id="windows">Windows</span><button type="button" value="windows-x64">64-bit</button></div>
-      <div role="group" aria-labelledby="linux"><span id="linux">Linux</span><button type="button" value="linux-x64">x86_64</button><button type="button" value="linux-arm64">arm64</button></div>
+    <div class="systems" id="systems" role="group" aria-label="Other systems" hidden>
+      <a href="/download/mac-arm64"><b>macOS</b> Apple silicon</a>
+      <a href="/download/mac-x64"><b>macOS</b> Intel</a>
+      <a href="/download/windows-x64"><b>Windows</b> 64-bit</a>
+      <a href="/download/linux-x64"><b>Linux</b> x86_64</a>
+      <a href="/download/linux-arm64"><b>Linux</b> arm64</a>
     </div>
     <small class="phone" hidden>There’s no phone app. This is for your computer.</small>
   </div>
