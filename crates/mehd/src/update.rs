@@ -48,6 +48,7 @@ pub struct Updates {
     wanted: watch::Sender<Option<Version>>,
     now: watch::Sender<bool>,
     reached: watch::Sender<bool>,
+    decides: watch::Sender<bool>,
     feed: Feed,
 }
 
@@ -62,6 +63,7 @@ impl Default for Updates {
             wanted: watch::Sender::new(None),
             now: watch::Sender::new(false),
             reached: watch::Sender::new(false),
+            decides: watch::Sender::new(false),
             feed: Feed::default(),
         }
     }
@@ -90,10 +92,19 @@ impl Updates {
         self.reached.send_replace(true);
     }
 
+    pub async fn look_now(&self) -> Result<Option<Version>, String> {
+        if *self.decides.borrow() {
+            let latest = self.feed.latest().await;
+            self.want(latest.map_err(|error| format!("Couldn't look for updates: {error}"))?);
+        }
+        Ok(*self.wanted.borrow())
+    }
+
     pub async fn look(self) {
         if KEY.is_none() {
             return;
         }
+        self.decides.send_replace(true);
         loop {
             match self.feed.latest().await {
                 Ok(version) => self.want(version),
@@ -275,6 +286,14 @@ mod tests {
         updates.want(version("99.0.0"));
         assert_eq!(*updates.wanted.borrow(), Some(version("99.1.0")));
         assert_eq!(updates.now(), Ok(()));
+    }
+
+    #[tokio::test]
+    async fn only_a_gateway_looks_for_what_is_new() {
+        let updates = Updates::default();
+        assert_eq!(updates.look_now().await, Ok(None));
+        updates.want(version("99.0.0"));
+        assert_eq!(updates.look_now().await, Ok(Some(version("99.0.0"))));
     }
 
     #[test]

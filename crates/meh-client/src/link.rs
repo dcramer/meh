@@ -33,6 +33,7 @@ pub enum Told {
     News(News),
     Offline(String),
     Refused(String),
+    TooOld,
     Moved(Box<Paired>),
 }
 
@@ -132,9 +133,10 @@ impl Link {
                         message,
                     } => Told::Refused(message.clone()),
                     ClientError::WrongGateway { .. } => Told::Refused(ended.to_string()),
+                    ClientError::TooOld => Told::TooOld,
                     _ => Told::Offline(ended.to_string()),
                 };
-                let final_word = matches!(told, Told::Refused(_) | Told::Moved(_));
+                let final_word = matches!(told, Told::Refused(_) | Told::TooOld | Told::Moved(_));
                 if out.send(told).is_err() || final_word {
                     return;
                 }

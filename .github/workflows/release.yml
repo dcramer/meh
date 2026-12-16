@@ -135,8 +135,10 @@ jobs:
         env:
           MEHD: ${{ matrix.mehd }}
           FOR: ${{ matrix.for }}
+          MEH_RELEASE_KEY: ${{ vars.MEH_RELEASE_KEY }}
           MEH_SENTRY_DSN: ${{ vars.MEH_SENTRY_DSN }}
         run: |
+          [ -n "$MEH_RELEASE_KEY" ] || unset MEH_RELEASE_KEY
           chmod +x "mehds/$MEHD"
           scripts/package.sh ${FOR:+"$FOR"} "mehds/$MEHD" out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

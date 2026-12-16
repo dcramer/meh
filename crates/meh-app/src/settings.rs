@@ -18,7 +18,7 @@ use meh_client::{
     words::{self, Room},
 };
 use meh_link::{
-    api::{NewCode, UsageReport, WorkerCommand},
+    api::{NewCode, NewVersion, UsageReport, WorkerCommand},
     client,
     pairing::DeviceKind,
     place,
@@ -1315,6 +1315,9 @@ impl Shell {
             let mut state = String::new();
             let (mut busy, mut gone) = (false, false);
             if let Some(info) = info {
+                if !info.release.is_empty() {
+                    about.push(format!("meh {}.", info.release));
+                }
                 let place = device
                     .gateway
                     .as_ref()
@@ -1371,6 +1374,9 @@ impl Shell {
                 };
             }
             let problems = info.map(|info| info.problems.clone()).unwrap_or_default();
+            let update = info
+                .and_then(|info| info.update.as_ref().map(|update| (update, info.online)))
+                .map(|(update, online)| self.render_new_version(at, id, update, online, cx));
             let tags = info
                 .map(|info| self.render_tags(at, id, &device.name, &info.tags, &device.tags, cx));
             content.push(
@@ -1391,6 +1397,7 @@ impl Shell {
                             )
                             .child(ui::quiet(about.join(" "), cx).line_height(relative(1.45)))
                             .children(tags)
+                            .children(update)
                             .children(problems.into_iter().map(|problem| {
                                 div()
                                     .flex()
@@ -1685,6 +1692,66 @@ impl Shell {
         };
         self.change(Op::DeviceReserved { id, reserved }, cx);
         self.toast(words, None, cx);
+    }
+
+    fn render_new_version(
+        &self,
+        at: usize,
+        id: DeviceId,
+        update: &NewVersion,
+        online: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let is_automatic = !self.hub.read(cx).index.state.no_updates;
+        let words = words::new_version(update, is_automatic, meh_client::now_ms());
+        let button = ui::button(("update", at), "Update now", Weight::Plain, cx).on_click(
+            cx.listener(move |shell, _, window, cx| shell.update_computer(id, window, cx)),
+        );
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(px(10.))
+            .gap_y(px(4.))
+            .mt(px(4.))
+            .text_size(px(13.))
+            .child(words)
+            .when(online, |line| line.child(button))
+    }
+
+    fn update_computer(&mut self, id: DeviceId, window: &mut Window, cx: &mut Context<Self>) {
+        let hub = self.hub.read(cx);
+        let name = hub.device_name(id);
+        let running = hub
+            .index
+            .threads
+            .values()
+            .filter(|thread| thread.worker == id && thread.summary.running);
+        let running = running.count() as u64;
+        if running == 0 {
+            return self.start_new_version(id, window, cx);
+        }
+        let verb = if running == 1 { "is" } else { "are" };
+        self.confirm(
+            format!("Update {name} now?"),
+            format!(
+                "{} {verb} running there. This interrupts what they're doing, and they pick it up afterwards.",
+                words::count(running, "thread")
+            ),
+            "Update now",
+            then(move |shell, window, cx| shell.start_new_version(id, window, cx)),
+            window,
+            cx,
+        );
+    }
+
+    fn start_new_version(&mut self, id: DeviceId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(link) = self.link(cx) else { return };
+        let name = self.hub.read(cx).device_name(id);
+        let asked = link.ask_worker::<()>(id, WorkerCommand::Update);
+        self.ask(asked, window, cx, move |shell, (), _, cx| {
+            shell.toast(format!("{name} is starting its new version."), None, cx);
+        });
     }
 
     fn move_gateway(

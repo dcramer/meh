@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const DEFAULT_PORT: u16 = 7433;
+pub const OLDEST_API: u32 = 1;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PairStart {
@@ -340,6 +341,7 @@ pub enum WorkerCommand {
         since_ms: u64,
     },
     DebugReport,
+    LookForUpdate,
     Update,
     CouldHost,
     Terminal {
@@ -429,6 +431,7 @@ impl WorkerCommand {
             | Self::Models { .. }
             | Self::WhoOnGitHub
             | Self::DebugReport
+            | Self::LookForUpdate
             | Self::CouldHost
             | Self::Usage { .. } => return None,
         })

@@ -10,6 +10,7 @@ pub mod prefs;
 pub mod setup;
 pub mod sidebar;
 pub mod sky;
+pub mod updater;
 pub mod usage;
 pub mod words;
 pub mod wsl;

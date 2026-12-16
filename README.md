@@ -104,12 +104,12 @@ git tag v0.2.0 && git push origin main v0.2.0
 ```
 
 That drafts a release. Publish it on GitHub and it's out: the site's install command and
-downloads use the latest one, and gateways update to it by themselves. To only try the
+downloads use the latest one, and gateways and apps update to it by themselves. To only try the
 builds, run the workflow by hand: `gh workflow run release.yml`.
 
 It needs this once:
 
-1. A key to sign with. mehd only updates to what this key signed, and only the public half
+1. A key to sign with. mehd and the app only update to what this key signed, and only the public half
    goes in the program. Keep `key.pem` somewhere safe and out of this folder. Without it, no
    installed mehd can ever update.
 

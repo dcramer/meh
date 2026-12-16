@@ -77,6 +77,8 @@ pub enum ClientError {
     WrongGateway { address: String },
     #[error("{message}")]
     Refused { status: u16, message: String },
+    #[error("this version of meh is too old for your gateway")]
+    TooOld,
     #[error("{} is your gateway now", .0.name)]
     Moved(Box<Moved>),
     #[error(transparent)]
@@ -148,6 +150,9 @@ async fn check(response: Response) -> Result<Response> {
     let status = response.status();
     if status.is_success() {
         return Ok(response);
+    }
+    if status == StatusCode::UPGRADE_REQUIRED {
+        return Err(ClientError::TooOld);
     }
     let body = response.bytes().await.unwrap_or_default();
     let problem = serde_json::from_slice(&body).unwrap_or_else(|_| Problem {

@@ -1,0 +1,227 @@
+use crate::{
+    hub::{Hub, HubEvent},
+    shell::{Shell, sentence},
+    ui::{self, Weight},
+};
+use gpui_kit::*;
+use meh_client::updater::{Prepared, Then, UpdateError, Updater};
+use meh_link::release::{LOOK, Version};
+use std::sync::Arc;
+
+const DOWNLOAD: &str = "https://meh.tools";
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Standing {
+    BuiltFromSource,
+    Looking,
+    Newest,
+    Out(Version),
+    ByHand(Version, &'static str),
+    Getting(Version),
+    Ready(Version),
+    Failed(String),
+}
+
+pub struct AppUpdates {
+    updater: Option<Arc<Updater>>,
+    pub standing: Standing,
+    prepared: Option<Prepared>,
+    work: Option<Task<()>>,
+}
+
+impl AppUpdates {
+    pub fn new(updater: Option<Updater>) -> Self {
+        let standing = if updater.is_some() {
+            Standing::Looking
+        } else {
+            Standing::BuiltFromSource
+        };
+        Self {
+            updater: updater.map(Arc::new),
+            standing,
+            prepared: None,
+            work: None,
+        }
+    }
+}
+
+impl Hub {
+    pub fn keep_app_updated(&mut self, cx: &mut Context<Self>) {
+        if self.updates.updater.is_none() {
+            return;
+        }
+        cx.spawn(async move |hub, cx| {
+            loop {
+                let looked = hub.update(cx, |hub, cx| {
+                    let asked = false;
+                    hub.look_for_update(asked, cx);
+                });
+                if looked.is_err() {
+                    return;
+                }
+                cx.background_executor().timer(LOOK).await;
+            }
+        })
+        .detach();
+    }
+
+    pub fn update_app(&mut self, cx: &mut Context<Self>) {
+        self.look_for_update(true, cx);
+    }
+
+    fn look_for_update(&mut self, asked: bool, cx: &mut Context<Self>) {
+        let Some(updater) = self.updates.updater.clone() else {
+            return;
+        };
+        if let Standing::Getting(_) | Standing::Ready(_) = self.updates.standing {
+            return;
+        }
+        self.updates.standing = Standing::Looking;
+        cx.notify();
+        let network = self.runtime();
+        self.updates.work = Some(cx.spawn(async move |hub, cx| {
+            let looking = updater.clone();
+            let found = network.spawn(async move { looking.newer().await }).await;
+            let found = found.unwrap_or(Err(UpdateError::Stopped));
+            let automatic = hub.read_with(cx, |hub, _| !hub.prefs.no_updates);
+            let gets_it = asked || automatic.unwrap_or(false);
+            let standing = match found {
+                Err(error) => Standing::Failed(error.to_string()),
+                Ok(None) => Standing::Newest,
+                Ok(Some(version)) => match updater.by_hand() {
+                    Some(why) => Standing::ByHand(version, why),
+                    None if gets_it => Standing::Getting(version),
+                    None => Standing::Out(version),
+                },
+            };
+            let getting = match standing {
+                Standing::Getting(version) => Some(version),
+                _ => None,
+            };
+            let _ = hub.update(cx, |hub, cx| hub.update_stands(standing, cx));
+            let Some(version) = getting else {
+                return;
+            };
+            let prepared = network.spawn(async move { updater.prepare(version).await });
+            let prepared = prepared.await.unwrap_or(Err(UpdateError::Stopped));
+            let _ = hub.update(cx, |hub, cx| match prepared {
+                Ok(prepared) => {
+                    hub.updates.prepared = Some(prepared);
+                    hub.update_stands(Standing::Ready(version), cx);
+                }
+                Err(error) => hub.update_stands(Standing::Failed(error.to_string()), cx),
+            });
+        }));
+    }
+
+    fn update_stands(&mut self, standing: Standing, cx: &mut Context<Self>) {
+        if let Standing::Failed(why) = &standing {
+            tracing::warn!("exception.message" = why, "couldn't update the app");
+        }
+        self.updates.standing = standing;
+        cx.notify();
+    }
+
+    pub fn follow_automatic_updates(&mut self, cx: &mut Context<Self>) {
+        let off = self.index.state.no_updates;
+        let turned_on = self.prefs.no_updates && !off;
+        self.remember(cx, |prefs| prefs.no_updates = off);
+        if turned_on && matches!(self.updates.standing, Standing::Out(_)) {
+            self.look_for_update(false, cx);
+        }
+    }
+
+    pub fn restart_to_update(&mut self, cx: &mut Context<Self>) {
+        let Some(prepared) = self.updates.prepared.take() else {
+            return;
+        };
+        let program = self
+            .updates
+            .updater
+            .as_ref()
+            .map(|it| it.program().to_owned());
+        let opens_by_itself = prepared.opens_by_itself();
+        self.save(cx);
+        let swapped = cx.background_spawn(async move { prepared.swap_in(Then::OpenAgain) });
+        cx.spawn(async move |hub, cx| {
+            let swapped = swapped.await;
+            let _ = hub.update(cx, |hub, cx| match swapped {
+                Ok(()) if opens_by_itself => cx.quit(),
+                Ok(()) => {
+                    if let Some(program) = program.filter(|_| cfg!(target_os = "linux")) {
+                        cx.set_restart_path(program);
+                    }
+                    cx.restart();
+                }
+                Err(error) => {
+                    let why = format!("Couldn't update meh: {error}");
+                    hub.update_stands(Standing::Failed(why.clone()), cx);
+                    cx.emit(HubEvent::Problem(why));
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn update_while_quitting(&mut self) {
+        let Some(prepared) = self.updates.prepared.take() else {
+            return;
+        };
+        let swapping = std::thread::spawn(move || prepared.swap_in(Then::Quit));
+        if let Ok(Err(error)) = swapping.join() {
+            tracing::warn!("exception.message" = %error, "couldn't update the app");
+        }
+    }
+}
+
+impl Standing {
+    fn words(&self) -> String {
+        match self {
+            Self::BuiltFromSource => "You built this one, so it doesn't update itself.".into(),
+            Self::Looking => "Looking for a newer version.".into(),
+            Self::Newest => "This is the newest version.".into(),
+            Self::Out(version) => format!("Version {version} is out."),
+            Self::ByHand(version, why) => format!("Version {version} is out. {why}."),
+            Self::Getting(version) => format!("Getting version {version}."),
+            Self::Ready(version) => format!("Version {version} is ready."),
+            Self::Failed(why) => sentence(&format!("couldn't update: {why}")),
+        }
+    }
+}
+
+impl Shell {
+    pub fn render_app_update(
+        &self,
+        restart: &'static str,
+        weight: Weight,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let standing = self.hub.read(cx).updates.standing.clone();
+        let button = match standing {
+            Standing::Ready(_) => Some(restart),
+            Standing::Out(_) => Some("Update"),
+            Standing::ByHand(..) => Some("Download it"),
+            Standing::Failed(_) => Some("Try again"),
+            _ => None,
+        };
+        let button = button.map(|name| {
+            let standing = standing.clone();
+            ui::button("app-update", name, weight, cx).on_click(cx.listener(
+                move |shell, _, _, cx| match standing {
+                    Standing::ByHand(..) => cx.open_url(DOWNLOAD),
+                    Standing::Ready(_) => shell.hub.update(cx, Hub::restart_to_update),
+                    _ => shell.hub.update(cx, Hub::update_app),
+                },
+            ))
+        });
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(12.))
+            .w_full()
+            .child(div().min_w_0().child(standing.words()))
+            .children(button)
+            .into_any_element()
+    }
+}

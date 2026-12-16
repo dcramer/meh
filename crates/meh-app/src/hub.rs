@@ -1,9 +1,11 @@
-use crate::{look, motion, tunnel::Tunnels};
+use crate::{look, motion, tunnel::Tunnels, updates::AppUpdates};
 use gpui_kit::*;
 use meh_client::{
     link::{Asked, Link, Network, Told},
     prefs::{Folder, Prefs},
-    setup, wsl,
+    setup,
+    updater::Updater,
+    wsl,
 };
 use meh_link::{
     api::{Index, News, ThreadCommand, Why},
@@ -23,6 +25,7 @@ pub enum Status {
     Online,
     Offline(String),
     Refused(String),
+    TooOld,
 }
 
 pub enum HubEvent {
@@ -41,6 +44,7 @@ pub struct Hub {
     pub index: Index,
     pub status: Status,
     pub tunnels: Tunnels,
+    pub updates: AppUpdates,
     pub starting: bool,
     tried: bool,
     here: Option<DeviceId>,
@@ -71,6 +75,7 @@ impl Hub {
         prefs.diagnostics.apply();
         let network = Network::start()?;
         let tunnels = Tunnels::new(network.handle());
+        let updates = AppUpdates::new(Updater::new(&folder));
         let hub = cx.new(|_| Self {
             folder,
             prefs,
@@ -81,6 +86,7 @@ impl Hub {
             index: Index::default(),
             status: Status::Connecting,
             tunnels,
+            updates,
             starting: false,
             tried: false,
             here: None,
@@ -101,6 +107,7 @@ impl Hub {
             if let Some(paired) = hub.prefs.paired.clone() {
                 hub.connect(paired, cx);
             }
+            hub.keep_app_updated(cx);
         });
         Ok(hub)
     }
@@ -212,6 +219,7 @@ impl Hub {
                 meh_client::apply(&mut self.index, news);
                 if settings {
                     self.follow_diagnostics(cx);
+                    self.follow_automatic_updates(cx);
                 }
                 self.learn_addresses(cx);
                 self.clear_answered(cx);
@@ -222,6 +230,10 @@ impl Hub {
                 self.start_here(cx);
             }
             Told::Refused(why) => self.status = Status::Refused(why),
+            Told::TooOld => {
+                self.status = Status::TooOld;
+                self.update_app(cx);
+            }
             Told::Moved(paired) => {
                 let name = paired.gateway_name.clone();
                 self.pair(*paired, cx);

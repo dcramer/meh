@@ -34,6 +34,7 @@ impl Shell {
     ) -> Vec<AnyElement> {
         let mut content = vec![heading("General").into_any_element()];
         content.extend(self.render_this_app(cx));
+        content.extend(self.render_updates(cx));
         content.extend(self.render_diagnostics(window, cx));
         content.extend(self.render_about(cx));
         content
@@ -113,6 +114,33 @@ impl Shell {
                 cx,
             )
             .into_any_element(),
+        ]
+    }
+
+    fn render_updates(&self, cx: &mut Context<Self>) -> [AnyElement; 3] {
+        let on = !self.hub.read(cx).index.state.no_updates;
+        let when = if on {
+            "Computers wait until no turn is running, for up to a day. This app updates when you quit it."
+        } else {
+            "You start each update yourself, here and in Devices."
+        };
+        let switch = ui::switch("updates", "Update automatically", on, cx).on_click(
+            cx.listener(move |shell, _, _, cx| shell.change(Op::AutomaticUpdates { on: !on }, cx)),
+        );
+        [
+            section("Updates", cx),
+            setting(
+                "Automatically",
+                when,
+                switch_and_words(switch, "This app and every computer"),
+                cx,
+            ),
+            setting(
+                "This app",
+                "",
+                self.render_app_update("Restart to update", Weight::Plain, cx),
+                cx,
+            ),
         ]
     }
 

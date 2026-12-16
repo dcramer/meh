@@ -118,6 +118,8 @@ pub struct Reach {
     pub index: Index,
 }
 
+const INSTALL_AGAIN: &str = "curl -fsSL https://meh.tools/install | sh";
+
 pub fn problem(error: ClientError, gateway_is_here: bool) -> Problem {
     let text = error.to_string();
     match error {
@@ -133,6 +135,7 @@ pub fn problem(error: ClientError, gateway_is_here: bool) -> Problem {
             _ if text.ends_with("took too long to answer") => Problem::timed_out(text),
             _ => text.into(),
         },
+        ClientError::TooOld => Problem::from(text).hint(INSTALL_AGAIN),
         ClientError::Moved(_)
         | ClientError::Pairing(_)
         | ClientError::Unreadable(_)

@@ -31,6 +31,7 @@ mod sidebar;
 mod terminal;
 mod tunnel;
 mod ui;
+mod updates;
 mod usage;
 mod web;
 mod welcome;
@@ -165,7 +166,10 @@ fn start(cx: &mut App) -> anyhow::Result<()> {
     cx.set_menus(menus());
     let last = hub.clone();
     cx.on_app_quit(move |cx| {
-        last.update(cx, |hub, cx| hub.save(cx));
+        last.update(cx, |hub, cx| {
+            hub.save(cx);
+            hub.update_while_quitting();
+        });
         async {}
     })
     .detach();
@@ -181,6 +185,10 @@ fn in_wsl() -> bool {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!(concat!("meh ", env!("CARGO_PKG_VERSION")));
+        return;
+    }
     let environment = unsafe { meh_telemetry::Environment::take() };
     #[cfg(target_os = "linux")]
     unsafe {

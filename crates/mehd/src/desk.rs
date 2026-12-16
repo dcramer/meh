@@ -915,6 +915,10 @@ impl Desk {
                 Ok(json!(report))
             }
             WorkerCommand::CouldHost => Ok(json!(moving::could_host(self.home(), self.0.own)?)),
+            WorkerCommand::LookForUpdate => {
+                let version = self.0.updates.look_now().await?;
+                Ok(json!(version.map(|version| version.to_string())))
+            }
             WorkerCommand::Update => {
                 self.0.updates.now()?;
                 Ok(Value::Null)

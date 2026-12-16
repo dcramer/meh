@@ -307,7 +307,7 @@ impl Shell {
     fn hub_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let hub = self.hub.read(cx);
         let known = match hub.status {
-            Status::Refused(_) => false,
+            Status::Refused(_) | Status::TooOld => false,
             Status::Online => true,
             Status::Connecting | Status::Offline(_) => !hub.index.state.devices.is_empty(),
         };
@@ -1174,6 +1174,7 @@ impl Shell {
                 format!("{} Trying again every few seconds.", sentence(why))
             }
             Status::Refused(why) => format!("{} won't let this app in: {why}.", hub.gateway_name()),
+            Status::TooOld => format!("{} needs a newer version of this app.", hub.gateway_name()),
             Status::Online => "Add a project to start a thread in it.".into(),
         };
         let refused = matches!(hub.status, Status::Refused(_));
@@ -1194,6 +1195,9 @@ impl Shell {
                     ),
                 )
             })
+            .when(hub.status == Status::TooOld, |here| {
+                here.child(self.render_app_update("Update meh", Weight::Main, cx))
+            })
             .when(refused, |here| {
                 here.child(
                     ui::button("set-up-again", "Connect again", Weight::Main, cx).on_click(
@@ -1210,7 +1214,10 @@ impl Shell {
     }
 
     fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let refused = matches!(self.hub.read(cx).status, Status::Refused(_));
+        let refused = matches!(
+            self.hub.read(cx).status,
+            Status::Refused(_) | Status::TooOld
+        );
         let (content, composer) = match self.at {
             _ if refused => (self.render_nothing(cx), false),
             At::Thread(thread) => (self.render_thread(thread, cx), true),

@@ -701,6 +701,18 @@ async fn a_thread_deleted_while_its_computer_is_off_goes_when_it_is_back() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_app_from_before_this_api_is_told_to_update() {
+    let remote = remote().await;
+    let too_old = remote.app.get::<Value>("/v0/index").await;
+    assert!(matches!(too_old, Err(ClientError::TooOld)), "{too_old:?}");
+    let too_new = remote.app.get::<Value>("/v2/index").await;
+    assert!(
+        matches!(too_new, Err(ClientError::Refused { status: 404, .. })),
+        "{too_new:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn strangers_get_nothing() {
     let net = Net::new().await;
     let NewCode { code, .. } = net.gateway.new_code();

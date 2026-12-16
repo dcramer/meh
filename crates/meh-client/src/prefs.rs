@@ -81,6 +81,7 @@ pub struct Prefs {
     pub welcomed: bool,
     pub tunnels: Vec<String>,
     pub diagnostics: Diagnostics,
+    pub no_updates: bool,
     pub models: BTreeMap<ProfileId, Vec<Model>>,
 }
 

@@ -26,7 +26,7 @@ if [ "$name" = mehd-darwin-x64 ] && ! arch -x86_64 /usr/bin/true 2> /dev/null; t
   echo "can't try $name here, because this Mac has no Rosetta"
 else
   said=$("$mehd" --version) || fail "$mehd doesn't run"
-  [ "$said" = "meh $version" ] || fail "$mehd says it's $said, but this is $version"
+  [ "${said##* }" = "$version" ] || fail "$mehd says it's $said, but this is $version"
 fi
 target=$(cargo metadata --format-version 1 --locked --no-deps | sed 's/.*"target_directory":"\([^"]*\)".*/\1/')
 icons=crates/meh-app/icons

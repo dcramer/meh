@@ -4,7 +4,7 @@ use axum::{
     Json, Router,
     body::Bytes as Body,
     extract::{DefaultBodyLimit, FromRequestParts, MatchedPath, Path, Query, Request, State},
-    http::{HeaderMap, StatusCode, Version, header, request::Parts},
+    http::{HeaderMap, StatusCode, Uri, Version, header, request::Parts},
     middleware::{Next, from_fn},
     response::{
         IntoResponse, Response,
@@ -16,8 +16,9 @@ use axum::{
 use meh_link::{
     api::{
         BlobReply, ChatGptStarted, FinishChatGpt, FinishSignIn, Linked, MoveGateway, Moved, News,
-        PairFinish, PairStart, Problem, Report, SetSecret, SignIn, SignInStarted, StartChatGpt,
-        StartSignIn, StartThread, TakeSecrets, ThreadCommand, WantCode, WorkerCommand,
+        OLDEST_API, PairFinish, PairStart, Problem, Report, SetSecret, SignIn, SignInStarted,
+        StartChatGpt, StartSignIn, StartThread, TakeSecrets, ThreadCommand, WantCode,
+        WorkerCommand,
     },
     pairing::PairError,
     shared::{Refused, Signed},
@@ -172,10 +173,20 @@ async fn traced(request: Request, next: Next) -> Response {
     response
 }
 
-async fn nothing_here() -> Response {
-    let error = "the gateway doesn't know that request. It may need an update".to_owned();
-    let moved = None;
-    (StatusCode::NOT_FOUND, Json(Problem { error, moved })).into_response()
+async fn nothing_here(uri: Uri) -> Response {
+    let (status, error) = if api_version(uri.path()).is_some_and(|asked| asked < OLDEST_API) {
+        let error = "this app is too old for the gateway. Update meh";
+        (StatusCode::UPGRADE_REQUIRED, error)
+    } else {
+        let error = "the gateway doesn't know that request. It may need an update";
+        (StatusCode::NOT_FOUND, error)
+    };
+    let (error, moved) = (error.to_owned(), None);
+    (status, Json(Problem { error, moved })).into_response()
+}
+
+fn api_version(path: &str) -> Option<u32> {
+    path.strip_prefix("/v")?.split('/').next()?.parse().ok()
 }
 
 async fn pair_start(

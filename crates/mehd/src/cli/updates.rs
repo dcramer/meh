@@ -26,7 +26,7 @@ pub fn say(update: &NewVersion, is_automatic: bool, now: u64) -> String {
     match (&update.problem, update.by_ms) {
         (Some(problem), _) => format!("{version} is out, but: {problem}"),
         (None, Some(by)) => format!(
-            "{version} starts once nothing is running, or at {} at the latest",
+            "{version} starts once nothing is running, or by {} at the latest",
             words::when(by, now)
         ),
         (None, None) if is_automatic => format!("{version} is on its way"),
@@ -45,7 +45,14 @@ pub async fn run(whose: Whose, check: bool, yes: bool, out: Out) -> Result<()> {
             vec![own.ok_or_else(|| none().hint("meh update <computer>, or meh update --all"))?]
         }
     };
-    let info = |id: &DeviceId| reach.index.workers.get(id).cloned().unwrap_or_default();
+    let newest = newest(&reach).await;
+    let info = |id: &DeviceId| {
+        let mut info = reach.index.workers.get(id).cloned().unwrap_or_default();
+        if *id == reach.gateway() && info.update.is_none() {
+            info.update.clone_from(&newest);
+        }
+        info
+    };
     let known: Vec<_> = wanted.iter().map(|id| (*id, info(id))).collect();
     if check {
         return list(&reach, &known, out);
@@ -119,6 +126,17 @@ pub async fn run(whose: Whose, check: bool, yes: bool, out: Out) -> Result<()> {
     }
 }
 
+async fn newest(reach: &Reach) -> Option<NewVersion> {
+    let look = WorkerCommand::LookForUpdate;
+    let found: Result<Option<String>> = reach.worker(reach.gateway(), &look).await;
+    let version = found.ok()??;
+    Some(NewVersion {
+        version,
+        by_ms: None,
+        problem: None,
+    })
+}
+
 fn list(reach: &Reach, known: &[(DeviceId, WorkerInfo)], out: Out) -> Result<()> {
     let is_automatic = !reach.index.state.no_updates;
     let mut data = vec![];
@@ -141,7 +159,7 @@ fn list(reach: &Reach, known: &[(DeviceId, WorkerInfo)], out: Out) -> Result<()>
     if is_none && KEY.is_none() {
         out.say("This is a build of your own, and those don't update themselves.");
     } else if is_none {
-        out.say("Your gateway looks for one every few hours.");
+        out.say("Your gateway looks for one every few hours, and just did.");
     }
     Ok(())
 }
@@ -164,7 +182,7 @@ mod tests {
         );
         assert_eq!(say(&update(None, None), true, now), "0.4.3 is on its way");
         let waiting = say(&update(Some(now), None), true, now);
-        assert!(waiting.starts_with("0.4.3 starts once nothing is running, or at "));
+        assert!(waiting.starts_with("0.4.3 starts once nothing is running, or by "));
         let failed = say(
             &update(None, Some("Couldn't get it: no network")),
             true,

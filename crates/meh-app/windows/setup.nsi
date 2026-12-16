@@ -1,3 +1,5 @@
+!include "FileFunc.nsh"
+
 Unicode true
 SetCompressor /SOLID lzma
 RequestExecutionLevel user
@@ -25,6 +27,7 @@ UninstPage uninstConfirm
 UninstPage instfiles
 
 !macro WaitUntilClosed
+  StrCpy $1 0
   again:
     IfFileExists "$INSTDIR\meh.exe" 0 closed
     ClearErrors
@@ -33,6 +36,12 @@ UninstPage instfiles
     FileClose $0
     Goto closed
   open:
+    IfSilent 0 ask
+    IntOp $1 $1 + 1
+    IntCmp $1 120 ask 0 ask
+    Sleep 500
+    Goto again
+  ask:
     MessageBox MB_RETRYCANCEL|MB_ICONINFORMATION "Close meh first. Your threads keep running." /SD IDCANCEL IDRETRY again
     SetErrorLevel 2
     Quit
@@ -62,8 +71,14 @@ Section
 SectionEnd
 
 Function .onInstSuccess
-  IfSilent +2
-  Exec '"$INSTDIR\meh.exe"'
+  IfSilent 0 show
+    ${GetParameters} $R0
+    ClearErrors
+    ${GetOptions} $R0 "/OPEN" $R1
+    IfErrors done
+  show:
+    Exec '"$INSTDIR\meh.exe"'
+  done:
 FunctionEnd
 
 Section "Uninstall"

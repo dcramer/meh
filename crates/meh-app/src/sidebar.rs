@@ -1,10 +1,11 @@
 use crate::{
-    hub::Status,
+    hub::{Hub, Status},
     look::look,
     names::Named as _,
     over::{Line, then},
     shell::{At, Shell},
     ui::{self, Ring as _, shortcut},
+    updates::Standing,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -117,6 +118,7 @@ impl Shell {
             .first()
             .is_some_and(|section| section.project.is_none());
         let empty = hub.index.state.projects.is_empty() && hub.status == Status::Online;
+        let ready = matches!(hub.updates.standing, Standing::Ready(_));
         let new = matches!(self.at, At::New(_)) && empty;
         let mut list = div()
             .id("threads")
@@ -154,6 +156,13 @@ impl Shell {
                 ),
             )
             .child(list)
+            .children(ready.then(|| {
+                div().px(px(8.)).pt(px(6.)).child(
+                    line("restart", "rotate-cw", "Restart to update", "", false, cx).on_click(
+                        cx.listener(|shell, _, _, cx| shell.hub.update(cx, Hub::restart_to_update)),
+                    ),
+                )
+            }))
             .child(
                 div().px(px(8.)).py(px(6.)).child(
                     line(
