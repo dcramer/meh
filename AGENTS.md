@@ -12,7 +12,7 @@
 | See the app | `./dev look` |
 | Lint | `cargo clippy --locked -p <crate> --all-targets` |
 | Look for comments | `web/conversation/node_modules/.bin/ast-grep scan --no-ignore hidden` |
-| Delete outdated builds | `./dev clean` |
+| Delete outdated builds, but not what `--staged` built | `./dev clean` |
 
 ## Leave the user's own meh alone
 - It runs on this computer: `~/.meh`, `~/.local/bin/mehd`, port 7433. Never test against it,

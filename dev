@@ -11,7 +11,8 @@ usage() {
 ./dev test              check format, lints and types, and run the tests that need no accounts
 ./dev test --staged     the same, for exactly what's staged. A command after it runs instead
 ./dev test --clean      what a release checks first, for the last commit, as on GitHub's computers
-./dev clean             delete outdated builds, or --check how much that is
+./dev clean             delete outdated builds, or --check how much that is. What --staged built stays,
+                        unless under 30 GB is free
 ./dev look              use a throwaway copy on a hidden display, with pretend agents
 ./dev package [app]     make what people download, in target/packages
 

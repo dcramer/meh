@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 const HOUR = 60 * 60 * 1000;
 const RECENT = 2 * HOUR;
 const BUSY = 75;
+const ENOUGH_FREE = 30 * 2 ** 30;
 
 const entries = (folder) => (fs.existsSync(folder) ? fs.readdirSync(folder) : []);
 
@@ -66,6 +67,10 @@ function removeStaged(target, isOnlyChecking) {
   const staged = join(target, 'staged');
   if (!fs.existsSync(staged)) return;
   const { size } = measure(staged);
+  const { bavail, bsize } = fs.statfsSync(staged);
+  if (bavail * bsize >= ENOUGH_FREE) {
+    return console.log(`left target/staged, ${gigabytes(size)}, so the next ./dev test --staged is quick`);
+  }
   const remove = isOnlyChecking ? ['true'] : ['rm', '-rf', staged];
   const status = whileNothingBuilds(join(staged, 'build/debug'), remove, [join(staged, 'lock')]);
   if (status === BUSY) return console.log('left target/staged, which is in use');
