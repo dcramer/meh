@@ -36,10 +36,12 @@ get() {
 echo 'System'
 case "$(uname -s)" in
   Linux)
-    # The tools, the app's libraries, and what building and packing it for Windows takes.
+    # The tools, the app's libraries, what building and packing it for Windows takes, and
+    # what ./dev look does.
     packages='build-essential ca-certificates clang cmake curl git openssl pkg-config
       libgtk-3-dev libwayland-dev libwebkit2gtk-4.1-dev libx11-xcb-dev libxkbcommon-dev
-      libxkbcommon-x11-dev gcc-mingw-w64-x86-64 musl-tools nsis'
+      libxkbcommon-x11-dev gcc-mingw-w64-x86-64 musl-tools nsis
+      iproute2 mesa-vulkan-drivers xdotool xvfb'
     if has apt-get; then
       need=''
       for package in $packages; do

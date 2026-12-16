@@ -12,6 +12,7 @@ mod jump;
 mod large;
 mod look;
 mod motion;
+mod names;
 mod over;
 mod page;
 mod panel;

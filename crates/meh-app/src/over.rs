@@ -3,6 +3,7 @@
 use crate::{
     look::look,
     motion,
+    names::{self, Named as _},
     setup::Setup,
     shell::Shell,
     ui::{self, Weight},
@@ -564,6 +565,7 @@ impl Shell {
                 )
         };
         ui::item(("line", at), chosen, cx)
+            .named(line.title.clone())
             .flex_none()
             .when(two, |row| row.items_start().py(px(7.)))
             .when(tall && !two, |row| row.min_h(px(36.)))
@@ -621,7 +623,7 @@ impl Shell {
                 )
             })
             .when_some(dialog.field.as_ref(), |popup, field| {
-                popup.child(div().py(px(4.)).child(Input::new(field)))
+                popup.child(names::field(dialog.title.clone(), Input::new(field)).py(px(4.)))
             })
             .child(
                 div()

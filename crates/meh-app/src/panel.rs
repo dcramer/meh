@@ -5,6 +5,7 @@ use crate::{
     large::Large,
     look::{Look, look},
     motion,
+    names::Named as _,
     over::then,
     page::BlockRef,
     preview::Preview,
@@ -536,6 +537,7 @@ impl Shell {
                         div()
                             .id("all-usage")
                             .role(Role::Link)
+                            .named("All usage, by profile and project")
                             .tab_index(0)
                             .pt(px(18.))
                             .text_size(px(13.))
@@ -900,6 +902,7 @@ impl Shell {
         match row.open.clone() {
             Some(open) => line
                 .role(Role::Button)
+                .named(row.title.clone())
                 .tab_index(0)
                 .mx(px(-8.))
                 .px(px(8.))

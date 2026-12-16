@@ -3,6 +3,7 @@
 
 use crate::{
     look::look,
+    names::{self, Named as _},
     over::{Line, then},
     setup::text,
     shell::{At, Shell, heading, sentence},
@@ -523,6 +524,7 @@ impl Shell {
                 row(cx)
                     .id(("project", at))
                     .role(Role::Link)
+                    .named(project.name.clone())
                     .tab_index(0)
                     .mx(px(-12.))
                     .px(px(12.))
@@ -611,7 +613,12 @@ impl Shell {
             window,
             cx,
         );
-        content.push(setting("Name", "", name.aria_label("Name"), cx));
+        content.push(setting(
+            "Name",
+            "",
+            names::field("Name", name.aria_label("Name")),
+            cx,
+        ));
 
         self.render_runs_on(id, project.runs_on.as_ref(), &mut content, cx);
         content.push(section("Profiles", cx));
@@ -990,7 +997,7 @@ impl Shell {
             ),
         ] {
             let input = input.font_family(crate::look::MONO).aria_label(name);
-            content.push(setting(name, detail, input, cx));
+            content.push(setting(name, detail, names::field(name, input), cx));
         }
     }
 
@@ -1137,9 +1144,15 @@ impl Shell {
                         div()
                             .w(px(200.))
                             .flex_none()
-                            .child(when.font_family(crate::look::MONO).aria_label("Files")),
+                            .child(when.font_family(crate::look::MONO).aria_label("Files"))
+                            .children(names::spot("Files")),
                     )
-                    .child(div().flex_1().child(note.aria_label("Note")))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(note.aria_label("Note"))
+                            .children(names::spot("Note")),
+                    )
                     .child(
                         ui::icon_button(("remove-rule", at), "x", "Remove", &self.holes, cx)
                             .on_click(cx.listener(move |shell, _, _, cx| {
@@ -1671,7 +1684,7 @@ impl Shell {
                 div()
                     .id(("remove-tag", at * 1000 + n))
                     .role(Role::Button)
-                    .aria_label(format!("Remove {word} from {name}"))
+                    .named(format!("Remove {word} from {name}"))
                     .tab_index(0)
                     .flex()
                     .items_center()

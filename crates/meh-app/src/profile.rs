@@ -6,6 +6,7 @@ use crate::{
     handoff::{Handoff, Site},
     hub::Hub,
     look::look,
+    names::Named as _,
     over::Line,
     setup::{Setup, Step, again, busy, failed, field, listen, option, text},
     shell::{At, Shell, agent_name, heading},
@@ -748,7 +749,7 @@ impl Shell {
             div()
                 .id(words::tile(harness))
                 .role(Role::RadioButton)
-                .aria_label(agent)
+                .named(agent)
                 .tab_index(0)
                 .flex()
                 .flex_col()

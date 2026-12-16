@@ -139,7 +139,8 @@ impl Preview {
                         Input::new(&self.field)
                             .appearance(false)
                             .aria_label("Address"),
-                    ),
+                    )
+                    .children(crate::names::spot("Address")),
             );
         let body = if self.url.is_some() {
             let bounds = self.bounds.clone();

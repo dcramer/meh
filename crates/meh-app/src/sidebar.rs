@@ -3,6 +3,7 @@
 use crate::{
     hub::Status,
     look::look,
+    names::Named as _,
     over::{Line, then},
     shell::{At, Shell},
     ui::{self, Ring as _, shortcut},
@@ -52,7 +53,7 @@ impl Shell {
                 div()
                     .id(page.name())
                     .role(Role::Link)
-                    .aria_label(page.name())
+                    .named(page.name())
                     .tab_index(0)
                     .flex()
                     .items_center()
@@ -285,6 +286,7 @@ impl Shell {
                     div()
                         .id(SharedString::from(format!("archived-{id}")))
                         .role(Role::Button)
+                        .named(words.clone())
                         .h(px(26.))
                         .pl(px(29.))
                         .flex()
@@ -344,7 +346,7 @@ impl Shell {
         let line = div()
             .id(SharedString::from(format!("thread-{key}")))
             .role(Role::Link)
-            .aria_label(SharedString::from(format!("{}{state}", row.title)))
+            .named(format!("{}{state}", row.title))
             .tab_index(0)
             .group(group.clone())
             .relative()
@@ -456,6 +458,7 @@ impl Shell {
         div()
             .id(SharedString::from(format!("fold-{key}")))
             .role(Role::Button)
+            .named(words.clone())
             .h(px(24.))
             .pl(px(48.))
             .flex()
@@ -616,6 +619,7 @@ fn line(
     div()
         .id(id)
         .role(Role::Button)
+        .named(title)
         .tab_index(0)
         .flex()
         .items_center()

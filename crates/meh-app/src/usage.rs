@@ -3,6 +3,7 @@
 
 use crate::{
     look::look,
+    names::Named as _,
     panel::{render_bars, render_meter},
     setup::{busy, text},
     shell::{At, Shell, heading},
@@ -211,7 +212,7 @@ impl Shell {
                     .mx(px(-8.))
                     .px(px(8.))
                     .rounded(px(6.))
-                    .child(div().flex_1().min_w_0().truncate().child(title))
+                    .child(div().flex_1().min_w_0().truncate().child(title.clone()))
                     .child(
                         div()
                             .flex_none()
@@ -220,6 +221,8 @@ impl Shell {
                     );
                 match to {
                     Some(to) => row
+                        .role(Role::Link)
+                        .named(title)
                         .cursor_pointer()
                         .hover(|style| style.bg(look.raise))
                         .on_click(

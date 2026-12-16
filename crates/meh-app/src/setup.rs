@@ -6,6 +6,7 @@ use crate::{
     hub::{Hub, Status},
     look::look,
     motion,
+    names::{self, Named as _},
     profile::Adding,
     shell::{At, Shell, heading, sentence},
     terminal::Terminal,
@@ -1003,6 +1004,7 @@ impl Shell {
         let waiting = self.setup.as_ref().is_some_and(|setup| setup.waiting);
         ui::button("next", label, Weight::Main, cx)
             .when(waiting || !ready, |button| button.opacity(0.5))
+            .children(names::off(waiting || !ready))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 if ready {
                     shell.setup_next(window, cx);
@@ -1449,8 +1451,7 @@ impl Shell {
             return content;
         }
         content.push(
-            Input::new(&setup.field)
-                .aria_label("Filter")
+            names::field("Filter", Input::new(&setup.field).aria_label("Filter"))
                 .into_any_element(),
         );
         let Some(found) = found else {
@@ -1474,6 +1475,7 @@ impl Shell {
                 picked.is_some_and(|p| p.path == path),
                 cx,
             )
+            .named(repository.name.clone())
             .child(div().flex_none().child(repository.name.clone()))
             .child(
                 mono(repository.path.clone())
@@ -1621,7 +1623,8 @@ impl Shell {
                         .child(
                             div()
                                 .w(px(180.))
-                                .child(Input::new(&setup.field).aria_label("Code it shows")),
+                                .child(Input::new(&setup.field).aria_label("Code it shows"))
+                                .children(names::spot("Code it shows")),
                         )
                         .child(
                             ui::button("accept", "Let it join", Weight::Plain, cx).on_click(
@@ -1736,7 +1739,7 @@ pub fn field(name: &'static str, state: &Entity<InputState>, cx: &App) -> AnyEle
         .flex_col()
         .gap(px(5.))
         .child(ui::label(name, cx))
-        .child(Input::new(state).aria_label(name))
+        .child(names::field(name, Input::new(state).aria_label(name)))
         .into_any_element()
 }
 
@@ -1783,7 +1786,7 @@ fn answer(
     let look = look(cx);
     div()
         .id(id.into())
-        .aria_label(title.to_owned())
+        .named(title.to_owned())
         .tab_index(0)
         .flex()
         .gap(px(12.))

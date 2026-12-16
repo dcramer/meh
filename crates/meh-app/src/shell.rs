@@ -8,6 +8,7 @@ use crate::{
     hub::{Hub, HubEvent, Status, hub},
     look::look,
     motion::{News, pace},
+    names::{self, Named as _},
     over::{Kind, Over, Toast},
     page::{self, PageEvent, Said, Waiting},
     panel::Side,
@@ -900,11 +901,13 @@ impl Shell {
                 .child(
                     ui::icon_button("back", "chevron-left", "Back", &self.holes, cx)
                         .when(self.back.is_empty(), |button| button.opacity(0.35))
+                        .children(names::off(self.back.is_empty()))
                         .on_click(cx.listener(|shell, _, window, cx| shell.step(true, window, cx))),
                 )
                 .child(
                     ui::icon_button("forward", "chevron-right", "Forward", &self.holes, cx)
                         .when(self.forward.is_empty(), |button| button.opacity(0.35))
+                        .children(names::off(self.forward.is_empty()))
                         .on_click(
                             cx.listener(|shell, _, window, cx| shell.step(false, window, cx)),
                         ),
@@ -984,6 +987,7 @@ impl Shell {
                     div()
                         .id("jump")
                         .role(Role::Button)
+                        .named("Jump to anything")
                         .tab_index(0)
                         .flex()
                         .flex_none()
@@ -1221,6 +1225,7 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = look(cx);
         self.holes.0.borrow_mut().clear();
+        names::forget();
         self.holes.1.set(self.over.is_some() || self.away.get());
         self.region.set(None);
         self.places.next();
@@ -1269,7 +1274,9 @@ impl Render for Shell {
         };
         let watch = {
             let (away, shell) = (self.away.clone(), cx.entity_id());
+            let page_at = self.region.clone();
             move |_: Bounds<Pixels>, (): (), window: &mut Window, _: &mut App| {
+                names::tell(window, page_at.get());
                 // GPUI takes a tooltip down when the pointer moves, and a web view is
                 // another window, so going straight into one would leave it there.
                 window.on_mouse_event({

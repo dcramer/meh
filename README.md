@@ -44,6 +44,9 @@ Then:
 means this computer. In WSL that's Windows, so for the Linux app there, say
 `./dev run linux`. What follows `--` goes to the app: `./dev run -- --gallery`.
 
+`./dev look` opens a throwaway meh that nobody sees, with pretend agents, uses it and takes
+pictures. It's how a coding agent checks a screen, and it works while your own meh runs.
+
 After changing the page, build it. That also puts it where the app takes it from, so build
 the app again after it:
 

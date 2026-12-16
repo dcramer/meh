@@ -176,6 +176,11 @@ impl Page {
             .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
             .with_download_started_handler(|_, _| false)
             .with_url(format!("{}/", origin("meh", "page")));
+        let builder = if crate::names::wanted() {
+            builder.with_initialization_script(crate::names::PAGE)
+        } else {
+            builder
+        };
         let web = Web::new(window, builder)?;
         let page = cx.new(|_| Self {
             web,
@@ -522,6 +527,9 @@ fn listen(
         let Ok(message) = serde_json::from_str::<Value>(request.body()) else {
             return;
         };
+        if crate::names::heard(&message) {
+            return;
+        }
         let thread = served.lock().ok().and_then(|served| served.thread);
         if message["call"] == "ready" && message.get("token").is_none() {
             let _ = post.send(Posted::Ready);

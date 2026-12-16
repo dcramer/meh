@@ -3,6 +3,7 @@
 
 use crate::{
     look::look,
+    names::{self, Named as _},
     over::Kind,
     over::then,
     shell::{At, Shell, agent_name, sentence},
@@ -593,7 +594,7 @@ impl Shell {
         let send = div()
             .id("send")
             .role(Role::Button)
-            .aria_label("Send")
+            .named("Send")
             .tab_index(0)
             .flex()
             .flex_none()
@@ -603,6 +604,7 @@ impl Shell {
             .rounded(px(7.))
             .bg(if empty { look.raise_3 } else { look.text })
             .when(!empty, |button| button.cursor_pointer())
+            .children(names::off(empty))
             .child(ui::icon("arrow-up").text_color(if empty { look.faint } else { look.ink }))
             .on_click(cx.listener(|shell, _, window, cx| shell.send(window, cx)));
         let attach = ui::icon_button("attach", "paperclip", "Attach files", &self.holes, cx)
@@ -670,7 +672,8 @@ impl Shell {
                     .mx(px(-5.))
                     .text_size(px(15.))
                     .line_height(px(23.))
-                    .child(field),
+                    .child(field)
+                    .children(names::spot("Message")),
             )
             .child(chips)
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(look.raise_3))
@@ -808,7 +811,7 @@ impl Shell {
             let words = if narrow { String::new() } else { name.clone() };
             chips.push(
                 ui::select("where", Some(small("monitor")), words, &self.spots, cx)
-                    .aria_label(name.clone())
+                    .named(name.clone())
                     .when(narrow, |chip| {
                         chip.tooltip(ui::tip(format!("Runs on {name}"), &self.holes))
                     })

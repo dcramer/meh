@@ -4,6 +4,7 @@
 use crate::{
     look::{Look, MONO, look, mix},
     motion::{self, News},
+    names::Named as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -195,7 +196,7 @@ pub fn button(
     let base = div()
         .id(id.into())
         .role(Role::Button)
-        .aria_label(label.clone())
+        .named(label.clone())
         .tab_index(0)
         .flex()
         .flex_none()
@@ -241,7 +242,7 @@ pub fn select(
     div()
         .id(id.clone())
         .role(Role::Button)
-        .aria_label(words.clone())
+        .named(words.clone())
         .tab_index(0)
         .relative()
         .flex()
@@ -292,7 +293,7 @@ pub fn checkbox(
     let look = look(cx);
     tick_box(id, on, cx)
         .role(Role::CheckBox)
-        .aria_label(label.into())
+        .named(label.into())
         .tab_index(0)
         .cursor_pointer()
         .hover(|style| style.border_color(look.text))
@@ -340,7 +341,7 @@ pub fn icon_button(
     div()
         .id(id.into())
         .role(Role::Button)
-        .aria_label(label.clone())
+        .named(label.clone())
         .tab_index(0)
         .flex()
         .flex_none()
@@ -503,7 +504,7 @@ pub fn switch(
     div()
         .id(id.clone())
         .role(Role::Switch)
-        .aria_label(label.into())
+        .named(label.into())
         .tab_index(0)
         .flex_none()
         .w(px(34.))
@@ -539,7 +540,7 @@ pub fn choice(
     div()
         .id(id.into())
         .role(Role::Button)
-        .aria_label(label.clone())
+        .named(label.clone())
         .tab_index(0)
         .px(px(9.))
         .h(px(26.))
