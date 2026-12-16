@@ -3,10 +3,23 @@ title: Logs and reports
 description: What meh writes down, how to send it to Sentry, and what's left out.
 ---
 
-mehd writes what it does to `~/.meh/mehd.log`. It can also send errors, traces and logs to
-[Sentry](https://sentry.io).
+mehd writes what it does to `~/.meh/mehd.log`. meh can also report crashes, errors and traces of
+itself: to meh's makers, or to a [Sentry](https://sentry.io) of your own.
 
-**Nothing is sent until you turn it on.**
+**Nothing is sent until you say yes.** meh asks once, when you set it up. The answer is in
+Settings, General, and every computer follows it from that moment, without starting again. A copy
+of meh that was built without an address to report to never asks.
+
+## What's sent
+
+| | |
+| --- | --- |
+| Crashes | Where in meh's code, its version, your system, and how long it had been up |
+| Errors | What failed, where in meh's code, and why, cleaned as below |
+| Traces | One turn: names and timings, the model, tokens, and how it ended |
+| Metrics | How long turns and tools take |
+
+Logs are never sent. They stay on each computer, and `meh doctor --report` is how you share them.
 
 ## One turn, one trace
 
@@ -23,24 +36,45 @@ POST /v1/threads/{thread}        the app
 
 The names are [OpenTelemetry's](https://opentelemetry.io/docs/specs/semconv/).
 
-## Turning it on
+## What's left out
+
+Reports are cleaned on your computer, before they leave it. What's left out:
+
+- messages, prompts and thinking
+- commands, what tools were given, and what they said
+- what's in files, and diffs
+- names of computers, people, projects, profiles, branches and threads
+- email addresses, network addresses and links
+- paths, which become `~/…`, except those in meh's own code
+- anything that looks like a key or a token
+
+There's nothing in a report that says who or where you are, not even a made-up ID.
+
+## Your own Sentry
+
+In Settings, General, choose **My own Sentry** and paste its address (its DSN). **Full details** then
+turns the cleaning off: messages, commands, paths and names are included, and only keys and tokens
+are still taken out. meh's own Sentry never gets full details. **Send a test report** tells you
+whether one arrives.
+
+## One computer
+
+A computer can have a setting of its own. The first of these that's there wins:
 
 | | |
 | --- | --- |
+| `SENTRY_SPOTLIGHT` | Everything, to `sentry local` on this computer |
 | `MEH_SENTRY_DSN` | Where to report. Empty turns it off |
 | `"sentry_dsn"` in `~/.meh/meh.json` | The same for mehd, when it runs as a service |
-| `SENTRY_TRACES_SAMPLE_RATE` | How many traces to send, from 0 to 1. Usually all |
-| `MEH_LOG` | How much to log: `error`, `warn`, `info`, `debug` or `trace` |
+| Settings | What every other computer does |
+
+Settings names the computers that have their own. With one of these two addresses,
+`OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true` includes messages too.
+
+`MEH_LOG` is how much goes in the log: `error`, `warn`, `info`, `debug` or `trace`.
 
 To look without sending anything anywhere, run `npx sentry local` and start mehd and the app with
 `SENTRY_SPOTLIGHT=1`. Everything then shows up on your own computer, messages included.
 
-## What's left out
-
-| Left out | Can be in there |
-| --- | --- |
-| What you and agents write, commands and their results | Names of files, branches and folders, in an error |
-| What agents and MCP servers print | The gateway's address on your network |
-| Your computer's name | Names of tools and models |
-
-To include messages, set `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true`.
+Agents and MCP servers aren't meh: what they send is up to them. meh doesn't pass its own settings
+on to them.

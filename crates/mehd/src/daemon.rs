@@ -8,7 +8,7 @@ use crate::{
     door::{Door, Owner},
     gateway::{Gateway, http},
     install::{self, Installer},
-    link, moving, now_ms, processes,
+    link, moving, now_ms, processes, reporting,
     store::Store,
     tools::Tools,
     update::{Ready, Updates},
@@ -49,6 +49,7 @@ impl Daemon {
     /// Returns once it's ready to be connected to.
     pub async fn start(home: Home) -> Result<Self, Error> {
         std::fs::create_dir_all(&home.0)?;
+        reporting::resume(&home);
         let key = DeviceKey::load_or_create(&home.0.join("device.key"))?;
         let config = moving::finish(&home, &key).await?;
         let program = std::env::current_exe()?;

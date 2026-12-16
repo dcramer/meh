@@ -67,6 +67,8 @@ jobs:
       - name: Build it
         env:
           MEH_RELEASE_KEY: ${{ vars.MEH_RELEASE_KEY }}
+          # Without one, meh has nowhere to report to and never asks.
+          MEH_SENTRY_DSN: ${{ vars.MEH_SENTRY_DSN }}
           NAME: ${{ matrix.name }}
           TARGET: ${{ matrix.target }}
         run: |
@@ -141,6 +143,7 @@ jobs:
         env:
           MEHD: ${{ matrix.mehd }}
           FOR: ${{ matrix.for }}
+          MEH_SENTRY_DSN: ${{ vars.MEH_SENTRY_DSN }}
         run: |
           chmod +x "mehds/$MEHD"
           scripts/package.sh ${FOR:+"$FOR"} "mehds/$MEHD" out

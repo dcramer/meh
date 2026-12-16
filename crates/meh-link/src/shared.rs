@@ -153,6 +153,17 @@ pub enum Op {
     },
 }
 
+impl State {
+    /// Report about meh the way everybody's setting says, without the names in here.
+    pub fn apply_to_reports(&self) {
+        let computers = self.devices.values().map(|device| device.name.clone());
+        let projects = self.projects.values().map(|project| project.name.clone());
+        let profiles = self.profiles.values().map(|profile| profile.name.clone());
+        meh_telemetry::set_names(computers.chain(projects).chain(profiles));
+        self.diagnostics.apply();
+    }
+}
+
 /// Whether meh reports crashes, errors and traces of itself, and to whom (DG1, DG6).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -168,6 +179,15 @@ pub struct Diagnostics {
 impl Diagnostics {
     pub fn is_on(&self) -> bool {
         self.share == Some(true)
+    }
+
+    /// Report about meh this way from now on (DG1).
+    pub fn apply(&self) {
+        meh_telemetry::follow(&meh_telemetry::Setting {
+            share: self.is_on(),
+            dsn: self.dsn.clone(),
+            full: self.is_full(),
+        });
     }
 
     /// Never to meh's own, whatever was saved.

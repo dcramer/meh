@@ -134,8 +134,9 @@ Before the first release:
   installer, mehd as a systemd or launchd service, a profile with a valid API key, and a thread
   that pauses at a real usage limit.
 - Put the licenses of what meh is built from in the downloads. Most ask for their notice to go along.
-- Decide if releases report crashes to a Sentry project. Now they report
-  [nowhere](docs/telemetry.md) unless you say where.
+- Decide if releases can report to a Sentry project of meh's. With its DSN in the
+  `MEH_SENTRY_DSN` variable, meh asks people once and [sends nothing](docs/telemetry.md)
+  before they say yes. Without it, meh never asks. That project should store no IP addresses.
 - Find out if Anthropic's terms allow Claude subscriptions through the Agent SDK. API keys work
   either way.
 

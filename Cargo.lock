@@ -5259,11 +5259,13 @@ dependencies = [
 name = "meh-telemetry"
 version = "0.1.0"
 dependencies = [
+ "regex",
  "reqwest 0.13.5",
  "rustls",
  "sentry",
  "serde",
  "serde_json",
+ "tokio",
  "tracing",
  "tracing-subscriber",
 ]

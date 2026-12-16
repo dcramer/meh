@@ -2,7 +2,8 @@
 
 use sentry::{
     ClientOptions, Transport, TransportFactory, TransportOptions,
-    transports::ReqwestHttpTransportOptions, types::Dsn,
+    transports::{DefaultTransportFactory, ReqwestHttpTransportOptions},
+    types::Dsn,
 };
 use std::{
     ffi::{OsStr, OsString},
@@ -13,37 +14,65 @@ use tracing::level_filters::LevelFilter;
 /// Where `sentry local` listens unless it's told otherwise.
 const LOCAL: &str = "http://localhost:8969/stream";
 
+/// meh's own Sentry, in the copies of meh that have one.
+const BUILT_IN: Option<&str> = option_env!("MEH_SENTRY_DSN");
+
+/// The setting every computer follows (DG1). Nothing is sent before somebody says yes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Setting {
+    pub share: bool,
+    /// Your own Sentry instead of meh's.
+    pub dsn: Option<String>,
+    /// Everything, and not only what's anonymous (DG5).
+    pub full: bool,
+}
+
+/// Whether this copy of meh has somewhere of its own to report to. One that hasn't
+/// never asks (DG6).
+pub fn is_built_in() -> bool {
+    built_in().is_some()
+}
+
+fn built_in() -> Option<Dsn> {
+    BUILT_IN?.parse().ok()
+}
+
+/// Whether this is an address Sentry gives out.
+pub fn is_dsn(text: &str) -> bool {
+    text.trim().parse::<Dsn>().is_ok()
+}
+
 /// What the environment says about telemetry. Read once, before anything else runs.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Environment {
     dsn: Option<String>,
     local: Option<Dsn>,
     pub(crate) level: LevelFilter,
-    pub(crate) sample_rate: f32,
-    pub(crate) content: Option<bool>,
+    content: Option<bool>,
     taken: Vec<(String, OsString)>,
 }
 
 impl Environment {
-    /// Read the settings, and take away the ones that were only meant for meh. Agents
-    /// and what they run inherit the rest, and a project that uses Sentry itself would
-    /// otherwise report to meh's.
+    /// Read the settings, and take them away again. Agents and what they run inherit the
+    /// rest, and nothing of theirs should end up in meh's reports (DG7).
     ///
     /// # Safety
     ///
     /// Nothing else may be running yet.
     pub unsafe fn take() -> Self {
         let mut environment = Self::read(|name| std::env::var(name).ok());
-        if environment.local.is_some() {
-            let given =
-                |(name, value): (OsString, OsString)| Some((name.into_string().ok()?, value));
-            for (name, value) in std::env::vars_os().filter_map(given) {
-                let own = ["SENTRY_DSN", "SENTRY_RELEASE", "SENTRY_TRACES_SAMPLE_RATE"];
-                if name.ends_with("SENTRY_SPOTLIGHT") || own.contains(&name.as_str()) {
-                    // SAFETY: as the caller promised.
-                    unsafe { std::env::remove_var(&name) };
-                    environment.taken.push((name, value));
-                }
+        let given = |(name, value): (OsString, OsString)| Some((name.into_string().ok()?, value));
+        // Under `sentry local` these are its own. Otherwise they're the project's that
+        // meh was started from.
+        let session = ["SENTRY_DSN", "SENTRY_RELEASE", "SENTRY_TRACES_SAMPLE_RATE"];
+        for (name, value) in std::env::vars_os().filter_map(given) {
+            let own = name == "MEH_SENTRY_DSN"
+                || environment.local.is_some()
+                    && (name.ends_with("SENTRY_SPOTLIGHT") || session.contains(&name.as_str()));
+            if own {
+                // SAFETY: as the caller promised.
+                unsafe { std::env::remove_var(&name) };
+                environment.taken.push((name, value));
             }
         }
         environment
@@ -61,7 +90,6 @@ impl Environment {
             let session = get("SENTRY_DSN").and_then(|dsn| dsn.parse().ok());
             session.filter(is_here).or_else(|| local(&spotlight))
         });
-        let rate = get("SENTRY_TRACES_SAMPLE_RATE").and_then(|rate| rate.parse().ok());
         let level = get("MEH_LOG").and_then(|level| level.parse().ok());
         let content = get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT");
         Self {
@@ -69,21 +97,46 @@ impl Environment {
             dsn: get("MEH_SENTRY_DSN"),
             local,
             level: level.unwrap_or(LevelFilter::INFO),
-            sample_rate: rate.unwrap_or(1.0),
             content: content.map(|content| content.eq_ignore_ascii_case("true")),
             taken: vec![],
         }
     }
 
-    /// `sentry local` first, because running under it says so most clearly. An empty
-    /// `MEH_SENTRY_DSN` turns off whatever was saved or built in.
-    pub fn receiver(&self, saved: Option<&str>) -> Option<Receiver> {
+    #[cfg(test)]
+    pub(crate) fn nothing() -> Self {
+        Self::read(|_| None)
+    }
+
+    /// The first of these that says something: `sentry local`, because running under it
+    /// says so most clearly, this computer's own setting, and then everybody's (DG6).
+    pub fn receiver(&self, saved: Option<&str>, setting: &Setting) -> Option<Receiver> {
+        self.own(saved).unwrap_or_else(|| {
+            if !setting.share {
+                return None;
+            }
+            match &setting.dsn {
+                Some(dsn) => Some(Receiver::new(
+                    dsn.trim().parse().ok()?,
+                    setting.full && self.content != Some(false),
+                )),
+                None => Some(Receiver::new(built_in()?, false)),
+            }
+        })
+    }
+
+    /// What this computer says for itself, if anything. An empty address turns
+    /// everything off.
+    pub fn own(&self, saved: Option<&str>) -> Option<Option<Receiver>> {
         if let Some(local) = &self.local {
-            return Some(Receiver(local.clone()));
+            let everything = self.content.unwrap_or(true);
+            return Some(Some(Receiver::new(local.clone(), everything)));
         }
-        let built_in = option_env!("MEH_SENTRY_DSN");
-        let dsn = self.dsn.as_deref().or(saved).or(built_in)?;
-        dsn.parse().ok().map(Receiver)
+        let dsn = self.dsn.as_deref().or(saved)?;
+        let dsn: Option<Dsn> = dsn.trim().parse().ok();
+        Some(dsn.map(|dsn| {
+            let everything = self.content.unwrap_or(is_here(&dsn));
+            Receiver::new(dsn, everything)
+        }))
     }
 }
 
@@ -112,20 +165,52 @@ fn is_here(dsn: &Dsn) -> bool {
 
 /// Somewhere that takes what SDKs send to Sentry.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Receiver(Dsn);
+pub struct Receiver {
+    dsn: Dsn,
+    /// Whether it gets everything, or only what's anonymous.
+    full: bool,
+}
 
 impl Receiver {
-    pub fn is_here(&self) -> bool {
-        is_here(&self.0)
+    fn new(dsn: Dsn, full: bool) -> Self {
+        // However it was asked for: meh's own never gets more than it promised (DG5).
+        let ours = built_in()
+            .is_some_and(|ours| (ours.host(), ours.project_id()) == (dsn.host(), dsn.project_id()));
+        Self {
+            full: full && !ours,
+            dsn,
+        }
     }
 
-    pub(crate) fn address(&self, options: ClientOptions) -> ClientOptions {
-        let options = options.dsn(&self.0.to_string());
+    pub fn is_here(&self) -> bool {
+        is_here(&self.dsn)
+    }
+
+    pub fn is_full(&self) -> bool {
+        self.full
+    }
+
+    pub(crate) fn dsn(&self) -> &Dsn {
+        &self.dsn
+    }
+
+    /// Where it is, for people. The address itself has a key in it.
+    pub fn place(&self) -> String {
         if self.is_here() {
-            options.transport(Direct)
+            "sentry local".to_owned()
         } else {
-            options
+            self.dsn.host().to_owned()
         }
+    }
+
+    pub(crate) fn transport(&self) -> Option<Arc<dyn Transport>> {
+        let options = ClientOptions::new().dsn(&self.dsn.to_string());
+        let options = TransportOptions::try_from_client_options(&options)?;
+        Some(if self.is_here() {
+            Direct.create_transport_with_options(options)
+        } else {
+            DefaultTransportFactory.create_transport_with_options(options)
+        })
     }
 }
 
@@ -152,14 +237,21 @@ impl TransportFactory for Direct {
 mod tests {
     use super::*;
 
-    fn receiver(set: &[(&str, &str)], saved: Option<&str>) -> Option<String> {
-        let get = |name: &str| {
+    fn environment(set: &[(&str, &str)]) -> Environment {
+        Environment::read(|name| {
             let found = set.iter().find(|(key, _)| *key == name);
             found.map(|(_, value)| (*value).to_owned())
-        };
-        let receiver = Environment::read(get).receiver(saved)?;
-        // It writes an empty password.
-        Some(receiver.0.to_string().replace(":@", "@"))
+        })
+    }
+
+    /// It writes an empty password.
+    fn address(receiver: &Receiver) -> String {
+        receiver.dsn.to_string().replace(":@", "@")
+    }
+
+    fn receiver(set: &[(&str, &str)], saved: Option<&str>) -> Option<String> {
+        let receiver = environment(set).receiver(saved, &Setting::default())?;
+        Some(address(&receiver))
     }
 
     #[test]
@@ -206,6 +298,49 @@ mod tests {
     }
 
     #[test]
+    fn everybodys_setting_comes_after_a_computers_own() {
+        let (own, ours) = ("https://a@sentry.io/1", "https://b@example.com/2");
+        let yes = Setting {
+            share: true,
+            dsn: Some(ours.into()),
+            full: true,
+        };
+        let no = Setting {
+            share: false,
+            ..yes.clone()
+        };
+        let nothing = environment(&[]);
+        let found = nothing.receiver(None, &yes).unwrap();
+        assert_eq!((address(&found), found.is_full()), (ours.into(), true));
+        assert_eq!(nothing.receiver(None, &no), None, "nobody said yes");
+        assert_eq!(nothing.own(None), None);
+
+        let set = environment(&[("MEH_SENTRY_DSN", own)]);
+        let found = set.receiver(None, &yes).unwrap();
+        assert_eq!((address(&found), found.is_full()), (own.into(), false));
+        assert_eq!(set.own(None).unwrap().unwrap().place(), "sentry.io");
+        let off = environment(&[("MEH_SENTRY_DSN", "")]);
+        assert_eq!(off.receiver(None, &yes), None);
+        assert_eq!(off.own(None), Some(None));
+    }
+
+    #[test]
+    fn everything_goes_only_where_somebody_asked_for_it() {
+        let (dsn, content) = (
+            ("MEH_SENTRY_DSN", "https://a@sentry.io/1"),
+            "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT",
+        );
+        let full = |set: &[(&str, &str)]| {
+            let found = environment(set).receiver(None, &Setting::default());
+            found.unwrap().is_full()
+        };
+        assert!(!full(&[dsn]));
+        assert!(full(&[dsn, (content, "true")]));
+        assert!(full(&[("SENTRY_SPOTLIGHT", "1")]));
+        assert!(!full(&[("SENTRY_SPOTLIGHT", "1"), (content, "false")]));
+    }
+
+    #[test]
     fn nothing_is_sent_on_a_connection_that_may_have_been_dropped() {
         use std::{
             io::{Read, Write},
@@ -226,20 +361,20 @@ mod tests {
                 let _ = heard.send(());
             }
         });
-        let receiver = Receiver(format!("http://a@127.0.0.1:{port}/0").parse().unwrap());
-        let client = sentry::Client::from(receiver.address(ClientOptions::new()));
+        let dsn = format!("http://a@127.0.0.1:{port}/0").parse().unwrap();
+        let transport = Receiver::new(dsn, true).transport().unwrap();
         let arrived = [(); 2].map(|()| {
-            client.capture_event(sentry::protocol::Event::default(), None);
+            transport.send_envelope(sentry::protocol::Event::default().into());
             hear.recv_timeout(Duration::from_secs(5)).is_ok()
         });
         // Dropping it would wait for the one that's stuck.
-        std::mem::forget(client);
+        std::mem::forget(transport);
         assert_eq!(arrived, [true, true], "a report was lost");
     }
 
     #[test]
     fn only_this_computer_counts_as_here() {
-        let here = |dsn: &str| Receiver(dsn.parse().unwrap()).is_here();
+        let here = |dsn: &str| is_here(&dsn.parse().unwrap());
         assert!(here("http://a@localhost:8969/0"));
         assert!(here("http://a@127.0.0.1:8969/0"));
         assert!(!here("https://a@o1.ingest.sentry.io/1"));

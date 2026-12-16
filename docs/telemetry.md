@@ -4,7 +4,20 @@ mehd and the app say what they do in OpenTelemetry's words, and send it to Sentr
 format of receiver: Sentry itself, or [`sentry local`](https://cli.sentry.dev/commands/local/)
 on your own computer.
 
-**Nothing is sent until you turn it on.** No address is built in.
+**Nothing is sent until somebody says yes.** The answer is a shared setting, and every
+computer follows it as it changes. What people are told about it is in
+[Logs and reports](https://meh.tools/docs/logs).
+
+## The one way out
+
+Sentry's client gets an address that leads nowhere, and hands everything to `Outbox` in
+[`crates/meh-telemetry/src/outbox.rs`](../crates/meh-telemetry/src/outbox.rs). It knows
+where reports go at that moment, and drops, cleans or sends each one. That's why changing
+the setting needs no restart, and why nothing can get around the cleaning.
+
+[`clean.rs`](../crates/meh-telemetry/src/clean.rs) lists what may leave. A field that isn't
+in there stays out, so **a new attribute on a span has to be added to `FACTS`** before it
+shows up anywhere but in full details.
 
 ## Debugging meh with `sentry local`
 
@@ -32,17 +45,22 @@ or run `mehd` in a terminal while you debug.
 
 ## Reporting to Sentry
 
+The first of these that's there wins (DG6):
+
 | | |
 | --- | --- |
-| `MEH_SENTRY_DSN` | Where to report. Empty turns off whatever was saved or built in |
+| `SENTRY_SPOTLIGHT` | `sentry local`. It gets full details |
+| `MEH_SENTRY_DSN` | Where to report. Empty turns it off |
 | `"sentry_dsn"` in `~/.meh/meh.json` | The same for mehd, for when it's a service |
-| `MEH_SENTRY_DSN` while building | Built in. Every copy of that build then reports by default |
-| `SENTRY_TRACES_SAMPLE_RATE` | How many traces to keep, from 0 to 1. All of them unless set |
-| `MEH_LOG` | How much goes in the log: `error`, `warn`, `info`, `debug` or `trace` |
+| The shared setting | Off, meh's own Sentry, or yours |
+| `MEH_SENTRY_DSN` while building | meh's own Sentry. Without it, that copy never asks |
 
-`SENTRY_SPOTLIGHT` beats all of them. meh ignores `SENTRY_DSN`, which belongs to whatever
-project your terminal is in. Agents don't inherit the settings of `sentry local`, so a
-project that uses Sentry itself doesn't end up in meh's traces.
+`MEH_LOG` is how much goes in the log: `error`, `warn`, `info`, `debug` or `trace`.
+
+meh ignores `SENTRY_DSN`, which belongs to whatever project your terminal is in, and takes
+its own settings out of the environment before it starts an agent. There's no sampling:
+what a script says in `traceparent` about its own trace doesn't change whether meh sends
+its part.
 
 ## What there is
 
@@ -72,12 +90,13 @@ page's own stack.
 
 meh sees people's code and conversations, so:
 
-- **What people and agents write is left out**: messages, commands and results. Two things
-  change that: a receiver on this computer, and
-  `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true`, which is OpenTelemetry's own
-  setting for it.
-- What agents and MCP servers print goes in mehd's log and is never sent.
-- Your computer's name is left out, and your home folder is written as `~`.
-- **An error can still name things**: a file, a branch, a project's folder, or the
-  gateway's address on your network. Traces have the IDs of threads and the names of
-  tools and models.
+- **What people and agents write is left out**: messages, commands and results. So are
+  names, addresses, paths and threads' IDs. Full details turn that off, and only ever go to
+  `sentry local` or to a Sentry of somebody's own.
+- Keys and tokens are taken out even then.
+- Only the first line of an error is kept, without what's in quotes. The rest is usually
+  another program's output.
+- What agents and MCP servers print goes in mehd's log and is never sent. Neither is the
+  log itself, except to `sentry local`.
+- `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` turns full details on or off for a
+  computer that has an address of its own.

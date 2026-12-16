@@ -368,10 +368,6 @@ async fn remote_in(net: Net) -> Remote {
         email: Some("dana@acme.dev".into()),
         plan: None,
     };
-    let mut clock = Clock::new(app.paired().device);
-    let index: Index = app.get("/v1/index").await.unwrap();
-    let now = index.newest.unwrap().ms;
-    clock.observe(index.newest.unwrap(), now).unwrap();
     let ops = [
         Op::Project {
             id: project,
@@ -387,18 +383,7 @@ async fn remote_in(net: Net) -> Remote {
             profile: Some(profile),
         },
     ];
-    let changes: Vec<_> = ops
-        .map(|op| {
-            Signed::new(
-                &Change {
-                    stamp: clock.tick(now),
-                    op,
-                },
-                app.key(),
-            )
-        })
-        .into();
-    app.post::<()>("/v1/changes", &changes).await.unwrap();
+    change(&app, ops).await;
     Remote {
         net,
         app,
@@ -409,6 +394,20 @@ async fn remote_in(net: Net) -> Remote {
         project,
         profile,
     }
+}
+
+/// Change something shared, as the app does.
+async fn change(app: &Client, ops: impl IntoIterator<Item = Op>) {
+    let index: Index = app.get("/v1/index").await.unwrap();
+    let newest = index.newest.unwrap();
+    let mut clock = Clock::new(app.paired().device);
+    clock.observe(newest, newest.ms).unwrap();
+    let mut sign = |op| {
+        let stamp = clock.tick(newest.ms);
+        Signed::new(&Change { stamp, op }, app.key())
+    };
+    let changes: Vec<_> = ops.into_iter().map(&mut sign).collect();
+    app.post::<()>("/v1/changes", &changes).await.unwrap();
 }
 
 impl Remote {
@@ -1179,7 +1178,10 @@ async fn a_key_typed_once_works_on_every_computer() {
         args: vec![],
         secrets: vec!["TOKEN".to_owned()],
     };
-    gateway.set(docs(Some(server))).unwrap();
+    // An agent has this computer's shell, so a computer can't add one (AU4).
+    let refused = gateway.set(docs(Some(server.clone()))).unwrap_err();
+    assert!(refused.to_string().contains("app"), "{refused}");
+    change(&remote.app, [docs(Some(server))]).await;
     assert!(kept("hush"));
     let thread = remote.start("Hello").await;
     soon(async {
@@ -1200,7 +1202,7 @@ async fn a_key_typed_once_works_on_every_computer() {
         assert_eq!(String::from_utf8_lossy(&written.stdout), "", "{computer}");
     }
     gateway.set(Op::ProfileGone { id }).unwrap();
-    gateway.set(docs(None)).unwrap();
+    change(&remote.app, [docs(None)]).await;
     assert!(!kept("sk-good-4f2a") && !kept("hush"));
 }
 

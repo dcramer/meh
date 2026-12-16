@@ -186,6 +186,9 @@ pub struct WorkerInfo {
     pub stale: BTreeSet<ThreadId>,
     /// What threads' folders take up there.
     pub disk_bytes: u64,
+    /// Where it reports about meh, if it has a setting of its own for that instead of
+    /// following everybody's (DG6).
+    pub reports_to: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

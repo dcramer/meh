@@ -6,8 +6,16 @@ use sentry::{
     protocol::{EnvelopeItem, SpanId, TraceId},
 };
 use serde_json::Value;
-use std::{collections::BTreeMap, sync::atomic::Ordering};
+use std::{cell::Cell, collections::BTreeMap};
 use tracing_subscriber::prelude::*;
+
+thread_local! {
+    static CONTENT: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+pub(crate) fn content() -> Option<bool> {
+    CONTENT.get()
+}
 
 /// One span, whether it was sent by itself or as part of another.
 #[derive(Clone, Debug)]
@@ -23,7 +31,7 @@ pub struct Recorded {
 /// Every span that finished while this ran, on this thread. `content` says whether what
 /// people and agents write is recorded.
 pub fn spans(content: bool, run: impl FnOnce()) -> Vec<Recorded> {
-    super::CONTENT.store(content, Ordering::Relaxed);
+    CONTENT.set(Some(content));
     let options = ClientOptions::new().traces_sample_rate(1.0);
     let envelopes = sentry::test::with_captured_envelopes_options(
         || {

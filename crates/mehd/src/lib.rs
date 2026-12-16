@@ -17,6 +17,7 @@ pub mod panels;
 pub mod processes;
 pub mod proxy;
 pub mod prs;
+pub mod reporting;
 pub mod rpc;
 pub mod secrets;
 pub mod service;

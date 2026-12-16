@@ -10,6 +10,7 @@ license.workspace = true
 test = ["sentry/test"]
 
 [dependencies]
+regex.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 sentry.workspace = true
@@ -20,3 +21,4 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 sentry = { workspace = true, features = ["test"] }
+tokio.workspace = true

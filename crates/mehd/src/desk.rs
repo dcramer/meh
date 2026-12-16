@@ -9,6 +9,7 @@ use crate::{
     panels::{self, preview},
     processes::Environment,
     proxy::{self, Proxy},
+    reporting,
     secrets::{chatgpt_name, is_chatgpt, key_name, key_of, secret_name, server_secrets},
     tags,
     terminal::{Start, Terminals},
@@ -145,6 +146,7 @@ impl Desk {
             release: env!("CARGO_PKG_VERSION").to_owned(),
             system: std::env::consts::OS.to_owned(),
             tags: tags::automatic(),
+            reports_to: meh_telemetry::own_place(),
             ..WorkerInfo::default()
         };
         let (state, checkouts) = (State::default(), worker.setting("checkouts")?);
@@ -726,6 +728,11 @@ impl Desk {
         let mut held = self.0.held.lock().unwrap();
         if let Some(own) = state.devices.get(&self.0.own) {
             self.0.worker.set_name(own.name.clone());
+        }
+        state.apply_to_reports();
+        if state.diagnostics != held.state.diagnostics {
+            let saved = reporting::save(&self.0.home, &state.diagnostics);
+            log_error("couldn't save the diagnostics setting", saved);
         }
         held.state = state;
         self.match_up(&mut held);
