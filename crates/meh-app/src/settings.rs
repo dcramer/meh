@@ -1892,8 +1892,9 @@ impl Shell {
         let Some(link) = self.link(cx) else { return };
         self.hub.update(cx, |hub, cx| {
             for (worker, info) in &hub.index.workers {
-                let presence = compose::presence(info, harness);
-                if info.online && !matches!(presence, Presence::Absent | Presence::Unknown) {
+                // A mehd from before agents could be removed doesn't say what's coming.
+                let can = info.online && info.installing.is_some();
+                if can && compose::presence(info, harness) != Presence::Absent {
                     let off = WorkerCommand::UseAgent { harness, on: false };
                     hub.report(link.ask_worker::<()>(*worker, off), cx);
                 }
