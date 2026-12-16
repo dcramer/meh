@@ -170,6 +170,14 @@ Releasing needs this once:
    people allowed it. Set the secrets `MAC_CERTIFICATE` (a "Developer ID
    Application" `.p12`, in base64), `MAC_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_TEAM` and
    `APPLE_PASSWORD` (an app-specific one).
+4. For [reports](docs/telemetry.md#reporting-to-sentry), a Sentry project that stores no IP addresses.
+   Its DSN goes in the variable `MEH_SENTRY_DSN`. With it, meh asks people once, and sends nothing
+   before they say yes. Without it, meh never asks. The secret `SENTRY_AUTH_TOKEN` lets the workflow
+   upload [debug files](docs/telemetry.md#lines-of-code-in-a-crash):
+
+   ```bash
+   sentry token create meh-21/github-releases --json | jq -r .token | gh secret set SENTRY_AUTH_TOKEN
+   ```
 
 If the first key is lost or stolen, the spare takes its place, and a new key becomes the spare:
 
@@ -191,9 +199,6 @@ And before anybody uses it:
   installer, mehd as a systemd or launchd service, a profile with a valid API key, and a thread
   that pauses at a real usage limit.
 - Put the licenses of what meh is built from in the downloads. Most ask for their notice to go along.
-- Decide if releases can report to a Sentry project of meh's. With its DSN in the
-  `MEH_SENTRY_DSN` variable, meh asks people once and [sends nothing](docs/telemetry.md)
-  before they say yes. Without it, meh never asks. That project should store no IP addresses.
 - Ask Anthropic if an app like meh may start people's own Claude Code through the Agent SDK, with
   their own subscription. meh does what its [terms](https://code.claude.com/docs/en/legal-and-compliance)
   say about running Claude Code: the program is unmodified, every way of signing in works, and signing

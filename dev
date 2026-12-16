@@ -120,7 +120,7 @@ if [ "$command" = package ]; then
   mkdir -p target/packages
   built=${CARGO_TARGET_DIR:-target}/$target/release/mehd
   trap 'rm -f "target/packages/$name"' EXIT
-  cp "$built" "target/packages/$name"
+  scripts/symbols.sh "$built" "target/packages/$name"
   if [ "$app" = windows ]; then
     scripts/package.sh --windows "target/packages/$name" target/packages
   else

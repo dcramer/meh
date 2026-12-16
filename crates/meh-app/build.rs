@@ -15,6 +15,13 @@ fn main() {
     embed_resource::compile("windows/meh.rc", [numbers, version])
         .manifest_optional()
         .unwrap();
+    identify_windows_build();
+}
+
+fn identify_windows_build() {
+    if env::var("TARGET").is_ok_and(|target| target.ends_with("-windows-gnu")) {
+        println!("cargo:rustc-link-arg-bins=-Wl,--build-id");
+    }
 }
 
 fn pack_licenses() {

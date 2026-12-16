@@ -46,6 +46,23 @@ in. There's no sampling:
 what a script says in `traceparent` about its own trace doesn't change whether meh sends
 its part.
 
+## Lines of code in a crash
+
+What people download has the names of functions, but not their files and lines. Those would make it
+several times as big. [`symbols.sh`](../scripts/symbols.sh) takes them out of each program after it's
+built, and keeps them in `target/symbols`. The release workflow gives them to Sentry with
+[`upload-symbols.sh`](../scripts/upload-symbols.sh), which stops if one of them has no lines in it.
+
+A program and its debug file have the same ID, and that's how Sentry finds the right one. Linux and
+macOS programs always have an ID. The Windows app gets one from `--build-id` in
+[`build.rs`](../crates/meh-app/build.rs).
+
+`./dev package` keeps them too, but uploads nothing. To see what would be uploaded:
+
+```
+scripts/upload-symbols.sh target/symbols --no-upload
+```
+
 ## What there is
 
 One trace covers a turn from start to finish, across devices:

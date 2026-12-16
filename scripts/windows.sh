@@ -51,7 +51,11 @@ fi
 target=$(cargo metadata --format-version 1 --locked --no-deps | sed 's/.*"target_directory":"\([^"]*\)".*/\1/')
 built="$target/$TARGET/$profile"
 mkdir -p "$target/windows"
-cp "$built/meh-app.exe" "$target/windows/"
+if [ "$profile" = release ]; then
+  scripts/symbols.sh "$built/meh-app.exe" "$target/windows/meh-app.exe"
+else
+  cp "$built/meh-app.exe" "$target/windows/"
+fi
 cp "$(find "$built/build" -path '*/x64/WebView2Loader.dll' | head -n 1)" "$target/windows/"
 echo "built $target/windows/meh-app.exe"
 [ -n "$run" ] || exit 0

@@ -49,7 +49,8 @@ if [ -n "$windows" ]; then
 fi
 
 cargo build --locked --release -p meh-app --target "$triple"
-app="$target/$triple/release/meh-app"
+app="$work/meh-app"
+scripts/symbols.sh "$target/$triple/release/meh-app" "$app"
 
 case "$name" in
   mehd-linux-*)
