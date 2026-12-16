@@ -21,7 +21,7 @@ unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE
 if [ ! -d "$copy/.git" ]; then
   mkdir -p "$copy"
   git init --quiet "$copy"
-  echo "$repo/.git/objects" > "$copy/.git/objects/info/alternates"
+  git rev-parse --path-format=absolute --git-path objects > "$copy/.git/objects/info/alternates"
 fi
 git -C "$copy" read-tree --reset -u "$tree"
 git -C "$copy" clean --force -d --quiet
