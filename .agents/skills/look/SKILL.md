@@ -1,0 +1,76 @@
+---
+name: look
+description: Opens a throwaway copy of the meh desktop app on a hidden display, uses it by clicking things by name, and takes screenshots. Use when asked to check the UI, screenshot the app, QA a screen, try something in the app, reproduce a UI bug, or ask whether a screen looks right, and after changing what people see in crates/meh-app or web/conversation, before calling it done.
+---
+
+# Look at the app
+
+Tests don't see a screen. Open the app, use it the way someone new would, and read the
+pictures. Do it before saying a change to a screen is done.
+
+## Open it, use it, close it
+
+```sh
+./dev look start                 # as someone new sees it, at the first step of setup
+./dev look start --ready         # set up, with a project called calc
+./dev look do click:Message "type:Fix it" key:enter "wait:Fix it in place" shot:asks
+./dev look see                   # what can be clicked now
+./dev look stop
+```
+
+- `./dev look` alone lists every option and step.
+- `start` builds first, and replaces the one that's open. Run it again after each change.
+- `do` prints the path of each picture, and always takes one at the end:
+  `target/look/now.png`. **Read the pictures.** That a step worked doesn't mean it looks right.
+- Click by name, not by position: `click:Continue`. It waits until that's there, and each
+  step waits until the screen is still. Give several steps to one `do`.
+- It can't reach the user's own meh, the network, or a real account. It costs nothing.
+
+What you type decides what the pretend agents do:
+
+| Message has | You get |
+| --- | --- |
+| none of these | Claude asks a question, then edits a file. Codex only edits |
+| `quick` | One sentence |
+| `long` | Headings, lists, code and a table, enough to scroll |
+| `slow` | A thread that keeps running |
+| `fail` | A turn that fails |
+
+## Before calling a screen done
+
+Go through every row the change could touch. Each one is here because a screen that had
+been called done got it wrong.
+
+| Look at it | With | Ask |
+| --- | --- | --- |
+| As someone new | `start` | Does it say what to do next, and where to get what it asks for? |
+| With one agent, then the other | `--agents claude`, `--agents codex` | Does it ask for the one you don't use? |
+| With none | `--agents none` | Is there a way on? |
+| Tall | `--size 1500x1300` | Is everything stuck at the top, with nothing below? |
+| Small | `--size 700x560` | Is anything cut off or on top of something else? |
+| Light and dark | `--look light` | Can you read it all? |
+| Empty, full and long | first thread, several, `long` | Does it still line up? |
+| Running, failed, waiting for you | `slow`, `fail`, any message | Can you tell which is which? |
+| Closed and opened again | `reopen` | Are you back where you were? |
+| By keyboard | `key:tab`, `key:enter`, `key:esc` | Can you see where you are? |
+
+Then say which rows you looked at, and which you didn't.
+
+## The Windows app
+
+This is the Linux app. The Windows one can't be used from here, so say it wasn't checked.
+`./dev run windows` opens it on the user's desktop: ask first. What differs there:
+
+- The first step also lists WSL systems.
+- The conversation is a window of its own over the app, so menus have to be cut out of it.
+- Icons are found another way, and screens are often scaled.
+
+## When it doesn't work
+
+| It says | Do |
+| --- | --- |
+| `nothing is called …` | Use a name from the list it gives. If it can be clicked and isn't in the list, give it one with `.named()` from `crates/meh-app/src/names.rs` |
+| `3 are called …` | Type more of the name, or `Remove#2` |
+| `the app closed` | Read the end of the log it prints |
+| `run ./dev setup first` | Ask the user to run `./dev setup`. It needs their password |
+| `have a network of their own` | Give the user the command it prints. It needs their password |

@@ -1,0 +1,51 @@
+# Agent Instructions
+
+## Commands
+| Task | Command |
+| --- | --- |
+| Test one module | `cargo test --locked -p mehd worker::` |
+| All tests that need no accounts | `./dev test` |
+| Conversation page: test, types | `npm test` and `npm run check` in `web/conversation` |
+| Site and docs: test, links | `npm test` and `npm run build` in `web/site` |
+| See the app | `./dev look` |
+| Lint | `cargo clippy --locked -p <crate> --all-targets` |
+
+## Leave the user's own meh alone
+- It runs on this computer: `~/.meh`, `~/.local/bin/mehd`, port 7433. Never test against it,
+  stop it or replace it without asking.
+- Try things with `./dev look`, or with `MEH_HOME` set to a folder of your own.
+- A new app doesn't update a running `mehd`. Say so when a change needs both.
+- `./dev run` opens a window on the user's screen. Ask first.
+- Tests marked `ignored` use the user's accounts and cost money. Ask first.
+
+## Git
+- Commit to `main`, one finished slice at a time. `type(scope): Subject`, then why.
+- Other sessions work in this folder too. Commit only your own files, by path, and leave
+  changes you didn't make.
+- Ask before each push. Pushing `main` publishes `web/site` to meh.tools.
+- Never push a tag, run the Release workflow or publish a release unless asked to.
+
+## Conventions
+- After changing `web/conversation/src`, run `npm run build` there and commit
+  `crates/meh-app/assets/conversation.html` with it.
+- App and `mehd` can be different versions. A new field in `crates/meh-link/src/api.rs` or
+  `crates/meh-proto` needs `#[serde(default)]`.
+- Anything clickable in the app gets a name: `.named("Remove")`.
+- Changing what `meh` does also changes its page in `web/site/src/content/docs/docs`.
+- Working notes and checklists don't go in `docs/`.
+- Before calling a screen done, look at it in the states people meet it in.
+
+## References
+| Need | File |
+| --- | --- |
+| Setup, Windows from WSL, releases | `README.md` |
+| Design, and what changed since | `docs/design.md` |
+| Animation and tone | `docs/motion.md` |
+| Traces and logs | `docs/telemetry.md` |
+| API | `web/site/src/content/docs/docs/api.mdx` |
+
+## Commit Attribution
+AI commits MUST include:
+```
+Co-Authored-By: (the agent's name and attribution byline)
+```
