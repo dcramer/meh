@@ -1,5 +1,3 @@
-// Which build to offer. Browsers say which system they're on, but not always which chip.
-
 export const BUILDS = {
   "mac-arm64": ["macOS", "Apple silicon"],
   "mac-x64": ["macOS", "Intel"],
@@ -8,17 +6,14 @@ export const BUILDS = {
   "linux-arm64": ["Linux", "arm64"],
 };
 
-/** What the browser says straight away. A phone gets the build its owner most likely needs. */
 export function guess({ userAgent, maxTouchPoints }) {
   if (/Android/.test(userAgent)) return { build: "windows-x64", phone: true };
   if (/iPhone|iPad|iPod/.test(userAgent)) return { build: "mac-arm64", phone: true };
   if (/Windows/.test(userAgent)) return { build: "windows-x64", phone: false };
-  // An iPad says it's a Mac, but no Mac has a touchscreen.
   if (/Mac/.test(userAgent)) return { build: "mac-arm64", phone: maxTouchPoints > 1 };
   return { build: /aarch64|arm64/i.test(userAgent) ? "linux-arm64" : "linux-x64", phone: false };
 }
 
-/** The same, once the browser has said which chip. Safari and Firefox never do. */
 export async function look(navigator) {
   const { build, phone } = guess(navigator);
   const system = build.split("-")[0];

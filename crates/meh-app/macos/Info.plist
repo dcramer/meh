@@ -15,7 +15,6 @@
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppTransportSecurity</key>
   <dict>
-    <!-- Preview shows dev servers, which rarely have a certificate. -->
     <key>NSAllowsArbitraryLoadsInWebContent</key><true/>
     <key>NSAllowsLocalNetworking</key><true/>
   </dict>

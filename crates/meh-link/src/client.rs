@@ -1,5 +1,3 @@
-//! Talks to a gateway: used by apps, the `meh` CLI, and workers' links.
-
 use crate::{
     api::{
         Challenge, DEFAULT_PORT, Moved, PairFinish, PairFinished, PairStart, PairStarted, Problem,
@@ -20,11 +18,8 @@ use std::{
 use tokio::sync::Mutex;
 use tracing::{Instrument, field::Empty};
 
-/// A gateway this device has paired with. Safe to keep in a plain file: it says
-/// whom to trust, and gives nothing away.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Paired {
-    /// This device's own ID.
     pub device: DeviceId,
     pub gateway: DeviceId,
     pub gateway_key: PublicKey,
@@ -34,7 +29,6 @@ pub struct Paired {
 }
 
 impl Moved {
-    /// How `device` belongs to it.
     pub fn paired(&self, device: DeviceId) -> Paired {
         Paired {
             device,
@@ -48,17 +42,14 @@ impl Moved {
 }
 
 impl Paired {
-    /// The same device, with the gateway its own one says took over.
     pub fn with(&self, moved: &Moved) -> Self {
         let mut new = moved.paired(self.device);
-        // An app that carries this link over SSH goes on doing that (GW22).
         let carried = self.addresses.iter();
         let carried = carried.filter(|address| address.starts_with("127."));
         new.addresses.extend(carried.cloned());
         new
     }
 
-    /// Where this gateway is, for a device that looks for it somewhere else.
     pub fn moved(&self) -> Moved {
         let all = self.addresses.iter();
         let outside: Vec<_> = all.filter(|a| !a.starts_with("127.")).cloned().collect();
@@ -99,11 +90,8 @@ pub enum ClientError {
 type Result<T> = std::result::Result<T, ClientError>;
 
 const CONNECT: Duration = Duration::from_secs(5);
-/// Streams send something at least every 15 seconds. This long without anything
-/// means the connection is dead, even if the system hasn't noticed.
 const SILENCE: Duration = Duration::from_secs(40);
 
-/// Whether anything listens at one of these. Says nothing about what it is.
 pub async fn can_reach(addresses: &[String]) -> bool {
     const REACH: Duration = Duration::from_secs(3);
     for address in addresses {
@@ -119,7 +107,6 @@ fn http(tls: rustls::ClientConfig) -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .tls_backend_preconfigured(tls)
         .https_only(true)
-        // Gateways are on your own network. A proxy would see an unknown certificate.
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(CONNECT)
@@ -139,8 +126,6 @@ fn failed(error: &reqwest::Error, address: &str) -> ClientError {
     ClientError::Lost
 }
 
-/// Whether [`tls`] refused the certificate, however deep that's buried. An
-/// `io::Error` doesn't give what it wraps as its source, so both have to be tried.
 fn refused_certificate(error: &(dyn std::error::Error + 'static)) -> bool {
     use rustls::{CertificateError::ApplicationVerificationFailure, Error::InvalidCertificate};
     let wrapped = error
@@ -178,7 +163,6 @@ async fn check(response: Response) -> Result<Response> {
     })
 }
 
-/// Send a request, in a span of its own that the gateway carries on.
 async fn send(
     request: reqwest::RequestBuilder,
     method: &Method,
@@ -223,8 +207,6 @@ async fn send(
     result.map_err(|error| failed(&error, address))
 }
 
-/// `/v1/threads/0abc/log?after=3` becomes `/v1/threads/{thread}/log`, so the same
-/// requests have the same name.
 fn template(path: &str) -> String {
     let path = path.split('?').next().unwrap_or_default();
     let mut out = String::new();
@@ -242,7 +224,6 @@ fn template(path: &str) -> String {
     out
 }
 
-/// Without a token, for what comes before having one.
 async fn post<T: DeserializeOwned>(
     http: &reqwest::Client,
     address: &str,
@@ -257,7 +238,6 @@ async fn post<T: DeserializeOwned>(
     read(send(request, &Method::POST, address, path).await?).await
 }
 
-/// `192.168.1.24`, `atlas:7433` and a pasted `https://atlas:7433/` all work.
 pub fn read_address(text: &str) -> String {
     let text = text.split_once('#').map_or(text, |(address, _)| address);
     let text = text
@@ -265,7 +245,6 @@ pub fn read_address(text: &str) -> String {
         .trim_start_matches("https://")
         .trim_end_matches('/');
     let has_port = match text.rsplit_once(':') {
-        // Bare IPv6 addresses are full of colons.
         Some((host, port)) => {
             port.parse::<u16>().is_ok() && (!host.contains(':') || host.ends_with(']'))
         }
@@ -278,14 +257,10 @@ pub fn read_address(text: &str) -> String {
     }
 }
 
-/// A link that has the code in it too, so there's one thing to pass on. What's after the
-/// `#` isn't sent to anyone, even if it's opened in a browser.
 pub fn invitation(address: &str, code: &str) -> String {
     format!("https://{address}/#{code}")
 }
 
-/// The address, and the code if it's there, in whatever somebody pasted: a link, an
-/// address, or everything a command printed.
 pub fn read_invitation(text: &str) -> Option<(String, Option<Code>)> {
     let words = || text.split_whitespace();
     let is_code = |word: &&str| word.parse::<Code>().is_ok() && *word == word.to_uppercase();
@@ -298,8 +273,6 @@ pub fn read_invitation(text: &str) -> Option<(String, Option<Code>)> {
     Some((read_address(link), inside.parse().ok().or_else(beside)))
 }
 
-/// Join the gateway at `address`, such as `192.168.1.24:7433`. `own_code` is for a
-/// code this device made up and showed.
 pub async fn pair(
     address: &str,
     code: &Code,
@@ -343,7 +316,6 @@ pub struct Client(Arc<Inner>);
 
 struct Inner {
     paired: Paired,
-    /// Where the gateway may be. The one that last worked comes first.
     addresses: std::sync::Mutex<Vec<String>>,
     key: DeviceKey,
     http: reqwest::Client,
@@ -369,13 +341,10 @@ impl Client {
         &self.0.paired
     }
 
-    /// Where the gateway may be, the likeliest first.
     pub fn addresses(&self) -> Vec<String> {
         self.0.addresses.lock().unwrap().clone()
     }
 
-    /// The gateway says where it can be reached, and that changes with the network it's
-    /// on. Answers with every address worth keeping, if there's a new one.
     pub fn learn(&self, state: &State) -> Option<Vec<String>> {
         let gateway = state
             .devices
@@ -388,7 +357,6 @@ impl Client {
         Some(all)
     }
 
-    /// Sign something as this device.
     pub fn key(&self) -> &DeviceKey {
         &self.0.key
     }
@@ -402,7 +370,6 @@ impl Client {
         read(self.request(Method::POST, path, Some(body)).await?).await
     }
 
-    /// Something that isn't JSON, with its type.
     pub async fn bytes(&self, path: &str) -> Result<(String, Vec<u8>)> {
         let response = check(self.request(Method::GET, path, None).await?).await?;
         let kind = response
@@ -414,8 +381,6 @@ impl Client {
         Ok((kind, body.to_vec()))
     }
 
-    /// Read a stream of JSON messages. It ends with an error when the connection is
-    /// lost, and never by itself.
     pub async fn stream<T: DeserializeOwned>(&self, path: &str) -> Result<Stream<T>> {
         let response = check(self.request(Method::GET, path, None).await?).await?;
         Ok(Stream {
@@ -432,10 +397,7 @@ impl Client {
                 .request_at(&address, method.clone(), path, body.clone())
                 .await
             {
-                // Nothing was sent, so trying the next address can't do it twice.
                 Err(error @ ClientError::Unreachable { .. }) => last = Some(error),
-                // Another computer has that address now. It matters only if there's
-                // nowhere else the gateway could turn up.
                 Err(error @ ClientError::WrongGateway { .. }) => last = last.or(Some(error)),
                 Ok(response) => {
                     self.found_at(&address);
@@ -475,7 +437,6 @@ impl Client {
                     .body(body.clone());
             }
             let response = send(request, &method, address, path).await?;
-            // The gateway restarted, or the token just ran out.
             if response.status() != StatusCode::UNAUTHORIZED || fresh {
                 return Ok(response);
             }
@@ -483,7 +444,6 @@ impl Client {
         }
     }
 
-    /// Prove we hold our key, for a token that lasts minutes (T5).
     async fn token(&self, address: &str, fresh: bool) -> Result<String> {
         let mut held = self.0.token.lock().await;
         if let Some((token, until)) = held.as_ref().filter(|_| !fresh)
@@ -501,7 +461,6 @@ impl Client {
             signature,
         };
         let token: Token = post(http, address, "/v1/token", &sign_in).await?;
-        // Renewed early, so it can't run out between checking it and using it.
         let life = Duration::from_millis(token.expires_in_ms).mul_f32(0.8);
         *held = Some((token.token.clone(), Instant::now() + life));
         Ok(token.token)
@@ -529,8 +488,6 @@ impl<T: DeserializeOwned> Stream<T> {
     }
 }
 
-/// Take the next Server-Sent Event's data from the front of `buffer`. Comments,
-/// which keep the connection alive, are skipped.
 fn take_message(buffer: &mut Vec<u8>) -> Option<Vec<u8>> {
     loop {
         let end = buffer.windows(2).position(|pair| pair == b"\n\n")?;
@@ -546,7 +503,6 @@ fn take_message(buffer: &mut Vec<u8>) -> Option<Vec<u8>> {
     }
 }
 
-/// The address that works, what the gateway says, then what it said before.
 fn merge(held: &[String], told: &[String]) -> Option<Vec<String>> {
     if told.iter().all(|address| held.contains(address)) {
         return None;
@@ -557,7 +513,6 @@ fn merge(held: &[String], told: &[String]) -> Option<Vec<String>> {
             all.push(address.clone());
         }
     }
-    // A laptop sees many networks.
     all.truncate(8);
     Some(all)
 }
@@ -609,7 +564,6 @@ mod tests {
             format!(
                 "{link}\n\nPaste that link into meh on another device.\nmeh join 10.0.0.2:7433"
             ),
-            // As older versions show them, in one go or typed over.
             "https://10.0.0.2:7433 K7Q4M2".into(),
             "K7Q4M2 https://10.0.0.2:7433".into(),
             "10.0.0.2 K7Q4M2".into(),

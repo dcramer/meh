@@ -1,8 +1,3 @@
-//! Globally unique, time-ordered IDs (GW13).
-//!
-//! These are ULIDs: 48 bits of milliseconds, then 80 random bits, written as 26
-//! Crockford base32 characters. Any gateway or worker can make one without asking.
-
 use std::{fmt, str::FromStr};
 
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -22,7 +17,6 @@ fn encode(mut value: u128) -> String {
 }
 
 fn decode(text: &str) -> Result<u128, InvalidId> {
-    // 26 characters hold 130 bits, so the first may only carry three.
     if text.len() != LEN || text.as_bytes()[0] > b'7' {
         return Err(InvalidId);
     }
@@ -87,7 +81,6 @@ macro_rules! ids {
 }
 
 ids! {
-    /// Anything paired: a computer or an app.
     DeviceId,
     ProjectId,
     ProfileId,
@@ -95,9 +88,7 @@ ids! {
     ThreadId,
     MessageId,
     QuestionId,
-    /// Something a thread waits for between turns.
     WaitId,
-    /// A large block kept on the worker that made it (TC5).
     BlobId,
 }
 

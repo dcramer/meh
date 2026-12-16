@@ -1,16 +1,7 @@
 #!/bin/sh
-# Installs mehd for your user, then sets this computer up.
-#
-#   curl -fsSL https://meh.tools/install | sh -s -- --gateway --code K7Q4M2
-#   curl -fsSL https://meh.tools/install | sh -s -- --join 192.168.1.24 --code K7Q4M2
-#
-# With neither, it only installs, or updates what's here. It never uses sudo, and puts
-# nothing outside your home folder. Every download is checked against a list signed with
-# meh's key.
 
 set -eu
 
-# scripts/release.sh puts the key in.
 KEY='@KEY@'
 RELEASES="${MEH_RELEASES:-https://meh.tools/releases}"
 BIN="${MEH_BIN:-$HOME/.local/bin}"
@@ -19,7 +10,6 @@ say() { printf 'meh: %s\n' "$*"; }
 fail() { printf 'meh: %s\n' "$*" >&2; exit 1; }
 get() { curl -fsSL --proto-redir '=https' --retry 2 -o "$2" "$1" || fail "couldn't download $1"; }
 
-# All of it is in here, so half a download of this script does nothing.
 main() {
   action=''
   address=''
@@ -68,7 +58,6 @@ main() {
   printf -- '-----BEGIN PUBLIC KEY-----\n%s\n-----END PUBLIC KEY-----\n' "$KEY" | fold -w 64 > "$folder/key.pem"
   openssl dgst -sha256 -verify "$folder/key.pem" -signature "$folder/release.txt.sig" \
     "$folder/release.txt" > /dev/null 2>&1 || fail "the signature is wrong, so nothing was installed"
-  # The list says which version it's for, so an old one can't pass for the latest.
   [ "$(head -n 1 "$folder/release.txt")" = "mehd $version" ] || fail "the release isn't $version, so nothing was installed"
   expected=$(awk -v file="$file" '$2 == file { print $1 }' "$folder/release.txt")
   [ -n "$expected" ] || fail "there's no mehd $version for $name $shown"
@@ -77,7 +66,6 @@ main() {
 
   mkdir -p "$BIN"
   chmod 755 "$folder/mehd"
-  # A rename, because a program that's running can't be written to.
   cp "$folder/mehd" "$BIN/mehd.new"
   mv -f "$BIN/mehd.new" "$BIN/mehd"
   ln -sf mehd "$BIN/meh"
@@ -90,7 +78,6 @@ main() {
     gateway) set -- gateway ;;
     join) set -- join "$address" ;;
     *)
-      # Set up before, so it carries on as the new version.
       if "$BIN/meh" start 2> /dev/null; then return; fi
       say "installed. Next, run: meh gateway, or meh join <address>"
       return
@@ -100,7 +87,6 @@ main() {
   "$BIN/meh" "$@"
 }
 
-# Says how to get it, and leaves installing it to you.
 need() {
   command -v "$1" > /dev/null 2>&1 && return
   for manager in 'apt-get:sudo apt-get install' 'dnf:sudo dnf install' 'pacman:sudo pacman -S' 'apk:sudo apk add' \

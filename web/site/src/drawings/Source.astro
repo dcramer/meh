@@ -1,5 +1,4 @@
 ---
-// Where to read more: paths in the repository. docs.test.js checks that they're there.
 const { files } = Astro.props;
 const at = (path) => `https://github.com/dcramer/meh/${/\.\w+$/.test(path) ? "blob" : "tree"}/main/${path}`;
 ---

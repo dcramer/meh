@@ -1,23 +1,15 @@
-//! What a profile has left, as its agent reported it.
-//!
-//! Windows are stored by whatever name and length the agent gives (Q3). Nothing
-//! here is ever guessed: no reading means "not reported".
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Reading {
-    /// The agent's ID for the limit. Some apply to one model only (MS6).
     pub limit: String,
     pub window: String,
     pub used_percent: f64,
     pub resets_at_ms: Option<u64>,
-    /// When the agent said so, for "as of 2 hours ago" (Q4).
     pub as_of_ms: u64,
 }
 
 impl Reading {
-    /// `None` once the window has reset, because the old number no longer holds.
     pub fn left_percent(&self, now_ms: u64) -> Option<f64> {
         if self.resets_at_ms.is_some_and(|at| at <= now_ms) {
             return None;
@@ -26,7 +18,6 @@ impl Reading {
     }
 }
 
-/// Name a window by its length, for "71% of 5-hour left" (V11).
 pub fn window_name(minutes: u64) -> String {
     const HOUR: u64 = 60;
     const DAY: u64 = 24 * HOUR;

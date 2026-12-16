@@ -1,8 +1,4 @@
 ---
-// Who says what to whom, from top to bottom. On a phone it's a list.
-//
-// A step is { from, to, say }, or { at, do } for something one of them does alone.
-// { later } is a pause in between.
 const { actors, steps, caption } = Astro.props;
 const place = (name) => {
   const at = actors.indexOf(name);

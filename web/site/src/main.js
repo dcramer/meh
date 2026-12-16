@@ -1,13 +1,12 @@
 import { offer } from "./download.js";
 import { draw } from "./face.js";
 
-const NARROW = 820; // Also in style.css.
+const NARROW = 820;
 
 const FACES = {
   night: {
     kind: "moon",
     place: (w, h) => (w > NARROW ? [w * 0.765, h * 0.5, Math.min(h * 0.475, w * 0.31)] : [w * 0.56, Math.min(w * 0.52, 310), Math.min(w * 0.43, 260)]),
-    // Across and down, as parts of the width and height, then a size.
     stars: (w) =>
       w > NARROW
         ? [[0.31, 0.12, 11], [0.44, 0.24, 6], [0.2, 0.2, 5], [0.415, 0.065, 5], [0.43, 0.84, 9], [0.36, 0.93, 5], [0.12, 0.9, 6], [0.965, 0.07, 8]]
@@ -24,7 +23,7 @@ let time;
 let face;
 
 function show() {
-  const now = tellTime(); // In index.astro, so it can run before the first paint.
+  const now = tellTime();
   if (now === time) return;
   time = now;
   face?.stop();

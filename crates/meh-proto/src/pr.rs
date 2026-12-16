@@ -1,6 +1,3 @@
-//! A pull request in full, for the Changes panel. Threads carry only the short form
-//! in [`crate::event::PullRequest`].
-
 use crate::event::{Checks, PrState, PullRequest};
 use serde::{Deserialize, Serialize};
 
@@ -41,7 +38,6 @@ pub struct Comment {
     pub id: String,
     pub author: String,
     pub body: String,
-    /// Where it was left, if it's on a line of code.
     pub path: Option<String>,
     pub line: Option<u64>,
     pub resolved: bool,
@@ -52,9 +48,7 @@ pub struct Comment {
 pub enum Mergeable {
     Yes,
     Conflicts,
-    /// Checks or reviews the repository requires are missing.
     Blocked,
-    /// GitHub is still working it out.
     Unknown,
 }
 
@@ -66,12 +60,10 @@ pub struct PrDetail {
     pub branch: String,
     pub state: PrState,
     pub checks: Vec<Check>,
-    /// Each person's latest.
     pub reviews: Vec<Review>,
     pub comments: Vec<Comment>,
     pub mergeable: Mergeable,
     pub changes_requested: bool,
-    /// Opened from this computer's GitHub account, which so can't approve it.
     #[serde(default)]
     pub yours: bool,
 }
@@ -100,7 +92,6 @@ impl PrDetail {
         }
     }
 
-    /// What's new since `old`, one sentence each (FN3).
     pub fn news(&self, old: Option<&Self>) -> Vec<String> {
         let number = self.number;
         let Some(old) = old else {
@@ -131,7 +122,6 @@ impl PrDetail {
             news.push(match review.verdict {
                 Verdict::Approved => format!("{author} approved #{number}."),
                 Verdict::ChangesRequested => format!("{author} asked for changes on #{number}."),
-                // An empty one only wraps comments, which are listed below.
                 Verdict::Commented if review.body.is_empty() => continue,
                 Verdict::Commented => format!("{author} commented on #{number}."),
             });
@@ -144,7 +134,6 @@ impl PrDetail {
             );
             news.push(format!("{} left a comment on {on}.", comment.author));
         }
-        // Said once, when they're all in, rather than check by check.
         let (before, now) = (old.checks_state(), self.checks_state());
         if before != now {
             let failed: Vec<_> = self

@@ -1,8 +1,3 @@
-//! What a thread looks like in the sidebar, worked out from its events.
-//!
-//! The worker, the index and every app fold events through [`Summary::apply`], so
-//! they can't disagree about what state a thread is in.
-
 use crate::{
     event::{
         Archived, Checks, Event, EventKind, ModelChoice, PrState, PullRequest, TurnEnd, Usage, Wait,
@@ -11,7 +6,6 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
-/// One mark per state, everywhere (V7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mark {
@@ -20,7 +14,6 @@ pub enum Mark {
     Failed,
     Done,
     Paused,
-    /// For something other than you, holding nothing up meanwhile (WT3).
     Waiting,
     Idle,
 }
@@ -34,10 +27,8 @@ pub struct Summary {
     pub parent: Option<ThreadId>,
     pub running: bool,
     pub question: Option<QuestionId>,
-    /// When the oldest thing still waiting on you was asked (NV3).
     pub waiting_since_ms: Option<u64>,
     pub paused_until_ms: Option<u64>,
-    /// Whether it picks up by itself then, or you said not to.
     pub auto_resume: bool,
     pub failed: bool,
     pub pr: Option<PullRequest>,
@@ -49,13 +40,10 @@ pub struct Summary {
     pub archived: Option<Archived>,
     #[serde(default)]
     pub archived_at_ms: Option<u64>,
-    /// You brought it back, and nothing has happened in it since.
     #[serde(default)]
     pub restored: bool,
-    /// You or another agent said something that it hasn't started on yet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub due: bool,
-    /// What it waits for between turns.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waits: Vec<Wait>,
 }
@@ -109,7 +97,6 @@ impl Summary {
         })
     }
 
-    /// Events already seen are ignored, so catching up twice does no harm.
     pub fn apply(&mut self, event: &Event) -> Result<(), ApplyError> {
         if event.seq <= self.seq {
             return Ok(());
@@ -149,9 +136,7 @@ impl Summary {
             EventKind::TurnFinished { end, usage } => {
                 self.running = false;
                 self.failed = matches!(end, TurnEnd::Failed { .. });
-                // It may never have started.
                 self.due &= !self.failed;
-                // Some agents ask and end their turn. Your answer then starts the next.
                 if *end != TurnEnd::Finished {
                     self.stop_waiting();
                 }
@@ -175,11 +160,9 @@ impl Summary {
                 self.restore();
                 self.restored = true;
             }
-            // Talking to an archived thread brings it back.
             EventKind::UserMessage { .. } => {
                 self.restore();
                 self.due = true;
-                // The agent isn't waiting anymore, and this is what it hears instead.
                 if !self.running {
                     self.stop_waiting();
                 }
@@ -196,8 +179,6 @@ impl Summary {
         Ok(())
     }
 
-    /// Only a question is amber, and only a failure or a change request is red
-    /// (NY1, FN3).
     pub fn mark(&self) -> Mark {
         if self.question.is_some() {
             return Mark::NeedsYou;

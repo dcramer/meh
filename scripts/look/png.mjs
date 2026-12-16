@@ -1,6 +1,5 @@
 import { crc32, deflateSync } from 'node:zlib';
 
-/** A picture from its rows: a zero, then red, green and blue for each dot. */
 export function png(width, height, rows) {
   const part = (kind, body) => {
     const named = Buffer.concat([Buffer.from(kind), body]);

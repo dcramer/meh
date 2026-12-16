@@ -12,7 +12,7 @@ export default defineConfig({
       title: "meh",
       description: "How meh works, and how to use it.",
       customCss: ["./src/docs.css"],
-      expressiveCode: { defaultProps: { frame: "none" } }, // No pretend windows around commands.
+      expressiveCode: { defaultProps: { frame: "none" } },
       head: [{ tag: "link", attrs: { rel: "icon", href: "data:," } }],
       plugins: [linksValidator()],
       sidebar: [

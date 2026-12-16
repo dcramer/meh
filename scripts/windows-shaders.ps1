@@ -1,5 +1,3 @@
-# Compiles GPUI's shaders with the compiler that comes with Windows. scripts/windows.sh
-# runs this from WSL: windows-shaders.ps1 <shaders.hlsl> <folder>
 param([string]$Source, [string]$To)
 $ErrorActionPreference = "Stop"
 Add-Type -TypeDefinition @"

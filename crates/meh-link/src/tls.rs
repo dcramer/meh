@@ -1,8 +1,3 @@
-//! TLS with certificates that are remembered rather than issued (T1, T3).
-//!
-//! A gateway makes its own certificate. Everything that pairs with it remembers
-//! that certificate's fingerprint, and refuses any other from then on.
-
 use crate::{keys::write_private, pairing::Fingerprint};
 use rustls::{
     CertificateError, ClientConfig, DigitallySignedStruct, DistinguishedName, Error, ServerConfig,
@@ -31,7 +26,6 @@ pub struct GatewayCertificate {
 impl GatewayCertificate {
     pub fn generate() -> io::Result<Self> {
         let key = rcgen::KeyPair::generate().map_err(io::Error::other)?;
-        // The name isn't checked. The fingerprint is what identifies a gateway.
         let mut params = rcgen::CertificateParams::new(vec!["gateway.meh".to_owned()])
             .map_err(io::Error::other)?;
         params.not_before = rcgen::date_time_ymd(2025, 1, 1);
@@ -44,7 +38,6 @@ impl GatewayCertificate {
         })
     }
 
-    /// Read it from `dir`, making one the first time.
     pub fn load_or_create(dir: &Path) -> io::Result<Self> {
         let (certificate_path, key_path) = (dir.join("gateway.crt"), dir.join("gateway.key"));
         match (fs::read(&certificate_path), fs::read(&key_path)) {
@@ -60,8 +53,6 @@ impl GatewayCertificate {
                 write_private(&certificate_path, new.certificate.as_ref())?;
                 Ok(new)
             }
-            // Half of it is missing. A new one would lock out every paired device,
-            // so that has to be somebody's decision.
             (Err(error), _) | (_, Err(error)) => Err(error),
         }
     }
@@ -78,11 +69,7 @@ impl GatewayCertificate {
     }
 }
 
-/// An HTTP client for everything that isn't a gateway, trusting what this computer
-/// trusts.
 pub fn internet() -> reqwest::ClientBuilder {
-    // reqwest looks for a process-wide provider here. A second install is refused,
-    // and it's the same one anyway.
     let _ = provider().as_ref().clone().install_default();
     reqwest::Client::builder()
 }
@@ -97,8 +84,6 @@ fn provider() -> Arc<CryptoProvider> {
 #[derive(Debug)]
 enum Trust {
     Pinned(Fingerprint),
-    /// Only for pairing: take any certificate, and note which one it was. Pairing
-    /// then proves whether it was the right one.
     Noting(Arc<OnceLock<Fingerprint>>),
 }
 
@@ -120,11 +105,9 @@ impl ServerCertVerifier for Verifier {
         let seen = fingerprint(certificate);
         let expected = match &self.trust {
             Trust::Pinned(expected) => expected,
-            // A second connection in the same pairing must see the same one.
             Trust::Noting(noted) => noted.get_or_init(|| seen),
         };
         if *expected != seen {
-            // Not the gateway this device paired with.
             return Err(Error::InvalidCertificate(
                 CertificateError::ApplicationVerificationFailure,
             ));
@@ -141,7 +124,6 @@ impl ServerCertVerifier for Verifier {
         Err(Error::General("meh only uses TLS 1.3".to_owned()))
     }
 
-    /// Certificates are public, so this is what shows the other side holds the key.
     fn verify_tls13_signature(
         &self,
         message: &[u8],
@@ -170,13 +152,10 @@ fn client(trust: Trust) -> Result<ClientConfig, Error> {
         .with_no_client_auth())
 }
 
-/// For a gateway this device has paired with.
 pub fn pinned(expected: Fingerprint) -> Result<ClientConfig, Error> {
     client(Trust::Pinned(expected))
 }
 
-/// For pairing only. The second value is the certificate that was seen, once
-/// connected. Send nothing private until pairing has succeeded.
 pub fn noting() -> Result<(ClientConfig, Arc<OnceLock<Fingerprint>>), Error> {
     let noted = Arc::new(OnceLock::new());
     Ok((client(Trust::Noting(noted.clone()))?, noted))
@@ -187,7 +166,6 @@ mod tests {
     use super::*;
     use rustls::{ClientConnection, ServerConnection};
 
-    /// Shake hands in memory.
     fn connect(client: ClientConfig, server: ServerConfig) -> Result<(), Error> {
         let name = ServerName::try_from("192.168.1.24").unwrap();
         let mut client = ClientConnection::new(Arc::new(client), name)?;
@@ -226,7 +204,6 @@ mod tests {
             GatewayCertificate::generate().unwrap(),
             GatewayCertificate::generate().unwrap(),
         );
-        // rustls refuses to serve a mismatched pair, so build one that lies.
         let signer = aws_lc_rs::sign::any_supported_type(&other.key).unwrap();
         let lying = rustls::sign::CertifiedKey::new(vec![ours.certificate.clone()], signer);
         let server = ServerConfig::builder_with_provider(provider())

@@ -1,10 +1,3 @@
-//! Pairing a device with a gateway, using a one-time code (GW15, T4, T8).
-//!
-//! Both sides know a short code. SPAKE2 turns it into a strong key without
-//! revealing anything to guess against. Each side then proves it has that key,
-//! over everything that matters: who is joining, and the certificate each side
-//! sees. If someone sits in between, the certificates differ and the proof fails.
-
 use crate::keys::PublicKey;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use hkdf::Hkdf;
@@ -15,7 +8,6 @@ use sha2::Sha256;
 use spake2::{Ed25519Group, Identity, Password, Spake2};
 use std::{fmt, str::FromStr};
 
-/// No 0/O or 1/I/L, because people type these.
 const ALPHABET: &[u8; 31] = b"23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 const CODE_LEN: usize = 6;
 pub const CODE_LIFETIME_MS: u64 = 10 * 60 * 1000;
@@ -37,7 +29,6 @@ pub enum PairError {
 impl Code {
     pub fn generate() -> Self {
         let pick = |_| loop {
-            // Throw away values that would make some characters likelier.
             let byte = rand::random::<u8>() as usize;
             if byte < ALPHABET.len() * 8 {
                 return ALPHABET[byte % ALPHABET.len()] as char;
@@ -46,7 +37,6 @@ impl Code {
         Self((0..CODE_LEN).map(pick).collect())
     }
 
-    /// For showing to a person. Never log it.
     pub fn reveal(&self) -> &str {
         &self.0
     }
@@ -71,15 +61,12 @@ impl FromStr for Code {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeviceKind {
-    /// Runs mehd.
     Computer,
     App,
     Phone,
-    /// Something you wrote for the API (AU5).
     Script,
 }
 
-/// Who is joining.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Introduction {
     pub id: DeviceId,
@@ -88,20 +75,16 @@ pub struct Introduction {
     pub kind: DeviceKind,
 }
 
-/// The gateway being joined.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Welcome {
     pub gateway: DeviceId,
     pub key: PublicKey,
     pub name: String,
-    /// What the new device is listed as, when its own name was taken.
     pub you_are: Option<String>,
 }
 
-/// SHA-256 of a gateway's certificate.
 pub type Fingerprint = [u8; 32];
 
-/// Bytes as base64 in JSON.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bytes(pub Vec<u8>);
 
@@ -126,8 +109,6 @@ fn sides(code: &Code) -> (Password, Identity, Identity) {
     )
 }
 
-/// What both sides sign off on. Each part is length-prefixed, so no two different
-/// sets of parts look the same.
 fn proof(
     shared: &[u8],
     side: &str,
@@ -156,13 +137,11 @@ fn json(value: &impl Serialize) -> Vec<u8> {
     serde_json::to_vec(value).expect("these types always serialize")
 }
 
-/// The joining side.
 pub struct Joining {
     spake: Spake2<Ed25519Group>,
     sent: Vec<u8>,
 }
 
-/// Waiting for the gateway to prove that it knew the code too.
 pub struct Proving {
     shared: Vec<u8>,
     messages: [Vec<u8>; 2],
@@ -171,7 +150,6 @@ pub struct Proving {
 }
 
 impl Joining {
-    /// Returns the first message to send.
     pub fn start(code: &Code) -> (Self, Bytes) {
         let (password, device, gateway) = sides(code);
         let (spake, sent) = Spake2::<Ed25519Group>::start_a(&password, &device, &gateway);
@@ -184,7 +162,6 @@ impl Joining {
         )
     }
 
-    /// `seen` is the certificate this side is actually connected to.
     pub fn prove(
         self,
         reply: &Bytes,
@@ -218,7 +195,6 @@ impl Joining {
 }
 
 impl Proving {
-    /// Check the gateway's side. Only then is it safe to remember its certificate.
     pub fn check(self, welcome: &Welcome, confirmation: &Bytes) -> Result<(), PairError> {
         let [first, second] = &self.messages;
         let parts = [self.introduction.as_slice(), &json(welcome)];
@@ -228,16 +204,13 @@ impl Proving {
     }
 }
 
-/// A code the gateway is willing to accept. It keeps one at a time.
 pub struct Offer {
     code: Code,
     expires_ms: u64,
     tries: u8,
-    /// Shown by the device that's joining, not by the gateway or an app.
     from_device: bool,
 }
 
-/// The gateway's side of one attempt.
 pub struct Attempt {
     shared: Vec<u8>,
     messages: [Vec<u8>; 2],
@@ -253,7 +226,6 @@ impl Offer {
         }
     }
 
-    /// For a code the joining device made up itself.
     pub fn from_device(code: Code, now_ms: u64) -> Self {
         Self {
             from_device: true,
@@ -265,8 +237,6 @@ impl Offer {
         now_ms < self.expires_ms && self.tries < MAX_TRIES
     }
 
-    /// Answer a joining device. This counts as a try whether or not it's
-    /// finished, so giving up halfway doesn't buy more guesses.
     pub fn answer(
         &mut self,
         first: &Bytes,
@@ -286,8 +256,6 @@ impl Offer {
 }
 
 impl Attempt {
-    /// Check the device, and only then prove our side. A device that guessed
-    /// wrong learns nothing. The caller must drop the [`Offer`] on success.
     pub fn accept(
         self,
         own: Fingerprint,
@@ -374,7 +342,6 @@ mod tests {
         let (joining, first) = Joining::start(&code);
         let (attempt, reply) = Offer::new(code, 0).answer(&first, false, 1).unwrap();
         let intro = introduction();
-        // The device is connected to the middle's certificate, not the gateway's.
         let (_, confirmation) = joining.prove(&reply, [9; 32], &intro).unwrap();
         let result = attempt.accept(CERT, &intro, &confirmation, &welcome());
         assert_eq!(result, Err(PairError::Mismatch));

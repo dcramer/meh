@@ -1,17 +1,4 @@
 #!/bin/sh
-# Builds the desktop app and packs it with the mehd it installs:
-#
-#   scripts/package.sh <mehd-system-chip> <folder>
-#   scripts/package.sh --windows <mehd-linux-x64> <folder>
-#
-# The first packs for the system that mehd is for, and has to run there: a .deb and a
-# .tar.gz on Linux, a .dmg on macOS. The second makes the Windows installer, on Linux, and
-# needs makensis. Its mehd is for WSL.
-#
-# ./dev package builds the mehd too, and calls this.
-#
-# Without a certificate, macOS and Windows warn people about the app. For macOS, name one in
-# MAC_IDENTITY, and in MAC_NOTARY what notarytool should use: --keychain-profile <name>.
 
 set -eu
 cd "$(dirname "$0")/.."
@@ -35,7 +22,6 @@ case "$name" in
 esac
 chip=${name##*-}
 version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-# One that was linked wrong crashes when it starts, and nothing else would notice.
 if [ "$name" = mehd-darwin-x64 ] && ! arch -x86_64 /usr/bin/true 2> /dev/null; then
   echo "can't try $name here, because this Mac has no Rosetta"
 else
@@ -71,7 +57,6 @@ case "$name" in
     for size in 48 128 256 512; do
       install -D -m 644 "$icons/$size.png" "$root/usr/share/icons/hicolor/${size}x$size/apps/meh.png"
     done
-    # Vulkan is looked for when it starts, so nothing else would say it's needed.
     glibc=$(objdump -T "$app" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n 1 | cut -d _ -f 2)
     mkdir "$root/DEBIAN"
     cat > "$root/DEBIAN/control" << CONTROL
@@ -88,7 +73,6 @@ Homepage: https://meh.tools
 Description: Run coding agents on your computers
 CONTROL
     dpkg-deb --root-owner-group -Zxz --build "$root" "$to/meh-linux-$chip.deb" > /dev/null
-    # For everything else: the same two programs, to put where you like.
     mkdir "$work/meh"
     cp "$root/usr/lib/meh/"* "$icons/512.png" "$work/meh/"
     mv "$work/meh/512.png" "$work/meh/meh.png"
@@ -102,7 +86,6 @@ CONTROL
     chmod 755 "$bundle/MacOS/"*
     cp "$icons/meh.icns" "$bundle/Resources/"
     sed "s/@VERSION@/$version/" crates/meh-app/macos/Info.plist > "$bundle/Info.plist"
-    # Inside first: the app's signature covers what's in it. A dash signs it as nobody's.
     for part in "$bundle/MacOS/$name" "$work/disk/meh.app"; do
       if [ -n "${MAC_IDENTITY:-}" ]; then
         codesign --force --options runtime --timestamp --sign "$MAC_IDENTITY" "$part"

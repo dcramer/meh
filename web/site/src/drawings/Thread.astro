@@ -1,6 +1,4 @@
 ---
-// A real thread, as the app draws it. The pictures are of `npm run dev` in web/conversation,
-// 700 pixels wide at twice the size, with one of its threads chosen by name.
 import { Image } from "astro:assets";
 const { name, alt } = Astro.props;
 const all = import.meta.glob("../pictures/*.png", { eager: true });

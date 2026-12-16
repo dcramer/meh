@@ -1,6 +1,3 @@
-//! What side-panel tools show (PX4). They describe views with these parts, and each
-//! app draws them its own way, so a tool written once works everywhere.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -16,18 +13,15 @@ pub enum View {
     Text {
         text: String,
     },
-    /// Secondary text, such as how old a number is.
     Quiet {
         text: String,
     },
-    /// Name and value pairs.
     Facts {
         rows: Vec<(String, String)>,
     },
     Rows {
         rows: Vec<Row>,
     },
-    /// A unified diff, as git prints it.
     Diff {
         path: String,
         text: String,
@@ -39,20 +33,17 @@ pub enum View {
     Buttons {
         buttons: Vec<Button>,
     },
-    /// Runs `action` with what was typed added as `text`.
     Input {
         placeholder: String,
         button: String,
         action: Value,
     },
-    /// One bar per value, with a caption under the first and last.
     Bars {
         label: String,
         values: Vec<f64>,
         first: String,
         last: String,
     },
-    /// A share of something, from 0 to 100.
     Meter {
         label: String,
         percent: f64,
@@ -60,7 +51,6 @@ pub enum View {
     Terminal {
         terminal: String,
     },
-    /// A web page. `None` is an address bar with nothing loaded yet.
     Page {
         url: Option<String>,
     },
@@ -87,10 +77,8 @@ pub enum Icon {
 pub struct Row {
     pub icon: Option<Icon>,
     pub title: String,
-    /// For paths and commands (V4).
     pub mono: bool,
     pub detail: String,
-    /// Lines added and removed.
     pub counts: Option<(u32, u32)>,
     pub body: Option<String>,
     pub indent: u32,
@@ -105,7 +93,6 @@ pub struct Button {
     pub does: Does,
     #[serde(default)]
     pub primary: bool,
-    /// Ask this first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirm: Option<String>,
 }
@@ -113,9 +100,7 @@ pub struct Button {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Does {
-    /// Sent back to the tool.
     Action(Value),
-    /// Opened in the person's browser.
     Link(String),
 }
 
@@ -153,7 +138,6 @@ impl Button {
     }
 }
 
-/// An icon on the panel's edge (V6).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tab {
     pub id: String,
@@ -162,11 +146,9 @@ pub struct Tab {
     pub badge: Option<u32>,
 }
 
-/// A tool's answer to being opened, or to something you did in it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Shown {
     pub view: View,
-    /// "Marked ready for review" (V9).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub toast: Option<String>,
 }

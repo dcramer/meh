@@ -1,10 +1,3 @@
-; The Windows installer. scripts/package.sh builds it, on Linux too:
-;
-;   makensis -DVERSION=0.1.0 -DFROM=<folder with the files> -DTO=<setup.exe> setup.nsi
-;
-; It has nothing to ask. It installs meh for you, without administrator rights, and opens
-; it. Running a newer one updates meh.
-
 Unicode true
 SetCompressor /SOLID lzma
 RequestExecutionLevel user
@@ -31,7 +24,6 @@ Page instfiles
 UninstPage uninstConfirm
 UninstPage instfiles
 
-; Windows won't replace or remove a program that's open.
 !macro WaitUntilClosed
   again:
     IfFileExists "$INSTDIR\meh.exe" 0 closed
@@ -74,7 +66,6 @@ Function .onInstSuccess
   Exec '"$INSTDIR\meh.exe"'
 FunctionEnd
 
-; Leaves your settings, and mehd in WSL with your threads.
 Section "Uninstall"
   !insertmacro WaitUntilClosed
   Delete "$INSTDIR\meh.exe"

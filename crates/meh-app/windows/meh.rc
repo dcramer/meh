@@ -1,5 +1,3 @@
-// What Windows shows for the program: its icon, and its name in Task Manager. build.rs
-// fills in the version, without quotes, because they don't survive the way here.
 #define QUOTED_(text) #text
 #define QUOTED(text) QUOTED_(text)
 

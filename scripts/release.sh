@@ -1,21 +1,4 @@
 #!/bin/sh
-# Puts a release together: scripts/release.sh <key.pem> <folder> <mehd-system-chip>...
-# The apps scripts/package.sh makes can follow, so their checksums are signed too.
-# .github/workflows/release.yml does all of this.
-#
-# Build the programs first, with the public key inside, or they'll never update:
-#
-#   MEH_RELEASE_KEY=$(scripts/release.sh --public key.pem) cargo build --release -p mehd
-#
-# The folder is what https://meh.tools/releases serves, and its `install` is what
-# https://meh.tools/install serves. Make a key once, and keep it somewhere safe:
-#
-#   openssl ecparam -name prime256v1 -genkey -noout -out key.pem
-#
-# meh.tools sends both to GitHub Releases (web/site/vercel.json), so put all of it in one
-# release, with a v before the version in its tag:
-#
-#   gh release create v0.1.0 <folder>/install <folder>/latest <folder>/0.1.0/*
 
 set -eu
 here=$(dirname "$0")
@@ -49,6 +32,5 @@ for program in "$@"; do
 done
 openssl dgst -sha256 -sign "$key" -out "$list.sig" "$list"
 sed "s|@KEY@|$(public "$key")|" "$here/install.sh" > "$to/install"
-# Last, because this is what makes everyone take it.
 echo "$version" > "$to/latest"
 echo "$to has mehd $version"

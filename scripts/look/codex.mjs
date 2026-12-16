@@ -1,6 +1,3 @@
-// A pretend Codex, for looking at meh: the parts of `codex app-server` that meh uses. It
-// does the same few things each time and calls nobody.
-
 import { createInterface } from 'node:readline';
 import { fix, kind, long, sleep, title } from './pretend.mjs';
 

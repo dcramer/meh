@@ -1,8 +1,3 @@
-//! Which computer a thread runs on, and who may run where (WR1 to WR12).
-//!
-//! The gateway picks with this, workers refuse with it, and apps and agents show the
-//! same reasons, so none of them can disagree.
-
 use crate::{
     api::Index,
     shared::{Device, Profile, State, Where},
@@ -11,7 +6,6 @@ use meh_proto::id::{DeviceId, ProfileId, ProjectId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-/// One word, in lower case. Says what's wrong if it can't be a tag (WR2).
 pub fn tag(text: &str) -> Result<String, String> {
     const LONGEST: usize = 24;
     let tag = text.trim().trim_start_matches('#').to_lowercase();
@@ -28,14 +22,12 @@ pub fn tag(text: &str) -> Result<String, String> {
     if tag.chars().count() > LONGEST {
         return Err(format!("A tag can have {LONGEST} letters at most."));
     }
-    // An agent asks for a tag or for anywhere with the same word.
     if tag == "anywhere" {
         return Err("Every computer counts as anywhere already.".to_owned());
     }
     Ok(tag)
 }
 
-/// A computer's own tags and yours.
 pub fn tags(index: &Index, id: DeviceId) -> BTreeSet<String> {
     let own = index
         .workers
@@ -50,7 +42,6 @@ pub fn tags(index: &Index, id: DeviceId) -> BTreeSet<String> {
     own.into_iter().chain(yours.unwrap_or_default()).collect()
 }
 
-/// WR9 and WR10. `automatic` are the tags the computer gives itself.
 pub fn may_run(
     device: &Device,
     automatic: &BTreeSet<String>,
@@ -65,7 +56,6 @@ pub fn may_run(
     }
 }
 
-/// [`may_run`], for any computer the gateway knows.
 pub fn allowed(index: &Index, id: DeviceId, profile: ProfileId) -> Result<(), String> {
     let device = index
         .state
@@ -85,7 +75,6 @@ pub fn allowed(index: &Index, id: DeviceId, profile: ProfileId) -> Result<(), St
     )
 }
 
-/// Whether the project is there, or could be cloned (NT7).
 pub fn can_have(index: &Index, id: DeviceId, project: ProjectId) -> Result<(), String> {
     let shared = index
         .state
@@ -110,7 +99,6 @@ pub fn can_have(index: &Index, id: DeviceId, project: ProjectId) -> Result<(), S
     ))
 }
 
-/// Every computer an answer to "where" could mean.
 pub fn matching(index: &Index, on: &Where) -> Vec<DeviceId> {
     let fits = |id: &DeviceId| match on {
         Where::Anywhere => true,
@@ -121,7 +109,6 @@ pub fn matching(index: &Index, on: &Where) -> Vec<DeviceId> {
         .workers
         .keys()
         .copied()
-        // One that runs none is only ever chosen by name, to be told so (GW1).
         .filter(|id| match index.state.devices.get(id) {
             Some(device) => {
                 fits(id) && (!device.no_threads || matches!(on, Where::Computer { .. }))
@@ -131,7 +118,6 @@ pub fn matching(index: &Index, on: &Where) -> Vec<DeviceId> {
         .collect()
 }
 
-/// `a work computer`, `any computer`, `atlas`.
 fn kind(on: &Where, article: &str) -> String {
     match on {
         Where::Tag { tag } => format!("{article} {tag} computer"),
@@ -139,8 +125,6 @@ fn kind(on: &Where, article: &str) -> String {
     }
 }
 
-/// Which of these computers may run this profile, or why none may. Whether they're
-/// online or signed in doesn't matter here (WR11).
 pub fn may(index: &Index, profile: ProfileId, on: &Where) -> Result<Vec<DeviceId>, String> {
     let shared = index
         .state
@@ -174,8 +158,6 @@ pub fn may(index: &Index, profile: ProfileId, on: &Where) -> Result<Vec<DeviceId
     Ok(may.into_iter().flatten().collect())
 }
 
-/// Where to sign in, for a thread that can't run until somebody does: the computer it
-/// would get. `profile` is `None` for one that doesn't exist yet.
 pub fn sign_in_at(
     index: &Index,
     project: Option<ProjectId>,
@@ -189,7 +171,6 @@ pub fn sign_in_at(
     online.min_by_key(|id| {
         let has_checkout =
             project.is_some_and(|project| index.workers[id].projects.contains(&project));
-        // One that's reserved would need the new profile limited to it.
         let reserved = profile.is_none() && index.state.devices[id].reserved;
         (
             reserved,
@@ -199,7 +180,6 @@ pub fn sign_in_at(
     })
 }
 
-/// The computer to use (WR3), or why there's none (WR4).
 pub fn pick(
     index: &Index,
     project: ProjectId,
@@ -213,8 +193,6 @@ pub fn pick(
         .ok_or("That profile was removed")?;
     let one = matches!(on, Where::Computer { .. });
     let name = |id: DeviceId| index.state.devices[&id].name.clone();
-    // Each test drops the computers that fail it. The first one that leaves none is
-    // the reason to give.
     let mut left = may(index, profile, on)?;
     let first = left[0];
     left.retain(|id| can_have(index, *id, project).is_ok());
@@ -263,19 +241,16 @@ pub fn pick(
     })
 }
 
-/// What an agent is told about a computer (WR7).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Computer {
     pub id: DeviceId,
     pub name: String,
     pub tags: BTreeSet<String>,
     pub online: bool,
-    /// Names of the project's profiles that could run there now.
     pub profiles: Vec<String>,
     pub running: usize,
 }
 
-/// Computers that could run this project's threads.
 pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
     let allowed_here = |id: &ProfileId| allows(&index.state, project, *id);
     let mut all: Vec<_> = matching(index, &Where::Anywhere)
@@ -304,13 +279,11 @@ pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
     all
 }
 
-/// Whether a project lets a profile in. An empty list means any (NT4).
 pub fn allows(state: &State, project: ProjectId, profile: ProfileId) -> bool {
     let allowed = state.projects.get(&project).map(|project| &project.allowed);
     allowed.is_some_and(|allowed| allowed.is_empty() || allowed.contains(&profile))
 }
 
-/// What an agent means by a computer's name, a tag or "anywhere".
 pub fn named(state: &State, on: &str) -> Where {
     let on = on.trim();
     if on.eq_ignore_ascii_case("anywhere") {

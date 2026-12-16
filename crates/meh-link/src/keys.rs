@@ -1,5 +1,3 @@
-//! A device is its key (GW14).
-
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
@@ -9,13 +7,9 @@ use std::{
     path::Path,
 };
 
-/// What a signature is for. A signature made for one purpose is never valid for
-/// another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
-    /// Proving who's connecting, to get a short-lived token (T5).
     SignIn,
-    /// Making a change to the shared state (GW11).
     Change,
 }
 
@@ -49,7 +43,6 @@ impl PublicKey {
     ) -> Result<(), BadSignature> {
         let key = VerifyingKey::from_bytes(&self.0).map_err(|_| BadSignature)?;
         let signature = Signature::from_slice(signature).map_err(|_| BadSignature)?;
-        // Strict, because some malformed keys accept signatures nobody made.
         key.verify_strict(&purpose.wrap(message), &signature)
             .map_err(|_| BadSignature)
     }
@@ -89,7 +82,6 @@ impl<'de> Deserialize<'de> for PublicKey {
 pub struct DeviceKey(SigningKey);
 
 impl PublicKey {
-    /// A name for this key that others can't turn back into it (RFC 7638, RFC 9278).
     pub fn thumbprint(&self) -> String {
         use sha2::{Digest, Sha256};
         let x = URL_SAFE_NO_PAD.encode(self.0);
@@ -104,7 +96,6 @@ impl DeviceKey {
         Self(SigningKey::from_bytes(&rand::random()))
     }
 
-    /// Read the key, making one the first time. Only this user can read the file.
     pub fn load_or_create(path: &Path) -> io::Result<Self> {
         match fs::read(path) {
             Ok(bytes) => {
@@ -122,8 +113,6 @@ impl DeviceKey {
         }
     }
 
-    /// A new one in place of any old one. A removed device stays removed (GW12), so
-    /// whoever pairs again does it as somebody new.
     pub fn renew(path: &Path) -> io::Result<Self> {
         match fs::remove_file(path) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -140,8 +129,6 @@ impl DeviceKey {
     }
 }
 
-/// Create a file that only this user can read. Fails if it exists, so two
-/// processes starting at once can't each think their key is the one.
 pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);

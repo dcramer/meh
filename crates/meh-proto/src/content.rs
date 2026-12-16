@@ -1,12 +1,7 @@
-//! One content model for messages, tool results and attachments (TC1).
-//!
-//! The kinds are MCP's, used even for agents that don't speak MCP.
-
 use crate::id::BlobId;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Bytes either travel with the event or stay on the worker until shown (TC5).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Data {
@@ -15,14 +10,11 @@ pub enum Data {
     Blob {
         id: BlobId,
         bytes: u64,
-        /// It was [`Data::Text`].
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         text: bool,
     },
 }
 
-/// Anything bigger than this is stored as a blob rather than sent in the stream. Every
-/// app that opens the thread would get all of it, each time.
 pub const INLINE_LIMIT: usize = 16 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,7 +24,6 @@ pub struct Size {
 }
 
 impl Size {
-    /// From the start of a PNG, JPEG, GIF or WebP file. `None` for anything else.
     pub fn of_image(bytes: &[u8]) -> Option<Self> {
         let big = |at: usize| Some(u16::from_be_bytes(bytes.get(at..at + 2)?.try_into().ok()?));
         let little = |at: usize| Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?));
@@ -66,7 +57,6 @@ impl Size {
         }
         let mut at = 2;
         loop {
-            // Any number of these can come before a marker.
             while *bytes.get(at)? == 0xFF && *bytes.get(at + 1)? == 0xFF {
                 at += 1;
             }
@@ -74,7 +64,6 @@ impl Size {
             if start != 0xFF {
                 return None;
             }
-            // The frame itself. These three in the same range are something else.
             if matches!(marker, 0xC0..=0xCF) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
                 return size(big(at + 7)?.into(), big(at + 5)?.into());
             }
@@ -94,7 +83,6 @@ pub enum Block {
         data: Data,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
-        /// In pixels, so that its place is known before it's loaded (TR12).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         size: Option<Size>,
     },
@@ -116,12 +104,10 @@ pub enum Block {
     Structured {
         value: Value,
     },
-    /// An MCP App. `server` is shown as "App from <server>" (V10).
     App {
         server: String,
         uri: String,
         html: Data,
-        /// Network domains the server declared. Empty means no network (IA5).
         #[serde(default)]
         domains: Vec<String>,
         input: Value,
@@ -134,8 +120,6 @@ impl Block {
         Self::Text { text: text.into() }
     }
 
-    /// Read one item of an MCP result. `None` for kinds we don't know, which
-    /// callers skip rather than fail on.
     pub fn from_mcp(item: &Value) -> Option<Self> {
         let str = |value: &Value, key: &str| value.get(key)?.as_str().map(str::to_owned);
         let mime = |value: &Value| str(value, "mimeType");
@@ -174,7 +158,6 @@ impl Block {
         })
     }
 
-    /// Worth showing on its own instead of folding away with its step (TC2).
     pub fn stands_alone(&self) -> bool {
         !matches!(self, Self::Text { .. } | Self::Structured { .. })
     }
@@ -209,7 +192,6 @@ mod tests {
         let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x05\0\0\0\x03\x20";
         assert_eq!(Size::of_image(png), size(1280, 800));
         assert_eq!(Size::of_image(b"GIF89a\x40\x01\xf0\0"), size(320, 240));
-        // An EXIF part comes first, as from a phone.
         let jpeg = b"\xff\xd8\xff\xe1\0\x04ab\xff\xff\xc0\0\x11\x08\x02\x58\x03\x20";
         assert_eq!(Size::of_image(jpeg), size(800, 600));
         let webp = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\0\0\0\0\x7f\x02\0\xdf\x01\0";

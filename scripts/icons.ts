@@ -1,8 +1,3 @@
-// Draws meh's icon, from the moon on the website: node scripts/icons.ts
-//
-// Needs Chrome, or CHROME naming another one like it. It writes crates/meh-app/icons: PNGs
-// for Linux, an .ico for Windows and an .icns for macOS, both of which are PNGs in a row.
-
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { launch } from "../web/conversation/test/browser/chrome.ts";
 
@@ -14,7 +9,6 @@ const TEXT = "#eceae6";
 
 const face = (await readFile(new URL("web/site/src/face.js", root), "utf8")).replaceAll("export ", "");
 
-/** Runs in the page. `size` is how wide the icon is, `inset` how much of it is empty edge. */
 const page = `
 ${face}
 async function icon(size, inset) {
@@ -93,7 +87,6 @@ try {
   for (const size of SIZES) drawn.set(size, await draw(size));
   for (const size of [48, 128, 256, 512]) await writeFile(new URL(`${size}.png`, to), drawn.get(size)!);
   await writeFile(new URL("meh.ico", to), ico([16, 24, 32, 48, 64, 256].map((size) => [size, drawn.get(size)!])));
-  // macOS icons have an empty edge, so they're as big as their neighbours in the Dock.
   const mac: [string, number][] = [["icp4", 16], ["icp5", 32], ["ic07", 128], ["ic08", 256], ["ic09", 512], ["ic10", 1024], ["ic11", 32], ["ic12", 64], ["ic13", 256], ["ic14", 512]];
   const parts: [string, Buffer][] = [];
   for (const [kind, size] of mac) parts.push([kind, await draw(size, 0.0977)]);
@@ -109,7 +102,7 @@ function ico(images: [number, Buffer][]): Buffer {
   let at = head.length;
   images.forEach(([size, png], index) => {
     const entry = 6 + 16 * index;
-    head.writeUInt8(size % 256, entry); // 256 is written as 0.
+    head.writeUInt8(size % 256, entry);
     head.writeUInt8(size % 256, entry + 1);
     head.writeUInt16LE(1, entry + 4);
     head.writeUInt16LE(32, entry + 6);

@@ -1,9 +1,3 @@
-// Runs every Claude Code thread on this worker, and nothing else.
-//
-// mehd talks to this over stdin and stdout, one JSON-RPC message per line. What
-// Claude says is passed on as it came; mehd turns it into meh's events, so there
-// is one place to test that and it isn't here.
-
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -11,11 +5,7 @@ import { createInterface } from 'node:readline';
 
 const threads = new Map();
 
-// --- Talking to mehd ---------------------------------------------------------
-
-// stdout carries the protocol, so nothing else may write to it.
 const write = process.stdout.write.bind(process.stdout);
-// mehd is gone, so there's nobody to work for.
 process.stdout.on('error', () => process.exit(0));
 console.log = console.info = console.debug = (...args) => console.error(...args);
 
@@ -31,9 +21,6 @@ const request = (method, params) =>
     send({ id, method, params });
   });
 
-// --- One thread --------------------------------------------------------------
-
-/** Messages for Claude, which the SDK reads as an endless stream. */
 class Inbox {
   #items = [];
   #wake = null;
@@ -59,7 +46,6 @@ class Inbox {
   }
 }
 
-/** meh's own tools. mehd says what they are and does the work. */
 function mehTools(thread, tools) {
   const server = new Server({ name: 'meh', version: '1' }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
@@ -73,13 +59,11 @@ function mehTools(thread, tools) {
   return { type: 'sdk', name: 'meh', instance: server };
 }
 
-/** The project's own servers. mehd runs them, and its program passes on what's said. */
 function servers({ program, servers, env }) {
   const one = (name) => [name, { type: 'stdio', command: program, args: ['mcp', name], env }];
   return Object.fromEntries((servers ?? []).map(one));
 }
 
-/** Lets mehd refuse a tool call, or add a note after one. */
 function steering(thread) {
   const ask = (when) => async (input) => {
     const advice = await request('steer', {
@@ -87,7 +71,6 @@ function steering(thread) {
       when,
       tool: input.tool_name,
       input: input.tool_input,
-      // One of Claude's helpers, not Claude itself.
       helper: Boolean(input.agent_id),
     }).catch(() => null);
     if (advice?.deny) {
@@ -112,28 +95,20 @@ function steering(thread) {
 }
 
 function environment({ config_dir, api_key, env }) {
-  // The SDK uses this in place of the real environment, not on top of it.
   const result = { ...process.env, ...env };
-  // Left over when mehd itself was started from inside Claude Code.
   for (const name of Object.keys(result)) {
     if (name === 'CLAUDECODE' || name.startsWith('CLAUDE_CODE_')) delete result[name];
   }
-  // A key in the environment would quietly bill a thread that's meant to use a
-  // subscription, so only the profile's own key gets through.
   delete result.ANTHROPIC_API_KEY;
   delete result.ANTHROPIC_AUTH_TOKEN;
   if (api_key) {
     result.ANTHROPIC_API_KEY = api_key;
   } else {
-    // Opening and making artifacts, claude.ai's pages, takes a subscription. Claude Code
-    // leaves it out for programs that run it, unless they ask.
     result.CLAUDE_CODE_ARTIFACT = '1';
-    // Nobody may be at this computer to see a page open, and only meh starts turns.
     result.CLAUDE_CODE_ARTIFACT_AUTO_OPEN = '0';
     result.CLAUDE_CODE_ARTIFACT_COMMENTS_AUTOREACT = '0';
   }
   if (config_dir) result.CLAUDE_CONFIG_DIR = config_dir;
-  // The first time, a project's server may have to be downloaded.
   result.MCP_TIMEOUT ??= '120000';
   return result;
 }
@@ -157,7 +132,6 @@ function open(params) {
       },
       permissionMode: 'bypassPermissions',
       allowDangerouslySkipPermissions: true,
-      // meh has its own way to ask you things, and makes the worktrees.
       disallowedTools: ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'EnterWorktree'],
       includePartialMessages: true,
       mcpServers: params.tools
@@ -170,7 +144,6 @@ function open(params) {
   return { inbox, claude };
 }
 
-/** Only the parts of a live message that apps draw. */
 function worthSending(message) {
   if (message.type !== 'stream_event') return true;
   const { type, delta, content_block: block } = message.event;
@@ -197,7 +170,6 @@ const find = (thread) => {
   return session;
 };
 
-/** Ask Claude something without starting a conversation. */
 async function inspect(params, read) {
   const { inbox, claude } = open({ ...params, folder: params.folder ?? process.cwd() });
   try {
@@ -233,7 +205,6 @@ const methods = {
     return {};
   },
 
-  /** Something new for the turn that's running. Claude takes it in after its tool calls. */
   async steer({ thread, content }) {
     find(thread).inbox.push({
       type: 'user',
@@ -256,7 +227,6 @@ const methods = {
     return {};
   },
 
-  /** One short answer from a small model, with no tools and nothing kept. */
   async ask({ system, prompt, ...sign_in }) {
     const claude = query({
       prompt,
@@ -282,7 +252,6 @@ const methods = {
     throw new Error('Claude stopped without answering');
   },
 
-  /** Who is signed in, and which models they can use. Spends nothing. */
   async inspect(params) {
     return inspect(params, async (claude) => ({
       account: await claude.accountInfo(),
@@ -290,8 +259,6 @@ const methods = {
     }));
   },
 };
-
-// --- Main loop ---------------------------------------------------------------
 
 createInterface({ input: process.stdin })
   .on('line', async (line) => {
@@ -310,7 +277,6 @@ createInterface({ input: process.stdin })
       send({ id, error: { message: cause.message } });
     }
   })
-  // mehd went away, so nothing is left to work for.
   .on('close', () => {
     for (const { claude } of threads.values()) claude.close();
     process.exit(0);

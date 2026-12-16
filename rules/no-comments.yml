@@ -1,0 +1,76 @@
+id: no-comments-rust
+language: rust
+severity: error
+message: No code comments. Say it with names, types and tests, and put why in the commit.
+rule:
+  any: [{ kind: line_comment }, { kind: block_comment }]
+---
+id: no-comments-typescript
+language: typescript
+severity: error
+message: No code comments. Say it with names, types and tests, and put why in the commit.
+rule:
+  kind: comment
+  not:
+    regex: '^(#!|//\s*@ts-(expect-error|ignore)|#\s*shellcheck )'
+---
+id: no-comments-tsx
+language: tsx
+severity: error
+message: No code comments. Say it with names, types and tests, and put why in the commit.
+rule:
+  kind: comment
+  not:
+    regex: '^(#!|//\s*@ts-(expect-error|ignore)|#\s*shellcheck )'
+---
+id: no-comments-javascript
+language: javascript
+severity: error
+message: No code comments. Say it with names, types and tests, and put why in the commit.
+rule:
+  kind: comment
+  not:
+    regex: '^(#!|//\s*@ts-(expect-error|ignore)|#\s*shellcheck )'
+---
+id: no-comments-css
+language: css
+severity: error
+message: No code comments. Say it with names, types and tests, and put why in the commit.
+rule:
+  kind: comment
+  not:
+    regex: '^(#!|//\s*@ts-(expect-error|ignore)|#\s*shellcheck )'
+---
+id: no-comments-html
+language: html
+severity: error
+message: No code comments. Say it with names, types and tests, and put why in the commit.
+rule:
+  kind: comment
+  not:
+    regex: '^(#!|//\s*@ts-(expect-error|ignore)|#\s*shellcheck )'
+---
+id: no-comments-bash
+language: bash
+severity: error
+message: No code comments. Say it with names, types and tests, and put why in the commit.
+rule:
+  kind: comment
+  not:
+    regex: '^(#!|//\s*@ts-(expect-error|ignore)|#\s*shellcheck )'
+---
+id: no-comments-yaml
+language: yaml
+severity: error
+message: No code comments. Say it with names, types and tests, and put why in the commit.
+rule:
+  kind: comment
+---
+id: no-comments-astro
+language: html
+severity: error
+files: ['**/*.astro']
+message: No code comments. Say it with names, types and tests, and put why in the commit.
+rule:
+  kind: document
+  regex: '(?m)^\s*(//|/\*)|\{/\*'

@@ -1,4 +1,2 @@
-# Windows only compiles these on Windows, so they're kept here, compiled. That way the
-# Windows app builds on Linux too. scripts/windows.sh makes them again after an update.
 [env]
 GPUI_SHADERS_DIR = { value = "crates/meh-app/windows/shaders", relative = true }

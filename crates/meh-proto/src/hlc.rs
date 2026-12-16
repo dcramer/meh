@@ -1,22 +1,13 @@
-//! Hybrid logical clocks (GW10).
-//!
-//! Shared state orders writes by these, so a computer with a wrong clock can't
-//! win or lose every conflict. Ties break on the device, so every gateway picks
-//! the same winner.
-
 use crate::id::DeviceId;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Stamp {
-    // Field order is the comparison order.
     pub ms: u64,
     pub count: u32,
     pub device: DeviceId,
 }
 
-/// How far ahead of us another device's clock may be before we refuse its stamp.
-/// Without a bound, one bad clock would drag everyone's into the future for good.
 pub const MAX_DRIFT_MS: u64 = 5 * 60 * 1000;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -43,7 +34,6 @@ impl Clock {
         }
     }
 
-    /// Continue after the newest stamp in the store, so a restart never reuses one.
     pub fn resume(device: DeviceId, newest: Option<Stamp>) -> Self {
         newest.map_or_else(
             || Self::new(device),
@@ -55,12 +45,10 @@ impl Clock {
         )
     }
 
-    /// Stamp a local change.
     pub fn tick(&mut self, now_ms: u64) -> Stamp {
         self.advance(now_ms.max(self.ms), self.count)
     }
 
-    /// Take in a stamp from another device, so our next one sorts after it.
     pub fn observe(&mut self, seen: Stamp, now_ms: u64) -> Result<(), TooFarAhead> {
         let ahead_ms = seen.ms.saturating_sub(now_ms);
         if ahead_ms > MAX_DRIFT_MS {

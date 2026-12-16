@@ -1,10 +1,3 @@
-//! Settings and devices, shared by every gateway (GW10 to GW12).
-//!
-//! The state is a set of slots, such as "the name of this project". A change sets
-//! one slot, and the newest change to a slot wins. So gateways that have seen the
-//! same changes agree, whatever order they arrived in, and keeping only the newest
-//! change per slot is all the compaction there is.
-
 use crate::{
     keys::{DeviceKey, PublicKey, Purpose},
     pairing::{Bytes, DeviceKind, Fingerprint, Introduction},
@@ -18,7 +11,6 @@ use meh_proto::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// One change. `None` clears a slot.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "set", rename_all = "snake_case")]
 pub enum Op {
@@ -29,44 +21,35 @@ pub enum Op {
         id: DeviceId,
         name: String,
     },
-    /// For good. Pairing again makes a new ID.
     DeviceGone {
         id: DeviceId,
     },
-    /// Your own tags. A computer's automatic ones come from the computer (WR2).
     DeviceTag {
         id: DeviceId,
         tag: String,
         on: bool,
     },
-    /// Runs only profiles limited to one of its tags (WR10).
     DeviceReserved {
         id: DeviceId,
         reserved: bool,
     },
-    /// This device is a gateway, reachable at these addresses. Without any, it isn't one
-    /// any more.
     Gateway {
         id: DeviceId,
         addresses: Vec<String>,
         certificate: Bytes,
     },
-    /// Whether threads run here. A small gateway can be only that (GW1).
     DeviceThreads {
         id: DeviceId,
         on: bool,
     },
 
-    /// What meh reports about itself, from every app and computer (DG1).
     Diagnostics {
         diagnostics: Diagnostics,
     },
-    /// Whether every computer updates itself (UP8).
     AutomaticUpdates {
         on: bool,
     },
 
-    /// An MCP server, added once (CN1). Projects turn it on.
     Connector {
         id: ConnectorId,
         name: String,
@@ -88,7 +71,6 @@ pub enum Op {
     ProjectGone {
         id: ProjectId,
     },
-    /// Where to clone it from, and how checkouts are matched (GW28).
     ProjectRemote {
         id: ProjectId,
         remote: Option<String>,
@@ -123,13 +105,11 @@ pub enum Op {
         name: String,
         server: Option<McpServer>,
     },
-    /// Where new threads run. `None` is the computer you used last (WR5).
     ProjectRunsOn {
         id: ProjectId,
         on: Option<Where>,
     },
 
-    /// A profile is an agent and an account (PF1), so these never change.
     Profile {
         id: ProfileId,
         harness: Harness,
@@ -146,7 +126,6 @@ pub enum Op {
         id: ProfileId,
         choice: Option<ModelChoice>,
     },
-    /// The one tag it's limited to. `None` is any computer (WR9).
     ProfileRunsOn {
         id: ProfileId,
         tag: Option<String>,
@@ -154,7 +133,6 @@ pub enum Op {
 }
 
 impl State {
-    /// Report about meh the way everybody's setting says, without the names in here.
     pub fn apply_to_reports(&self) {
         let computers = self.devices.values().map(|device| device.name.clone());
         let projects = self.projects.values().map(|project| project.name.clone());
@@ -164,15 +142,11 @@ impl State {
     }
 }
 
-/// Whether meh reports crashes, errors and traces of itself, and to whom (DG1, DG6).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Diagnostics {
-    /// `None` until somebody has been asked. Nothing is sent before they say yes.
     pub share: Option<bool>,
-    /// Your own Sentry. `None` is the one meh was built with.
     pub dsn: Option<String>,
-    /// Everything, instead of only what's anonymous. Only ever to your own (DG5).
     pub full: bool,
 }
 
@@ -181,7 +155,6 @@ impl Diagnostics {
         self.share == Some(true)
     }
 
-    /// Report about meh this way from now on (DG1).
     pub fn apply(&self) {
         meh_telemetry::follow(&meh_telemetry::Setting {
             share: self.is_on(),
@@ -190,13 +163,11 @@ impl Diagnostics {
         });
     }
 
-    /// Never to meh's own, whatever was saved.
     pub fn is_full(&self) -> bool {
         self.full && self.dsn.is_some()
     }
 }
 
-/// Where a thread should run (WR1). One tag at a time, with no rules (WR6).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "on", rename_all = "snake_case")]
 pub enum Where {
@@ -205,20 +176,14 @@ pub enum Where {
     Computer { id: DeviceId },
 }
 
-/// How a new worktree is made ready.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Setup {
-    /// Shell script, run in the new worktree before the agent starts.
     pub script: Option<String>,
-    /// Files copied from the main checkout, such as `.env`, because git doesn't
-    /// carry them.
     pub copy: Vec<String>,
-    /// Shell script, run before a worktree is deleted (C4).
     pub cleanup: Option<String>,
 }
 
-/// R1 to R3. `None` turns a rule off.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Archiving {
@@ -238,13 +203,10 @@ impl Default for Archiving {
     }
 }
 
-/// So a loop can't drain a profile (MT2).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Limits {
-    /// Subthreads one thread can have going at once.
     pub subthreads: u32,
-    /// How deep subthreads can nest.
     pub depth: u32,
 }
 
@@ -257,15 +219,12 @@ impl Default for Limits {
     }
 }
 
-/// A note given to the agent right after it touches matching files (JS3).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
-    /// A glob on the path, such as `migrations/**`.
     pub when: String,
     pub note: String,
 }
 
-/// What to run or reach. Secrets are only named here. The gateway keeps them (GW29).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum McpServer {
@@ -278,18 +237,14 @@ pub enum McpServer {
     },
     Http {
         url: String,
-        /// Header name to the name of the secret that goes in it.
         #[serde(default)]
         secrets: BTreeMap<String, String>,
-        /// It's signed in to, with OAuth, instead of given a key (CN6).
         #[serde(default)]
         sign_in: bool,
     },
 }
 
 impl Op {
-    /// Decides what leaves your computers, or where to. Only somebody at an app may, so
-    /// an agent can't from its shell (AU4).
     pub fn is_for_apps(&self) -> bool {
         matches!(
             self,
@@ -300,7 +255,6 @@ impl Op {
         )
     }
 
-    /// What it sets. Two changes with the same slot compete.
     pub fn slot(&self) -> String {
         match self {
             Self::Device { device } => format!("device/{}", device.id),
@@ -336,8 +290,6 @@ impl Op {
         }
     }
 
-    /// For the audit log (T12). Takes the state from before the change, so that something
-    /// removed still has a name.
     pub fn describe(&self, state: &State) -> String {
         let device = |id: &DeviceId| {
             state
@@ -509,7 +461,6 @@ pub struct Change {
     pub op: Op,
 }
 
-/// A change and its author's signature over the exact text (GW11).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Signed {
     pub change: String,
@@ -530,12 +481,10 @@ pub struct Device {
     pub kind: DeviceKind,
     pub key: PublicKey,
     pub gateway: Option<Gateway>,
-    /// Only the ones you added.
     #[serde(default)]
     pub tags: BTreeSet<String>,
     #[serde(default)]
     pub reserved: bool,
-    /// Threads don't run here (GW1).
     #[serde(default)]
     pub no_threads: bool,
 }
@@ -556,7 +505,6 @@ pub struct Project {
     pub archiving: Archiving,
     pub limits: Limits,
     pub rules: Vec<Rule>,
-    /// From before connectors were shared. They still work.
     pub servers: BTreeMap<String, McpServer>,
     #[serde(default)]
     pub connectors: BTreeSet<ConnectorId>,
@@ -580,7 +528,6 @@ pub struct Profile {
     pub runs_on: Option<String>,
 }
 
-/// What all the changes add up to.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct State {
     pub devices: BTreeMap<DeviceId, Device>,
@@ -590,7 +537,6 @@ pub struct State {
     pub connectors: BTreeMap<ConnectorId, Connector>,
     #[serde(default)]
     pub diagnostics: Diagnostics,
-    /// Turned off. They're on unless somebody says otherwise.
     #[serde(default)]
     pub no_updates: bool,
 }
@@ -611,7 +557,6 @@ pub enum Refused {
     Clock(#[from] TooFarAhead),
 }
 
-/// The newest change in every slot.
 #[derive(Debug)]
 pub struct Shared {
     clock: Clock,
@@ -620,12 +565,9 @@ pub struct Shared {
 }
 
 impl Shared {
-    /// Load changes this gateway already accepted.
     pub fn load(own: DeviceId, stored: Vec<Signed>) -> Result<Self, Refused> {
         let mut slots = BTreeMap::new();
         for signed in stored {
-            // From a newer version, before this one was put back. It stays stored, for
-            // when that version returns.
             let Ok(change) = serde_json::from_str::<Change>(&signed.change) else {
                 continue;
             };
@@ -645,19 +587,16 @@ impl Shared {
         &self.state
     }
 
-    /// The newest stamp, so an app's next change sorts after everything it has seen.
     pub fn newest(&self) -> Option<Stamp> {
         self.slots.values().map(|(change, _)| change.stamp).max()
     }
 
-    /// Everything, for another gateway or a restart.
     pub fn changes(&self) -> impl Iterator<Item = (&str, &Signed)> {
         self.slots
             .iter()
             .map(|(slot, (_, signed))| (slot.as_str(), signed))
     }
 
-    /// Sign a change as this gateway. Pass it to [`Shared::accept`].
     pub fn sign(&mut self, op: Op, key: &DeviceKey, now_ms: u64) -> Signed {
         Signed::new(
             &Change {
@@ -668,8 +607,6 @@ impl Shared {
         )
     }
 
-    /// Take a change if its author is a member. Returns its slot if it won, and
-    /// `None` if something newer is already there.
     pub fn accept(&mut self, signed: &Signed, now_ms: u64) -> Result<Option<String>, Refused> {
         let change: Change =
             serde_json::from_str(&signed.change).map_err(|_| Refused::Unreadable)?;
@@ -680,7 +617,6 @@ impl Shared {
         }
         let key = match (&change.op, self.state.devices.get(&author)) {
             (_, Some(device)) => device.key,
-            // The very first device has nobody to vouch for it but itself.
             (Op::Device { device }, None) if self.slots.is_empty() && device.id == author => {
                 device.key
             }
@@ -696,7 +632,6 @@ impl Shared {
         if let Op::Device { device } = &change.op
             && (self.is_gone(device.id) || self.state.devices.contains_key(&device.id))
         {
-            // A device is its key (GW14), so an ID never moves to another one.
             return Err(Refused::Removed);
         }
         self.clock.observe(change.stamp, now_ms)?;
@@ -717,20 +652,17 @@ impl Shared {
         self.slots.contains_key(&Op::DeviceGone { id }.slot())
     }
 
-    /// Slots sort so that a thing's own slot comes before the ones about it.
     fn fold(&self) -> State {
         let mut state = State::default();
         for (change, _) in self.slots.values() {
             apply(&mut state, change.op.clone());
         }
-        // Projects that point at a profile or a computer since removed.
         let profiles: BTreeSet<_> = state.profiles.keys().copied().collect();
         for project in state.projects.values_mut() {
             let gone = |on: &Where| matches!(on, Where::Computer { id } if !state.devices.contains_key(id));
             project.runs_on = project.runs_on.take().filter(|on| !gone(on));
             project.allowed.retain(|id| profiles.contains(id));
             project.profile = project.profile.filter(|id| profiles.contains(id));
-            // The default is always allowed, or the picker couldn't show it.
             project.allowed.extend(project.profile);
             let connectors = &state.connectors;
             project.connectors.retain(|id| connectors.contains_key(id));
@@ -740,7 +672,6 @@ impl Shared {
 }
 
 fn apply(state: &mut State, op: Op) {
-    /// Changes about something that's gone are ignored.
     macro_rules! with {
         ($map:ident, $id:expr, |$it:ident| $set:expr) => {
             if let Some($it) = state.$map.get_mut(&$id) {
@@ -864,7 +795,6 @@ fn apply(state: &mut State, op: Op) {
     }
 }
 
-/// `git@github.com:acme/api.git` and `https://github.com/acme/api` are one place.
 pub fn same_remote(a: &str, b: &str) -> bool {
     let plain = |remote: &str| {
         let remote = remote.trim().trim_end_matches('/').trim_end_matches(".git");
@@ -875,7 +805,6 @@ pub fn same_remote(a: &str, b: &str) -> bool {
     plain(a) == plain(b)
 }
 
-/// Compare certificates without caring how they're written down.
 pub fn certificate(bytes: &Bytes) -> Option<Fingerprint> {
     bytes.0.as_slice().try_into().ok()
 }
@@ -918,7 +847,6 @@ mod tests {
             says(Op::ProjectRunsOn { id, on }),
             "made web-app run on computers tagged gpu"
         );
-        // Its address may have a key in it.
         let server = Some(McpServer::Http {
             url: "https://example.com?key=secret".into(),
             secrets: BTreeMap::new(),
@@ -975,7 +903,6 @@ mod tests {
         }
     }
 
-    /// A gateway, and an app it has paired with.
     fn paired() -> (Shared, Member, Member) {
         let (mut gateway, app) = (Member::new(), Member::new());
         let mut shared = Shared::load(gateway.id, vec![]).unwrap();
@@ -1039,7 +966,6 @@ mod tests {
         let mut altered = app.sign(op("mine"), NOW);
         altered.change = altered.change.replace("mine", "ours");
         assert_eq!(shared.accept(&altered, NOW), Err(Refused::BadSignature));
-        // Signing with your own key while claiming to be someone else.
         let stamp = app.clock.tick(NOW);
         let forged = Signed::new(&Change { stamp, op: op("x") }, &stranger.key);
         assert_eq!(shared.accept(&forged, NOW), Err(Refused::BadSignature));
@@ -1142,7 +1068,6 @@ mod tests {
             shared.accept(&app.sign(name.clone(), NOW + 9), NOW + 9),
             Err(Refused::Removed)
         );
-        // Not even someone else can bring it back.
         let again = Op::Device {
             device: app.introduction(),
         };

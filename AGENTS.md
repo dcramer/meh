@@ -26,6 +26,10 @@
 - Never push a tag, run the Release workflow or publish a release unless asked to.
 
 ## Conventions
+- No code comments, doc comments included. Say it with names, types and tests, and put why in
+  the commit message. Only what a tool reads may stay, such as `@ts-expect-error` and shebangs.
+  Help text for `clap` goes in `help = "…"`, not in `///`. ast-grep checks it, with
+  `rules/no-comments.yml`.
 - After changing `web/conversation/src`, run `npm run build` there and commit
   `crates/meh-app/assets/conversation.html` with it.
 - App and `mehd` can be different versions. A new field in `crates/meh-link/src/api.rs` or
