@@ -12,7 +12,6 @@ pub use store::{Audited, StoreError};
 use crate::{
     now_ms,
     secrets::{Secrets, chatgpt_name, is_chatgpt, key_name, key_of, project_secrets, secret_name},
-    update::Version,
     worker::Worker,
 };
 use chatgpt::Session;
@@ -26,6 +25,7 @@ use meh_link::{
     keys::{DeviceKey, Purpose},
     pairing::{Attempt, Bytes, Code, DeviceKind, Introduction, Offer, PairError, Welcome},
     place,
+    release::Version,
     shared::{Change, Op, Refused, Shared, Signed, State, Where},
     tls::GatewayCertificate,
 };

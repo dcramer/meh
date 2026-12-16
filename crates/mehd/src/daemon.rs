@@ -11,6 +11,7 @@ use crate::{
     link, moving, now_ms, processes, reporting,
     store::Store,
     tools::Tools,
+    trial::{self, Trial},
     update::{Ready, Updates},
     worker::Worker,
 };
@@ -89,7 +90,8 @@ impl Daemon {
         door.open(Arc::new(tools), owner).await?;
         std::fs::write(home.0.join("run/mehd.pid"), std::process::id().to_string())?;
 
-        let updates = Updates::default();
+        let updates = desk.updates().clone();
+        trial::tidy(&home);
         match (&config.role, &gateway) {
             (
                 Role::Gateway {
@@ -98,6 +100,7 @@ impl Daemon {
                 Some(gateway),
             ) => {
                 listen_on(gateway, &config::addresses(listen, *port), &listening).await?;
+                updates.reached_gateway();
                 let (gateway, listen, port) = (gateway.clone(), listen.clone(), *port);
                 tokio::spawn(link::stay_here(gateway.clone(), desk.clone()));
                 tokio::spawn(http::drop_silent(gateway.clone()));
@@ -194,6 +197,10 @@ impl Daemon {
     /// Returns when there's a new version to start as, and no turn it would cut off.
     pub async fn updated(&self) -> Ready {
         self.updates.ready(&self.home, &self.desk).await
+    }
+
+    pub async fn proven(&self, trial: Option<&Trial>) -> String {
+        self.updates.prove(trial, &self.home).await
     }
 
     /// Stop what threads are running. They pick up where they left off next time.

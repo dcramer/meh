@@ -1,19 +1,9 @@
-//! What's left of a report once everything private is out of it (DG2, DG3).
-//!
-//! Reports are cleaned as the JSON they're sent as, the last thing before they go. Only
-//! what's named here gets through, so a field that somebody adds later stays out until
-//! it's added here too. Text that says what went wrong is kept, with names, paths and
-//! addresses taken out of it.
-
 use regex::{Captures, Regex};
 use serde_json::{Map, Value};
 use std::sync::{LazyLock, RwLock};
 
-/// Long enough for what went wrong. Whatever comes after that is somebody's output.
 const LONGEST: usize = 400;
 
-/// What a span or a metric may say about itself. Missing on purpose: the messages and
-/// what tools were given and said, threads' IDs, and addresses.
 const FACTS: [&str; 34] = [
     "code.file.path",
     "code.function.name",
@@ -53,17 +43,13 @@ const FACTS: [&str; 34] = [
 
 static NAMES: RwLock<Vec<String>> = RwLock::new(vec![]);
 
-/// Names to take out wherever they turn up: computers, projects and profiles. The user
-/// and this computer are always among them.
 pub fn set_names(names: impl IntoIterator<Item = String>) {
     let mut all: Vec<_> = names
         .into_iter()
         .chain(own_names())
         .map(|name| name.trim().to_owned())
-        // Two letters are in too many words to be worth it.
         .filter(|name| name.chars().count() > 2)
         .collect();
-    // The longest first, or `api` would be cut out of `api-server`.
     all.sort_by_key(|name| std::cmp::Reverse(name.len()));
     all.dedup();
     if let Ok(mut held) = NAMES.write() {
@@ -80,7 +66,6 @@ fn own_names() -> Vec<String> {
         .filter_map(|name| std::env::var(name).ok())
         .chain(home.map(|name| name.to_string_lossy().into_owned()))
         .chain(host)
-        // Not a name, and meh says it often.
         .filter(|name| name.trim() != "root")
         .collect()
 }
@@ -125,13 +110,10 @@ regex!(ID, r"(?i)\b[0-9a-f][0-9a-f-]{14,}[0-9a-f]\b");
 regex!(QUOTED, r#"(^|[\s(\[:=,])('[^']*'|"[^"]*"|‘[^’]*’|“[^”]*”)"#);
 regex!(CODE, r"`([^`]*)`");
 
-/// Without keys and tokens, and otherwise as it was. This much always happens, even
-/// when somebody wants everything (DG5).
 pub fn without_keys(text: &str) -> String {
     let text = PEM.replace_all(text, "[key]");
     let text = KNOWN.replace_all(&text, "[key]");
     let text = SAID.replace_all(&text, |found: &Captures| {
-        // `token expired` and `password for` are only words.
         let spaced = found[2].trim().is_empty();
         if spaced && !found[1].eq_ignore_ascii_case("bearer") {
             return found[0].to_owned();
@@ -143,7 +125,6 @@ pub fn without_keys(text: &str) -> String {
         let text = &found[0];
         let has = |kind: fn(&u8) -> bool| text.bytes().any(|b| kind(&b));
         let mixed = has(u8::is_ascii_digit) && has(u8::is_ascii_lowercase);
-        // A commit is all small letters, and worth keeping.
         if mixed && has(u8::is_ascii_uppercase) {
             "[key]".to_owned()
         } else {
@@ -153,9 +134,7 @@ pub fn without_keys(text: &str) -> String {
     .into_owned()
 }
 
-/// What went wrong, without saying to whom.
 pub fn text(text: &str) -> String {
-    // More lines than one are a program's own output.
     let first = text.trim().lines().next().unwrap_or_default();
     let text = without_keys(first);
     let text = URL.replace_all(&text, |found: &Captures| {
@@ -207,7 +186,6 @@ pub fn text(text: &str) -> String {
     text
 }
 
-/// Takes a name out where it's a word of its own.
 fn without(text: &str, name: &str) -> String {
     let (low, name) = (text.to_ascii_lowercase(), name.to_ascii_lowercase());
     let mut out = String::with_capacity(text.len());
@@ -232,20 +210,17 @@ fn is_code(name: &str) -> bool {
         .any(|end| name.ends_with(end))
 }
 
-/// Where in meh's own code, or in a library's. Anything else is somebody's.
 fn path(found: &str) -> String {
     let plain = found.replace('\\', "/");
     if let Some(at) = plain.find("crates/meh") {
         return plain[at..].to_owned();
     }
-    // …/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.48.0/src/task.rs
     if let Some((_, library)) = plain.split_once("/registry/src/") {
         return library.split_once('/').map_or("", |(_, it)| it).to_owned();
     }
     if plain.starts_with("/rustc/") || plain.starts_with("/v1/") || plain.starts_with("/link/") {
         return plain;
     }
-    // `either/or`, and types such as `application/json`.
     if ["and/or", "application/json", "text/html", "I/O"].contains(&plain.as_str()) {
         return plain;
     }
@@ -256,7 +231,6 @@ fn path(found: &str) -> String {
     }
 }
 
-/// Every key and token out of a whole report.
 pub fn keys_out(value: &mut Value) {
     match value {
         Value::String(text) => *text = without_keys(text),
@@ -266,7 +240,6 @@ pub fn keys_out(value: &mut Value) {
     }
 }
 
-/// One thing in a report, or `None` if things of its kind are never sent.
 pub fn item(kind: &str, value: Value) -> Option<Value> {
     let Value::Object(mut all) = value else {
         return None;
@@ -274,7 +247,6 @@ pub fn item(kind: &str, value: Value) -> Option<Value> {
     match kind {
         "event" => event(&mut all),
         "transaction" => transaction(&mut all),
-        // How many starts went well. It has no text but the version.
         "session" => keep(
             &mut all,
             &[
@@ -413,8 +385,6 @@ fn transaction(all: &mut Map<String, Value>) {
     }
 }
 
-/// Cleans what a span says, and gives it another name if its own is about something of
-/// the user's: a tool that comes from one of their MCP servers.
 fn span(all: &mut Map<String, Value>) -> Option<String> {
     let op = all.get("op").and_then(Value::as_str).map(str::to_owned);
     let data = object(all, "data")?;
@@ -436,8 +406,6 @@ fn span(all: &mut Map<String, Value>) -> Option<String> {
     }
 }
 
-/// A tool every copy of an agent has, or one of meh's. Codex calls an MCP server's
-/// `server.tool`, and Claude calls it `mcp__server__tool`.
 fn is_built_in(tool: &str) -> bool {
     tool.starts_with("mcp__meh__")
         || (!tool.contains("__") && tool.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
@@ -446,7 +414,6 @@ fn is_built_in(tool: &str) -> bool {
 fn facts(data: &mut Map<String, Value>) {
     data.retain(|name, _| FACTS.contains(&name.as_str()));
     for (name, value) in data {
-        // A metric's say what type they are too.
         let value = if value.is_object() {
             &mut value["value"]
         } else {
@@ -455,7 +422,6 @@ fn facts(data: &mut Map<String, Value>) {
         let Value::String(said) = value else { continue };
         *said = match name.as_str() {
             "gen_ai.tool.name" if !is_built_in(said) => "mcp".to_owned(),
-            // Written in meh's own code, and full of slashes.
             "gen_ai.tool.name" | "http.route" | "mcp.method.name" | "rpc.method"
             | "url.template" => continue,
             "code.file.path" => path(said),
@@ -533,7 +499,6 @@ fn stack(of: &mut Map<String, Value>) {
         );
         for name in ["filename", "abs_path", "package"] {
             rewrite(frame, name, |place| {
-                // The conversation page's are addresses inside the app.
                 let page = place.starts_with("meh://") || place.starts_with("http://meh.");
                 if page || !place.contains(['/', '\\']) {
                     place.to_owned()
@@ -553,7 +518,6 @@ fn object<'a>(all: &'a mut Map<String, Value>, name: &str) -> Option<&'a mut Map
     all.get_mut(name)?.as_object_mut()
 }
 
-/// Sentry's lists are either that, or an object with `values`.
 fn values<'a>(
     all: &'a mut Map<String, Value>,
     name: &str,

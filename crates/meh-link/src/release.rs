@@ -1,0 +1,277 @@
+use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeMap, fmt, io, path::Path, str::FromStr, time::Duration};
+use tokio::io::AsyncWriteExt;
+
+pub const KEY: Option<&str> = option_env!("MEH_RELEASE_KEY");
+const RELEASES: &str = "https://meh.tools/releases";
+pub const LOOK: Duration = Duration::from_secs(6 * 60 * 60);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Version([u32; 3]);
+
+impl Version {
+    pub fn own() -> Self {
+        env!("CARGO_PKG_VERSION").parse().unwrap_or(Self([0; 3]))
+    }
+}
+
+impl FromStr for Version {
+    type Err = ();
+
+    fn from_str(text: &str) -> Result<Self, ()> {
+        let mut parts = text.trim().split('.');
+        let mut part = || {
+            let part = parts
+                .next()
+                .filter(|part| part.bytes().all(|b| b.is_ascii_digit()));
+            part.and_then(|part| part.parse().ok()).ok_or(())
+        };
+        let version = [part()?, part()?, part()?];
+        if parts.next().is_some() {
+            Err(())
+        } else {
+            Ok(Self(version))
+        }
+    }
+}
+
+impl fmt::Display for Version {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let [major, minor, patch] = self.0;
+        write!(f, "{major}.{minor}.{patch}")
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum FetchError {
+    #[error("couldn't reach {0}")]
+    Unreachable(String),
+    #[error("couldn't download {url}: {error}")]
+    Download { url: String, error: String },
+    #[error("{0} is too big to be what it should be")]
+    TooBig(String),
+    #[error("{0} doesn't match its checksum, so it wasn't used")]
+    Checksum(String),
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ReleaseError {
+    #[error(transparent)]
+    Fetch(#[from] FetchError),
+    #[error("the release isn't signed with meh's key, so it wasn't used")]
+    Signature,
+    #[error("the release has nothing for {0}")]
+    System(String),
+    #[error("the release doesn't say what it is")]
+    Unreadable,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Release {
+    pub version: Version,
+    sums: BTreeMap<String, String>,
+}
+
+impl Release {
+    fn read(text: &[u8], signature: &[u8], key: &str) -> Result<Self, ReleaseError> {
+        let key = STANDARD
+            .decode(key.trim())
+            .map_err(|_| ReleaseError::Signature)?;
+        let point = key
+            .len()
+            .checked_sub(65)
+            .map(|start| &key[start..])
+            .ok_or(ReleaseError::Signature)?;
+        UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, point)
+            .verify(text, signature)
+            .map_err(|_| ReleaseError::Signature)?;
+        let text = std::str::from_utf8(text).map_err(|_| ReleaseError::Unreadable)?;
+        let mut lines = text.lines();
+        let version = lines
+            .next()
+            .and_then(|line| line.strip_prefix("mehd ")?.parse().ok());
+        let version = version.ok_or(ReleaseError::Unreadable)?;
+        let sums = lines
+            .filter_map(|line| line.split_once("  "))
+            .map(|(sum, file)| (file.to_owned(), sum.to_owned()));
+        Ok(Self {
+            version,
+            sums: sums.collect(),
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Feed(String);
+
+impl Default for Feed {
+    fn default() -> Self {
+        let given = std::env::var("MEH_RELEASES").ok();
+        let given = given.map(|given| given.trim_end_matches('/').to_owned());
+        Self(given.unwrap_or_else(|| RELEASES.to_owned()))
+    }
+}
+
+impl Feed {
+    pub async fn latest(&self) -> Result<Version, ReleaseError> {
+        let latest = fetch(&format!("{}/latest", self.0)).await?;
+        let latest = String::from_utf8_lossy(&latest);
+        latest.parse().map_err(|()| ReleaseError::Unreadable)
+    }
+
+    pub async fn get(
+        &self,
+        version: Version,
+        name: &str,
+        key: &str,
+        to: &Path,
+    ) -> Result<(), ReleaseError> {
+        let at = format!("{}/{version}", self.0);
+        let text = fetch(&format!("{at}/release.txt")).await?;
+        let signature = fetch(&format!("{at}/release.txt.sig")).await?;
+        let release = Release::read(&text, &signature, key)?;
+        if release.version != version {
+            return Err(ReleaseError::Unreadable);
+        }
+        let sum = release
+            .sums
+            .get(name)
+            .ok_or_else(|| ReleaseError::System(name.to_owned()))?;
+        Ok(download(&format!("{at}/{name}"), sum, to).await?)
+    }
+}
+
+fn failed(url: &str) -> impl Fn(reqwest::Error) -> FetchError {
+    move |error| {
+        if error.is_connect() || error.is_timeout() {
+            let host = error.url().and_then(|url| url.host_str()).unwrap_or(url);
+            return FetchError::Unreachable(host.to_owned());
+        }
+        FetchError::Download {
+            url: url.to_owned(),
+            error: std::error::Error::source(&error).map_or(error.to_string(), ToString::to_string),
+        }
+    }
+}
+
+async fn get(url: &str) -> reqwest::Result<reqwest::Response> {
+    let http = crate::tls::internet()
+        .read_timeout(Duration::from_secs(60))
+        .build()?;
+    http.get(url).send().await?.error_for_status()
+}
+
+pub async fn fetch(url: &str) -> Result<Vec<u8>, FetchError> {
+    const MOST: usize = 64 * 1024;
+    let mut response = get(url).await.map_err(failed(url))?;
+    let mut bytes = vec![];
+    while let Some(chunk) = response.chunk().await.map_err(failed(url))? {
+        bytes.extend_from_slice(&chunk);
+        if bytes.len() > MOST {
+            return Err(FetchError::TooBig(url.to_owned()));
+        }
+    }
+    Ok(bytes)
+}
+
+pub async fn download(url: &str, sum: &str, to: &Path) -> Result<(), FetchError> {
+    let mut response = get(url).await.map_err(failed(url))?;
+    let mut file = tokio::fs::File::create(to).await?;
+    let mut hash = Sha256::new();
+    while let Some(chunk) = response.chunk().await.map_err(failed(url))? {
+        hash.update(&chunk);
+        file.write_all(&chunk).await?;
+    }
+    file.flush().await?;
+    let found: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if found != sum {
+        tokio::fs::remove_file(to).await?;
+        return Err(FetchError::Checksum(url.to_owned()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aws_lc_rs::{
+        rand::SystemRandom,
+        signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair},
+    };
+    use tokio::io::AsyncReadExt;
+
+    fn sign(text: &[u8]) -> (String, Vec<u8>) {
+        let random = SystemRandom::new();
+        let pair = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &random).unwrap();
+        let pair =
+            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pair.as_ref()).unwrap();
+        let signature = pair.sign(&random, text).unwrap().as_ref().to_vec();
+        (STANDARD.encode(pair.public_key().as_ref()), signature)
+    }
+
+    #[test]
+    fn only_a_signed_release_is_read() {
+        let text = b"mehd 0.4.2\nabc123  mehd-linux-x64\ndef456  mehd-darwin-arm64\n";
+        let (key, signature) = sign(text);
+        let release = Release::read(text, &signature, &key).unwrap();
+        assert_eq!(release.version.to_string(), "0.4.2");
+        assert_eq!(release.sums["mehd-linux-x64"], "abc123");
+
+        let changed = b"mehd 0.4.2\nevil00  mehd-linux-x64\ndef456  mehd-darwin-arm64\n";
+        let (other, _) = sign(text);
+        for (text, signature, key) in [
+            (&changed[..], &signature[..], &*key),
+            (text, &signature, &other),
+            (text, &signature, ""),
+            (text, b"", &key),
+        ] {
+            let read = Release::read(text, signature, key);
+            assert!(matches!(read, Err(ReleaseError::Signature)));
+        }
+    }
+
+    #[test]
+    fn versions_are_only_versions() {
+        let version = |text: &str| text.parse::<Version>();
+        assert!(version("0.10.0").unwrap() > version("0.9.12").unwrap());
+        assert_eq!(version("1.2.3\n").unwrap().to_string(), "1.2.3");
+        for wrong in [
+            "",
+            "1.2",
+            "1.2.3.4",
+            "../1.2.3",
+            "1.2.3-beta",
+            "1..3",
+            "+1.2.3",
+            "v1.2.3",
+        ] {
+            assert!(version(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_changed_file_is_never_kept() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/file", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let _ = socket.read(&mut [0; 1024]).await;
+                let reply =
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello";
+                socket.write_all(reply).await.unwrap();
+            }
+        });
+        let to = std::env::temp_dir().join(format!("meh-download-{:x}", rand::random::<u64>()));
+        let right = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+        download(&url, right, &to).await.unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"hello");
+        let refused = download(&url, &right.replace('2', "3"), &to).await;
+        assert!(matches!(refused, Err(FetchError::Checksum(_))));
+        assert!(!to.exists());
+    }
+}

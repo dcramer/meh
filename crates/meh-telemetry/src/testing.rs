@@ -1,5 +1,3 @@
-//! What would have been sent, for tests.
-
 use sentry::{
     ClientOptions,
     integrations::tracing::SpanLayer,
@@ -17,7 +15,6 @@ pub(crate) fn content() -> Option<bool> {
     CONTENT.get()
 }
 
-/// One span, whether it was sent by itself or as part of another.
 #[derive(Clone, Debug)]
 pub struct Recorded {
     pub name: String,
@@ -28,8 +25,6 @@ pub struct Recorded {
     pub data: BTreeMap<String, Value>,
 }
 
-/// Every span that finished while this ran, on this thread. `content` says whether what
-/// people and agents write is recorded.
 pub fn spans(content: bool, run: impl FnOnce()) -> Vec<Recorded> {
     CONTENT.set(Some(content));
     let options = ClientOptions::new().traces_sample_rate(1.0);

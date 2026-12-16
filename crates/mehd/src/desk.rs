@@ -14,6 +14,7 @@ use crate::{
     tags,
     terminal::{Start, Terminals},
     tools,
+    update::Updates,
     worker::{NewThread, Update, Worker, WorkerError},
     worktree,
 };
@@ -82,6 +83,7 @@ struct Inner {
     proxy: Proxy,
     worker: Worker,
     launcher: Arc<dyn Launcher>,
+    updates: Updates,
     /// Keys and secrets from the gateway, which keeps them.
     lent: Mutex<Lent>,
     held: Mutex<Held>,
@@ -174,6 +176,7 @@ impl Desk {
             proxy: Proxy::default(),
             worker,
             launcher,
+            updates: Updates::default(),
             lent: Mutex::default(),
             held,
             reports,
@@ -197,6 +200,10 @@ impl Desk {
 
     pub fn worker(&self) -> &Worker {
         &self.0.worker
+    }
+
+    pub fn updates(&self) -> &Updates {
+        &self.0.updates
     }
 
     pub fn launcher(&self) -> &dyn Launcher {
@@ -909,6 +916,10 @@ impl Desk {
                 Ok(json!(report))
             }
             WorkerCommand::CouldHost => Ok(json!(moving::could_host(self.home(), self.0.own)?)),
+            WorkerCommand::Update => {
+                self.0.updates.now()?;
+                Ok(Value::Null)
+            }
             WorkerCommand::DebugReport => Ok(json!(doctor::report(self.home()).await)),
             WorkerCommand::Terminal { terminal, action } => self.terminal(&terminal, action),
         }

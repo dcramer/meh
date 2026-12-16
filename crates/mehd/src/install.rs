@@ -5,7 +5,8 @@
 //! from: Node is checked against a hash below, and npm checks every other file
 //! against `agents/package-lock.json`.
 
-use crate::{adapter::agents::Programs, desk::Home};
+use crate::{adapter::agents::Programs, desk::Home, trial};
+use meh_link::release::{FetchError, download};
 use meh_proto::profile::Harness;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -14,10 +15,8 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
 };
 use tokio::{
-    io::AsyncWriteExt,
     process::Command,
     sync::{Mutex, watch},
 };
@@ -50,12 +49,8 @@ const NODE_SUMS: [(&str, &str); 4] = [
 pub enum InstallError {
     #[error("meh has no agents for {0}")]
     System(String),
-    #[error("couldn't reach {0}")]
-    Unreachable(String),
-    #[error("couldn't download {url}: {error}")]
-    Download { url: String, error: String },
-    #[error("{0} doesn't match its checksum, so it wasn't used")]
-    Checksum(String),
+    #[error(transparent)]
+    Fetch(#[from] FetchError),
     #[error("{0}")]
     Failed(String),
     #[error(transparent)]
@@ -260,6 +255,7 @@ impl Installer {
         if !names.is_empty() {
             names.insert(node_name());
         }
+        names.extend(self.all.parent().map(trial::agents).unwrap_or_default());
         let Ok(entries) = std::fs::read_dir(&self.all) else {
             return;
         };
@@ -322,60 +318,6 @@ async fn unpack_node(node: &Path) -> Result<()> {
     Ok(tokio::fs::remove_file(archive).await?)
 }
 
-fn failed(url: &str) -> impl Fn(reqwest::Error) -> InstallError {
-    move |error| {
-        if error.is_connect() || error.is_timeout() {
-            let host = error.url().and_then(|url| url.host_str()).unwrap_or(url);
-            return InstallError::Unreachable(host.to_owned());
-        }
-        InstallError::Download {
-            url: url.to_owned(),
-            // reqwest's own message repeats the address and hides the reason.
-            error: std::error::Error::source(&error).map_or(error.to_string(), ToString::to_string),
-        }
-    }
-}
-
-async fn get(url: &str) -> reqwest::Result<reqwest::Response> {
-    let http = meh_link::tls::internet()
-        .read_timeout(Duration::from_secs(60))
-        .build()?;
-    http.get(url).send().await?.error_for_status()
-}
-
-/// A small file, such as a list of checksums. It's up to the caller to check it.
-pub async fn fetch(url: &str) -> Result<Vec<u8>> {
-    const MOST: usize = 64 * 1024;
-    let mut response = get(url).await.map_err(failed(url))?;
-    let mut bytes = vec![];
-    while let Some(chunk) = response.chunk().await.map_err(failed(url))? {
-        bytes.extend_from_slice(&chunk);
-        if bytes.len() > MOST {
-            return Err(InstallError::Failed(format!(
-                "{url} is too big to be what it should be"
-            )));
-        }
-    }
-    Ok(bytes)
-}
-
-/// Save a file, but only if it's exactly the one expected.
-pub async fn download(url: &str, sum: &str, to: &Path) -> Result<()> {
-    let mut response = get(url).await.map_err(failed(url))?;
-    let mut file = tokio::fs::File::create(to).await?;
-    let mut hash = Sha256::new();
-    while let Some(chunk) = response.chunk().await.map_err(failed(url))? {
-        hash.update(&chunk);
-        file.write_all(&chunk).await?;
-    }
-    file.flush().await?;
-    if hex(&hash.finalize()) != sum {
-        tokio::fs::remove_file(to).await?;
-        return Err(InstallError::Checksum(url.to_owned()));
-    }
-    Ok(())
-}
-
 async fn packages(folder: &Path, of: Harness, node: &Path) -> Result<()> {
     let (package, lock) = only(of);
     for (name, text) in [
@@ -433,29 +375,6 @@ async fn finish(mut command: Command, doing: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::io::AsyncReadExt;
-
-    #[tokio::test]
-    async fn a_changed_file_is_never_kept() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/file", listener.local_addr().unwrap());
-        tokio::spawn(async move {
-            loop {
-                let (mut socket, _) = listener.accept().await.unwrap();
-                let _ = socket.read(&mut [0; 1024]).await;
-                let reply =
-                    b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello";
-                socket.write_all(reply).await.unwrap();
-            }
-        });
-        let to = std::env::temp_dir().join(format!("meh-download-{:x}", rand::random::<u64>()));
-        let right = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
-        download(&url, right, &to).await.unwrap();
-        assert_eq!(std::fs::read(&to).unwrap(), b"hello");
-        let refused = download(&url, &right.replace('2', "3"), &to).await;
-        assert!(matches!(refused, Err(InstallError::Checksum(_))));
-        assert!(!to.exists());
-    }
 
     #[test]
     fn the_lockfile_checks_every_download() {

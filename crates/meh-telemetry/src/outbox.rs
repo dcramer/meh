@@ -1,6 +1,3 @@
-//! The one way out. Everything meh reports about itself comes through here, and is
-//! dropped, cleaned or sent, depending on what's set at that moment (DG1, DG3).
-
 use crate::{Environment, Receiver, Setting, clean};
 use sentry::{Envelope, Transport, types::Dsn};
 use serde_json::Value;
@@ -11,8 +8,6 @@ use std::{
 
 static OUTBOX: OnceLock<Arc<Outbox>> = OnceLock::new();
 
-/// Sentry's client wants one address for good. This is what it gets, and the real one is
-/// put in here.
 pub(crate) const NOWHERE: &str = "https://meh@localhost/0";
 
 pub(crate) struct Outbox {
@@ -26,26 +21,22 @@ struct To {
     transport: Arc<dyn Transport>,
 }
 
-/// Follow what everybody's setting says from now on, unless this computer has its own.
 pub fn follow(setting: &Setting) {
     if let Some(outbox) = OUTBOX.get() {
         outbox.follow(setting);
     }
 }
 
-/// Where this computer reports to when it has a setting of its own, for people (DG6).
 pub fn own_place() -> Option<String> {
     let outbox = OUTBOX.get()?;
     let own = outbox.environment.own(outbox.saved.as_deref())?;
     Some(own.map_or_else(|| "nowhere".to_owned(), |receiver| receiver.place()))
 }
 
-/// Whether anything is reported right now.
 pub fn is_on() -> bool {
     receiver().is_some()
 }
 
-/// Whether what people and agents write may be recorded.
 pub fn content() -> bool {
     #[cfg(any(test, feature = "test"))]
     if let Some(content) = crate::testing::content() {
@@ -60,7 +51,6 @@ pub(crate) fn receiver() -> Option<Receiver> {
 }
 
 impl Outbox {
-    /// There's one for as long as meh runs.
     pub fn open(environment: Environment, saved: Option<&str>) -> Arc<Self> {
         let outbox = Arc::new(Self {
             environment,
@@ -87,7 +77,6 @@ impl Outbox {
             })
         });
         drop(to);
-        // It waits for what it was still sending.
         std::thread::spawn(move || drop(before));
     }
 }
@@ -110,14 +99,11 @@ impl Transport for Outbox {
     }
 }
 
-/// An envelope as this receiver may have it, or `None` if nothing is left of it.
 fn packed(envelope: &Envelope, receiver: &Receiver) -> Option<Envelope> {
     let bytes = repacked(envelope, receiver)?;
     Envelope::from_bytes_raw(bytes).ok()
 }
 
-/// An envelope is a line about all of it, and then two for each thing in it: what kind it
-/// is, and the thing itself.
 fn repacked(envelope: &Envelope, receiver: &Receiver) -> Option<Vec<u8>> {
     let mut written = vec![];
     envelope.to_writer(&mut written).ok()?;
@@ -132,7 +118,6 @@ fn repacked(envelope: &Envelope, receiver: &Receiver) -> Option<Vec<u8>> {
         let body: Value = serde_json::from_str(body).ok()?;
         let kind = head["type"].as_str()?.to_owned();
         let body = if receiver.is_full() {
-            // Logs stay on this computer whatever happens. They're in mehd's log.
             if kind == "log" && !receiver.is_here() {
                 continue;
             }
@@ -159,7 +144,6 @@ fn repacked(envelope: &Envelope, receiver: &Receiver) -> Option<Vec<u8>> {
     left.then(|| out.into_bytes())
 }
 
-/// The client wrote its own idea of where this goes, which is nowhere.
 fn address(about: &mut Value, dsn: &Dsn) {
     let Some(about) = about.as_object_mut() else {
         return;
@@ -167,13 +151,11 @@ fn address(about: &mut Value, dsn: &Dsn) {
     about.remove("dsn");
     if let Some(trace) = about.get_mut("trace").and_then(Value::as_object_mut) {
         trace.insert("public_key".into(), dsn.public_key().into());
-        // Said again in the trace itself, where it's cleaned.
         trace.remove("transaction");
         trace.remove("user_id");
     }
 }
 
-/// Send one report that says it's a test, and wait to hear that it arrived.
 pub async fn test() -> Result<(), String> {
     let receiver = receiver().ok_or("Diagnostics are off")?;
     let event = sentry::protocol::Event {
@@ -212,7 +194,6 @@ pub async fn test() -> Result<(), String> {
     }
 }
 
-/// When this began, for how long it had been up when something went wrong.
 pub(crate) fn began() -> SystemTime {
     static BEGAN: OnceLock<SystemTime> = OnceLock::new();
     *BEGAN.get_or_init(SystemTime::now)

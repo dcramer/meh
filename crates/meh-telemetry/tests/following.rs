@@ -1,6 +1,3 @@
-//! The whole way: what mehd logs, to what arrives at a receiver, while the setting
-//! changes. In a program of its own, because there's one way out for all of it.
-
 use meh_telemetry::{Environment, Setting, follow, start, test};
 use std::{
     io::{Read, Write},
@@ -9,7 +6,6 @@ use std::{
     time::Duration,
 };
 
-/// Stands in for Sentry. Says everything it's sent.
 fn receiver() -> (u16, Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -45,7 +41,6 @@ fn go_wrong() {
 
 #[test]
 fn a_computer_follows_the_setting_without_starting_again() {
-    // SAFETY: nothing else is running yet.
     let environment = unsafe { Environment::take() };
     let _telemetry = start("mehd", &environment, None);
     let (port, told) = receiver();
@@ -78,7 +73,6 @@ fn a_computer_follows_the_setting_without_starting_again() {
             "invoke_agent",
             sentry.op = "gen_ai.invoke_agent",
             sentry.name = "invoke_agent Codex",
-            // Whoever sent the message didn't record its own part.
             sentry.trace = "0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-0",
             gen_ai.request.model = "gpt-6-luna",
             gen_ai.conversation.id = "secret",

@@ -1,6 +1,7 @@
 //! What a gateway keeps: the shared state's changes, the thread index and the
 //! audit log.
 
+use crate::trial;
 use meh_link::{
     api::{Listed, WorkerInfo},
     pairing::Bytes,
@@ -92,6 +93,9 @@ impl Store {
         let durable = open(path, "FULL")?;
         let version: i64 = durable.pragma_query_value(None, "user_version", |row| row.get(0))?;
         let done = usize::try_from(version).map_err(|_| StoreError::TooNew)?;
+        if (1..STEPS.len()).contains(&done) {
+            trial::back_up(&durable, path)?;
+        }
         for (at, step) in STEPS.iter().enumerate().skip(done) {
             let next = at + 1;
             durable.execute_batch(&format!(

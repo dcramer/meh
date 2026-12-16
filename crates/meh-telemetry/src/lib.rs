@@ -1,12 +1,3 @@
-//! What meh says about itself: errors, traces, logs and metrics.
-//!
-//! Everything is written with `tracing`, and named the way OpenTelemetry's semantic
-//! conventions name it, so any tool that knows them can read it. It goes to Sentry, or
-//! to `sentry local` on this computer. Without either, only the log on stderr is left.
-//!
-//! meh sees private things. Nothing is sent until somebody says yes, and then it's
-//! cleaned first, unless it goes to a Sentry of theirs and they want everything.
-
 mod clean;
 mod exception;
 mod outbox;
@@ -34,27 +25,19 @@ use tracing_subscriber::{
     prelude::*,
 };
 
-/// The parts of meh. Other libraries only get to warn.
 const OWN: [&str; 5] = ["mehd", "meh_app", "meh_link", "meh_client", "meh_telemetry"];
 
-/// The target for what agents and MCP servers say on stderr. It's in the log, and never
-/// reported: they're somebody else's words, about somebody's code.
 pub const OTHERS: &str = "others";
 
 pub(crate) const RELEASE: &str = concat!("meh@", env!("CARGO_PKG_VERSION"));
 
-/// Sends what's left when it's dropped, so keep it until the very end.
 #[must_use]
 pub struct Telemetry(#[expect(dead_code)] sentry::ClientInitGuard);
 
-/// Start logging, and be ready to report. Where to, and whether, is for [`follow`] to
-/// say, unless this computer has a setting of its own. `service` is OpenTelemetry's
-/// `service.name`.
 pub fn start(service: &'static str, environment: &Environment, saved: Option<&str>) -> Telemetry {
     let level = environment.level;
     outbox::began();
     set_names([]);
-    // The client looks for a process-wide one. A second install is refused.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let guard = sentry::init(options(Outbox::open(environment.clone(), saved)));
     sentry::configure_scope(|scope| {
@@ -70,7 +53,6 @@ pub fn start(service: &'static str, environment: &Environment, saved: Option<&st
         .with_writer(std::io::stderr)
         .with_ansi(std::io::stderr().is_terminal())
         .with_target(false)
-        // Without this, every line repeats the fields of the spans around it.
         .with_filter(filter_fn(|data| data.is_event()))
         .with_filter(meh(level).with_target(OTHERS, level));
     let reporting = SpanLayer::new()
@@ -78,7 +60,6 @@ pub fn start(service: &'static str, environment: &Environment, saved: Option<&st
         .and_then(LogLayer::new().with_filter(meh(LevelFilter::INFO)))
         .and_then(BreadcrumbLayer::new().with_filter(meh(LevelFilter::INFO)))
         .and_then(ErrorLayer::new().with_filter(LevelFilter::ERROR));
-    // Refused if there's a subscriber already, as in tests.
     let _ = tracing_subscriber::registry()
         .with(reporting)
         .with(log)
@@ -96,13 +77,11 @@ fn options(outbox: Arc<Outbox>) -> ClientOptions {
         } else {
             "production"
         })
-        // The computer's own name is nobody's business.
         .server_name("")
         .attach_stacktrace(true)
         .auto_session_tracking(true)
         .session_mode(SessionMode::Application)
         .shutdown_timeout(Duration::from_secs(2))
-        // All of them (DG4). What the caller decided about its own doesn't matter.
         .traces_sampler(|context| {
             let wanted = is_on() && !ROUTINE.contains(&context.name());
             f32::from(u8::from(wanted))
@@ -112,7 +91,6 @@ fn options(outbox: Arc<Outbox>) -> ClientOptions {
         .before_send_log(|log| content().then_some(log))
 }
 
-/// How long it had been up when this went wrong.
 fn since_when(mut event: Event<'static>) -> Event<'static> {
     let app = AppContext {
         app_start_time: Some(outbox::began()),
@@ -124,5 +102,4 @@ fn since_when(mut event: Event<'static>) -> Event<'static> {
     event
 }
 
-/// Happens every few seconds on every computer, for as long as it's on.
 const ROUTINE: [&str; 1] = ["POST /link/reports"];

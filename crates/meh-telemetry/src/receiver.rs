@@ -1,5 +1,3 @@
-//! Where reports go.
-
 use sentry::{
     ClientOptions, Transport, TransportFactory, TransportOptions,
     transports::{DefaultTransportFactory, ReqwestHttpTransportOptions},
@@ -11,24 +9,17 @@ use std::{
 };
 use tracing::level_filters::LevelFilter;
 
-/// Where `sentry local` listens unless it's told otherwise.
 const LOCAL: &str = "http://localhost:8969/stream";
 
-/// meh's own Sentry, in the copies of meh that have one.
 const BUILT_IN: Option<&str> = option_env!("MEH_SENTRY_DSN");
 
-/// The setting every computer follows (DG1). Nothing is sent before somebody says yes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Setting {
     pub share: bool,
-    /// Your own Sentry instead of meh's.
     pub dsn: Option<String>,
-    /// Everything, and not only what's anonymous (DG5).
     pub full: bool,
 }
 
-/// Whether this copy of meh has somewhere of its own to report to. One that hasn't
-/// never asks (DG6).
 pub fn is_built_in() -> bool {
     built_in().is_some()
 }
@@ -37,12 +28,10 @@ fn built_in() -> Option<Dsn> {
     BUILT_IN?.parse().ok()
 }
 
-/// Whether this is an address Sentry gives out.
 pub fn is_dsn(text: &str) -> bool {
     text.trim().parse::<Dsn>().is_ok()
 }
 
-/// What the environment says about telemetry. Read once, before anything else runs.
 #[derive(Clone, Debug)]
 pub struct Environment {
     dsn: Option<String>,
@@ -53,24 +42,16 @@ pub struct Environment {
 }
 
 impl Environment {
-    /// Read the settings, and take them away again. Agents and what they run inherit the
-    /// rest, and nothing of theirs should end up in meh's reports (DG7).
-    ///
-    /// # Safety
-    ///
-    /// Nothing else may be running yet.
+    #[allow(clippy::missing_safety_doc)]
     pub unsafe fn take() -> Self {
         let mut environment = Self::read(|name| std::env::var(name).ok());
         let given = |(name, value): (OsString, OsString)| Some((name.into_string().ok()?, value));
-        // Under `sentry local` these are its own. Otherwise they're the project's that
-        // meh was started from.
         let session = ["SENTRY_DSN", "SENTRY_RELEASE", "SENTRY_TRACES_SAMPLE_RATE"];
         for (name, value) in std::env::vars_os().filter_map(given) {
             let own = name == "MEH_SENTRY_DSN"
                 || environment.local.is_some()
                     && (name.ends_with("SENTRY_SPOTLIGHT") || session.contains(&name.as_str()));
             if own {
-                // SAFETY: as the caller promised.
                 unsafe { std::env::remove_var(&name) };
                 environment.taken.push((name, value));
             }
@@ -78,7 +59,6 @@ impl Environment {
         environment
     }
 
-    /// What [`Self::take`] took away, for meh itself when it starts again.
     pub fn taken(&self) -> impl Iterator<Item = (&str, &OsStr)> {
         let taken = self.taken.iter();
         taken.map(|(name, value)| (name.as_str(), value.as_os_str()))
@@ -86,14 +66,12 @@ impl Environment {
 
     fn read(get: impl Fn(&str) -> Option<String>) -> Self {
         let local = get("SENTRY_SPOTLIGHT").and_then(|spotlight| {
-            // With `--session`, it's this address that leads to the session.
             let session = get("SENTRY_DSN").and_then(|dsn| dsn.parse().ok());
             session.filter(is_here).or_else(|| local(&spotlight))
         });
         let level = get("MEH_LOG").and_then(|level| level.parse().ok());
         let content = get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT");
         Self {
-            // Not SENTRY_DSN, which belongs to whatever project the shell is in.
             dsn: get("MEH_SENTRY_DSN"),
             local,
             level: level.unwrap_or(LevelFilter::INFO),
@@ -107,8 +85,6 @@ impl Environment {
         Self::read(|_| None)
     }
 
-    /// The first of these that says something: `sentry local`, because running under it
-    /// says so most clearly, this computer's own setting, and then everybody's (DG6).
     pub fn receiver(&self, saved: Option<&str>, setting: &Setting) -> Option<Receiver> {
         self.own(saved).unwrap_or_else(|| {
             if !setting.share {
@@ -124,8 +100,6 @@ impl Environment {
         })
     }
 
-    /// What this computer says for itself, if anything. An empty address turns
-    /// everything off.
     pub fn own(&self, saved: Option<&str>) -> Option<Option<Receiver>> {
         if let Some(local) = &self.local {
             let everything = self.content.unwrap_or(true);
@@ -140,8 +114,6 @@ impl Environment {
     }
 }
 
-/// `SENTRY_SPOTLIGHT` is where SDKs that know Spotlight send things. This one doesn't,
-/// so it's given the same server's ordinary address.
 fn local(spotlight: &str) -> Option<Dsn> {
     let url = match spotlight.to_lowercase().as_str() {
         "" | "0" | "false" | "no" | "off" => return None,
@@ -149,7 +121,6 @@ fn local(spotlight: &str) -> Option<Dsn> {
         _ => spotlight,
     };
     let (scheme, rest) = url.split_once("://")?;
-    // A session has a longer address, and takes everything below that.
     let place = rest.trim_end_matches('/');
     let place = place.strip_suffix("/stream").unwrap_or(place);
     format!("{scheme}://local@{place}/0").parse().ok()
@@ -163,17 +134,14 @@ fn is_here(dsn: &Dsn) -> bool {
             .is_ok_and(|ip: std::net::IpAddr| ip.is_loopback())
 }
 
-/// Somewhere that takes what SDKs send to Sentry.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Receiver {
     dsn: Dsn,
-    /// Whether it gets everything, or only what's anonymous.
     full: bool,
 }
 
 impl Receiver {
     fn new(dsn: Dsn, full: bool) -> Self {
-        // However it was asked for: meh's own never gets more than it promised (DG5).
         let ours = built_in()
             .is_some_and(|ours| (ours.host(), ours.project_id()) == (dsn.host(), dsn.project_id()));
         Self {
@@ -194,7 +162,6 @@ impl Receiver {
         &self.dsn
     }
 
-    /// Where it is, for people. The address itself has a key in it.
     pub fn place(&self) -> String {
         if self.is_here() {
             "sentry local".to_owned()
@@ -214,14 +181,11 @@ impl Receiver {
     }
 }
 
-/// Past any proxy, which couldn't reach this computer's own addresses anyway.
 struct Direct;
 
 impl TransportFactory for Direct {
     fn create_transport_with_options(&self, options: TransportOptions) -> Arc<dyn Transport> {
         let options = ReqwestHttpTransportOptions::from(options);
-        // `sentry local` hangs up after five quiet seconds. Whatever is sent on a kept
-        // connection just then is lost, so each report gets its own.
         let direct = reqwest::Client::builder()
             .no_proxy()
             .pool_max_idle_per_host(0)
@@ -244,7 +208,6 @@ mod tests {
         })
     }
 
-    /// It writes an empty password.
     fn address(receiver: &Receiver) -> String {
         receiver.dsn.to_string().replace(":@", "@")
     }
@@ -351,7 +314,6 @@ mod tests {
         let port = server.local_addr().unwrap().port();
         let (heard, hear) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            // Kept, but never read from again, like one the server has given up on.
             let mut kept = vec![];
             for stream in server.incoming() {
                 let mut stream = stream.unwrap();
@@ -367,7 +329,6 @@ mod tests {
             transport.send_envelope(sentry::protocol::Event::default().into());
             hear.recv_timeout(Duration::from_secs(5)).is_ok()
         });
-        // Dropping it would wait for the one that's stuck.
         std::mem::forget(transport);
         assert_eq!(arrived, [true, true], "a report was lost");
     }

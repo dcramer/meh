@@ -1,12 +1,5 @@
-//! Makes errors that were logged look like errors in Sentry.
-//!
-//! They're logged with OpenTelemetry's `exception.*` fields. Sentry's own integration
-//! keeps those as extra details of a message, and it needs an exception to name an
-//! issue well and to tell one from another.
-
 use sentry::protocol::{Context, Event, Exception, Frame, Stacktrace, Value};
 
-/// Where Sentry's integration puts the fields of what was logged.
 const FIELDS: &str = "Rust Tracing Fields";
 
 pub fn found(mut event: Event<'static>) -> Event<'static> {
@@ -22,7 +15,6 @@ pub fn found(mut event: Event<'static>) -> Event<'static> {
     let Some(why) = take("exception.message") else {
         return event;
     };
-    // Without a type of its own, what couldn't be done names it: "couldn't save a thread".
     let ty = kind.or(event.message.clone());
     let stacktrace = if let Some(stack) = stack {
         let frames = frames(&stack);
@@ -48,7 +40,6 @@ pub fn found(mut event: Event<'static>) -> Event<'static> {
     event
 }
 
-/// Leaves out how it was logged and reported, which is the same for every error.
 fn up_to_meh(frames: &mut Vec<Frame>) {
     let own = |frame: &Frame| {
         let name = frame.function.as_deref().unwrap_or_default();
@@ -60,8 +51,6 @@ fn up_to_meh(frames: &mut Vec<Frame>) {
     }
 }
 
-/// What a browser calls a stack, oldest call first. WebKit writes `name@place:1:2` and
-/// Chromium writes `at name (place:1:2)`.
 fn frames(stack: &str) -> Vec<Frame> {
     let mut frames: Vec<_> = stack
         .lines()
@@ -110,7 +99,6 @@ mod tests {
                 let layers = tracing_subscriber::registry().with(ErrorLayer::new());
                 tracing::subscriber::with_default(layers, run);
             },
-            // With the integrations it really runs with.
             sentry::apply_defaults(options),
         );
         assert_eq!(events.len(), 1);

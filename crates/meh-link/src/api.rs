@@ -189,6 +189,18 @@ pub struct WorkerInfo {
     /// Where it reports about meh, if it has a setting of its own for that instead of
     /// following everybody's (DG6).
     pub reports_to: Option<String>,
+    pub update: Option<NewVersion>,
+    #[serde(default)]
+    pub branches: BTreeMap<ThreadId, String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NewVersion {
+    pub version: String,
+    #[serde(default)]
+    pub by_ms: Option<u64>,
+    #[serde(default)]
+    pub problem: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -365,6 +377,7 @@ pub enum WorkerCommand {
     Usage { since_ms: u64 },
     /// What `meh doctor --report` prints there: text without secrets (ON9).
     DebugReport,
+    Update,
     /// Whether it could be the gateway. Answers with [`Moved`], where it would be, and
     /// lets anyone who asks see if they can reach that for a few seconds.
     CouldHost,
@@ -450,6 +463,7 @@ impl WorkerCommand {
             Self::SignIn { harness } => format!("started signing in to {}", harness.name()),
             Self::UseAgent { harness, on: true } => format!("added {}", harness.name()),
             Self::UseAgent { harness, on: false } => format!("removed {}", harness.name()),
+            Self::Update => "started a newer version of meh".into(),
             Self::SignInToGitHub => "started signing in to GitHub".into(),
             Self::Terminal {
                 terminal,

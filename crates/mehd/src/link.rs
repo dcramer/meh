@@ -76,7 +76,16 @@ pub async fn stay_linked(
     let mut last_error = String::new();
     loop {
         let mut linked = false;
-        let error = match link(&client, &desk, &updates, &found, &mut linked).await {
+        let ended = link(&client, &desk, &updates, &found, &mut linked).await;
+        if linked
+            || matches!(
+                ended,
+                Err(ClientError::Refused { .. } | ClientError::Moved(_))
+            )
+        {
+            updates.reached_gateway();
+        }
+        let error = match ended {
             Ok(()) => "the link was replaced".to_owned(),
             Err(ClientError::Refused {
                 status: 403,
@@ -115,6 +124,7 @@ async fn link(
     let Linked { link, release } =
         serde_json::from_value(stream.next().await?).map_err(unreadable)?;
     *linked = true;
+    updates.reached_gateway();
     if let Ok(version) = release.parse() {
         updates.want(version);
     }

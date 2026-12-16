@@ -1,13 +1,7 @@
-//! Carrying one trace across computers, and saying how spans ended.
-//!
-//! Between computers it travels as W3C's `traceparent`, which every OpenTelemetry
-//! tool reads. Sentry's own header says the same things in another order.
-
 use sentry::{metrics, protocol::SpanStatus};
 use std::time::Duration;
 use tracing::{Span, field::Empty};
 
-/// Where in which trace this is, for whoever carries on with the work.
 pub fn here() -> Option<String> {
     let span = sentry::configure_scope(|scope| scope.get_span())?;
     let mut headers = span.iter_headers();
@@ -18,8 +12,6 @@ pub fn here() -> Option<String> {
     Some(format!("00-{trace}-{span}-0{}", u8::from(sampled)))
 }
 
-/// A `traceparent` as the `sentry.trace` field of a span that carries it on. Without
-/// one, or with nonsense, the span starts a trace of its own.
 pub fn resume(traceparent: Option<&str>) -> String {
     let Some([_, trace, span, flags]) = traceparent.and_then(|text| {
         let parts: Vec<_> = text.split('-').take(4).collect();
@@ -27,13 +19,10 @@ pub fn resume(traceparent: Option<&str>) -> String {
     }) else {
         return String::new();
     };
-    // The lowest bit means it's being recorded.
     let sampled = u8::from_str_radix(flags, 16).is_ok_and(|flags| flags & 1 == 1);
     format!("{trace}-{span}-{}", u8::from(sampled))
 }
 
-/// Running another program, if that's part of something being traced. `verb` is its
-/// first argument, such as `worktree`. The rest can hold anything, so it's left out.
 pub fn process(program: &str, verb: &str) -> Span {
     if Span::current().is_none() {
         return Span::none();
@@ -50,7 +39,6 @@ pub fn process(program: &str, verb: &str) -> Span {
     )
 }
 
-/// The program finished. `None` means a signal ended it, or it never started.
 pub fn exited(span: &Span, code: Option<i32>) {
     if let Some(code) = code {
         span.record("process.exit.code", code);
@@ -63,7 +51,6 @@ pub fn exited(span: &Span, code: Option<i32>) {
     }
 }
 
-/// Mark a span as failed. `kind` is `error.type`: one of a few, never a sentence.
 pub fn failed(span: &Span, kind: &str) {
     if span.is_disabled() {
         return;
@@ -84,7 +71,6 @@ pub fn failed(span: &Span, kind: &str) {
     });
 }
 
-/// How long something took, as one of the conventions' duration metrics.
 pub fn timed(name: &'static str, took: Duration, about: &[(&'static str, &str)]) {
     let metric = metrics::distribution(name, took.as_secs_f64()).unit("second");
     about

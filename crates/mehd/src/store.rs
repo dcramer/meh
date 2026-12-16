@@ -3,7 +3,7 @@
 //! This is the only place a thread's state changes. An event and the summary it
 //! produces are written together, so a crash can't leave them disagreeing.
 
-use crate::worktree::Worktree;
+use crate::{trial, worktree::Worktree};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_link::shared::Setup;
 use meh_proto::{
@@ -85,14 +85,14 @@ pub struct Store {
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
-        Self::prepare(Connection::open(path)?)
+        Self::prepare(Connection::open(path)?, Some(path))
     }
 
     pub fn in_memory() -> Result<Self> {
-        Self::prepare(Connection::open_in_memory()?)
+        Self::prepare(Connection::open_in_memory()?, None)
     }
 
-    fn prepare(db: Connection) -> Result<Self> {
+    fn prepare(db: Connection, path: Option<&Path>) -> Result<Self> {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.pragma_update(None, "journal_mode", "WAL")?;
         // An event an app has seen must survive a power cut, or its number would
@@ -131,15 +131,21 @@ impl Store {
             _ => return Err(StoreError::TooNew),
         }
         let mut store = Self { db };
-        store.lift_old()?;
+        store.lift_old(path)?;
         Ok(store)
     }
 
     /// Everything used to be kept inside its event, however big.
-    fn lift_old(&mut self) -> Result<()> {
+    fn lift_old(&mut self, path: Option<&Path>) -> Result<()> {
         const DONE: &str = "lifted";
         if self.setting::<bool>(DONE)? {
             return Ok(());
+        }
+        let used = "SELECT EXISTS (SELECT 1 FROM events)";
+        if let Some(path) = path
+            && self.db.query_row(used, [], |row| row.get(0))?
+        {
+            trial::back_up(&self.db, path)?;
         }
         let tx = self
             .db
