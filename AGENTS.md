@@ -24,7 +24,8 @@
 ## Git
 - Commit to `main`, one finished slice at a time. `type(scope): Subject`, then why.
 - Test everything that uses what you changed, not only its own crate, and join the commit to it:
-  `./dev test --staged && git commit …`.
+  `./dev test --staged && git commit …`. If it fails, the last line says which file in
+  `target/failed` has all of its output. Look there before running it again.
 - Other sessions work in this folder too. Commit only your own files, by path, and leave
   changes you didn't make.
 - An agent that writes code while you do too gets its own worktree. In one folder, finish and

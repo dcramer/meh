@@ -47,4 +47,5 @@ trap 'exit 1' INT TERM
 export CARGO_TARGET_DIR="$repo/target/staged/build"
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 cd "$copy"
-if [ $# = 0 ]; then ./dev test; else "$@"; fi
+[ $# != 0 ] || set -- ./dev test
+"$repo/scripts/keep-log.sh" staged "$@"
