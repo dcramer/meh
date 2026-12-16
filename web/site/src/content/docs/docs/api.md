@@ -1,14 +1,20 @@
-# The gateway's API
+---
+title: The gateway's API
+description: Everything an app can ask of a gateway, for writing your own client.
+---
 
 What the desktop app and the `meh` command use to talk to a gateway, and what your own
-client can use too. The types are in [`meh-link/src/api.rs`](../crates/meh-link/src/api.rs)
-and [`meh-proto`](../crates/meh-proto/src); where this page and the types differ, the
-types are right. [`meh-client`](../crates/meh-client/src) is a complete client in Rust.
+client can use too. [The gateway](/docs/gateway/) says what one is.
+
+The types are in meh's source, in `crates/meh-link/src/api.rs` and `crates/meh-proto`. Where
+this page and the types differ, the types are right. `crates/meh-client` is a complete client in
+Rust.
 
 A gateway understands apps one release older than itself. For that to work both ways:
 
 - Ignore fields, events and news you don't know. New ones appear between releases.
-- Requests under `/link/` are for workers. They aren't part of this API.
+- A `worker` is a computer that runs threads. Requests under `/link/` are for those, and aren't
+  part of this API.
 
 ## The basics
 
@@ -27,7 +33,7 @@ A gateway understands apps one release older than itself. For that to work both 
 | 401 | The token is missing or has run out. Sign in again |
 | 403 | This device isn't paired, or was removed. Pair again, as a new device |
 | 404 | No such thread, or no such request in this release |
-| 409 | The worker said no. `error` says why |
+| 409 | The computer said no. `error` says why |
 | 410 | The pairing code was used, or has run out |
 | 421 | Another computer is the gateway now. `moved` says which |
 | 503 | The thread's computer is offline, or the gateway is moving. Nothing is queued |
@@ -35,7 +41,7 @@ A gateway understands apps one release older than itself. For that to work both 
 ## Pairing
 
 A device needs a code once. A code has 6 characters, works for 10 minutes, once, and allows
-5 tries. Get one from the app under Settings > Devices, or with `meh code` on the gateway.
+5 tries. Get one from the app under **Settings > Devices**, or with `meh code` on the gateway.
 
 Make an Ed25519 key and a device ID first. **Make new ones every time you pair.** Removing
 a device is for good, so an ID that was removed can never come back.
@@ -120,8 +126,8 @@ from 1 with no gaps, so ask again with `after` set to the last `seq` you have.
 | `gone` | The thread was deleted |
 
 An event has `seq`, `at_ms`, `kind`, and that kind's fields. The kinds are in
-[`event.rs`](../crates/meh-proto/src/event.rs), and what messages are made of is in
-[`content.rs`](../crates/meh-proto/src/content.rs).
+`crates/meh-proto/src/event.rs`, and what messages are made of is in
+`content.rs` next to it.
 
 `GET /v1/threads/{thread}/blobs/{blob}` gives the bytes of anything too large for an event.
 A blob never changes. Agents make them, so never trust one as a page of your own.
@@ -155,7 +161,7 @@ signature covers its exact bytes:
 ```
 
 Sign `meh change v1`, a zero byte, and the string. Every kind of change is an `Op` in
-[`shared.rs`](../crates/meh-link/src/shared.rs).
+`crates/meh-link/src/shared.rs`.
 
 The newest change to a thing wins, whatever order they arrive in. So your stamp has to be
 newer than `newest` in the index: use the later of your clock and its `ms`, and if that's its
@@ -172,7 +178,7 @@ newer than `newest` in the index: use the later of your clock and its `ms`, and 
 repositories and accounts it has, an account's models, usage, a debug report, a sign-in, or
 trying an API key. The gateway keeps a key that works, and lends it to the computers its
 profile may run on, which hold it in memory. The requests are
-`WorkerCommand` in [`api.rs`](../crates/meh-link/src/api.rs).
+`WorkerCommand` in `api.rs`.
 
 `POST /v1/projects/{project}/secrets` `{"name", "value"}` sets a secret for one of the
 project's MCP servers. The gateway keeps it the same way. An empty value forgets it. Nothing

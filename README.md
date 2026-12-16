@@ -18,16 +18,16 @@ differs from the notes.
 | [`crates/meh-telemetry`](crates/meh-telemetry) | Errors, traces and logs, for both programs |
 | [`crates/meh-proto`](crates/meh-proto) | Threads: events, content, IDs |
 | [`web/conversation`](web/conversation) | The conversation, as a web page the app shows |
-| [`web/site`](web/site) | [meh.tools](https://meh.tools), a static page for Vercel |
+| [`web/site`](web/site) | [meh.tools](https://meh.tools) and its docs, as static pages for Vercel |
 | [`agents`](agents) | The agents mehd installs, pinned by checksum, and the way to Claude Code |
-| [`docs/api.md`](docs/api.md) | The gateway's API, for your own client |
+| [`api.md`](web/site/src/content/docs/docs/api.md) | The gateway's API, for your own client. It's a page of the docs |
 | [`docs/telemetry.md`](docs/telemetry.md) | Traces, logs and errors, and how to see them with `sentry local` |
 | [`docs/motion.md`](docs/motion.md) | How meh moves, its small words, and a gallery of both |
 | [`docs/website-docs.md`](docs/website-docs.md) | The plan for docs on meh.tools |
 
 ## Working on it
 
-With [Rust](https://rustup.rs) and [Node](https://nodejs.org) 22 or newer installed, this
+With [Rust](https://rustup.rs) and [Node](https://nodejs.org) 22.23.4 or newer installed, this
 gets the rest, on Ubuntu, Debian or macOS. `--check` only says what's missing:
 
 ```
@@ -52,11 +52,14 @@ the app again after it:
 cd web/conversation && npm test && npm run build
 ```
 
-The site is one HTML file with everything already in it, built with Vite:
+The site is built with Astro, and its docs with [Starlight](https://starlight.astro.build):
 
 ```
 cd web/site && npm run dev
 ```
+
+The docs are in `web/site/src/content/docs/docs`. If a change makes a page wrong, change the page
+along with it. `npm run build` fails on a broken link between them.
 
 ### The Windows app, from WSL
 

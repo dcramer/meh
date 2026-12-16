@@ -24,7 +24,7 @@ let time;
 let face;
 
 function show() {
-  const now = tellTime(); // In index.html, so it can run before the first paint.
+  const now = tellTime(); // In index.astro, so it can run before the first paint.
   if (now === time) return;
   time = now;
   face?.stop();

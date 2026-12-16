@@ -1,3 +1,8 @@
+---
+import "../style.css";
+import besley from "@fontsource/besley/files/besley-latin-800-normal.woff2?url";
+---
+
 <!doctype html>
 <html lang="en" data-time="night">
 <head>
@@ -11,7 +16,7 @@
 <meta name="theme-color" content="#161719">
 <link rel="canonical" href="https://meh.tools/">
 <link rel="icon" href="data:,">
-<script>
+<script is:inline>
   // Sun from 6:00 to 20:00 on the visitor's own clock, moon the rest of the time.
   // Here, so the page is never painted as the wrong one first.
   function tellTime() {
@@ -23,8 +28,7 @@
   }
   tellTime();
 </script>
-<link rel="preload" href="/node_modules/@fontsource/besley/files/besley-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/src/style.css">
+<link rel="preload" href={besley} as="font" type="font/woff2" crossorigin>
 </head>
 <body>
 <canvas aria-hidden="true"></canvas>
@@ -47,6 +51,6 @@
     <small class="phone" hidden>There’s no phone app. This is for your computer.</small>
   </div>
 </main>
-<script type="module" src="/src/main.js"></script>
+<script>import "../main.js";</script>
 </body>
 </html>

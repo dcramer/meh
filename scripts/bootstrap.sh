@@ -95,6 +95,10 @@ if [ -z "$web" ]; then
   :
 elif has node && [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 22 ]; then
   ok "$(node --version)"
+  # Asked in its folder, where Volta switches to the one it needs.
+  (cd web/site && node -e 'const [a, b, c] = process.versions.node.split(".").map(Number);
+    process.exit(a > 22 || (a === 22 && (b > 23 || (b === 23 && c >= 4))) ? 0 : 1)') ||
+    lacks 'Node 22.23.4 or newer, for web/site. Get it from https://nodejs.org, then run this again'
   for folder in web/conversation web/site; do
     if npm --prefix "$folder" ls > /dev/null 2>&1; then
       ok "$folder"

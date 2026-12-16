@@ -81,8 +81,8 @@ again.
 
 1. **What it is,** in one or two sentences, before anything else.
 2. **Use it.** What to do, in steps, with a screenshot where the app is involved.
-3. **How it works.** What happens underneath, and why it's done that way. A drawing if there's
-   more than one computer in it.
+3. **How it works.** What happens underneath, and why it's done that way. A drawing, if
+   that says it better than words.
 4. **Good to know.** Defaults and limits, as a table.
 
 "The gateway" is the example. Reference pages only have to be complete and easy to search.
@@ -154,7 +154,7 @@ the behaviour, so the README says to change the page along with it.
 
 Each step can be merged by itself.
 
-- [ ] **1. The frame.** Starlight, meh's look, the sidebar, "What meh is", the API, and The gateway
+- [x] **1. The frame.** Starlight, meh's look, the sidebar, "What meh is", the API, and The gateway
   as the example. This settles the look and the shape before there's much to change.
 - [ ] **2. Start and Threads.** Seven pages, with the first screenshots.
 - [ ] **3. Computers and Agents.** Seven pages. Security is written first, straight from the code.

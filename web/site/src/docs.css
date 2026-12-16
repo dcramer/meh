@@ -1,0 +1,81 @@
+@import "@fontsource/atkinson-hyperlegible-next/latin-400.css";
+@import "@fontsource/atkinson-hyperlegible-next/latin-600.css";
+@import "@fontsource/atkinson-hyperlegible-next/latin-700.css";
+@import "@fontsource/atkinson-hyperlegible-mono/latin-400.css";
+@import "@fontsource/besley/latin-800.css";
+
+/* The app's own colours, from crates/meh-app/src/look.rs, under Starlight's names. Starlight
+   turns its greys around for light, so each one is set twice. */
+:root {
+  --sl-font: "Atkinson Hyperlegible Next";
+  --sl-font-mono: "Atkinson Hyperlegible Mono";
+  --slab: "Besley", Georgia, serif;
+  --sl-text-h2: 1.5rem;
+  --sl-text-h3: 1.1875rem;
+
+  --sl-color-white: #eceae6;
+  --sl-color-gray-1: #eceae6;
+  --sl-color-gray-2: #cfcdc8;
+  --sl-color-gray-3: #a3a19c;
+  --sl-color-gray-4: #85837e;
+  --sl-color-gray-5: #34363b;
+  --sl-color-gray-6: #26272b;
+  --sl-color-black: #161719;
+  --sl-color-accent-low: #3a2c0e;
+  --sl-color-accent: #f0b341;
+  --sl-color-accent-high: #f7d48f;
+  --sl-color-orange-low: #2f2612;
+  --sl-color-orange: #f0b341;
+  --sl-color-orange-high: #f7d48f;
+
+  --sl-color-bg-nav: #161719;
+  --sl-color-bg-sidebar: #111214;
+  --sl-color-bg-inline-code: #26272b;
+  --sl-color-hairline-shade: #26272b;
+  --sl-color-backdrop-overlay: #101113b3;
+
+  --pick: #2e3035;
+  --part: #1f2024;
+  --edge: #5b5d64;
+}
+:root[data-theme="light"] {
+  --sl-color-white: #1b1c1e;
+  --sl-color-gray-1: #1b1c1e;
+  --sl-color-gray-2: #333438;
+  --sl-color-gray-3: #5e5c57;
+  --sl-color-gray-4: #73716b;
+  --sl-color-gray-5: #d6d4ce;
+  --sl-color-gray-6: #e8e7e3;
+  --sl-color-gray-7: #f3f2ef;
+  --sl-color-black: #ffffff;
+  --sl-color-accent-low: #fbe2ad;
+  --sl-color-accent: #7a5200;
+  --sl-color-accent-high: #4d3400;
+  --sl-color-orange-low: #fdf0d3;
+  --sl-color-orange: #b87503;
+  --sl-color-orange-high: #4d3400;
+
+  --sl-color-bg-nav: #ffffff;
+  --sl-color-bg-sidebar: #f3f2ef;
+  --sl-color-bg-inline-code: #f3f2ef;
+  --sl-color-hairline-shade: #e8e7e3;
+  --sl-color-backdrop-overlay: #5e5c57a8;
+
+  --pick: #dddbd6;
+  --part: #f3f2ef;
+  --edge: #aeaca5;
+}
+
+.site-title, h1 { font-family: var(--slab); font-weight: 800; }
+.site-title { color: var(--sl-color-white); }
+
+/* In the app, amber means that a thread needs you. So here it's only for links and warnings,
+   and where you are is grey. */
+.sidebar-content a[aria-current="page"],
+.sidebar-content a[aria-current="page"]:is(:hover, :focus) {
+  background: var(--pick);
+  color: var(--sl-color-white);
+}
+starlight-toc a[aria-current="true"],
+mobile-starlight-toc a[aria-current="true"] { color: var(--sl-color-white); }
+.sl-anchor-link { color: var(--sl-color-gray-4); }
