@@ -35,6 +35,13 @@ case "$name" in
 esac
 chip=${name##*-}
 version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+# One that was linked wrong crashes when it starts, and nothing else would notice.
+if [ "$name" = mehd-darwin-x64 ] && ! arch -x86_64 /usr/bin/true 2> /dev/null; then
+  echo "can't try $name here, because this Mac has no Rosetta"
+else
+  said=$("$mehd" --version) || fail "$mehd doesn't run"
+  [ "$said" = "meh $version" ] || fail "$mehd says it's $said, but this is $version"
+fi
 target=$(cargo metadata --format-version 1 --locked --no-deps | sed 's/.*"target_directory":"\([^"]*\)".*/\1/')
 icons=crates/meh-app/icons
 work=$(mktemp -d)

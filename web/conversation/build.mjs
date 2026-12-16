@@ -1,4 +1,5 @@
 // Bundles the page into dist/conversation.html, one file that asks the network for nothing.
+// The desktop app has a copy built in, so building the app doesn't need Node.
 
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -25,7 +26,9 @@ async function fonts() {
   return (await Promise.all(faces)).join("");
 }
 
-export async function build() {
+export const IN_THE_APP = here("../../crates/meh-app/assets/conversation.html");
+
+export async function bundle() {
   // Names stay as they are, so a stack says where something broke.
   const options = { bundle: true, minifySyntax: true, minifyWhitespace: true, write: false, legalComments: "none", target: ["chrome123", "safari17.5"] };
   const [script, style, face, template] = await Promise.all([
@@ -58,11 +61,15 @@ export async function build() {
 
   const parts = { "%POLICY%": policy, "%STYLE%": css, "%SCRIPT%": js };
   const html = template.replace(/%[A-Z]+%/g, (name) => parts[name]);
-  await mkdir(here("dist"), { recursive: true });
-  await writeFile(here("dist/conversation.html"), html);
-  // The desktop app has it built in, so building the app doesn't need Node.
-  await writeFile(here("../../crates/meh-app/assets/conversation.html"), html);
   return { html, js: js.length, css: css.length - face.length, fonts: face.length };
+}
+
+export async function build() {
+  const page = await bundle();
+  await mkdir(here("dist"), { recursive: true });
+  await writeFile(here("dist/conversation.html"), page.html);
+  await writeFile(IN_THE_APP, page.html);
+  return page;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

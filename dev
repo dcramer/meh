@@ -65,6 +65,8 @@ if [ -z "$app" ]; then
 fi
 
 if [ "$command" = test ]; then
+  [ -d web/conversation/node_modules ] || fail 'run ./dev setup first'
+  npm --prefix web/conversation test
   cargo test --locked --workspace --exclude meh-app
   [ "$system" = mac ] || pkg-config --exists webkit2gtk-4.1 || fail "the app's tests need ./dev setup first"
   exec cargo test --locked -p meh-app

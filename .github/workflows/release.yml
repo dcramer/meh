@@ -40,6 +40,9 @@ jobs:
             echo "::error::There's no MEH_RELEASE_KEY variable, so mehd would never update itself"
             exit 1
           fi
+      # Fails when the page in the app isn't the one its source makes.
+      - run: npm ci && npm test
+        working-directory: web/conversation
       - run: cargo test --locked --workspace --exclude meh-app
 
   mehd:
