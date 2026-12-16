@@ -4,6 +4,7 @@ pub mod keys;
 pub mod notice;
 pub mod pairing;
 pub mod place;
+pub mod recent;
 pub mod release;
 pub mod shared;
 pub mod tls;

@@ -21,6 +21,7 @@ impl Core {
         let state = &self.index.state;
         let projects = state.projects.iter();
         let used: BTreeSet<ConnectorId> = projects
+            .filter(|(id, _)| place::runs(&self.index, worker, **id).is_ok())
             .filter(|(id, _)| place::can_have(&self.index, worker, **id).is_ok())
             .flat_map(|(_, project)| project.connectors.iter().copied())
             .collect();

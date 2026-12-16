@@ -6,7 +6,7 @@ use crate::{
 };
 use meh_link::{
     api::{self, Index, WorkerCommand},
-    place,
+    place, recent,
     shared::{Where, same_remote},
 };
 use meh_proto::{
@@ -34,7 +34,7 @@ pub async fn run(reach: &Reach, asked: StartThread, out: Out) -> Result<()> {
     let wanted = asked.on.as_deref().unwrap_or_default();
     let picked = place::pick(&reach.index, project, profile, &on)
         .map_err(|why| nowhere(reach, &on, wanted, &why))?;
-    let choice = model(reach, picked, profile, &asked).await;
+    let choice = model(reach, picked, project, profile, &asked).await;
     let prompt = text_or_input(asked.prompt)?;
     if prompt.trim().is_empty() {
         return Err(Problem::usage("say what the thread should do"));
@@ -87,18 +87,15 @@ fn project_here(reach: &Reach) -> Result<ProjectId> {
 }
 
 fn usual_profile(index: &Index, project: ProjectId) -> Result<ProfileId> {
-    let shared = &index.state.projects[&project];
-    let on = shared.runs_on.clone().unwrap_or(Where::Anywhere);
-    let mut allowed: Vec<_> = shared.allowed.iter().copied().collect();
-    if allowed.is_empty() {
-        allowed = index.state.profiles.keys().copied().collect();
-    }
-    let is_ready = |id: &&ProfileId| place::pick(index, project, **id, &on).is_ok();
-    let none = || Problem::from("no profiles yet").hint("add one in the meh app");
-    let ready = shared
-        .profile
-        .or_else(|| allowed.iter().find(is_ready).copied());
-    ready.or(allowed.first().copied()).ok_or_else(none)
+    let state = &index.state;
+    let allowed = || {
+        let all = state.profiles.keys().copied();
+        all.filter(|id| place::allows(state, project, *id))
+    };
+    let is_ready = |id: &ProfileId| place::pick(index, project, *id, &Where::Anywhere).is_ok();
+    let usual = recent::profile(index, project).or_else(|| allowed().find(is_ready));
+    let none = || Problem::from("this project has no profile yet").hint("add one in the meh app");
+    usual.or_else(|| allowed().next()).ok_or_else(none)
 }
 
 fn read_place(reach: &Reach, wanted: &str) -> Result<Where> {
@@ -118,10 +115,9 @@ fn usual_place(
     profile: ProfileId,
     own: Option<DeviceId>,
 ) -> Where {
-    let set = index.state.projects[&project].runs_on.clone();
     let own = own.map(|id| Where::Computer { id });
     let own = own.filter(|on| place::pick(index, project, profile, on).is_ok());
-    set.or(own).unwrap_or(Where::Anywhere)
+    own.unwrap_or(Where::Anywhere)
 }
 
 fn nowhere(reach: &Reach, on: &Where, wanted: &str, why: &str) -> Problem {
@@ -161,11 +157,12 @@ fn where_else(on: &Where, wanted: &str, exit: Exit) -> String {
 async fn model(
     reach: &Reach,
     computer: DeviceId,
+    project: ProjectId,
     profile: ProfileId,
     asked: &StartThread,
 ) -> ModelChoice {
-    let set = reach.index.state.profiles[&profile].choice.clone();
-    let base = match (&asked.model, set) {
+    let last = recent::choice(&reach.index, project, profile);
+    let base = match (&asked.model, last) {
         (Some(model), _) => ModelChoice {
             model: model.clone(),
             effort: None,

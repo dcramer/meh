@@ -1462,6 +1462,16 @@ may, and lends it out:
 The [overview](https://claude.ai/artifact/CZegTt5Hr3facq1VAnPtXH) has the rules this was built from,
 with numbers of their own.
 
+- **Groups** replace every other limit: a project's allowed profiles (NT4, PF6), limiting a profile to a
+  tag (WR9), reserving a computer (WR10), and turning connectors on per project. A profile, connector,
+  device or project is in one group or none. What's in a group is only for that group's projects, and
+  what's in none is for all of them. Only an app can change one, so an agent can't let itself in.
+- **What you used last** replaces every starting default: a project's profile and place (WR5), and a
+  profile's model. If it's not possible any more, the next best is picked.
+- **Archive times** are the same in every project (this replaces "adjustable per project" at R1 to R4).
+- **Reminders** after an edit (JS3) are gone. Agents read a project's own instructions, and a hook still
+  passes on what you say in the middle of a turn.
+
 - **The first run** has three screens. Diagnostics are a switch on the first one, and nothing says what
   agents can do there: that's in the docs. Agents are installed and profiles made while a project is
   picked, so an account found late is let into the project that's already there.
@@ -1505,9 +1515,9 @@ with numbers of their own.
 
 - The snapshot before a folder is removed (C3) is a hidden git ref, `refs/meh/<name>`.
 - Commits from a subthread on another computer travel through the gateway as a git bundle.
-- "Where" lists your own tags, `gpu` and the project's default, not every automatic tag. Macs get
+- "Where" lists your own tags and `gpu`, not every automatic tag. Macs get
   no `gpu` tag.
-- Limits on profiles and computers don't affect threads that are already running.
+- Moving something to another group doesn't affect threads that are already running.
 - A thread you bring back from the archive isn't archived again until something new happens in it.
 - Deleting or restoring a thread takes its subthreads along. Deleting keeps the git branch. A
   subthread on a computer that's offline stays archived when its parent is restored.

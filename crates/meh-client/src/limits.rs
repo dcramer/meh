@@ -345,8 +345,7 @@ mod tests {
             name: "Work".into(),
             harness: Harness::ClaudeCode,
             account,
-            choice: None,
-            runs_on: None,
+            group: None,
         };
         bench.index.state.profiles.insert(id, profile);
         assert_eq!(

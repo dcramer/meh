@@ -1,7 +1,8 @@
 use crate::{
+    groups::Grouped,
     look::look,
     over::{Line, Over, then},
-    settings::{add, row, section, setting},
+    settings::{add, row, section},
     setup::text,
     shell::{Shell, heading, sentence},
     ui::{self, Weight, mono},
@@ -19,7 +20,7 @@ use meh_link::{
     client::ClientError,
     shared::{McpServer, Op},
 };
-use meh_proto::id::{ConnectorId, DeviceId, ProjectId};
+use meh_proto::id::{ConnectorId, DeviceId};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -60,7 +61,7 @@ impl Shell {
         let mut content = vec![
             heading("Connectors").into_any_element(),
             text(
-                "Tools for every agent: an MCP server you add once, and turn on in the projects that need it. Your gateway keeps its key or sign-in, and agents never see it.",
+                "Tools for every agent: an MCP server you add once, for every project or only a group's. Your gateway keeps its key or sign-in, and agents never see it.",
                 cx,
             )
             .into_any_element(),
@@ -222,48 +223,13 @@ impl Shell {
             .into_any_element()
     }
 
-    pub fn render_project_connectors(
-        &self,
-        project: ProjectId,
-        content: &mut Vec<AnyElement>,
-        cx: &mut Context<Self>,
-    ) {
-        let state = &self.hub.read(cx).index.state;
-        let mut all: Vec<_> = state
-            .connectors
-            .iter()
-            .map(|(id, it)| (*id, it.name.clone()))
-            .collect();
-        if all.is_empty() {
-            return;
-        }
-        all.sort_by_key(|(_, name)| name.to_lowercase());
-        let its = state.projects.get(&project);
-        let on = its.map(|its| its.connectors.clone()).unwrap_or_default();
-        content.push(section("Connectors", cx));
-        for (at, (id, name)) in all.into_iter().enumerate() {
-            let is_on = on.contains(&id);
-            let switch = ui::switch(("use-connector", at), name.clone(), is_on, cx).on_click(
-                cx.listener(move |shell, _, _, cx| {
-                    let on = !is_on;
-                    let connector = id;
-                    let id = project;
-                    shell.change(Op::ProjectConnector { id, connector, on }, cx);
-                }),
-            );
-            content.push(setting(name, "", switch, cx));
-        }
-    }
-
     fn add_connector(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ask_for(
             "What does it run? A command, or an address.",
             "",
             "Add connector",
             |shell, typed, window, cx| match servers::read(&typed) {
-                Some((name, server)) => {
-                    shell.set_up_connector(name, server, None, None, window, cx)
-                }
+                Some((name, server)) => shell.set_up_connector(name, server, None, window, cx),
                 None => shell.toast("That isn't a command or an address.", None, cx),
             },
             window,
@@ -273,21 +239,13 @@ impl Shell {
 
     fn import_connector(&mut self, found: &Found, window: &mut Window, cx: &mut Context<Self>) {
         let (is, from) = (&found.is, (found.worker, found.is.id.clone()));
-        self.set_up_connector(
-            is.name.clone(),
-            is.server.clone(),
-            is.project,
-            Some(from),
-            window,
-            cx,
-        );
+        self.set_up_connector(is.name.clone(), is.server.clone(), Some(from), window, cx);
     }
 
     fn set_up_connector(
         &mut self,
         name: String,
         server: McpServer,
-        project: Option<ProjectId>,
         from: Option<(DeviceId, String)>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -296,15 +254,7 @@ impl Shell {
         let index = &self.hub.read(cx).index;
         let name = connectors::free_name(index, &name);
         let id = ConnectorId::made_at(meh_client::now_ms());
-        let mut projects = index.state.projects.keys().copied();
-        let only = projects.next().filter(|_| projects.next().is_none());
-        let on = project.or(only).map(|id_of_project| Op::ProjectConnector {
-            id: id_of_project,
-            connector: id,
-            on: true,
-        });
-        let ops = std::iter::once(Op::Connector { id, name, server });
-        let changed = link.change(ops.chain(on).collect());
+        let changed = link.change(vec![Op::Connector { id, name, server }]);
         let imported = from.map(|(worker, found)| {
             let link = link.clone();
             move || link.import_secrets(id, worker, found)
@@ -401,20 +351,6 @@ impl Shell {
             return;
         };
         let mut lines = vec![];
-        let mut projects: Vec<_> = index.state.projects.iter().collect();
-        projects.sort_by_key(|(_, project)| project.name.to_lowercase());
-        for (&project, its) in projects {
-            let is_on = its.connectors.contains(&id);
-            let line = Line::new(format!("On in {}", its.name), move |shell, _, cx| {
-                let op = Op::ProjectConnector {
-                    id: project,
-                    connector: id,
-                    on: !is_on,
-                };
-                shell.change(op, cx);
-            });
-            lines.push(Line { on: is_on, ..line });
-        }
         lines.push(Line::new("Try it now", move |shell, window, cx| {
             shell.try_connector_after(id, std::future::ready(Ok(())), window, cx)
         }));
@@ -468,6 +404,9 @@ impl Shell {
                 );
             })
         });
+        lines.push(Line::default());
+        lines.push(Line::heading("Group"));
+        lines.extend(self.group_lines_of(Grouped::Connector(id), cx));
         self.show_menu(at, lines, window, cx);
     }
 

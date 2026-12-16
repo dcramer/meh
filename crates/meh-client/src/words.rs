@@ -351,8 +351,7 @@ mod tests {
             name: "Claude".into(),
             harness: Harness::ClaudeCode,
             account,
-            choice: None,
-            runs_on: None,
+            group: None,
         }
     }
 

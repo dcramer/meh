@@ -4,14 +4,16 @@ use meh_link::{
     client::{self, ClientError, Paired},
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction},
-    shared::{Op, State, same_remote},
+    shared::{Op, Project, State, same_owner, same_remote},
 };
 use meh_proto::{
-    event::ModelChoice,
     id::{DeviceId, ProfileId, ProjectId},
     profile::{Account, Harness},
 };
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 const INSTALL: &str = "curl -fsSL https://meh.tools/install | sh -s --";
 
@@ -281,7 +283,7 @@ pub fn profile_for(found: &FoundAccount, state: &State) -> (ProfileId, Vec<Op>) 
         return (*id, vec![]);
     }
     let id = ProfileId::made_at(now_ms());
-    let mut ops = vec![
+    let ops = vec![
         Op::Profile {
             id,
             harness: found.harness,
@@ -292,38 +294,10 @@ pub fn profile_for(found: &FoundAccount, state: &State) -> (ProfileId, Vec<Op>) 
             name: name_for(found.harness, &found.account, state),
         },
     ];
-    if let Some(model) = found.models.iter().find(|model| model.is_default) {
-        let choice = ModelChoice {
-            model: model.id.clone(),
-            effort: model.default_effort.clone(),
-        };
-        ops.push(Op::ProfileChoice {
-            id,
-            choice: Some(choice),
-        });
-    }
     (id, ops)
 }
 
 pub fn profiles_for(found: &[FoundAccount], state: &State) -> Vec<Op> {
-    profiles_and_state_for(found, state).0
-}
-
-pub fn first_profiles_for(found: &[FoundAccount], state: &State) -> Vec<Op> {
-    let (mut ops, state) = profiles_and_state_for(found, state);
-    for (id, project) in &state.projects {
-        let has = |harness| {
-            let its = |profile| state.profiles.get(profile).map(|its| its.harness);
-            project.allowed.iter().any(|id| its(id) == Some(harness))
-        };
-        let mut firsts = one_per_agent(&state);
-        firsts.retain(|(harness, _)| !has(*harness));
-        ops.extend(allow(*id, &firsts, project.profile.is_none()));
-    }
-    ops
-}
-
-fn profiles_and_state_for(found: &[FoundAccount], state: &State) -> (Vec<Op>, State) {
     let mut state = state.clone();
     let mut ops = vec![];
     for account in found {
@@ -335,39 +309,25 @@ fn profiles_and_state_for(found: &[FoundAccount], state: &State) -> (Vec<Op>, St
                     name: name.clone(),
                     harness,
                     account,
-                    choice: None,
-                    runs_on: None,
+                    group: None,
                 };
                 state.profiles.insert(id, profile);
             }
         }
         ops.extend(new);
     }
-    (ops, state)
+    ops
 }
 
-fn one_per_agent(state: &State) -> Vec<(Harness, ProfileId)> {
-    let mut firsts: Vec<(Harness, ProfileId)> = vec![];
-    for (&profile, shared) in &state.profiles {
-        if !firsts.iter().any(|(harness, _)| *harness == shared.harness) {
-            firsts.push((shared.harness, profile));
-        }
-    }
-    firsts
-}
-
-fn allow(id: ProjectId, firsts: &[(Harness, ProfileId)], needs_usual: bool) -> Vec<Op> {
-    let usual = firsts.first().filter(|_| needs_usual);
-    let usual = usual.map(|(_, usual)| Op::ProjectProfile {
-        id,
-        profile: Some(*usual),
-    });
-    let allowed = firsts.iter().map(|(_, profile)| Op::ProjectAllows {
-        id,
-        profile: *profile,
-        allowed: true,
-    });
-    usual.into_iter().chain(allowed).collect()
+fn group_beside(remote: &str, state: &State) -> Option<String> {
+    let is_beside = |project: &&Project| {
+        let its = project.remote.as_deref();
+        its.is_some_and(|its| same_owner(its, remote))
+    };
+    let beside = state.projects.values().filter(is_beside);
+    let groups: BTreeSet<_> = beside.map(|project| project.group.clone()).collect();
+    let mut groups = groups.into_iter();
+    groups.next().flatten().filter(|_| groups.next().is_none())
 }
 
 pub fn project_for(name: &str, remote: Option<&str>, state: &State) -> (ProjectId, Vec<Op>) {
@@ -395,8 +355,12 @@ pub fn project_for(name: &str, remote: Option<&str>, state: &State) -> (ProjectI
             id,
             remote: Some(remote.to_owned()),
         });
+        let group = group_beside(remote, state);
+        ops.extend(group.map(|group| Op::ProjectGroup {
+            id,
+            group: Some(group),
+        }));
     }
-    ops.extend(allow(id, &one_per_agent(state), true));
     (id, ops)
 }
 
@@ -573,15 +537,11 @@ mod tests {
                         name: String::new(),
                         harness,
                         account,
-                        choice: None,
-                        runs_on: None,
+                        group: None,
                     };
                     state.profiles.insert(id, profile);
                 }
                 Op::ProfileName { id, name } => state.profiles.get_mut(&id).unwrap().name = name,
-                Op::ProfileChoice { id, choice } => {
-                    state.profiles.get_mut(&id).unwrap().choice = choice
-                }
                 other => panic!("{other:?}"),
             }
         }
@@ -607,84 +567,49 @@ mod tests {
             names,
             ["Claude", "Claude (client.co)", "Claude (sam@client.co)"]
         );
-        assert!(
-            state
-                .profiles
-                .values()
-                .all(|p| p.choice.as_ref().unwrap().model == "opus")
-        );
         assert_eq!(profiles_for(&found, &state), [], "matched, not duplicated");
     }
 
     #[test]
-    fn a_new_project_allows_one_profile_per_agent() {
+    fn a_new_project_joins_the_group_of_the_owners_others() {
         let mut state = State::default();
-        let ops = profiles_for(&[person("dana@acme.dev"), person("dana@client.co")], &state);
-        apply(&mut state, &ops);
-        let first = *state
-            .profiles
-            .iter()
-            .find(|(_, p)| p.name == "Claude")
-            .unwrap()
-            .0;
-        let (id, ops) = project_for("api", Some("git@github.com:acme/api.git"), &state);
-        let allowed: Vec<_> = ops
-            .iter()
-            .filter(|op| matches!(op, Op::ProjectAllows { .. }))
-            .collect();
-        assert_eq!(allowed.len(), 1);
-        assert!(state.profiles.contains_key(&first));
-        let project = meh_link::shared::Project {
+        let acme = |name: &str| format!("git@github.com:acme/{name}.git");
+        let mut has = |name: &str, group: Option<&str>| {
+            let (id, _) = project_for(name, Some(&acme(name)), &state);
+            let project = Project {
+                remote: Some(acme(name)),
+                group: group.map(str::to_owned),
+                ..Project::default()
+            };
+            state.projects.insert(id, project);
+            let joins = |remote: &str| {
+                let (_, ops) = project_for("new", Some(remote), &state);
+                ops.into_iter().find_map(|op| match op {
+                    Op::ProjectGroup { group, .. } => group,
+                    _ => None,
+                })
+            };
+            [joins(&acme("new")), joins("git@github.com:dana/new.git")]
+        };
+        let work = Some("Work".to_owned());
+        assert_eq!(has("api", Some("Work")), [work.clone(), None]);
+        assert_eq!(has("web", Some("Work")), [work, None]);
+        assert_eq!(has("site", None), [None, None], "they don't agree");
+    }
+
+    #[test]
+    fn a_repository_is_one_project_however_its_written() {
+        let mut state = State::default();
+        let (id, _) = project_for("api", Some("git@github.com:acme/api.git"), &state);
+        let project = Project {
             remote: Some("https://github.com/acme/api".into()),
-            ..Default::default()
+            ..Project::default()
         };
         state.projects.insert(id, project);
         assert_eq!(
             project_for("api", Some("git@github.com:acme/api.git"), &state),
             (id, vec![])
         );
-    }
-
-    #[test]
-    fn an_account_found_after_the_first_project_is_let_into_it() {
-        let state = State::default();
-        let (id, ops) = project_for("api", None, &state);
-        assert_eq!(ops.len(), 1, "nobody's known to be signed in yet");
-        let mut state = state;
-        state.projects.insert(id, Default::default());
-
-        let found = [person("dana@acme.dev"), person("dana@client.co")];
-        let ops = first_profiles_for(&found, &state);
-        let usual: Vec<_> = ops
-            .iter()
-            .filter_map(|op| match op {
-                Op::ProjectProfile { profile, .. } => *profile,
-                _ => None,
-            })
-            .collect();
-        let allowed: Vec<_> = ops
-            .iter()
-            .filter_map(|op| match op {
-                Op::ProjectAllows { profile, .. } => Some(*profile),
-                _ => None,
-            })
-            .collect();
-        assert_eq!((usual.len(), &usual), (1, &allowed));
-
-        let first = profiles_for(&found[..1], &state);
-        apply(&mut state, &first);
-        let claude = *state.profiles.keys().next().unwrap();
-        let project = state.projects.get_mut(&id).unwrap();
-        (project.profile, project.allowed) = (Some(claude), [claude].into());
-        let codex = FoundAccount {
-            harness: Harness::Codex,
-            ..person("dana@acme.dev")
-        };
-        let ops = first_profiles_for(&[codex], &state);
-        let lets_in = |op: &&Op| matches!(op, Op::ProjectAllows { .. });
-        assert_eq!(ops.iter().filter(lets_in).count(), 1, "one for each agent");
-        let sets_usual = |op: &Op| matches!(op, Op::ProjectProfile { .. });
-        assert!(!ops.iter().any(sets_usual), "the usual one stays");
     }
 
     fn repository(path: &str, remote: Option<&str>) -> FoundRepository {

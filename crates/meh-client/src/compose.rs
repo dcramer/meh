@@ -1,7 +1,7 @@
 use crate::words::Room;
 use meh_link::{
     api::{Index, WorkerInfo},
-    place,
+    place, recent,
     release::Version,
     shared::Where,
 };
@@ -26,31 +26,33 @@ pub struct Picked {
 }
 
 impl Start {
-    pub fn usual(index: &Index, project: ProjectId, last: Option<DeviceId>) -> Self {
-        let shared = index.state.projects.get(&project);
-        let default = shared.and_then(|shared| shared.runs_on.clone());
-        let allowed = allowed(index, project);
-        let ready = |id: &ProfileId| {
-            let on = default.as_ref().unwrap_or(&Where::Anywhere);
-            place::pick(index, project, *id, on).is_ok()
+    pub fn usual(index: &Index, project: ProjectId, last: Option<&Where>) -> Self {
+        let could_run = |on: &Where| {
+            let may = place::may(index, project, on).unwrap_or_default();
+            let mut online = may.into_iter().filter(|id| index.workers[id].online);
+            online.any(|id| place::can_have(index, id, project).is_ok())
         };
-        let profile = shared.and_then(|shared| shared.profile);
-        let profile = profile
-            .or_else(|| allowed.iter().copied().find(ready))
-            .or(allowed.first().copied());
-        let places = computers(index, project, last);
-        let may = |place: &&Computer| {
-            place.online
-                && profile
-                    .is_none_or(|profile| place::allowed(index, place.worker, profile).is_ok())
-        };
-        let usual = || {
+        let recent = recent::device(index, project).map(|id| Where::Computer { id });
+        let mut used = last.cloned().into_iter().chain(recent);
+        let on = used.find(could_run).or_else(|| {
+            let places = computers(index, project, last);
+            let may = |place: &&Computer| {
+                place.online && place::runs(index, place.worker, project).is_ok()
+            };
             let place = places.iter().filter(may).find(|place| place.has_checkout);
             let place = place.or_else(|| places.iter().find(may)).or(places.first());
             place.map(|place| Where::Computer { id: place.worker })
+        });
+        let allowed = allowed(index, project);
+        let ready = |id: &ProfileId| {
+            let on = on.as_ref().unwrap_or(&Where::Anywhere);
+            place::pick(index, project, *id, on).is_ok()
         };
+        let profile = recent::profile(index, project)
+            .or_else(|| allowed.iter().copied().find(ready))
+            .or(allowed.first().copied());
         Self {
-            on: default.clone().or_else(usual),
+            on,
             profile,
             picked: Picked::default(),
         }
@@ -66,27 +68,23 @@ impl Start {
         self.picked.profile = true;
     }
 
-    pub fn for_project(&self, index: &Index, project: ProjectId, last: Option<DeviceId>) -> Self {
+    pub fn for_project(&self, index: &Index, project: ProjectId, last: Option<&Where>) -> Self {
         let mut start = Self::usual(index, project, last);
         let profile = self.profile.filter(|_| self.picked.profile);
         if let Some(profile) = profile.filter(|id| place::allows(&index.state, project, *id)) {
             start.pick_profile(profile);
         }
         if let Some(on) = self.on.clone().filter(|_| self.picked.on) {
-            let could_have = place::matching(index, &on)
-                .into_iter()
-                .any(|id| place::can_have(index, id, project).is_ok());
-            let may = start
-                .profile
-                .is_none_or(|profile| place::may(index, profile, &on).is_ok());
-            if could_have && may {
+            let may = place::may(index, project, &on).unwrap_or_default();
+            let mut may = may.into_iter();
+            if may.any(|id| place::can_have(index, id, project).is_ok()) {
                 start.pick_place(on);
             }
         }
         start
     }
 
-    pub fn complete(&mut self, index: &Index, project: ProjectId, last: Option<DeviceId>) -> bool {
+    pub fn complete(&mut self, index: &Index, project: ProjectId, last: Option<&Where>) -> bool {
         if self.on.is_some() && self.profile.is_some() {
             return false;
         }
@@ -105,7 +103,7 @@ impl Start {
         let picked = self
             .profile
             .and_then(|profile| place::pick(index, project, profile, on).ok());
-        picked.or_else(|| place::sign_in_at(index, Some(project), self.profile, on))
+        picked.or_else(|| place::sign_in_at(index, project, on))
     }
 }
 
@@ -155,13 +153,15 @@ pub fn name(index: &Index, id: DeviceId) -> String {
         .map_or_else(|| "A device".to_owned(), |device| device.name.clone())
 }
 
-pub fn choice(index: &Index, profile: ProfileId, models: &[Model]) -> ModelChoice {
-    let set = index
-        .state
-        .profiles
-        .get(&profile)
-        .and_then(|profile| profile.choice.clone());
-    set.unwrap_or_else(|| {
+pub fn choice(
+    index: &Index,
+    project: ProjectId,
+    profile: ProfileId,
+    models: &[Model],
+) -> ModelChoice {
+    let has = |id: &str| models.is_empty() || models.iter().any(|model| model.id == id);
+    let last = recent::choice(index, project, profile);
+    last.filter(|choice| has(&choice.model)).unwrap_or_else(|| {
         let model = models
             .iter()
             .find(|model| model.is_default)
@@ -182,7 +182,7 @@ pub struct Computer {
     pub last_used: bool,
 }
 
-pub fn computers(index: &Index, project: ProjectId, last: Option<DeviceId>) -> Vec<Computer> {
+pub fn computers(index: &Index, project: ProjectId, last: Option<&Where>) -> Vec<Computer> {
     let mut computers: Vec<_> = index
         .workers
         .iter()
@@ -192,7 +192,7 @@ pub fn computers(index: &Index, project: ProjectId, last: Option<DeviceId>) -> V
                 name: index.state.devices.get(&worker)?.name.clone(),
                 online: info.online,
                 has_checkout: info.projects.contains(&project),
-                last_used: last == Some(worker),
+                last_used: last == Some(&Where::Computer { id: worker }),
             })
         })
         .collect();
@@ -204,6 +204,7 @@ pub fn has_choice_of_computer(index: &Index, project: ProjectId) -> bool {
     let could = index
         .workers
         .keys()
+        .filter(|id| place::runs(index, **id, project).is_ok())
         .filter(|id| place::can_have(index, **id, project).is_ok());
     could.count() > 1
 }
@@ -253,40 +254,22 @@ pub struct Place {
     pub refused: Option<String>,
 }
 
-pub fn places(
-    index: &Index,
-    project: ProjectId,
-    profile: Option<ProfileId>,
-    last: Option<DeviceId>,
-) -> [Vec<Place>; 3] {
-    let shared = index.state.projects.get(&project);
-    let default = shared.and_then(|shared| shared.runs_on.clone());
+pub fn places(index: &Index, project: ProjectId, last: Option<&Where>) -> [Vec<Place>; 3] {
     let project_name = crate::project_name(index, project);
-    let refused = |on: &Where| profile.and_then(|profile| place::may(index, profile, on).err());
+    let refused = |on: &Where| place::may(index, project, on).err();
     let online = |on: &Where| {
         place::matching(index, on)
             .iter()
             .any(|id| index.workers[id].online)
     };
     let place = |on: Where, about: String, refused: Option<String>| {
-        let name = where_name(index, &on);
-        let about = [
-            about,
-            if default.as_ref() == Some(&on) {
-                "The project's default".into()
-            } else {
-                String::new()
-            },
-        ];
-        let about = about
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(". ");
+        let used_last = (last == Some(&on)).then(|| "Used last here".to_owned());
+        let about = [Some(about).filter(|about| !about.is_empty()), used_last];
+        let about: Vec<_> = about.into_iter().flatten().collect();
         Place {
+            name: where_name(index, &on),
             on,
-            name,
-            about,
+            about: about.join(". "),
             refused,
         }
     };
@@ -302,13 +285,10 @@ pub fn places(
         .flat_map(|d| d.tags.clone())
         .collect();
     names.extend(all_tags(index).take("gpu"));
-    if let Some(Where::Tag { tag }) = &default {
-        names.insert(tag.clone());
-    }
     let tags = names.into_iter().map(|tag| {
         let on = Where::Tag { tag };
-        let could = profile.and_then(|profile| place::may(index, profile, &on).ok());
-        let could = could.unwrap_or_else(|| place::matching(index, &on));
+        let could = place::may(index, project, &on);
+        let could = could.unwrap_or_else(|_| place::matching(index, &on));
         let has = could
             .into_iter()
             .map(|id| name(index, id))
@@ -321,12 +301,10 @@ pub fn places(
         let on = Where::Computer {
             id: computer.worker,
         };
-        let about = if !computer.has_checkout {
-            format!("Clones {project_name} there first")
-        } else if computer.last_used {
-            "Last used".to_owned()
-        } else {
+        let about = if computer.has_checkout {
             String::new()
+        } else {
+            format!("Clones {project_name} there first")
         };
         let why = refused(&on)
             .or_else(|| place::can_have(index, computer.worker, project).err())
@@ -512,8 +490,7 @@ pub struct Candidate {
     pub account: String,
     pub room: Room,
     pub signed_in: bool,
-    pub is_default: bool,
-    pub refused: Option<String>,
+    pub used_last: bool,
 }
 
 pub fn candidates(
@@ -522,11 +499,9 @@ pub fn candidates(
     on: Option<&Where>,
     now: u64,
 ) -> (Vec<Candidate>, usize) {
-    let Some(shared) = index.state.projects.get(&project) else {
-        return (vec![], 0);
-    };
     let allowed = allowed(index, project);
     let hidden = index.state.profiles.len() - allowed.len();
+    let last = recent::profile(index, project);
     let mut candidates: Vec<_> = allowed
         .into_iter()
         .map(|id| {
@@ -539,19 +514,18 @@ pub fn candidates(
                 account: crate::words::account(profile.harness, &profile.account),
                 room: Room::of(profile, readings, now),
                 signed_in: on.is_none_or(|on| {
-                    place::matching(index, on)
-                        .into_iter()
+                    let may = place::may(index, project, on).unwrap_or_default();
+                    may.into_iter()
                         .any(|worker| is_signed_in(index, worker, id))
                 }),
-                is_default: shared.profile == Some(id),
-                refused: on.and_then(|on| place::may(index, id, on).err()),
+                used_last: last == Some(id),
             }
         })
         .collect();
     candidates.sort_by(|a, b| {
-        let first = |c: &Candidate| (c.refused.is_some(), c.room.is_out());
-        first(a)
-            .cmp(&first(b))
+        let out = |c: &Candidate| c.room.is_out();
+        out(a)
+            .cmp(&out(b))
             .then(b.room.rank().total_cmp(&a.room.rank()))
     });
     (candidates, hidden)
@@ -597,7 +571,7 @@ mod tests {
             key,
             gateway: None,
             tags: Default::default(),
-            reserved: false,
+            group: None,
             no_threads: false,
         };
         bench.index.state.devices.insert(id, device);
@@ -615,8 +589,7 @@ mod tests {
             name: name.into(),
             harness: Harness::ClaudeCode,
             account,
-            choice: None,
-            runs_on: None,
+            group: None,
         };
         bench.index.state.profiles.insert(id, profile);
         id
@@ -639,14 +612,6 @@ mod tests {
         let mut bench = Bench::new();
         let project = bench.project;
         let profiles = std::mem::take(&mut bench.index.state.profiles);
-        bench
-            .index
-            .state
-            .projects
-            .get_mut(&project)
-            .unwrap()
-            .allowed
-            .clear();
         let mut start = Start::usual(&bench.index, project, None);
         assert_eq!(start.profile, None);
         assert!(!start.complete(&bench.index, project, None), "nothing new");
@@ -654,13 +619,6 @@ mod tests {
 
         bench.index.state.profiles = profiles;
         let added = add_profile(&mut bench, 1, "a");
-        bench
-            .index
-            .state
-            .projects
-            .get_mut(&project)
-            .unwrap()
-            .profile = Some(added);
         assert!(start.complete(&bench.index, project, None));
         assert_eq!(
             start,
@@ -670,93 +628,78 @@ mod tests {
                 ..Start::default()
             }
         );
-        let other = add_profile(&mut bench, 2, "b");
-        bench
-            .index
-            .state
-            .projects
-            .get_mut(&project)
-            .unwrap()
-            .profile = Some(other);
+        add_profile(&mut bench, 2, "b");
         assert!(
             !start.complete(&bench.index, project, None),
             "it was there already"
         );
     }
 
+    fn started(bench: &mut Bench, project: ProjectId, profile: ProfileId, worker: DeviceId) {
+        let thread = bench.thread("Before", |_| {});
+        let listed = bench.index.threads.get_mut(&thread).unwrap();
+        (listed.project, listed.worker) = (project, worker);
+        listed.summary.profile = profile;
+    }
+
+    fn in_group(bench: &mut Bench, project: ProjectId, group: &str) {
+        let projects = &mut bench.index.state.projects;
+        projects.get_mut(&project).unwrap().group = Some(group.into());
+    }
+
     #[test]
-    fn starts_where_you_last_were_with_the_projects_profile() {
+    fn starts_with_what_the_project_used_last() {
         let mut bench = Bench::new();
         bench.index.workers.clear();
+        bench.index.threads.clear();
         let project = bench.project;
         let here = || WorkerInfo {
             online: true,
             projects: [project].into(),
+            tags: ["linux".to_owned()].into(),
             ..WorkerInfo::default()
         };
         let atlas = add_computer(&mut bench, "atlas", here());
         let build = add_computer(&mut bench, "build", here());
-        let (_, second) = (
+        let (first, second) = (
             add_profile(&mut bench, 1, "a"),
             add_profile(&mut bench, 2, "b"),
         );
-        bench
-            .index
-            .state
-            .projects
-            .get_mut(&project)
-            .unwrap()
-            .profile = Some(second);
-        let at = |id| Some(Where::Computer { id });
-        assert_eq!(
-            Start::usual(&bench.index, project, None),
-            Start {
-                on: at(atlas),
-                profile: Some(second),
-                ..Start::default()
-            }
-        );
-        assert_eq!(
-            Start::usual(&bench.index, project, Some(build)).on,
-            at(build)
-        );
+        let at = |id| Where::Computer { id };
+        let starts = |bench: &Bench, last: Option<&Where>| {
+            let start = Start::usual(&bench.index, project, last);
+            (start.on.unwrap(), start.profile.unwrap())
+        };
+        assert_eq!(starts(&bench, None), (at(atlas), first));
+        started(&mut bench, project, second, build);
+        assert_eq!(starts(&bench, None), (at(build), second), "from any app");
+        assert_eq!(starts(&bench, Some(&at(atlas))).0, at(atlas), "from here");
+        let linux = Where::Tag {
+            tag: "linux".into(),
+        };
+        assert_eq!(starts(&bench, Some(&linux)).0, linux);
+
         bench.index.workers.get_mut(&build).unwrap().online = false;
-        assert_eq!(
-            Start::usual(&bench.index, project, Some(build)).on,
-            at(atlas),
-            "it's off"
-        );
+        assert_eq!(starts(&bench, None).0, at(atlas), "it's off");
         bench.index.workers.get_mut(&build).unwrap().online = true;
-        bench
-            .index
-            .state
-            .devices
-            .get_mut(&build)
-            .unwrap()
-            .tags
-            .insert("work".into());
-        bench.index.state.profiles.get_mut(&second).unwrap().runs_on = Some("work".into());
+        let group = Some("Work".to_owned());
+        let devices = &mut bench.index.state.devices;
+        devices.get_mut(&build).unwrap().group = group.clone();
+        bench.index.state.profiles.get_mut(&second).unwrap().group = group;
         assert_eq!(
-            Start::usual(&bench.index, project, Some(atlas)).on,
-            at(build),
-            "it can't run on atlas"
+            starts(&bench, None),
+            (at(atlas), first),
+            "both are for Work"
         );
-        let default = Some(Where::Tag { tag: "work".into() });
-        bench
-            .index
-            .state
-            .projects
-            .get_mut(&project)
-            .unwrap()
-            .runs_on
-            .clone_from(&default);
-        assert_eq!(Start::usual(&bench.index, project, Some(atlas)).on, default);
+        in_group(&mut bench, project, "Work");
+        assert_eq!(starts(&bench, None), (at(build), second));
     }
 
     #[test]
-    fn another_project_keeps_only_what_you_picked_and_it_allows() {
+    fn another_project_keeps_only_what_you_picked_and_it_can_use() {
         let mut bench = Bench::new();
         bench.index.workers.clear();
+        bench.index.threads.clear();
         let (first, second) = (bench.project, ProjectId::made_at(2));
         let info = |projects: &[ProjectId]| WorkerInfo {
             online: true,
@@ -770,10 +713,9 @@ mod tests {
             add_profile(&mut bench, 2, "b"),
         );
         let own = bench.index.state.projects[&first].clone();
-        let projects = &mut bench.index.state.projects;
-        projects.get_mut(&first).unwrap().profile = Some(a);
-        projects.insert(second, own);
-        projects.get_mut(&second).unwrap().profile = Some(b);
+        bench.index.state.projects.insert(second, own);
+        started(&mut bench, first, a, atlas);
+        started(&mut bench, second, b, atlas);
         let at = |id| Some(Where::Computer { id });
 
         let start = Start::usual(&bench.index, first, None);
@@ -795,9 +737,10 @@ mod tests {
             }
         );
 
-        bench.index.state.projects.get_mut(&second).unwrap().allowed = [b].into();
+        let its = bench.index.state.profiles.get_mut(&a).unwrap();
+        its.group = Some("Work".into());
         let moved = picked.for_project(&bench.index, second, None);
-        assert_eq!(moved.profile, Some(b), "it isn't allowed there");
+        assert_eq!(moved.profile, Some(b), "it's for other projects");
     }
 
     #[test]
@@ -888,12 +831,15 @@ mod tests {
         bench.index.state.projects.get_mut(&project).unwrap().remote = Some("git@x:y.git".into());
         assert!(has_choice_of_computer(&bench.index, project));
         let lab_box = bench.index.state.devices.get_mut(&lab).unwrap();
-        lab_box.tags.insert("work".into());
-        lab_box.reserved = true;
-        bench.index.state.profiles.get_mut(&work).unwrap().runs_on = Some("work".into());
+        lab_box.tags.insert("fast".into());
+        lab_box.group = Some("Work".into());
+        assert!(
+            has_choice_of_computer(&bench.index, project),
+            "gpu-01 could still clone it"
+        );
 
-        let of = |profile| {
-            let all = places(&bench.index, project, Some(profile), Some(atlas));
+        let of = |bench: &Bench, last: &Where| {
+            let all = places(&bench.index, project, Some(last));
             all.into_iter()
                 .flatten()
                 .map(|p| (p.name, p.refused.unwrap_or(p.about)))
@@ -901,50 +847,45 @@ mod tests {
         };
         let line = |a: &str, b: &str| (a.to_owned(), b.to_owned());
         assert_eq!(
-            of(home),
+            of(&bench, &Where::Computer { id: atlas }),
             [
                 line("Anywhere", "Picks a free device when you send"),
+                line("fast", "Every fast device is for another group's projects"),
                 line("gpu", "None online"),
-                line("work", "Every work device is reserved for other profiles"),
-                line("atlas", "Last used"),
-                line("lab-box", "lab-box is reserved for other profiles"),
+                line("atlas", "Used last here"),
+                line("lab-box", "lab-box is only for Work projects"),
                 line("gpu-01", "Offline"),
             ]
         );
-        let only = "Work Claude only runs on work devices";
+        in_group(&mut bench, project, "Work");
+        bench.index.state.profiles.get_mut(&work).unwrap().group = Some("Work".into());
         let name = crate::project_name(&bench.index, project);
+        let fast = Where::Tag { tag: "fast".into() };
         assert_eq!(
-            of(work)[2..],
+            of(&bench, &fast)[1..],
             [
-                line("work", "lab-box"),
-                line("atlas", only),
+                line("fast", "lab-box. Used last here"),
+                line("gpu", "None online"),
+                line("atlas", ""),
                 line("lab-box", &format!("Clones {name} there first")),
-                line("gpu-01", only),
+                line("gpu-01", "Offline"),
             ]
         );
-
         let on = Where::Computer { id: lab };
-        let (offered, _) = candidates(&bench.index, project, Some(&on), NOW);
-        assert_eq!(
-            (
-                offered[0].profile,
-                offered[0].refused.is_none(),
-                offered[1].refused.is_some()
-            ),
-            (work, true, true)
-        );
+        let (offered, hidden) = candidates(&bench.index, project, Some(&on), NOW);
+        assert_eq!((offered.len(), hidden), (2, 0));
         let start = |on, profile| Start {
             on: Some(on),
             profile: Some(profile),
             ..Start::default()
         };
-        let tag = Where::Tag { tag: "work".into() };
+        let tag = fast;
         assert_eq!(
             start(tag.clone(), work).worker(&bench.index, project),
             Some(lab)
         );
         let said = notice(&bench.index, project, &start(tag, work)).unwrap();
-        assert!(said.ends_with("isn't on a free work device yet. Sending clones it to lab-box, then starts the thread."), "{said}");
+        assert!(said.ends_with("isn't on a free fast device yet. Sending clones it to lab-box, then starts the thread."), "{said}");
         let said = notice(
             &bench.index,
             project,
@@ -958,7 +899,7 @@ mod tests {
     }
 
     #[test]
-    fn pickers_offer_allowed_profiles_with_the_most_room_first() {
+    fn pickers_offer_the_projects_profiles_with_the_most_room_first() {
         let mut bench = Bench::new();
         let ids = [1, 2, 3, 4].map(|n| add_profile(&mut bench, n, &format!("p{n}")));
         for (id, used) in [(ids[0], 100.0), (ids[1], 80.0), (ids[2], 10.0)] {
@@ -971,8 +912,8 @@ mod tests {
             };
             bench.index.quotas.insert(id, vec![reading]);
         }
-        let project = bench.index.state.projects.get_mut(&bench.project).unwrap();
-        project.allowed = ids[..3].iter().copied().collect();
+        let other = bench.index.state.profiles.get_mut(&ids[3]).unwrap();
+        other.group = Some("Personal".into());
         let (candidates, hidden) = candidates(
             &bench.index,
             bench.project,
@@ -988,9 +929,10 @@ mod tests {
     }
 
     #[test]
-    fn the_model_comes_from_the_profile_then_from_its_agent() {
+    fn the_model_is_the_last_one_you_used_then_the_agents_own() {
         let mut bench = Bench::new();
-        let id = add_profile(&mut bench, 1, "a");
+        bench.index.threads.clear();
+        let (project, id) = (bench.project, add_profile(&mut bench, 1, "a"));
         let model = |id: &str, is_default| Model {
             id: id.into(),
             name: id.into(),
@@ -1000,17 +942,21 @@ mod tests {
             is_default,
             needs: None,
         };
-        assert_eq!(
-            choice(&bench.index, id, &[model("a", false), model("b", true)]).model,
-            "b"
-        );
-        assert_eq!(choice(&bench.index, id, &[]).model, "default");
-        let own = ModelChoice {
-            model: "c".into(),
+        let both = [model("a", false), model("b", true)];
+        let of = |bench: &Bench, models| choice(&bench.index, project, id, models);
+        assert_eq!(of(&bench, &both).model, "b");
+        assert_eq!(of(&bench, &[]).model, "default");
+
+        let worker = bench.worker;
+        started(&mut bench, project, id, worker);
+        let last = ModelChoice {
+            model: "a".into(),
             effort: None,
         };
-        bench.index.state.profiles.get_mut(&id).unwrap().choice = Some(own.clone());
-        assert_eq!(choice(&bench.index, id, &[model("a", true)]), own);
+        let listed = bench.index.threads.values_mut().next().unwrap();
+        listed.summary.choice = last.clone();
+        assert_eq!(of(&bench, &both), last);
+        assert_eq!(of(&bench, &both[1..]).model, "b", "the agent dropped it");
     }
 
     #[test]

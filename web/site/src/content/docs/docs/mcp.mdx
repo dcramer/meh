@@ -1,14 +1,15 @@
 ---
 title: Connectors
-description: MCP servers you add once and turn on per project. How they're started, who holds their keys and sign-ins, and how their apps get into the conversation.
+description: MCP servers you add once, for every project or for a group of them. How they're started, who holds their keys and sign-ins, and how their apps get into the conversation.
 ---
 
 import Seq from "../../../drawings/Seq.astro";
 import Source from "../../../drawings/Source.astro";
 
 A connector is an MCP server for your agents: an issue tracker, a browser, a database. You add it once
-in **Settings > Connectors**, and turn it on in the [projects](/docs/projects/) that need it. Every
-agent gets it the same way.
+in **Settings > Connectors**, and every project has it. Put it in a
+[group](/docs/profiles/#keeping-work-and-personal-apart), and only that group's projects do. Every agent
+gets it the same way.
 
 <Seq
   actors={["Agent", "Worker", "MCP server"]}
@@ -48,7 +49,7 @@ A server that doesn't offer a sign-in needs a key: **Add a key** in its menu.
 ## What each one costs
 
 An agent reads what each tool does, and that takes room in its context. Settings shows how much, and how
-often each connector was called this week. One that's big and never called is easy to turn off.
+often each connector was called this week. One that's big and never called may not be worth keeping.
 
 A worker remembers each connector's tools for a day, so one that nobody calls doesn't even start.
 **Try it now** looks again.
@@ -66,13 +67,14 @@ lists them, and **Import** adds one here. It looks in:
 
 Its keys go from that device to your gateway. The app only learns their names.
 
-A project can also have servers of its own, under **Only for this project** in its settings.
+If you gave a project a server of its own in an older version, it still works, and is under **Only for
+this project** in the project's settings. New ones are added as connectors.
 
 ## Security
 
 - **A command runs as your user,** like the agent. Only add ones you'd install yourself.
-- The gateway keeps keys and sign-ins, and lends them to workers that can have a project with that
-  connector on. They're only in memory there.
+- The gateway keeps keys and sign-ins, and lends them to workers that can have a project that uses
+  the connector. They're only in memory there.
 - meh doesn't tell the agent a key, but on the same device it could find one. Give a server a key that
   can do no more than it needs.
 

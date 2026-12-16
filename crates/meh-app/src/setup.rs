@@ -432,11 +432,7 @@ impl Shell {
                 .filter(|account| !known.contains(account))
                 .collect();
             let state = &shell.hub.read(cx).index.state;
-            let ops = if shell.settling.is_some() {
-                setup::first_profiles_for(&new, state)
-            } else {
-                setup::profiles_for(&new, state)
-            };
+            let ops = setup::profiles_for(&new, state);
             if let Some(agents) = shell.new_agents(worker) {
                 agents.made.extend(ops.iter().filter_map(|op| match op {
                     Op::Profile { id, harness, .. } => Some((*id, *harness)),

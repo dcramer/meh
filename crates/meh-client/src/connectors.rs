@@ -48,7 +48,7 @@ fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
             McpServer::Http { .. } => "remote",
             McpServer::Command { .. } => "command",
         },
-        about: format!("{entrance} {}", on(index, id)),
+        about: entrance,
         cost: newest.map(|its| {
             format!(
                 "{}, {} tokens of definitions",
@@ -91,20 +91,6 @@ fn entrance(
         },
         McpServer::Http { secrets, .. } if !secrets.is_empty() => ("With a key.".into(), false),
         McpServer::Http { .. } => ("Without a key or a sign-in.".into(), is_refused),
-    }
-}
-
-fn on(index: &Index, id: ConnectorId) -> String {
-    let projects = index.state.projects.values();
-    let mut names: Vec<_> = projects
-        .filter(|project| project.connectors.contains(&id))
-        .map(|project| project.name.clone())
-        .collect();
-    names.sort();
-    if names.is_empty() {
-        "Not on in any project.".to_owned()
-    } else {
-        format!("On in {}.", words::all(&names))
     }
 }
 
@@ -192,11 +178,7 @@ pub fn free_name(index: &Index, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::{
-        api::{ConnectorSignIn, WorkerInfo},
-        shared::Project,
-    };
-    use meh_proto::id::ProjectId;
+    use meh_link::api::{ConnectorSignIn, WorkerInfo};
 
     fn remote(sign_in: bool) -> McpServer {
         McpServer::Http {
@@ -209,7 +191,12 @@ mod tests {
     fn with(server: McpServer) -> (Index, ConnectorId) {
         let (mut index, id) = (Index::default(), ConnectorId::made_at(1));
         let name = "Linear".to_owned();
-        let connector = Connector { name, server };
+        let group = None;
+        let connector = Connector {
+            name,
+            server,
+            group,
+        };
         index.state.connectors.insert(id, connector);
         (index, id)
     }
@@ -234,12 +221,9 @@ mod tests {
     }
 
     #[test]
-    fn a_connector_says_who_it_is_where_it_is_on_and_what_it_costs() {
+    fn a_connector_says_who_it_is_and_what_it_costs() {
         let (mut index, id) = with(remote(true));
-        assert_eq!(
-            rows(&index)[0].about,
-            "Not signed in. Not on in any project."
-        );
+        assert_eq!(rows(&index)[0].about, "Not signed in.");
         assert!(rows(&index)[0].wants_sign_in);
 
         let who = Some("dana@acme.dev".to_owned());
@@ -248,21 +232,10 @@ mod tests {
             is_over: false,
         };
         index.sign_ins.insert(id, sign_in);
-        for name in ["web-app", "api-server"] {
-            let project = Project {
-                name: name.into(),
-                connectors: [id].into(),
-                ..Project::default()
-            };
-            index.state.projects.insert(ProjectId::made_at(1), project);
-        }
         on_a_computer(&mut index, id, uses(&["find", "make"], 20, None));
         on_a_computer(&mut index, id, uses(&["find"], 21, None));
         let row = &rows(&index)[0];
-        assert_eq!(
-            row.about,
-            "Signed in as dana@acme.dev. On in api-server and web-app."
-        );
+        assert_eq!(row.about, "Signed in as dana@acme.dev.");
         assert_eq!(
             row.cost.as_deref(),
             Some("2 tools, 6k tokens of definitions")

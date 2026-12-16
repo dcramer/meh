@@ -3,16 +3,14 @@ use crate::{
     hub::Hub,
     look::look,
     names::Named as _,
-    over::Line,
     setup::{Setup, Step, again, busy, failed, field, listen, option, text},
     shell::{At, Shell, agent_name, heading},
     ui::{self, Weight},
 };
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{component::input::InputState, *};
 use meh_client::{
     browser::Door,
-    compose::{self, Presence, presence},
+    compose::{Presence, presence},
     link::Asked,
     setup, words,
 };
@@ -22,11 +20,9 @@ use meh_link::{
     shared::{Op, Profile, State, Where},
 };
 use meh_proto::{
-    event::ModelChoice,
     id::{DeviceId, ProfileId, ProjectId},
     profile::{Account, Harness},
 };
-use std::collections::BTreeSet;
 
 const EVERYWHERE: &str = "global";
 
@@ -63,13 +59,6 @@ enum Stage {
     },
     Handoff(Option<Handoff>),
     Checking,
-    Where {
-        account: FoundAccount,
-        allowed: BTreeSet<ProjectId>,
-        runs_on: Option<String>,
-        choice: Option<ModelChoice>,
-        name: String,
-    },
 }
 
 impl Adding {
@@ -156,7 +145,7 @@ impl Shell {
             |id: &DeviceId, hub: &Hub| hub.index.workers.get(id).is_some_and(|info| info.online);
         let hub = self.hub.read(cx);
         let here = match (self.at, &self.composer.start.on) {
-            (At::New(project), Some(on)) => place::sign_in_at(&hub.index, Some(project), None, on),
+            (At::New(project), Some(on)) => place::sign_in_at(&hub.index, project, on),
             _ => self.worker(cx),
         };
         let worker = here.or(gateway).filter(|id| is_online(id, hub));
@@ -543,39 +532,29 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(link) = self.link(cx) else { return };
+        let from = self.adding().and_then(|adding| adding.from);
         let state = &self.hub.read(cx).index.state;
         let name = setup::name_for(account.harness, &account.account, state);
-        let device = self.setup.as_ref().and_then(|setup| match &setup.step {
-            Step::Profile(adding) => state.devices.get(&adding.worker),
-            _ => None,
-        });
-        let runs_on = device.filter(|device| device.reserved).and_then(|device| {
-            let asked = match &self.composer.start.on {
-                Some(Where::Tag { tag }) if device.tags.contains(tag) => Some(tag),
-                _ => None,
-            };
-            asked.or(device.tags.first()).cloned()
-        });
-        let choice = account.models.iter().find(|model| model.is_default);
-        let choice = choice.map(|model| ModelChoice {
-            model: model.id.clone(),
-            effort: model.default_effort.clone(),
-        });
-        let field = cx.new(|cx| InputState::new(window, cx).placeholder(name.clone()));
-        listen(&field, window, cx);
-        if let Some(setup) = &mut self.setup {
-            (setup.field, setup.waiting) = (field, false);
+        let (id, mut ops) = setup::profile_for(&account, state);
+        let group = from.and_then(|project| state.projects.get(&project)?.group.clone());
+        if !ops.is_empty() && group.is_some() {
+            ops.push(Op::ProfileGroup { id, group });
         }
+        self.know_models(id, account.models, cx);
         if let Some(adding) = self.adding() {
-            let allowed = adding.from.into_iter().collect();
-            adding.stage = Stage::Where {
-                account,
-                allowed,
-                runs_on,
-                choice,
-                name,
-            };
+            adding.stage = Stage::Checking;
         }
+        let asked = link.change(ops);
+        self.ask_either(
+            asked,
+            window,
+            cx,
+            move |shell, added, window, cx| match added {
+                Ok(()) => shell.use_profile(Some(id), format!("Added {name}"), window, cx),
+                Err(error) => shell.profile_failed(Stage::Kind, error, cx),
+            },
+        );
     }
 
     pub fn profile_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -611,60 +590,6 @@ impl Shell {
                 let asked = link.ask_worker::<FoundAccount>(worker, cloud);
                 let back = Stage::AgentPlatform { location };
                 self.try_account(asked, back, "project", window, cx);
-            }
-            Stage::Where {
-                account,
-                allowed,
-                runs_on,
-                choice,
-                name,
-            } => {
-                let (account, allowed, runs_on, choice) = (
-                    account.clone(),
-                    allowed.clone(),
-                    runs_on.clone(),
-                    choice.clone(),
-                );
-                let name = if typed.is_empty() {
-                    name.clone()
-                } else {
-                    typed.clone()
-                };
-                let state = &self.hub.read(cx).index.state;
-                let (id, mut ops) = setup::profile_for(&account, state);
-                if !typed.is_empty() {
-                    ops.push(Op::ProfileName {
-                        id,
-                        name: typed.clone(),
-                    });
-                }
-                if runs_on.is_some() {
-                    ops.push(Op::ProfileRunsOn { id, tag: runs_on });
-                }
-                if choice.is_some() {
-                    ops.push(Op::ProfileChoice { id, choice });
-                }
-                let lists = |project: &ProjectId| {
-                    state
-                        .projects
-                        .get(project)
-                        .is_some_and(|p| !p.allowed.is_empty())
-                };
-                ops.extend(
-                    allowed
-                        .into_iter()
-                        .filter(lists)
-                        .map(|project| Op::ProjectAllows {
-                            id: project,
-                            profile: id,
-                            allowed: true,
-                        }),
-                );
-                self.know_models(id, account.models, cx);
-                let asked = link.change(ops);
-                self.ask(asked, window, cx, move |shell, (), window, cx| {
-                    shell.use_profile(Some(id), format!("Added {name}"), window, cx);
-                });
             }
             Stage::Handoff(_) => self.send_code(&typed, cx),
             Stage::Browser { .. } | Stage::Checking | Stage::Installing => {}
@@ -784,13 +709,6 @@ impl Shell {
                 busy("Checking who's signed in", cx),
                 self.foot(None, vec![], cx),
             ],
-            Stage::Where {
-                account,
-                allowed,
-                runs_on,
-                choice,
-                ..
-            } => self.render_where(account, allowed, runs_on.as_ref(), choice.as_ref(), typed, cx),
         }
     }
 
@@ -974,248 +892,5 @@ impl Shell {
                 cx,
             ),
         ]
-    }
-
-    fn render_where(
-        &self,
-        account: &FoundAccount,
-        allowed: &BTreeSet<ProjectId>,
-        runs_on: Option<&String>,
-        choice: Option<&ModelChoice>,
-        name: &Entity<InputState>,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let look = look(cx);
-        let state = &self.hub.read(cx).index.state;
-        let from = self.setup.as_ref().and_then(|setup| match &setup.step {
-            Step::Profile(adding) => adding.from,
-            _ => None,
-        });
-        let models = words::count(account.models.len() as u64, "model");
-        let (title, about) = match &account.account {
-            Account::ApiKey { ends, organization } => (
-                format!("The key ending in {ends} works"),
-                match organization {
-                    Some(name) => format!("It's {name}'s. {models} available."),
-                    None => format!("{models} available."),
-                },
-            ),
-            Account::ChatGpt { email, .. } => (
-                match email {
-                    Some(email) => format!("Signed in as {email}"),
-                    None => "Signed in with ChatGPT".to_owned(),
-                },
-                format!(
-                    "You're using your ChatGPT plan. What Codex uses on any of your devices counts \
-                     towards it, and you can manage that in ChatGPT's settings. {models} available."
-                ),
-            ),
-            Account::AgentPlatform { project, location } => (
-                "Agent Platform works".to_owned(),
-                format!("Google bills {project}, in {location}. {models} available."),
-            ),
-            Account::Subscription { email: None, plan }
-                if account.harness == Harness::Antigravity =>
-            {
-                let plan = plan.as_ref().map(|plan| format!("{plan}. "));
-                let about = format!("{}{models} available.", plan.unwrap_or_default());
-                ("Signed in with Google".to_owned(), about)
-            }
-            Account::Subscription { email, plan } => {
-                let only = |email: Option<String>| Account::Subscription {
-                    email,
-                    plan: plan.clone(),
-                };
-                let who = words::account(account.harness, &account.account);
-                (
-                    format!("Signed in as {}", email.clone().unwrap_or(who)),
-                    match (plan, account.harness) {
-                        (None, _) => format!("{models} available."),
-                        (Some(_), harness) => {
-                            let plan = words::account(harness, &only(None));
-                            let maker = match harness {
-                                Harness::ClaudeCode => "Claude ",
-                                Harness::Codex | Harness::Antigravity => "",
-                            };
-                            format!("{maker}{plan}. {models} available.")
-                        }
-                    },
-                )
-            }
-        };
-        let rows = state
-            .projects
-            .iter()
-            .enumerate()
-            .map(|(at, (&id, project))| {
-                let open = project.allowed.is_empty();
-                let on = open || allowed.contains(&id);
-                let detail = if Some(id) == from {
-                    "where you started"
-                } else if open {
-                    "allows every profile"
-                } else {
-                    ""
-                };
-                div()
-                    .id(("allow-row", at))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .h(px(30.))
-                    .cursor_pointer()
-                    .child(
-                        ui::checkbox(("allow", at), format!("Allow in {}", project.name), on, cx)
-                            .when(open, |box_| box_.opacity(0.5)),
-                    )
-                    .child(project.name.clone())
-                    .child(
-                        div()
-                            .ml(px(-4.))
-                            .text_color(look.faint)
-                            .text_size(px(13.))
-                            .child(detail),
-                    )
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        if let Some(Adding {
-                            stage: Stage::Where { allowed, .. },
-                            ..
-                        }) = shell.adding()
-                            && !allowed.remove(&id)
-                        {
-                            allowed.insert(id);
-                        }
-                        cx.notify();
-                    }))
-            });
-        let labelled = |words: &'static str, control: Stateful<Div>| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(5.))
-                .child(ui::label(words, cx))
-                .child(control)
-                .into_any_element()
-        };
-        let place = runs_on.map_or_else(
-            || "Any device".to_owned(),
-            |tag| format!("Only {tag} devices"),
-        );
-        let place = ui::wide_select("profile-runs-on", place, &self.spots, cx)
-            .on_click(cx.listener(|shell, _, window, cx| shell.show_where_menu(window, cx)));
-        let model = choice.map(|choice| {
-            let words = words::choice(choice, &account.models);
-            ui::wide_select("profile-model", words, &self.spots, cx).on_click(
-                cx.listener(|shell, _, window, cx| shell.show_first_model_menu(window, cx)),
-            )
-        });
-        let mut content = vec![
-            heading(title).into_any_element(),
-            text(about, cx).mt(px(-8.)).into_any_element(),
-            field("Name, only if you want one", name, cx),
-            labelled("Runs on", place),
-        ];
-        content.extend(model.map(|model| labelled("Default model", model)));
-        if !state.projects.is_empty() {
-            content.push(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(3.))
-                    .child(ui::label("Allowed in", cx))
-                    .children(rows)
-                    .into_any_element(),
-            );
-        }
-        let next = self.next_button("Add profile", true, cx);
-        content.push(self.foot(None, vec![next], cx));
-        content
-    }
-
-    fn show_where_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let tags = compose::all_tags(&self.hub.read(cx).index);
-        let Some(Adding {
-            stage: Stage::Where { runs_on: now, .. },
-            ..
-        }) = self.adding()
-        else {
-            return;
-        };
-        let now = now.clone();
-        let line = |tag: Option<String>, words: String| Line {
-            on: now == tag,
-            ..Line::new(words, move |shell, _, _| {
-                if let Some(Adding {
-                    stage: Stage::Where { runs_on, .. },
-                    ..
-                }) = shell.adding()
-                {
-                    runs_on.clone_from(&tag);
-                }
-            })
-        };
-        let mut lines = vec![line(None, "Any device".into())];
-        lines.extend(
-            tags.into_iter()
-                .map(|tag| line(Some(tag.clone()), format!("Only {tag} devices"))),
-        );
-        let at = self.spots.under("profile-runs-on");
-        self.show_menu(at, lines, window, cx);
-    }
-
-    fn show_first_model_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Adding {
-            stage:
-                Stage::Where {
-                    account,
-                    choice: Some(now),
-                    ..
-                },
-            ..
-        }) = self.adding()
-        else {
-            return;
-        };
-        let (models, now) = (account.models.clone(), now.clone());
-        let line = |new: ModelChoice, words: String, on: bool| Line {
-            on,
-            ..Line::new(words, move |shell, _, _| {
-                if let Some(Adding {
-                    stage: Stage::Where { choice, .. },
-                    ..
-                }) = shell.adding()
-                {
-                    *choice = Some(new.clone());
-                }
-            })
-        };
-        let mut lines = vec![];
-        for model in &models {
-            let new = ModelChoice {
-                model: model.id.clone(),
-                effort: model.effort(now.effort.as_deref()),
-            };
-            lines.push(line(new, model.name.clone(), model.id == now.model));
-        }
-        let efforts = models
-            .iter()
-            .find(|model| model.id == now.model)
-            .map(|model| model.efforts.clone())
-            .unwrap_or_default();
-        if !efforts.is_empty() {
-            lines.push(Line::default());
-            lines.push(Line::heading("Effort"));
-        }
-        for effort in efforts {
-            let on = now.effort.as_ref() == Some(&effort);
-            let words = words::effort_name(&effort);
-            let new = ModelChoice {
-                model: now.model.clone(),
-                effort: Some(effort),
-            };
-            lines.push(line(new, words, on));
-        }
-        let at = self.spots.under("profile-model");
-        self.show_menu(at, lines, window, cx);
     }
 }

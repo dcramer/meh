@@ -590,8 +590,8 @@ pub fn install_hooks(settings: &Path) -> std::io::Result<()> {
     }});
     let about = json!({
         "name": "meh",
-        "description": "Added by meh. Keeps pushes off the default branch, and passes on a \
-                        project's rules. It does nothing outside meh's threads.",
+        "description": "Added by meh. Keeps pushes off the default branch, and passes on what \
+                        you say mid-turn. It does nothing outside meh's threads.",
         "version": env!("CARGO_PKG_VERSION"),
     });
     let folder = settings.join(PLUGIN);

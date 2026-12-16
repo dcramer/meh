@@ -50,7 +50,7 @@ impl Shell {
             return vec![];
         };
         let hub = self.hub.read(cx);
-        let last = hub.prefs.last_worker.get(&project).copied();
+        let last = hub.prefs.last_place.get(&project);
         let line = |place: Place| {
             let on = place.on.clone();
             let icon = match on {
@@ -77,8 +77,7 @@ impl Shell {
                 },
             }
         };
-        let [anywhere, tags, computers] =
-            compose::places(&hub.index, project, self.composer.start.profile, last);
+        let [anywhere, tags, computers] = compose::places(&hub.index, project, last);
         let mut lines: Vec<_> = anywhere.into_iter().map(line).collect();
         if !tags.is_empty() {
             lines.push(Line::heading("Tags"));
@@ -122,21 +121,17 @@ impl Shell {
         let others: Vec<_> = candidates
             .into_iter()
             .filter(matches)
-            .filter(|c| Some(c.profile) != now_on || !c.signed_in || c.refused.is_some())
+            .filter(|c| Some(c.profile) != now_on || !c.signed_in)
             .collect();
         let mut lines = vec![];
         if !others.is_empty() {
-            lines.push(Line::heading(format!("Also allowed in {project_name}")));
+            lines.push(Line::heading(format!("Also for {project_name}")));
         }
         for candidate in others {
             let (id, harness) = (candidate.profile, candidate.harness);
             let on = now_on == Some(id);
-            let default = if candidate.is_default {
-                format!("default for {project_name}")
-            } else {
-                String::new()
-            };
-            let detail = [candidate.account, default]
+            let used_last = candidate.used_last.then(|| "used last here".to_owned());
+            let detail = [candidate.account, used_last.unwrap_or_default()]
                 .into_iter()
                 .filter(|part| !part.is_empty())
                 .collect::<Vec<_>>();
@@ -146,13 +141,7 @@ impl Shell {
                 on,
                 ..Line::default()
             };
-            lines.push(if let Some(why) = candidate.refused {
-                Line {
-                    title: candidate.name,
-                    ..line
-                }
-                .refused(why)
-            } else if !candidate.signed_in {
+            lines.push(if !candidate.signed_in {
                 Line {
                     detail: format!("Not signed in on {place}"),
                     right: "Sign in".into(),
@@ -197,18 +186,12 @@ impl Shell {
         });
         if hidden > 0 {
             let words = words::count(hidden as u64, "more profile");
-            let (are, them) = if hidden == 1 {
-                ("isn't", "it")
-            } else {
-                ("aren't", "them")
-            };
+            let are = if hidden == 1 { "is" } else { "are" };
             lines.push(Line::default());
             lines.push(Line {
                 note: true,
                 ..Line::new(
-                    format!(
-                        "{words} {are} allowed in {project_name}. Allow {them} in the project's settings."
-                    ),
+                    format!("{words} {are} in other groups."),
                     move |shell, window, cx| {
                         shell.go(At::Project(project), window, cx);
                     },

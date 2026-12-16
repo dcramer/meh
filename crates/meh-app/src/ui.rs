@@ -257,22 +257,6 @@ pub fn select(
         .child(spots.record(id))
 }
 
-pub fn wide_select(
-    id: impl Into<ElementId>,
-    words: impl Into<SharedString>,
-    spots: &Spots,
-    cx: &App,
-) -> Stateful<Div> {
-    let look = look(cx);
-    select(id, None, words, spots, cx)
-        .w_full()
-        .h(px(32.))
-        .justify_between()
-        .border_1()
-        .border_color(look.line)
-        .bg(look.raise)
-}
-
 pub fn checkbox(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,

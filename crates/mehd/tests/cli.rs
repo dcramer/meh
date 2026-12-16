@@ -251,10 +251,6 @@ impl Place {
                     plan: Some("max".into()),
                 },
             },
-            Op::ProjectProfile {
-                id: project,
-                profile: Some(profile),
-            },
         ];
         let mut clock = Clock::resume(device, index.newest);
         let sign = |op| {

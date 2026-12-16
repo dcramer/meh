@@ -223,10 +223,11 @@ impl Core {
         let index = &self.index;
         let profiles = index.state.profiles.iter();
         let keys = profiles
-            .filter(|(id, _)| place::allowed(index, worker, **id).is_ok())
+            .filter(|(id, _)| place::could_use(&index.state, worker, **id))
             .filter_map(|(_, profile)| key_of(profile));
         let projects = index.state.projects.iter();
         let servers = projects
+            .filter(|(id, _)| place::runs(index, worker, **id).is_ok())
             .filter(|(id, _)| place::can_have(index, worker, **id).is_ok())
             .flat_map(|(id, project)| project_secrets(*id, project));
         let held = |name: String| {

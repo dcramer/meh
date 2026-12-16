@@ -206,20 +206,14 @@ async fn overview(context: &Context<'_>) -> Result<View, String> {
                 _ => None,
             };
             let summary = desk.worker().summary(thread).map_err(say)?;
-            let project = desk.worker().project(thread).map_err(say)?;
-            let rules = desk
-                .state()
-                .projects
-                .get(&project)
-                .map(|project| project.archiving.clone());
             let stays = summary.pinned || summary.restored || summary.archived.is_some();
-            let rules = rules.filter(|_| !stays);
             let never = Archiving {
                 merged_after_ms: None,
                 closed_after_ms: None,
                 empty_after_ms: None,
             };
-            children.extend(pull_request(&pr, merge, &rules.unwrap_or(never)));
+            let times = if stays { never } else { Archiving::default() };
+            children.extend(pull_request(&pr, merge, &times));
         }
         Ok(None) if !rows.is_empty() => {
             let open = Button::new("Open a pull request", json!({"do": "open"})).primary();

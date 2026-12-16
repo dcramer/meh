@@ -121,6 +121,8 @@ fn list(reach: &Reach, tag: Option<&str>, out: Out) {
         let tags: Vec<_> = tags.into_iter().collect();
         let (name, running) = (reach.device_name(id), running(reach, id));
         let is_gateway = id == reach.gateway();
+        let device = reach.index.state.devices.get(&id);
+        let group = device.and_then(|device| device.group.clone());
         rows.push(vec![
             name.clone(),
             state(info),
@@ -132,10 +134,11 @@ fn list(reach: &Reach, tag: Option<&str>, out: Out) {
             tags.join(", "),
             if is_gateway { "gateway" } else { "" }.to_owned(),
             info.release.clone(),
+            group.clone().unwrap_or_default(),
         ]);
         data.push(json!({
             "device": id, "name": name, "online": info.online, "gone_ms": info.gone_ms,
-            "running": running, "tags": tags, "gateway": is_gateway,
+            "running": running, "tags": tags, "group": group, "gateway": is_gateway,
             "this": reach.own() == Some(id), "release": info.release, "system": info.system,
             "problems": info.problems, "update": info.update,
         }));

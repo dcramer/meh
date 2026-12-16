@@ -1,6 +1,6 @@
 ---
 title: Where a thread runs
-description: How the gateway picks a worker for a new thread, and how tags and limits steer it.
+description: How the gateway picks a worker for a new thread, and how tags and groups steer it.
 ---
 
 import Picking from "../../../drawings/Picking.astro";
@@ -11,7 +11,8 @@ once, when the thread starts. The thread stays there, even if a better one comes
 
 <Picking />
 
-1. **Fits:** it has the tag you asked for, and [may run the profile](/docs/profiles/).
+1. **Fits:** it has the tag you asked for, and isn't for
+   [another group's projects](/docs/profiles/#keeping-work-and-personal-apart).
 2. **Can have the project:** it has a checkout, or can clone it.
 3. **Online.**
 4. **Signed in** to the profile's account.
@@ -28,7 +29,7 @@ none are left, you're told why.
 | `windows` | If it's in WSL |
 | `gpu` | If it has an NVIDIA card, or an AMD card with its compute driver. Not on a Mac |
 
-Add your own under **Settings > Devices**, such as `work`. A tag is one word.
+Add your own under **Settings > Devices**, such as `fast`. A tag is one word.
 
 ## A device that runs no threads
 

@@ -27,7 +27,7 @@ use meh_link::{
     },
     pairing::Bytes,
     place,
-    shared::{self, Profile, State},
+    shared::{self, Profile, Project, State, shares},
 };
 use meh_proto::{
     event::{Archived, EventKind, TurnEnd},
@@ -452,15 +452,10 @@ impl Desk {
         Ok(())
     }
 
-    fn may_run(&self, profile: ProfileId) -> Result<(), String> {
+    fn may_run(&self, project: &Project) -> Result<(), String> {
         let held = self.0.held.lock().unwrap();
-        let profile = held.state.profiles.get(&profile).ok_or("no such profile")?;
-        let own = held
-            .state
-            .devices
-            .get(&self.0.own)
-            .ok_or("this device was removed")?;
-        place::may_run(own, &held.info.tags, profile)
+        let own = held.state.devices.get(&self.0.own);
+        place::may_run(own.ok_or("this device was removed")?, project)
     }
 
     pub async fn start(
@@ -474,10 +469,14 @@ impl Desk {
             .projects
             .get(&start.project)
             .ok_or("no such project")?;
-        if !project.allowed.is_empty() && !project.allowed.contains(&start.profile) {
-            return Err(format!("that profile isn't allowed in {}", project.name));
+        let profile = state.profiles.get(&start.profile);
+        let profile = profile.ok_or("no such profile")?;
+        if let Some(group) = &profile.group
+            && !shares(&project.group, &profile.group)
+        {
+            return Err(format!("{} is only for {group} projects", profile.name));
         }
-        self.may_run(start.profile)?;
+        self.may_run(project)?;
         if let Some(harness) = self.0.launcher.harness(start.profile)
             && self.0.launcher.agents().is_some()
         {
@@ -1375,6 +1374,12 @@ impl Desk {
         let mut its = held.places.iter().filter(|place| place.harness == harness);
         its.find_map(|place| place.models.iter().find(|model| model.id == id))
             .map_or_else(|| id.to_owned(), |model| model.name.clone())
+    }
+
+    pub async fn models_of(&self, id: ProfileId) -> Vec<Model> {
+        let models = self.models(id).await.ok();
+        let models = models.and_then(|models| serde_json::from_value(models).ok());
+        models.unwrap_or_default()
     }
 
     async fn models(&self, id: ProfileId) -> Answer {

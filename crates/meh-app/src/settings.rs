@@ -1,4 +1,5 @@
 use crate::{
+    groups::Grouped,
     look::look,
     names::{self, Named as _},
     over::{Line, then},
@@ -14,7 +15,6 @@ use gpui_kit::{
 };
 use meh_client::{
     compose::{self, Presence},
-    servers,
     sidebar::Page,
     words::{self, Room},
 };
@@ -23,7 +23,7 @@ use meh_link::{
     client,
     pairing::DeviceKind,
     place,
-    shared::{Archiving, McpServer, Op, Rule, Setup, Where},
+    shared::{McpServer, Op, Setup},
 };
 use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId},
@@ -36,16 +36,12 @@ use std::{
     rc::Rc,
 };
 
-const HOUR: u64 = 60 * 60 * 1000;
-const DAY: u64 = 24 * HOUR;
-
 #[derive(Default)]
 pub struct Fields {
     held: BTreeMap<String, Held>,
     pub diagnostics: crate::general::UnsharedDiagnostics,
     pub licenses: Option<Entity<crate::licenses::LicenseList>>,
     pub connectors: crate::connectors::State,
-    all_profiles: bool,
     pub usage: Option<Vec<UsageReport>>,
     pub report: Option<(Vec<String>, usize)>,
     pub usage_waiting: usize,
@@ -70,19 +66,6 @@ impl Shell {
             At::Licenses => {
                 let list = cx.new(|cx| crate::licenses::LicenseList::new(window, cx));
                 self.fields.licenses = Some(list);
-            }
-            At::Settings(Page::Profiles) => {
-                let index = &self.hub.read(cx).index;
-                let ready = |&profile: &ProfileId| {
-                    let mut online = index.workers.iter().filter(|(_, info)| info.online);
-                    let can = |worker| compose::is_signed_in(index, worker, profile);
-                    let (&worker, _) = online.find(|(worker, _)| can(**worker))?;
-                    Some((profile, worker))
-                };
-                let ready: Vec<_> = index.state.profiles.keys().filter_map(ready).collect();
-                for (profile, worker) in ready {
-                    self.ask_for_models_of(profile, worker, window, cx);
-                }
             }
             _ => {}
         }
@@ -213,29 +196,7 @@ impl Shell {
                 (_, false) => format!("Signed in on {}.", words::all(&places)),
             };
             let who = words::account(profile.harness, &profile.account);
-            let choice = profile
-                .choice
-                .as_ref()
-                .map(|choice| words::choice(choice, self.models_of(id)))
-                .map(|words| match words.split_once(", ") {
-                    Some((name, rest)) if name.starts_with("Default") => {
-                        format!("the default model, {rest}")
-                    }
-                    None if words.starts_with("Default") => "the default model".into(),
-                    _ => words,
-                });
-            let limit = profile
-                .runs_on
-                .as_ref()
-                .map(|tag| format!("Only runs on {tag} devices."));
-            let detail = [
-                Some(places),
-                limit,
-                choice.map(|choice| format!("Starts with {choice}.")),
-            ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>();
+            let group = profile.group.clone();
             content.push(
                 row(cx)
                     .items_start()
@@ -266,8 +227,9 @@ impl Shell {
                                             .child(who),
                                     ),
                             )
-                            .child(ui::quiet(detail.join(" "), cx)),
+                            .child(ui::quiet(places, cx)),
                     )
+                    .children(group.map(|group| ui::tag(group, true, cx).mt(px(4.))))
                     .child(
                         div()
                             .flex_none()
@@ -395,58 +357,8 @@ impl Shell {
             })
         });
         lines.push(Line::default());
-        lines.push(Line::heading("Runs on"));
-        let limit = |tag: Option<String>, words: String| Line {
-            on: profile.runs_on == tag,
-            ..Line::new(words, move |shell, _, cx| {
-                shell.change(
-                    Op::ProfileRunsOn {
-                        id,
-                        tag: tag.clone(),
-                    },
-                    cx,
-                )
-            })
-        };
-        lines.push(limit(None, "Any device".into()));
-        let mut tags = compose::all_tags(&self.hub.read(cx).index);
-        tags.extend(profile.runs_on.clone());
-        lines.extend(
-            tags.into_iter()
-                .map(|tag| limit(Some(tag.clone()), format!("Only {tag} devices"))),
-        );
-        let models = self.models_of(id).to_vec();
-        if !models.is_empty() {
-            lines.push(Line::default());
-            lines.push(Line::heading("New threads start with"));
-            for model in models {
-                let on = profile
-                    .choice
-                    .as_ref()
-                    .is_some_and(|choice| choice.model == model.id);
-                let choice = meh_proto::event::ModelChoice {
-                    model: model.id.clone(),
-                    effort: model.effort(
-                        profile
-                            .choice
-                            .as_ref()
-                            .and_then(|choice| choice.effort.as_deref()),
-                    ),
-                };
-                lines.push(Line {
-                    on,
-                    ..Line::new(model.name, move |shell, _, cx| {
-                        shell.change(
-                            Op::ProfileChoice {
-                                id,
-                                choice: Some(choice.clone()),
-                            },
-                            cx,
-                        );
-                    })
-                });
-            }
-        }
+        lines.push(Line::heading("Group"));
+        lines.extend(self.group_lines_of(Grouped::Profile(id), cx));
         self.show_menu(at, lines, window, cx);
     }
 
@@ -517,13 +429,6 @@ impl Shell {
         let Some(project) = hub.index.state.projects.get(&id).cloned() else {
             return vec![];
         };
-        let profiles: Vec<_> = hub
-            .index
-            .state
-            .profiles
-            .iter()
-            .map(|(id, profile)| (*id, profile.clone()))
-            .collect();
         let mut content = vec![
             heading(project.name.clone()).into_any_element(),
             text(self.where_checked_out(id, cx), cx).into_any_element(),
@@ -554,109 +459,25 @@ impl Shell {
             cx,
         ));
 
-        self.render_runs_on(id, project.runs_on.as_ref(), &mut content, cx);
-        content.push(section("Profiles", cx));
-        let everyone = project.allowed.is_empty();
-        let is_allowed = |profile: &ProfileId| everyone || project.allowed.contains(profile);
-        let default = profiles
-            .iter()
-            .find(|(profile, _)| project.profile == Some(*profile));
-        let (tile, words) = match default {
-            Some((_, shared)) => (
-                Some(ui::tile(shared.harness, &look).into_any_element()),
-                shared.name.clone(),
-            ),
-            None => (None, "The one you used last".into()),
-        };
+        let it = Grouped::Project(id);
+        let words = project.group.clone().unwrap_or_else(|| "None".into());
+        let group = ui::select("project-group", None, words, &self.spots, cx).on_click(
+            cx.listener(move |shell, _, window, cx| {
+                let at = shell.spots.under("project-group");
+                shell.show_group_menu(it, at, window, cx);
+            }),
+        );
         content.push(setting(
-            "Default",
-            "",
-            ui::select("default-profile", tile, words, &self.spots, cx).on_click(cx.listener(
-                move |shell, _, window, cx| shell.show_default_profile_menu(id, window, cx),
-            )),
-            cx,
-        ));
-        let hidden = profiles
-            .iter()
-            .filter(|(profile, _)| !is_allowed(profile))
-            .count();
-        let ids: Vec<_> = profiles.iter().map(|(id, _)| *id).collect();
-        let mut rows = vec![];
-        for (at, (profile, shared)) in profiles.iter().enumerate() {
-            let (profile, allowed) = (*profile, is_allowed(profile));
-            if !allowed && !self.fields.all_profiles {
-                continue;
-            }
-            let all = ids.clone();
-            rows.push(
-                div()
-                    .id(("allowed-row", at))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .h(px(28.))
-                    .cursor_pointer()
-                    .child(ui::checkbox(
-                        ("allowed", at),
-                        format!("Allow {}", shared.name),
-                        allowed,
-                        cx,
-                    ))
-                    .child(ui::tile(shared.harness, &look))
-                    .child(
-                        div()
-                            .flex_none()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(shared.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .ml(px(-4.))
-                            .text_color(look.quiet)
-                            .text_size(px(13.))
-                            .child(words::account(shared.harness, &shared.account)),
-                    )
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.allow(id, profile, !allowed, &all, everyone, cx)
-                    }))
-                    .into_any_element(),
-            );
-        }
-        if hidden > 0 && !self.fields.all_profiles {
-            let are = if hidden == 1 { "isn't" } else { "aren't" };
-            let words = words::count(hidden as u64, "other profile");
-            rows.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(ui::quiet(format!("{words} {are} allowed here."), cx))
-                    .child(
-                        ui::button("show-all", "Show all", Weight::Quiet, cx).on_click(
-                            cx.listener(|shell, _, _, cx| {
-                                shell.fields.all_profiles = true;
-                                cx.notify();
-                            }),
-                        ),
-                    )
-                    .into_any_element(),
-            );
-        }
-        content.push(setting(
-            "Allowed",
-            "",
-            div().w_full().flex().flex_col().gap(px(4.)).children(rows),
+            "Group",
+            "It uses that group's profiles, connectors and devices, and any in no group.",
+            group,
             cx,
         ));
 
         self.render_worktrees(id, &project.setup, &mut content, window, cx);
-        self.render_archiving(id, &project.archiving, &mut content, cx);
-        self.render_rules(id, &project.rules, &mut content, window, cx);
-        self.render_project_connectors(id, &mut content, cx);
-        self.render_servers(id, &project.servers, &mut content, cx);
+        if !project.servers.is_empty() {
+            self.render_servers(id, &project.servers, &mut content, cx);
+        }
 
         let name = project.name;
         content.push(
@@ -681,140 +502,6 @@ impl Shell {
                 .into_any_element(),
         );
         content
-    }
-
-    fn render_runs_on(
-        &self,
-        id: ProjectId,
-        now: Option<&Where>,
-        content: &mut Vec<AnyElement>,
-        cx: &mut Context<Self>,
-    ) {
-        let index = &self.hub.read(cx).index;
-        let words = now.map_or_else(
-            || "The device you used last".to_owned(),
-            |on| compose::where_words(index, on),
-        );
-        let button = ui::select("runs-on", None, words, &self.spots, cx).on_click(cx.listener(
-            move |shell, _, window, cx| {
-                shell.show_runs_on_menu(id, shell.spots.under("runs-on"), window, cx);
-            },
-        ));
-        content.push(section("Runs on", cx));
-        content.push(setting("Default", "", button, cx));
-    }
-
-    fn show_runs_on_menu(
-        &mut self,
-        id: ProjectId,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let index = &self.hub.read(cx).index;
-        let now = index
-            .state
-            .projects
-            .get(&id)
-            .and_then(|project| project.runs_on.clone());
-        let line = |on: Option<Where>, words: String| Line {
-            on: now == on,
-            ..Line::new(words, move |shell, _, cx| {
-                shell.change(Op::ProjectRunsOn { id, on: on.clone() }, cx)
-            })
-        };
-        let mut lines = vec![
-            line(None, "The device you used last".into()),
-            line(Some(Where::Anywhere), "Anywhere".into()),
-            Line::heading("Anywhere tagged"),
-        ];
-        lines.extend(
-            compose::all_tags(index)
-                .into_iter()
-                .map(|tag| line(Some(Where::Tag { tag: tag.clone() }), tag)),
-        );
-        lines.push(Line::heading("One device"));
-        lines.extend(
-            compose::computers(index, id, None)
-                .into_iter()
-                .map(|computer| {
-                    line(
-                        Some(Where::Computer {
-                            id: computer.worker,
-                        }),
-                        computer.name,
-                    )
-                }),
-        );
-        self.show_menu(at, lines, window, cx);
-    }
-
-    fn show_default_profile_menu(
-        &mut self,
-        id: ProjectId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let state = &self.hub.read(cx).index.state;
-        let Some(project) = state.projects.get(&id) else {
-            return;
-        };
-        let line = |profile: Option<ProfileId>, words: String| Line {
-            on: project.profile == profile,
-            ..Line::new(words, move |shell, _, cx| {
-                shell.change(Op::ProjectProfile { id, profile }, cx)
-            })
-        };
-        let mut lines = vec![line(None, "The one you used last".into())];
-        let allowed = state
-            .profiles
-            .iter()
-            .filter(|(id, _)| project.allowed.is_empty() || project.allowed.contains(id));
-        lines.extend(allowed.map(|(id, profile)| Line {
-            harness: Some(profile.harness),
-            ..line(Some(*id), profile.name.clone())
-        }));
-        let at = self.spots.under("default-profile");
-        self.show_menu(at, lines, window, cx);
-    }
-
-    fn allow(
-        &mut self,
-        id: ProjectId,
-        profile: ProfileId,
-        allowed: bool,
-        all: &[ProfileId],
-        everyone: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let ops: Vec<_> = if everyone {
-            all.iter()
-                .filter(|other| **other != profile)
-                .map(|other| Op::ProjectAllows {
-                    id,
-                    profile: *other,
-                    allowed: true,
-                })
-                .collect()
-        } else {
-            vec![Op::ProjectAllows {
-                id,
-                profile,
-                allowed,
-            }]
-        };
-        let left = self
-            .hub
-            .read(cx)
-            .index
-            .state
-            .projects
-            .get(&id)
-            .map_or(0, |project| project.allowed.len());
-        if !allowed && ((everyone && all.len() == 1) || (!everyone && left == 1)) {
-            return self.toast("A project needs at least one profile.", None, cx);
-        }
-        self.hub.update(cx, |hub, cx| hub.change(ops, cx));
     }
 
     fn render_worktrees(
@@ -897,193 +584,6 @@ impl Shell {
         }
     }
 
-    fn render_archiving(
-        &self,
-        id: ProjectId,
-        archiving: &Archiving,
-        content: &mut Vec<AnyElement>,
-        cx: &mut Context<Self>,
-    ) {
-        content.push(section("Archiving", cx));
-        content.push(
-            text(
-                "Archiving only hides a thread, and you can always bring it back.",
-                cx,
-            )
-            .into_any_element(),
-        );
-        type Field = fn(&mut Archiving) -> &mut Option<u64>;
-        let rows: [(&str, &str, Option<u64>, Field); 3] = [
-            (
-                "Merged",
-                "Once its pull request is merged.",
-                archiving.merged_after_ms,
-                |a| &mut a.merged_after_ms,
-            ),
-            (
-                "Closed",
-                "Once its pull request is closed without merging.",
-                archiving.closed_after_ms,
-                |a| &mut a.closed_after_ms,
-            ),
-            (
-                "Nothing to keep",
-                "With no changes and no pull request.",
-                archiving.empty_after_ms,
-                |a| &mut a.empty_after_ms,
-            ),
-        ];
-        for (name, detail, now, field) in rows {
-            let button = ui::select(name, None, after(now), &self.spots, cx).on_click(cx.listener(
-                move |shell, _, window, cx| {
-                    let choices = [Some(HOUR), Some(DAY), Some(3 * DAY), Some(7 * DAY), None];
-                    let lines = choices.map(|value| Line {
-                        on: now == value,
-                        ..Line::new(after(value), move |shell, _, cx| {
-                            let projects = &shell.hub.read(cx).index.state.projects;
-                            let mut archiving = projects
-                                .get(&id)
-                                .map(|p| p.archiving.clone())
-                                .unwrap_or_default();
-                            *field(&mut archiving) = value;
-                            shell.change(Op::ProjectArchiving { id, archiving }, cx);
-                        })
-                    });
-                    let at = shell.spots.under(name);
-                    shell.show_menu(at, lines.into(), window, cx);
-                },
-            ));
-            content.push(setting(name, detail, button, cx));
-        }
-    }
-
-    fn render_rules(
-        &mut self,
-        id: ProjectId,
-        rules: &[Rule],
-        content: &mut Vec<AnyElement>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        content.push(section("Reminders", cx));
-        content.push(
-            text(
-                "When the agent changes a file that matches, it gets the note right then.",
-                cx,
-            )
-            .into_any_element(),
-        );
-        let save = |shell: &mut Self,
-                    id: ProjectId,
-                    change: &dyn Fn(&mut Vec<Rule>),
-                    cx: &mut Context<Self>| {
-            let mut rules = shell
-                .hub
-                .read(cx)
-                .index
-                .state
-                .projects
-                .get(&id)
-                .map(|p| p.rules.clone())
-                .unwrap_or_default();
-            change(&mut rules);
-            shell.change(Op::ProjectRules { id, rules }, cx);
-        };
-        for (at, rule) in rules.iter().enumerate() {
-            let key = format!("{}-{}", rule.when, rule.note);
-            let when = self.saved_field(
-                &format!("when-{at}-{key}"),
-                &rule.when,
-                "migrations/**",
-                move |shell, text, cx| {
-                    save(
-                        shell,
-                        id,
-                        &|rules| {
-                            if let Some(rule) = rules.get_mut(at) {
-                                rule.when.clone_from(&text)
-                            }
-                        },
-                        cx,
-                    );
-                },
-                window,
-                cx,
-            );
-            let note = self.saved_field(
-                &format!("note-{at}-{key}"),
-                &rule.note,
-                "Run make check-migrations.",
-                move |shell, text, cx| {
-                    save(
-                        shell,
-                        id,
-                        &|rules| {
-                            if let Some(rule) = rules.get_mut(at) {
-                                rule.note.clone_from(&text)
-                            }
-                        },
-                        cx,
-                    );
-                },
-                window,
-                cx,
-            );
-            content.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .w(px(200.))
-                            .flex_none()
-                            .child(when.font_family(crate::look::MONO).aria_label("Files"))
-                            .children(names::spot("Files")),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(note.aria_label("Note"))
-                            .children(names::spot("Note")),
-                    )
-                    .child(
-                        ui::icon_button(("remove-rule", at), "x", "Remove", &self.holes, cx)
-                            .on_click(cx.listener(move |shell, _, _, cx| {
-                                save(
-                                    shell,
-                                    id,
-                                    &|rules| {
-                                        if at < rules.len() {
-                                            drop(rules.remove(at))
-                                        }
-                                    },
-                                    cx,
-                                );
-                            })),
-                    )
-                    .into_any_element(),
-            );
-        }
-        content.push(
-            add("add-rule", "Add a reminder", cx)
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    save(
-                        shell,
-                        id,
-                        &|rules| {
-                            rules.push(Rule {
-                                when: "**".into(),
-                                note: String::new(),
-                            })
-                        },
-                        cx,
-                    );
-                }))
-                .into_any_element(),
-        );
-    }
-
     fn render_servers(
         &self,
         id: ProjectId,
@@ -1133,41 +633,6 @@ impl Shell {
                     .into_any_element(),
             );
         }
-        content.push(
-            add("add-server", "Add a server", cx)
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.ask_for(
-                        "What does it run? A command, or a URL.",
-                        "",
-                        "Add server",
-                        move |shell, typed, _, cx| match servers::read(&typed) {
-                            Some((name, server)) => {
-                                let projects = &shell.hub.read(cx).index.state.projects;
-                                let taken = |name: &String| {
-                                    projects
-                                        .get(&id)
-                                        .is_some_and(|project| project.servers.contains_key(name))
-                                };
-                                let mut names = std::iter::once(name.clone())
-                                    .chain((2..).map(|n| format!("{name}-{n}")));
-                                let name = names.find(|name| !taken(name)).unwrap_or(name.clone());
-                                shell.change(
-                                    Op::ProjectServer {
-                                        id,
-                                        name,
-                                        server: Some(server),
-                                    },
-                                    cx,
-                                );
-                            }
-                            None => shell.toast("That isn't a command or a URL.", None, cx),
-                        },
-                        window,
-                        cx,
-                    );
-                }))
-                .into_any_element(),
-        );
     }
 
     fn show_server_menu(
@@ -1315,18 +780,8 @@ impl Shell {
                 if info.tags.contains("windows") {
                     about.push("In WSL on a Windows PC.".into());
                 }
-                if device.reserved {
-                    let tags = if device.tags.is_empty() {
-                        &info.tags
-                    } else {
-                        &device.tags
-                    };
-                    let tags = tags
-                        .iter()
-                        .map(String::as_str)
-                        .collect::<Vec<_>>()
-                        .join(" or ");
-                    about.push(format!("Reserved: runs only profiles limited to {tags}."));
+                if let Some(group) = &device.group {
+                    about.push(format!("Only for {group} projects."));
                 }
                 if device.no_threads {
                     about.push("Doesn't run threads.".into());
@@ -1666,33 +1121,6 @@ impl Shell {
         self.toast(words, None, cx);
     }
 
-    fn reserve(&mut self, id: DeviceId, reserved: bool, cx: &mut Context<Self>) {
-        let index = &self.hub.read(cx).index;
-        let Some(name) = index
-            .state
-            .devices
-            .get(&id)
-            .map(|device| device.name.clone())
-        else {
-            return;
-        };
-        let tags = place::tags(index, id);
-        let fits = index
-            .state
-            .profiles
-            .values()
-            .any(|p| p.runs_on.as_ref().is_some_and(|tag| tags.contains(tag)));
-        let words = match (reserved, fits) {
-            (false, _) => format!("{name} runs any profile again."),
-            (true, true) => format!("{name} now runs only profiles limited to one of its tags."),
-            (true, false) => format!(
-                "{name} is reserved, but no profile is limited to one of its tags yet. Do that in Settings, under Profiles."
-            ),
-        };
-        self.change(Op::DeviceReserved { id, reserved }, cx);
-        self.toast(words, None, cx);
-    }
-
     fn render_new_version(
         &self,
         at: usize,
@@ -1803,15 +1231,6 @@ impl Shell {
             );
         })];
         if hub.index.workers.contains_key(&id) {
-            let reserved = device.reserved;
-            let words = if reserved {
-                "Stop reserving it"
-            } else {
-                "Reserve for its tags"
-            };
-            lines.push(Line::new(words, move |shell, _, cx| {
-                shell.reserve(id, !reserved, cx)
-            }));
             let on = device.no_threads;
             let words = if on {
                 "Run threads on it"
@@ -1822,6 +1241,7 @@ impl Shell {
                 shell.run_threads_on(id, on, cx)
             }));
         }
+        let runs_threads = hub.index.workers.contains_key(&id);
         let info = hub.index.workers.get(&id);
         if !is_gateway && info.is_some_and(|info| info.online) {
             let (name, now) = (name.clone(), hub.gateway_name());
@@ -1872,6 +1292,11 @@ impl Shell {
                     );
                 })
             });
+        }
+        if runs_threads {
+            lines.push(Line::default());
+            lines.push(Line::heading("Group"));
+            lines.extend(self.group_lines_of(Grouped::Device(id), cx));
         }
         self.show_menu(at, lines, window, cx);
     }
@@ -1952,14 +1377,6 @@ impl Shell {
 }
 
 const GITHUB_SIGN_OUT: &str = "gh auth logout --hostname github.com";
-
-fn after(ms: Option<u64>) -> String {
-    match ms {
-        None => "Never".into(),
-        Some(ms) if ms < DAY => format!("After {}", words::count(ms / HOUR, "hour")),
-        Some(ms) => format!("After {}", words::count(ms / DAY, "day")),
-    }
-}
 
 pub fn section(name: &'static str, cx: &App) -> AnyElement {
     div()

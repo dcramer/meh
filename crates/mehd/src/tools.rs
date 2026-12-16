@@ -282,65 +282,30 @@ impl Tools {
         let Ok(local) = desk.worker().local(thread) else {
             return json!({});
         };
-        let input = &params["input"];
-        let patch = params["tool"] == "apply_patch";
-        if params["when"] == "before" && patch {
+        let is_a_patch = params["tool"] == "apply_patch";
+        if params["when"] != "before" || is_a_patch {
             return json!({});
         }
-        if params["when"] == "before" {
-            let command = match &input["command"] {
-                Value::String(command) => command.clone(),
-                Value::Array(words) => words
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join(" "),
-                _ => return json!({}),
-            };
-            let main = github::default_branch(&local.worktree.path);
-            if pushes_to(
-                &command,
-                main.as_deref().unwrap_or("main"),
-                &local.worktree.branch,
-            ) {
-                let reason = "Pushing to the default branch isn't how work lands here. Commit to \
-                              your branch, then use meh's pr_open tool.";
-                return json!({"deny": reason});
-            }
-            return json!({});
-        }
-        let paths = if patch {
-            patched(input["command"].as_str().unwrap_or_default())
-        } else {
-            [&input["file_path"], &input["notebook_path"]]
-                .into_iter()
+        let command = match &params["input"]["command"] {
+            Value::String(command) => command.clone(),
+            Value::Array(words) => words
+                .iter()
                 .filter_map(Value::as_str)
-                .collect()
+                .collect::<Vec<_>>()
+                .join(" "),
+            _ => return json!({}),
         };
-        let project = desk.worker().project(thread).ok();
-        let rules = project.and_then(|id| Some(desk.state().projects.get(&id)?.rules.clone()));
-        let folder = local.worktree.path.display().to_string();
-        let edits = matches!(
-            params["tool"].as_str(),
-            Some("Edit" | "Write" | "MultiEdit" | "NotebookEdit" | "apply_patch")
-        );
-        let touches = |pattern: &str| {
-            paths.iter().any(|path| {
-                let path = path
-                    .strip_prefix(&folder)
-                    .unwrap_or(path)
-                    .trim_start_matches('/');
-                matches(pattern, path)
-            })
-        };
-        let rules = rules.unwrap_or_default();
-        let fitting = rules.iter().filter(|rule| edits && touches(&rule.when));
-        let notes: Vec<_> = fitting.map(|rule| rule.note.as_str()).collect();
-        if notes.is_empty() {
-            json!({})
-        } else {
-            json!({"note": notes.join("\n")})
+        let main = github::default_branch(&local.worktree.path);
+        if !pushes_to(
+            &command,
+            main.as_deref().unwrap_or("main"),
+            &local.worktree.branch,
+        ) {
+            return json!({});
         }
+        let reason = "Pushing to the default branch isn't how work lands here. Commit to \
+                          your branch, then use meh's pr_open tool.";
+        json!({"deny": reason})
     }
 }
 
@@ -408,17 +373,6 @@ impl Host for Arc<Tools> {
 
 fn from_the_number_people_see(pick: usize) -> usize {
     pick.saturating_sub(1)
-}
-
-fn patched(patch: &str) -> Vec<&str> {
-    let marks = [
-        "*** Update File: ",
-        "*** Add File: ",
-        "*** Delete File: ",
-        "*** Move to: ",
-    ];
-    let path = |line| marks.iter().find_map(|mark| str::strip_prefix(line, mark));
-    patch.lines().filter_map(path).map(str::trim).collect()
 }
 
 async fn name_threads(desk: &Desk, own: ThreadId, arguments: &mut Value) -> problem::Result<()> {
@@ -673,11 +627,13 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
             ..own.choice
         },
         None => {
-            let choice = state
-                .profiles
-                .get(&profile)
-                .and_then(|profile| profile.choice.clone());
-            choice.ok_or("name a model: that profile has no default")?
+            let models = desk.models_of(profile).await;
+            let usual = models.iter().find(|model| model.is_default);
+            let usual = usual.ok_or("name a model: that profile isn't signed in here")?;
+            ModelChoice {
+                model: usual.id.clone(),
+                effort: start.effort.or(usual.default_effort.clone()),
+            }
         }
     };
     let here = Where::Computer { id: desk.own() };
@@ -872,28 +828,6 @@ fn pushes_to(command: &str, main: &str, current: &str) -> bool {
     })
 }
 
-fn matches(pattern: &str, path: &str) -> bool {
-    fn go(pattern: &[u8], path: &[u8]) -> bool {
-        match pattern {
-            [] => path.is_empty(),
-            [b'*', b'*', b'/', rest @ ..] => {
-                go(rest, path)
-                    || (0..path.len()).any(|i| path[i] == b'/' && go(rest, &path[i + 1..]))
-            }
-            [b'*', b'*', rest @ ..] => (0..=path.len()).any(|i| go(rest, &path[i..])),
-            [b'*', rest @ ..] => {
-                let end = path.iter().position(|&b| b == b'/').unwrap_or(path.len());
-                (0..=end).any(|i| go(rest, &path[i..]))
-            }
-            [b'?', rest @ ..] => matches!(path, [c, more @ ..] if *c != b'/' && go(rest, more)),
-            [c, rest @ ..] => matches!(path, [d, more @ ..] if c == d && go(rest, more)),
-        }
-    }
-    let name = path.rsplit('/').next().unwrap_or(path);
-    let path = if pattern.contains('/') { path } else { name };
-    go(pattern.as_bytes(), path.as_bytes())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -920,22 +854,6 @@ mod tests {
             assert!(!stops(command), "{command}");
         }
         assert!(pushes_to("git push", "main", "main"));
-    }
-
-    #[test]
-    fn rules_match_paths() {
-        for (pattern, path, expected) in [
-            ("migrations/**", "migrations/2024/one.sql", true),
-            ("migrations/**", "src/migrations/one.sql", false),
-            ("**/migrations/*.sql", "src/migrations/one.sql", true),
-            ("**/migrations/*.sql", "migrations/one.sql", true),
-            ("*.rs", "src/deep/lib.rs", true),
-            ("src/*.rs", "src/deep/lib.rs", false),
-            ("Cargo.toml", "Cargo.toml", true),
-            ("Cargo.toml", "Cargo.lock", false),
-        ] {
-            assert_eq!(matches(pattern, path), expected, "{pattern} on {path}");
-        }
     }
 
     #[test]
@@ -970,12 +888,5 @@ mod tests {
         ] {
             assert_eq!(from_the_gateways_words(text.into()).exit, exit, "{text}");
         }
-    }
-
-    #[test]
-    fn finds_the_files_in_a_patch() {
-        let patch = "*** Begin Patch\n*** Update File: a/b.rs\n*** Move to: a/c.rs\n@@\n-x\n+y\n\
-                     *** Add File: new.sql\n+*** Update File: not this\n*** End Patch";
-        assert_eq!(patched(patch), ["a/b.rs", "a/c.rs", "new.sql"]);
     }
 }

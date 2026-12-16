@@ -1,0 +1,151 @@
+use crate::{
+    over::Line,
+    shell::{Shell, sentence},
+};
+use gpui_kit::*;
+use meh_link::{
+    place,
+    shared::{Op, State},
+};
+use meh_proto::id::{ConnectorId, DeviceId, ProfileId, ProjectId};
+use std::rc::Rc;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Grouped {
+    Profile(ProfileId),
+    Connector(ConnectorId),
+    Device(DeviceId),
+    Project(ProjectId),
+}
+
+pub type PickGroup = Rc<dyn Fn(&mut Shell, Option<String>, &mut Context<Shell>)>;
+
+impl Grouped {
+    pub fn group(self, state: &State) -> Option<String> {
+        match self {
+            Self::Profile(id) => state.profiles.get(&id)?.group.clone(),
+            Self::Connector(id) => state.connectors.get(&id)?.group.clone(),
+            Self::Device(id) => state.devices.get(&id)?.group.clone(),
+            Self::Project(id) => state.projects.get(&id)?.group.clone(),
+        }
+    }
+
+    fn put_in(self, group: Option<String>) -> Op {
+        match self {
+            Self::Profile(id) => Op::ProfileGroup { id, group },
+            Self::Connector(id) => Op::ConnectorGroup { id, group },
+            Self::Device(id) => Op::DeviceGroup { id, group },
+            Self::Project(id) => Op::ProjectGroup { id, group },
+        }
+    }
+
+    fn what_none_means(self) -> &'static str {
+        match self {
+            Self::Project(_) => "",
+            _ => "For every project",
+        }
+    }
+}
+
+fn waits_for_a_project(it: Grouped, group: Option<&String>, state: &State) -> Option<String> {
+    let group = group.filter(|_| !matches!(it, Grouped::Project(_)))?;
+    let mut projects = state.projects.values();
+    let has_one = projects.any(|project| project.group.as_ref() == Some(group));
+    (!has_one).then(|| {
+        format!(
+            "No project is in {group} yet, so nothing can use it. Set that on a project's page."
+        )
+    })
+}
+
+impl Shell {
+    pub fn group_lines_of(&self, it: Grouped, cx: &App) -> Vec<Line> {
+        let now = it.group(&self.hub.read(cx).index.state);
+        let pick: PickGroup = Rc::new(move |shell, group, cx| {
+            let state = &shell.hub.read(cx).index.state;
+            let alone = waits_for_a_project(it, group.as_ref(), state);
+            shell.change(it.put_in(group), cx);
+            if let Some(why) = alone {
+                shell.toast(why, None, cx);
+            }
+        });
+        self.group_lines(now.as_ref(), it.what_none_means(), &pick, cx)
+    }
+
+    pub fn group_lines(
+        &self,
+        now: Option<&String>,
+        what_none_means: &str,
+        pick: &PickGroup,
+        cx: &App,
+    ) -> Vec<Line> {
+        let line = |group: Option<String>, detail: &str| {
+            let (words, pick) = (group.clone().unwrap_or_else(|| "None".into()), pick.clone());
+            Line {
+                on: now == group.as_ref(),
+                detail: detail.to_owned(),
+                ..Line::new(words, move |shell, _, cx| pick(shell, group.clone(), cx))
+            }
+        };
+        let mut lines = vec![line(None, what_none_means)];
+        let mut groups = place::groups(&self.hub.read(cx).index.state);
+        groups.extend(now.cloned());
+        lines.extend(groups.into_iter().map(|group| line(Some(group), "")));
+        lines.push(Line::default());
+        let pick = pick.clone();
+        lines.push(Line::new("New group…", move |shell, window, cx| {
+            let pick = pick.clone();
+            shell.ask_for(
+                "What's the new group called? Such as Work or Personal.",
+                "",
+                "Add group",
+                move |shell, typed, _, cx| {
+                    let state = &shell.hub.read(cx).index.state;
+                    match place::group(state, &typed) {
+                        Ok(group) => pick(shell, Some(group), cx),
+                        Err(why) => shell.toast(sentence(&why), None, cx),
+                    }
+                },
+                window,
+                cx,
+            );
+        }));
+        lines
+    }
+
+    pub fn show_group_menu(
+        &mut self,
+        it: Grouped,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let lines = self.group_lines_of(it, cx);
+        self.show_menu(at, lines, window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_link::shared::Project;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn a_group_without_a_project_says_nothing_can_use_it() {
+        let mut state = State::default();
+        let (work, it) = ("Work".to_owned(), Grouped::Profile(ProfileId::made_at(1)));
+        let project = ProjectId::made_at(1);
+        assert!(waits_for_a_project(it, Some(&work), &state).is_some());
+        assert_eq!(waits_for_a_project(it, None, &state), None);
+        let own = Grouped::Project(project);
+        assert_eq!(waits_for_a_project(own, Some(&work), &state), None);
+        let group = Some(work.clone());
+        let its = Project {
+            group,
+            ..Project::default()
+        };
+        state.projects.insert(project, its);
+        assert_eq!(waits_for_a_project(it, Some(&work), &state), None);
+    }
+}

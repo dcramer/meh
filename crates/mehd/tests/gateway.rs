@@ -6,7 +6,7 @@ use meh_link::{
     client::{self, Client, ClientError, Paired, Stream},
     keys::DeviceKey,
     pairing::{Bytes, DeviceKind, Introduction},
-    shared::{Change, McpServer, Op, Signed, Where},
+    shared::{Change, McpServer, Op, Signed, State, Where},
 };
 use meh_proto::{
     content::Block,
@@ -381,10 +381,6 @@ async fn remote_in(net: Net) -> Remote {
             id: profile,
             harness: Harness::Codex,
             account,
-        },
-        Op::ProjectProfile {
-            id: project,
-            profile: Some(profile),
         },
     ];
     change(&app, ops).await;
@@ -1096,10 +1092,9 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_computer_refuses_profiles_that_may_not_run_there() {
+async fn a_computer_refuses_what_is_for_another_groups_projects() {
     let remote = remote().await;
     let (_, _) = remote.ready().await;
-    let gateway = &remote.net.gateway;
     let start = |on: Where| StartThread {
         id: ThreadId::made_at(1),
         on,
@@ -1117,53 +1112,61 @@ async fn a_computer_refuses_profiles_that_may_not_run_there() {
         let result = remote.app.post::<ThreadId>("/v1/threads", &start(on)).await;
         result.unwrap_err().to_string()
     };
-    gateway
-        .set(Op::ProfileRunsOn {
-            id: remote.profile,
-            tag: Some("work".into()),
-        })
-        .unwrap();
-    assert_eq!(
-        refused(Where::Anywhere).await,
-        "Codex only runs on work devices"
-    );
-    let own = Where::Computer { id: remote.worker };
-    let settled = async {
-        while remote.desk.state().profiles[&remote.profile]
-            .runs_on
-            .is_none()
-        {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+    let work = || Some("Work".to_owned());
+    let its = |group| Op::ProfileGroup {
+        id: remote.profile,
+        group,
     };
-    soon(settled).await;
-    let direct = remote.desk.start(start(own.clone()), None, None).await;
-    assert_eq!(direct.unwrap_err(), "Codex only runs on work devices");
-    gateway
-        .set(Op::DeviceTag {
-            id: remote.worker,
-            tag: "work".into(),
-            on: true,
+    let told = async |op: Op, is_there: fn(&State) -> bool| {
+        change(&remote.app, [op]).await;
+        soon(async {
+            while !is_there(&remote.desk.state()) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
         })
-        .unwrap();
-    gateway
-        .set(Op::DeviceReserved {
-            id: remote.worker,
-            reserved: true,
-        })
-        .unwrap();
-    remote
-        .app
-        .post::<ThreadId>("/v1/threads", &start(Where::Tag { tag: "work".into() }))
-        .await
-        .unwrap();
-    gateway
-        .set(Op::ProfileRunsOn {
-            id: remote.profile,
-            tag: None,
-        })
-        .unwrap();
-    assert_eq!(refused(own).await, "gpu-01 is reserved for other profiles");
+        .await;
+    };
+    let own = Where::Computer { id: remote.worker };
+    let direct = async || {
+        let started = remote.desk.start(start(own.clone()), None, None).await;
+        started.unwrap_err()
+    };
+
+    told(its(work()), |state| {
+        state.profiles.values().any(|it| it.group.is_some())
+    })
+    .await;
+    let why = "Codex is only for Work projects";
+    assert_eq!(refused(Where::Anywhere).await, why);
+    assert_eq!(direct().await, why);
+
+    told(its(None), |state| {
+        state.profiles.values().all(|it| it.group.is_none())
+    })
+    .await;
+    let device = Op::DeviceGroup {
+        id: remote.worker,
+        group: work(),
+    };
+    told(device, |state| {
+        state.devices.values().any(|it| it.group.is_some())
+    })
+    .await;
+    let why = "gpu-01 is only for Work projects";
+    assert_eq!(refused(own.clone()).await, why);
+    assert_eq!(direct().await, why);
+
+    let project = Op::ProjectGroup {
+        id: remote.project,
+        group: work(),
+    };
+    told(project, |state| {
+        state.projects.values().any(|it| it.group.is_some())
+    })
+    .await;
+    let start = start(own.clone());
+    let started = remote.app.post::<ThreadId>("/v1/threads", &start);
+    started.await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1209,13 +1212,17 @@ async fn a_key_typed_once_works_on_every_computer() {
     let own = remote.net.own_desk();
     until(&mut news, &mut index, has(own.own())).await;
 
-    let limited = |tag: Option<&str>| {
-        let tag = tag.map(str::to_owned);
-        gateway.set(Op::ProfileRunsOn { id, tag }).unwrap();
+    let group = |group: Option<&str>| Op::DeviceGroup {
+        id: own.own(),
+        group: group.map(str::to_owned),
     };
-    limited(Some("work"));
+    let personal = Op::ProfileGroup {
+        id,
+        group: Some("Personal".into()),
+    };
+    change(&remote.app, [group(Some("Work")), personal]).await;
     until(&mut news, &mut index, |index| !has(own.own())(index)).await;
-    limited(None);
+    change(&remote.app, [group(None)]).await;
     until(&mut news, &mut index, has(own.own())).await;
 
     let secret = json!({"name": "TOKEN", "value": "hush"});
@@ -1861,12 +1868,7 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
         sign_in: true,
     };
     let name = "Tracker".to_owned();
-    let turn = |on| Op::ProjectConnector {
-        id: remote.project,
-        connector: id,
-        on,
-    };
-    change(app, [Op::Connector { id, name, server }, turn(true)]).await;
+    change(app, [Op::Connector { id, name, server }]).await;
 
     let path = |what: &str| format!("/v1/connectors/{id}/{what}");
     let start = json!({"redirect": "http://127.0.0.1:5000/auth/callback"});
@@ -1970,7 +1972,8 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&written.stdout), "");
 
-    change(app, [turn(false)]).await;
+    let group = Some("Work".to_owned());
+    change(app, [Op::ConnectorGroup { id, group }]).await;
     soon(async {
         while desk.mcp_server(threads[0], "Tracker").is_ok() {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -2024,12 +2027,7 @@ async fn a_server_set_up_for_the_agents_is_imported_with_its_secrets() {
         name: found.name,
         server: found.server,
     };
-    let on = Op::ProjectConnector {
-        id: remote.project,
-        connector: id,
-        on: true,
-    };
-    change(app, [connector, on]).await;
+    change(app, [connector]).await;
     until(&mut news, &mut index, |index| {
         index.state.connectors.contains_key(&id)
     })

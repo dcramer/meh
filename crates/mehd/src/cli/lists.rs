@@ -1,6 +1,6 @@
 use super::{out::Out, reach};
 use crate::problem::Result;
-use meh_link::shared::{McpServer, Where};
+use meh_link::shared::McpServer;
 use meh_proto::profile::Account;
 use serde_json::{Value, json};
 
@@ -14,21 +14,16 @@ pub async fn projects(out: Out) -> Result<()> {
         let (open, on) = (open.count(), index.workers.iter());
         let on = on.filter(|(_, info)| info.projects.contains(id));
         let on: Vec<_> = on.map(|(&worker, _)| reach.device_name(worker)).collect();
-        let runs_on = match &project.runs_on {
-            None => Value::Null,
-            Some(Where::Anywhere) => json!("anywhere"),
-            Some(Where::Tag { tag }) => json!(tag),
-            Some(Where::Computer { id }) => json!(reach.device_name(*id)),
-        };
         rows.push(vec![
             project.name.clone(),
             crate::words::count(open, "open thread"),
             on.join(", "),
             project.remote.clone().unwrap_or_default(),
+            project.group.clone().unwrap_or_default(),
         ]);
         data.push(json!({
             "project": id, "name": project.name, "open_threads": open, "devices": on,
-            "remote": project.remote, "runs_on": runs_on,
+            "remote": project.remote, "group": project.group,
         }));
     }
     show(out, "projects", &rows, &data);
@@ -43,18 +38,16 @@ pub async fn profiles(out: Out) -> Result<()> {
         let on = index.workers.iter();
         let on = on.filter(|(_, info)| info.profiles.contains(id));
         let on: Vec<_> = on.map(|(&worker, _)| reach.device_name(worker)).collect();
-        let model = profile.choice.as_ref().map(|choice| choice.model.clone());
         rows.push(vec![
             profile.name.clone(),
             profile.harness.name().to_owned(),
             account(&profile.account),
-            model.clone().unwrap_or_default(),
             on.join(", "),
+            profile.group.clone().unwrap_or_default(),
         ]);
         data.push(json!({
             "profile": id, "name": profile.name, "agent": profile.harness,
-            "account": account(&profile.account), "model": model, "devices": on,
-            "runs_on": profile.runs_on,
+            "account": account(&profile.account), "devices": on, "group": profile.group,
         }));
     }
     show(out, "profiles", &rows, &data);
@@ -88,14 +81,11 @@ pub async fn connectors(out: Out) -> Result<()> {
         let users = users.filter(|project| project.connectors.contains(id));
         let users: Vec<_> = users.map(|project| project.name.clone()).collect();
         let what = server_without_secrets(&connector.server);
-        let used = if users.is_empty() {
-            "not used".to_owned()
-        } else {
-            users.join(", ")
-        };
-        rows.push(vec![connector.name.clone(), what.clone(), used]);
+        let group = connector.group.clone().unwrap_or_default();
+        rows.push(vec![connector.name.clone(), what.clone(), group]);
         data.push(json!({
             "connector": id, "name": connector.name, "server": what, "projects": users,
+            "group": connector.group,
         }));
     }
     show(out, "connectors", &rows, &data);

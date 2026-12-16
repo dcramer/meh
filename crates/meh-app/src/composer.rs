@@ -118,7 +118,7 @@ impl Shell {
         let hub = self.hub.read(cx);
         let draft = hub.prefs.drafts.get(&key).cloned().unwrap_or_default();
         if let At::New(project) = self.at {
-            let last = hub.prefs.last_worker.get(&project).copied();
+            let last = hub.prefs.last_place.get(&project);
             self.composer.start = Start::usual(&hub.index, project, last);
         }
         self.composer.field.update(cx, |field, cx| {
@@ -134,7 +134,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let hub = self.hub.read(cx);
-        let last = hub.prefs.last_worker.get(&project).copied();
+        let last = hub.prefs.last_place.get(&project);
         let start = self.composer.start.for_project(&hub.index, project, last);
         if start.profile != self.composer.start.profile {
             self.composer.choice = None;
@@ -182,7 +182,7 @@ impl Shell {
     pub fn complete_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let At::New(project) = self.at else { return };
         let hub = self.hub.read(cx);
-        let last = hub.prefs.last_worker.get(&project).copied();
+        let last = hub.prefs.last_place.get(&project);
         if self.composer.start.complete(&hub.index, project, last) {
             self.ask_for_models(window, cx);
         }
@@ -227,10 +227,11 @@ impl Shell {
                 .threads
                 .get(&thread)
                 .map(|listed| listed.summary.choice.clone()),
-            At::New(_) => self.composer.choice.clone().or_else(|| {
+            At::New(project) => self.composer.choice.clone().or_else(|| {
                 let profile = self.composer.start.profile?;
                 Some(compose::choice(
                     &hub.index,
+                    project,
                     profile,
                     self.models_of(profile),
                 ))
@@ -434,10 +435,10 @@ impl Shell {
         let Some(on) = self.composer.start.on.clone() else {
             return self.toast("Choose a device to run this on.", None, cx);
         };
-        let worker = match place::pick(&self.hub.read(cx).index, project, profile, &on) {
-            Ok(worker) => worker,
-            Err(why) => return self.toast(sentence(&why.to_string()), None, cx),
-        };
+        if let Err(why) = place::pick(&self.hub.read(cx).index, project, profile, &on) {
+            return self.toast(sentence(&why), None, cx);
+        }
+        let last = on.clone();
         let id = ThreadId::made_at(meh_client::now_ms());
         let start = StartThread {
             id,
@@ -452,7 +453,7 @@ impl Shell {
         self.composer.starting = Some(id);
         self.hub.update(cx, |hub, cx| {
             hub.remember(cx, |prefs| {
-                prefs.last_worker.insert(project, worker);
+                prefs.last_place.insert(project, last);
             });
         });
         self.clear_composer(window, cx);
@@ -637,7 +638,6 @@ impl Shell {
             all.iter().any(|other| {
                 Some(other.profile) != self.composer.start.profile
                     && other.signed_in
-                    && other.refused.is_none()
                     && !other.room.is_out()
             })
         });

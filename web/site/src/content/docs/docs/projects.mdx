@@ -5,7 +5,6 @@ description: A project is a git repository and its settings. How workers find it
 
 import Fan from "../../../drawings/Fan.astro";
 import Source from "../../../drawings/Source.astro";
-import Steps from "../../../drawings/Steps.astro";
 
 A project is a git repository and its settings. You set it up once, and every worker can use it.
 
@@ -26,30 +25,15 @@ access to it. A repository without a remote only works on the device it's on.
 
 | | |
 | --- | --- |
-| **Profiles** | Which ones may be used, and which is the default |
-| **Runs on** | [Where](/docs/placement/) new threads go |
+| **Group** | Which [profiles, connectors and devices](/docs/profiles/#keeping-work-and-personal-apart) it can use |
 | **New worktrees** | [Files to copy, a setup script and a cleanup script](/docs/worktrees/) |
-| **Archiving** | [How long](/docs/threads/) finished threads stay |
-| **Connectors** | Which of your [connectors](/docs/mcp/) its agents get, and servers only this project has |
-| **Reminders** | Notes for the agent about certain files |
 
-## Reminders
-
-A long list of rules at the start is easy to forget. A reminder comes right after the agent changes a
-file that fits its pattern, which is when it matters.
-
-<Steps
-  steps={[
-    ["You set", "<code>migrations/**</code> “Run make schema after changing these”"],
-    ["The agent edits", "<code>migrations/42.sql</code>"],
-    ["It gets the note", "“Run make schema after changing these”"],
-    ["It runs", "<code>make schema</code>"],
-  ]}
-/>
+There's no default profile, model or device to set. A new thread starts with what you used last in that
+project.
 
 ## Scripts are code
 
-Setup scripts, cleanup scripts and connectors run on every worker that has a thread in the project.
+Setup and cleanup scripts run on every worker that has a thread in the project, and so do its connectors.
 Any paired device can change them. `meh audit` shows which one did.
 
 If your remote's address has a password or token in it, that's left out of what devices share.

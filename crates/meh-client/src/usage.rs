@@ -193,8 +193,7 @@ mod tests {
             name: "Claude".into(),
             harness: Harness::ClaudeCode,
             account,
-            choice: None,
-            runs_on: None,
+            group: None,
         };
         bench.index.state.profiles.insert(profile, shared);
         let turn = |thread, at_ms, input| {

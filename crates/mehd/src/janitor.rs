@@ -111,13 +111,13 @@ impl Desk {
     }
 
     async fn archive_finished(&self) -> Result<(), WorkerError> {
-        let state = self.state();
+        let (state, times) = (self.state(), Archiving::default());
         for (thread, (project, summary)) in self.worker().all()? {
-            let Some(project) = state.projects.get(&project) else {
+            if !state.projects.contains_key(&project) {
                 continue;
-            };
+            }
             let nothing_to_keep = || self.nothing_to_keep(thread).unwrap_or(false);
-            let Some(why) = due(&summary, &project.archiving, now_ms(), nothing_to_keep) else {
+            let Some(why) = due(&summary, &times, now_ms(), nothing_to_keep) else {
                 continue;
             };
             let busy = |id: ThreadId| {

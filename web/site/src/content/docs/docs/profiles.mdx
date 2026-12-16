@@ -25,8 +25,8 @@ meh makes a profile by itself for each account that's already signed in on a wor
 
 <Kept />
 
-- **A worker is only lent what it can use:** keys of profiles that may run there, and secrets of
-  projects it can have.
+- **A worker is only lent what it can use:** keys of profiles its [group](#keeping-work-and-personal-apart) lets it
+  run, and secrets of projects it can have.
 - **A key never comes back to an app.** Settings show an API key's last four characters.
 - **Unused keys are forgotten,** once no profile or MCP server needs them.
 
@@ -51,10 +51,26 @@ it failed. It says what it needs, such as “Sign in to Claude on linux-02 again
 - **Sign in from the thread.** The agent's own page opens in your browser, as it did the first time.
 - **Every thread that waited carries on** where it stopped.
 
-## Keeping accounts apart
+## Keeping work and personal apart
 
-- **Limit a profile to a tag,** and it only runs on workers with that tag. Its key isn't lent to any
-  other. So a work account stays on work devices.
-- **Reserve a device for its tags,** and it only runs profiles limited to one of them.
+Put a profile in a **group**, such as Work, and only projects in that group can use it. Connectors and
+devices can be in a group too.
+
+| In | Can be used by |
+| --- | --- |
+| No group | Every project |
+| Work | Projects in Work |
+
+- **A project can be in one group.** It uses what's in that group, and what's in none. A project in no
+  group only uses what's in none.
+- **A new project joins a group by itself** if all your other projects from the same GitHub owner are
+  in it.
+- **A profile you add while starting a thread** joins that project's group.
+- **Agents are held to it too,** in every thread they start. They can't change a group.
+- **A key stays inside its group.** A device in Work is never lent the key of a profile in Personal.
+
+A group is only a name. You make one by typing it, and it's gone when nothing is in it.
+
+It keeps accounts from being mixed up. It isn't a wall between your devices, which all trust each other.
 
 <Source files={["crates/mehd/src/secrets.rs", "crates/mehd/src/gateway/chatgpt.rs"]} />

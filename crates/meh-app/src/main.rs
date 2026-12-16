@@ -10,6 +10,7 @@ mod first_run;
 #[cfg(debug_assertions)]
 mod gallery;
 mod general;
+mod groups;
 mod handoff;
 mod hub;
 mod jump;

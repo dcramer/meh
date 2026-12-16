@@ -1,6 +1,6 @@
 use crate::{
     api::Index,
-    shared::{Device, Profile, State, Where},
+    shared::{Device, Project, State, Where, shares},
 };
 use meh_proto::id::{DeviceId, ProfileId, ProjectId};
 use serde::{Deserialize, Serialize};
@@ -42,37 +42,28 @@ pub fn tags(index: &Index, id: DeviceId) -> BTreeSet<String> {
     own.into_iter().chain(yours.unwrap_or_default()).collect()
 }
 
-pub fn may_run(
-    device: &Device,
-    automatic: &BTreeSet<String>,
-    profile: &Profile,
-) -> Result<(), String> {
-    let has = |tag: &String| automatic.contains(tag) || device.tags.contains(tag);
-    match &profile.runs_on {
+pub fn may_run(device: &Device, project: &Project) -> Result<(), String> {
+    match &device.group {
         _ if device.no_threads => Err(format!("{} doesn't run threads", device.name)),
-        Some(tag) if !has(tag) => Err(format!("{} only runs on {tag} devices", profile.name)),
-        None if device.reserved => Err(format!("{} is reserved for other profiles", device.name)),
+        Some(group) if !shares(&project.group, &device.group) => {
+            Err(format!("{} is only for {group} projects", device.name))
+        }
         _ => Ok(()),
     }
 }
 
-pub fn allowed(index: &Index, id: DeviceId, profile: ProfileId) -> Result<(), String> {
-    let device = index
-        .state
-        .devices
-        .get(&id)
-        .ok_or("That device was removed")?;
-    let profile = index
-        .state
-        .profiles
-        .get(&profile)
-        .ok_or("That profile was removed")?;
-    let none = BTreeSet::new();
-    may_run(
-        device,
-        index.workers.get(&id).map_or(&none, |info| &info.tags),
-        profile,
-    )
+pub fn runs(index: &Index, id: DeviceId, project: ProjectId) -> Result<(), String> {
+    let state = &index.state;
+    let device = state.devices.get(&id).ok_or("That device was removed")?;
+    let project = state.projects.get(&project);
+    may_run(device, project.ok_or("That project was removed")?)
+}
+
+pub fn could_use(state: &State, id: DeviceId, profile: ProfileId) -> bool {
+    let both = state.devices.get(&id).zip(state.profiles.get(&profile));
+    both.is_some_and(|(device, profile)| {
+        !device.no_threads && (device.group.is_none() || shares(&device.group, &profile.group))
+    })
 }
 
 pub fn can_have(index: &Index, id: DeviceId, project: ProjectId) -> Result<(), String> {
@@ -125,12 +116,7 @@ fn kind(on: &Where, article: &str) -> String {
     }
 }
 
-pub fn may(index: &Index, profile: ProfileId, on: &Where) -> Result<Vec<DeviceId>, String> {
-    let shared = index
-        .state
-        .profiles
-        .get(&profile)
-        .ok_or("That profile was removed")?;
+pub fn may(index: &Index, project: ProjectId, on: &Where) -> Result<Vec<DeviceId>, String> {
     let all = matching(index, on);
     if all.is_empty() {
         return Err(match on {
@@ -141,42 +127,24 @@ pub fn may(index: &Index, profile: ProfileId, on: &Where) -> Result<Vec<DeviceId
     }
     let (may, refusals): (Vec<_>, Vec<_>) = all
         .into_iter()
-        .map(|id| allowed(index, id, profile).map(|()| id))
+        .map(|id| runs(index, id, project).map(|()| id))
         .partition(Result::is_ok);
     if may.is_empty() {
-        let one = shared.runs_on.is_some() || matches!(on, Where::Computer { .. });
-        let first = refusals
-            .into_iter()
-            .find_map(Result::err)
-            .unwrap_or_default();
-        return Err(if one {
-            first
-        } else {
-            format!("{} is reserved for other profiles", kind(on, "Every"))
+        let mut refusals = refusals.into_iter().filter_map(Result::err);
+        return Err(match (on, refusals.next()) {
+            (Where::Computer { .. }, Some(why)) => why,
+            _ => format!("{} is for another group's projects", kind(on, "Every")),
         });
     }
     Ok(may.into_iter().flatten().collect())
 }
 
-pub fn sign_in_at(
-    index: &Index,
-    project: Option<ProjectId>,
-    profile: Option<ProfileId>,
-    on: &Where,
-) -> Option<DeviceId> {
-    let may = profile
-        .and_then(|profile| may(index, profile, on).ok())
-        .unwrap_or_else(|| matching(index, on));
+pub fn sign_in_at(index: &Index, project: ProjectId, on: &Where) -> Option<DeviceId> {
+    let may = may(index, project, on).ok()?;
     let online = may.into_iter().filter(|id| index.workers[id].online);
     online.min_by_key(|id| {
-        let has_checkout =
-            project.is_some_and(|project| index.workers[id].projects.contains(&project));
-        let reserved = profile.is_none() && index.state.devices[id].reserved;
-        (
-            reserved,
-            !has_checkout,
-            index.state.devices[id].name.clone(),
-        )
+        let has_checkout = index.workers[id].projects.contains(&project);
+        (!has_checkout, index.state.devices[id].name.clone())
     })
 }
 
@@ -191,9 +159,14 @@ pub fn pick(
         .profiles
         .get(&profile)
         .ok_or("That profile was removed")?;
+    if let Some(group) = &shared.group
+        && !allows(&index.state, project, profile)
+    {
+        return Err(format!("{} is only for {group} projects", shared.name));
+    }
     let one = matches!(on, Where::Computer { .. });
     let name = |id: DeviceId| index.state.devices[&id].name.clone();
-    let mut left = may(index, profile, on)?;
+    let mut left = may(index, project, on)?;
     let first = left[0];
     left.retain(|id| can_have(index, *id, project).is_ok());
     if left.is_empty() {
@@ -252,16 +225,14 @@ pub struct Computer {
 }
 
 pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
-    let allowed_here = |id: &ProfileId| allows(&index.state, project, *id);
     let mut all: Vec<_> = matching(index, &Where::Anywhere)
         .into_iter()
+        .filter(|id| runs(index, *id, project).is_ok())
         .filter(|id| can_have(index, *id, project).is_ok())
         .map(|id| {
             let info = &index.workers[&id];
-            let ready = info
-                .profiles
-                .iter()
-                .filter(|p| allowed_here(p) && allowed(index, id, **p).is_ok());
+            let ready = info.profiles.iter();
+            let ready = ready.filter(|its| allows(&index.state, project, **its));
             let running = |l: &&crate::api::Listed| l.worker == id && l.summary.running;
             Computer {
                 id,
@@ -280,8 +251,35 @@ pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
 }
 
 pub fn allows(state: &State, project: ProjectId, profile: ProfileId) -> bool {
-    let allowed = state.projects.get(&project).map(|project| &project.allowed);
-    allowed.is_some_and(|allowed| allowed.is_empty() || allowed.contains(&profile))
+    let both = state
+        .projects
+        .get(&project)
+        .zip(state.profiles.get(&profile));
+    both.is_some_and(|(project, profile)| shares(&project.group, &profile.group))
+}
+
+pub fn groups(state: &State) -> BTreeSet<String> {
+    let projects = state.projects.values().map(|it| &it.group);
+    let profiles = state.profiles.values().map(|it| &it.group);
+    let connectors = state.connectors.values().map(|it| &it.group);
+    let devices = state.devices.values().map(|it| &it.group);
+    let all = projects.chain(profiles).chain(connectors).chain(devices);
+    all.flatten().cloned().collect()
+}
+
+pub fn group(state: &State, typed: &str) -> Result<String, String> {
+    const LONGEST: usize = 24;
+    let typed = typed.split_whitespace().collect::<Vec<_>>().join(" ");
+    if typed.is_empty() {
+        return Err("Type a name, such as Work or Personal.".to_owned());
+    }
+    if typed.chars().count() > LONGEST {
+        return Err(format!(
+            "A group's name can have {LONGEST} letters at most."
+        ));
+    }
+    let is_it = |group: &String| group.to_lowercase() == typed.to_lowercase();
+    Ok(groups(state).into_iter().find(is_it).unwrap_or(typed))
 }
 
 pub fn named(state: &State, on: &str) -> Where {
@@ -309,7 +307,7 @@ mod tests {
         api::{Listed, WorkerInfo},
         keys::DeviceKey,
         pairing::DeviceKind,
-        shared::Project,
+        shared::Profile,
     };
     use meh_proto::{
         event::{Event, EventKind, ModelChoice},
@@ -354,7 +352,7 @@ mod tests {
                 key,
                 gateway: None,
                 tags,
-                reserved: false,
+                group: None,
                 no_threads: false,
             };
             self.index.state.devices.insert(id, device);
@@ -370,25 +368,37 @@ mod tests {
         fn profile(
             &mut self,
             name: &str,
-            runs_on: Option<&str>,
+            group: Option<&str>,
             signed_in: &[DeviceId],
         ) -> ProfileId {
             self.next += 1;
             let id = ProfileId::made_at(self.next);
             let (harness, account) = (Harness::Codex, Account::key("sk-1234"));
-            let runs_on = runs_on.map(str::to_owned);
+            let group = group.map(str::to_owned);
             let profile = Profile {
                 name: name.into(),
                 harness,
                 account,
-                choice: None,
-                runs_on,
+                group,
             };
             self.index.state.profiles.insert(id, profile);
             for computer in signed_in {
                 self.info(*computer).profiles.insert(id);
             }
             id
+        }
+
+        fn project(&mut self) -> &mut Project {
+            let projects = &mut self.index.state.projects;
+            projects.get_mut(&self.project).unwrap()
+        }
+
+        fn device(&mut self, id: DeviceId) -> &mut Device {
+            self.index.state.devices.get_mut(&id).unwrap()
+        }
+
+        fn group_of(&mut self, id: DeviceId, group: Option<&str>) {
+            self.device(id).group = group.map(str::to_owned);
         }
 
         fn info(&mut self, id: DeviceId) -> &mut WorkerInfo {
@@ -492,11 +502,11 @@ mod tests {
     fn says_why_nothing_fits() {
         let mut bench = Bench::new();
         let (atlas, gpu) = (
-            bench.computer("atlas", &["work"]),
+            bench.computer("atlas", &["build"]),
             bench.computer("gpu-01", &["gpu"]),
         );
         let codex = bench.profile("Codex", None, &[atlas]);
-        let work = bench.profile("Work Claude", Some("work"), &[atlas, gpu]);
+        let work = bench.profile("Work Claude", Some("Work"), &[atlas, gpu]);
         assert_eq!(
             bench.pick(codex, "gpu"),
             refused("Codex isn't signed in on any gpu device")
@@ -506,27 +516,20 @@ mod tests {
             refused("Codex isn't signed in on gpu-01")
         );
         assert_eq!(
-            bench.pick(work, "gpu"),
-            refused("Work Claude only runs on work devices")
+            bench.pick(work, "anywhere"),
+            refused("Work Claude is only for Work projects")
         );
-        assert_eq!(bench.pick(work, "anywhere"), Ok(atlas));
         assert_eq!(bench.pick(codex, "big"), refused("No device is tagged big"));
         bench.info(atlas).online = false;
         assert_eq!(
-            bench.pick(work, "work"),
-            refused("No work device is online")
+            bench.pick(codex, "build"),
+            refused("No build device is online")
         );
         assert_eq!(
             bench.pick(codex, "linux"),
             refused("Every linux device where Codex is signed in is offline")
         );
-        bench
-            .index
-            .state
-            .projects
-            .get_mut(&bench.project)
-            .unwrap()
-            .remote = None;
+        bench.project().remote = None;
         assert_eq!(
             bench.pick(codex, "anywhere"),
             refused("api isn't on any device, and has no remote to clone it from")
@@ -534,68 +537,82 @@ mod tests {
     }
 
     #[test]
-    fn a_reserved_computer_takes_only_profiles_limited_to_its_tags() {
+    fn a_group_is_only_for_its_projects_and_no_group_is_for_every_project() {
         let mut bench = Bench::new();
-        let (lab, home) = (
-            bench.computer("lab-box", &["work"]),
+        let (laptop, home) = (
+            bench.computer("laptop", &["fast"]),
             bench.computer("home", &[]),
         );
-        let codex = bench.profile("Codex", None, &[lab, home]);
-        let work = bench.profile("Work Claude", Some("work"), &[lab, home]);
-        let linux = bench.profile("Linux Claude", Some("linux"), &[lab, home]);
-        bench.index.state.devices.get_mut(&lab).unwrap().reserved = true;
-        assert_eq!(bench.pick(codex, "anywhere"), Ok(home));
+        let mine = bench.profile("Claude", None, &[laptop, home]);
+        let work = bench.profile("Work Claude", Some("Work"), &[laptop, home]);
+        let own = bench.profile("My Claude", Some("Personal"), &[laptop, home]);
+        bench.group_of(laptop, Some("Work"));
+
+        assert_eq!(bench.pick(mine, "anywhere"), Ok(home));
         assert_eq!(
-            bench.pick(codex, "work"),
-            refused("Every work device is reserved for other profiles")
+            bench.pick(mine, "laptop"),
+            refused("laptop is only for Work projects")
         );
         assert_eq!(
-            bench.pick(codex, "lab-box"),
-            refused("lab-box is reserved for other profiles")
+            bench.pick(mine, "fast"),
+            refused("Every fast device is for another group's projects")
         );
-        assert_eq!(bench.pick(work, "anywhere"), Ok(lab));
+
+        bench.project().group = Some("Work".into());
+        assert_eq!(bench.pick(work, "laptop"), Ok(laptop));
+        assert_eq!(bench.pick(mine, "home"), Ok(home), "no group fits all");
         assert_eq!(
-            bench.pick(linux, "lab-box"),
-            Ok(lab),
-            "automatic tags count too"
+            bench.pick(own, "home"),
+            refused("My Claude is only for Personal projects")
         );
-        assert_eq!(
-            bench.pick(work, "home"),
-            refused("Work Claude only runs on work devices")
-        );
+    }
+
+    #[test]
+    fn a_device_is_lent_only_what_its_projects_could_use() {
+        let mut bench = Bench::new();
+        let laptop = bench.computer("laptop", &[]);
+        let all = [None, Some("Work"), Some("Personal")];
+        let all = all.map(|group| bench.profile("Claude", group, &[]));
+        let lent = |bench: &Bench| all.map(|id| could_use(&bench.index.state, laptop, id));
+        assert_eq!(lent(&bench), [true, true, true]);
+        bench.group_of(laptop, Some("Work"));
+        assert_eq!(lent(&bench), [true, true, false]);
+        bench.device(laptop).no_threads = true;
+        assert_eq!(lent(&bench), [false, false, false]);
     }
 
     #[test]
     fn agents_hear_only_what_could_run_their_project() {
         let mut bench = Bench::new();
         let (atlas, lab) = (
-            bench.computer("atlas", &["work"]),
+            bench.computer("atlas", &["build"]),
             bench.computer("lab-box", &[]),
         );
-        let codex = bench.profile("Codex", None, &[atlas, lab]);
-        let other = bench.profile("Private", None, &[atlas]);
-        bench.index.state.devices.get_mut(&lab).unwrap().reserved = true;
-        bench
-            .index
-            .state
-            .projects
-            .get_mut(&bench.project)
-            .unwrap()
-            .allowed
-            .insert(codex);
+        bench.profile("Codex", None, &[atlas, lab]);
+        let other = bench.profile("Private", Some("Personal"), &[atlas]);
+        bench.group_of(lab, Some("Personal"));
         bench.running(atlas, other);
         let all = computers(&bench.index, bench.project);
+        let names: Vec<_> = all.iter().map(|its| its.name.as_str()).collect();
+        assert_eq!(names, ["atlas"], "the other one is for other projects");
         assert_eq!(
             all[0].profiles,
             ["Codex"],
             "another profile there isn't this project's business"
         );
         assert_eq!((all[0].running, all[0].tags.len()), (1, 2));
-        assert_eq!(
-            (all[1].name.as_str(), all[1].profiles.len()),
-            ("lab-box", 0),
-            "reserved"
-        );
+    }
+
+    #[test]
+    fn a_group_typed_again_is_the_one_you_have() {
+        let mut bench = Bench::new();
+        bench.project().group = Some("Work".into());
+        let state = &bench.index.state;
+        assert_eq!(group(state, " work "), Ok("Work".to_owned()));
+        assert_eq!(group(state, "Side  jobs"), Ok("Side jobs".to_owned()));
+        assert!(group(state, "  ").is_err());
+        assert!(group(state, &"x".repeat(25)).is_err());
+        assert_eq!(groups(state), ["Work".to_owned()].into());
     }
 
     #[test]

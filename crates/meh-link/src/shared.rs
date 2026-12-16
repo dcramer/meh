@@ -3,7 +3,6 @@ use crate::{
     pairing::{Bytes, DeviceKind, Fingerprint, Introduction},
 };
 use meh_proto::{
-    event::ModelChoice,
     hlc::{Clock, Stamp, TooFarAhead},
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::{Account, Harness},
@@ -29,9 +28,9 @@ pub enum Op {
         tag: String,
         on: bool,
     },
-    DeviceReserved {
+    DeviceGroup {
         id: DeviceId,
-        reserved: bool,
+        group: Option<String>,
     },
     Gateway {
         id: DeviceId,
@@ -58,10 +57,9 @@ pub enum Op {
     ConnectorGone {
         id: ConnectorId,
     },
-    ProjectConnector {
-        id: ProjectId,
-        connector: ConnectorId,
-        on: bool,
+    ConnectorGroup {
+        id: ConnectorId,
+        group: Option<String>,
     },
 
     Project {
@@ -75,39 +73,22 @@ pub enum Op {
         id: ProjectId,
         remote: Option<String>,
     },
-    ProjectProfile {
+    ProjectGroup {
         id: ProjectId,
-        profile: Option<ProfileId>,
-    },
-    ProjectAllows {
-        id: ProjectId,
-        profile: ProfileId,
-        allowed: bool,
+        group: Option<String>,
     },
     ProjectSetup {
         id: ProjectId,
         setup: Setup,
     },
-    ProjectArchiving {
-        id: ProjectId,
-        archiving: Archiving,
-    },
     ProjectLimits {
         id: ProjectId,
         limits: Limits,
-    },
-    ProjectRules {
-        id: ProjectId,
-        rules: Vec<Rule>,
     },
     ProjectServer {
         id: ProjectId,
         name: String,
         server: Option<McpServer>,
-    },
-    ProjectRunsOn {
-        id: ProjectId,
-        on: Option<Where>,
     },
 
     Profile {
@@ -122,13 +103,9 @@ pub enum Op {
     ProfileGone {
         id: ProfileId,
     },
-    ProfileChoice {
+    ProfileGroup {
         id: ProfileId,
-        choice: Option<ModelChoice>,
-    },
-    ProfileRunsOn {
-        id: ProfileId,
-        tag: Option<String>,
+        group: Option<String>,
     },
 }
 
@@ -220,12 +197,6 @@ impl Default for Limits {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Rule {
-    pub when: String,
-    pub note: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum McpServer {
     Command {
@@ -250,7 +221,10 @@ impl Op {
             self,
             Self::Diagnostics { .. }
                 | Self::Connector { .. }
-                | Self::ProjectConnector { .. }
+                | Self::ConnectorGroup { .. }
+                | Self::DeviceGroup { .. }
+                | Self::ProfileGroup { .. }
+                | Self::ProjectGroup { .. }
                 | Self::ProjectServer { .. }
         )
     }
@@ -261,32 +235,25 @@ impl Op {
             Self::DeviceName { id, .. } => format!("device/{id}/name"),
             Self::DeviceGone { id } => format!("device/{id}/gone"),
             Self::DeviceTag { id, tag, .. } => format!("device/{id}/tag/{tag}"),
-            Self::DeviceReserved { id, .. } => format!("device/{id}/reserved"),
+            Self::DeviceGroup { id, .. } => format!("device/{id}/group"),
             Self::Gateway { id, .. } => format!("device/{id}/gateway"),
             Self::DeviceThreads { id, .. } => format!("device/{id}/threads"),
             Self::Diagnostics { .. } => "diagnostics".to_owned(),
             Self::AutomaticUpdates { .. } => "automatic-updates".to_owned(),
             Self::Connector { id, .. } => format!("connector/{id}"),
             Self::ConnectorGone { id } => format!("connector/{id}/gone"),
-            Self::ProjectConnector { id, connector, .. } => {
-                format!("project/{id}/connector/{connector}")
-            }
+            Self::ConnectorGroup { id, .. } => format!("connector/{id}/group"),
             Self::Project { id, .. } => format!("project/{id}"),
             Self::ProjectGone { id } => format!("project/{id}/gone"),
             Self::ProjectRemote { id, .. } => format!("project/{id}/remote"),
-            Self::ProjectProfile { id, .. } => format!("project/{id}/profile"),
-            Self::ProjectAllows { id, profile, .. } => format!("project/{id}/allows/{profile}"),
+            Self::ProjectGroup { id, .. } => format!("project/{id}/group"),
             Self::ProjectSetup { id, .. } => format!("project/{id}/setup"),
-            Self::ProjectArchiving { id, .. } => format!("project/{id}/archiving"),
             Self::ProjectLimits { id, .. } => format!("project/{id}/limits"),
-            Self::ProjectRules { id, .. } => format!("project/{id}/rules"),
             Self::ProjectServer { id, name, .. } => format!("project/{id}/server/{name}"),
-            Self::ProjectRunsOn { id, .. } => format!("project/{id}/runs-on"),
             Self::Profile { id, .. } => format!("profile/{id}"),
             Self::ProfileName { id, .. } => format!("profile/{id}/name"),
             Self::ProfileGone { id } => format!("profile/{id}/gone"),
-            Self::ProfileChoice { id, .. } => format!("profile/{id}/choice"),
-            Self::ProfileRunsOn { id, .. } => format!("profile/{id}/runs-on"),
+            Self::ProfileGroup { id, .. } => format!("profile/{id}/group"),
         }
     }
 
@@ -315,10 +282,9 @@ impl Op {
                 .get(id)
                 .map_or_else(|| id.to_string(), |it| it.name.clone())
         };
-        let place = |on: &Where| match on {
-            Where::Anywhere => "anywhere".to_owned(),
-            Where::Tag { tag } => format!("devices tagged {tag}"),
-            Where::Computer { id } => device(id),
+        let grouped = |what: String, group: &Option<String>| match group {
+            Some(group) => format!("put {what} in the group {group}"),
+            None => format!("took {what} out of its group"),
         };
         match self {
             Self::Device { device } => {
@@ -336,11 +302,7 @@ impl Op {
             Self::DeviceTag { id, tag, on: false } => {
                 format!("took the tag {tag} off {}", device(id))
             }
-            Self::DeviceReserved { id, reserved: true } => format!("reserved {}", device(id)),
-            Self::DeviceReserved {
-                id,
-                reserved: false,
-            } => format!("stopped reserving {}", device(id)),
+            Self::DeviceGroup { id, group } => grouped(device(id), group),
             Self::Gateway { id, addresses, .. } if addresses.is_empty() => {
                 format!("noted that {} isn't the gateway any more", device(id))
             }
@@ -377,13 +339,8 @@ impl Op {
                 format!("{did} the connector {name}")
             }
             Self::ConnectorGone { id } => format!("removed the connector {}", connector(id)),
-            Self::ProjectConnector {
-                id,
-                connector: it,
-                on,
-            } => {
-                let did = if *on { "on" } else { "off" };
-                format!("turned {} {did} in {}", connector(it), project(id))
+            Self::ConnectorGroup { id, group } => {
+                grouped(format!("the connector {}", connector(id)), group)
             }
 
             Self::Project { id, name } if !state.projects.contains_key(id) => {
@@ -392,63 +349,27 @@ impl Op {
             Self::Project { id, name } => format!("renamed project {} to {name}", project(id)),
             Self::ProjectGone { id } => format!("removed project {}", project(id)),
             Self::ProjectRemote { id, .. } => format!("set where {} is cloned from", project(id)),
-            Self::ProjectProfile {
-                id,
-                profile: Some(it),
-            } => {
-                format!(
-                    "made {} the default profile of {}",
-                    profile(it),
-                    project(id)
-                )
-            }
-            Self::ProjectProfile { id, profile: None } => {
-                format!("cleared the default profile of {}", project(id))
-            }
-            Self::ProjectAllows {
-                id,
-                profile: it,
-                allowed,
-            } => {
-                let did = if *allowed {
-                    "allowed"
-                } else {
-                    "stopped allowing"
-                };
-                format!("{did} {} in {}", profile(it), project(id))
+            Self::ProjectGroup { id, group } => {
+                grouped(format!("the project {}", project(id)), group)
             }
             Self::ProjectSetup { id, .. } => {
                 format!("changed how worktrees of {} are set up", project(id))
             }
-            Self::ProjectArchiving { id, .. } => {
-                format!("changed when threads in {} are archived", project(id))
-            }
             Self::ProjectLimits { id, .. } => {
                 format!("changed the subthread limits of {}", project(id))
             }
-            Self::ProjectRules { id, .. } => format!("changed the rules of {}", project(id)),
             Self::ProjectServer { id, name, server } => {
                 let did = if server.is_some() { "set" } else { "removed" };
                 format!("{did} the MCP server {name} of {}", project(id))
             }
-            Self::ProjectRunsOn { id, on: Some(on) } => {
-                format!("made {} run on {}", project(id), place(on))
-            }
-            Self::ProjectRunsOn { id, on: None } => format!("cleared where {} runs", project(id)),
 
             Self::Profile { id, harness, .. } => {
                 format!("added profile {id} ({})", harness.name())
             }
             Self::ProfileName { id, name } => format!("renamed profile {} to {name}", profile(id)),
             Self::ProfileGone { id } => format!("removed profile {}", profile(id)),
-            Self::ProfileChoice { id, .. } => {
-                format!("changed the default model of {}", profile(id))
-            }
-            Self::ProfileRunsOn { id, tag: Some(tag) } => {
-                format!("limited {} to devices tagged {tag}", profile(id))
-            }
-            Self::ProfileRunsOn { id, tag: None } => {
-                format!("let {} run on any device", profile(id))
+            Self::ProfileGroup { id, group } => {
+                grouped(format!("the profile {}", profile(id)), group)
             }
         }
     }
@@ -484,7 +405,7 @@ pub struct Device {
     #[serde(default)]
     pub tags: BTreeSet<String>,
     #[serde(default)]
-    pub reserved: bool,
+    pub group: Option<String>,
     #[serde(default)]
     pub no_threads: bool,
 }
@@ -499,23 +420,30 @@ pub struct Gateway {
 pub struct Project {
     pub name: String,
     pub remote: Option<String>,
-    pub profile: Option<ProfileId>,
-    pub allowed: BTreeSet<ProfileId>,
+    #[serde(default)]
+    pub group: Option<String>,
     pub setup: Setup,
-    pub archiving: Archiving,
     pub limits: Limits,
-    pub rules: Vec<Rule>,
     pub servers: BTreeMap<String, McpServer>,
     #[serde(default)]
     pub connectors: BTreeSet<ConnectorId>,
-    #[serde(default)]
-    pub runs_on: Option<Where>,
+    #[serde(flatten, skip_deserializing)]
+    pub what_older_apps_need: WhatOlderAppsNeed,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct WhatOlderAppsNeed {
+    allowed: [ProfileId; 0],
+    rules: [String; 0],
+    archiving: Archiving,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Connector {
     pub name: String,
     pub server: McpServer,
+    #[serde(default)]
+    pub group: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -523,9 +451,8 @@ pub struct Profile {
     pub name: String,
     pub harness: Harness,
     pub account: Account,
-    pub choice: Option<ModelChoice>,
     #[serde(default)]
-    pub runs_on: Option<String>,
+    pub group: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -657,15 +584,11 @@ impl Shared {
         for (change, _) in self.slots.values() {
             apply(&mut state, change.op.clone());
         }
-        let profiles: BTreeSet<_> = state.profiles.keys().copied().collect();
+        let connectors = &state.connectors;
         for project in state.projects.values_mut() {
-            let gone = |on: &Where| matches!(on, Where::Computer { id } if !state.devices.contains_key(id));
-            project.runs_on = project.runs_on.take().filter(|on| !gone(on));
-            project.allowed.retain(|id| profiles.contains(id));
-            project.profile = project.profile.filter(|id| profiles.contains(id));
-            project.allowed.extend(project.profile);
-            let connectors = &state.connectors;
-            project.connectors.retain(|id| connectors.contains_key(id));
+            let has = |connector: &Connector| shares(&project.group, &connector.group);
+            let its = connectors.iter().filter(|(_, connector)| has(connector));
+            project.connectors = its.map(|(id, _)| *id).collect();
         }
         state
     }
@@ -689,7 +612,6 @@ fn apply(state: &mut State, op: Op) {
                     kind,
                 },
         } => {
-            let (tags, reserved, no_threads) = (BTreeSet::new(), false, false);
             state.devices.insert(
                 id,
                 Device {
@@ -697,9 +619,9 @@ fn apply(state: &mut State, op: Op) {
                     kind,
                     key,
                     gateway: None,
-                    tags,
-                    reserved,
-                    no_threads,
+                    tags: BTreeSet::new(),
+                    group: None,
+                    no_threads: false,
                 },
             );
         }
@@ -710,7 +632,7 @@ fn apply(state: &mut State, op: Op) {
                 it.tags.insert(tag);
             }
         }),
-        Op::DeviceReserved { id, reserved } => with!(devices, id, |it| it.reserved = reserved),
+        Op::DeviceGroup { id, group } => with!(devices, id, |it| it.group = group),
         Op::Gateway {
             id,
             addresses,
@@ -726,14 +648,16 @@ fn apply(state: &mut State, op: Op) {
         Op::Diagnostics { diagnostics } => state.diagnostics = diagnostics,
         Op::AutomaticUpdates { on } => state.no_updates = !on,
         Op::Connector { id, name, server } => {
-            state.connectors.insert(id, Connector { name, server });
+            let group = None;
+            let connector = Connector {
+                name,
+                server,
+                group,
+            };
+            state.connectors.insert(id, connector);
         }
         Op::ConnectorGone { id } => drop(state.connectors.remove(&id)),
-        Op::ProjectConnector { id, connector, on } => with!(projects, id, |it| {
-            if on {
-                it.connectors.insert(connector);
-            }
-        }),
+        Op::ConnectorGroup { id, group } => with!(connectors, id, |it| it.group = group),
         Op::Project { id, name } => {
             state.projects.insert(
                 id,
@@ -745,28 +669,14 @@ fn apply(state: &mut State, op: Op) {
         }
         Op::ProjectGone { id } => drop(state.projects.remove(&id)),
         Op::ProjectRemote { id, remote } => with!(projects, id, |it| it.remote = remote),
-        Op::ProjectProfile { id, profile } => with!(projects, id, |it| it.profile = profile),
-        Op::ProjectAllows {
-            id,
-            profile,
-            allowed,
-        } => with!(projects, id, |it| {
-            if allowed {
-                it.allowed.insert(profile);
-            }
-        }),
+        Op::ProjectGroup { id, group } => with!(projects, id, |it| it.group = group),
         Op::ProjectSetup { id, setup } => with!(projects, id, |it| it.setup = setup),
-        Op::ProjectArchiving { id, archiving } => {
-            with!(projects, id, |it| it.archiving = archiving);
-        }
         Op::ProjectLimits { id, limits } => with!(projects, id, |it| it.limits = limits),
-        Op::ProjectRules { id, rules } => with!(projects, id, |it| it.rules = rules),
         Op::ProjectServer { id, name, server } => with!(projects, id, |it| {
             if let Some(server) = server {
                 it.servers.insert(name, server);
             }
         }),
-        Op::ProjectRunsOn { id, on } => with!(projects, id, |it| it.runs_on = on),
         Op::Profile {
             id,
             harness,
@@ -784,26 +694,39 @@ fn apply(state: &mut State, op: Op) {
                     name,
                     harness,
                     account,
-                    choice: None,
-                    runs_on: None,
+                    group: None,
                 },
             );
         }
         Op::ProfileName { id, name } => with!(profiles, id, |it| it.name = name),
         Op::ProfileGone { id } => drop(state.profiles.remove(&id)),
-        Op::ProfileChoice { id, choice } => with!(profiles, id, |it| it.choice = choice),
-        Op::ProfileRunsOn { id, tag } => with!(profiles, id, |it| it.runs_on = tag),
+        Op::ProfileGroup { id, group } => with!(profiles, id, |it| it.group = group),
     }
 }
 
+pub fn shares(project: &Option<String>, its: &Option<String>) -> bool {
+    its.is_none() || its == project
+}
+
+fn plain_remote(remote: &str) -> String {
+    let remote = remote.trim().trim_end_matches('/').trim_end_matches(".git");
+    let remote = remote.split_once("://").map_or(remote, |(_, rest)| rest);
+    let remote = remote.split_once('@').map_or(remote, |(_, rest)| rest);
+    remote.replacen(':', "/", 1).to_ascii_lowercase()
+}
+
 pub fn same_remote(a: &str, b: &str) -> bool {
-    let plain = |remote: &str| {
-        let remote = remote.trim().trim_end_matches('/').trim_end_matches(".git");
-        let remote = remote.split_once("://").map_or(remote, |(_, rest)| rest);
-        let remote = remote.split_once('@').map_or(remote, |(_, rest)| rest);
-        remote.replacen(':', "/", 1).to_ascii_lowercase()
+    plain_remote(a) == plain_remote(b)
+}
+
+pub fn same_owner(a: &str, b: &str) -> bool {
+    let owner = |remote: &str| {
+        let remote = plain_remote(remote);
+        let (owner, _) = remote.rsplit_once('/')?;
+        let (host, _) = owner.split_once('/')?;
+        (!host.is_empty()).then(|| owner.to_owned())
     };
-    plain(a) == plain(b)
+    owner(a).is_some_and(|its| Some(its) == owner(b))
 }
 
 pub fn certificate(bytes: &Bytes) -> Option<Fingerprint> {
@@ -843,10 +766,15 @@ mod tests {
             "renamed project web-app to site"
         );
         assert_eq!(says(Op::DeviceGone { id: device }), "removed gpu-01");
-        let on = Some(Where::Tag { tag: "gpu".into() });
+        let group = Some("Work".to_owned());
         assert_eq!(
-            says(Op::ProjectRunsOn { id, on }),
-            "made web-app run on devices tagged gpu"
+            says(Op::ProjectGroup { id, group }),
+            "put the project web-app in the group Work"
+        );
+        let group = None;
+        assert_eq!(
+            says(Op::DeviceGroup { id: device, group }),
+            "took gpu-01 out of its group"
         );
         let server = Some(McpServer::Http {
             url: "https://example.com?key=secret".into(),
@@ -996,6 +924,11 @@ mod tests {
         assert!(!shared.state().diagnostics.is_on(), "nobody said yes");
         shared.accept(&app.sign(change, NOW), NOW).unwrap();
         assert!(shared.state().diagnostics.is_full());
+        let (id, group) = (computer.id, Some("Work".to_owned()));
+        let change = Op::DeviceGroup { id, group };
+        let its_own = shared.accept(&computer.sign(change.clone(), NOW), NOW);
+        assert_eq!(its_own, Err(Refused::OnlyApps), "it could let itself in");
+        assert!(shared.accept(&app.sign(change, NOW), NOW).is_ok());
         let updates = Op::AutomaticUpdates { on: false };
         shared.accept(&computer.sign(updates, NOW), NOW).unwrap();
         assert!(shared.state().no_updates, "that stays on your devices");
@@ -1011,16 +944,27 @@ mod tests {
         assert!(all.is_on() && !all.is_full());
     }
 
+    fn a_project(shared: &mut Shared, by: &mut Member, name: &str) -> ProjectId {
+        let id = ProjectId::made_at(NOW);
+        let name = name.to_owned();
+        let op = Op::Project { id, name };
+        shared.accept(&by.sign(op, NOW), NOW).unwrap();
+        id
+    }
+
     #[test]
-    fn projects_turn_connectors_on_and_forget_removed_ones() {
+    fn a_connector_is_in_every_project_until_its_in_a_group() {
         let (mut shared, _, mut app) = paired();
-        let (project, id) = (ProjectId::made_at(NOW), ConnectorId::made_at(NOW));
-        let mut set = |op| shared.accept(&app.sign(op, NOW), NOW).unwrap();
-        set(Op::Project {
-            id: project,
-            name: "api".into(),
-        });
-        set(Op::Connector {
+        let work = a_project(&mut shared, &mut app, "api");
+        let other = a_project(&mut shared, &mut app, "trainer");
+        let id = ConnectorId::made_at(NOW);
+        let has = |shared: &Shared| {
+            [work, other].map(|project| shared.state().projects[&project].connectors.contains(&id))
+        };
+        let mut set = |shared: &mut Shared, op| {
+            shared.accept(&app.sign(op, NOW), NOW).unwrap();
+        };
+        let connector = Op::Connector {
             id,
             name: "linear".into(),
             server: McpServer::Http {
@@ -1028,16 +972,37 @@ mod tests {
                 secrets: BTreeMap::new(),
                 sign_in: true,
             },
-        });
-        set(Op::ProjectConnector {
-            id: project,
-            connector: id,
-            on: true,
-        });
-        assert_eq!(shared.state().projects[&project].connectors, [id].into());
-        let gone = app.sign(Op::ConnectorGone { id }, NOW);
-        shared.accept(&gone, NOW).unwrap();
-        assert!(shared.state().projects[&project].connectors.is_empty());
+        };
+        set(&mut shared, connector);
+        assert_eq!(has(&shared), [true, true]);
+        let group = Some("Work".to_owned());
+        let (own, its) = (group.clone(), group);
+        set(&mut shared, Op::ConnectorGroup { id, group: own });
+        assert_eq!(has(&shared), [false, false]);
+        set(
+            &mut shared,
+            Op::ProjectGroup {
+                id: work,
+                group: its,
+            },
+        );
+        assert_eq!(has(&shared), [true, false]);
+        set(&mut shared, Op::ConnectorGone { id });
+        assert_eq!(has(&shared), [false, false]);
+    }
+
+    #[test]
+    fn an_older_app_can_still_read_a_project() {
+        let project = serde_json::to_value(Project::default()).unwrap();
+        for list in ["allowed", "rules"] {
+            assert_eq!(project[list], serde_json::json!([]), "{list}");
+        }
+        assert_eq!(project["archiving"]["merged_after_ms"], 60 * 60 * 1000);
+        let mut older = project;
+        older["allowed"] = serde_json::json!([ProfileId::made_at(1)]);
+        older["rules"] = serde_json::json!([{"when": "**", "note": "Test it."}]);
+        let read: Project = serde_json::from_value(older).unwrap();
+        assert_eq!(read, Project::default());
     }
 
     #[test]
@@ -1110,96 +1075,6 @@ mod tests {
     }
 
     #[test]
-    fn a_projects_default_profile_is_allowed_until_the_profile_goes() {
-        let (mut shared, mut gateway, _) = paired();
-        let (id, work, other) = (
-            ProjectId::made_at(NOW),
-            ProfileId::made_at(NOW),
-            ProfileId::made_at(NOW),
-        );
-        let account = Account::key("sk-1234");
-        for op in [
-            Op::Project {
-                id,
-                name: "api".into(),
-            },
-            Op::Profile {
-                id: work,
-                harness: Harness::ClaudeCode,
-                account: account.clone(),
-            },
-            Op::Profile {
-                id: other,
-                harness: Harness::Codex,
-                account,
-            },
-            Op::ProjectProfile {
-                id,
-                profile: Some(work),
-            },
-            Op::ProjectAllows {
-                id,
-                profile: other,
-                allowed: true,
-            },
-        ] {
-            shared.accept(&gateway.sign(op, NOW), NOW).unwrap();
-        }
-        assert_eq!(shared.state().projects[&id].allowed, [work, other].into());
-        shared
-            .accept(&gateway.sign(Op::ProfileGone { id: work }, NOW), NOW)
-            .unwrap();
-        let project = &shared.state().projects[&id];
-        assert_eq!((project.profile, &project.allowed), (None, &[other].into()));
-    }
-
-    #[test]
-    fn a_project_forgets_a_computer_that_was_removed_but_not_a_tag() {
-        let (mut shared, mut gateway, app) = paired();
-        let id = ProjectId::made_at(NOW);
-        let runs_on = |on| Op::ProjectRunsOn { id, on: Some(on) };
-        let gone = Where::Computer { id: app.id };
-        for op in [
-            Op::Project {
-                id,
-                name: "api".into(),
-            },
-            Op::DeviceTag {
-                id: app.id,
-                tag: "work".into(),
-                on: true,
-            },
-            Op::DeviceTag {
-                id: app.id,
-                tag: "big".into(),
-                on: true,
-            },
-            Op::DeviceTag {
-                id: app.id,
-                tag: "big".into(),
-                on: false,
-            },
-            runs_on(gone.clone()),
-        ] {
-            shared.accept(&gateway.sign(op, NOW), NOW).unwrap();
-        }
-        assert_eq!(
-            shared.state().devices[&app.id].tags,
-            ["work".to_owned()].into()
-        );
-        assert_eq!(shared.state().projects[&id].runs_on, Some(gone));
-        shared
-            .accept(&gateway.sign(Op::DeviceGone { id: app.id }, NOW), NOW)
-            .unwrap();
-        assert_eq!(shared.state().projects[&id].runs_on, None);
-        let tag = Where::Tag { tag: "work".into() };
-        shared
-            .accept(&gateway.sign(runs_on(tag.clone()), NOW), NOW)
-            .unwrap();
-        assert_eq!(shared.state().projects[&id].runs_on, Some(tag));
-    }
-
-    #[test]
     fn remotes_match_however_they_are_written() {
         let same = [
             "git@github.com:acme/api.git",
@@ -1210,5 +1085,15 @@ mod tests {
         assert!(same.iter().all(|remote| same_remote(remote, same[0])));
         assert!(!same_remote(same[0], "git@github.com:acme/web.git"));
         assert!(!same_remote(same[0], "git@gitlab.com:acme/api.git"));
+    }
+
+    #[test]
+    fn repositories_share_an_owner_only_on_the_same_host() {
+        let api = "git@github.com:acme/api.git";
+        assert!(same_owner(api, "https://github.com/Acme/web"));
+        assert!(!same_owner(api, "https://github.com/dana/web"));
+        assert!(!same_owner(api, "https://gitlab.com/acme/web"));
+        assert!(!same_owner("/srv/api", "/srv/web"));
+        assert!(!same_owner("github.com/api", "github.com/web"));
     }
 }
