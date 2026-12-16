@@ -56,10 +56,9 @@ A worker remembers each connector's tools for a day, so one that nobody calls do
 ## Agents only get what's here
 
 Agents have MCP servers in their own settings too. In a thread those are off, so it has the same tools
-on every device and with every agent. Antigravity is the exception: it has no way to turn off the ones
-in `~/.gemini/config/mcp_config.json` or a project's `.agents/mcp_config.json`, so its threads have
-those as well. **Found on your devices** lists them, and **Import** adds one
-here. It looks in:
+on every device and with every agent. Antigravity is the exception: its threads also have the ones in
+`~/.gemini/config/mcp_config.json` and a project's `.agents/mcp_config.json`. **Found on your devices**
+lists them, and **Import** adds one here. It looks in:
 
 - Claude Code's settings, `~/.claude.json`
 - Codex's settings, `~/.codex/config.toml`

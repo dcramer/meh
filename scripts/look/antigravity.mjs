@@ -12,7 +12,7 @@ if (process.argv.includes('--version')) {
 const token = join(homedir(), '.gemini/antigravity-cli/antigravity-oauth-token');
 if (process.argv.includes('--login')) {
   const page = 'https://accounts.google.com/o/oauth2/auth?client_id=pretend&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=abc';
-  console.log(`Open this link to sign in:\n\n  ${page}\n`);
+  console.log(`Open this link in a browser to log in with Google:\n\n  ${page}\n`);
   console.log('Then paste the authorization code, or the full URL of the page you land on, and press Enter:');
   createInterface({ input: process.stdin }).once('line', (code) => {
     if (code.trim() === 'wrong') {
@@ -21,7 +21,7 @@ if (process.argv.includes('--login')) {
     }
     fs.mkdirSync(dirname(token), { recursive: true });
     fs.writeFileSync(token, 'pretend');
-    console.log('Logged in as you@example.com');
+    console.log('Logged in as you@example.com.');
     process.exit();
   });
 } else {

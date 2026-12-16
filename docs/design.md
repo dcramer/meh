@@ -1488,8 +1488,11 @@ with numbers of their own.
 
 - **Antigravity** needs 1.5.28, not the overview's 1.5.5. From 1.5.17 to 1.5.27 one `agy` could
   disturb another's threads. It was built from Google's docs and the reports people filed, and its
-  tests use a pretend `agy`.
-- **Its own MCP servers stay on,** because `agy acp` has no way to turn them off (CN4 allows for it).
+  tests use a pretend `agy`. The options meh passes and the sign-in text it reads are in the real
+  1.5.32, but no thread has run on it yet.
+- **Its own MCP servers stay on** (CN4 allows for it). `agy acp` has a switch that might turn them
+  off, `--include-default-customizations`, but its help doesn't say what it covers. The like one for
+  agents, `inheritCustomizations`, also covers skills, rules and plugins, and meh's hooks are a plugin.
 - **Its hooks are a plugin** in `~/.gemini`, since a Google account only works from that folder. A
   Gemini key and Agent Platform get a folder of their own under `~/.meh/accounts`.
 
