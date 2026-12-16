@@ -570,7 +570,7 @@ async fn wait_for(home: &Home) -> Result<Value, String> {
     let mut last = Err(String::new());
     for _ in 0..100 {
         last = owner(home, "status", Value::Null).await;
-        if last.is_ok() {
+        if last.as_ref().is_ok_and(is_up) {
             return last;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -583,6 +583,13 @@ async fn wait_for(home: &Home) -> Result<Value, String> {
         );
         format!("{why}. Its log is {}", log.display())
     })
+}
+
+/// It answers here a moment before it listens on the network.
+fn is_up(status: &Value) -> bool {
+    status["gateway"]
+        .as_array()
+        .is_none_or(|addresses| !addresses.is_empty())
 }
 
 /// What mehd said as it gave up, if that's the last thing in its log.
@@ -751,7 +758,10 @@ fn hook() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::adapter::Work;
     use clap::CommandFactory;
+    use meh_proto::id::ThreadId;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn parse(line: &[&str]) -> (&'static str, Value) {
         let cli = Cli::try_parse_from([&["meh"], line].concat()).unwrap();
@@ -770,6 +780,40 @@ mod tests {
             None
         );
         assert_eq!(last_words(b""), None);
+    }
+
+    struct NoTools;
+
+    impl crate::adapter::Host for NoTools {
+        fn tools(&self) -> Value {
+            json!([])
+        }
+        fn call(&self, _: ThreadId, _: String, _: Value) -> Work<Value> {
+            Box::pin(async { Value::Null })
+        }
+        fn steer(&self, _: ThreadId, _: Value) -> Work<Value> {
+            Box::pin(async { Value::Null })
+        }
+    }
+
+    #[tokio::test]
+    async fn setting_up_waits_until_mehd_listens() {
+        let dir = std::env::temp_dir().join(format!("meh-cli-{:x}", rand::random::<u64>()));
+        let door = door::Door::new(&dir.join("run"), "/opt/meh/meh".into());
+        let asked = Arc::new(AtomicUsize::new(0));
+        let owner: door::Owner = Arc::new(move |_, _| {
+            let listening = match asked.fetch_add(1, Ordering::Relaxed) {
+                0 | 1 => json!([]),
+                _ => json!(["127.0.0.1:7433"]),
+            };
+            Box::pin(async move { Ok(json!({"gateway": listening})) })
+        });
+        door.open(Arc::new(NoTools), owner).await.unwrap();
+        let status = wait_for(&Home(dir.clone())).await.unwrap();
+        assert_eq!(status["gateway"], json!(["127.0.0.1:7433"]));
+        // One that isn't a gateway has nothing to wait for.
+        assert!(is_up(&json!({"gateway": null})));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
