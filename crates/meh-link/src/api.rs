@@ -522,6 +522,9 @@ pub enum What {
     State {
         state: Box<State>,
     },
+    Release {
+        release: String,
+    },
     Lend {
         lent: Lent,
     },
@@ -745,8 +748,6 @@ impl std::fmt::Debug for Lent {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Linked {
     pub link: u64,
-    #[serde(default)]
-    pub release: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

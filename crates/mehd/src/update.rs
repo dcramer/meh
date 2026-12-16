@@ -47,6 +47,7 @@ pub struct Updates {
     wanted: watch::Sender<Option<Version>>,
     now: watch::Sender<bool>,
     reached: watch::Sender<bool>,
+    proven: watch::Sender<bool>,
     decides: watch::Sender<bool>,
     feed: Feed,
 }
@@ -62,6 +63,7 @@ impl Default for Updates {
             wanted: watch::Sender::new(None),
             now: watch::Sender::new(false),
             reached: watch::Sender::new(false),
+            proven: watch::Sender::new(false),
             decides: watch::Sender::new(false),
             feed: Feed::default(),
         }
@@ -83,12 +85,23 @@ impl Updates {
         if self.wanted.borrow().is_none() {
             return Err("There's no newer version to start".to_owned());
         }
+        if !*self.proven.borrow() {
+            let own = Version::own();
+            return Err(format!(
+                "It just updated to {own}, and is making sure that works. Try again in a few minutes"
+            ));
+        }
         self.now.send_replace(true);
         Ok(())
     }
 
     pub fn reached_gateway(&self) {
         self.reached.send_replace(true);
+    }
+
+    pub async fn proven(&self) {
+        let mut proven = self.proven.subscribe();
+        let _ = proven.wait_for(|proven| *proven).await;
     }
 
     pub async fn look_now(&self) -> Result<Option<Version>, String> {
@@ -119,6 +132,7 @@ impl Updates {
         let Some(keys) = KEYS else {
             return std::future::pending().await;
         };
+        self.proven().await;
         let mut wanted = self.wanted.subscribe();
         let mut since: Option<(Instant, u64)> = None;
         loop {
@@ -215,15 +229,14 @@ impl Updates {
     }
 
     pub async fn prove(&self, trial: Option<&Trial>, home: &Home) -> String {
-        let Some(trial) = trial else {
-            return std::future::pending().await;
-        };
-        let mut reached = self.reached.subscribe();
-        let works = reached.wait_for(|reached| *reached);
-        if tokio::time::timeout(trial::TIME, works).await.is_err() {
-            return "it couldn't reach the gateway".to_owned();
+        if let Some(trial) = trial {
+            tokio::time::sleep(trial::TIME).await;
+            if !*self.reached.borrow() {
+                return "it couldn't reach the gateway".to_owned();
+            }
+            trial.pass(home);
         }
-        trial.pass(home);
+        self.proven.send_replace(true);
         std::future::pending().await
     }
 }
@@ -278,6 +291,8 @@ mod tests {
         updates.want(version("99.1.0"));
         updates.want(version("99.0.0"));
         assert_eq!(*updates.wanted.borrow(), Some(version("99.1.0")));
+        assert!(updates.now().is_err(), "this one isn't proven yet");
+        updates.proven.send_replace(true);
         assert_eq!(updates.now(), Ok(()));
     }
 
@@ -304,7 +319,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_new_version_has_to_reach_its_gateway() {
+    async fn a_new_version_has_to_reach_its_gateway_and_keep_running() {
         let home =
             Home(std::env::temp_dir().join(format!("meh-prove-{:x}", rand::random::<u64>())));
         std::fs::create_dir_all(&home.0).unwrap();
@@ -317,9 +332,21 @@ mod tests {
         assert_eq!(why, "it couldn't reach the gateway");
 
         updates.reached_gateway();
+        let almost = trial::TIME - Duration::from_secs(1);
+        let on_trial = tokio::time::timeout(almost, updates.prove(trial.as_ref(), &home));
+        assert!(on_trial.await.is_err());
+        assert!(!*updates.proven.borrow(), "reaching it isn't enough");
+        assert!(Trial::resume(&home).is_some());
+
         let goes_on = tokio::time::timeout(trial::TIME * 2, updates.prove(trial.as_ref(), &home));
         assert!(goes_on.await.is_err(), "it works, so nothing ends it");
+        assert!(*updates.proven.borrow());
         assert_eq!(Trial::resume(&home), None);
+
+        let updates = Updates::default();
+        let no_trial = tokio::time::timeout(Duration::ZERO, updates.prove(None, &home));
+        assert!(no_trial.await.is_err());
+        assert!(*updates.proven.borrow(), "nothing is on trial");
         std::fs::remove_dir_all(home.0).unwrap();
     }
 }

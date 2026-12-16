@@ -1541,6 +1541,12 @@ impl Session {
                 desk.set_state(*state);
                 Ok(Value::Null)
             }
+            What::Release { release } => {
+                if let Ok(version) = release.parse() {
+                    desk.updates().want(version);
+                }
+                Ok(Value::Null)
+            }
             What::Lend { lent } => {
                 desk.set_lent(lent);
                 Ok(Value::Null)

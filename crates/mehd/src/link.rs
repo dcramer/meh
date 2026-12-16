@@ -109,13 +109,9 @@ async fn link(
 ) -> Result<(), ClientError> {
     let mut stream = client.stream::<Value>("/link/orders").await?;
     let unreadable = |error: serde_json::Error| ClientError::Unreadable(error.to_string());
-    let Linked { link, release } =
-        serde_json::from_value(stream.next().await?).map_err(unreadable)?;
+    let Linked { link } = serde_json::from_value(stream.next().await?).map_err(unreadable)?;
     *linked = true;
     updates.reached_gateway();
-    if let Ok(version) = release.parse() {
-        updates.want(version);
-    }
     tracing::info!("linked to the gateway");
     let (session, mut reports) = desk.open();
     let report = async {

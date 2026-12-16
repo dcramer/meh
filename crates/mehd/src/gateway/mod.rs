@@ -121,6 +121,7 @@ struct Core {
     chatgpts: HashMap<DeviceId, chatgpt::Attempt>,
     signing_in: HashMap<(DeviceId, ConnectorId), sign_in::Attempt>,
     moving: Moving,
+    is_proven: bool,
     next: u64,
 }
 
@@ -188,6 +189,11 @@ impl Core {
         let (reply, wait) = oneshot::channel();
         link.pending.insert(id, reply);
         Ok(wait)
+    }
+
+    fn offer_release(&mut self, worker: DeviceId) {
+        let release = Version::own().to_string();
+        let _ = self.send(worker, None, What::Release { release });
     }
 
     fn lend(&mut self) {
@@ -286,6 +292,7 @@ impl Gateway {
             chatgpts: HashMap::new(),
             signing_in: HashMap::new(),
             moving: Moving::No,
+            is_proven: false,
             next: 0,
         };
         let (news, _) = broadcast::channel(1024);
@@ -850,8 +857,19 @@ impl Gateway {
         core.links.insert(worker, link);
         let state = Box::new(core.index.state.clone());
         let _ = core.send(worker, None, What::State { state });
+        if core.is_proven {
+            core.offer_release(worker);
+        }
         core.lend();
         (id, received)
+    }
+
+    pub fn offer_release(&self) {
+        let mut core = self.core();
+        core.is_proven = true;
+        for worker in core.links.keys().copied().collect::<Vec<_>>() {
+            core.offer_release(worker);
+        }
     }
 
     pub fn unlink(&self, worker: DeviceId, link: u64) {

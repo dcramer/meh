@@ -108,6 +108,11 @@ impl Daemon {
                     http::renew_sign_ins(hosting).await;
                 });
                 tokio::spawn(updates.clone().look());
+                let (offering, proven) = (gateway.clone(), updates.clone());
+                tokio::spawn(async move {
+                    proven.proven().await;
+                    offering.offer_release();
+                });
                 tokio::spawn(async move {
                     loop {
                         tokio::time::sleep(NETWORK).await;

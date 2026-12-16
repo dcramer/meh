@@ -636,6 +636,35 @@ async fn a_gateway_that_moves_is_found_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_gateway_offers_its_version_once_that_is_proven() {
+    let net = Net::new().await;
+    let early = net.join("gpu-01", DeviceKind::Computer).await;
+    let mut orders = early.stream::<Value>("/link/orders").await.unwrap();
+    let on_trial = timeout(Duration::from_millis(300), async {
+        loop {
+            let order = orders.next().await.unwrap();
+            assert_ne!(order["what"], "release", "it isn't proven yet");
+        }
+    });
+    assert!(on_trial.await.is_err());
+
+    net.gateway.offer_release();
+    let late = net.join("gpu-02", DeviceKind::Computer).await;
+    let later_orders = late.stream::<Value>("/link/orders").await.unwrap();
+    for mut orders in [orders, later_orders] {
+        let offered = soon(async {
+            loop {
+                let order = orders.next().await.unwrap();
+                if order["what"] == "release" {
+                    return order["release"].clone();
+                }
+            }
+        });
+        assert_eq!(offered.await, env!("CARGO_PKG_VERSION"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_removed_computer_can_join_again() {
     let net = Net::new().await;
     let home = Home(net.dir.join("again"));

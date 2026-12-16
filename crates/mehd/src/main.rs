@@ -100,6 +100,9 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     };
     tracing::info!("stopping");
     daemon.stop().await;
+    if let (Next::Stop | Next::Again, Some(trial)) = (&next, &trial) {
+        trial.was_stopped(&home);
+    }
     match next {
         Next::Update(ready) => {
             tracing::info!("starting again as {}", ready.version);

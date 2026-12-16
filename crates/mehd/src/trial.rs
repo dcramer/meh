@@ -86,6 +86,20 @@ impl Trial {
         (self.starts > STARTS).then(|| format!("it stopped {STARTS} times"))
     }
 
+    pub fn was_stopped(&self, home: &Home) {
+        let file = folder(home).join("trial.json");
+        if file.exists() {
+            let starts = self.starts.saturating_sub(1);
+            let _ = save(
+                &file,
+                &Self {
+                    starts,
+                    ..self.clone()
+                },
+            );
+        }
+    }
+
     pub fn pass(&self, home: &Home) {
         tracing::info!("{} works, so {} isn't needed", self.to, self.from);
         let _ = std::fs::remove_file(folder(home).join("trial.json"));
@@ -210,6 +224,20 @@ mod tests {
     }
 
     #[test]
+    fn stopping_it_yourself_isnt_held_against_it() {
+        let home = home();
+        let own = home.0.join("mehd");
+        std::fs::write(&own, "the old one").unwrap();
+        begin(&home, &own, Version::own()).unwrap();
+        for _ in 0..STARTS * 2 {
+            let trial = Trial::resume(&home).unwrap();
+            assert_eq!(trial.is_hopeless(), None);
+            trial.was_stopped(&home);
+        }
+        std::fs::remove_dir_all(home.0).unwrap();
+    }
+
+    #[test]
     fn one_that_keeps_stopping_is_noticed_and_one_that_works_isnt() {
         let home = home();
         let own = home.0.join("mehd");
@@ -219,7 +247,9 @@ mod tests {
             assert_eq!(Trial::resume(&home).unwrap().is_hopeless(), None);
         }
         assert!(Trial::resume(&home).unwrap().is_hopeless().is_some());
-        Trial::resume(&home).unwrap().pass(&home);
+        let works = Trial::resume(&home).unwrap();
+        works.pass(&home);
+        works.was_stopped(&home);
         assert_eq!(Trial::resume(&home), None);
 
         begin(&home, &own, "99.0.0".parse().unwrap()).unwrap();

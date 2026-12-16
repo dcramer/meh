@@ -1442,6 +1442,8 @@ may, and lends it out:
 - **NT1:** Enter sends, and Ctrl+Enter (⌘Enter on a Mac) or Shift+Enter makes a new line.
 - **ON2:** there are no apt or dnf packages. meh replaces its own files when it updates, and a package
   manager would still think it has the old version.
+- **ON6:** a gateway brings workers to its version once that has run for 5 minutes, not when they
+  connect. A version that keeps crashing then stops at the gateway, which goes back by itself.
 - **ON8:** mehd installs only the agents you use: the ones signed in on that computer, and the
   ones you pick in setup or add a profile for. It removes one when its last profile goes.
 - Built-in panels use a plugin API in Rust. Plugins in WASM wait for stage F.

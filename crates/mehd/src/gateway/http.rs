@@ -534,14 +534,7 @@ async fn orders(State(gateway): State<Gateway>, Caller(worker): Caller) -> Respo
     let (link, mut orders) = gateway.link(worker);
     tokio::spawn(async move {
         let follow = async {
-            if out
-                .send(sent(&Linked {
-                    link,
-                    release: env!("CARGO_PKG_VERSION").to_owned(),
-                }))
-                .await
-                .is_err()
-            {
+            if out.send(sent(&Linked { link })).await.is_err() {
                 return;
             }
             loop {

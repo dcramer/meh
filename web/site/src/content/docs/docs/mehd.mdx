@@ -60,8 +60,8 @@ mehd replaces itself while agents depend on it, so it's careful about what it ta
     ["Checked", "Signed by us, and it starts"],
     ["Waits", "Until no turn is running, for up to a day"],
     ["Swapped", "And mehd starts again"],
-    ["Proven", "It has 5 minutes to reach its gateway"],
-    ["Passed on", "Workers take the gateway's version"],
+    ["Proven", "It reaches its gateway, and runs for 5 minutes"],
+    ["Passed on", "Only then do workers take the gateway's version"],
   ]}
 />
 
@@ -73,9 +73,14 @@ The keys that check the signature are built into mehd, so a changed download is 
 comes from our own site. It never goes back to an older version, whoever asks.
 
 **One that doesn't work goes back by itself.** The version before it is kept, and so are its agents
-and databases. If the new one can't start, open its databases and reach its gateway within 5
-minutes, the old one takes over again and says why. It's a day before that version is tried again. A
-newer one is tried right away.
+and databases. The old one takes over again, and says why, if the new one:
+
+- can't start or open its databases
+- hasn't reached its gateway after 5 minutes
+- stops by itself 3 times before it has run for 5 minutes
+
+It's a day before that version is tried again. A newer one is tried right away. If the new version had
+changed how a database is kept, going back also undoes what was saved there since the update.
 
 With updates turned off in Settings, mehd still looks, but waits until you say so. Looking is one
 request for a small file, with nothing in it about you. `MEH_RELEASES` points it at a mirror of your
