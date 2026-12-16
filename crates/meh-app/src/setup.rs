@@ -228,6 +228,14 @@ impl Setup {
         }
     }
 
+    pub fn is_dialog(&self) -> bool {
+        matches!(self.step, Step::Profile(_))
+    }
+
+    fn leaves_when_you_click_away(&self) -> bool {
+        matches!(&self.step, Step::Profile(adding) if adding.is_choosing())
+    }
+
     pub fn is_first_run(&self) -> bool {
         self.face.is_some()
     }
@@ -994,7 +1002,7 @@ impl Shell {
             return self.render_first_run(&face, window, cx);
         }
         let content = match &setup.step {
-            Step::Welcome | Step::Choose | Step::Another { .. } => vec![],
+            Step::Welcome | Step::Choose | Step::Another { .. } | Step::Profile(_) => vec![],
             Step::Project { .. } => {
                 let mut content = self.render_which_project("Add a project", cx);
                 content.push(self.foot(None, vec![], cx));
@@ -1002,7 +1010,6 @@ impl Shell {
             }
             Step::Computer { .. } => self.render_add_computer(cx),
             Step::Joined { worker, agents } => self.render_joined(*worker, agents, cx),
-            Step::Profile(_) => self.render_add_profile(window, cx),
             Step::GitHub { worker, handoff } => self.render_github(*worker, handoff.as_ref(), cx),
         };
         div()
@@ -1039,6 +1046,64 @@ impl Shell {
             .into_any_element()
     }
 
+    pub fn render_setup_dialog(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let setup = self.setup.as_ref().filter(|setup| setup.is_dialog())?;
+        let is_too_soon = matches!(&setup.step, Step::Profile(it) if it.is_getting_a_page());
+        let trouble = setup.trouble.as_ref().filter(|_| !is_too_soon);
+        let trouble = trouble.map(|trouble| trouble_line(trouble, cx));
+        let leaves = setup.leaves_when_you_click_away();
+        let (title, mut content) = self.render_add_profile(cx);
+        let foot = content.pop();
+        let size = window.viewport_size();
+        let top = (size.height * 0.14).min(px(120.));
+        let dialog = ui::popup(cx)
+            .id("setup-dialog")
+            .role(Role::Dialog)
+            .aria_label(title.clone())
+            .w(px(520.).min(size.width - px(40.)))
+            .max_h(size.height - top - px(24.))
+            .overflow_y_scroll()
+            .p(px(20.))
+            .gap(px(18.))
+            .child(
+                div()
+                    .text_size(px(16.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .children(content)
+            .children(trouble)
+            .children(foot)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        let dialog = ui::float(dialog, "setup-dialog", &self.holes, cx);
+        let shade = div()
+            .id("shade")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(rgba(if look(cx).dark {
+                0x0a0a_0c99
+            } else {
+                0x1b1c_1e40
+            }))
+            .flex()
+            .justify_center()
+            .items_start()
+            .pt(top)
+            .when(leaves, |shade| {
+                let leave = cx.listener(|shell, _: &MouseDownEvent, window, cx| {
+                    shell.close_setup(window, cx)
+                });
+                shade.on_mouse_down(MouseButton::Left, leave)
+            })
+            .child(dialog);
+        Some(deferred(shade).with_priority(5).into_any_element())
+    }
+
     pub fn foot(
         &self,
         words: Option<AnyElement>,
@@ -1053,13 +1118,17 @@ impl Shell {
                 .text_color(look(cx).quiet)
                 .on_click(cx.listener(|shell, _, window, cx| shell.close_setup(window, cx)))
         });
+        let is_dialog = self.setup.as_ref().is_some_and(Setup::is_dialog);
+        let back = self.back_to_accounts(cx);
+        let cancel = cancel.filter(|_| back.is_none());
         div()
-            .pt(px(10.))
+            .when(!is_dialog, |foot| foot.pt(px(10.)))
             .flex()
             .items_center()
             .gap(px(8.))
             .child(div().flex_1().min_w_0().pr(px(12.)).children(words))
             .children(cancel)
+            .children(back)
             .children(buttons)
             .into_any_element()
     }
@@ -1407,32 +1476,6 @@ pub fn field(name: &'static str, state: &Entity<InputState>, cx: &App) -> AnyEle
         .into_any_element()
 }
 
-pub fn option(
-    id: impl Into<ElementId>,
-    title: &str,
-    detail: &str,
-    on: bool,
-    cx: &App,
-) -> Stateful<Div> {
-    let look = look(cx);
-    let dot = div()
-        .flex_none()
-        .mt(px(3.))
-        .size(px(15.))
-        .rounded_full()
-        .border_1()
-        .border_color(if on { look.text } else { look.faint })
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(on, |ring| {
-            ring.child(div().size(px(7.)).rounded_full().bg(look.text))
-        });
-    answer(id, dot, title, detail, cx)
-        .role(Role::RadioButton)
-        .when(on, |row| row.bg(look.raise))
-}
-
 fn tick_row(id: &'static str, title: &str, detail: &str, on: bool, cx: &App) -> Stateful<Div> {
     let tick = ui::tick_box((ElementId::from(id), "box"), on, cx).mt(px(3.));
     answer(id, tick, title, detail, cx).role(Role::CheckBox)
@@ -1476,10 +1519,6 @@ fn answer(
                         .child(detail.to_owned()),
                 ),
         )
-}
-
-pub fn again(on: bool, event: &ClickEvent) -> bool {
-    on && matches!(event, ClickEvent::Keyboard(_))
 }
 
 fn sign(icon: AnyElement, words: impl Into<SharedString>) -> AnyElement {

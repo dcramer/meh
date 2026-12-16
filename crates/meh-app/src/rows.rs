@@ -1,4 +1,5 @@
 use crate::{
+    groups::{Grouped, waits_for_a_project},
     look::look,
     names::{self, Named as _},
     setup::done,
@@ -91,6 +92,11 @@ impl Row {
         self
     }
 
+    pub fn plain(mut self) -> Self {
+        self.is_a_thing = false;
+        self
+    }
+
     pub fn thing(mut self) -> Self {
         self.is_a_thing = true;
         self
@@ -154,15 +160,23 @@ impl Row {
                 .child(lead)
         });
         let opens = self.opens.is_some();
-        let row = panel(cx)
-            .min_h(px(if self.is_a_thing { 60. } else { 52. }))
-            .when(self.is_nested, |row| row.pl(px(32.)))
+        let parts = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(px(16.))
+            .gap_y(px(8.))
             .children(lead)
             .child(words)
-            .children(self.ends)
-            .when(opens, |row| {
-                row.child(ui::icon("chevron-right").text_color(look.faint))
-            });
+            .children(self.ends);
+        let row = panel(cx)
+            .flex_nowrap()
+            .min_h(px(if self.is_a_thing { 60. } else { 52. }))
+            .when(self.is_nested, |row| row.pl(px(32.)))
+            .child(parts)
+            .when(opens, |row| row.child(chevron(cx)));
         match self.opens {
             None => row.id(self.name),
             Some((id, open)) => row
@@ -177,6 +191,10 @@ impl Row {
                 .on_click(open),
         }
     }
+}
+
+pub fn chevron(cx: &App) -> Svg {
+    ui::icon("chevron-right").text_color(look(cx).faint)
 }
 
 pub fn panel(cx: &App) -> Div {
@@ -262,6 +280,16 @@ impl Head {
         }
     }
 
+    pub fn lead(mut self, lead: impl IntoElement) -> Self {
+        self.lead = Some(lead.into_any_element());
+        self
+    }
+
+    pub fn about(mut self, about: impl IntoElement) -> Self {
+        self.about = Some(about.into_any_element());
+        self
+    }
+
     pub fn action(mut self, action: impl IntoElement) -> Self {
         self.actions.push(action.into_any_element());
         self
@@ -338,7 +366,27 @@ pub fn segment(
         .child(words)
 }
 
+pub fn needs_you(cx: &App) -> Div {
+    let dot = div().flex_none().size(px(8.)).rounded_full();
+    dot.bg(look(cx).needs_you)
+}
+
 impl Shell {
+    pub fn group_row(&self, it: Grouped, cx: &mut Context<Self>) -> Stateful<Div> {
+        let state = &self.hub.read(cx).index.state;
+        let now = it.group(state);
+        let alone = waits_for_a_project(it, now.as_ref(), state).unwrap_or_default();
+        let words = now.unwrap_or_else(|| "None".into());
+        let label = format!("Group: {words}");
+        let pick = ui::select("group", None, words, &self.spots, cx)
+            .aria_label(label)
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                let at = shell.spots.menu("group");
+                shell.show_group_menu(it, at, window, cx)
+            }));
+        Row::new("Group").detail(alone).control(pick).render(cx)
+    }
+
     pub fn field_row(
         &self,
         row: Row,

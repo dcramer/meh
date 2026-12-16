@@ -22,6 +22,7 @@ const folders = new Map();
 const heard = new Map();
 const stopped = new Set();
 let made = 0;
+let turns = 0;
 
 async function turn(thread, words) {
   const message = (message) => send({ method: 'message', params: { thread, message: { parent_tool_use_id: null, ...message } } });
@@ -57,8 +58,12 @@ async function turn(thread, words) {
     for (const _ of heard.get(thread) ?? []) await say('Noted. I\'ll keep that in mind.');
     heard.delete(thread);
   };
-  const end = (more) =>
-    message({ type: 'result', subtype: 'success', is_error: false, result: 'ok', usage: { input_tokens: 1200, output_tokens: 340 }, ...more });
+  const end = (more) => {
+    turns += 1;
+    const modelUsage = { 'claude-pretend': { inputTokens: 1200 * turns, outputTokens: 340 * turns, cacheReadInputTokens: 41_000 * turns } };
+    const usage = { input_tokens: 1200, output_tokens: 340 };
+    message({ type: 'result', subtype: 'success', is_error: false, result: 'ok', usage, modelUsage, total_cost_usd: 0.04 * turns, ...more });
+  };
 
   const what = kind(words);
   try {

@@ -26,6 +26,15 @@ impl Site {
         }
     }
 
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude",
+            Self::ChatGpt => "ChatGPT",
+            Self::Google => "Google",
+            Self::GitHub => "GitHub",
+        }
+    }
+
     fn owns(self, link: &str) -> bool {
         let rest = link.strip_prefix("https://").unwrap_or_default();
         let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
@@ -61,6 +70,14 @@ pub struct Handoff {
 }
 
 impl Handoff {
+    pub fn has_page(&self) -> bool {
+        self.page.is_some()
+    }
+
+    pub fn sent_a_code(&self) -> bool {
+        self.sent && self.code.is_none()
+    }
+
     pub fn close(&self, cx: &App) {
         self.terminal.read(cx).close();
     }
@@ -169,7 +186,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut content = vec![];
-        let (mut buttons, mut terminal) = (vec![], None);
+        let (mut buttons, mut left) = (vec![], None);
         let typed = self.setup.as_ref().map(|setup| &setup.field);
         if let (Some(handoff), Some(typed)) = (handoff, typed) {
             match (&handoff.page, &handoff.code) {
@@ -182,41 +199,42 @@ impl Shell {
                 }
                 (Some(_), None) if handoff.sent => content.push(busy("Checking the code", cx)),
                 (Some(_), None) => {
-                    let words = "Sign in on the page that just opened in your browser. It ends with a code to paste here.";
+                    let words = "Sign in on the page that just opened in your browser. It ends with a code.";
                     content.push(text(words, cx).into_any_element());
                     content.push(field("Code", typed, cx));
                 }
             }
-            if handoff.show_terminal {
+            if handoff.show_terminal && (handoff.page.is_none() || handoff.sent) {
                 content.push(terminal_box(handoff.terminal.clone()));
             }
-            let label = if handoff.show_terminal {
-                "Hide the terminal"
-            } else {
-                "Show the terminal"
-            };
-            let button = ui::button("terminal", label, Weight::Quiet, cx)
-                .text_color(look(cx).quiet)
-                .on_click(cx.listener(|shell, _, _, cx| {
-                    if let Some(handoff) = shell.handoff() {
-                        handoff.show_terminal = !handoff.show_terminal;
-                    }
-                    cx.notify();
-                }));
-            terminal = Some(div().ml(px(-3.)).child(button).into_any_element());
             if let Some(page) = handoff.page.clone().filter(|_| !handoff.sent) {
-                let again = ui::button("open-page", "Open it again", Weight::Plain, cx);
+                let again = ui::button("open-page", "Open the page again", Weight::Quiet, cx);
                 let again = again.on_click(cx.listener(move |_, _, _, cx| cx.open_url(&page)));
-                buttons.push(again.into_any_element());
+                left = Some(again.into_any_element());
                 if handoff.code.is_none() {
                     let ready = !typed.read(cx).value().trim().is_empty();
                     buttons.push(self.next_button("Continue", ready, cx));
                 }
+            } else {
+                let label = if handoff.show_terminal {
+                    "Hide the terminal"
+                } else {
+                    "Show the terminal"
+                };
+                let show = ui::button("terminal", label, Weight::Quiet, cx)
+                    .text_color(look(cx).quiet)
+                    .on_click(cx.listener(|shell, _, _, cx| {
+                        if let Some(handoff) = shell.handoff() {
+                            handoff.show_terminal = !handoff.show_terminal;
+                        }
+                        cx.notify();
+                    }));
+                left = Some(show.into_any_element());
             }
         } else {
             content.push(busy("Getting the page to sign in on", cx));
         }
-        content.push(self.foot(terminal, buttons, cx));
+        content.push(self.foot(left, buttons, cx));
         content
     }
 }

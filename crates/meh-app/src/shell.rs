@@ -43,8 +43,8 @@ pub enum At {
     Thread(ThreadId),
     New(ProjectId),
     Settings(Page),
+    Profile(ProfileId),
     Project(ProjectId),
-    Usage,
     Credits,
     Licenses,
 }
@@ -53,6 +53,7 @@ impl At {
     pub fn page(self) -> Option<Page> {
         match self {
             Self::Settings(page) => Some(page),
+            Self::Profile(_) => Some(Page::Profiles),
             Self::Project(_) => Some(Page::Projects),
             Self::Credits | Self::Licenses => Some(Page::General),
             _ => None,
@@ -432,12 +433,21 @@ impl Shell {
             At::New(project) | At::Project(project) => {
                 hub.index.state.projects.contains_key(project)
             }
+            At::Profile(profile) => hub.index.state.profiles.contains_key(profile),
             _ => true,
         });
         if let Some(at) = next {
             to.push(self.at);
             self.arrive(at, window, cx);
         }
+    }
+
+    pub fn leave_removed(&mut self, to: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.arrive(At::Settings(to), window, cx);
+    }
+
+    pub fn is_covered(&self) -> bool {
+        self.setup.as_ref().is_some_and(|setup| !setup.is_dialog())
     }
 
     fn reopen(&mut self, cx: &mut Context<Self>) {
@@ -858,7 +868,7 @@ impl Shell {
         let look = look(cx);
         let hub = self.hub.read(cx);
         let hidden = self.kept.sidebar_hidden;
-        let setup = self.setup.as_ref();
+        let setup = self.setup.as_ref().filter(|setup| !setup.is_dialog());
         let path = match self.at {
             _ if setup.is_some() => {
                 let title = setup.map(|setup| setup.title()).unwrap_or_default();
@@ -876,7 +886,14 @@ impl Shell {
                 vec!["Settings".into()],
                 meh_client::project_name(&hub.index, project),
             )),
-            At::Usage => Some((vec![], "Usage".into())),
+            At::Profile(profile) => {
+                let profile = hub.index.state.profiles.get(&profile);
+                let name = profile.map(|profile| profile.name.clone());
+                Some((
+                    vec!["Settings".into(), "Profiles".into()],
+                    name.unwrap_or_default(),
+                ))
+            }
             At::Credits => Some((vec!["Settings".into()], "Credits".into())),
             At::Licenses => Some((vec!["Settings".into(), "Credits".into()], "Licenses".into())),
             At::Nothing => None,
@@ -903,7 +920,7 @@ impl Shell {
             .pr(px(8.))
             .bg(look.rail)
             .text_size(px(13.5))
-            .when(self.setup.is_none(), |bar| {
+            .when(!self.is_covered(), |bar| {
                 bar.child(
                     ui::icon_button(
                         "sidebar",
@@ -1005,7 +1022,7 @@ impl Shell {
                     .on_click(cx.listener(|shell, _, window, cx| shell.next_waiting(window, cx))),
                 )
             })
-            .when(self.setup.is_none(), |top| {
+            .when(!self.is_covered(), |top| {
                 top.child(
                     div()
                         .id("jump")
@@ -1235,7 +1252,6 @@ impl Shell {
             At::New(project) => (self.render_new(project, cx), true),
             At::Licenses => (self.render_licenses(), false),
             _ if self.at.page().is_some() => (self.render_settings(window, cx), false),
-            At::Usage => (self.render_usage(cx), false),
             _ => (self.render_nothing(cx), false),
         };
         let room = self.room.clone();
@@ -1308,7 +1324,7 @@ impl Render for Shell {
         }
         let alone = self.is_side_alone(window);
         let is_first_run = self.setup.as_ref().is_some_and(Setup::is_first_run);
-        let body = if self.setup.is_some() {
+        let body = if self.is_covered() {
             self.render_setup(window, cx)
         } else {
             div()
@@ -1384,7 +1400,7 @@ impl Render for Shell {
                 let enter = event.keystroke.key == "enter" && !event.keystroke.modifiers.modified();
                 if enter
                     && shell.over.is_none()
-                    && (shell.is_choosing_account() || shell.is_welcoming())
+                    && shell.is_welcoming()
                     && shell.focus.is_focused(window)
                 {
                     shell.setup_next(window, cx);
@@ -1419,6 +1435,7 @@ impl Render for Shell {
                 shell.child(self.render_top(window, cx))
             })
             .child(body)
+            .children(self.render_setup_dialog(window, cx))
             .children(self.render_over(window, cx))
             .children(self.render_toast(cx))
             .child(deferred(canvas(place, watch).absolute().size_0()).with_priority(100))

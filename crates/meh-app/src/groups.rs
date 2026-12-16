@@ -47,27 +47,18 @@ impl Grouped {
     }
 }
 
-fn waits_for_a_project(it: Grouped, group: Option<&String>, state: &State) -> Option<String> {
+pub fn waits_for_a_project(it: Grouped, group: Option<&String>, state: &State) -> Option<String> {
     let group = group.filter(|_| !matches!(it, Grouped::Project(_)))?;
     let mut projects = state.projects.values();
     let has_one = projects.any(|project| project.group.as_ref() == Some(group));
-    (!has_one).then(|| {
-        format!(
-            "No project is in {group} yet, so nothing can use it. Set that on a project's page."
-        )
-    })
+    (!has_one).then(|| format!("No project is in {group}, so nothing can use it."))
 }
 
 impl Shell {
     pub fn group_lines_of(&self, it: Grouped, cx: &App) -> Vec<Line> {
         let now = it.group(&self.hub.read(cx).index.state);
         let pick: PickGroup = Rc::new(move |shell, group, cx| {
-            let state = &shell.hub.read(cx).index.state;
-            let alone = waits_for_a_project(it, group.as_ref(), state);
             shell.change(it.put_in(group), cx);
-            if let Some(why) = alone {
-                shell.toast(why, None, cx);
-            }
         });
         self.group_lines(now.as_ref(), it.what_none_means(), &pick, cx)
     }

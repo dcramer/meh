@@ -1,10 +1,11 @@
 use crate::{
+    groups::PickGroup,
     handoff::{Handoff, Site},
     hub::Hub,
     look::look,
-    names::Named as _,
-    setup::{Setup, Step, again, busy, failed, field, listen, option, text},
-    shell::{At, Shell, agent_name, heading},
+    rows::{Row, group, segment, segments},
+    setup::{Setup, Step, busy, failed, field, listen, text},
+    shell::{At, Shell, agent_name},
     ui::{self, Weight},
 };
 use gpui_kit::{component::input::InputState, *};
@@ -17,21 +18,22 @@ use meh_client::{
 use meh_link::{
     api::{FoundAccount, WorkerCommand},
     place,
-    shared::{Op, Profile, State, Where},
+    shared::{Op, Profile, State},
 };
 use meh_proto::{
-    id::{DeviceId, ProfileId, ProjectId},
+    id::{DeviceId, ProfileId},
     profile::{Account, Harness},
 };
+use std::rc::Rc;
 
 const EVERYWHERE: &str = "global";
+const NOWHERE: &str = "None of your devices is online, so there's nowhere to sign in.";
 
 pub struct Adding {
     worker: DeviceId,
-    from: Option<ProjectId>,
     harness: Harness,
     how: How,
-    picked: bool,
+    group: Option<String>,
     here: Vec<FoundAccount>,
     again: Option<ProfileId>,
     stage: Stage,
@@ -81,37 +83,29 @@ impl Adding {
         busy.then_some(self.worker)
     }
 
+    pub fn is_choosing(&self) -> bool {
+        matches!(self.stage, Stage::Kind) && self.again.is_none()
+    }
+
+    pub fn is_getting_a_page(&self) -> bool {
+        match &self.stage {
+            Stage::Handoff(handoff) => !handoff.as_ref().is_some_and(Handoff::has_page),
+            _ => false,
+        }
+    }
+
     pub fn has_its_agent(&self, hub: &Hub) -> bool {
         let info = hub.index.workers.get(&self.worker);
         matches!(self.stage, Stage::Installing)
             && info.is_some_and(|info| presence(info, self.harness) == Presence::Here)
     }
 
-    fn suggest(&mut self) {
-        if self.picked {
-            return;
-        }
-        if self.harness == Harness::Codex {
-            self.how = How::Plan;
-        } else {
-            let own = |account: &FoundAccount| account.harness == self.harness;
-            let is_safe_anywhere = self.harness != Harness::Antigravity;
-            let usual = if is_safe_anywhere {
-                How::Subscription
-            } else {
-                How::Key
-            };
-            self.how = self.here.iter().position(own).map_or(usual, How::Here);
-        }
-    }
-
-    fn new(worker: DeviceId, from: Option<ProjectId>, harness: Harness) -> Self {
+    fn new(worker: DeviceId, group: Option<String>, harness: Harness) -> Self {
         Self {
             worker,
-            from,
+            group,
             harness,
             how: How::Subscription,
-            picked: false,
             here: vec![],
             again: None,
             stage: Stage::Kind,
@@ -158,11 +152,7 @@ impl Shell {
         });
         match worker {
             Some(worker) => self.add_profile_on(worker, window, cx),
-            None => self.toast(
-                "None of your devices is online, so there's nowhere to sign in.",
-                None,
-                cx,
-            ),
+            None => self.toast(NOWHERE, None, cx),
         }
     }
 
@@ -172,17 +162,19 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let from = match self.at {
-            At::New(project) | At::Project(project) => Some(project),
+        let index = &self.hub.read(cx).index;
+        let group = match self.at {
+            At::New(project) => index.state.projects.get(&project),
             _ => None,
-        };
-        let info = self.hub.read(cx).index.workers.get(&worker);
+        }
+        .and_then(|project| project.group.clone());
+        let info = index.workers.get(&worker);
         let used = info.and_then(|info| {
             Harness::ALL
                 .into_iter()
                 .find(|harness| presence(info, *harness) == Presence::Here)
         });
-        let adding = Adding::new(worker, from, used.unwrap_or(Harness::ClaudeCode));
+        let adding = Adding::new(worker, group, used.unwrap_or(Harness::ClaudeCode));
         self.setup = Some(Setup::profile(adding, window, cx));
         self.over = None;
         self.let_go_of_page(cx);
@@ -198,23 +190,35 @@ impl Shell {
                 && adding.worker == worker
             {
                 adding.here = found;
-                adding.suggest();
             }
             cx.notify();
         });
     }
 
-    pub fn is_choosing_account(&self) -> bool {
-        self.setup.as_ref().is_some_and(|setup| match &setup.step {
-            Step::Profile(adding) => matches!(adding.stage, Stage::Kind),
-            _ => false,
-        })
+    pub fn sign_in_to(&mut self, profile: ProfileId, window: &mut Window, cx: &mut Context<Self>) {
+        let index = &self.hub.read(cx).index;
+        let could = |id: &DeviceId| {
+            place::could_use(&index.state, *id, profile)
+                && index.workers.get(id).is_some_and(|info| info.online)
+        };
+        let gateway = self.link(cx).map(|link| link.paired().gateway);
+        let worker = self
+            .worker(cx)
+            .or(gateway.filter(could))
+            .or_else(|| index.workers.keys().copied().find(could));
+        match worker {
+            Some(worker) => self.sign_in_on(worker, profile, window, cx),
+            None => self.toast(NOWHERE, None, cx),
+        }
     }
 
-    pub fn sign_in_to(&mut self, profile: ProfileId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(worker) = self.worker(cx) else {
-            return;
-        };
+    pub fn sign_in_on(
+        &mut self,
+        worker: DeviceId,
+        profile: ProfileId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(shared) = self
             .hub
             .read(cx)
@@ -235,8 +239,7 @@ impl Shell {
         self.add_profile_on(worker, window, cx);
         if let Some(adding) = self.adding() {
             adding.harness = shared.harness;
-            adding.how = how;
-            (adding.picked, adding.again) = (true, Some(profile));
+            (adding.how, adding.again) = (how, Some(profile));
         }
         self.begin(window, cx);
     }
@@ -266,7 +269,8 @@ impl Shell {
         if adding.how == How::Key {
             adding.stage = Stage::Key;
             let starts = match harness {
-                Harness::ClaudeCode | Harness::Codex => "sk-…",
+                Harness::ClaudeCode => "sk-ant-…",
+                Harness::Codex => "sk-…",
                 Harness::Antigravity => "AIza…",
             };
             let field = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(starts));
@@ -397,12 +401,11 @@ impl Shell {
             }
             found.retain(|account| is_new(account, state));
             let Some(adding) = shell.adding() else { return };
-            let own = found.iter().position(|account| account.harness == harness);
+            let own = found.iter().find(|account| account.harness == harness);
+            let own = own.cloned();
             adding.here = found;
             match own {
-                Some(at) => {
-                    (adding.how, adding.stage) = (How::Here(at), Stage::Kind);
-                }
+                Some(account) => shell.found_account(account, window, cx),
                 None => shell.begin(window, cx),
             }
         });
@@ -490,8 +493,24 @@ impl Shell {
     fn look_who(&mut self, complaint: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
         let Some(adding) = self.adding() else { return };
+        let was_refused = adding
+            .handoff()
+            .is_some_and(|handoff| handoff.sent_a_code())
+            && complaint
+                .as_ref()
+                .is_some_and(|words| words.contains("code"));
         adding.stage = Stage::Checking;
         let (worker, harness, again) = (adding.worker, adding.harness, adding.again);
+        if was_refused {
+            self.begin(window, cx);
+            if let Some(setup) = &mut self.setup {
+                let who = Site::of(harness).name();
+                setup.trouble = Some(format!(
+                    "{who} refused that code. Use the one from the page that just opened."
+                ));
+            }
+            return;
+        }
         let asked = link.ask_worker::<Vec<FoundAccount>>(worker, WorkerCommand::FindAccounts);
         self.ask_either(asked, window, cx, move |shell, found, window, cx| {
             let found = match found {
@@ -533,11 +552,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let Some(link) = self.link(cx) else { return };
-        let from = self.adding().and_then(|adding| adding.from);
+        let group = self.adding().and_then(|adding| adding.group.clone());
         let state = &self.hub.read(cx).index.state;
         let name = setup::name_for(account.harness, &account.account, state);
         let (id, mut ops) = setup::profile_for(&account, state);
-        let group = from.and_then(|project| state.projects.get(&project)?.group.clone());
         if !ops.is_empty() && group.is_some() {
             ops.push(Op::ProfileGroup { id, group });
         }
@@ -566,6 +584,7 @@ impl Shell {
         let Some(link) = self.link(cx) else { return };
         let Some(adding) = self.adding() else { return };
         match &adding.stage {
+            Stage::Kind if adding.again.is_none() => {}
             Stage::Kind => self.begin(window, cx),
             Stage::Browser { .. } if !typed.is_empty() => self.back_from_chatgpt(typed, window, cx),
             Stage::Key if typed.is_empty() => {}
@@ -604,15 +623,36 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let is_new = self.adding().is_some_and(|adding| adding.again.is_none());
         self.close_setup(window, cx);
-        if matches!(self.at, At::New(_)) && id.is_some() {
-            self.composer.start.profile = id;
-            self.composer.choice = None;
+        match (self.at, id) {
+            (At::New(_), Some(_)) => {
+                self.composer.start.profile = id;
+                self.composer.choice = None;
+            }
+            (at, Some(id)) if is_new && at.page().is_some() => {
+                return self.go(At::Profile(id), window, cx);
+            }
+            _ => {}
         }
         self.toast(said, None, cx);
     }
 
-    pub fn render_add_profile(&self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn pick_an_account_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(handoff) = self.handoff() {
+            handoff.close(cx);
+        }
+        if let Some(adding) = self.adding() {
+            adding.stage = Stage::Kind;
+        }
+        if let Some(setup) = &mut self.setup {
+            (setup.trouble, setup.waiting) = (None, false);
+        }
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub fn render_add_profile(&self, cx: &mut Context<Self>) -> (String, Vec<AnyElement>) {
         let Some(Setup {
             step: Step::Profile(adding),
             field: typed,
@@ -620,277 +660,215 @@ impl Shell {
             ..
         }) = &self.setup
         else {
-            return vec![];
+            return Default::default();
         };
-        let name = self.hub.read(cx).device_name(adding.worker);
+        let device = self.hub.read(cx).device_name(adding.worker);
         let agent = agent_name(adding.harness);
+        let ready = !typed.read(cx).value().trim().is_empty();
+        let sign_in = format!("Sign in to {agent} on {device}");
         match &adding.stage {
-            Stage::Kind => self.render_kind(adding, &name, cx),
+            Stage::Kind if adding.again.is_some() => {
+                let again = self.next_button("Try again", true, cx);
+                (sign_in, vec![self.foot(None, vec![again], cx)])
+            }
+            Stage::Kind => (
+                "Add a profile".into(),
+                self.render_kind(adding, &device, cx),
+            ),
             Stage::Installing => {
                 let agent = adding.harness.name();
                 let info = self.hub.read(cx).index.workers.get(&adding.worker);
                 let why = info.into_iter().flat_map(|info| &info.problems);
                 let why = why.filter(|why| why.starts_with(agent));
-                let mut content =
-                    vec![heading(format!("Installing {agent} on {name}")).into_any_element()];
-                content.extend(why.map(|why| failed(why.clone(), cx)));
-                content.push(busy("meh only installs agents you use. This can take a minute.", cx));
+                let mut content: Vec<_> = why.map(|why| failed(why.clone(), cx)).collect();
+                content.push(busy("This can take a minute", cx));
                 content.push(self.foot(None, vec![], cx));
-                content
+                (format!("Installing {agent} on {device}"), content)
             }
-            Stage::Key => vec![
-                heading(format!("Add an API key for {agent}")).into_any_element(),
-                field("API key", typed, cx),
-                text(format!("{name} checks that it works. Your gateway keeps it for all your devices, and it can't be read back."), cx)
-                    .into_any_element(),
-                self.foot(
-                    None,
-                    vec![self.next_button(
-                        if *waiting { "Checking it" } else { "Add this key" },
-                        !typed.read(cx).value().is_empty(),
-                        cx,
-                    )],
-                    cx,
-                ),
-            ],
-            Stage::AgentPlatform { location } => vec![
-                heading("Use Agent Platform").into_any_element(),
-                field("Google Cloud project", typed, cx),
-                field("Location", location, cx),
-                text(format!("{name} signs in with the login gcloud keeps on it. Google bills the project for what you use."), cx)
-                    .into_any_element(),
-                self.foot(
-                    None,
-                    vec![self.next_button(
-                        if *waiting { "Checking it" } else { "Continue" },
-                        !typed.read(cx).value().is_empty(),
-                        cx,
-                    )],
-                    cx,
-                ),
-            ],
-            Stage::Browser { url, .. } => {
-                let mut content = vec![heading("Continue with ChatGPT").into_any_element()];
-                let Some(url) = url.clone() else {
-                    content.push(busy("Opening your browser", cx));
-                    content.push(self.foot(None, vec![], cx));
-                    return content;
+            Stage::Key => {
+                let whose = match adding.harness {
+                    Harness::ClaudeCode => "Claude",
+                    Harness::Codex => "OpenAI",
+                    Harness::Antigravity => "Gemini",
                 };
-                content.push(
-                    text("Sign in on the page that just opened in your browser. meh carries on by itself when you're done.", cx)
-                        .into_any_element(),
-                );
-                content.push(field(
-                    "If the last page won't load, paste its address here",
-                    typed,
-                    cx,
-                ));
-                let open = ui::button("open-chatgpt", "Open it again", Weight::Plain, cx)
+                let article = if whose == "OpenAI" { "an" } else { "a" };
+                let kept = "Your gateway keeps it for all your devices. It can't be read back.";
+                let label = if *waiting { "Checking it" } else { "Add" };
+                let next = self.next_button(label, ready, cx);
+                let content = vec![
+                    field("API key", typed, cx),
+                    ui::quiet(kept, cx).mt(px(-10.)).into_any_element(),
+                    self.foot(None, vec![next], cx),
+                ];
+                (format!("Add {article} {whose} API key"), content)
+            }
+            Stage::AgentPlatform { location } => {
+                let how = format!("{device} signs in with the login gcloud keeps on it.");
+                let label = if *waiting { "Checking it" } else { "Add" };
+                let next = self.next_button(label, ready, cx);
+                let content = vec![
+                    field("Google Cloud project", typed, cx),
+                    field("Location", location, cx),
+                    ui::quiet(how, cx).mt(px(-10.)).into_any_element(),
+                    self.foot(None, vec![next], cx),
+                ];
+                ("Use a Google Cloud project".into(), content)
+            }
+            Stage::Browser { url, .. } => {
+                let title = "Sign in to ChatGPT".to_owned();
+                let Some(url) = url.clone() else {
+                    let opening = busy("Opening your browser", cx);
+                    return (title, vec![opening, self.foot(None, vec![], cx)]);
+                };
+                let open = ui::button("open-chatgpt", "Open the page again", Weight::Quiet, cx)
                     .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
                     .into_any_element();
-                let ready = !typed.read(cx).value().trim().is_empty();
+                let words = "Sign in on the page that just opened in your browser. meh carries on by itself when you're done.";
                 let next = self.next_button("Continue", ready, cx);
-                content.push(self.foot(None, vec![open, next], cx));
-                content
+                let content = vec![
+                    text(words, cx).into_any_element(),
+                    field(
+                        "If the last page won't load, paste its address here",
+                        typed,
+                        cx,
+                    ),
+                    self.foot(Some(open), vec![next], cx),
+                ];
+                (title, content)
             }
-            Stage::Handoff(handoff) => {
-                let mut content =
-                    vec![heading(format!("Sign in to {agent} on {name}")).into_any_element()];
-                content.extend(self.render_handoff(handoff.as_ref(), cx));
-                content
+            Stage::Handoff(handoff) => (sign_in, self.render_handoff(handoff.as_ref(), cx)),
+            Stage::Checking if adding.how == How::Plan => {
+                let checking = busy("Checking what your plan has", cx);
+                (
+                    "Sign in to ChatGPT".into(),
+                    vec![checking, self.foot(None, vec![], cx)],
+                )
             }
-            Stage::Checking if adding.how == How::Plan => vec![
-                heading("Continue with ChatGPT").into_any_element(),
-                busy("Checking what your plan has", cx),
-                self.foot(None, vec![], cx),
-            ],
-            Stage::Checking => vec![
-                heading(format!("Sign in to {agent} on {name}")).into_any_element(),
-                busy("Checking who's signed in", cx),
-                self.foot(None, vec![], cx),
-            ],
+            Stage::Checking => {
+                let checking = busy("Checking who's signed in", cx);
+                (sign_in, vec![checking, self.foot(None, vec![], cx)])
+            }
         }
     }
 
-    fn render_kind(&self, adding: &Adding, name: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let look = look(cx);
+    pub fn back_to_accounts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Step::Profile(adding) = &self.setup.as_ref()?.step else {
+            return None;
+        };
+        let can = adding.again.is_none() && !matches!(adding.stage, Stage::Kind);
+        can.then(|| {
+            ui::button("accounts", "Back", Weight::Quiet, cx)
+                .h(px(28.))
+                .px(px(10.))
+                .on_click(
+                    cx.listener(|shell, _, window, cx| shell.pick_an_account_again(window, cx)),
+                )
+                .into_any_element()
+        })
+    }
+
+    fn render_kind(
+        &self,
+        adding: &Adding,
+        device: &str,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let now = adding.harness;
         let agents = Harness::ALL.map(|harness| {
-            let on = adding.harness == harness;
-            let agent = harness.name();
-            div()
-                .id(words::tile(harness))
-                .role(Role::RadioButton)
-                .named(agent)
-                .tab_index(0)
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .w(px(148.))
-                .p(px(12.))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(if on { look.text } else { look.line })
-                .cursor_pointer()
-                .hover(|style| style.bg(look.raise))
-                .focus_visible(|style| style.border_color(look.focus))
-                .child(
-                    ui::tile(harness, &look)
-                        .size(px(28.))
-                        .rounded(px(6.))
-                        .text_size(px(12.)),
-                )
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(if on { look.text } else { look.quiet })
-                        .child(agent),
-                )
+            segment(words::tile(harness), harness.name(), now == harness, cx)
+                .flex_row_reverse()
+                .gap(px(8.))
+                .child(ui::tile(harness, &look(cx)))
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     if let Some(adding) = shell.adding() {
-                        adding.picked &= !matches!(adding.how, How::Here(_));
                         adding.harness = harness;
-                        adding.suggest();
+                    }
+                    if let Some(setup) = &mut shell.setup {
+                        setup.trouble = None;
                     }
                     cx.notify();
                 }))
         });
-        let (plans, keys) = match adding.harness {
-            Harness::ClaudeCode => (
-                "Pro, Max, Team or Enterprise. Signs in with Claude.",
-                "For every device. Billed per use to your Console account.",
-            ),
-            Harness::Codex => (
-                "One device at a time. Shows how much of your plan is left.",
-                "For every device. Billed per use to your OpenAI account.",
-            ),
-            Harness::Antigravity => (
-                "Google has said that using one outside its own apps risks a suspension. The other two don't.",
-                "For every device. Billed per use by Google.",
-            ),
-        };
-        let choose = |how: How| {
-            cx.listener(
-                move |shell: &mut Self,
-                      event: &ClickEvent,
-                      window: &mut Window,
-                      cx: &mut Context<Self>| {
-                    let Some(adding) = shell.adding() else { return };
-                    if again(adding.how == how, event) {
-                        return shell.setup_next(window, cx);
-                    }
-                    (adding.how, adding.picked) = (how, true);
-                    cx.notify();
-                },
-            )
-        };
-        let here = adding.here.iter().enumerate();
-        let mut kinds: Vec<_> = here
-            .filter(|(_, account)| account.harness == adding.harness)
-            .map(|(at, account)| {
-                let how = How::Here(at);
-                option(
-                    ("signed-in", at),
-                    &words::account(account.harness, &account.account),
-                    &format!("Already signed in on {name}."),
-                    adding.how == how,
-                    cx,
-                )
-                .on_click(choose(how))
-            })
-            .collect();
-        let codex = adding.harness == Harness::Codex;
-        let another = match (adding.harness, kinds.is_empty()) {
-            (Harness::Codex, _) => "Codex's own sign-in",
-            (Harness::ClaudeCode, true) => "A subscription",
-            (Harness::ClaudeCode, false) => "Another subscription",
-            (Harness::Antigravity, _) => "A Google account",
-        };
-        if codex {
-            let plan = option(
-                "chatgpt",
-                "Your ChatGPT plan",
-                "Sign in once, for every device. ChatGPT doesn't tell meh how much is left.",
-                adding.how == How::Plan,
-                cx,
-            );
-            kinds.insert(0, plan.on_click(choose(How::Plan)));
-        }
-        kinds.push(
-            option(
-                "subscription",
-                another,
-                plans,
-                adding.how == How::Subscription,
-                cx,
-            )
-            .on_click(choose(How::Subscription)),
-        );
-        let google = adding.harness == Harness::Antigravity;
-        let key = if google {
-            "A Gemini API key"
-        } else {
-            "An API key"
-        };
-        kinds.push(
-            option("api-key", key, keys, adding.how == How::Key, cx).on_click(choose(How::Key)),
-        );
-        if google {
-            let cloud = option(
-                "agent-platform",
-                "Agent Platform",
-                "Billed to a Google Cloud project, on devices gcloud is signed in on.",
-                adding.how == How::AgentPlatform,
-                cx,
-            );
-            kinds.push(cloud.on_click(choose(How::AgentPlatform)));
-        }
-        let why = match (self.at, &self.composer.start.on) {
-            (At::New(_), Some(Where::Computer { .. })) => ", where this thread will run".to_owned(),
-            (At::New(_), Some(Where::Tag { tag })) => {
-                format!(", the {tag} device this thread would get")
+        let mut ways: Vec<(How, String, String)> = vec![];
+        for (at, account) in adding.here.iter().enumerate() {
+            if account.harness == now {
+                let who = words::account(now, &account.account);
+                ways.push((How::Here(at), who, format!("Already signed in on {device}")));
             }
-            (At::New(_), Some(Where::Anywhere)) => ", the device this thread would get".to_owned(),
-            _ => String::new(),
+        }
+        let mut offer = |how: How, name: &str, detail: &str| {
+            ways.push((how, name.to_owned(), detail.to_owned()));
         };
-        let (about, next) = match adding.how {
-            How::Here(_) => (format!("Uses the sign-in on {name}{why}."), "Continue"),
-            How::Plan => (
-                "Your gateway keeps the sign-in. Other devices only borrow it.".to_owned(),
-                "Continue with ChatGPT",
-            ),
-            How::Subscription if google => (
-                format!("A device has one Google account at a time. This signs in on {name}{why}."),
-                "Sign in",
-            ),
-            How::AgentPlatform => (
-                format!("Uses the Google Cloud login on {name}{why}."),
-                "Continue",
-            ),
-            How::Subscription => (
-                format!(
-                    "Signs in on {name}{why}. Other devices sign in when you first use it there."
-                ),
-                "Sign in",
-            ),
-            How::Key => (
-                "You type it once. Every device can use it.".to_owned(),
-                "Continue",
-            ),
-        };
-        vec![
-            heading("Add a profile").into_any_element(),
-            div().flex().gap(px(8.)).children(agents).into_any_element(),
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .children(kinds)
-                .into_any_element(),
-            self.foot(
-                Some(ui::quiet(about, cx).into_any_element()),
-                vec![self.next_button(next, true, cx)],
-                cx,
-            ),
-        ]
+        match now {
+            Harness::ClaudeCode => {
+                let plans = "Pro, Max, Team or Enterprise";
+                offer(How::Subscription, "Claude subscription", plans);
+                offer(How::Key, "API key", "Billed per use");
+            }
+            Harness::Codex => {
+                offer(How::Plan, "ChatGPT plan", "");
+                offer(How::Key, "API key", "Billed per use");
+            }
+            Harness::Antigravity => {
+                let cloud = "Billed to the project, through gcloud";
+                let risk = "Google may suspend accounts used outside its own apps";
+                offer(How::Key, "Gemini API key", "Billed per use");
+                offer(How::AgentPlatform, "Google Cloud project", cloud);
+                offer(How::Subscription, "Google account", risk);
+            }
+        }
+        let ways = ways
+            .into_iter()
+            .enumerate()
+            .map(|(at, (how, name, detail))| {
+                Row::new(name)
+                    .detail(detail)
+                    .opens(
+                        ("way", at),
+                        cx.listener(move |shell, _, window, cx| {
+                            if let Some(adding) = shell.adding() {
+                                adding.how = how;
+                            }
+                            if let Some(setup) = &mut shell.setup {
+                                setup.trouble = None;
+                            }
+                            shell.begin(window, cx);
+                        }),
+                    )
+                    .render(cx)
+                    .min_h(px(52.))
+            });
+        let ways = group(ways.collect::<Vec<_>>());
+        let has_groups = !place::groups(&self.hub.read(cx).index.state).is_empty();
+        let group_of = has_groups.then(|| self.render_group_of_new(adding.group.clone(), cx));
+        let mut content = vec![segments(agents, cx).self_start().into_any_element()];
+        content.extend(group_of);
+        content.push(ways);
+        content.push(self.foot(None, vec![], cx));
+        content
+    }
+
+    fn render_group_of_new(&self, now: Option<String>, cx: &mut Context<Self>) -> AnyElement {
+        let words = now.clone().unwrap_or_else(|| "None".into());
+        let pick: PickGroup = Rc::new(|shell, group, cx| {
+            if let Some(adding) = shell.adding() {
+                adding.group = group;
+            }
+            cx.notify();
+        });
+        let select = ui::select("new-group", None, words.clone(), &self.spots, cx)
+            .aria_label(format!("Group: {words}"))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                let at = shell.spots.menu("new-group");
+                let lines = shell.group_lines(now.as_ref(), "For every project", &pick, cx);
+                shell.show_menu(at, lines, window, cx)
+            }));
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(div().font_weight(FontWeight::MEDIUM).child("Group"))
+            .child(select)
+            .into_any_element()
     }
 }

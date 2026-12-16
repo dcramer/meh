@@ -3,6 +3,7 @@ use crate::{
     look::look,
     names::Named as _,
     over::{Line, then},
+    rows::needs_you,
     shell::{At, Shell},
     ui::{self, Ring as _, shortcut},
     updates::Standing,
@@ -11,6 +12,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
+    compose,
     sidebar::{self, Page, Row, Section},
     words,
 };
@@ -41,11 +43,18 @@ impl Render for Dragged {
 }
 
 impl Shell {
+    fn has_something_waiting(&self, page: Page, cx: &App) -> bool {
+        let index = &self.hub.read(cx).index;
+        let mut profiles = index.state.profiles.keys();
+        page == Page::Profiles && profiles.any(|id| compose::needs_sign_in(index, *id))
+    }
+
     fn render_pages(&self, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let pages =
             Page::ALL.into_iter().map(|page| {
                 let on = self.at.page() == Some(page);
+                let waits = self.has_something_waiting(page, cx);
                 div()
                     .id(page.name())
                     .role(Role::Link)
@@ -63,7 +72,8 @@ impl Shell {
                     })
                     .hover(|style| style.bg(look.pick))
                     .ring(look.focus)
-                    .child(page.name())
+                    .child(div().flex_1().child(page.name()))
+                    .children(waits.then(|| needs_you(cx)))
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.go(At::Settings(page), window, cx)
                     }))
@@ -105,7 +115,7 @@ impl Shell {
     pub fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let settings = self.at.page().is_some();
-        if settings && self.setup.is_none() {
+        if settings {
             return self.render_pages(cx);
         }
         let hub = self.hub.read(cx);

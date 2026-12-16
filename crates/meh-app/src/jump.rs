@@ -26,8 +26,9 @@ impl Shell {
                     Place::NewThread => Some("square-pen"),
                     Place::AddProject => Some("folder-plus"),
                     Place::AddComputer => Some("server"),
-                    Place::Usage => Some("chart-column"),
-                    Place::Settings(_) | Place::ProjectSettings(_) => Some("settings"),
+                    Place::Settings(_) | Place::Profile(_) | Place::ProjectSettings(_) => {
+                        Some("settings")
+                    }
                 };
                 Line {
                     icon,
@@ -39,7 +40,7 @@ impl Shell {
                         Place::NewThread => shell.new_thread(window, cx),
                         Place::AddProject => shell.add_project(window, cx),
                         Place::AddComputer => shell.add_computer(window, cx),
-                        Place::Usage => shell.go(At::Usage, window, cx),
+                        Place::Profile(id) => shell.go(At::Profile(id), window, cx),
                         Place::Settings(page) => shell.go(At::Settings(page), window, cx),
                         Place::ProjectSettings(project) => {
                             shell.go(At::Project(project), window, cx)

@@ -26,6 +26,7 @@ mod pickers;
 mod places;
 mod preview;
 mod profile;
+mod profiles;
 mod relief;
 mod rows;
 mod settings;

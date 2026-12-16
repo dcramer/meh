@@ -480,6 +480,11 @@ impl Shell {
                 )),
             );
         let view = self.side.view.clone();
+        let is_usage = self.kept.panel.as_deref() == Some("usage");
+        let profile = self.profile(cx).filter(|_| is_usage).and_then(|id| {
+            let profiles = &self.hub.read(cx).index.state.profiles;
+            Some((id, format!("Everything {} used", profiles.get(&id)?.name)))
+        });
         let body = match (view, &self.side.trouble) {
             _ if self.side.large.is_some() => self
                 .side
@@ -504,12 +509,12 @@ impl Shell {
                 .px(px(16.))
                 .pb(px(20.))
                 .child(self.render_view(&view, "v".into(), window, cx))
-                .when(self.kept.panel.as_deref() == Some("usage"), |body| {
+                .when_some(profile, |body, (profile, words)| {
                     body.child(
                         div()
                             .id("all-usage")
                             .role(Role::Link)
-                            .named("All usage, by profile and project")
+                            .named(words.clone())
                             .tab_index(0)
                             .pt(px(18.))
                             .text_size(px(13.))
@@ -517,9 +522,9 @@ impl Shell {
                             .underline()
                             .cursor_pointer()
                             .hover(|style| style.text_color(look.text))
-                            .child("All usage, by profile and project")
-                            .on_click(cx.listener(|shell, _, window, cx| {
-                                shell.go(At::Usage, window, cx);
+                            .child(words)
+                            .on_click(cx.listener(move |shell, _, window, cx| {
+                                shell.go(At::Profile(profile), window, cx);
                             })),
                     )
                 })

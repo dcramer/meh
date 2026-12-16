@@ -541,6 +541,14 @@ fn allowed(index: &Index, project: ProjectId) -> Vec<ProfileId> {
         .collect()
 }
 
+pub fn needs_sign_in(index: &Index, profile: ProfileId) -> bool {
+    let workers = index.workers.iter();
+    let mut could = workers
+        .filter(|(id, _)| place::could_use(&index.state, **id, profile))
+        .peekable();
+    could.peek().is_some() && could.all(|(_, info)| !info.profiles.contains(&profile))
+}
+
 pub fn is_signed_in(index: &Index, worker: DeviceId, profile: ProfileId) -> bool {
     index
         .workers
@@ -593,6 +601,34 @@ mod tests {
         };
         bench.index.state.profiles.insert(id, profile);
         id
+    }
+
+    #[test]
+    fn a_profile_waits_for_a_sign_in_only_when_no_device_that_may_have_it_does() {
+        let mut bench = Bench::new();
+        bench.index.workers.clear();
+        let id = add_profile(&mut bench, 1, "work");
+        assert!(!needs_sign_in(&bench.index, id), "no device to sign in on");
+        let first = add_computer(&mut bench, "linux-01", WorkerInfo::default());
+        add_computer(&mut bench, "linux-02", WorkerInfo::default());
+        assert!(needs_sign_in(&bench.index, id));
+        let info = bench.index.workers.get_mut(&first).unwrap();
+        info.profiles.insert(id);
+        assert!(!needs_sign_in(&bench.index, id));
+        bench
+            .index
+            .workers
+            .get_mut(&first)
+            .unwrap()
+            .profiles
+            .clear();
+        for device in bench.index.state.devices.values_mut() {
+            device.group = Some("Home".into());
+        }
+        assert!(needs_sign_in(&bench.index, id), "Home projects can use it");
+        let profile = bench.index.state.profiles.get_mut(&id).unwrap();
+        profile.group = Some("Work".into());
+        assert!(!needs_sign_in(&bench.index, id), "no device may have it");
     }
 
     #[test]

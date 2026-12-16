@@ -589,16 +589,16 @@ archive an hour later; the next morning's note lists them, with undo.
 
 ### Usage
 
-Built in, but as a plugin, like Changes: a Usage tab in each thread's side panel, and a Usage
-page for everything. Other plugins can read the same numbers with a usage permission.
+Built in, but as a plugin, like Changes: a Usage tab in each thread's side panel, and a part of
+each profile's page. Other plugins can read the same numbers with a usage permission.
 
 - **US1** **Per thread:** tokens in, out and from cache, per turn and per subthread, and the
   share of the profile's limit window, estimated from the limit readings before and after each
   turn.
 - **US2** **Money only where it's real.** API-key profiles show cost. Subscription profiles
-  show the agent's cost figure as "at API prices", marked as not billed.
-- **US3** **The Usage page** (⌘K "Usage"): each profile's windows over time, trends by project
-  and day, and the heaviest threads.
+  show the agent's cost figure as "at API prices", marked as not billed, in the thread's own tab.
+- **US3** **On each profile's page:** what's left of its limits, its last 14 days, and its
+  heaviest threads.
 - **US4** **Say where a number comes from:** "reported by Codex" or "estimated". Never a guess
   presented as a fact.
 - **US5** **Stays with the thread** on its worker, with totals in the shared index, so the
@@ -1474,7 +1474,10 @@ with numbers of their own.
 
 - **The first run** has three screens. Diagnostics are a switch on the first one, and nothing says what
   agents can do there: that's in the docs. Agents are installed and profiles made while a project is
-  picked, so an account found late is let into the project that's already there.
+  picked.
+- **Adding a profile** is a small dialog: pick the agent, then how to sign in, and that starts at once.
+  Codex's own sign-in isn't offered any more, because the ChatGPT plan does the same for every device.
+  Profiles that use it, and accounts found on a worker, still work.
 - **The queue** is in the log. A message sent while the agent works can be edited and removed until
   the agent takes it, in between two tool calls or when its turn ends. meh holds it until then,
   because neither agent gives one back. An agent that's only writing hears when it's done.

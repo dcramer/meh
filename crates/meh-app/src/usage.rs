@@ -1,18 +1,25 @@
 use crate::{
     look::look,
-    names::Named as _,
-    panel::{render_bars, render_meter},
-    setup::{busy, text},
-    shell::{At, Shell, heading},
+    motion,
+    rows::{Row, panel, section_with},
+    setup::busy,
+    shell::{At, Shell},
     ui,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::{usage, words};
+use meh_client::{
+    limits::Window as Limit,
+    usage::{self, Day, Used},
+    words,
+};
 use meh_link::api::{UsageReport, WorkerCommand};
+use meh_proto::id::ProfileId;
 
-const DAYS: u64 = 14;
+pub const DAYS: u64 = 14;
+const LOW: f64 = 25.;
+const TALLEST: f32 = 56.;
 
 impl Shell {
     pub fn ask_usage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -24,240 +31,204 @@ impl Shell {
             .filter(|(_, info)| info.online)
             .map(|(id, _)| *id)
             .collect();
-        self.fields.usage = Some(vec![]);
+        self.fields
+            .usage
+            .retain(|worker, _| online.contains(worker));
         self.fields.usage_waiting = online.len();
         for worker in online {
             let asked = link.ask_worker::<UsageReport>(worker, WorkerCommand::Usage { since_ms });
-            self.ask_either(asked, window, cx, |shell, report, _, _| {
+            self.ask_either(asked, window, cx, move |shell, report, _, cx| {
                 shell.fields.usage_waiting = shell.fields.usage_waiting.saturating_sub(1);
-                if let (Ok(report), Some(reports)) = (report, &mut shell.fields.usage) {
-                    reports.push(report);
+                shell.fields.usage_known |= shell.fields.usage_waiting == 0;
+                if let Ok(report) = report {
+                    shell.fields.usage.insert(worker, report);
                 }
+                cx.notify();
             });
         }
     }
 
-    pub fn render_usage(&self, cx: &mut Context<Self>) -> AnyElement {
-        let look = look(cx);
-        let hub = self.hub.read(cx);
-        let mut content = vec![heading("Usage").into_any_element()];
-        let Some(reports) = self
-            .fields
-            .usage
-            .as_ref()
-            .filter(|reports| !reports.is_empty())
-        else {
-            content.push(if self.fields.usage_waiting > 0 {
-                busy("Asking your devices", cx)
+    pub fn used(&self, id: ProfileId, cx: &App) -> Option<Used> {
+        let is_known = self.fields.usage_known && !self.fields.usage.is_empty();
+        is_known.then(|| {
+            let turns = self.fields.usage.values().flat_map(|report| &report.turns);
+            let index = &self.hub.read(cx).index;
+            usage::used(index, turns, id, DAYS, meh_client::now_ms())
+        })
+    }
+
+    pub fn render_used(&self, id: ProfileId, cx: &mut Context<Self>) -> AnyElement {
+        let title = format!("Last {DAYS} days");
+        let Some(used) = self.used(id, cx) else {
+            let row = panel(cx).min_h(px(52.)).id("used");
+            let row = if self.fields.usage_waiting > 0 {
+                row.child(busy("Asking your devices", cx))
             } else {
-                text(
-                    "None of your devices is online, and the numbers stay with them.",
-                    cx,
-                )
-                .into_any_element()
-            });
-            return page("usage", px(14.), content);
-        };
-        let page_ = usage::page(&hub.index, reports, DAYS, meh_client::now_ms());
-        content.push(
-            text(
-                format!("The last {DAYS} days, as each agent reported it."),
-                cx,
-            )
-            .into_any_element(),
-        );
-        for (at, profile) in page_.profiles.iter().enumerate() {
-            let harness = hub
-                .index
-                .state
-                .profiles
-                .get(&profile.profile)
-                .map(|profile| profile.harness);
-            let windows = profile.windows.iter().map(|window| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(match window.left {
-                        Some(left) => render_meter(
-                            format!("{}-{}", profile.profile, window.name),
-                            &format!("{left:.0}% of {} left", window.name),
-                            left,
-                            cx,
-                        ),
-                        None => div()
-                            .child(format!("{}: not reported", window.name))
-                            .into_any_element(),
-                    })
-                    .child(ui::quiet(window.note.clone(), cx).text_size(px(12.)))
-                    .when(window.used.len() >= 8, |part| {
-                        let note = format!("How much was used, over {DAYS} days.");
-                        part.child(spark(&window.used, cx))
-                            .child(ui::quiet(note, cx).text_size(px(12.)))
-                    })
-            });
-            content.push(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .p(px(16.))
-                    .rounded(px(10.))
-                    .bg(look.raise)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .children(harness.map(|harness| ui::tile(harness, &look)))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(profile.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_color(look.quiet)
-                                    .text_size(px(13.))
-                                    .child(format!("{} tokens", words::tokens(profile.tokens))),
-                            ),
-                    )
-                    .children(windows)
-                    .when(profile.on_chatgpt, |part| {
-                        let words = "ChatGPT doesn't tell meh how much of your plan is left.";
-                        let manage =
-                            ui::button(("manage", at), "Manage usage", ui::Weight::Quiet, cx)
-                                .on_click(|_, _, cx| cx.open_url(words::CHATGPT_USAGE));
-                        part.child(
-                            div()
-                                .flex()
-                                .gap(px(6.))
-                                .child(ui::quiet(words, cx))
-                                .child(manage),
-                        )
-                    })
-                    .children(profile.cost.clone().map(|cost| ui::quiet(cost, cx)))
-                    .into_any_element(),
-            );
-        }
-        let days: Vec<_> = page_
-            .days
-            .iter()
-            .map(|(_, tokens)| *tokens as f64)
-            .collect();
-        if days.iter().any(|day| *day > 0.) {
-            let most = page_
-                .days
-                .iter()
-                .map(|(_, tokens)| *tokens)
-                .max()
-                .unwrap_or_default();
-            let label = format!("Tokens per day, peaking at {}", words::tokens(most));
-            let all = &page_.days;
-            let ends = [all.first(), all.last()].map(|day| day.map_or("", |day| day.0.as_str()));
-            let say = |at: usize| {
-                let (day, tokens) = &all[at];
-                format!("{} on {day}", words::tokens(*tokens))
+                let words = "Your devices keep these numbers, and none of them is online.";
+                row.child(ui::quiet(words, cx))
             };
-            content.push(
-                div()
-                    .pt(px(8.))
-                    .child(render_bars(&label, &days, ends, say, &self.holes, cx))
-                    .into_any_element(),
+            return section_with(title, div(), [row]);
+        };
+        if used.tokens == 0 {
+            let start = ui::button("new-with", "New thread", ui::Weight::Plain, cx).on_click(
+                cx.listener(move |shell, _, window, cx| shell.new_thread_with(id, window, cx)),
             );
+            let row = panel(cx).min_h(px(52.)).justify_between();
+            let row = row.child(ui::quiet("Nothing used", cx)).child(start);
+            return section_with(title, div(), [row.id("used")]);
         }
-        content.push(
-            self.render_table(
-                "By project",
-                page_
-                    .projects
-                    .iter()
-                    .map(|(name, tokens)| (None, name.clone(), *tokens)),
-                cx,
-            ),
-        );
-        content.push(
-            self.render_table(
-                "Heaviest threads",
-                page_
-                    .threads
-                    .iter()
-                    .map(|(id, title, tokens)| (Some(At::Thread(*id)), title.clone(), *tokens)),
-                cx,
-            ),
-        );
-        page("usage", px(14.), content)
+        let tokens = format!("{} tokens", words::tokens(used.tokens));
+        let mut all = match &used.billed {
+            Some(cost) => format!("{cost}, {tokens}"),
+            None => tokens,
+        };
+        let hub = self.hub.read(cx);
+        let uncounted = hub.index.workers.iter().filter(|(worker, info)| {
+            info.profiles.contains(&id) && !self.fields.usage.contains_key(worker)
+        });
+        let uncounted: Vec<_> = uncounted.map(|(it, _)| hub.device_name(*it)).collect();
+        if !uncounted.is_empty() {
+            all = format!("{all}, without {}", words::all(&uncounted));
+        }
+        let chart = panel(cx).p(px(16.)).id("used");
+        let chart = chart.child(self.render_days(&used.days, cx));
+        let threads = used.heaviest.into_iter().enumerate().map(|(at, heavy)| {
+            let to = At::Thread(heavy.thread);
+            Row::new(heavy.title)
+                .detail(heavy.project)
+                .state(words::tokens(heavy.tokens), cx)
+                .opens(
+                    ("heavy", at),
+                    cx.listener(move |shell, _, window, cx| shell.go(to, window, cx)),
+                )
+                .plain()
+                .render(cx)
+        });
+        let rows: Vec<_> = std::iter::once(chart).chain(threads).collect();
+        section_with(title, ui::quiet(all, cx), rows)
     }
 
-    fn render_table(
-        &self,
-        name: &'static str,
-        rows: impl Iterator<Item = (Option<At>, String, u64)>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_days(&self, days: &[Day], cx: &App) -> AnyElement {
         let look = look(cx);
-        let rows: Vec<_> = rows
-            .enumerate()
-            .map(|(at, (to, title, tokens))| {
-                let row = div()
-                    .id((name, at))
-                    .flex()
-                    .items_center()
-                    .h(px(30.))
-                    .mx(px(-8.))
-                    .px(px(8.))
-                    .rounded(px(6.))
-                    .child(div().flex_1().min_w_0().truncate().child(title.clone()))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(look.quiet)
-                            .child(words::tokens(tokens)),
-                    );
-                match to {
-                    Some(to) => row
-                        .role(Role::Link)
-                        .named(title)
-                        .cursor_pointer()
-                        .hover(|style| style.bg(look.raise))
-                        .on_click(
-                            cx.listener(move |shell, _, window, cx| shell.go(to, window, cx)),
-                        ),
-                    None => row,
-                }
-            })
+        let most = days.iter().map(|day| day.tokens).max().unwrap_or_default();
+        let peak = days.iter().position(|day| day.tokens == most);
+        let columns = days.iter().enumerate().map(|(at, day)| {
+            let share = day.tokens as f32 / most.max(1) as f32;
+            let tokens = words::tokens(day.tokens);
+            let label = (peak == Some(at)).then(|| {
+                ui::quiet(tokens.clone(), cx)
+                    .text_size(px(12.))
+                    .whitespace_nowrap()
+            });
+            div()
+                .id(("day", at))
+                .group("day")
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_end()
+                .gap(px(2.))
+                .tooltip(ui::tip(format!("{tokens} on {}", day.name), &self.holes))
+                .children(label)
+                .child(
+                    div()
+                        .w_full()
+                        .max_w(px(24.))
+                        .h(px((share * TALLEST).max(2.)))
+                        .rounded_t(px(if share * TALLEST >= 4. { 4. } else { 1. }))
+                        .bg(look.bar)
+                        .group_hover("day", |bar| bar.bg(look.text)),
+                )
+        });
+        let ends = [days.first(), days.last()].map(|day| {
+            let name = day.map(|day| day.name.clone()).unwrap_or_default();
+            ui::quiet(name, cx).text_size(px(12.))
+        });
+        let told: Vec<_> = days
+            .iter()
+            .map(|day| format!("{} on {}", words::tokens(day.tokens), day.name))
             .collect();
-        if rows.is_empty() {
-            return div().into_any_element();
-        }
         div()
-            .pt(px(8.))
+            .id("days")
+            .role(Role::Image)
+            .aria_label(format!("Tokens per day: {}", told.join(", ")))
+            .w_full()
             .flex()
             .flex_col()
-            .child(ui::label(name, cx).pb(px(4.)))
-            .children(rows)
+            .gap(px(6.))
+            .child(
+                div()
+                    .h(px(76.))
+                    .flex()
+                    .items_end()
+                    .gap(px(4.))
+                    .children(columns),
+            )
+            .child(div().flex().justify_between().children(ends))
             .into_any_element()
     }
 }
 
-fn spark(used: &[f64], cx: &App) -> AnyElement {
-    let look = look(cx);
-    let step = used.len().div_ceil(80);
-    let bars = used.chunks(step).map(|part| {
-        let most = part.iter().copied().fold(0., f64::max);
+pub fn meters(id: ProfileId, limits: Vec<Limit>, cx: &App) -> AnyElement {
+    const NARROWEST: f32 = 170.;
+    let meters = limits.into_iter().map(|limit| {
+        let look = look(cx);
+        let left = limit.left.map(|left| format!("{left:.0}% left"));
+        let share = limit.left.unwrap_or_default();
+        let level = if share < LOW { look.text } else { look.quiet };
+        let label = format!(
+            "{}: {}",
+            limit.name,
+            left.as_deref().unwrap_or(&limit.resets)
+        );
+        let words = div()
+            .flex()
+            .justify_between()
+            .gap(px(8.))
+            .child(ui::quiet(limit.name.clone(), cx).min_w_0().truncate())
+            .children(left.map(|left| {
+                div()
+                    .flex_none()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(left)
+            }));
+        let bar = limit.left.map(|_| {
+            let level = motion::follow(
+                div().h_full().rounded_full().bg(level),
+                "level",
+                (share / 100.).clamp(0., 1.) as f32,
+                |level, share| level.w(relative(share)),
+                cx,
+            );
+            let bar = div().h(px(6.)).rounded_full().overflow_hidden();
+            bar.bg(look.raise_3).child(level)
+        });
         div()
+            .id(SharedString::from(format!("{id}-{}", limit.name)))
+            .role(Role::Meter)
+            .aria_label(label)
             .flex_1()
-            .h(relative((most / 100.).clamp(0.02, 1.) as f32))
-            .rounded_t(px(2.))
-            .bg(look.faint)
+            .min_w(px(NARROWEST))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .text_size(px(13.))
+            .child(words)
+            .children(bar)
+            .when(!limit.resets.is_empty(), |meter| {
+                meter.child(ui::quiet(limit.resets.clone(), cx))
+            })
     });
     div()
-        .h(px(28.))
+        .w_full()
         .flex()
-        .items_end()
-        .gap(px(1.))
-        .children(bars)
+        .flex_wrap()
+        .gap_x(px(24.))
+        .gap_y(px(12.))
+        .children(meters)
         .into_any_element()
 }
 

@@ -19,7 +19,19 @@ uses one, from start to end, and only that account pays for it.
 | **Sign in with ChatGPT**, for Codex | Once | Not known |
 | **Agent Platform**, for Antigravity | On each worker, with `gcloud` | Not known |
 
-meh makes a profile by itself for each account that's already signed in on a worker.
+meh makes a profile by itself for each account that's already signed in on a worker. To add another,
+use **Settings > Profiles > Add profile**, or **Add a profile…** where you pick one for a thread.
+
+## What a profile has used
+
+Its page in **Settings > Profiles** shows:
+
+- **What's left of its limits,** for a Claude or Codex subscription that's signed in on a worker. The
+  numbers are from its last reply.
+- **Its last 14 days:** tokens for each day, and the three threads that used the most. An API key also
+  shows what it cost, as the agent reported it.
+
+Each worker keeps its own numbers, so one that's offline isn't counted.
 
 ## Where sign-ins are kept
 

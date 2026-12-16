@@ -17,7 +17,7 @@ use gpui_kit::{
 use meh_client::{
     compose::{self, Presence},
     sidebar::Page,
-    words::{self, Room},
+    words,
 };
 use meh_link::{
     api::{NewCode, NewVersion, UsageReport, WorkerCommand},
@@ -27,8 +27,8 @@ use meh_link::{
     shared::{McpServer, Op, Setup},
 };
 use meh_proto::{
-    id::{DeviceId, ProfileId, ProjectId},
-    profile::{Account, Harness},
+    id::{DeviceId, ProjectId},
+    profile::Harness,
     thread::Mark,
 };
 use std::{
@@ -43,7 +43,8 @@ pub struct Fields {
     pub diagnostics: crate::general::UnsharedDiagnostics,
     pub licenses: Option<Entity<crate::licenses::LicenseList>>,
     pub connectors: crate::connectors::State,
-    pub usage: Option<Vec<UsageReport>>,
+    pub usage: BTreeMap<DeviceId, UsageReport>,
+    pub usage_known: bool,
     pub report: Option<(Vec<String>, usize)>,
     pub usage_waiting: usize,
     pub github: BTreeMap<DeviceId, Result<String, String>>,
@@ -75,7 +76,7 @@ type Save = Rc<dyn Fn(&mut Shell, String, &mut Context<Shell>)>;
 impl Shell {
     pub fn arrive_at_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.at {
-            At::Usage => self.ask_usage(window, cx),
+            At::Settings(Page::Profiles) | At::Profile(_) => self.ask_usage(window, cx),
             At::Settings(Page::GitHub) => self.ask_github(window, cx),
             At::Settings(Page::Connectors) => self.arrive_at_connectors(window, cx),
             At::Licenses => {
@@ -173,6 +174,7 @@ impl Shell {
             At::Settings(Page::General) => self.render_general(window, cx),
             At::Credits => self.render_credits(cx),
             At::Settings(Page::Profiles) => self.render_profiles(cx),
+            At::Profile(id) => self.render_profile(id, cx),
             At::Settings(Page::Projects) => self.render_projects(cx),
             At::Settings(Page::Connectors) => self.render_connectors(cx),
             At::Settings(Page::Devices) => self.render_devices(cx),
@@ -181,213 +183,10 @@ impl Shell {
             _ => vec![],
         });
         let gap = match at {
-            At::Settings(Page::General) => px(32.),
+            At::Settings(Page::General | Page::Profiles) | At::Profile(_) => px(32.),
             _ => px(14.),
         };
         page(format!("{at:?}"), gap, content)
-    }
-
-    fn render_profiles(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let look = look(cx);
-        let hub = self.hub.read(cx);
-        let now = meh_client::now_ms();
-        let mut content = vec![
-            heading("Profiles").into_any_element(),
-            text(
-                "An agent and its account. Add a ChatGPT plan or an API key once, and every device can use it. A Claude subscription, a Google account and Agent Platform are signed in to on each device.",
-                cx,
-            )
-            .into_any_element(),
-        ];
-        for (at, (&id, profile)) in hub.index.state.profiles.iter().enumerate() {
-            let readings = hub
-                .index
-                .quotas
-                .get(&id)
-                .map_or(&[][..], |readings| readings);
-            let places: Vec<_> = hub
-                .index
-                .workers
-                .iter()
-                .filter(|(_, info)| info.profiles.contains(&id))
-                .map(|(worker, _)| hub.device_name(*worker))
-                .collect();
-            let shared = profile.account.is_shared();
-            let nowhere = places.is_empty();
-            let places = match (&profile.account, places.is_empty()) {
-                (Account::ChatGpt { .. }, true) => "Not signed in any more.".into(),
-                (_, true) if shared => "No device can use it now.".into(),
-                (_, true) => "Not signed in anywhere.".into(),
-                (_, false) if shared => {
-                    format!("Kept by your gateway, for {}.", words::all(&places))
-                }
-                (_, false) => format!("Signed in on {}.", words::all(&places)),
-            };
-            let who = words::account(profile.harness, &profile.account);
-            let group = profile.group.clone();
-            content.push(
-                row(cx)
-                    .items_start()
-                    .child(
-                        ui::tile(profile.harness, &look)
-                            .size(px(28.))
-                            .rounded(px(6.))
-                            .text_size(px(12.)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap(px(8.))
-                                    .child(
-                                        div()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .child(profile.name.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_color(look.quiet)
-                                            .child(who),
-                                    ),
-                            )
-                            .child(ui::quiet(places, cx)),
-                    )
-                    .children(group.map(|group| ui::tag(group, true, cx).mt(px(4.))))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(13.))
-                            .text_color(look.quiet)
-                            .pt(px(4.))
-                            .child(Room::of(profile, readings, now).say(now)),
-                    )
-                    .when(nowhere, |row| {
-                        let sign_in = ui::button(("sign-in", at), "Sign in", Weight::Plain, cx);
-                        row.child(sign_in.on_click(cx.listener(move |shell, _, window, cx| {
-                            shell.sign_in_to(id, window, cx)
-                        })))
-                    })
-                    .child(
-                        ui::more(("profile", at), &self.spots, &self.holes, cx)
-                            .bg(look.raise)
-                            .on_click(cx.listener(move |shell, _, window, cx| {
-                                let at = shell.spots.menu(("profile", at));
-                                shell.show_profile_menu(id, at, window, cx)
-                            })),
-                    )
-                    .into_any_element(),
-            );
-        }
-        content.push(
-            div()
-                .flex()
-                .gap(px(8.))
-                .pt(px(8.))
-                .child(
-                    add("add-profile", "Add a profile", cx).on_click(
-                        cx.listener(|shell, _, window, cx| shell.add_profile(window, cx)),
-                    ),
-                )
-                .child(
-                    ui::button("usage", "See all usage", Weight::Quiet, cx)
-                        .h(px(28.))
-                        .px(px(10.))
-                        .text_color(look.quiet)
-                        .on_click(
-                            cx.listener(|shell, _, window, cx| shell.go(At::Usage, window, cx)),
-                        ),
-                )
-                .into_any_element(),
-        );
-        content
-    }
-
-    fn show_profile_menu(
-        &mut self,
-        id: ProfileId,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(profile) = self.hub.read(cx).index.state.profiles.get(&id).cloned() else {
-            return;
-        };
-        let (rename, remove) = (profile.name.clone(), profile.name.clone());
-        let mut lines = vec![Line::new("Rename", move |shell, window, cx| {
-            shell.ask_for(
-                "Rename this profile",
-                &rename,
-                "Rename",
-                move |shell, name, _, cx| {
-                    shell.change(Op::ProfileName { id, name }, cx);
-                },
-                window,
-                cx,
-            );
-        })];
-        if matches!(profile.account, Account::ChatGpt { .. }) {
-            lines.push(Line::new("Sign in again", move |shell, window, cx| {
-                shell.sign_in_to(id, window, cx)
-            }));
-            lines.push(Line::new("Manage usage in ChatGPT", |_, _, cx| {
-                cx.open_url(words::CHATGPT_USAGE)
-            }));
-        }
-        let index = &self.hub.read(cx).index;
-        let sign_outs = compose::sign_outs(index, id).into_iter();
-        let sign_outs: Vec<_> = sign_outs
-            .map(|(names, command)| (format!("On {names}"), command))
-            .collect();
-        let kept = match profile.account {
-            Account::ChatGpt { .. } => "Your gateway signs out of ChatGPT.",
-            Account::ApiKey { .. } => "Your gateway deletes its copy of the key.",
-            Account::AgentPlatform { .. } => "Google Cloud stays signed in on your devices.",
-            Account::Subscription { .. } if sign_outs.is_empty() => {
-                "The account stays signed in on your devices."
-            }
-            Account::Subscription { .. } => {
-                "You stay signed in on your devices. To sign out there too, run this first:"
-            }
-        };
-        let harness = profile.harness;
-        let mut all = index.state.profiles.iter();
-        let is_last = !all.any(|(other, its)| *other != id && its.harness == harness);
-        let agent = if is_last && compose::has_mehs_copy(index, harness) {
-            format!(
-                " It's your last profile for {}, so meh removes its own copy of that too.",
-                harness.name()
-            )
-        } else {
-            String::new()
-        };
-        lines.push(Line {
-            danger: true,
-            ..Line::new("Remove…", move |shell, window, cx| {
-                shell.confirm_with(
-                    format!("Remove {remove}?"),
-                    format!("Threads that use it can't take new turns.{agent} {kept}"),
-                    sign_outs.clone(),
-                    "Remove profile",
-                    then(move |shell, _, cx| {
-                        shell.change(Op::ProfileGone { id }, cx);
-                        if is_last {
-                            shell.remove_agent(harness, cx);
-                        }
-                    }),
-                    window,
-                    cx,
-                );
-            })
-        });
-        lines.push(Line::default());
-        lines.push(Line::heading("Group"));
-        lines.extend(self.group_lines_of(Grouped::Profile(id), cx));
-        self.show_menu(at, lines, window, cx);
     }
 
     fn render_projects(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1275,7 +1074,7 @@ impl Shell {
         }
     }
 
-    fn remove_agent(&mut self, harness: Harness, cx: &mut Context<Self>) {
+    pub fn remove_agent(&mut self, harness: Harness, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
         self.hub.update(cx, |hub, cx| {
             for (worker, info) in &hub.index.workers {

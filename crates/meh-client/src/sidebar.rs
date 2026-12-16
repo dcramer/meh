@@ -1,7 +1,7 @@
 use crate::{project_name, words};
 use meh_link::api::{Index, Listed};
 use meh_proto::{
-    id::{ProjectId, ThreadId},
+    id::{ProfileId, ProjectId, ThreadId},
     thread::{Mark, Summary},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -202,8 +202,8 @@ pub enum Place {
     NewThread,
     AddProject,
     AddComputer,
-    Usage,
     Settings(Page),
+    Profile(ProfileId),
     ProjectSettings(ProjectId),
 }
 
@@ -285,7 +285,10 @@ pub fn jump(index: &Index, typed: &str, now: u64) -> Vec<Found> {
     add(Place::NewThread, "New thread".into(), "");
     add(Place::AddProject, "Add a project".into(), "");
     add(Place::AddComputer, "Add a device".into(), "");
-    add(Place::Usage, "Usage".into(), "By profile and project");
+    for (&id, profile) in &index.state.profiles {
+        let detail = "Profile, limits and usage";
+        add(Place::Profile(id), profile.name.clone(), detail);
+    }
     for page in Page::ALL {
         add(
             Place::Settings(page),
@@ -565,7 +568,7 @@ pub(crate) mod tests {
             places("api-server settings")[0],
             Place::ProjectSettings(bench.project)
         );
-        assert_eq!(places("usage"), [Place::Usage]);
+        assert_eq!(places("usage"), []);
         assert_eq!(places("zebra"), []);
         assert_eq!(
             jump(&bench.index, "", 10)[0].title,

@@ -47,6 +47,7 @@ pub struct Window {
     pub name: String,
     pub left: Option<f64>,
     pub words: String,
+    pub resets: String,
     pub old: bool,
 }
 
@@ -118,16 +119,31 @@ fn window(reading: &Reading, now: u64) -> Window {
         (Some(left), Some(at)) => format!("{left:.0}% left, resets {}", when(at, now)),
         (left, None) => format!("{:.0}% left", left.unwrap_or_default()),
     };
-    let words = if old {
-        format!("{words}, {}", ago(reading.as_of_ms, now))
-    } else {
-        words
+    let resets = match (left, reading.resets_at_ms) {
+        (_, None) => String::new(),
+        (None, Some(at)) => format!("Reset {}", at_or_on(at, now)),
+        (Some(_), Some(at)) => format!("Resets {}", at_or_on(at, now)),
+    };
+    let read = ago(reading.as_of_ms, now);
+    let (words, resets) = match (old, resets.is_empty()) {
+        (false, _) => (words, resets),
+        (true, true) => (format!("{words}, {read}"), format!("Read {read}")),
+        (true, false) => (format!("{words}, {read}"), format!("{resets}. Read {read}")),
     };
     Window {
         name,
         left,
         words,
+        resets,
         old,
+    }
+}
+
+fn at_or_on(at: u64, now: u64) -> String {
+    if words::same_day(at, now) {
+        format!("at {}", clock(at))
+    } else {
+        when(at, now)
     }
 }
 
