@@ -487,7 +487,17 @@ mod tests {
             fs::create_dir_all(dir.join("repo")).unwrap();
             fs::create_dir_all(dir.join("trees")).unwrap();
             let repo = Self { dir };
-            git(&repo.dir, ["init", "--quiet", "--bare", "remote.git"]).unwrap();
+            git(
+                &repo.dir,
+                [
+                    "init",
+                    "--quiet",
+                    "--bare",
+                    "--initial-branch=main",
+                    "remote.git",
+                ],
+            )
+            .unwrap();
             git(&repo.repo(), ["init", "--quiet", "--initial-branch=main"]).unwrap();
             for (key, value) in [("user.name", "Test"), ("user.email", "test@example.com")] {
                 git(&repo.repo(), ["config", key, value]).unwrap();

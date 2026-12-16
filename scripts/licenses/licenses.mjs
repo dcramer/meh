@@ -26,8 +26,15 @@ const NPM_FOLDERS = [
   { folder: 'agents', installedByMeh: true },
 ];
 
+const withoutColor = { ...process.env, CARGO_TERM_COLOR: 'never' };
 const cargo = (...args) =>
-  execFileSync('cargo', args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'inherit'] });
+  execFileSync('cargo', args, {
+    cwd: root,
+    env: withoutColor,
+    encoding: 'utf8',
+    maxBuffer: 1 << 28,
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
 
 function cratesInReleases() {
   const targets = RELEASE_TARGETS.flatMap((target) => ['--target', target]);
