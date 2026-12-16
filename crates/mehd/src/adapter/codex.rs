@@ -6,7 +6,10 @@
 use super::{Capabilities, Output};
 use meh_proto::{
     content::Block,
-    event::{EventKind, FileChange, Live, Step, StepKind, StepStatus, TurnEnd, Usage},
+    event::{
+        EventKind, FileChange, Live, PlanItem, PlanStatus, Step, StepKind, StepStatus, TurnEnd,
+        Usage,
+    },
     id::MessageId,
     quota::{Reading, window_name},
 };
@@ -120,6 +123,27 @@ impl Translator {
                     ),
                 };
                 vec![Output::Live(Live::Trouble { text })]
+            }
+            ("turn/plan/updated", None) => {
+                let steps = params["plan"].as_array().into_iter().flatten();
+                let item = |step: &Value| {
+                    Some(PlanItem {
+                        text: step["step"].as_str()?.to_owned(),
+                        status: match step["status"].as_str() {
+                            Some("completed") => PlanStatus::Done,
+                            Some("inProgress") => PlanStatus::Doing,
+                            _ => PlanStatus::Pending,
+                        },
+                    })
+                };
+                let items: Vec<_> = steps.filter_map(item).collect();
+                vec![Output::Event(EventKind::Plan { items })]
+            }
+            ("item/started", None) if params["item"]["type"] == "reasoning" => {
+                vec![Output::Live(Live::Thinking)]
+            }
+            ("item/completed", None) if params["item"]["type"] == "contextCompaction" => {
+                vec![Output::Event(EventKind::Compacted)]
             }
             ("turn/completed", None) => self.turn_completed(&params["turn"], now_ms),
             ("item/agentMessage/delta", None) => {
@@ -454,6 +478,39 @@ mod tests {
                 id: *message,
                 content
             })]
+        );
+    }
+
+    #[test]
+    fn plans_thinking_and_compaction_come_through() {
+        let mut codex = codex();
+        let step = |step: &str, status: &str| json!({"step": step, "status": status});
+        let steps = [
+            step("Read", "completed"),
+            step("Fix", "inProgress"),
+            step("Test", "pending"),
+        ];
+        let mut plan =
+            json!({"threadId": "main", "turnId": "1", "explanation": null, "plan": steps});
+        let said = codex.notification("turn/plan/updated", &plan, 1);
+        let [Output::Event(EventKind::Plan { items })] = said.as_slice() else {
+            panic!("{said:?}")
+        };
+        let status: Vec<_> = items.iter().map(|item| item.status).collect();
+        use PlanStatus::{Doing, Done, Pending};
+        assert_eq!(status, [Done, Doing, Pending]);
+        plan["threadId"] = json!("helper");
+        assert_eq!(codex.notification("turn/plan/updated", &plan, 1), []);
+        let item = |kind: &str| json!({"threadId": "main", "item": {"id": "i", "type": kind}});
+        assert_eq!(
+            codex.notification("item/started", &item("reasoning"), 1),
+            [Output::Live(Live::Thinking)]
+        );
+        let compacted = item("contextCompaction");
+        assert_eq!(codex.notification("item/started", &compacted, 1), []);
+        assert_eq!(
+            codex.notification("item/completed", &compacted, 1),
+            [Output::Event(EventKind::Compacted)]
         );
     }
 

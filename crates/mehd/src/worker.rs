@@ -15,9 +15,9 @@ use meh_proto::{
     content::Block,
     event::{
         Archived, Event, EventKind, Live, ModelChoice, PrState, Step, StepKind, StepStatus,
-        TurnEnd, Usage,
+        TurnEnd, Usage, Wait, WaitEnd,
     },
-    id::{BlobId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
+    id::{BlobId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
     quota::Reading,
     thread::Summary,
 };
@@ -26,7 +26,10 @@ use std::{
     future::Future,
     path::{Path, PathBuf},
     pin::Pin,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
     time::Duration,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, SemaphorePermit, broadcast, mpsc, oneshot};
@@ -50,16 +53,22 @@ pub enum WorkerError {
     Gone,
     #[error("ask one question at a time: the last one hasn't been answered yet")]
     AlreadyAsking,
-    #[error("the turn ended before there was an answer; if one comes, it will be a new message")]
-    Withdrawn,
+    #[error("the agent has already taken that message")]
+    Taken,
+    #[error("this thread is already waiting for {MOST_WAITS} things")]
+    TooManyWaits,
+    #[error("it isn't waiting for that anymore")]
+    NoWait,
     #[error("{0}")]
     Io(#[from] std::io::Error),
 }
 
 type Result<T> = std::result::Result<T, WorkerError>;
 
-/// Times in a row a pull request can start a turn by itself.
+/// Turns in a row that can start without you: when a wait is over, or its pull request
+/// needs work (WT6).
 const MOST_WAKES: u32 = 3;
+const MOST_WAITS: usize = 8;
 
 /// Something for apps, sent as it happens.
 #[derive(Clone, Debug)]
@@ -115,6 +124,13 @@ enum Command {
         /// The trace it's part of.
         traceparent: Option<String>,
     },
+    Edit {
+        message: MessageId,
+        content: Vec<Block>,
+    },
+    Remove(MessageId),
+    /// One of its tool calls finished, so it can take in something new.
+    ToolDone,
     Interrupt,
     Answer {
         question: QuestionId,
@@ -125,14 +141,15 @@ enum Command {
     Rename(String),
     /// Ignored if somebody named it meanwhile.
     Suggest(String),
-    StepAside,
     Wake(String),
+    Wait(Wait),
+    WaitsOver(Vec<Over>),
+    CancelWait(WaitId),
     DontResume,
     Ask {
         question: String,
         choices: Vec<String>,
         pick: Option<usize>,
-        reply: Reply,
     },
     Record(EventKind),
     Note(String),
@@ -151,7 +168,23 @@ enum Command {
     Quit,
 }
 
-type Reply = oneshot::Sender<String>;
+/// How something a thread waited for turned out.
+pub struct Over {
+    pub id: WaitId,
+    pub end: WaitEnd,
+    /// For the conversation, as a sentence.
+    pub note: String,
+    /// For the agent, which may want more than that.
+    pub detail: String,
+}
+
+/// What you've said that the agent hasn't seen, as one message.
+struct Queued {
+    content: Vec<Block>,
+    /// The ones shown as waiting.
+    waiting: Vec<MessageId>,
+    last: u64,
+}
 
 /// An error of meh's own, which starts small so that it fits after other words.
 fn sentence(error: &str) -> String {
@@ -175,6 +208,10 @@ struct Shared {
     /// How many turns can run at once. The rest wait, in order.
     slots: Arc<Semaphore>,
     most: u32,
+    /// How many threads are waiting for one.
+    line: Arc<AtomicU32>,
+    /// What people call this computer.
+    name: Mutex<String>,
     launcher: Arc<dyn Launcher>,
     updates: broadcast::Sender<Update>,
     /// Where each running turn is in its trace.
@@ -240,6 +277,8 @@ impl Worker {
             store: Mutex::new(store),
             slots,
             most,
+            line: Arc::default(),
+            name: Mutex::new("this computer".to_owned()),
             launcher,
             updates,
             traces: Mutex::default(),
@@ -259,6 +298,10 @@ impl Worker {
             worker.run(thread, actor);
         }
         Ok(worker)
+    }
+
+    pub fn set_name(&self, name: String) {
+        *self.shared.name.lock().unwrap() = name;
     }
 
     /// If no turn is running, keep any from starting until mehd starts again. What's
@@ -413,6 +456,26 @@ impl Worker {
         self.ask(thread, command).await
     }
 
+    /// Change a message the agent hasn't taken yet (TR13).
+    pub async fn edit(
+        &self,
+        thread: ThreadId,
+        message: MessageId,
+        content: Vec<Block>,
+    ) -> Result<()> {
+        self.ask(thread, Command::Edit { message, content }).await
+    }
+
+    pub async fn remove(&self, thread: ThreadId, message: MessageId) -> Result<()> {
+        self.ask(thread, Command::Remove(message)).await
+    }
+
+    /// Between two tool calls is when an agent takes in what you've said (TR14). By the
+    /// time this returns, it has it.
+    pub async fn tool_done(&self, thread: ThreadId) -> Result<()> {
+        self.ask(thread, Command::ToolDone).await
+    }
+
     pub async fn interrupt(&self, thread: ThreadId) -> Result<()> {
         self.ask(thread, Command::Interrupt).await
     }
@@ -455,36 +518,40 @@ impl Worker {
         self.ask(thread, Command::Wake(why)).await
     }
 
-    /// This thread is only waiting for others, so one of them can have its slot.
-    /// Otherwise parents could take every slot and wait forever.
-    pub async fn step_aside(&self, thread: ThreadId) -> Result<()> {
-        self.ask(thread, Command::StepAside).await
+    /// Remember that a thread waits for something. The turn can end meanwhile, and another
+    /// starts when it's over (WT1).
+    pub async fn wait(&self, thread: ThreadId, wait: Wait) -> Result<()> {
+        self.ask(thread, Command::Wait(wait)).await
+    }
+
+    /// Those that are over together arrive as one message (WT4).
+    pub async fn waits_over(&self, thread: ThreadId, over: Vec<Over>) -> Result<()> {
+        self.ask(thread, Command::WaitsOver(over)).await
+    }
+
+    pub async fn cancel_wait(&self, thread: ThreadId, wait: WaitId) -> Result<()> {
+        self.ask(thread, Command::CancelWait(wait)).await
     }
 
     pub async fn dont_resume(&self, thread: ThreadId) -> Result<()> {
         self.ask(thread, Command::DontResume).await
     }
 
-    /// Ask the person something, and wait for as long as it takes (NY1).
+    /// Ask the person something. The answer comes as the thread's next message, however
+    /// long that takes (NY1).
     pub async fn ask_user(
         &self,
         thread: ThreadId,
         question: String,
         choices: Vec<String>,
         pick: Option<usize>,
-    ) -> Result<String> {
-        let (reply, answer) = oneshot::channel();
-        self.ask(
-            thread,
-            Command::Ask {
-                question,
-                choices,
-                pick,
-                reply,
-            },
-        )
-        .await?;
-        answer.await.map_err(|_| WorkerError::Withdrawn)
+    ) -> Result<()> {
+        let ask = Command::Ask {
+            question,
+            choices,
+            pick,
+        };
+        self.ask(thread, ask).await
     }
 
     /// Log something meh itself did or noticed.
@@ -552,7 +619,7 @@ impl Worker {
             summary,
             local,
             agent: None,
-            asked: None,
+            native: None,
             setup: None,
             readings: HashMap::new(),
             slot: None,
@@ -579,8 +646,8 @@ struct Actor {
     summary: Summary,
     local: Local,
     agent: Option<(Box<dyn Agent>, mpsc::UnboundedReceiver<Output>)>,
-    /// A question asked through meh's own tool, and who's waiting for the answer.
-    asked: Option<(QuestionId, Reply)>,
+    /// The open question, if the agent asked in its own way and hears back that way too.
+    native: Option<QuestionId>,
     /// The open question's turn ended, so its answer starts another.
     outlived: bool,
     /// The project's setup, while it runs.
@@ -649,6 +716,9 @@ impl Actor {
         if event.kind == EventKind::TurnStarted {
             // Usually it has begun already. Agents also start some by themselves.
             self.begin_trace(&[]);
+            if self.slot.is_none() {
+                self.slot = self.shared.slots.clone().try_acquire_owned().ok();
+            }
         }
         if matches!(event.kind, EventKind::Asked { .. }) {
             self.outlived = false;
@@ -684,13 +754,33 @@ impl Actor {
                 }
                 self.traced.asked_by(traceparent);
                 let id = MessageId::new(now_ms());
+                let queued = self.summary.running
+                    || self.summary.paused_until_ms.is_some()
+                    || self.waiting.is_some();
                 self.log(EventKind::UserMessage {
                     id,
                     content,
                     device,
+                    queued,
                 })?;
-                self.local.wakes = 0;
+                // Another agent isn't you.
+                if device.is_some() {
+                    self.local.wakes = 0;
+                }
             }
+            Command::Edit { message, content } => {
+                if content.is_empty() {
+                    return Err(WorkerError::Empty);
+                }
+                self.still_queued(message)?;
+                let id = message;
+                self.log(EventKind::MessageEdited { id, content })?;
+            }
+            Command::Remove(id) => {
+                self.still_queued(id)?;
+                self.log(EventKind::MessageRemoved { id })?;
+            }
+            Command::ToolDone => self.hand_over(true).await,
             Command::Interrupt => {
                 let Some((agent, _)) = self.agent.as_ref().filter(|_| self.summary.running) else {
                     return Err(WorkerError::NotRunning);
@@ -705,25 +795,20 @@ impl Actor {
                 if self.summary.question != Some(question) {
                     return Err(WorkerError::NoQuestion);
                 }
-                match self.asked.take() {
-                    _ if self.outlived => {
-                        let text = format!("The person answered your question: {answer}");
-                        self.nudge(text);
-                        self.local.wakes = 0;
-                        self.save();
-                    }
-                    Some((id, reply)) if id == question => {
-                        reply
-                            .send(answer.clone())
-                            .map_err(|_| WorkerError::NoQuestion)?;
-                    }
-                    other => {
-                        self.asked = other;
-                        let (agent, _) = self.agent.as_ref().ok_or(WorkerError::NoQuestion)?;
-                        agent
-                            .answer(question, &answer)
-                            .map_err(WorkerError::Agent)?;
-                    }
+                let native = self.native.take() == Some(question) && !self.outlived;
+                if native {
+                    let (agent, _) = self.agent.as_ref().ok_or(WorkerError::NoQuestion)?;
+                    agent
+                        .answer(question, &answer)
+                        .map_err(WorkerError::Agent)?;
+                } else {
+                    let asked = self.shared.store.lock().unwrap().question(self.thread)?;
+                    let asked = asked.unwrap_or_default();
+                    self.nudge(format!(
+                        "The person answered your question \"{asked}\": {answer}"
+                    ));
+                    self.local.wakes = 0;
+                    self.save();
                 }
                 // If the agent asks its next question at once, that waits in its
                 // outputs until this is logged.
@@ -755,16 +840,46 @@ impl Actor {
                     }
                 }
             }
-            Command::StepAside => self.slot = None,
-            Command::Wake(why) => {
-                let busy = self.summary.running || self.summary.archived.is_some();
-                if !busy && self.local.wakes < MOST_WAKES {
-                    self.local.wakes += 1;
-                    self.nudge(why);
-                } else {
-                    self.local.notes.push(why);
+            Command::Wake(why) => self.wake(why.clone(), &why),
+            Command::Wait(wait) => {
+                if self.summary.waits.len() >= MOST_WAITS {
+                    return Err(WorkerError::TooManyWaits);
                 }
+                self.log(EventKind::Waiting(wait))?;
+            }
+            Command::WaitsOver(mut over) => {
+                over.retain(|over| self.summary.waits.iter().any(|wait| wait.id == over.id));
+                let (mut notes, mut details) = (vec![], vec![]);
+                for Over {
+                    id,
+                    end,
+                    note,
+                    detail,
+                } in over
+                {
+                    let kind = EventKind::WaitOver {
+                        id,
+                        end,
+                        note: note.clone(),
+                    };
+                    self.log(kind)?;
+                    notes.push(note);
+                    details.push(detail);
+                }
+                if !notes.is_empty() {
+                    self.wake(details.join("\n\n"), &notes.join(" "));
+                }
+            }
+            Command::CancelWait(id) => {
+                let found = self.summary.waits.iter().find(|wait| wait.id == id);
+                let text = &found.ok_or(WorkerError::NoWait)?.text;
+                let note = format!("Stopped waiting for {text}.");
+                self.local.notes.push(format!(
+                    "The person doesn't want you to wait for {text} anymore."
+                ));
                 self.save();
+                let end = WaitEnd::Cancelled;
+                self.log(EventKind::WaitOver { id, end, note })?;
             }
             Command::DontResume => {
                 let Some(until_ms) = self.summary.paused_until_ms else {
@@ -781,7 +896,6 @@ impl Actor {
                 question,
                 choices,
                 pick,
-                reply,
             } => {
                 if self.summary.question.is_some() && !self.outlived {
                     return Err(WorkerError::AlreadyAsking);
@@ -793,9 +907,6 @@ impl Actor {
                     choices,
                     pick,
                 })?;
-                self.asked = Some((id, reply));
-                // A person may take all night.
-                self.slot = None;
             }
             Command::Record(kind) => {
                 self.log(kind)?;
@@ -839,7 +950,7 @@ impl Actor {
             let _ = tokio::time::timeout(Duration::from_secs(5), agent.interrupt()).await;
         }
         self.setup = None;
-        self.asked = None;
+        self.native = None;
         (self.slot, self.waiting) = (None, None);
         if self.summary.running {
             self.record(EventKind::TurnFinished {
@@ -981,17 +1092,22 @@ impl Actor {
         }
     }
 
-    /// Hand queued messages to the agent, if it can take them now.
+    /// Hand what's queued to the agent, if it's free.
     async fn deliver(&mut self) {
-        if self.summary.paused_until_ms.is_some() {
+        self.hand_over(false).await;
+    }
+
+    /// Hand what's queued to the agent. While it works, it only takes something in between
+    /// tool calls. Until then you can still change your mind about it.
+    async fn hand_over(&mut self, between: bool) {
+        // Running without an agent means its setup has only just finished.
+        let working = self.summary.running && self.agent.is_some();
+        if self.summary.paused_until_ms.is_some() || (working && !between) {
             return;
         }
-        let (content, last) = match self.queued() {
-            Ok(Some((content, last))) => (content, Some(last)),
-            Ok(None) => match &self.local.nudge {
-                Some(nudge) => (vec![Block::text(nudge)], None),
-                None => return,
-            },
+        let queued = match self.queued() {
+            Ok(None) if self.local.nudge.is_none() => return,
+            Ok(queued) => queued,
             Err(error) => return self.fail(error.to_string()),
         };
         if !self.summary.running && !self.has_slot() {
@@ -1000,24 +1116,30 @@ impl Actor {
         if self.begin_setup() {
             return;
         }
-        // Running without an agent means its setup has only just finished.
-        if self.summary.running
-            && let Some((agent, _)) = &self.agent
-        {
-            // If it can't be steered right now, the message goes in the next turn.
-            if !agent.capabilities().steer || agent.steer(&content).await.is_err() {
-                return;
+        if working && let Some((agent, _)) = &self.agent {
+            let mut content = queued
+                .as_ref()
+                .map_or_else(Vec::new, |queued| queued.content.clone());
+            content.extend(self.local.nudge.as_deref().map(note));
+            // If it can't be steered right now, this goes in the next turn.
+            if agent.capabilities().steer && agent.steer(&content).await.is_ok() {
+                self.local.nudge = None;
+                self.save();
+                self.handed(queued.as_ref());
             }
-            return last.into_iter().for_each(|seq| self.delivered(seq));
+            return;
         }
-        if let Some(nudge) = self.local.nudge.take() {
-            // You said something before it could go. It still has to be heard.
-            if last.is_some() {
-                self.local.notes.push(nudge);
+        let nudge = self.local.nudge.take();
+        let content = match (&queued, nudge) {
+            (None, nudge) => nudge.iter().map(Block::text).collect(),
+            (Some(queued), nudge) => {
+                // You said something before it could go. It still has to be heard.
+                self.local.notes.extend(nudge);
+                queued.content.clone()
             }
-            self.save();
-        }
-        self.start_turn(&content, last).await;
+        };
+        self.save();
+        self.start_turn(&content, queued).await;
     }
 
     /// Take a slot if there's one free, or get in line.
@@ -1033,34 +1155,72 @@ impl Actor {
             self.slot = Some(slot);
             return true;
         }
-        self.waiting = Some(Box::pin(async move { slots.acquire_owned().await.ok() }));
-        let text =
-            "Waiting for another thread to finish. This computer is running as many as it can.";
-        self.record(EventKind::Note {
-            text: text.to_owned(),
-        });
+        let place = InLine::new(&self.shared.line);
+        let ahead = place.ahead;
+        self.waiting = Some(Box::pin(async move {
+            let slot = slots.acquire_owned().await.ok();
+            drop(place);
+            slot
+        }));
+        let (name, most) = (self.shared.name.lock().unwrap().clone(), self.shared.most);
+        let ahead = match ahead {
+            0 => String::new(),
+            ahead => format!(", {ahead} ahead"),
+        };
+        let text = format!("Waiting for {name}{ahead}. It runs {most} at once.");
+        self.record(EventKind::Note { text });
         false
     }
 
-    /// Everything you've said that the agent hasn't seen, as one message.
-    fn queued(&self) -> Result<Option<(Vec<Block>, u64)>> {
+    fn queued(&self) -> Result<Option<Queued>> {
         let store = self.shared.store.lock().unwrap();
-        let mut content = vec![];
-        let mut last = None;
+        let mut messages = vec![];
+        let mut last = 0;
         let mut after = self.local.delivered;
         loop {
             let page = store.after(self.thread, after, 500)?;
             let Some(end) = page.last() else { break };
             after = end.seq;
             for event in page {
-                if let EventKind::UserMessage { content: more, .. } = event.kind {
-                    content.extend(more);
-                    last = Some(event.seq);
+                match event.kind {
+                    EventKind::UserMessage {
+                        id,
+                        content,
+                        queued,
+                        ..
+                    } => {
+                        messages.push((id, content, queued));
+                        last = event.seq;
+                    }
+                    EventKind::MessageEdited { id, content } => {
+                        let edited = messages.iter_mut().find(|(its, ..)| *its == id);
+                        if let Some((_, old, _)) = edited {
+                            *old = content;
+                        }
+                    }
+                    EventKind::MessageRemoved { id } => messages.retain(|(its, ..)| *its != id),
+                    _ => {}
                 }
             }
         }
+        if messages.is_empty() {
+            return Ok(None);
+        }
+        let shown = messages.iter().filter(|(.., queued)| *queued);
+        let waiting = shown.map(|(id, ..)| *id).collect();
+        let mut content: Vec<_> = messages.into_iter().flat_map(|(_, c, _)| c).collect();
         store.whole(self.thread, &mut content)?;
-        Ok(last.map(|last| (content, last)))
+        Ok(Some(Queued {
+            content,
+            waiting,
+            last,
+        }))
+    }
+
+    fn still_queued(&self, message: MessageId) -> Result<()> {
+        let queued = self.queued()?;
+        let found = queued.is_some_and(|queued| queued.waiting.contains(&message));
+        found.then_some(()).ok_or(WorkerError::Taken)
     }
 
     fn begin_trace(&mut self, content: &[Block]) {
@@ -1070,18 +1230,16 @@ impl Actor {
         self.shared.trace(self.thread, self.traced.here());
     }
 
-    async fn start_turn(&mut self, content: &[Block], delivers: Option<u64>) {
+    async fn start_turn(&mut self, content: &[Block], queued: Option<Queued>) {
         self.begin_trace(content);
         let span = self.traced.span();
-        self.launch_and_send(content, delivers)
-            .instrument(span)
-            .await;
+        self.launch_and_send(content, queued).instrument(span).await;
     }
 
-    async fn launch_and_send(&mut self, content: &[Block], delivers: Option<u64>) {
+    async fn launch_and_send(&mut self, content: &[Block], queued: Option<Queued>) {
         if self.agent.is_none() {
             if let Err(error) = self.unpack().await {
-                delivers.into_iter().for_each(|seq| self.delivered(seq));
+                self.handed(queued.as_ref());
                 return self.fail(error.to_string());
             }
             let launch = Launch {
@@ -1104,16 +1262,16 @@ impl Actor {
                         "couldn't start an agent"
                     );
                     // Counts as delivered, or it would fail again forever.
-                    delivers.into_iter().for_each(|seq| self.delivered(seq));
+                    self.handed(queued.as_ref());
                     return self.fail(error);
                 }
             }
         }
         // Set before sending: after a crash, a message sent twice could run
         // something twice, while one left out is there in the log to send again.
-        delivers.into_iter().for_each(|seq| self.delivered(seq));
+        self.handed(queued.as_ref());
         let choice = self.summary.choice.clone();
-        let content = self.with_notes(content, delivers.is_none());
+        let content = self.with_notes(content, queued.is_none());
         let Some((agent, _)) = &mut self.agent else {
             return;
         };
@@ -1130,15 +1288,42 @@ impl Actor {
         notes.extend(std::mem::take(&mut self.local.contexts).into_values());
         if !notes.is_empty() {
             let notes = notes.join("\n\n");
-            let note = Block::text(format!("<meh-note>\n{notes}\n</meh-note>"));
-            content.insert(if first { 0 } else { content.len() }, note);
+            content.insert(if first { 0 } else { content.len() }, note(&notes));
             self.save();
         }
         content
     }
 
-    fn delivered(&mut self, seq: u64) {
-        self.local.delivered = seq;
+    fn handed(&mut self, queued: Option<&Queued>) {
+        let Some(queued) = queued else { return };
+        self.local.delivered = queued.last;
+        self.save();
+        if !queued.waiting.is_empty() {
+            self.record(EventKind::Delivered {
+                messages: queued.waiting.clone(),
+            });
+        }
+    }
+
+    /// Something happened that the agent should act on. `why` is for the agent and `note`
+    /// for the conversation.
+    fn wake(&mut self, why: String, note: &str) {
+        if self.summary.archived.is_some() {
+            self.local.notes.push(why);
+        } else if self.summary.running {
+            self.nudge(why);
+        } else if self.local.wakes < MOST_WAKES {
+            self.local.wakes += 1;
+            self.nudge(why);
+        } else {
+            self.local.notes.push(why);
+            self.record(EventKind::Note {
+                text: format!(
+                    "{note} It has carried on {MOST_WAKES} times without you, so now it waits \
+                     for you."
+                ),
+            });
+        }
         self.save();
     }
 
@@ -1174,9 +1359,18 @@ impl Actor {
         match output {
             Some(Output::Event(kind)) => {
                 let ended = matches!(kind, EventKind::TurnFinished { .. });
+                // One a helper makes says nothing about what the agent itself is doing.
+                let done = matches!(&kind, EventKind::Step(step)
+                    if step.status != StepStatus::Running && step.helper.is_none());
+                if let EventKind::Asked { id, .. } = &kind {
+                    self.native = Some(*id);
+                }
                 self.record(kind);
+                if done {
+                    self.hand_over(true).await;
+                }
                 if ended {
-                    self.asked = None;
+                    self.native = None;
                     self.outlived = self.summary.question.is_some();
                     self.deliver().await;
                 }
@@ -1198,7 +1392,7 @@ impl Actor {
             // It stopped. The next message starts it again where it left off.
             None => {
                 self.agent = None;
-                self.asked = None;
+                self.native = None;
                 if self.summary.running {
                     self.traced.span().in_scope(|| {
                         tracing::error!(
@@ -1251,6 +1445,31 @@ impl Actor {
         let before = self.local.nudge.take();
         let all: Vec<_> = before.into_iter().chain([text]).collect();
         self.local.nudge = Some(all.join("\n\n"));
+    }
+}
+
+/// From meh, so it's never taken for the person speaking.
+fn note(text: &str) -> Block {
+    Block::text(format!("<meh-note>\n{text}\n</meh-note>"))
+}
+
+/// A place among the threads waiting for a slot, until it's dropped.
+struct InLine {
+    line: Arc<AtomicU32>,
+    ahead: u32,
+}
+
+impl InLine {
+    fn new(line: &Arc<AtomicU32>) -> Self {
+        let ahead = line.fetch_add(1, Ordering::Relaxed);
+        let line = line.clone();
+        Self { line, ahead }
+    }
+}
+
+impl Drop for InLine {
+    fn drop(&mut self) {
+        self.line.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -1572,6 +1791,7 @@ mod tests {
             mime: "image/png".into(),
             data: Data::Base64("AAAA".repeat(20_000)),
             name: None,
+            size: None,
         };
         let sent = bench.worker.send(thread, vec![picture], None).await;
         sent.unwrap();
@@ -1604,40 +1824,35 @@ mod tests {
         let mut bench = Bench::new();
         let store = Store::open(&bench.dir.join("threads.db")).unwrap();
         bench.worker = Worker::start_with(store, Arc::new(bench.fake.clone()), 1).unwrap();
+        bench.worker.set_name("linux-02".into());
         bench.updates = bench.worker.updates();
-        let first = bench.thread("one").await;
+        bench.thread("one").await;
         bench.started().await;
-        let first_says = bench.fake.0.lock().unwrap().say.clone().unwrap();
-        let second = bench.thread("two").await;
-        bench
-            .until(|kind| matches!(kind, EventKind::Note { .. }))
-            .await;
-        assert_eq!(bench.fake.heard(), ["send one"]);
-        // Waiting for others isn't work, and one of them may need the slot.
-        bench.worker.step_aside(first).await.unwrap();
-        bench.started().await;
-        assert_eq!(bench.fake.heard(), ["send one", "send two"]);
-        let third = bench.thread("three").await;
-        bench
-            .until(|kind| matches!(kind, EventKind::Note { .. }))
-            .await;
-        first_says
-            .send(Output::Event(finished(TurnEnd::Finished)))
-            .unwrap();
-        bench
-            .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
-            .await;
-        assert!(
-            !bench.worker.summary(third).unwrap().running,
-            "it had given up its slot already"
+        let mut waiting = vec![];
+        for text in ["two", "three"] {
+            bench.thread(text).await;
+            bench
+                .until(|kind| {
+                    if let EventKind::Note { text } = kind {
+                        waiting.push(text.clone());
+                    }
+                    matches!(kind, EventKind::Note { .. })
+                })
+                .await;
+        }
+        assert_eq!(
+            waiting,
+            [
+                "Waiting for linux-02. It runs 1 at once.",
+                "Waiting for linux-02, 1 ahead. It runs 1 at once."
+            ]
         );
-        bench
-            .worker
-            .archive(second, Archived::ByHand)
-            .await
-            .unwrap();
-        bench.started().await;
-        assert_eq!(bench.fake.heard().last().unwrap(), "send three");
+        assert_eq!(bench.fake.heard(), ["send one"]);
+        for next in ["send two", "send three"] {
+            bench.fake.say(finished(TurnEnd::Finished));
+            bench.started().await;
+            assert_eq!(bench.fake.heard().last().unwrap(), next);
+        }
     }
 
     #[tokio::test]
@@ -1658,6 +1873,16 @@ mod tests {
             .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
             .await;
         bench.worker.wake(thread, "fix 4".into()).await.unwrap();
+        let log = bench.worker.after(thread, 0, 100).unwrap();
+        let note = log.iter().rev().find_map(|event| match &event.kind {
+            EventKind::Note { text } => Some(text.as_str()),
+            _ => None,
+        });
+        let note = note.unwrap();
+        assert!(
+            note.starts_with("fix 4 It has carried on 3 times"),
+            "{note}"
+        );
         bench.tell(thread, "two").await;
         bench.started().await;
         let heard = bench.fake.heard();
@@ -1695,21 +1920,150 @@ mod tests {
         assert_eq!(title(thread), "Mine");
     }
 
+    fn step(id: &str, status: StepStatus) -> EventKind {
+        EventKind::Step(Step {
+            id: id.to_owned(),
+            kind: StepKind::Run,
+            subject: "ls".to_owned(),
+            status,
+            files: vec![],
+            result: vec![],
+            helper: None,
+            tool: None,
+        })
+    }
+
+    fn queued(log: &[Event]) -> Vec<MessageId> {
+        let ids = log.iter().filter_map(|event| match &event.kind {
+            EventKind::UserMessage {
+                id, queued: true, ..
+            } => Some(*id),
+            _ => None,
+        });
+        ids.collect()
+    }
+
     #[tokio::test]
-    async fn an_agent_that_can_be_steered_hears_at_once() {
+    async fn a_working_agent_hears_between_two_tool_calls() {
         let mut bench = Bench::new();
         bench.fake.0.lock().unwrap().steerable = true;
         let thread = bench.thread("one").await;
         bench.started().await;
+        bench.fake.say(step("a", StepStatus::Running));
         bench.tell(thread, "two").await;
-        bench.worker.rename(thread, "Renamed".into()).await.unwrap();
-        assert_eq!(bench.fake.heard(), ["send one", "steer two"]);
+        bench.tell(thread, "three").await;
+        assert_eq!(bench.fake.heard(), ["send one"], "it's in a tool call");
+        let ids = queued(&bench.worker.after(thread, 0, 100).unwrap());
+        assert_eq!(ids.len(), 2);
+        bench.fake.say(step("a", StepStatus::Done));
+        let messages = ids.clone();
+        bench
+            .until(|kind| {
+                *kind
+                    == EventKind::Delivered {
+                        messages: messages.clone(),
+                    }
+            })
+            .await;
+        assert_eq!(bench.fake.heard(), ["send one", "steer two+three"]);
+        let late = bench.worker.remove(thread, ids[0]).await;
+        assert!(matches!(late, Err(WorkerError::Taken)));
         bench.fake.say(finished(TurnEnd::Finished));
         bench
             .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
             .await;
         bench.worker.rename(thread, "Again".into()).await.unwrap();
         assert_eq!(bench.fake.heard().len(), 2, "not sent a second time");
+    }
+
+    #[tokio::test]
+    async fn a_queued_message_can_be_changed_or_taken_back() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        for text in ["two", "three", "four"] {
+            bench.tell(thread, text).await;
+        }
+        let ids = queued(&bench.worker.after(thread, 0, 100).unwrap());
+        let worker = &bench.worker;
+        let better = vec![Block::text("two, but better")];
+        worker.edit(thread, ids[0], better).await.unwrap();
+        worker.remove(thread, ids[1]).await.unwrap();
+        assert!(worker.remove(thread, ids[1]).await.is_err());
+        // It's in the log, so a restart changes nothing.
+        bench.restart();
+        bench.started().await;
+        let heard = bench.fake.heard();
+        assert_eq!(heard, ["send one", "send two, but better+four"]);
+        let worker = &bench.worker;
+        let all_gone = worker.edit(thread, ids[2], vec![Block::text("x")]).await;
+        assert!(matches!(all_gone, Err(WorkerError::Taken)));
+    }
+
+    fn wait(text: &str) -> Wait {
+        Wait {
+            id: WaitId::new(now_ms()),
+            what: meh_proto::event::Awaited::Checks,
+            text: text.to_owned(),
+            until_ms: now_ms() + 60_000,
+        }
+    }
+
+    fn over(wait: &Wait) -> Over {
+        Over {
+            id: wait.id,
+            end: WaitEnd::Happened,
+            note: format!("{} is over.", wait.text),
+            detail: format!("{} came", wait.text),
+        }
+    }
+
+    #[tokio::test]
+    async fn waits_that_end_together_start_one_turn() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        let waits = ["a", "b", "c"].map(wait);
+        for wait in &waits {
+            bench.worker.wait(thread, wait.clone()).await.unwrap();
+        }
+        bench.fake.say(finished(TurnEnd::Finished));
+        let idle = bench
+            .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+            .await;
+        assert_eq!(idle.mark(), Mark::Waiting);
+        bench.restart();
+        let waiting = bench.worker.summary(thread).unwrap().waits;
+        assert_eq!(waiting, waits, "they outlast mehd");
+        bench.worker.cancel_wait(thread, waits[2].id).await.unwrap();
+        let ends = waits.iter().map(over).collect();
+        bench.worker.waits_over(thread, ends).await.unwrap();
+        bench.started().await;
+        let heard = bench.fake.heard();
+        assert_eq!(heard.len(), 2);
+        assert!(heard[1].ends_with("+a came\n\nb came"), "{heard:?}");
+        assert!(heard[1].contains("wait for c anymore"), "{heard:?}");
+        assert_eq!(bench.worker.summary(thread).unwrap().waits, []);
+    }
+
+    #[tokio::test]
+    async fn a_wait_that_ends_during_a_turn_is_heard_in_it() {
+        let mut bench = Bench::new();
+        bench.fake.0.lock().unwrap().steerable = true;
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        let wait = wait("a");
+        bench.worker.wait(thread, wait.clone()).await.unwrap();
+        bench
+            .worker
+            .waits_over(thread, vec![over(&wait)])
+            .await
+            .unwrap();
+        assert_eq!(bench.fake.heard(), ["send one"]);
+        bench.worker.tool_done(thread).await.unwrap();
+        let expected = "steer <meh-note>\na came\n</meh-note>";
+        assert_eq!(bench.fake.heard()[1..], [expected]);
+        assert_eq!(bench.worker.local(thread).unwrap().nudge, None);
     }
 
     #[tokio::test]
@@ -1925,44 +2279,37 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_tools_question_gets_its_answer_or_is_withdrawn() {
+    async fn a_tools_question_is_answered_with_a_message() {
         let mut bench = Bench::new();
         let thread = bench.thread("one").await;
         bench.started().await;
-        let ask = |worker: Worker| async move {
-            worker
-                .ask_user(thread, "Which?".into(), vec!["A".into()], Some(0))
-                .await
+        let ask = || {
+            let (question, choices) = ("Which?".to_owned(), vec!["A".to_owned()]);
+            bench.worker.ask_user(thread, question, choices, Some(0))
         };
-        let waiting = tokio::spawn(ask(bench.worker.clone()));
-        let asked = bench
-            .until(|kind| matches!(kind, EventKind::Asked { .. }))
-            .await;
+        ask().await.unwrap();
+        let asked = bench.worker.summary(thread).unwrap();
         assert_eq!(asked.mark(), Mark::NeedsYou);
-        let second = ask(bench.worker.clone()).await;
-        assert!(matches!(second, Err(WorkerError::AlreadyAsking)));
+        assert!(matches!(ask().await, Err(WorkerError::AlreadyAsking)));
+        let question = asked.question.unwrap();
         let device = DeviceId::new(1);
-        bench
-            .worker
-            .answer(thread, asked.question.unwrap(), "A".into(), device)
-            .await
-            .unwrap();
-        assert_eq!(waiting.await.unwrap().unwrap(), "A");
-        assert_eq!(
-            bench.fake.heard(),
-            ["send one"],
-            "the tool returns it, not the agent's own way"
-        );
+        let answer = || bench.worker.answer(thread, question, "A".into(), device);
+        answer().await.unwrap();
+        assert!(answer().await.is_err(), "only once");
+        assert_eq!(bench.fake.heard(), ["send one"], "it's still busy");
+        bench.fake.say(finished(TurnEnd::Finished));
+        bench.started().await;
+        let expected = "send The person answered your question \"Which?\": A";
+        assert_eq!(bench.fake.heard()[1], expected);
 
-        let waiting = tokio::spawn(ask(bench.worker.clone()));
-        bench
-            .until(|kind| matches!(kind, EventKind::Asked { .. }))
-            .await;
+        let (question, choices) = ("And?".to_owned(), vec![]);
+        let ask = bench.worker.ask_user(thread, question, choices, None);
+        ask.await.unwrap();
         bench.worker.interrupt(thread).await.unwrap();
-        assert!(matches!(
-            waiting.await.unwrap(),
-            Err(WorkerError::Withdrawn)
-        ));
+        let stopped = bench
+            .until(|kind| *kind == finished(TurnEnd::Interrupted))
+            .await;
+        assert_eq!(stopped.mark(), Mark::Idle, "stopping withdraws it");
     }
 
     #[tokio::test]
@@ -1977,53 +2324,44 @@ mod tests {
             });
         }
         // Asked before the worker has taken in any of it.
-        let worker = bench.worker.clone();
+        let ask = bench.worker.ask_user(thread, "Which?".into(), vec![], None);
+        ask.await.unwrap();
         let mut said = 0;
-        tokio::select! {
-            biased;
-            _ = worker.ask_user(thread, "Which?".into(), vec![], None) => unreachable!(),
-            _ = bench.until(|kind| {
+        bench
+            .until(|kind| {
                 said += usize::from(matches!(kind, EventKind::AgentMessage { .. }));
                 matches!(kind, EventKind::Asked { .. })
-            }) => {}
-        }
+            })
+            .await;
         assert_eq!(said, 30);
     }
 
-    /// Codex lets a slow tool run on by itself, and may end its turn meanwhile.
     #[tokio::test]
     async fn a_question_outlives_a_turn_that_finished() {
         let mut bench = Bench::new();
         let thread = bench.thread("one").await;
         bench.started().await;
-        let ask = |worker: Worker| async move {
-            let choices = vec!["A".into()];
-            worker
-                .ask_user(thread, "Which?".into(), choices, None)
-                .await
-        };
-        let first = tokio::spawn(ask(bench.worker.clone()));
-        let is_asked = |kind: &EventKind| matches!(kind, EventKind::Asked { .. });
-        bench.until(is_asked).await;
-        bench.fake.say(finished(TurnEnd::Finished));
         let is_over = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });
-        assert_eq!(bench.until(is_over).await.mark(), Mark::NeedsYou);
-        assert!(first.await.unwrap().is_err());
-
-        // It can ask again, in place of the last one.
-        let second = tokio::spawn(ask(bench.worker.clone()));
-        let question = bench.until(is_asked).await.question.unwrap();
-        assert!(!second.is_finished());
-        bench.fake.say(finished(TurnEnd::Finished));
-        bench.until(is_over).await;
+        // The second time, it asks again in place of the last one.
+        for question in ["Which?", "Which one?"] {
+            let choices = vec!["A".into()];
+            let ask = bench
+                .worker
+                .ask_user(thread, question.into(), choices, None);
+            ask.await.unwrap();
+            bench.fake.say(finished(TurnEnd::Finished));
+            assert_eq!(bench.until(is_over).await.mark(), Mark::NeedsYou);
+        }
+        bench.restart();
+        let question = bench.worker.summary(thread).unwrap().question.unwrap();
         let device = DeviceId::new(1);
         let answer = |id| bench.worker.answer(thread, id, "A".into(), device);
         answer(question).await.unwrap();
         assert!(answer(question).await.is_err());
         bench.started().await;
         assert_eq!(
-            bench.fake.heard(),
-            ["send one", "send The person answered your question: A"]
+            bench.fake.heard()[1..],
+            ["send The person answered your question \"Which one?\": A"]
         );
         assert_eq!(bench.worker.summary(thread).unwrap().mark(), Mark::Running);
     }

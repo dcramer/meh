@@ -6,6 +6,7 @@
 
 use crate::{
     desk::{Answer, Desk, blocking, log_error, say},
+    follow::awaits,
     worker::WorkerError,
     worktree,
 };
@@ -161,7 +162,7 @@ impl Desk {
             summary,
         } = finished;
         let own = self.worker().summary(parent).map_err(say)?;
-        if !own.running {
+        if !own.running && !awaits(&own, thread) {
             let project = self.worker().project(parent).map_err(say)?;
             let listed = self.project_threads(project).await?.remove(&thread);
             let work = match &listed {

@@ -19,6 +19,9 @@ const request = (method, params) =>
   });
 
 const folders = new Map();
+/** What was said to a thread while it worked. */
+const heard = new Map();
+const stopped = new Set();
 let made = 0;
 
 async function turn(thread, words) {
@@ -32,47 +35,100 @@ async function turn(thread, words) {
     }
     message({ type: 'assistant', message: { id, content: [{ type: 'text', text }] } });
   };
+  const think = async (ms) => {
+    message({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'thinking' } } });
+    await wait(ms);
+  };
+  /** Until then, or until it's stopped. */
+  const wait = async (ms) => {
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) if (stopped.delete(thread)) throw 'stopped';
+  };
+  const todo = async (...status) => {
+    const names = ['Read the code', 'Fix `add`', 'Run the tests'];
+    const todos = names.map((content, at) => ({ content, status: status[at], activeForm: content }));
+    await step('TodoWrite', { todos }, 'ok', 10);
+  };
+  const tool = (name, args) => request('tool', { thread, name, arguments: args }).catch(console.error);
   const step = async (name, input, content, ms) => {
     const id = `toolu_${++made}`;
     message({ type: 'assistant', message: { id: `msg_${made}`, content: [{ type: 'tool_use', id, name, input }] } });
-    await sleep(ms);
+    await wait(ms);
     const result = { type: 'tool_result', tool_use_id: id, content };
     message({ type: 'user', message: { role: 'user', content: [result] }, tool_use_result: {} });
+    await request('steer', { thread, when: 'after', tool: name, input }).catch(console.error);
+    for (const _ of heard.get(thread) ?? []) await say('Noted. I\'ll keep that in mind.');
+    heard.delete(thread);
   };
   const end = (more) =>
     message({ type: 'result', subtype: 'success', is_error: false, result: 'ok', usage: { input_tokens: 1200, output_tokens: 340 }, ...more });
 
   const what = kind(words);
-  await say("I'll look at how it's done now.");
-  if (what === 'quick') return end();
-  if (what === 'fail') return end({ is_error: true, result: 'Overloaded' });
-  if (what === 'long') {
-    for (const text of long) {
-      await step('Read', { file_path: 'calc.py' }, 'def add(a, b):\n    return a - b\n', 100);
-      await say(text);
+  try {
+    if (/answered your question/.test(words)) {
+      await say('On it.');
+      await todo('completed', 'in_progress', 'pending');
+      fix(folders.get(thread));
+      await step('Edit', { file_path: 'calc.py', old_string: 'a - b', new_string: 'a + b' }, 'The file calc.py has been updated.', 700);
+      await todo('completed', 'completed', 'in_progress');
+      await step('Bash', { command: 'python3 -m unittest' }, 'OK', 1000);
+      await todo('completed', 'completed', 'completed');
+      await say('Done. `add` adds now, and the tests pass.');
+      return end();
     }
-    return end();
-  }
-  if (what === 'huge') {
-    for (let at = 1; at <= 300; at++) {
-      const data = at % 5 ? null : picture(at / 5);
-      const seen = data && [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data } }];
-      await step('Read', { file_path: data ? `screen-${at}.png` : `part-${at}.py` }, seen ?? 'x = 1\n'.repeat(40), 5);
-      if (at % 5 === 0) await say(`That was part ${at}.`);
+    if (/were waiting for/.test(words)) {
+      await say('The wait is over, and there is nothing left to do.');
+      return end();
     }
-    return end();
+    await think(400);
+    await say("I'll look at how it's done now.");
+    if (what === 'quick') return end();
+    if (what === 'fail') return end({ is_error: true, result: 'Overloaded' });
+    if (what === 'wait') {
+      await tool('wait', { for: 'time', minutes: /\bshort\b/i.test(words) ? 0.1 : 40 });
+      await say("I'll carry on when it's over.");
+      return end();
+    }
+    if (what === 'reply') {
+      await step('Read', { file_path: 'calc.py' }, 'def add(a, b):\n    return a - b\n', 300);
+      await tool('reply', { message: '`add` **subtracts**. It takes `b` away from `a`, so `add(1, 2)` gives -1.' });
+      await say('I told the person what I found, and nothing is left to do.');
+      return end();
+    }
+    if (what === 'long') {
+      for (const text of long) {
+        await step('Read', { file_path: 'calc.py' }, 'def add(a, b):\n    return a - b\n', 100);
+        await say(text);
+      }
+      return end();
+    }
+    if (what === 'pictures') {
+      await say('These are the screens as they look now.');
+      for (let at = 1; at <= 7; at++) {
+        const seen = [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: picture(at) } }];
+        await step('Read', { file_path: `screen-${at}.png` }, seen, 50);
+      }
+      await say('All seven look right.');
+      return end();
+    }
+    if (what === 'huge') {
+      for (let at = 1; at <= 300; at++) {
+        const data = at % 5 ? null : picture(at / 5);
+        const seen = data && [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data } }];
+        await step('Read', { file_path: data ? `screen-${at}.png` : `part-${at}.py` }, seen ?? 'x = 1\n'.repeat(40), 5);
+        if (at % 5 === 0) await say(`That was part ${at}.`);
+      }
+      return end();
+    }
+    await todo('in_progress', 'pending', 'pending');
+    await step('Read', { file_path: 'calc.py' }, 'def add(a, b):\n    return a - b\n', 500);
+    await step('Bash', { command: 'python3 -m unittest' }, 'FAILED (failures=1)', what === 'slow' ? 600_000 : 1000);
+    await say('`add` subtracts. I can fix it in place or write it again.');
+    await tool('ask_user', { question: 'Should I fix `add` in place?', choices: ['Fix it in place', 'Write it again'], pick: 0 });
+    end();
+  } catch (cause) {
+    if (cause !== 'stopped') throw cause;
+    end({ subtype: 'error_during_execution', is_error: true });
   }
-  await step('Read', { file_path: 'calc.py' }, 'def add(a, b):\n    return a - b\n', 500);
-  await step('Bash', { command: 'python3 -m unittest' }, 'FAILED (failures=1)', what === 'slow' ? 600_000 : 1000);
-  await say('`add` subtracts. I can fix it in place or write it again.');
-  const question = { question: 'Should I fix `add` in place?', choices: ['Fix it in place', 'Write it again'], pick: 0 };
-  await request('tool', { thread, name: 'ask_user', arguments: question }).catch(console.error);
-  await say('On it.');
-  fix(folders.get(thread));
-  await step('Edit', { file_path: 'calc.py', old_string: 'a - b', new_string: 'a + b' }, 'The file calc.py has been updated.', 700);
-  await step('Bash', { command: 'python3 -m unittest' }, 'OK', 1000);
-  await say('Done. `add` adds now, and the tests pass.');
-  end();
 }
 
 const methods = {
@@ -81,10 +137,18 @@ const methods = {
     return {};
   },
   send({ thread, content }) {
+    stopped.delete(thread);
     turn(thread, JSON.stringify(content));
     return {};
   },
-  interrupt: () => ({}),
+  steer({ thread, content }) {
+    heard.set(thread, [...(heard.get(thread) ?? []), content]);
+    return {};
+  },
+  interrupt({ thread }) {
+    stopped.add(thread);
+    return {};
+  },
   stop: () => ({}),
   ask: ({ prompt }) => title(prompt),
   inspect: () => ({

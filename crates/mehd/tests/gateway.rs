@@ -928,9 +928,24 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         "it starts from the parent's commits"
     );
 
-    let waited = use_tool("thread_wait", json!({"threads": [child]}))
+    // It may be over by the time it's asked, or come later as a message.
+    tokio::spawn(here.clone().watch_waits());
+    let waited = use_tool("wait", json!({"for": "threads", "threads": [child]}))
         .await
         .unwrap();
+    let waited = if waited.contains("End your turn now") {
+        // Its agent repeats what it hears.
+        let said = || here.worker().last_message(parent).unwrap().unwrap();
+        soon(async {
+            while !said().contains("You were waiting for \"Train it\".") {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        said()
+    } else {
+        waited
+    };
     assert!(
         waited.contains(
             "finished. It runs on gpu-01. Its commits are here as computers/gpu-01/train-it."

@@ -35,6 +35,7 @@ These act for the thread they're run in. [Agent tools](/docs/agent-tools/) says 
 
 ```sh
 meh ask "Which branch?" -c main -c release --pick 1
+meh reply "The race is fixed. Both tests pass"
 meh notify "Tests pass, starting on the docs"
 meh show results.csv --title "Before and after"
 meh preview http://localhost:$PORT
@@ -43,7 +44,8 @@ meh pr open --title "Fix login race" --body "…"
 meh pr status
 
 meh thread start "Write a race test" --on gpu
-meh thread wait <thread>
+meh wait threads <thread>
+meh wait checks --minutes 30
 meh thread read <thread>
 meh thread send <thread> "Use the new helper"
 meh thread stop <thread>

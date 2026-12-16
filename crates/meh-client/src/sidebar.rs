@@ -171,6 +171,10 @@ fn detail(index: &Index, listed: &Listed) -> String {
             "paused".into()
         };
     }
+    if summary.mark() == Mark::Waiting {
+        let first = summary.waits.iter().map(|wait| wait.until_ms).min();
+        return format!("until {}", words::clock(first.unwrap_or_default()));
+    }
     summary
         .pr
         .as_ref()
@@ -380,6 +384,8 @@ pub(crate) mod tests {
             archived: None,
             archived_at_ms: None,
             restored: false,
+            due: false,
+            waits: vec![],
         }
     }
 

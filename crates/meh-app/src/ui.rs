@@ -110,6 +110,7 @@ pub fn mark(mark: Mark, id: impl Into<ElementId>, look: &Look) -> AnyElement {
         Mark::Failed => small("x", look.failed),
         Mark::Done => small("check", look.faint),
         Mark::Paused => small("pause", look.faint),
+        Mark::Waiting => small("clock", look.faint),
         Mark::Idle => div().into_any_element(),
     }
 }
@@ -129,6 +130,7 @@ pub fn live_mark(
         Mark::Failed => ("x", look.failed),
         Mark::Done => ("check", look.faint),
         Mark::Paused => ("pause", look.faint),
+        Mark::Waiting => ("clock", look.faint),
         Mark::Running | Mark::Idle => ("", look.running),
     };
     let news = news.of(id.clone(), mark as u8, motion::SLOW, cx);

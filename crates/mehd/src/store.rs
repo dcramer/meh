@@ -7,7 +7,7 @@ use crate::worktree::Worktree;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_link::shared::Setup;
 use meh_proto::{
-    content::{Block, Data, INLINE_LIMIT},
+    content::{Block, Data, INLINE_LIMIT, Size},
     event::{Event, EventKind, Usage},
     id::{BlobId, ProjectId, ThreadId},
     thread::{ApplyError, Summary},
@@ -224,6 +224,7 @@ impl Store {
             kind,
         };
         summary.apply(&event)?;
+        measure(&mut event);
         lift(&tx, thread, &mut event)?;
         insert_event(&tx, thread, &event)?;
         tx.execute(
@@ -249,19 +250,24 @@ impl Store {
         rows.map(|body| Ok(serde_json::from_str(&body?)?)).collect()
     }
 
-    /// The last thing the agent said.
+    /// The last thing the agent said, or what it replied with if it did (RP2).
     pub fn last_message(&self, thread: ThreadId) -> Result<Option<String>> {
         let mut query = self.db.prepare_cached(
             "SELECT body FROM events
-             WHERE thread = ?1 AND body ->> '$.kind' = 'agent_message'
-             ORDER BY seq DESC LIMIT 1",
+             WHERE thread = ?1 AND body ->> '$.kind' IN ('agent_message', 'replied')
+             ORDER BY body ->> '$.kind' = 'replied' AND seq > coalesce((
+                 SELECT max(seq) FROM events
+                 WHERE thread = ?1 AND body ->> '$.kind' = 'turn_started'
+             ), 0) DESC, seq DESC LIMIT 1",
         )?;
         let body = query
             .query_row([thread.to_string()], |row| row.get::<_, String>(0))
             .optional()?;
         let Some(body) = body else { return Ok(None) };
         let event: Event = serde_json::from_str(&body)?;
-        let EventKind::AgentMessage { content, .. } = event.kind else {
+        let (EventKind::AgentMessage { content, .. } | EventKind::Replied { content, .. }) =
+            event.kind
+        else {
             return Ok(None);
         };
         let text = content.into_iter().filter_map(|block| match block {
@@ -269,6 +275,18 @@ impl Store {
             _ => None,
         });
         Ok(Some(text.collect::<Vec<_>>().join("\n")))
+    }
+
+    /// The last thing the agent asked.
+    pub fn question(&self, thread: ThreadId) -> Result<Option<String>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT body ->> '$.question' FROM events
+             WHERE thread = ?1 AND body ->> '$.kind' = 'asked'
+             ORDER BY seq DESC LIMIT 1",
+        )?;
+        Ok(query
+            .query_row([thread.to_string()], |row| row.get(0))
+            .optional()?)
     }
 
     /// When each turn ended, and what it used (US1).
@@ -419,16 +437,39 @@ fn data(block: &mut Block) -> Option<(&str, &mut Data)> {
     }
 }
 
+fn content(kind: &mut EventKind) -> &mut [Block] {
+    match kind {
+        EventKind::UserMessage { content, .. }
+        | EventKind::MessageEdited { content, .. }
+        | EventKind::AgentMessage { content, .. }
+        | EventKind::Replied { content, .. }
+        | EventKind::Shown { content, .. } => content,
+        EventKind::Step(step) => &mut step.result,
+        _ => &mut [],
+    }
+}
+
+/// How big each picture is, while its bytes are still here (TR12).
+fn measure(event: &mut Event) {
+    for block in content(&mut event.kind) {
+        if let Block::Image {
+            data: Data::Base64(base64),
+            size: size @ None,
+            ..
+        } = block
+        {
+            // A photo can hold a preview of itself before its size, but not a bigger one.
+            let start = base64.len().min(400 * 1024) / 4 * 4;
+            let bytes = STANDARD.decode(base64.get(..start).unwrap_or_default());
+            *size = bytes.ok().and_then(|bytes| Size::of_image(&bytes));
+        }
+    }
+}
+
 /// Store what's too big to send with the event as a blob. Apps ask for one when it's
 /// shown (TC5).
 fn lift(db: &Connection, thread: ThreadId, event: &mut Event) -> Result<()> {
-    let content = match &mut event.kind {
-        EventKind::UserMessage { content, .. }
-        | EventKind::AgentMessage { content, .. }
-        | EventKind::Shown { content, .. } => content,
-        EventKind::Step(step) => &mut step.result,
-        _ => return Ok(()),
-    };
+    let content = content(&mut event.kind);
     for (mime, data) in content.iter_mut().filter_map(data) {
         let (bytes, text) = match &*data {
             Data::Text(text) if text.len() > INLINE_LIMIT => (text.clone().into_bytes(), true),
@@ -621,10 +662,12 @@ mod tests {
                     mime: "image/png".into(),
                     data: Data::Base64(STANDARD.encode(picture)),
                     name: None,
+                    size: None,
                 },
                 Block::text("x".repeat(20_000)),
             ],
             device: None,
+            queued: false,
         }
     }
 
@@ -669,6 +712,44 @@ mod tests {
         let small = seen(b"small");
         let (event, _) = store.append(thread, 3, small.clone()).unwrap();
         assert_eq!(event.kind, small, "small ones travel along");
+    }
+
+    #[test]
+    fn a_picture_says_how_big_it_is_once_its_bytes_are_elsewhere() {
+        let mut store = Store::in_memory().unwrap();
+        let (thread, _) = with_thread(&mut store);
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x05\0\0\0\x03\x20".to_vec();
+        png.resize(500_000, 7);
+        let (event, _) = store.append(thread, 2, seen(&png)).unwrap();
+        lifted(&event);
+        let (width, height) = (1280, 800);
+        let expected = Some(Size { width, height });
+        assert!(matches!(&content(&event)[0], Block::Image { size, .. } if *size == expected));
+    }
+
+    #[test]
+    fn a_reply_is_what_it_said_whatever_it_wrote_after() {
+        let mut store = Store::in_memory().unwrap();
+        let (thread, _) = with_thread(&mut store);
+        let mut at = 1;
+        let mut log = |kind| {
+            at += 1;
+            store.append(thread, at, kind).unwrap();
+            store.last_message(thread).unwrap()
+        };
+        let id = MessageId::new(1);
+        let say = |text: &str| EventKind::AgentMessage {
+            id,
+            content: vec![Block::text(text)],
+        };
+        let content = vec![Block::text("It's fixed.")];
+        log(EventKind::TurnStarted);
+        assert_eq!(log(say("Looking")).unwrap(), "Looking");
+        let reply = EventKind::Replied { id, content };
+        assert_eq!(log(reply).unwrap(), "It's fixed.");
+        assert_eq!(log(say("Done.")).unwrap(), "It's fixed.");
+        log(EventKind::TurnStarted);
+        assert_eq!(log(say("Next")).unwrap(), "Next");
     }
 
     #[test]

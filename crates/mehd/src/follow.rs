@@ -8,8 +8,9 @@ use crate::{
 use meh_link::api::Finished;
 use meh_proto::{
     content::Block,
-    event::{Event, EventKind, TurnEnd},
+    event::{Awaited, Event, EventKind, TurnEnd, Wait},
     id::ThreadId,
+    thread::Summary,
 };
 use tokio::sync::broadcast::error::RecvError;
 
@@ -82,9 +83,11 @@ impl Desk {
             });
             return Ok(());
         }
-        // A running parent is already waiting for it, or can ask. An idle one hears
+        // One that waits for it hears when the wait is over, and a running one can ask. Any
+        // other hears
         // with your next message (JS5).
-        if !self.worker().summary(parent)?.running {
+        let own = self.worker().summary(parent)?;
+        if !own.running && !awaits(&own, thread) {
             self.worker()
                 .note(
                     parent,
@@ -115,6 +118,12 @@ impl Desk {
             None => Err(format!("the model answered {title:?}")),
         }
     }
+}
+
+/// Whether a thread hears about another one's end by waiting for it.
+pub fn awaits(summary: &Summary, other: ThreadId) -> bool {
+    let its = |wait: &Wait| matches!(&wait.what, Awaited::Threads { threads } if threads.contains(&other));
+    summary.waits.iter().any(its)
 }
 
 fn text(content: &[Block]) -> impl Iterator<Item = &str> {

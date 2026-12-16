@@ -15,7 +15,7 @@ use meh_proto::{
     content::Block,
     event::{Event, Live, ModelChoice},
     hlc::Stamp,
-    id::{BlobId, DeviceId, ProfileId, ProjectId, QuestionId, ThreadId},
+    id::{BlobId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
     profile::{Account, Harness, Model},
     quota::Reading,
     thread::Summary,
@@ -275,6 +275,19 @@ pub struct StartThread {
 pub enum ThreadCommand {
     Send {
         content: Vec<Block>,
+    },
+    /// Change a message the agent hasn't taken yet (TR13).
+    Edit {
+        message: MessageId,
+        content: Vec<Block>,
+    },
+    /// Don't send it after all.
+    Remove {
+        message: MessageId,
+    },
+    /// Stop waiting for something (WT3).
+    CancelWait {
+        wait: WaitId,
     },
     Interrupt,
     Answer {

@@ -378,8 +378,12 @@ impl Agent for Claude {
         })
     }
 
-    fn steer<'a>(&'a self, _: &'a [Block]) -> Reply<'a, ()> {
-        Box::pin(async { Err("Claude Code takes new messages between turns".to_owned()) })
+    fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, ()> {
+        Box::pin(async move {
+            let params = json!({"thread": self.thread, "content": input(content)});
+            let steered = self.peer.request("steer", params).await;
+            steered.map(drop).map_err(|e| e.to_string())
+        })
     }
 
     fn interrupt(&self) -> Reply<'_, ()> {

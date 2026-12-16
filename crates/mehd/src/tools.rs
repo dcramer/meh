@@ -6,35 +6,27 @@
 
 use crate::{
     adapter::{Host, Work},
-    desk::{Desk, new_thread, say},
-    github,
+    desk::{Desk, log_error, new_thread, say},
+    github, now_ms,
     proxy::Refusal,
     traced,
-    worker::{Update, first_title},
+    worker::first_title,
 };
 use meh_link::{
-    api::{Ask as AskGateway, Listed, StartThread, ThreadCommand, Threads, family},
+    api::{Ask as AskGateway, Listed, StartThread, ThreadCommand, family},
     place,
     shared::Where,
 };
 use meh_proto::{
     content::{Block, Data},
     event::{EventKind, ModelChoice},
-    id::{DeviceId, ThreadId},
+    id::{DeviceId, MessageId, ThreadId},
     thread::{Mark, Summary},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{
-    sync::{Arc, OnceLock},
-    time::Duration,
-};
-use tokio::sync::broadcast::error::RecvError;
+use std::sync::{Arc, OnceLock};
 use tracing::Instrument;
-
-const LONGEST_WAIT: Duration = Duration::from_secs(60 * 60);
-/// How often to look at a thread on another computer while waiting for it.
-const LOOK: Duration = Duration::from_secs(3);
 
 /// Kept short: every agent reads all of these (MT5).
 pub fn definitions() -> Value {
@@ -72,13 +64,15 @@ pub fn definitions() -> Value {
             &["thread", "message"],
         ),
         tool(
-            "thread_wait",
-            "Wait until all these threads are finished, or any of them needs the person.",
+            "wait",
+            "Wait for threads, your pull request's checks or review, or some time. Returns at once: \
+             end your turn, and what happens comes as your next message. Never poll or sleep.",
             json!({
-                "threads": {"type": "array", "items": thread},
-                "timeout_seconds": {"type": "number", "description": "Default 600, at most 3600"},
+                "for": {"type": "string", "enum": ["threads", "checks", "review", "time"]},
+                "threads": {"type": "array", "items": thread, "description": "All of these"},
+                "minutes": {"type": "number", "description": "How long at most, or for time, how long. Default 60, at most 1440"},
             }),
-            &["threads"],
+            &["for"],
         ),
         tool(
             "thread_read",
@@ -103,14 +97,21 @@ pub fn definitions() -> Value {
         ),
         tool(
             "ask_user",
-            "Ask the person to decide something only they can, and wait for the answer. It may \
-             take hours. Never ask for passwords or keys.",
+            "Ask the person to decide something only they can. Returns at once: the answer comes as \
+             a message, maybe hours later. Never ask for passwords or keys.",
             json!({
                 "question": text("One question, with what they need to know to answer it"),
                 "choices": {"type": "array", "items": {"type": "string"}, "description": "Up to 9"},
                 "pick": {"type": "integer", "description": "Index of the choice you'd make"},
             }),
             &["question"],
+        ),
+        tool(
+            "reply",
+            "Give the person your answer. They see replies first, and the rest of what you write \
+             only if they look. Without one, your last message is your answer.",
+            json!({"message": text("What they need to know, in Markdown")}),
+            &["message"],
         ),
         tool(
             "notify",
@@ -188,12 +189,6 @@ struct Send {
 }
 
 #[derive(Deserialize)]
-struct Wait {
-    threads: Vec<ThreadId>,
-    timeout_seconds: Option<f64>,
-}
-
-#[derive(Deserialize)]
 struct Ask {
     question: String,
     #[serde(default)]
@@ -215,12 +210,14 @@ struct Open {
     draft: Option<bool>,
 }
 
-fn state(summary: &Summary) -> &'static str {
+pub fn state(summary: &Summary) -> &'static str {
     match summary.mark() {
+        Mark::Idle | Mark::Failed | Mark::Done if summary.due => "about to start",
         Mark::NeedsYou => "waiting for the person",
         Mark::Running => "running",
         Mark::Failed => "failed",
         Mark::Paused => "paused until its usage limit resets",
+        Mark::Waiting => "waiting for something, and then it carries on",
         Mark::Done => "merged",
         Mark::Idle => "finished",
     }
@@ -270,7 +267,7 @@ impl Tools {
                 }
                 Ok("Sent.".to_owned())
             }
-            "thread_wait" => wait(desk, thread, read(arguments)?).await,
+            "wait" => desk.begin_wait(thread, read(arguments)?).await,
             "thread_read" => {
                 let One {
                     thread: which,
@@ -326,7 +323,24 @@ impl Tools {
                 worker
                     .ask_user(thread, question, choices, pick)
                     .await
-                    .map_err(say)
+                    .map_err(say)?;
+                Ok(
+                    "Asked. The answer comes as a message. End your turn if nothing else is left \
+                    to do."
+                        .to_owned(),
+                )
+            }
+            "reply" => {
+                let text = arguments["message"].as_str().ok_or("message is missing")?;
+                if text.trim().is_empty() {
+                    return Err("a reply can't be empty".to_owned());
+                }
+                let kind = EventKind::Replied {
+                    id: MessageId::new(now_ms()),
+                    content: vec![Block::text(text)],
+                };
+                worker.record(thread, kind).await.map_err(say)?;
+                Ok("Sent.".to_owned())
             }
             "notify" => {
                 let text = arguments["message"]
@@ -514,6 +528,12 @@ impl Host for Arc<Tools> {
     fn steer(&self, thread: ThreadId, params: Value) -> Work<Value> {
         let tools = self.clone();
         Box::pin(async move {
+            // What you've said meanwhile goes in now, before the agent thinks on.
+            let own = params["when"] == "after" && params["helper"] != true;
+            if own && let Ok(desk) = tools.desk() {
+                let done = desk.worker().tool_done(thread).await;
+                log_error("couldn't pass on what was said", done);
+            }
             let advice = tokio::task::spawn_blocking(move || tools.advise(thread, &params)).await;
             advice.unwrap_or_else(|_| json!({}))
         })
@@ -532,10 +552,12 @@ fn patched(patch: &str) -> Vec<&str> {
     patch.lines().filter_map(path).map(str::trim).collect()
 }
 
+pub const NO_THREAD: &str = "no such thread in this project";
+
 /// A thread, if it's in the same project. An agent sees nothing else (MT1).
-async fn find(desk: &Desk, from: ThreadId, to: ThreadId) -> Result<Listed, String> {
+pub async fn find(desk: &Desk, from: ThreadId, to: ThreadId) -> Result<Listed, String> {
     // The same answer either way, so it can't find out what else exists.
-    let nothing = || "no such thread in this project".to_owned();
+    let nothing = || NO_THREAD.to_owned();
     let worker = desk.worker();
     let project = worker.project(from).map_err(say)?;
     if let Ok(its) = worker.project(to) {
@@ -557,7 +579,7 @@ async fn find(desk: &Desk, from: ThreadId, to: ThreadId) -> Result<Listed, Strin
 }
 
 /// Brings another computer's thread's commits here, and says where they are.
-async fn work(desk: &Desk, own: ThreadId, thread: ThreadId, listed: &Listed) -> String {
+pub async fn work(desk: &Desk, own: ThreadId, thread: ThreadId, listed: &Listed) -> String {
     let computer = desk.computer(listed);
     match desk.bring(own, thread, listed).await {
         Ok(branch) => format!("It runs on {computer}. Its commits are here as {branch}."),
@@ -619,7 +641,9 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
     let all = desk.project_threads(id).await?;
     let going = all
         .values()
-        .filter(|child| child.summary.parent == Some(parent) && child.summary.running);
+        .filter(|child| child.summary.parent == Some(parent))
+        // Including any still waiting for this computer to have room.
+        .filter(|child| child.summary.running || child.summary.due);
     if going.count() >= project.limits.subthreads as usize {
         let most = project.limits.subthreads;
         return Err(format!(
@@ -709,103 +733,8 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
     };
     worker.record(parent, kind).await.map_err(say)?;
     Ok(format!(
-        "Started \"{title}\"{place} as thread {thread}. Use thread_wait to wait for it."
+        "Started \"{title}\"{place} as thread {thread}. Use wait to hear when it's finished."
     ))
-}
-
-async fn wait(desk: &Desk, own: ThreadId, wait: Wait) -> Answer {
-    if wait.threads.contains(&own) {
-        return Err("a thread can't wait for itself".to_owned());
-    }
-    let mut found = Threads::new();
-    for thread in &wait.threads {
-        found.insert(*thread, find(desk, own, *thread).await?);
-    }
-    let limit = Duration::from_secs_f64(wait.timeout_seconds.unwrap_or(600.0).clamp(0.0, 3600.0));
-    let limit = limit.min(LONGEST_WAIT);
-    // Subscribed before looking, so a change in between isn't missed.
-    let mut updates = desk.worker().updates();
-    look(desk, &mut found).await?;
-    let mut in_time = true;
-    if !settled(&found) {
-        desk.worker().step_aside(own).await.map_err(say)?;
-        let until = async {
-            while !settled(&found) {
-                let away = found.values().any(|listed| listed.worker != desk.own());
-                tokio::select! {
-                    changed = changed(&mut updates, &found) => changed?,
-                    () = tokio::time::sleep(LOOK), if away => {}
-                }
-                look(desk, &mut found).await?;
-            }
-            Ok::<_, String>(())
-        };
-        match tokio::time::timeout(limit, until).await {
-            Ok(result) => result?,
-            Err(_) => in_time = false,
-        }
-    }
-    let mut lines = vec![];
-    for (thread, listed) in &found {
-        let mut line = format!(
-            "{thread} \"{}\": {}",
-            listed.summary.title,
-            state(&listed.summary)
-        );
-        if listed.worker != desk.own() && matches!(listed.summary.mark(), Mark::Idle | Mark::Done) {
-            line = format!("{line}. {}", work(desk, own, *thread, listed).await);
-        }
-        lines.push(line);
-    }
-    let lines = lines.join("\n");
-    Ok(if in_time {
-        lines
-    } else {
-        format!("Still going after {} seconds:\n{lines}", limit.as_secs())
-    })
-}
-
-/// Every one finished, or one needs the person, which nothing here can wait out.
-fn settled(found: &Threads) -> bool {
-    let marks: Vec<_> = found.values().map(|listed| listed.summary.mark()).collect();
-    let going = |mark: &Mark| matches!(mark, Mark::Running | Mark::Paused);
-    marks.contains(&Mark::NeedsYou) || !marks.iter().any(going)
-}
-
-/// See how these threads are now.
-async fn look(desk: &Desk, found: &mut Threads) -> Result<(), String> {
-    let away = found.values().find(|listed| listed.worker != desk.own());
-    // Without a gateway for a while, what was known stands. It'll be back.
-    let there = match away {
-        Some(listed) => desk
-            .project_threads(listed.project)
-            .await
-            .unwrap_or_default(),
-        None => Threads::new(),
-    };
-    for (thread, listed) in found {
-        if listed.worker == desk.own() {
-            listed.summary = desk.worker().summary(*thread).map_err(say)?;
-        } else if let Some(now) = there.get(thread) {
-            listed.clone_from(now);
-        }
-    }
-    Ok(())
-}
-
-/// Wait until something happens in one of these, here.
-async fn changed(
-    updates: &mut tokio::sync::broadcast::Receiver<Update>,
-    found: &Threads,
-) -> Result<(), String> {
-    loop {
-        match updates.recv().await {
-            Ok(Update::Event { thread, .. }) if found.contains_key(&thread) => return Ok(()),
-            Ok(Update::Gone { .. }) | Err(RecvError::Lagged(_)) => return Ok(()),
-            Ok(_) => {}
-            Err(RecvError::Closed) => return Err("mehd is stopping".to_owned()),
-        }
-    }
 }
 
 pub fn describe(desk: &Desk, thread: ThreadId, limit: usize) -> Answer {
@@ -820,7 +749,9 @@ pub fn describe(desk: &Desk, thread: ThreadId, limit: usize) -> Answer {
         for event in page {
             let (who, content) = match event.kind {
                 EventKind::UserMessage { content, .. } => ("Asked", content),
-                EventKind::AgentMessage { content, .. } => ("Said", content),
+                EventKind::AgentMessage { content, .. } | EventKind::Replied { content, .. } => {
+                    ("Said", content)
+                }
                 _ => continue,
             };
             let text = content.iter().filter_map(|block| match block {
@@ -1033,7 +964,7 @@ mod tests {
     #[test]
     fn every_tool_has_a_short_description() {
         let tools = definitions();
-        assert_eq!(tools.as_array().unwrap().len(), 13);
+        assert_eq!(tools.as_array().unwrap().len(), 14);
         for tool in tools.as_array().unwrap() {
             assert!(
                 tool["description"].as_str().unwrap().len() < 220,

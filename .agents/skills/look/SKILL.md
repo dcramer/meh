@@ -34,7 +34,10 @@ What you type decides what the pretend agents do:
 | `quick` | One sentence |
 | `long` | Headings, lists, code and a table, enough to scroll |
 | `huge` | Hundreds of steps and 60 pictures, for how fast it opens. From Claude only |
-| `slow` | A thread that keeps running |
+| `slow` | A thread that keeps running. What you say meanwhile is queued |
+| `wait` | A thread that waits 40 minutes for something. `wait short` takes 6 seconds |
+| `reply` | A reply, with the work behind it. From Claude only |
+| `pictures` | Seven pictures in one turn. From Claude only |
 | `fail` | A turn that fails |
 
 With both signed in, either may be the one a new thread starts with. `--agents claude`

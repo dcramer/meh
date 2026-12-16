@@ -169,6 +169,7 @@ impl Daemon {
             }
         }
         tokio::spawn(desk.clone().watch_prs());
+        tokio::spawn(desk.clone().watch_waits());
         tokio::spawn(desk.clone().tidy());
         tokio::spawn(desk.clone().follow());
         if let Some(installer) = installer {

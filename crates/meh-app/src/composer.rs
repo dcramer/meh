@@ -868,6 +868,7 @@ fn attach_image(name: String, format: ImageFormat, bytes: Vec<u8>) -> Attached {
         mime: format.mime_type().into(),
         data,
         name: Some(name.clone()),
+        size: None,
     };
     Attached {
         name,

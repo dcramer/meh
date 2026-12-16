@@ -101,8 +101,9 @@ fn find(folder: &Path, scope: &str, program: impl Fn(PathBuf) -> PathBuf) -> Opt
 const INSTRUCTIONS: &str = "You're working in meh, in a git worktree made for this thread. \
 Commit your work to its branch as you go, unless you're told not to. Nobody is watching live, \
 so carry on by yourself. Only when a decision is genuinely the person's to make, ask with the \
-`ask_user` tool of the MCP server `meh`, and wait for the answer. If you don't see that tool, \
-run `meh ask` in the shell.";
+`ask_user` tool of the MCP server `meh`. The answer comes as a message. If you don't see that \
+tool, run `meh ask` in the shell. To wait for checks, a review, other threads or some time, use \
+meh's `wait` tool and end your turn, and never poll or sleep.";
 
 const TITLE: &str = "You name conversations with a coding agent. You're given what was asked and \
 what came of it. Reply with a title and nothing else: at most 6 words, specific, in sentence case, \

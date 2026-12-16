@@ -724,6 +724,9 @@ impl Desk {
 
     fn set_state(&self, state: State) {
         let mut held = self.0.held.lock().unwrap();
+        if let Some(own) = state.devices.get(&self.0.own) {
+            self.0.worker.set_name(own.name.clone());
+        }
         held.state = state;
         self.match_up(&mut held);
         self.0.agents.notify_one();
@@ -768,6 +771,9 @@ impl Desk {
         let worker = &self.0.worker;
         let done = match command {
             ThreadCommand::Send { content } => worker.send(thread, content, device).await,
+            ThreadCommand::Edit { message, content } => worker.edit(thread, message, content).await,
+            ThreadCommand::Remove { message } => worker.remove(thread, message).await,
+            ThreadCommand::CancelWait { wait } => worker.cancel_wait(thread, wait).await,
             ThreadCommand::Interrupt => worker.interrupt(thread).await,
             ThreadCommand::Answer { question, answer } => {
                 worker

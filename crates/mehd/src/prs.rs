@@ -6,7 +6,7 @@ use crate::{
     worker::WorkerError,
 };
 use meh_proto::{
-    event::{Checks, EventKind, PrState},
+    event::{Awaited, Checks, EventKind, PrState},
     id::ThreadId,
     pr::{CheckState, PrDetail},
 };
@@ -104,6 +104,16 @@ impl Desk {
             return Ok(());
         };
         let news = news.join(" ");
+        // Then it hears by itself, along with everything else it waited for.
+        let waits = self.worker().summary(thread)?.waits;
+        let checks = pr.checks_state() != old.checks_state();
+        if waits.iter().any(|wait| match wait.what {
+            Awaited::Checks => checks,
+            Awaited::Review => !checks,
+            _ => false,
+        }) {
+            return Ok(());
+        }
         let failing = |pr: &PrDetail| pr.short().checks == Checks::Failing;
         if failing(pr) && !failing(&old) {
             let how = "Fix only the failures this pull request caused, and never skip a check.";
@@ -116,6 +126,7 @@ impl Desk {
 
     /// Check on every open pull request, once per repository (G2).
     async fn check_prs(&self) -> Result<bool, WorkerError> {
+        let mut waiting = false;
         let mut by_repo: HashMap<PathBuf, Vec<(ThreadId, u64)>> = HashMap::new();
         for (thread, (_, summary)) in self.worker().all()? {
             let Some(pr) = summary
@@ -124,10 +135,13 @@ impl Desk {
             else {
                 continue;
             };
+            waiting |= summary
+                .waits
+                .iter()
+                .any(|wait| matches!(wait.what, Awaited::Checks | Awaited::Review));
             let repo = self.worker().local(thread)?.repo;
             by_repo.entry(repo).or_default().push((thread, pr.number));
         }
-        let mut waiting = false;
         for (repo, threads) in by_repo {
             // A long list still has to fit in one question.
             for some in threads.chunks(20) {

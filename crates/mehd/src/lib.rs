@@ -26,6 +26,7 @@ pub mod terminal;
 pub mod tools;
 pub mod traced;
 pub mod update;
+pub mod waits;
 pub mod worker;
 pub mod worktree;
 

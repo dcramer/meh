@@ -1453,6 +1453,19 @@ may, and lends it out:
 - An API key's organization isn't shown.
 - An app opened large is a second copy that starts from the logged result.
 
+### The second version
+
+The [overview](https://claude.ai/artifact/CZegTt5Hr3facq1VAnPtXH) has the rules this was built from,
+with numbers of their own.
+
+- **The queue** is in the log. A message sent while the agent works can be edited and removed until
+  the agent takes it, in between two tool calls or when its turn ends. meh holds it until then,
+  because neither agent gives one back. An agent that's only writing hears when it's done.
+- **Asking and waiting** end a turn instead of holding it. `ask_user` returns at once, and `wait`
+  takes the place of `thread_wait`. A pull request's news comes from what mehd already asks GitHub
+  every 20 seconds.
+- **Checks** that don't show up within 90 seconds count as none.
+
 ### Where the notes don't say
 
 - The snapshot before a folder is removed (C3) is a hidden git ref, `refs/meh/<name>`.
@@ -1463,7 +1476,7 @@ may, and lends it out:
 - A thread you bring back from the archive isn't archived again until something new happens in it.
 - Deleting or restoring a thread takes its subthreads along. Deleting keeps the git branch. A
   subthread on a computer that's offline stays archived when its parent is restored.
-- Failed checks wake the agent. Other pull request news is only noted.
+- Failed checks wake the agent. Other pull request news is only noted, unless it waits for it.
 - The audit log (T12) leaves out requests that only look, and shows a stretch of typing as one line.
 - A computer or app that was removed gets a new identity when it joins again, because removal is
   final (GW12).

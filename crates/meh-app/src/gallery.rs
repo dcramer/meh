@@ -12,11 +12,12 @@ use gpui_kit::*;
 use meh_client::{pleasantries::Moment, prefs};
 use meh_proto::thread::Mark;
 
-const MARKS: [(Mark, &str); 6] = [
+const MARKS: [(Mark, &str); 7] = [
     (Mark::Running, "Running"),
     (Mark::NeedsYou, "Needs you"),
     (Mark::Failed, "Failed"),
     (Mark::Paused, "Paused"),
+    (Mark::Waiting, "Waiting"),
     (Mark::Done, "Done"),
     (Mark::Idle, "Idle"),
 ];

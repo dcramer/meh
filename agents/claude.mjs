@@ -87,6 +87,8 @@ function steering(thread) {
       when,
       tool: input.tool_name,
       input: input.tool_input,
+      // One of Claude's helpers, not Claude itself.
+      helper: Boolean(input.agent_id),
     }).catch(() => null);
     if (advice?.deny) {
       return {
@@ -105,6 +107,7 @@ function steering(thread) {
   return {
     PreToolUse: [{ hooks: [ask('before')] }],
     PostToolUse: [{ hooks: [ask('after')] }],
+    PostToolUseFailure: [{ hooks: [ask('after')] }],
   };
 }
 
@@ -170,7 +173,8 @@ function open(params) {
 /** Only the parts of a live message that apps draw. */
 function worthSending(message) {
   if (message.type !== 'stream_event') return true;
-  const { type, delta } = message.event;
+  const { type, delta, content_block: block } = message.event;
+  if (type === 'content_block_start') return block.type.endsWith('thinking');
   return type === 'message_start' || (type === 'content_block_delta' && delta.type === 'text_delta');
 }
 
@@ -225,6 +229,17 @@ const methods = {
       type: 'user',
       message: { role: 'user', content },
       parent_tool_use_id: null,
+    });
+    return {};
+  },
+
+  /** Something new for the turn that's running. Claude takes it in after its tool calls. */
+  async steer({ thread, content }) {
+    find(thread).inbox.push({
+      type: 'user',
+      message: { role: 'user', content },
+      parent_tool_use_id: null,
+      priority: 'next',
     });
     return {};
   },

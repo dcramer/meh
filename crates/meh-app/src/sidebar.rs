@@ -325,6 +325,7 @@ impl Shell {
             Mark::Failed => ", failed",
             Mark::Done => ", done",
             Mark::Paused => ", paused",
+            Mark::Waiting => ", waiting",
             Mark::Idle => "",
         };
         let own = SharedString::from(format!("menu-{key}"));

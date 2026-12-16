@@ -94,6 +94,8 @@ ids! {
     ThreadId,
     MessageId,
     QuestionId,
+    /// Something a thread waits for between turns.
+    WaitId,
     /// A large block kept on the worker that made it (TC5).
     BlobId,
 }

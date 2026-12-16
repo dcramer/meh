@@ -5,7 +5,7 @@
 
 use crate::{
     content::Block,
-    id::{DeviceId, MessageId, ProfileId, QuestionId, ThreadId},
+    id::{DeviceId, MessageId, ProfileId, QuestionId, ThreadId, WaitId},
 };
 use serde::{Deserialize, Serialize};
 
@@ -94,6 +94,57 @@ pub enum TurnEnd {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanItem {
+    pub text: String,
+    pub status: PlanStatus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanStatus {
+    Pending,
+    Doing,
+    Done,
+}
+
+/// Something a thread waits for without running (WT1).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wait {
+    pub id: WaitId,
+    #[serde(rename = "for")]
+    pub what: Awaited,
+    /// What it waits for, to follow "Waiting for", such as "checks on #482".
+    pub text: String,
+    pub until_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "what", rename_all = "snake_case")]
+pub enum Awaited {
+    /// All of them are finished, or one needs the person.
+    Threads {
+        threads: Vec<ThreadId>,
+    },
+    /// Its pull request's checks are done.
+    Checks,
+    /// Somebody reviewed or commented on its pull request.
+    Review,
+    Time,
+    /// From a newer mehd.
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitEnd {
+    Happened,
+    TooLate,
+    /// By you, or because you said something else.
+    Cancelled,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PrState {
@@ -139,11 +190,48 @@ pub enum EventKind {
         content: Vec<Block>,
         /// The app it came from. None when another thread sent it.
         device: Option<DeviceId>,
+        /// The agent was busy, so it waits until [`EventKind::Delivered`]. Until then it
+        /// can be edited and removed (TR16).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        queued: bool,
+    },
+    /// The agent took these. This is where they belong in the conversation (TR15).
+    Delivered {
+        messages: Vec<MessageId>,
+    },
+    /// One that was still waiting says something else now.
+    MessageEdited {
+        id: MessageId,
+        content: Vec<Block>,
+    },
+    /// One that was still waiting won't be sent.
+    MessageRemoved {
+        id: MessageId,
     },
     TurnStarted,
     AgentMessage {
         id: MessageId,
         content: Vec<Block>,
+    },
+    /// What the agent chose to tell you with `reply`. Whatever it writes after this is
+    /// part of its work (RP2, RP3).
+    Replied {
+        id: MessageId,
+        content: Vec<Block>,
+    },
+    /// The agent's own to-do list. A turn has one, and the latest replaces it (TR7).
+    Plan {
+        items: Vec<PlanItem>,
+    },
+    /// The agent shortened what it remembers of the conversation.
+    Compacted,
+    /// It carries on once this happens, or at `until_ms` (WT1).
+    Waiting(Wait),
+    WaitOver {
+        id: WaitId,
+        end: WaitEnd,
+        /// What happened, as a sentence.
+        note: String,
     },
     Step(Step),
     /// Something the agent chose to show with `show` or `preview`.
@@ -232,6 +320,11 @@ pub enum Live {
     Trouble {
         text: String,
     },
+    /// It's thinking, which isn't shown beyond saying so.
+    Thinking,
+    /// From a newer release.
+    #[serde(other)]
+    Unknown,
 }
 
 #[cfg(test)]
@@ -243,6 +336,7 @@ mod tests {
     fn every_kind() -> Vec<EventKind> {
         let (device, profile, thread) = (DeviceId::new(1), ProfileId::new(1), ThreadId::new(1));
         let (message, question) = (MessageId::new(1), QuestionId::new(1));
+        let wait = WaitId::new(1);
         let choice = ModelChoice {
             model: "opus".into(),
             effort: Some("high".into()),
@@ -288,6 +382,39 @@ mod tests {
                 id: message,
                 content: content(),
                 device: None,
+                queued: true,
+            },
+            EventKind::Delivered {
+                messages: vec![message],
+            },
+            EventKind::MessageEdited {
+                id: message,
+                content: content(),
+            },
+            EventKind::MessageRemoved { id: message },
+            EventKind::Replied {
+                id: message,
+                content: content(),
+            },
+            EventKind::Plan {
+                items: vec![PlanItem {
+                    text: text(),
+                    status: PlanStatus::Doing,
+                }],
+            },
+            EventKind::Compacted,
+            EventKind::Waiting(Wait {
+                id: wait,
+                what: Awaited::Threads {
+                    threads: vec![thread],
+                },
+                text: text(),
+                until_ms: 1,
+            }),
+            EventKind::WaitOver {
+                id: wait,
+                end: WaitEnd::Happened,
+                note: text(),
             },
             EventKind::TurnStarted,
             EventKind::AgentMessage {
@@ -363,9 +490,17 @@ mod tests {
                 EventKind::Archived { .. } => 18,
                 EventKind::Restored => 19,
                 EventKind::Unknown => 20,
+                EventKind::Delivered { .. } => 21,
+                EventKind::MessageEdited { .. } => 22,
+                EventKind::MessageRemoved { .. } => 23,
+                EventKind::Replied { .. } => 24,
+                EventKind::Plan { .. } => 25,
+                EventKind::Compacted => 26,
+                EventKind::Waiting(_) => 27,
+                EventKind::WaitOver { .. } => 28,
             });
         }
-        assert_eq!(seen.len(), 21, "a kind is missing from the list");
+        assert_eq!(seen.len(), 29, "a kind is missing from the list");
         kinds
     }
 
@@ -381,5 +516,16 @@ mod tests {
             let back = serde_json::from_str::<Event>(&json);
             assert_eq!(back.map_err(|e| format!("{e} in {json}")), Ok(event));
         }
+    }
+
+    #[test]
+    fn what_a_newer_release_says_is_skipped() {
+        let event = r#"{"seq": 2, "at_ms": 1, "kind": "sang", "song": "la"}"#;
+        let event: Event = serde_json::from_str(event).unwrap();
+        assert_eq!(event.kind, EventKind::Unknown);
+        let live = serde_json::from_str::<Live>(r#"{"live": "humming", "tune": 1}"#);
+        assert_eq!(live.unwrap(), Live::Unknown);
+        let what = serde_json::from_str::<Awaited>(r#"{"what": "rain", "where": "here"}"#);
+        assert_eq!(what.unwrap(), Awaited::Unknown);
     }
 }

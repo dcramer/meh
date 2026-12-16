@@ -95,7 +95,17 @@ pub enum Command {
     /// Start, message, follow and stop other threads
     #[command(subcommand)]
     Thread(Thread),
-    /// Ask the person something, and wait for the answer
+    /// Be told when something happens, instead of polling for it
+    Wait {
+        #[command(subcommand)]
+        what: Wait,
+        /// How long at most. Defaults to 60, and can be up to 1440
+        #[arg(long, global = true)]
+        minutes: Option<f64>,
+    },
+    /// Give the person your answer, in Markdown
+    Reply { message: String },
+    /// Ask the person something. The answer comes as a message
     Ask {
         question: String,
         /// A choice to offer. Repeat it for more, up to 9
@@ -160,14 +170,6 @@ pub enum Thread {
     },
     /// Send a thread a message
     Send { thread: String, message: String },
-    /// Wait until threads finish, or one needs the person
-    Wait {
-        #[arg(required = true)]
-        threads: Vec<String>,
-        /// Seconds. Defaults to 10 minutes
-        #[arg(long)]
-        timeout: Option<f64>,
-    },
     /// Read a thread's state, latest messages and changed files
     Read {
         thread: String,
@@ -182,6 +184,21 @@ pub enum Thread {
     },
     /// Stop a thread you started
     Stop { thread: String },
+}
+
+#[derive(Subcommand)]
+pub enum Wait {
+    /// Until these are finished, or one needs the person
+    Threads {
+        #[arg(required = true)]
+        threads: Vec<String>,
+    },
+    /// Until your pull request's checks are done
+    Checks,
+    /// Until somebody reviews or comments on your pull request
+    Review,
+    /// Until `--minutes` are over
+    Time,
 }
 
 #[derive(Subcommand)]
@@ -243,13 +260,6 @@ fn tool(command: &Command) -> io::Result<Option<(&'static str, Value)>> {
         Command::Thread(Thread::Send { thread, message }) => {
             ("thread_send", json!({"thread": thread, "message": message}))
         }
-        Command::Thread(Thread::Wait { threads, timeout }) => (
-            "thread_wait",
-            given([
-                ("threads", json!(threads)),
-                ("timeout_seconds", json!(timeout)),
-            ]),
-        ),
         Command::Thread(Thread::Read { thread, limit }) => (
             "thread_read",
             given([("thread", json!(thread)), ("limit", json!(limit))]),
@@ -259,6 +269,21 @@ fn tool(command: &Command) -> io::Result<Option<(&'static str, Value)>> {
             json!({"scope": if *project { "project" } else { "children" }}),
         ),
         Command::Thread(Thread::Stop { thread }) => ("thread_stop", json!({"thread": thread})),
+        Command::Wait { what, minutes } => {
+            let (what, threads) = match what {
+                Wait::Threads { threads } => ("threads", json!(threads)),
+                Wait::Checks => ("checks", Value::Null),
+                Wait::Review => ("review", Value::Null),
+                Wait::Time => ("time", Value::Null),
+            };
+            let arguments = [
+                ("for", json!(what)),
+                ("threads", threads),
+                ("minutes", json!(minutes)),
+            ];
+            ("wait", given(arguments))
+        }
+        Command::Reply { message } => ("reply", json!({"message": message})),
         Command::Ask {
             question,
             choices,
@@ -676,7 +701,7 @@ fn mcp(server: Option<String>) -> Result<(), String> {
         let method = message["method"].as_str().unwrap_or_default().to_owned();
         let params = message["params"].take();
         let (inside, send, server) = (inside.clone(), send.clone(), server.clone());
-        // ask_user can take hours, and the other tools have to keep working.
+        // One can take a while, and the other tools have to keep working.
         std::thread::spawn(move || {
             if let Some(name) = server {
                 let asked = inside.ask(
@@ -835,7 +860,9 @@ mod tests {
         let known = crate::tools::definitions();
         for line in [
             &["thread", "list"][..],
-            &["thread", "wait", "a"],
+            &["wait", "threads", "a", "b"],
+            &["wait", "checks", "--minutes", "5"],
+            &["reply", "x"],
             &["thread", "stop", "a"],
             &["thread", "read", "a"],
             &["thread", "send", "a", "b"],

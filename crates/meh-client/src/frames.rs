@@ -242,6 +242,7 @@ mod tests {
             mime: "image/png".into(),
             data: Data::Text(String::new()),
             name: name.map(str::to_owned),
+            size: None,
         };
         assert_eq!(file_name(&image(None)), "image.png");
         assert_eq!(file_name(&image(Some("shot"))), "shot.png");

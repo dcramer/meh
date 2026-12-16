@@ -6,7 +6,10 @@
 use super::{Capabilities, Output};
 use meh_proto::{
     content::{Block, Data},
-    event::{EventKind, FileChange, Live, Step, StepKind, StepStatus, TurnEnd, Usage},
+    event::{
+        EventKind, FileChange, Live, PlanItem, PlanStatus, Step, StepKind, StepStatus, TurnEnd,
+        Usage,
+    },
     id::MessageId,
     quota::Reading,
 };
@@ -17,8 +20,7 @@ use std::{
 };
 
 pub const CAPABILITIES: Capabilities = Capabilities {
-    // New messages wait for the turn to end; interrupt to redirect.
-    steer: false,
+    steer: true,
     fork: true,
     switch_model: true,
     subthreads: true,
@@ -34,6 +36,10 @@ pub struct Translator {
     /// One message can hold several texts, so Claude's ID alone isn't enough.
     writing: Option<(u64, MessageId)>,
     steps: HashMap<String, Step>,
+    /// Its to-do list, by the IDs it gives what's on it.
+    tasks: BTreeMap<u64, PlanItem>,
+    /// What it calls to change that list, until the answer says which one it was.
+    planning: HashMap<String, Value>,
     /// Claude reports running totals for the session, not for each turn.
     total: Usage,
     readings: BTreeMap<String, Reading>,
@@ -49,6 +55,8 @@ impl Translator {
             interrupting: false,
             writing: None,
             steps: HashMap::new(),
+            tasks: BTreeMap::new(),
+            planning: HashMap::new(),
             total: Usage::default(),
             readings: BTreeMap::new(),
             full: None,
@@ -92,6 +100,9 @@ impl Translator {
                 }
                 out
             }
+            Some("user") if helper.is_none() && self.planned(message).is_some() => {
+                self.plan().into_iter().collect()
+            }
             Some("user") => {
                 let blocks = message["message"]["content"]
                     .as_array()
@@ -100,6 +111,9 @@ impl Translator {
                 blocks
                     .filter_map(|b| self.step_done(b, &message["tool_use_result"]))
                     .collect()
+            }
+            Some("system") if message["subtype"] == "compact_boundary" => {
+                vec![Output::Event(EventKind::Compacted)]
             }
             Some("system") if message["subtype"] == "api_retry" => {
                 let text = super::retrying("Anthropic", message["error_status"].as_u64());
@@ -111,7 +125,98 @@ impl Translator {
         }
     }
 
+    /// Take in what a finished call did to the to-do list, if it was about that.
+    fn planned(&mut self, message: &Value) -> Option<()> {
+        let blocks = message["message"]["content"].as_array()?;
+        let mut found = None;
+        for block in blocks {
+            let id = block["tool_use_id"].as_str().unwrap_or_default();
+            let Some(input) = self.planning.remove(id) else {
+                continue;
+            };
+            found = Some(());
+            if block["is_error"] == true {
+                continue;
+            }
+            let task = &message["tool_use_result"]["task"]["id"];
+            let number = |id: &Value| {
+                id.as_str()
+                    .map_or_else(|| id.as_u64(), |id| id.parse().ok())
+            };
+            if let (Some(id), Some(subject)) = (number(task), input["subject"].as_str()) {
+                let text = subject.to_owned();
+                let status = PlanStatus::Pending;
+                self.tasks.insert(id, PlanItem { text, status });
+            }
+        }
+        found
+    }
+
+    fn plan(&self) -> Option<Output> {
+        let items: Vec<_> = self.tasks.values().cloned().collect();
+        (!items.is_empty()).then_some(Output::Event(EventKind::Plan { items }))
+    }
+
+    /// A call that only keeps the agent's to-do list. `None` if it's any other.
+    fn planning_call(&mut self, block: &Value) -> Option<Option<Output>> {
+        let input = &block["input"];
+        match block["name"].as_str()? {
+            "TodoWrite" => {
+                let todos = input["todos"].as_array().into_iter().flatten();
+                let items = todos.filter_map(|todo| {
+                    Some(PlanItem {
+                        text: todo["content"].as_str()?.to_owned(),
+                        status: plan_status(&todo["status"]),
+                    })
+                });
+                self.tasks = (0..).zip(items).collect();
+                Some(self.plan())
+            }
+            // Which one it is comes with the answer.
+            "TaskCreate" => {
+                if self
+                    .tasks
+                    .values()
+                    .all(|task| task.status == PlanStatus::Done)
+                {
+                    self.tasks.clear();
+                }
+                let id = block["id"].as_str()?.to_owned();
+                self.planning.insert(id, input.clone());
+                Some(None)
+            }
+            "TaskUpdate" => {
+                let id = input["taskId"].as_str().and_then(|id| id.parse().ok());
+                let id: u64 = id.unwrap_or(u64::MAX);
+                if input["status"] == "deleted" {
+                    self.tasks.remove(&id);
+                }
+                if let Some(task) = self.tasks.get_mut(&id) {
+                    if input["status"].is_string() {
+                        task.status = plan_status(&input["status"]);
+                    }
+                    if let Some(subject) = input["subject"].as_str() {
+                        subject.clone_into(&mut task.text);
+                    }
+                }
+                Some(self.plan())
+            }
+            "TaskGet" | "TaskList" => Some(None),
+            _ => None,
+        }
+    }
+
     fn live(&mut self, event: &Value, now_ms: u64) -> Vec<Output> {
+        let begins = event["type"] == "content_block_start";
+        if begins
+            && matches!(
+                event["content_block"]["type"].as_str(),
+                Some("thinking" | "redacted_thinking")
+            )
+        {
+            self.writing = None;
+            return vec![Output::Live(Live::Thinking)];
+        }
         let (Some(index), Some(text)) = (event["index"].as_u64(), event["delta"]["text"].as_str())
         else {
             self.writing = None;
@@ -145,6 +250,10 @@ impl Translator {
                 }))
             }
             "tool_use" => {
+                if let Some(plan) = self.planning_call(block) {
+                    // A helper's own list is part of its work.
+                    return plan.filter(|_| helper.is_none());
+                }
                 let step = self.step(block, helper)?;
                 self.steps.insert(step.id.clone(), step.clone());
                 Some(Output::Event(EventKind::Step(step)))
@@ -264,6 +373,7 @@ impl Translator {
         self.in_turn = false;
         self.writing = None;
         self.steps.clear();
+        self.planning.clear();
 
         let full = self.full.take().filter(|(_, at)| *at > now_ms);
         let stopped = std::mem::take(&mut self.interrupting);
@@ -293,6 +403,14 @@ impl Translator {
         Path::new(path)
             .strip_prefix(&self.folder)
             .map_or_else(|_| path.to_owned(), |p| p.display().to_string())
+    }
+}
+
+fn plan_status(status: &Value) -> PlanStatus {
+    match status.as_str() {
+        Some("completed") => PlanStatus::Done,
+        Some("in_progress") => PlanStatus::Doing,
+        _ => PlanStatus::Pending,
     }
 }
 
@@ -356,6 +474,7 @@ fn read_block(item: &Value) -> Option<Block> {
             mime: source["media_type"].as_str()?.to_owned(),
             data: Data::Base64(source["data"].as_str()?.to_owned()),
             name: None,
+            size: None,
         });
     }
     Block::from_mcp(item)
@@ -510,6 +629,65 @@ mod tests {
             ("opus", "week", 50.0),
         ];
         assert_eq!(read, expected);
+    }
+
+    fn plan(output: Vec<Output>) -> String {
+        let mut events = events(output);
+        let Some(EventKind::Plan { items }) = events.pop() else {
+            panic!("no plan")
+        };
+        assert!(!events.iter().any(|kind| matches!(kind, EventKind::Step(_))));
+        let item = |item: &PlanItem| format!("{} {:?}", item.text, item.status);
+        items.iter().map(item).collect::<Vec<_>>().join(", ")
+    }
+
+    #[test]
+    fn a_to_do_list_is_a_plan_and_not_a_step() {
+        let mut claude = Translator::new("/work");
+        let call = |id: &str, name: &str, input: Value| {
+            let call = json!({"type": "tool_use", "id": id, "name": name, "input": input});
+            json!({"type": "assistant", "message": {"id": "m", "content": [call]}})
+        };
+        let todos = json!({"todos": [
+            {"content": "Read", "status": "completed", "activeForm": "Reading"},
+            {"content": "Fix", "status": "in_progress", "activeForm": "Fixing"},
+        ]});
+        let said = claude.message(&call("t1", "TodoWrite", todos.clone()), NOW);
+        assert_eq!(plan(said), "Read Done, Fix Doing");
+        let mut helper = call("t2", "TodoWrite", todos);
+        helper["parent_tool_use_id"] = json!("t0");
+        assert_eq!(claude.message(&helper, NOW), []);
+
+        // Newer models keep it one task at a time.
+        let mut claude = Translator::new("/work");
+        for (id, subject) in [("1", "Read"), ("2", "Fix")] {
+            let create = json!({"subject": subject, "description": "..."});
+            let made = claude.message(&call(id, "TaskCreate", create), NOW);
+            assert!(!events(made).iter().any(|k| matches!(k, EventKind::Step(_))));
+            let answer = json!({"type": "tool_result", "tool_use_id": id, "content": "ok"});
+            let done = json!({"type": "user", "message": {"content": [answer]},
+                "tool_use_result": {"task": {"id": id, "subject": subject}}});
+            claude.message(&done, NOW);
+        }
+        let update = json!({"taskId": "1", "status": "in_progress"});
+        let said = claude.message(&call("t3", "TaskUpdate", update), NOW);
+        assert_eq!(plan(said), "Read Doing, Fix Pending");
+        let update = json!({"taskId": "2", "status": "deleted"});
+        let said = claude.message(&call("t4", "TaskUpdate", update), NOW);
+        assert_eq!(plan(said), "Read Doing");
+    }
+
+    #[test]
+    fn says_when_it_thinks_and_when_it_shortens_its_memory() {
+        let mut claude = Translator::new("/work");
+        let thinks = json!({"type": "stream_event", "event": {"type": "content_block_start",
+            "index": 0, "content_block": {"type": "thinking", "thinking": ""}}});
+        assert_eq!(claude.message(&thinks, NOW), [Output::Live(Live::Thinking)]);
+        let shorter = json!({"type": "system", "subtype": "compact_boundary"});
+        assert_eq!(
+            events(claude.message(&shorter, NOW)),
+            [EventKind::Compacted]
+        );
     }
 
     fn failed() -> Value {

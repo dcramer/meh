@@ -14,7 +14,7 @@ export function title(exchange) {
 }
 
 /** What your message asks for, if it isn't the usual. */
-export const kind = (words) => /\b(quick|fail|long|slow|huge)\b/i.exec(words)?.[1].toLowerCase();
+export const kind = (words) => /\b(quick|fail|long|slow|huge|wait|reply|pictures)\b/i.exec(words)?.[1].toLowerCase();
 
 /** A real change, so there's something to show for it. */
 export function fix(folder) {

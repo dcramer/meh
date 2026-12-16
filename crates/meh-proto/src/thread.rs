@@ -5,7 +5,7 @@
 
 use crate::{
     event::{
-        Archived, Checks, Event, EventKind, ModelChoice, PrState, PullRequest, TurnEnd, Usage,
+        Archived, Checks, Event, EventKind, ModelChoice, PrState, PullRequest, TurnEnd, Usage, Wait,
     },
     id::{ProfileId, QuestionId, ThreadId},
 };
@@ -20,6 +20,8 @@ pub enum Mark {
     Failed,
     Done,
     Paused,
+    /// For something other than you, holding nothing up meanwhile (WT3).
+    Waiting,
     Idle,
 }
 
@@ -50,6 +52,12 @@ pub struct Summary {
     /// You brought it back, and nothing has happened in it since.
     #[serde(default)]
     pub restored: bool,
+    /// You or another agent said something that it hasn't started on yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub due: bool,
+    /// What it waits for between turns.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waits: Vec<Wait>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -96,6 +104,8 @@ impl Summary {
             archived: None,
             archived_at_ms: None,
             restored: false,
+            due: false,
+            waits: vec![],
         })
     }
 
@@ -115,6 +125,7 @@ impl Summary {
             EventKind::Renamed { title } => self.title.clone_from(title),
             EventKind::TurnStarted => {
                 self.running = true;
+                self.due = false;
                 self.failed = false;
                 self.paused_until_ms = None;
                 self.restored = false;
@@ -138,6 +149,8 @@ impl Summary {
             EventKind::TurnFinished { end, usage } => {
                 self.running = false;
                 self.failed = matches!(end, TurnEnd::Failed { .. });
+                // It may never have started.
+                self.due &= !self.failed;
                 // Some agents ask and end their turn. Your answer then starts the next.
                 if *end != TurnEnd::Finished {
                     self.stop_waiting();
@@ -153,7 +166,11 @@ impl Summary {
                 self.archived = Some(*why);
                 self.archived_at_ms = Some(event.at_ms);
                 self.stop_waiting();
+                self.waits.clear();
             }
+            EventKind::Delivered { .. } | EventKind::MessageRemoved { .. } => self.due = false,
+            EventKind::Waiting(wait) => self.waits.push(wait.clone()),
+            EventKind::WaitOver { id, .. } => self.waits.retain(|wait| wait.id != *id),
             EventKind::Restored => {
                 self.restore();
                 self.restored = true;
@@ -161,6 +178,7 @@ impl Summary {
             // Talking to an archived thread brings it back.
             EventKind::UserMessage { .. } => {
                 self.restore();
+                self.due = true;
                 // The agent isn't waiting anymore, and this is what it hears instead.
                 if !self.running {
                     self.stop_waiting();
@@ -193,6 +211,7 @@ impl Summary {
         match &self.pr {
             Some(pr) if pr.state == PrState::Merged => Mark::Done,
             _ if self.failed => Mark::Failed,
+            _ if !self.waits.is_empty() => Mark::Waiting,
             Some(pr)
                 if pr.state != PrState::Closed
                     && (pr.checks == Checks::Failing || pr.changes_requested) =>
@@ -229,7 +248,10 @@ impl Summary {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::id::{DeviceId, MessageId};
+    use crate::{
+        event::{Awaited, WaitEnd},
+        id::{DeviceId, MessageId, WaitId},
+    };
 
     struct Log(Summary);
 
@@ -332,6 +354,7 @@ mod tests {
             id: MessageId::new(1),
             content: vec![],
             device: None,
+            queued: false,
         };
         assert_eq!(asked().push(finished(TurnEnd::Interrupted)), Mark::Idle);
         let mut log = asked();
@@ -433,5 +456,31 @@ mod tests {
                 got: 9
             })
         );
+    }
+
+    #[test]
+    fn a_wait_shows_between_turns_until_it_is_over() {
+        let mut log = Log::new();
+        let wait = |at| Wait {
+            id: WaitId::new(at),
+            what: Awaited::Checks,
+            text: "checks on #482".into(),
+            until_ms: 99,
+        };
+        let (checks, other) = (wait(1), wait(2));
+        log.push(EventKind::TurnStarted);
+        assert_eq!(log.push(EventKind::Waiting(checks.clone())), Mark::Running);
+        log.push(EventKind::Waiting(other.clone()));
+        assert_eq!(log.push(finished(TurnEnd::Finished)), Mark::Waiting);
+        let over = |wait: &Wait| EventKind::WaitOver {
+            id: wait.id,
+            end: WaitEnd::Happened,
+            note: String::new(),
+        };
+        assert_eq!(log.push(over(&checks)), Mark::Waiting);
+        assert_eq!(log.push(over(&other)), Mark::Idle);
+        log.push(EventKind::Waiting(checks));
+        let why = Archived::ByHand;
+        assert_eq!(log.push(EventKind::Archived { why }), Mark::Idle);
     }
 }
