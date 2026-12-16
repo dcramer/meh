@@ -24,7 +24,7 @@ for program in "$@"; do
   name=$(basename "$program")
   case "$name" in
     mehd-linux-x64 | mehd-linux-arm64 | mehd-darwin-x64 | mehd-darwin-arm64) ;;
-    meh-windows-*.exe | meh-mac-*.dmg | meh-linux-*.deb | meh-linux-*.tar.gz) ;;
+    meh-windows-*.exe | meh-mac-*.dmg | meh-linux-*.tar.gz) ;;
     *) echo "$name isn't a name a release has" >&2; exit 1 ;;
   esac
   cp "$program" "$folder/$name"

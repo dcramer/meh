@@ -93,7 +93,7 @@ cargo test -p mehd --test real --test codex -- --ignored
 ## Releasing
 
 [A workflow](.github/workflows/release.yml) builds everything on GitHub: mehd for Linux and
-macOS, a Windows installer, a `.deb` and a `.tar.gz` for Linux, and a `.dmg` for macOS. The
+macOS, a Windows installer, a `.tar.gz` for Linux, and a `.dmg` for macOS. The
 apps carry the mehd they install, so setting up a computer, or WSL, downloads nothing more.
 
 To release, change `version` in [`Cargo.toml`](Cargo.toml), commit it with `Cargo.lock`, and

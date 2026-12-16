@@ -29,6 +29,17 @@ Both have to reach each other, on the same network or through a VPN such as
 The app runs on Windows, and agents run in WSL. Install that first, with `wsl --install`, and open meh
 again. The app does the rest.
 
+## On a Linux desktop
+
+Unpack the app in a folder of your own, where it can [update itself](/docs/app/#new-versions), and open
+`meh-app`. It needs WebKitGTK 4.1 and Vulkan. On Ubuntu or Debian:
+
+```sh
+sudo apt install libwebkit2gtk-4.1-0 libxkbcommon-x11-0 mesa-vulkan-drivers
+```
+
+A computer that only runs agents doesn't need the app.
+
 ## Add more
 
 Under **Settings > Devices**:

@@ -1440,6 +1440,8 @@ may, and lends it out:
   keychain isn't used yet.
 - **GW18:** a thread's token is a random key made by its worker, not one signed by a gateway.
 - **NT1:** Enter sends, and Ctrl+Enter (⌘Enter on a Mac) or Shift+Enter makes a new line.
+- **ON2:** there are no apt or dnf packages. meh replaces its own files when it updates, and a package
+  manager would still think it has the old version.
 - **ON8:** mehd installs only the agents you use: the ones signed in on that computer, and the
   ones you pick in setup or add a profile for. It removes one when its last profile goes.
 - Built-in panels use a plugin API in Rust. Plugins in WASM wait for stage F.

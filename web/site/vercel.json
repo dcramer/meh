@@ -29,7 +29,7 @@
     },
     {
       "source": "/download/:build(linux-x64|linux-arm64)",
-      "destination": "https://github.com/dcramer/meh/releases/latest/download/meh-:build.deb",
+      "destination": "https://github.com/dcramer/meh/releases/latest/download/meh-:build.tar.gz",
       "permanent": false
     },
     {

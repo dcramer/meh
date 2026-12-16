@@ -14,8 +14,8 @@ to=$(cd "$2" && pwd)
 name=$(basename "$mehd")
 [ -f "$mehd" ] || fail "there's no $mehd"
 case "$name" in
-  mehd-linux-x64) triple=x86_64-unknown-linux-gnu debian=amd64 ;;
-  mehd-linux-arm64) triple=aarch64-unknown-linux-gnu debian=arm64 ;;
+  mehd-linux-x64) triple=x86_64-unknown-linux-gnu ;;
+  mehd-linux-arm64) triple=aarch64-unknown-linux-gnu ;;
   mehd-darwin-x64) triple=x86_64-apple-darwin ;;
   mehd-darwin-arm64) triple=aarch64-apple-darwin ;;
   *) fail "$name isn't a name mehd has in a release" ;;
@@ -50,34 +50,11 @@ app="$target/$triple/release/meh-app"
 
 case "$name" in
   mehd-linux-*)
-    root="$work/deb"
-    install -D -m 755 "$app" "$root/usr/lib/meh/meh-app"
-    install -m 755 "$mehd" "$root/usr/lib/meh/$name"
-    install -D -m 644 crates/meh-app/linux/meh.desktop "$root/usr/share/applications/meh.desktop"
-    for size in 48 128 256 512; do
-      install -D -m 644 "$icons/$size.png" "$root/usr/share/icons/hicolor/${size}x$size/apps/meh.png"
-    done
-    glibc=$(objdump -T "$app" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n 1 | cut -d _ -f 2)
-    mkdir "$root/DEBIAN"
-    cat > "$root/DEBIAN/control" << CONTROL
-Package: meh
-Version: $version
-Architecture: $debian
-Maintainer: meh <https://meh.tools>
-Installed-Size: $(du -sk "$root/usr" | cut -f 1)
-Depends: git, libc6 (>= $glibc), libgcc-s1, libgtk-3-0, libsoup-3.0-0, libvulkan1, libwebkit2gtk-4.1-0, libxcb1, libxkbcommon0, libxkbcommon-x11-0
-Recommends: mesa-vulkan-drivers
-Section: devel
-Priority: optional
-Homepage: https://meh.tools
-Description: Run coding agents on your computers
-CONTROL
-    dpkg-deb --root-owner-group -Zxz --build "$root" "$to/meh-linux-$chip.deb" > /dev/null
     mkdir "$work/meh"
-    cp "$root/usr/lib/meh/"* "$icons/512.png" "$work/meh/"
-    mv "$work/meh/512.png" "$work/meh/meh.png"
+    install -m 755 "$app" "$mehd" "$work/meh/"
+    install -m 644 "$icons/512.png" "$work/meh/meh.png"
     tar -czf "$to/meh-linux-$chip.tar.gz" --owner=0 --group=0 -C "$work" meh
-    echo "made $to/meh-linux-$chip.deb and .tar.gz"
+    echo "made $to/meh-linux-$chip.tar.gz"
     ;;
   mehd-darwin-*)
     bundle="$work/disk/meh.app/Contents"
