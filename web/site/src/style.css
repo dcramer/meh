@@ -16,6 +16,7 @@
   --quiet: #c2c0ba;
   --button: #f0b341;
   --on-button: #161719;
+  --panel: #292a2f;
 }
 [data-time="day"] {
   color-scheme: light;
@@ -24,6 +25,7 @@
   --quiet: #33291a;
   --button: #1b1c1e;
   --on-button: #fff4dc;
+  --panel: #fff4dc;
 }
 [data-time="night"] .at-day, [data-time="day"] .at-night { display: none; }
 
@@ -63,12 +65,11 @@ h1 { margin: 0; font: 800 clamp(76px, 9.6vw, 168px)/0.88 var(--slab); letter-spa
 p { margin: 0; max-width: min(24em, 41vw); font-size: clamp(20px, 1.65vw, 24px); line-height: 1.42; color: var(--quiet); text-wrap: pretty; }
 .together { white-space: nowrap; }
 
-.get { position: relative; max-width: 100%; }
+.get { position: relative; width: fit-content; max-width: 100%; }
 button { border: 0; font: inherit; cursor: pointer; }
 .download { display: flex; gap: 1px; width: fit-content; max-width: 100%; border-radius: 12px; overflow: hidden; }
-.download :is(a, button), .systems { background-color: var(--button); }
-.get :is(a, button) { color: var(--on-button); }
-.get :is(a, button):hover { background-image: linear-gradient(rgb(128 128 128 / 0.19) 0 0); }
+.download :is(a, button) { background-color: var(--button); color: var(--on-button); }
+.download :is(a, button):hover { background-image: linear-gradient(rgb(128 128 128 / 0.19) 0 0); }
 .download a {
   display: flex;
   flex-direction: column;
@@ -87,21 +88,25 @@ button { border: 0; font: inherit; cursor: pointer; }
   padding: 0;
 }
 .download svg { width: 18px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.download [aria-expanded="true"] svg { transform: rotate(180deg); }
 
 .systems {
   position: absolute;
   z-index: 1;
   top: calc(100% + 8px);
   left: 0;
+  width: max-content;
   min-width: 100%;
-  padding: 8px 0;
+  padding: 8px;
   border-radius: 12px;
-  overflow: hidden;
-  font-size: 16px;
+  background: var(--panel);
+  font-size: 17px;
 }
-.systems a { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 24px; text-decoration: none; }
-.systems b { width: 72px; }
-.phone { display: block; margin-top: 14px; font-size: 16px; color: var(--quiet); }
+.systems a { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 16px; border-radius: 6px; color: var(--text); text-decoration: none; }
+.systems a:hover { background: var(--button); color: var(--on-button); }
+.systems svg { width: 20px; height: 20px; fill: currentColor; }
+/* As wide as the button, however long it is. */
+.phone { display: block; width: 0; min-width: 100%; margin-top: 14px; font-size: 16px; color: var(--quiet); }
 
 /* No room under the button. */
 @media (min-width: 821px) and (max-height: 920px) {
@@ -114,4 +119,5 @@ button { border: 0; font: inherit; cursor: pointer; }
   main { justify-content: flex-start; padding: min(88vw, 520px) 0 4px; }
   p { max-width: 24em; }
   .systems { position: static; margin-top: 8px; }
+  .systems a { min-height: 44px; }
 }
