@@ -120,6 +120,10 @@ and only the usual programs. It downloads everything again, so it needs the netw
 `./dev audit` looks for known security problems in the Rust and npm packages meh is built from. Nothing
 runs it by itself, so do that before a release too.
 
+`cargo update` leaves out versions that are less than 3 days old, since a malicious one is usually found by
+then. [`.cargo/config.toml`](.cargo/config.toml) says so. For a fix that can't wait, set
+`CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow`.
+
 To release, change `version` in [`Cargo.toml`](Cargo.toml), commit it with `Cargo.lock`, and
 push a tag:
 
