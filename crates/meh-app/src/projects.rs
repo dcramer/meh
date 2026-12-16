@@ -206,10 +206,6 @@ impl Shell {
                     }
                     McpServer::Http { url, .. } => url.clone(),
                 };
-                let secrets: Vec<String> = match server {
-                    McpServer::Command { secrets, .. } => secrets.clone(),
-                    McpServer::Http { secrets, .. } => secrets.values().cloned().collect(),
-                };
                 let (own, server) = (name.clone(), server.clone());
                 let more = ui::more(("server", at), &self.spots, &self.holes, cx).on_click(
                     cx.listener(move |shell, _, window, cx| {
@@ -217,7 +213,6 @@ impl Shell {
                             id,
                             own.clone(),
                             server.clone(),
-                            secrets.clone(),
                             shell.spots.menu(("server", at)),
                             window,
                             cx,
@@ -239,11 +234,14 @@ impl Shell {
         id: ProjectId,
         name: String,
         server: McpServer,
-        secrets: Vec<String>,
         at: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let secrets: Vec<String> = match &server {
+            McpServer::Command { secrets, .. } => secrets.clone(),
+            McpServer::Http { secrets, .. } => secrets.values().cloned().collect(),
+        };
         let mut lines = vec![];
         for secret in secrets {
             lines.push(Line::new(

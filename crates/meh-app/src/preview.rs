@@ -1,6 +1,7 @@
 use crate::{
     look::look,
     page::origin,
+    panel::Region,
     shell::Shell,
     ui::{self, Weight},
     web::Web,
@@ -13,7 +14,6 @@ use meh_client::link::Link;
 use meh_link::{api::Fetch, pairing::Bytes};
 use meh_proto::id::ThreadId;
 use std::{
-    cell::Cell,
     rc::Rc,
     sync::{Arc, Mutex},
 };
@@ -26,7 +26,7 @@ type Source = Arc<Mutex<Option<(Link, ThreadId)>>>;
 pub struct Preview {
     web: Rc<Web>,
     source: Source,
-    pub bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub bounds: Region,
     field: Entity<InputState>,
     url: Option<String>,
 }

@@ -18,6 +18,7 @@ use meh_proto::{profile::Harness, thread::Mark};
 use std::{rc::Rc, time::Duration};
 
 pub type Then = Rc<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
+pub type Submit = Rc<dyn Fn(&mut Shell, String, &mut Window, &mut Context<Shell>)>;
 
 pub fn then(run: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static) -> Then {
     Rc::new(run)
@@ -101,7 +102,7 @@ pub struct Dialog {
     pub field: Option<Entity<InputState>>,
     other: Other,
     pub button: String,
-    pub then: Rc<dyn Fn(&mut Shell, String, &mut Window, &mut Context<Shell>)>,
+    pub then: Submit,
 }
 
 #[derive(Clone, Copy)]

@@ -1,16 +1,17 @@
 use crate::{
     page::{BlockRef, Page, PageEvent},
+    panel::Region,
     shell::Shell,
     ui,
     web::Web,
 };
 use gpui_kit::*;
 use meh_client::frames;
-use std::{cell::Cell, rc::Rc};
+use std::rc::Rc;
 
 pub struct Large {
     page: Entity<Page>,
-    pub bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub bounds: Region,
     pub name: String,
     pub wide: bool,
     _said: Subscription,

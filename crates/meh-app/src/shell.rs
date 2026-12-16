@@ -10,7 +10,7 @@ use crate::{
     names,
     over::{Kind, Over, Toast},
     page::{self, PageEvent, Said, Waiting},
-    panel::Side,
+    panel::{Region, Side},
     places::Places,
     settings::Fields,
     setup::{Settling, Setup},
@@ -33,7 +33,7 @@ use meh_proto::{
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     profile::Model,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
 
 const PAUSE: Duration = Duration::from_millis(200);
@@ -94,7 +94,7 @@ pub struct Shell {
     pub kept: prefs::Window,
     pub focus: FocusHandle,
     pub list_focus: FocusHandle,
-    region: Rc<Cell<Option<Bounds<Pixels>>>>,
+    region: Region,
     under: Rc<Cell<Pixels>>,
     pub joined: bool,
     pub chips: Rc<Cell<Bounds<Pixels>>>,
@@ -704,16 +704,13 @@ impl Shell {
                 method,
                 params,
             } => {
-                self.app_called(
-                    page.clone(),
-                    thread,
-                    *id,
-                    *block,
-                    method,
-                    params,
-                    window,
-                    cx,
-                );
+                let command = ThreadCommand::App {
+                    seq: block.seq,
+                    index: block.index,
+                    method: method.clone(),
+                    params: params.clone(),
+                };
+                self.app_called(page.clone(), thread, *id, command, window, cx);
             }
             Said::NeedEvents { .. } => {}
         }
@@ -872,19 +869,11 @@ impl Shell {
         page: Entity<page::Page>,
         thread: ThreadId,
         id: u64,
-        block: page::BlockRef,
-        method: &str,
-        params: &Value,
+        command: ThreadCommand,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(link) = self.link(cx) else { return };
-        let command = ThreadCommand::App {
-            seq: block.seq,
-            index: block.index,
-            method: method.to_owned(),
-            params: params.clone(),
-        };
         self.ask_either(
             link.tell_thread(thread, command),
             window,

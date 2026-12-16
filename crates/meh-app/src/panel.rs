@@ -29,6 +29,8 @@ const NARROWEST: f32 = 300.;
 const READABLE: f32 = 320.;
 const USUAL: f32 = 440.;
 
+pub type Region = Rc<Cell<Option<Bounds<Pixels>>>>;
+
 #[derive(Default)]
 pub struct Side {
     thread: Option<ThreadId>,
@@ -65,7 +67,7 @@ impl Render for Dragging {
 }
 
 impl Side {
-    pub fn webs(&self, cx: &App) -> Vec<(Rc<Web>, Rc<Cell<Option<Bounds<Pixels>>>>)> {
+    pub fn webs(&self, cx: &App) -> Vec<(Rc<Web>, Region)> {
         let preview = self
             .preview
             .as_ref()

@@ -4,3 +4,6 @@ description = "Which meh this is, and which of two is newer"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[lints]
+workspace = true

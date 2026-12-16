@@ -8,7 +8,7 @@ usage() {
 ./dev setup             install what working on meh takes, or --check what's missing
 ./dev run [app]         build the app and open it
 ./dev build [app]       only build it
-./dev test              run the tests that need no accounts
+./dev test              check format, lints and types, and run the tests that need no accounts
 ./dev test --staged     the same, for exactly what's staged. A command after it runs instead
 ./dev clean             delete outdated builds, or --check how much that is
 ./dev look              use a throwaway copy on a hidden display, with pretend agents
@@ -81,7 +81,10 @@ fi
 
 if [ "$command" = test ]; then
   [ -d web/conversation/node_modules ] || fail 'run ./dev setup first'
+  [ "$system" = mac ] || pkg-config --exists webkit2gtk-4.1 || fail "the app's tests need ./dev setup first"
+  cargo fmt --all --check
   web/conversation/node_modules/.bin/ast-grep scan --no-ignore hidden
+  npm --prefix web/conversation run check
   npm --prefix web/conversation test
   npm --prefix web/site test
   if command -v "${CHROME:-google-chrome}" > /dev/null; then
@@ -91,8 +94,8 @@ if [ "$command" = test ]; then
   fi
   node --test scripts/licenses/licenses.test.mjs scripts/install.test.mjs scripts/clean.test.mjs agents/claude.test.mjs
   node scripts/licenses/licenses.mjs --check
+  cargo clippy --locked --workspace --all-targets -- -D warnings
   cargo test --locked --workspace --exclude meh-app
-  [ "$system" = mac ] || pkg-config --exists webkit2gtk-4.1 || fail "the app's tests need ./dev setup first"
   exec cargo test --locked -p meh-app
 fi
 
