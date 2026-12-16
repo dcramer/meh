@@ -239,6 +239,26 @@ impl Shell {
         }
     }
 
+    fn too_old_for_the_model(&self, cx: &App) -> Option<String> {
+        let index = &self.hub.read(cx).index;
+        let (worker, profile) = match self.at {
+            At::Thread(thread) => {
+                let listed = index.threads.get(&thread)?;
+                (listed.worker, listed.summary.profile)
+            }
+            At::New(project) => {
+                let start = &self.composer.start;
+                (start.worker(index, project)?, start.profile?)
+            }
+            _ => return None,
+        };
+        let choice = self.choice(cx)?;
+        let mut models = self.models_of(profile).iter();
+        let model = models.find(|model| model.id == choice.model)?;
+        let harness = index.state.profiles.get(&profile)?.harness;
+        compose::too_old(index, worker, harness, model)
+    }
+
     pub fn models_of(&self, profile: ProfileId) -> &[Model] {
         self.models.get(&profile).map_or(&[], Vec::as_slice)
     }
@@ -623,6 +643,7 @@ impl Shell {
             At::New(project) => compose::notice(&hub.index, project, &self.composer.start),
             _ => None,
         });
+        let notice = notice.or_else(|| self.too_old_for_the_model(cx));
         let send_at = match left {
             Some((_, Room::Out { until_ms })) => Some(until_ms),
             _ => None,

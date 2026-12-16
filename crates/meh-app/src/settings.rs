@@ -1319,6 +1319,7 @@ impl Shell {
                 if device.no_threads {
                     about.push("Doesn't run threads.".into());
                 }
+                about.extend(compose::agents(info));
                 let names: Vec<_> = info
                     .projects
                     .iter()

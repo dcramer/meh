@@ -756,6 +756,10 @@ impl Desk {
                     .collect()
             };
             info.agents = names(&agents.installed);
+            let versions = agents.versions.iter().filter(|(of, _)| used.contains(of));
+            info.versions = versions
+                .map(|(of, version)| (of.name().to_owned(), version.clone()))
+                .collect();
             let coming = used.difference(&agents.installed).copied().collect();
             info.installing = Some(names(&coming));
             let failed = agents.failed.iter().filter(|(of, _)| used.contains(of));

@@ -42,11 +42,32 @@ The repository's own files still count, such as `CLAUDE.md` and `AGENTS.md`.
 
 ## Versions
 
-Agents change often, and an adapter has to understand every word of theirs. So meh installs its own
-copies, at versions it was tested with. New ones come with meh's updates. The ones you installed
-aren't touched.
+meh runs the agent you already have. It doesn't update it or change its settings, so what you use in a
+terminal is what your threads use.
+
+It installs its own copy only where there's none, or where yours is too old:
+
+| | Claude Code | Codex |
+| --- | --- | --- |
+| **For meh** | 2.1.219 | 0.150.0 |
+| **For Opus 5.5** | 2.1.280 | |
+| **For Sonnet 5.5** | 2.1.284 | |
+| **For Haiku 5.5** | 2.1.293 | |
+| **For Fable 5.2** | 2.1.321 | |
+
+Say yours can't run the model you picked. The app tells you before you send, the thread runs on meh's
+copy, and it names the command that updates yours. Threads on other models still use yours.
+
+**meh's copy** comes from npm, and only if npm signed it. It's kept in meh's own folder, and nothing
+else on the device sees it. meh looks for a newer one once a day, and changes over when no turn is
+running on that agent, or after a day of waiting. A running thread keeps the one it started with. Once
+yours is new enough for every model, meh's copy goes.
+
+Claude Code also needs a small program of meh's, and Node to run it. Those are always meh's own.
 
 A worker only gets the agents you use: the ones already signed in there, and the ones you pick in
-setup or add a profile for. When an agent's last profile goes, so does the agent.
+setup or add a profile for. When an agent's last profile goes, so does meh's copy.
 
-<Source files={["crates/mehd/src/adapter", "agents"]} />
+**Settings > Devices** shows each device's versions, and whose they are.
+
+<Source files={["crates/mehd/src/adapter", "crates/mehd/src/install.rs", "agents"]} />

@@ -59,8 +59,9 @@ function mehTools(thread, tools) {
   return { type: 'sdk', name: 'meh', instance: server };
 }
 
-function servers({ program, servers, env }) {
-  const one = (name) => [name, { type: 'stdio', command: program, args: ['mcp', name], env }];
+function servers({ claude, program, servers, env }) {
+  const inherited = claude.takes_servers_on_stdin ? { env } : {};
+  const one = (name) => [name, { type: 'stdio', command: program, args: ['mcp', name], ...inherited }];
   return Object.fromEntries((servers ?? []).map(one));
 }
 
@@ -94,7 +95,7 @@ function steering(thread) {
   };
 }
 
-function environment({ config_dir, api_key, env }) {
+function environment({ claude, config_dir, api_key, env }) {
   const result = { ...process.env, ...env };
   for (const name of Object.keys(result)) {
     if (name === 'CLAUDECODE' || name.startsWith('CLAUDE_CODE_')) delete result[name];
@@ -110,6 +111,7 @@ function environment({ config_dir, api_key, env }) {
   }
   if (config_dir) result.CLAUDE_CONFIG_DIR = config_dir;
   result.MCP_TIMEOUT ??= '120000';
+  if (!claude.is_own) result.DISABLE_AUTOUPDATER = '1';
   return result;
 }
 
@@ -118,6 +120,8 @@ function open(params) {
   const claude = query({
     prompt: inbox,
     options: {
+      pathToClaudeCodeExecutable: params.claude.path,
+      mcpServersDelivery: params.claude.takes_servers_on_stdin ? 'initialize' : 'argv',
       cwd: params.folder,
       env: environment(params),
       model: params.model ?? undefined,
@@ -232,6 +236,7 @@ const methods = {
     const claude = query({
       prompt,
       options: {
+        pathToClaudeCodeExecutable: sign_in.claude.path,
         env: environment(sign_in),
         model: 'haiku',
         systemPrompt: system,

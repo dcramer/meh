@@ -23,6 +23,7 @@ use mehd::{
         agents::{Agents, Programs},
     },
     door::Door,
+    install::Installer,
     store::Store,
     worker::{NewThread, Update, Worker},
 };
@@ -114,15 +115,12 @@ async fn try_with(plan: bool) {
     *model.key.lock().unwrap() = first.to_owned();
     let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../agents");
     let programs = Programs {
-        node: "node".into(),
-        claude: folder.clone(),
-        codex: folder,
         openai: String::new(),
-        installer: None,
+        installer: Arc::new(Installer::given(folder, "node".into())),
     };
     *model.models.lock().unwrap() = json!({"models": [], "data": []});
     if plan {
-        let mut codex = Command::new(programs.codex().unwrap());
+        let mut codex = Command::new(programs.installer.ready(Harness::Codex).unwrap().path);
         let listed = codex
             .args(["debug", "models", "--bundled"])
             .output()

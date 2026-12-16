@@ -36,7 +36,7 @@ for its service file and the installer: `--gateway`, `--join`, `--code` and `--l
 ├─ threads.db       every thread's log
 ├─ worktrees/       a folder per thread
 ├─ repositories/    projects it cloned itself
-├─ agents/          its own Claude Code, Codex and Node
+├─ agents/          its own copies of agents, where yours are missing or too old, and Node
 ├─ updates/         the version before this one, in case it's needed
 ├─ accounts/        sign-ins made in meh
 ├─ mehd.log
@@ -75,5 +75,7 @@ newer one is tried right away.
 With updates turned off in Settings, mehd still looks, but waits until you say so. Looking is one
 request for a small file, with nothing in it about you. `MEH_RELEASES` points it at a mirror of your
 own, for closed networks. What's there has to be signed all the same.
+
+The agents don't come with mehd. [They have their own versions](/docs/agents/#versions).
 
 <Source files={["crates/mehd/src/daemon.rs", "crates/mehd/src/update.rs", "crates/mehd/src/trial.rs"]} />

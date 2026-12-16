@@ -162,6 +162,14 @@ pub struct WorkerInfo {
     pub branches: BTreeMap<ThreadId, String>,
     pub connectors: BTreeMap<ConnectorId, ConnectorUse>,
     pub machine: Option<String>,
+    pub versions: BTreeMap<String, AgentVersion>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentVersion {
+    pub version: String,
+    pub is_own: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

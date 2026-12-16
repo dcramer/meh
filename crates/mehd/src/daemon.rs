@@ -1,5 +1,6 @@
 use crate::{
     adapter::agents::Agents,
+    agent_versions::oldest,
     config::{self, Config, Hosted, Role},
     desk::{Desk, Home, log_error},
     doctor,
@@ -170,16 +171,14 @@ impl Daemon {
         tokio::spawn(desk.clone().watch_waits());
         tokio::spawn(desk.clone().tidy());
         tokio::spawn(desk.clone().follow());
-        if let Some(installer) = installer {
-            let mut agents = installer.watch();
-            let telling = desk.clone();
-            tokio::spawn(async move {
-                while agents.changed().await.is_ok() {
-                    telling.show_agents();
-                }
-            });
-            tokio::spawn(keep_agents(desk.clone(), installer));
-        }
+        let mut agents = installer.watch();
+        let telling = desk.clone();
+        tokio::spawn(async move {
+            while agents.changed().await.is_ok() {
+                telling.show_agents();
+            }
+        });
+        tokio::spawn(keep_agents(desk.clone(), installer));
         Ok(Self {
             desk,
             gateway,
@@ -212,24 +211,30 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
     let mut wait = TRY_AGAIN;
     let mut looked = None;
     loop {
+        installer.look_around().await;
         let used = desk.used_agents();
         installer.expect(&used);
         desk.show_agents();
         let mut installing = JoinSet::new();
         for of in used.iter().copied() {
             let installer = installer.clone();
-            installing.spawn(async move { (of, installer.need(of).await) });
+            installing.spawn(async move { (of, installer.need(of, oldest(of)).await) });
         }
         let mut ready = true;
         for (of, done) in installing.join_all().await {
             match log_error("couldn't install an agent", done) {
-                Some(()) => desk.used_agent(of),
+                Some(_) => desk.used_agent(of),
                 None => ready = false,
             }
         }
         let mut keep = desk.used_agents();
         keep.extend(Harness::ALL.into_iter().filter(|of| desk.is_working(*of)));
         installer.keep_only(&keep).await;
+        for of in used.iter().copied() {
+            let may_look = !desk.state().no_updates;
+            let updated = installer.update(of, may_look, !desk.is_working(of)).await;
+            log_error("couldn't update an agent", updated);
+        }
         let here = installer.now().installed;
         if looked
             .as_ref()

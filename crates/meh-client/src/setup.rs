@@ -453,6 +453,7 @@ mod tests {
             efforts: vec!["high".into()],
             default_effort: Some("high".into()),
             is_default: true,
+            needs: None,
         };
         let account = Account::Subscription {
             email: Some(email.into()),

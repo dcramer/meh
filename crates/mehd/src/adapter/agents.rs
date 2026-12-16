@@ -1,21 +1,26 @@
 use super::{
-    Command, Host, Inspected, Launch, Launcher, Plan, Reply, Running, SignIn,
+    Agent, Capabilities, Command, Host, Inspected, Launch, Launcher, Plan, Reply, Running, SignIn,
     claude_session::Sidecar,
     codex_session::{self, Codex, Options, Process},
     plan, sessions,
 };
 use crate::{
+    agent_versions,
     door::Door,
-    install::{self, Installer},
+    install::{self, Installer, Program},
+    own_agents::{Own, how_to_update},
     processes::Environment,
     rpc::{Incoming, Peer},
 };
+use meh_link::release::Version;
 use meh_proto::{
-    id::{ProfileId, ThreadId},
+    content::Block,
+    event::ModelChoice,
+    id::{ProfileId, QuestionId, ThreadId},
     profile::Harness,
 };
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -24,64 +29,75 @@ use tokio::sync::mpsc;
 
 #[derive(Clone, Debug)]
 pub struct Programs {
-    pub node: PathBuf,
-    pub claude: PathBuf,
-    pub codex: PathBuf,
     pub openai: String,
-    pub installer: Option<Arc<Installer>>,
+    pub installer: Arc<Installer>,
 }
 
 impl Programs {
-    async fn need(&self, harness: Harness) -> Result<(), String> {
-        let Some(installer) = &self.installer else {
-            return Ok(());
-        };
-        let done = installer.need(harness).await;
-        done.map_err(|error| format!("couldn't install {}: {error}", harness.name()))
-    }
-
-    fn sidecar(&self) -> PathBuf {
-        self.claude.join("claude.mjs")
-    }
-
-    pub fn claude(&self) -> Option<PathBuf> {
-        find(&self.claude, "@anthropic-ai", |package| {
-            package.join("claude")
+    async fn need(&self, of: Harness, model: Option<&str>) -> Result<Program, String> {
+        let needed = agent_versions::needed(of, model);
+        let done = self.installer.need(of, needed).await;
+        done.map_err(|error| match self.installer.yours(of) {
+            Some(own) if own.version < needed => format!(
+                "{} Installing meh's own copy didn't work: {error}. To update yours, run: {}",
+                too_old(of, model, &own),
+                how_to_update(of, &own.path)
+            ),
+            _ => format!("couldn't install {}: {error}", of.name()),
         })
     }
 
-    fn codex_version(&self) -> String {
-        let about = self.codex.join("node_modules/@openai/codex/package.json");
-        let about = std::fs::read(about).unwrap_or_default();
-        let about: serde_json::Value = serde_json::from_slice(&about).unwrap_or_default();
-        about["version"].as_str().unwrap_or("0.0.0").to_owned()
-    }
-
-    pub fn codex(&self) -> Option<PathBuf> {
-        find(&self.codex, "@openai", |package| {
-            let vendor = std::fs::read_dir(package.join("vendor"))
-                .ok()
-                .into_iter()
-                .flatten();
-            vendor
-                .flatten()
-                .next()
-                .map(|e| e.path().join("bin/codex"))
-                .unwrap_or_default()
-        })
-    }
-
-    fn need_codex(&self) -> Result<PathBuf, String> {
-        self.codex()
-            .ok_or_else(|| "Codex isn't installed on this device yet".to_owned())
+    fn ready(&self, of: Harness) -> Result<Program, String> {
+        let ready = self.installer.ready(of);
+        ready.ok_or_else(|| format!("{} isn't installed on this device yet", of.name()))
     }
 }
 
-fn find(folder: &Path, scope: &str, program: impl Fn(PathBuf) -> PathBuf) -> Option<PathBuf> {
-    let packages = std::fs::read_dir(folder.join("node_modules").join(scope)).ok()?;
-    let packages = packages.flatten().map(|entry| entry.path());
-    let mut packages = packages.filter(|path| !path.to_string_lossy().ends_with("-musl"));
-    packages.find_map(|path| Some(program(path)).filter(|path| path.is_file()))
+fn too_old(of: Harness, model: Option<&str>, own: &Own) -> String {
+    format!(
+        "Your {} is {}, and {} needs {} or newer.",
+        of.name(),
+        own.version,
+        agent_versions::name(of, model),
+        agent_versions::needed(of, model),
+    )
+}
+
+struct Started {
+    agent: Box<dyn Agent>,
+    of: Harness,
+    program: Program,
+}
+
+impl Agent for Started {
+    fn session(&self) -> String {
+        self.agent.session()
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.agent.capabilities()
+    }
+
+    fn can_run(&self, model: &str) -> bool {
+        let needed = agent_versions::needed(self.of, Some(model));
+        self.program.is_at_least(needed)
+    }
+
+    fn send<'a>(&'a mut self, content: &'a [Block], choice: &'a ModelChoice) -> Reply<'a, ()> {
+        self.agent.send(content, choice)
+    }
+
+    fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, ()> {
+        self.agent.steer(content)
+    }
+
+    fn interrupt(&self) -> Reply<'_, ()> {
+        self.agent.interrupt()
+    }
+
+    fn answer(&self, question: QuestionId, answer: &str) -> Result<(), String> {
+        self.agent.answer(question, answer)
+    }
 }
 
 const INSTRUCTIONS: &str = "You're working in meh, in a git worktree made for this thread. \
@@ -99,13 +115,19 @@ const TITLE_WAIT: Duration = Duration::from_secs(60);
 
 type Incomings = mpsc::UnboundedReceiver<Incoming>;
 
+struct Vouched {
+    by: (PathBuf, Option<Version>),
+    settings: Vec<String>,
+}
+
 pub struct Agents {
     programs: Programs,
     host: Arc<dyn Host>,
     door: Arc<Door>,
     profiles: Mutex<HashMap<ProfileId, (Harness, SignIn)>>,
     sidecar: tokio::sync::Mutex<Option<Arc<Sidecar>>>,
-    vouched: tokio::sync::OnceCell<Vec<String>>,
+    vouched: tokio::sync::Mutex<Option<Vouched>>,
+    told: Mutex<BTreeSet<(Harness, Version, Version)>>,
 }
 
 impl Agents {
@@ -117,6 +139,7 @@ impl Agents {
             profiles: Mutex::default(),
             sidecar: Default::default(),
             vouched: Default::default(),
+            told: Mutex::default(),
         }
     }
 
@@ -126,22 +149,13 @@ impl Agents {
         checking: bool,
     ) -> Result<(Process, Peer, Incomings), String> {
         let here = std::env::temp_dir();
-        let codex = self.programs.need_codex()?;
-        let settings = self.plan_settings(sign_in, checking).await?;
-        let mut process = codex_session::spawn(&codex, sign_in, &here, None, &settings)
+        let codex = self.programs.ready(Harness::Codex)?;
+        let settings = plan_settings(&codex, sign_in, checking).await?;
+        let mut process = codex_session::spawn(&codex.path, sign_in, &here, None, &settings)
             .map_err(|e| format!("couldn't start Codex: {e}"))?;
         let (stdout, stdin) = pipes(&mut process)?;
         let (peer, incoming) = crate::rpc::connect(stdout, stdin);
         Ok((Process::new(process), peer, incoming))
-    }
-
-    async fn plan_settings(&self, sign_in: &SignIn, checking: bool) -> Result<Vec<String>, String> {
-        let (Some(of), Some(home)) = (&sign_in.plan, &sign_in.home) else {
-            return Ok(vec![]);
-        };
-        let (codex, version) = (self.programs.need_codex()?, self.programs.codex_version());
-        plan::prepare(&codex, &version, sign_in, checking).await?;
-        Ok(plan::settings(of, Some(&plan::models_file(home, &version))))
     }
 
     fn profile(&self, id: ProfileId) -> Result<(Harness, SignIn), String> {
@@ -155,8 +169,9 @@ impl Agents {
             match harness {
                 Harness::ClaudeCode => {
                     let sidecar = self.sidecar().await?;
+                    let claude = self.programs.ready(harness)?;
                     sidecar
-                        .ask(&sign_in, TITLE, exchange)
+                        .ask(&claude, &sign_in, TITLE, exchange)
                         .await
                         .map_err(|e| e.to_string())
                 }
@@ -177,11 +192,13 @@ impl Agents {
     }
 
     async fn ask(&self, harness: Harness, sign_in: &SignIn) -> Result<Inspected, String> {
-        self.programs.need(harness).await?;
-        match harness {
+        self.programs.need(harness, None).await?;
+        let (account, mut models) = match harness {
             Harness::ClaudeCode => {
                 let sidecar = self.sidecar().await?;
-                sidecar.inspect(sign_in).await.map_err(|e| e.to_string())
+                let claude = self.programs.ready(harness)?;
+                let asked = sidecar.inspect(&claude, sign_in).await;
+                asked.map_err(|e| e.to_string())?
             }
             Harness::Codex => {
                 let (_process, peer, _incoming) = self.spare_codex(sign_in, true).await?;
@@ -193,9 +210,15 @@ impl Agents {
                         codex_session::models(&peer).await?,
                     ))
                 };
-                read.await.map_err(|e| e.to_string())
+                read.await.map_err(|e| e.to_string())?
             }
+        };
+        for model in &mut models {
+            let needed = agent_versions::needed(harness, Some(&model.id));
+            let is_more = needed > agent_versions::oldest(harness);
+            model.needs = is_more.then(|| needed.to_string());
         }
+        Ok((account, models))
     }
 
     async fn sidecar(&self) -> Result<Arc<Sidecar>, String> {
@@ -203,21 +226,23 @@ impl Agents {
         if let Some(sidecar) = slot.as_ref().filter(|s| !s.is_closed()) {
             return Ok(sidecar.clone());
         }
-        let Programs { node, .. } = &self.programs;
-        let sidecar = Sidecar::launch(node, &self.programs.sidecar(), self.host.clone())
+        let installer = &self.programs.installer;
+        let sidecar = Sidecar::launch(installer.node(), &installer.sidecar(), self.host.clone())
             .map_err(|e| format!("couldn't start Claude Code: {e}"))?;
         Ok(slot.insert(Arc::new(sidecar)).clone())
     }
 
     async fn start(&self, launch: Launch) -> Result<Running, String> {
         let (harness, sign_in) = self.profile(launch.profile)?;
-        self.programs.need(harness).await?;
+        let model = Some(launch.choice.model.as_str());
+        let program = self.programs.need(harness, model).await?;
         let environment = self.door.environment(launch.thread, launch.port);
-        match harness {
+        let (agent, outputs): Running = match harness {
             Harness::ClaudeCode => {
                 let sidecar = self.sidecar().await?;
                 let (claude, outputs) = sidecar
                     .start(
+                        &program,
                         launch,
                         &sign_in,
                         &environment,
@@ -226,7 +251,7 @@ impl Agents {
                     )
                     .await
                     .map_err(|e| e.to_string())?;
-                Ok((Box::new(claude), outputs))
+                (Box::new(claude), outputs)
             }
             Harness::Codex => {
                 let meh = codex_session::Meh {
@@ -234,16 +259,11 @@ impl Agents {
                     environment,
                     servers: self.host.servers(launch.thread),
                 };
-                let codex = self.programs.need_codex()?;
-                let vouch = codex_session::vouch(&codex, &sign_in, &meh);
-                let vouched = self.vouched.get_or_try_init(|| vouch);
-                let vouched = vouched
-                    .await
-                    .map_err(|e| format!("couldn't start Codex: {e}"))?;
-                let mut more = vouched.clone();
-                more.extend(self.plan_settings(&sign_in, false).await?);
+                let codex = &program.path;
+                let mut more = self.vouch(&program, &sign_in, &meh).await?;
+                more.extend(plan_settings(&program, &sign_in, false).await?);
                 let mut process =
-                    codex_session::spawn(&codex, &sign_in, &launch.folder, Some(&meh), &more)
+                    codex_session::spawn(codex, &sign_in, &launch.folder, Some(&meh), &more)
                         .map_err(|e| format!("couldn't start Codex: {e}"))?;
                 let (stdout, stdin) = pipes(&mut process)?;
                 let process = Process::new(process);
@@ -259,10 +279,46 @@ impl Agents {
                 let (session, outputs) = codex_session::Session::start(stdout, stdin, options)
                     .await
                     .map_err(|e| e.to_string())?;
-                Ok((Box::new(Codex { session, process }), outputs))
+                (Box::new(Codex { session, process }), outputs)
             }
-        }
+        };
+        let of = harness;
+        Ok((Box::new(Started { agent, of, program }), outputs))
     }
+
+    async fn vouch(
+        &self,
+        codex: &Program,
+        sign_in: &SignIn,
+        meh: &codex_session::Meh<'_>,
+    ) -> Result<Vec<String>, String> {
+        let mut vouched = self.vouched.lock().await;
+        let by = (codex.path.clone(), codex.version);
+        if let Some(vouched) = vouched.as_ref().filter(|vouched| vouched.by == by) {
+            return Ok(vouched.settings.clone());
+        }
+        let settings = codex_session::vouch(&codex.path, sign_in, meh).await;
+        let settings = settings.map_err(|e| format!("couldn't start Codex: {e}"))?;
+        *vouched = Some(Vouched {
+            by,
+            settings: settings.clone(),
+        });
+        Ok(settings)
+    }
+}
+
+async fn plan_settings(
+    codex: &Program,
+    sign_in: &SignIn,
+    checking: bool,
+) -> Result<Vec<String>, String> {
+    let (Some(of), Some(home)) = (&sign_in.plan, &sign_in.home) else {
+        return Ok(vec![]);
+    };
+    let version = codex.version.map(|version| version.to_string());
+    let version = version.unwrap_or_else(|| "0.0.0".to_owned());
+    plan::prepare(&codex.path, &version, sign_in, checking).await?;
+    Ok(plan::settings(of, Some(&plan::models_file(home, &version))))
 }
 
 fn pipes(
@@ -342,6 +398,22 @@ impl Launcher for Agents {
         }
     }
 
+    fn remark(&self, profile: ProfileId, choice: &ModelChoice) -> Option<String> {
+        let of = self.harness(profile)?;
+        let own = self.programs.installer.yours(of)?;
+        let model = Some(choice.model.as_str());
+        let needed = agent_versions::needed(of, model);
+        let is_news =
+            own.version < needed && self.told.lock().unwrap().insert((of, own.version, needed));
+        is_news.then(|| {
+            format!(
+                "{} This thread uses meh's own copy. To update yours, run: {}",
+                too_old(of, model, &own),
+                how_to_update(of, &own.path)
+            )
+        })
+    }
+
     fn forget(&self, profile: ProfileId, session: &str) {
         if let Ok((harness, sign_in)) = self.profile(profile) {
             let folder = sign_in.home;
@@ -360,19 +432,11 @@ impl Launcher for Agents {
     }
 
     fn sign_in(&self, harness: Harness, home: Option<&Path>) -> Result<Command, String> {
-        let (program, args, variable) = match harness {
-            Harness::ClaudeCode => (
-                self.programs.claude(),
-                &["auth", "login"],
-                "CLAUDE_CONFIG_DIR",
-            ),
-            Harness::Codex => (
-                self.programs.codex(),
-                &["login", "--device-auth"],
-                "CODEX_HOME",
-            ),
+        let (args, variable) = match harness {
+            Harness::ClaudeCode => (&["auth", "login"], "CLAUDE_CONFIG_DIR"),
+            Harness::Codex => (&["login", "--device-auth"], "CODEX_HOME"),
         };
-        let program = program.ok_or("the agent isn't installed on this device")?;
+        let program = self.programs.ready(harness)?.path;
         let mut command = vec![program.display().to_string()];
         command.extend(args.iter().map(|arg| (*arg).to_owned()));
         let home = home.map(|home| (variable.to_owned(), home.display().to_string()));
@@ -381,12 +445,11 @@ impl Launcher for Agents {
     }
 
     fn agents(&self) -> Option<install::Agents> {
-        let installer = self.programs.installer.as_ref()?;
-        Some(installer.now())
+        Some(self.programs.installer.now())
     }
 
     fn install(&self, harness: Harness) -> Reply<'_, ()> {
-        Box::pin(self.programs.need(harness))
+        Box::pin(async move { self.programs.need(harness, None).await.map(drop) })
     }
 
     fn inspect<'a>(&'a self, harness: Harness, sign_in: &'a SignIn) -> Reply<'a, Inspected> {

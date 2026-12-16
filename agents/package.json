@@ -1,6 +1,6 @@
 {
   "name": "meh-agents",
-  "description": "The agents meh installs for itself. The lockfile pins every file by checksum.",
+  "description": "The way to Claude Code, which mehd installs, and the agents its tests run with. The lockfile pins every file by checksum.",
   "private": true,
   "type": "module",
   "main": "claude.mjs",

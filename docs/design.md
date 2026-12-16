@@ -1467,6 +1467,14 @@ with numbers of their own.
   takes the place of `thread_wait`. A pull request's news comes from what mehd already asks GitHub
   every 20 seconds.
 - **Checks** that don't show up within 90 seconds count as none.
+- **Agents** are yours first (this replaces ON8). mehd runs the one on the device, and gets its own
+  from npm only where that's missing or too old. npm's key is built in, so if npm ever changes it,
+  meh's copies stay as they are until a release has the new one.
+- **The oldest agents that work,** Claude Code 2.1.219 and Codex 0.150.0, are the oldest that were
+  tried: a turn with a tool, hooks and a connector. What a Claude model needs is from Claude Code's
+  own docs. Codex doesn't say what its models need, so there it's only what meh needs.
+- **Claude Code before 2.1.326** can't be told about connectors over stdin, only on its command line,
+  which every user of the computer can read. There, the thread's key goes in the environment instead.
 
 ### Where the notes don't say
 

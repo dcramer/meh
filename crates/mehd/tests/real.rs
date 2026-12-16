@@ -15,6 +15,7 @@ use mehd::{
     },
     door::Door,
     github,
+    install::Installer,
     store::Store,
     worker::{NewThread, Update, Worker},
 };
@@ -73,11 +74,8 @@ impl Bench {
     fn start(&self) -> (Worker, Arc<Agents>) {
         let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../agents");
         let programs = Programs {
-            node: "node".into(),
-            claude: folder.clone(),
-            codex: folder,
             openai: String::new(),
-            installer: None,
+            installer: Arc::new(Installer::given(folder, "node".into())),
         };
         let agents = Arc::new(Agents::new(programs, self.meh.clone(), self.door.clone()));
         agents.set_profile(self.profile, self.harness, SignIn::default());

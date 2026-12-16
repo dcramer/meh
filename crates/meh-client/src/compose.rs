@@ -2,6 +2,7 @@ use crate::words::Room;
 use meh_link::{
     api::{Index, WorkerInfo},
     place,
+    release::Version,
     shared::Where,
 };
 use meh_proto::{
@@ -423,6 +424,33 @@ pub fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String
     })
 }
 
+pub fn too_old(index: &Index, worker: DeviceId, harness: Harness, model: &Model) -> Option<String> {
+    let needed: Version = model.needs.as_ref()?.parse().ok()?;
+    let has = index.workers.get(&worker)?.versions.get(harness.name())?;
+    if has.version.parse::<Version>().ok()? >= needed {
+        return None;
+    }
+    let (name, agent) = (name(index, worker), harness.name());
+    let then = if has.is_own {
+        "meh installs its own copy for this thread, and leaves yours alone."
+    } else {
+        "meh updates it first."
+    };
+    Some(format!(
+        "{} needs {agent} {needed} or newer, and {name} has {}. {then}",
+        model.name, has.version
+    ))
+}
+
+pub fn agents(info: &WorkerInfo) -> Option<String> {
+    let versions = info.versions.iter().map(|(name, about)| {
+        let whose = if about.is_own { "yours" } else { "meh's copy" };
+        format!("{name} {} ({whose})", about.version)
+    });
+    let versions: Vec<_> = versions.collect();
+    (!versions.is_empty()).then(|| format!("{}.", versions.join(", ")))
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Candidate {
     pub profile: ProfileId,
@@ -498,7 +526,7 @@ mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
     use meh_link::{
-        api::WorkerInfo,
+        api::{AgentVersion, WorkerInfo},
         keys::DeviceKey,
         pairing::DeviceKind,
         shared::{Device, Profile},
@@ -905,6 +933,7 @@ mod tests {
             efforts: vec!["high".into()],
             default_effort: Some("high".into()),
             is_default,
+            needs: None,
         };
         assert_eq!(
             choice(&bench.index, id, &[model("a", false), model("b", true)]).model,
@@ -917,6 +946,44 @@ mod tests {
         };
         bench.index.state.profiles.get_mut(&id).unwrap().choice = Some(own.clone());
         assert_eq!(choice(&bench.index, id, &[model("a", true)]), own);
+    }
+
+    #[test]
+    fn a_new_model_on_an_old_agent_is_said_before_sending() {
+        let (mut bench, id) = (Bench::new(), DeviceId::new(1));
+        let mut has = |version: &str, is_own| {
+            let about = AgentVersion {
+                version: version.into(),
+                is_own,
+            };
+            let info = WorkerInfo {
+                versions: [("Claude Code".to_owned(), about)].into(),
+                ..WorkerInfo::default()
+            };
+            bench.index.workers.insert(id, info);
+            let model = Model {
+                id: "opus".into(),
+                name: "Opus".into(),
+                description: String::new(),
+                efforts: vec![],
+                default_effort: None,
+                is_default: false,
+                needs: Some("2.1.280".into()),
+            };
+            too_old(&bench.index, id, Harness::ClaudeCode, &model)
+        };
+        assert_eq!(
+            has("2.1.257", true).unwrap(),
+            "Opus needs Claude Code 2.1.280 or newer, and A device has 2.1.257. meh installs its own \
+             copy for this thread, and leaves yours alone."
+        );
+        let mehs = has("2.1.257", false).unwrap();
+        assert!(mehs.ends_with("meh updates it first."), "{mehs}");
+        assert_eq!(has("2.1.280", true), None);
+        assert_eq!(
+            agents(&bench.index.workers[&id]).unwrap(),
+            "Claude Code 2.1.280 (yours)."
+        );
     }
 
     #[test]

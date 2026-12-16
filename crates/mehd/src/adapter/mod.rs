@@ -62,6 +62,9 @@ pub trait Agent: Send + Sync {
     fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, ()>;
     fn interrupt(&self) -> Reply<'_, ()>;
     fn answer(&self, question: QuestionId, answer: &str) -> Result<(), String>;
+    fn can_run(&self, _model: &str) -> bool {
+        true
+    }
 }
 
 pub struct Launch {
@@ -136,6 +139,9 @@ pub trait Launcher: Send + Sync {
         Box::pin(async { Ok(()) })
     }
     fn forget(&self, _: ProfileId, _session: &str) {}
+    fn remark(&self, _: ProfileId, _: &ModelChoice) -> Option<String> {
+        None
+    }
     fn sign_in(&self, harness: Harness, home: Option<&Path>) -> Result<Command, String>;
     fn sign_in_words(&self, _: ProfileId, _device: &str) -> String {
         "Sign in again".to_owned()

@@ -1,6 +1,8 @@
-use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey};
+use aws_lc_rs::{
+    digest,
+    signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey},
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fmt, io, path::Path, str::FromStr, time::Duration};
 use tokio::io::AsyncWriteExt;
 
@@ -12,6 +14,10 @@ pub const LOOK: Duration = Duration::from_secs(6 * 60 * 60);
 pub struct Version([u32; 3]);
 
 impl Version {
+    pub const fn new(major: u32, minor: u32, patch: u32) -> Self {
+        Self([major, minor, patch])
+    }
+
     pub fn own() -> Self {
         env!("CARGO_PKG_VERSION").parse().unwrap_or(Self([0; 3]))
     }
@@ -70,6 +76,16 @@ pub enum ReleaseError {
     Unreadable,
 }
 
+pub fn is_signed(text: &[u8], signature: &[u8], key: &str) -> bool {
+    let key = STANDARD.decode(key.trim()).unwrap_or_default();
+    let point = key.len().checked_sub(65).map(|start| &key[start..]);
+    point.is_some_and(|point| {
+        UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, point)
+            .verify(text, signature)
+            .is_ok()
+    })
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Release {
     pub version: Version,
@@ -78,17 +94,9 @@ pub struct Release {
 
 impl Release {
     fn read(text: &[u8], signature: &[u8], key: &str) -> Result<Self, ReleaseError> {
-        let key = STANDARD
-            .decode(key.trim())
-            .map_err(|_| ReleaseError::Signature)?;
-        let point = key
-            .len()
-            .checked_sub(65)
-            .map(|start| &key[start..])
-            .ok_or(ReleaseError::Signature)?;
-        UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, point)
-            .verify(text, signature)
-            .map_err(|_| ReleaseError::Signature)?;
+        if !is_signed(text, signature, key) {
+            return Err(ReleaseError::Signature);
+        }
         let text = std::str::from_utf8(text).map_err(|_| ReleaseError::Unreadable)?;
         let mut lines = text.lines();
         let version = lines
@@ -181,13 +189,24 @@ pub async fn fetch(url: &str) -> Result<Vec<u8>, FetchError> {
 pub async fn download(url: &str, sum: &str, to: &Path) -> Result<(), FetchError> {
     let mut response = get(url).await.map_err(failed(url))?;
     let mut file = tokio::fs::File::create(to).await?;
-    let mut hash = Sha256::new();
+    let is_npms = sum.starts_with("sha512-");
+    let kind = if is_npms {
+        &digest::SHA512
+    } else {
+        &digest::SHA256
+    };
+    let mut hash = digest::Context::new(kind);
     while let Some(chunk) = response.chunk().await.map_err(failed(url))? {
         hash.update(&chunk);
         file.write_all(&chunk).await?;
     }
     file.flush().await?;
-    let found: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    let hash = hash.finish();
+    let found = if is_npms {
+        format!("sha512-{}", STANDARD.encode(hash))
+    } else {
+        hash.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+    };
     if found != sum {
         tokio::fs::remove_file(to).await?;
         return Err(FetchError::Checksum(url.to_owned()));

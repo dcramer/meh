@@ -2,8 +2,8 @@ use super::{
     Agent, Capabilities, Host, Output, Reply, SignIn,
     claude::{CAPABILITIES, Translator},
 };
-use crate::now_ms;
 use crate::rpc::{self, Incoming, Peer, RpcError};
+use crate::{agent_versions::TAKES_SERVERS_ON_STDIN, install::Program, now_ms};
 use meh_proto::{
     content::{Block, Data},
     event::{EventKind, ModelChoice, TurnEnd, Usage},
@@ -52,6 +52,14 @@ fn new_session_id() -> String {
     .join("-")
 }
 
+fn about(claude: &Program) -> Value {
+    json!({
+        "path": claude.path,
+        "is_own": claude.is_own,
+        "takes_servers_on_stdin": claude.is_at_least(TAKES_SERVERS_ON_STDIN),
+    })
+}
+
 impl Sidecar {
     pub fn launch(node: &Path, script: &Path, host: Arc<dyn Host>) -> std::io::Result<Self> {
         let mut process = Command::new(node)
@@ -95,9 +103,11 @@ impl Sidecar {
 
     pub async fn inspect(
         &self,
+        claude: &Program,
         sign_in: &SignIn,
     ) -> Result<(Option<Account>, Vec<Model>), RpcError> {
-        let params = json!({"config_dir": sign_in.home, "api_key": sign_in.api_key});
+        let params = json!({"claude": about(claude), "config_dir": sign_in.home,
+            "api_key": sign_in.api_key});
         let reply = self.peer.request("inspect", params).await?;
         let models = reply["models"]
             .as_array()
@@ -109,18 +119,20 @@ impl Sidecar {
 
     pub async fn ask(
         &self,
+        claude: &Program,
         sign_in: &SignIn,
         system: &str,
         prompt: &str,
     ) -> Result<String, RpcError> {
-        let params = json!({"config_dir": sign_in.home, "api_key": sign_in.api_key,
-            "system": system, "prompt": prompt});
+        let params = json!({"claude": about(claude), "config_dir": sign_in.home,
+            "api_key": sign_in.api_key, "system": system, "prompt": prompt});
         let reply = self.peer.request("ask", params).await?;
         Ok(reply.as_str().unwrap_or_default().to_owned())
     }
 
     pub async fn start(
         &self,
+        claude: &Program,
         launch: super::Launch,
         sign_in: &SignIn,
         environment: &BTreeMap<String, String>,
@@ -132,6 +144,7 @@ impl Sidecar {
         let session = launch.resume.clone().unwrap_or_else(new_session_id);
         let fresh = launch.resume.is_none().then_some(&session);
         let params = json!({
+            "claude": about(claude),
             "thread": launch.thread,
             "folder": launch.folder,
             "session": fresh,
@@ -294,6 +307,7 @@ fn read_model(model: &Value) -> Option<Model> {
             .filter_map(|e| e.as_str().map(str::to_owned))
             .collect(),
         default_effort: None,
+        needs: None,
     })
 }
 

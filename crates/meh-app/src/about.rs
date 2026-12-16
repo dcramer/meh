@@ -42,7 +42,10 @@ impl Shell {
         content.extend(BUILT_ON.iter().map(|it| credit_row(it, cx)));
         content.push(section("Type", cx));
         content.extend(TYPE.iter().map(|it| credit_row(it, cx)));
-        content.push(section("Installed by meh, under their own terms", cx));
+        content.push(section(
+            "Installed by meh where they're missing, under their own terms",
+            cx,
+        ));
         content.extend(INSTALLED.iter().map(|it| credit_row(it, cx)));
         content.push(
             div()

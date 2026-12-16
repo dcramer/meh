@@ -5,6 +5,7 @@ use crate::{
     door, install, service,
 };
 use meh_link::api::WorkerInfo;
+use meh_proto::profile::Harness;
 use serde_json::{Value, json};
 use std::{path::Path, process::Stdio, time::Duration};
 use tokio::process::Command;
@@ -51,17 +52,23 @@ async fn tools(programs: &Programs, info: Option<WorkerInfo>) -> Vec<Check> {
             "git isn't installed. Threads can't start without it".into(),
         )),
     }
-    let agents = [
-        ("Claude Code", programs.claude()),
-        ("Codex", programs.codex()),
-    ];
+    let installer = &programs.installer;
+    installer.look_around().await;
     let info = info.unwrap_or_default();
     let mut none = true;
-    for (name, program) in agents {
+    for of in Harness::ALL {
+        let (name, program) = (of.name(), installer.ready(of));
         let is_coming = info.installing.iter().flatten().any(|its| its == name);
         let check = match program {
-            Some(program) => match version(&program).await {
-                Some(version) => (true, format!("{name}: {version}")),
+            Some(program) => match version(&program.path).await {
+                Some(version) => {
+                    let whose = if program.is_own {
+                        format!("yours, {}", program.path.display())
+                    } else {
+                        "meh's own copy".to_owned()
+                    };
+                    (true, format!("{name}: {version}, {whose}"))
+                }
                 None => (false, format!("{name} is installed, but it doesn't start")),
             },
             None if is_coming => match info.problems.iter().find(|why| why.starts_with(name)) {
@@ -74,7 +81,7 @@ async fn tools(programs: &Programs, info: Option<WorkerInfo>) -> Vec<Check> {
         checks.push(check);
     }
     if none {
-        let text = "no agents yet. meh installs one when you first use it";
+        let text = "no agents here. meh installs one when you first use it";
         checks.push((true, text.to_owned()));
     }
     checks.push(match crate::github::signed_in().await {

@@ -169,12 +169,19 @@ pub const TYPE: [Credit; 2] = [
     },
 ];
 
-pub const INSTALLED: [Credit; 4] = [
+pub const INSTALLED: [Credit; 5] = [
     Credit {
         name: "Node.js",
         by: "OpenJS Foundation",
         does: "Runs the Claude sidecar.",
         license: "MIT",
+        packages: &[],
+    },
+    Credit {
+        name: "Claude Code",
+        by: "Anthropic",
+        does: "An agent meh runs. Not open source.",
+        license: "Anthropic's terms",
         packages: &[],
     },
     Credit {
@@ -187,7 +194,7 @@ pub const INSTALLED: [Credit; 4] = [
     Credit {
         name: "Claude Agent SDK",
         by: "Anthropic",
-        does: "Claude Code, as an agent meh runs. Not open source.",
+        does: "How meh talks to Claude Code. Not open source.",
         license: "Anthropic's terms",
         packages: &["@anthropic-ai/claude-agent-sdk"],
     },

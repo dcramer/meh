@@ -64,6 +64,9 @@ function furnish({ agents, look, size: [width, height] }) {
     put(join(base, 'agents', folder), `#!/bin/sh\nexec ${node} "${join(here, script)}" "$@"\n`, 0o755);
   program('node_modules/@anthropic-ai/claude/claude', 'claude.mjs');
   program('node_modules/@openai/codex/vendor/here/bin/codex', 'codex.mjs');
+  const about = (folder, content) => put(join(base, 'agents/node_modules', folder, 'package.json'), JSON.stringify(content));
+  about('@anthropic-ai/claude-agent-sdk', { claudeCodeVersion: process.env.LOOK_CLAUDE ?? '2.1.348' });
+  about('@openai/codex', { version: '0.178.0' });
   put(join(base, 'agents/claude.mjs'), `import ${JSON.stringify(join(here, 'claude.mjs'))};\n`);
   if (agents.includes('claude')) put(join(home, '.claude/.credentials.json'), '{}');
   if (agents.includes('codex')) put(join(home, '.codex/auth.json'), '{}');

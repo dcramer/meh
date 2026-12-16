@@ -19,7 +19,7 @@ thread in its own git worktree, on this device or any other you've added.
 | [`crates/meh-proto`](crates/meh-proto) | Threads: events, content, IDs |
 | [`web/conversation`](web/conversation) | The conversation, as a web page the app shows |
 | [`web/site`](web/site) | [meh.tools](https://meh.tools) and its docs, as static pages for Vercel |
-| [`agents`](agents) | The agents mehd installs, pinned by checksum, and the way to Claude Code |
+| [`agents`](agents) | The way to Claude Code, pinned by checksum, and the agents the tests run with |
 | [`api.mdx`](web/site/src/content/docs/docs/api.mdx) | The gateway's API, for your own client. It's a page of the docs |
 | [`docs/installers.md`](docs/installers.md) | How meh is installed and updates itself on each system, and why |
 | [`docs/telemetry.md`](docs/telemetry.md) | Traces, logs and errors, and how to see them with `sentry local` |

@@ -1,4 +1,5 @@
 pub mod adapter;
+pub mod agent_versions;
 pub mod cli;
 pub mod config;
 pub mod connectors;
@@ -17,6 +18,8 @@ pub mod link;
 pub mod machine;
 pub mod moving;
 pub mod names;
+pub mod npm;
+pub mod own_agents;
 pub mod panels;
 pub mod problem;
 pub mod processes;

@@ -1238,6 +1238,8 @@ impl Actor {
     }
 
     async fn launch_and_send(&mut self, content: &[Block], queued: Option<Queued>) {
+        let model = &self.summary.choice.model;
+        self.agent.take_if(|(agent, _)| !agent.can_run(model));
         if self.agent.is_none() {
             if let Err(error) = self.unpack().await {
                 self.handed(queued.as_ref());
@@ -1255,6 +1257,11 @@ impl Actor {
                 Ok(running) => {
                     self.local.session = Some(running.0.session());
                     self.agent = Some(running);
+                    let launcher = &self.shared.launcher;
+                    let remark = launcher.remark(self.summary.profile, &self.summary.choice);
+                    if let Some(text) = remark {
+                        self.record(EventKind::Note { text });
+                    }
                 }
                 Err(error) => {
                     tracing::error!(
@@ -1577,6 +1584,7 @@ mod tests {
         say: Option<mpsc::UnboundedSender<Output>>,
         steerable: bool,
         broken: bool,
+        too_old_for: Option<String>,
     }
 
     #[derive(Clone, Default)]
@@ -1640,6 +1648,9 @@ mod tests {
             self.hear("answer", &[Block::text(answer)]);
             Ok(())
         }
+        fn can_run(&self, model: &str) -> bool {
+            self.0.lock().unwrap().too_old_for.as_deref() != Some(model)
+        }
     }
 
     impl Launcher for Fake {
@@ -1653,6 +1664,11 @@ mod tests {
             script.say = Some(say);
             let agent: Box<dyn Agent> = Box::new(self.clone());
             Box::pin(async { Ok((agent, outputs)) })
+        }
+        fn remark(&self, _: ProfileId, choice: &ModelChoice) -> Option<String> {
+            let script = self.0.lock().unwrap();
+            let is_old = script.too_old_for.as_ref() == Some(&choice.model);
+            is_old.then(|| "Yours is too old.".to_owned())
         }
         fn set_profile(&self, _: ProfileId, _: Harness, _: SignIn) {}
         fn inspect<'a>(&'a self, _: Harness, _: &'a SignIn) -> Reply<'a, Inspected> {
@@ -2152,6 +2168,43 @@ mod tests {
         assert_eq!(bench.fake.heard()[1], "send news");
         assert_eq!(bench.worker.summary(thread).unwrap().sign_in, None);
         assert_eq!(bench.fake.0.lock().unwrap().launches.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_model_the_running_agent_is_too_old_for_starts_a_newer_one() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        let choice = |model: &str| ModelChoice {
+            model: model.into(),
+            effort: None,
+        };
+        for (model, launches) in [("same-agent", 1), ("newer", 2)] {
+            bench.started().await;
+            bench.fake.say(finished(TurnEnd::Finished));
+            bench
+                .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+                .await;
+            bench.fake.0.lock().unwrap().too_old_for = Some("newer".into());
+            bench.worker.choose(thread, choice(model)).await.unwrap();
+            let again = vec![Block::text(model)];
+            bench.worker.send(thread, again, None).await.unwrap();
+            bench.started().await;
+            let made = bench.fake.0.lock().unwrap().launches.clone();
+            assert_eq!(made.len(), launches, "{model}");
+            bench.fake.say(EventKind::TurnStarted);
+        }
+        let made = bench.fake.0.lock().unwrap().launches.clone();
+        assert_eq!(
+            made[1].as_deref(),
+            Some("session-1"),
+            "it goes on from there"
+        );
+        let log = bench.worker.after(thread, 0, 100).unwrap();
+        let notes = log.iter().filter_map(|event| match &event.kind {
+            EventKind::Note { text } => Some(text.as_str()),
+            _ => None,
+        });
+        assert_eq!(notes.collect::<Vec<_>>(), ["Yours is too old."]);
     }
 
     #[tokio::test]
