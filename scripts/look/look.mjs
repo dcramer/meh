@@ -18,7 +18,8 @@ const USAGE = `./dev look start            build meh and open it as someone new 
 ./dev look stop
 
 Steps, in order:
-  click:Continue            by name, once it's there. Also right: and hover:
+  click:Continue            by name, once it's there. It scrolls to what's further down.
+                            Also right: and hover:
   drag:One>Another
   type:text  key:ctrl+k
   scroll:3                  down, where the mouse is, so hover first. -3 is up
@@ -154,7 +155,7 @@ async function inside({ app, mehd, size }) {
     if (/^\d+,\d+$/.test(name)) return name.split(',');
     let last;
     for (const end = Date.now() + 20_000; Date.now() < end; await sleep(120)) {
-      const found = pick(spots(), name);
+      const found = pick(spots().filter(isSeen), name);
       if (found.length > 1) {
         throw new Error(`${found.length} are called ${name}: ${found.map((spot) => spot.name).join(' | ')}. Say more of it, or ${name}#1`);
       }
@@ -162,7 +163,20 @@ async function inside({ app, mehd, size }) {
       if (at && at === last) return at.split(',');
       last = at;
     }
-    throw new Error(`nothing is called ${name}. There's: ${listed(spots())}`);
+    throw new Error(missing(name));
+  }
+
+  const missing = (name) => `nothing is called ${name}. There's: ${listed(spots())}`;
+
+  async function reach(name) {
+    for (let tries = 0; tries < 100; tries++) {
+      if (pick(spots().filter(isSeen), name).length) break;
+      const [hidden, another] = pick(spots().filter((spot) => !isSeen(spot)), name);
+      if (!hidden || another) break;
+      mouse('mousemove', ...middle({ at: hidden.beyond }), 'sleep', '0.05', 'click', hidden.at[1] < hidden.beyond[1] ? '4' : '5');
+      await settle();
+    }
+    return find(name);
   }
 
   async function settle() {
@@ -176,12 +190,12 @@ async function inside({ app, mehd, size }) {
   }
 
   const steps = {
-    click: async (name) => mouse('mousemove', ...(await find(name)), 'sleep', '0.05', 'click', '1'),
-    right: async (name) => mouse('mousemove', ...(await find(name)), 'sleep', '0.05', 'click', '3'),
-    hover: async (name) => mouse('mousemove', ...(await find(name))),
+    click: async (name) => mouse('mousemove', ...(await reach(name)), 'sleep', '0.05', 'click', '1'),
+    right: async (name) => mouse('mousemove', ...(await reach(name)), 'sleep', '0.05', 'click', '3'),
+    hover: async (name) => mouse('mousemove', ...(await reach(name))),
     async drag(names) {
       const [from, to] = names.split('>');
-      const [start, end] = [await find(from), await find(to)];
+      const [start, end] = [await reach(from), await find(to)];
       mouse('mousemove', ...start, 'mousedown', '1');
       for (let part = 1; part <= 10; part++) {
         const between = start.map((side, at) => Math.round(+side + ((end[at] - side) * part) / 10));
@@ -192,9 +206,13 @@ async function inside({ app, mehd, size }) {
     type: (words) => mouse('type', '--delay', '15', '--', words),
     key: (keys) => mouse('key', keys.split('+').map((key) => KEYS[key.toLowerCase()] ?? key).join('+')),
     scroll: (by) => mouse('click', '--repeat', String(Math.abs(by)), '--delay', '40', by < 0 ? '4' : '5'),
-    wait: find,
+    async wait(name) {
+      for (const end = Date.now() + 20_000; !pick(spots(), name).length; await sleep(120)) {
+        if (Date.now() > end) throw new Error(missing(name));
+      }
+    },
     async gone(name) {
-      for (const end = Date.now() + 20_000; pick(spots(), name).length; await sleep(120)) {
+      for (const end = Date.now() + 20_000; pick(spots().filter(isSeen), name).length; await sleep(120)) {
         if (Date.now() > end) throw new Error(`${name} is still there`);
       }
     },
@@ -256,7 +274,12 @@ export function pick(spots, wanted) {
   return which ? all.slice(which - 1, which) : all;
 }
 
-const listed = (spots, between = ' | ') => spots.map((spot) => spot.name).filter(Boolean).join(between);
+const isSeen = (spot) => !spot.beyond;
+
+function listed(spots, between = ' | ') {
+  const where = ({ at, beyond }) => (beyond ? ` (further ${at[1] < beyond[1] ? 'up' : 'down'})` : '');
+  return spots.filter((spot) => spot.name).map((spot) => spot.name + where(spot)).join(between);
+}
 
 function shown(screen) {
   const [size, width, height, stride, colors] = [0, 4, 5, 12, 19].map((at) => screen.readUInt32BE(at * 4));

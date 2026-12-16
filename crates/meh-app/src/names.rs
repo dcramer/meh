@@ -16,8 +16,10 @@ if (window === top) {
     for (const control of document.querySelectorAll("button, a[href], summary, input, textarea")) {
       const { x, y, width, height } = control.getBoundingClientRect();
       const words = control.getAttribute("aria-label") || control.textContent;
-      const seen = width && height && y + height > 0 && y < innerHeight;
-      if (seen) names.push({ name: words.replace(/\s+/g, " ").trim(), at: [x, y, width, height] });
+      if (!width || !height) continue;
+      const isSeen = y + height > 0 && y < innerHeight;
+      const beyond = isSeen ? {} : { beyond: [0, 0, innerWidth, innerHeight] };
+      names.push({ name: words.replace(/\s+/g, " ").trim(), at: [x, y, width, height], ...beyond });
     }
     const say = JSON.stringify({ look: names });
     if (say !== said) window.ipc.postMessage((said = say));
@@ -28,7 +30,15 @@ if (window === top) {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Spot {
     name: String,
+    #[serde(flatten)]
+    place: Place,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+struct Place {
     at: [f32; 4],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    beyond: Option<[f32; 4]>,
 }
 
 #[derive(Default)]
@@ -64,10 +74,37 @@ impl Drawn {
 
 impl Spot {
     fn moved(mut self, by: Point<Pixels>) -> Self {
-        self.at[0] = (self.at[0] + f32::from(by.x)).round();
-        self.at[1] = (self.at[1] + f32::from(by.y)).round();
+        let Place { at, beyond } = &mut self.place;
+        for area in [Some(at), beyond.as_mut()].into_iter().flatten() {
+            area[0] = (area[0] + f32::from(by.x)).round();
+            area[1] = (area[1] + f32::from(by.y)).round();
+        }
         self
     }
+}
+
+impl Place {
+    fn of(whole: Bounds<Pixels>, view: Bounds<Pixels>) -> Option<Self> {
+        let is_real = |area: &Bounds<Pixels>| area.size.width > px(0.) && area.size.height > px(0.);
+        let seen = whole.intersect(&view);
+        if is_real(&seen) {
+            return Some(Self {
+                at: sides(seen),
+                beyond: None,
+            });
+        }
+        let is_in_the_column = whole.left() < view.right() && whole.right() > view.left();
+        let can_scroll_to_it = is_real(&whole) && is_real(&view) && is_in_the_column;
+        can_scroll_to_it.then(|| Self {
+            at: sides(whole),
+            beyond: Some(sides(view)),
+        })
+    }
+}
+
+fn sides(area: Bounds<Pixels>) -> [f32; 4] {
+    let (corner, size) = (area.origin, area.size);
+    [corner.x, corner.y, size.width, size.height].map(f32::from)
 }
 
 pub fn wanted() -> bool {
@@ -91,25 +128,20 @@ pub fn field(name: impl Into<SharedString>, field: impl IntoElement) -> Div {
 
 pub fn spot(name: impl Into<SharedString>) -> Option<impl IntoElement> {
     let name = name.into().to_string();
-    cover(move |drawn, at| {
-        if at[2] > 0. && at[3] > 0. {
-            drawn.window.push(Spot { name, at });
-        }
-    })
+    cover(move |drawn, place| drawn.window.push(Spot { name, place }))
 }
 
 pub fn off(is: bool) -> Option<impl IntoElement> {
-    let forget = |drawn: &mut Drawn, at| drawn.window.retain(|spot| spot.at != at);
+    let forget = |drawn: &mut Drawn, place| drawn.window.retain(|spot| spot.place != place);
     is.then(|| cover(forget)).flatten()
 }
 
-fn cover(then: impl FnOnce(&mut Drawn, [f32; 4]) + 'static) -> Option<impl IntoElement> {
+fn cover(then: impl FnOnce(&mut Drawn, Place) + 'static) -> Option<impl IntoElement> {
     FILE.as_ref()?;
     let placed = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut App| {
-        let seen = bounds.intersect(&window.content_mask().bounds);
-        let (corner, size) = (seen.origin, seen.size);
-        let at = [corner.x, corner.y, size.width, size.height].map(f32::from);
-        DRAWN.with_borrow_mut(|drawn| then(drawn, at));
+        if let Some(place) = Place::of(bounds, window.content_mask().bounds) {
+            DRAWN.with_borrow_mut(|drawn| then(drawn, place));
+        }
     };
     Some(canvas(placed, |_, (), _, _| {}).absolute().inset_0())
 }
@@ -135,4 +167,34 @@ pub fn heard(message: &Value) -> bool {
         drawn.write();
     });
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Bounds, Pixels, Place, point, px, size};
+
+    fn area(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
+    }
+
+    #[test]
+    fn whats_further_down_says_where_to_scroll() {
+        let view = area(200., 50., 600., 400.);
+        let place = |x, y| Place::of(area(x, y, 100., 30.), view);
+        let seen = |at| Some(Place { at, beyond: None });
+        assert_eq!(place(300., 100.), seen([300., 100., 100., 30.]));
+        assert_eq!(place(300., 440.), seen([300., 440., 100., 10.]), "cut off");
+        let below = Place {
+            at: [300., 900., 100., 30.],
+            beyond: Some([200., 50., 600., 400.]),
+        };
+        assert_eq!(place(300., 900.), Some(below));
+        assert_eq!(
+            place(900., 900.),
+            None,
+            "beside it, so scrolling won't help"
+        );
+        let shut = area(200., 50., 600., 0.);
+        assert_eq!(Place::of(area(300., 60., 100., 30.), shut), None);
+    }
 }

@@ -6,10 +6,10 @@ Have an agent see a screen, in the states people meet it in, before saying it's 
 
 ## Scope
 
-- In: opening, using and photographing the Linux desktop app with pretend agents, and
-  which states to look at.
+- In: opening, using and photographing the Linux desktop app with pretend agents, which
+  states to look at, and where the conversation page's own pictures come from.
 - Out: the Windows and Mac apps, real agents (`crates/mehd/tests/real.rs`), the
-  conversation page alone (`web/conversation/test/browser`), and design rules
+  conversation page's tests (`web/conversation/test/browser`), and design rules
   (`docs/motion.md`).
 
 ## Triggers
@@ -32,6 +32,9 @@ at guessed positions and rebuilding first runs by hand. Its owner still found, w
 minutes: no WSL systems in setup, a connect screen that only asked for a host and a code,
 ticks missing on Windows, setup that wanted both agents, and pages stuck to the top of a
 tall window. Each is a row in the table.
+
+The session that built v2 spent a quarter of its tool time here. 16 of its 68 runs stopped at a
+name that wasn't there, 6 of them because it was further down the page.
 
 ## Maintenance
 

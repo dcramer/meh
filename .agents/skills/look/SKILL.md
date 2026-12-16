@@ -23,8 +23,9 @@ pictures. Do it before saying a change to a screen is done.
 - `start` builds first, and replaces the one that's open. Run it again after each change.
 - `do` prints the path of each picture, and always takes one at the end:
   `target/look/now.png`. **Read the pictures.** That a step worked doesn't mean it looks right.
-- Click by name, not by position: `click:Continue`. It waits until that's there, and each
-  step waits until the screen is still. Give several steps to one `do`.
+- Click by name, not by position: `click:Continue`. It waits until that's there, scrolls to
+  it when it's further down, and each step waits until the screen is still. Give several
+  steps to one `do`.
 - It can't reach the user's own meh, the network, or a real account. It costs nothing.
 
 What you type decides what the pretend agents do:
@@ -46,6 +47,20 @@ What you type decides what the pretend agents do:
 With several signed in, any may be the one a new thread starts with. `--agents claude`
 decides it. `--agents antigravity` is there too, but only when you ask for it. In its sign-in, the
 code `wrong` is refused, and Agent Platform only knows the project `acme-1`.
+
+## The conversation page alone
+
+For a change to `web/conversation`, this takes a picture of every state of a thread, light and
+dark, wide and narrow. Run it in that folder:
+
+```sh
+npm run build
+node --experimental-strip-types test/browser/shots.ts                      # all, in dist/shots
+node --experimental-strip-types test/browser/shots.ts dist/shots question  # one state
+```
+
+The folder comes first, then the state. Then look at it in the app too: what's around the page
+isn't in these pictures.
 
 ## Before calling a screen done
 
@@ -83,6 +98,7 @@ This is the Linux app. The Windows one can't be used from here, so say it wasn't
 | `nothing is called …` | Use a name from the list it gives. If it can be clicked and isn't in the list, give it one with `.named()` from `crates/meh-app/src/names.rs` |
 | `3 are called …` | Type more of the name, or `Remove#2` |
 | `the app closed` | Read the end of the log it prints |
+| nothing, but the picture is of the screen before | `wait:` for something on the new screen before `shot:` |
 | nothing, but a field didn't save when you left it | Use `key:enter`. The hidden display has no window manager, so the app never hears that the field lost the keyboard |
 | `run ./dev setup first` | Ask the user to run `./dev setup`. It needs their password |
 | `have a network of their own` | Give the user the command it prints. It needs their password |
