@@ -65,7 +65,7 @@ p { margin: 0; max-width: min(24em, 41vw); font-size: clamp(20px, 1.65vw, 24px);
 
 .get { position: relative; max-width: 100%; }
 button { border: 0; font: inherit; cursor: pointer; }
-.download { display: flex; gap: 2px; width: fit-content; max-width: 100%; border-radius: 12px; overflow: hidden; }
+.download { display: flex; gap: 1px; width: fit-content; max-width: 100%; border-radius: 12px; overflow: hidden; }
 .download :is(a, button), .systems { background-color: var(--button); }
 .get :is(a, button) { color: var(--on-button); }
 .get :is(a, button):hover { background-image: linear-gradient(rgb(128 128 128 / 0.19) 0 0); }
