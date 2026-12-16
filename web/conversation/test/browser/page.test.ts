@@ -241,7 +241,7 @@ test("a thread opens where you left it, or at the end if that's gone", async () 
   const { tab, scene } = await host.open("long");
   await tab.run("document.querySelector('.scroll').scrollTop -= 3000");
   await tab.until("return posted.some((m) => m.call === 'place' && m.place)");
-  const { place } = (await calls(tab)).findLast((call) => call.call === "place") as { place: { key: string; offset: number } };
+  const place = await tab.run<{ key: string; offset: number }>("return posted.findLast((m) => m.call === 'place').place");
   const box = "document.querySelector('.scroll')";
   const load = (at: object | null) => tab.run(`meh.load(${JSON.stringify(scene.thread)}, ${JSON.stringify(scene.summary)}, ${JSON.stringify(scene.events)}, ${JSON.stringify(at)})`);
   const top = `return document.querySelector('.entry[data-key="${place.key}"], .turn[data-key="${place.key}"]').getBoundingClientRect().top - document.querySelector('.scroll').getBoundingClientRect().top`;
