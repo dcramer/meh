@@ -32,6 +32,10 @@ again. The app does the rest.
 meh doesn't change how WSL or your network is set up. The app on the same PC always reaches a gateway in
 WSL. Other devices only reach it if there's already a way in, such as Tailscale inside WSL.
 
+To remove the app, use **Installed apps** in Windows Settings. mehd stays in WSL, with your threads. The
+app's settings and the key it pairs with stay in `.meh\app` in your user folder, so you can install it
+again without pairing. Delete that folder too if you're done with meh on this PC.
+
 ## On a Linux desktop
 
 This checks the app's signature, puts it in `~/.local/lib/meh` and adds it to your applications:

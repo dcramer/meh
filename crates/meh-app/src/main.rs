@@ -203,6 +203,10 @@ fn main() {
         let data = std::path::Path::new(&data).join("meh/web");
         unsafe { std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", data) };
     }
+    #[cfg(windows)]
+    if let Some(home) = std::env::home_dir() {
+        let _ = std::env::set_current_dir(home);
+    }
     let telemetry = meh_telemetry::start("meh-app");
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)

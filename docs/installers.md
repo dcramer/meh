@@ -40,6 +40,8 @@ the Linux app and its menu entry.
   macOS remembers what people allowed by that signature.
 - **The installer gets what the app can't open without,** or says what's missing: WebView2 on Windows,
   libraries on Linux.
+- **Nothing holds the Windows app's folder open.** The app moves to the user's folder when it starts,
+  because what it starts in WSL outlives it, and Windows can't remove a folder a program was started in.
 - **File names have no version.** The site's links to the latest release depend on it.
 
 ## How each one updates

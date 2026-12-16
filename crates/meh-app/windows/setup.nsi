@@ -119,7 +119,13 @@ Section "Uninstall"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\meh.lnk"
-  RMDir /r "$LOCALAPPDATA\meh\web"
+  ${For} $1 1 20
+    RMDir /r "$LOCALAPPDATA\meh\web"
+    ${IfNot} ${FileExists} "$LOCALAPPDATA\meh\web\*.*"
+      ${ExitFor}
+    ${EndIf}
+    Sleep 500
+  ${Next}
   RMDir "$LOCALAPPDATA\meh"
   DeleteRegKey HKCU "${UNINSTALL}"
 SectionEnd
