@@ -70,6 +70,15 @@ struct Place {
     folder: Option<PathBuf>,
     account: Option<Account>,
     models: Vec<Model>,
+    #[serde(default)]
+    refused: bool,
+}
+
+impl Place {
+    fn is_for(&self, profile: &Profile) -> bool {
+        let account = self.account.as_ref();
+        self.harness == profile.harness && account.is_some_and(|found| found.is(&profile.account))
+    }
 }
 
 #[derive(Clone)]
@@ -107,6 +116,8 @@ struct Held {
     places: Vec<Place>,
     chosen: BTreeMap<Harness, bool>,
     trouble: Vec<String>,
+    refused_keys: BTreeMap<String, String>,
+    signing_in: Vec<(String, Harness, Option<PathBuf>)>,
 }
 
 pub type Answer = Result<Value, String>;
@@ -154,6 +165,7 @@ impl Desk {
             folder: None,
             account: None,
             models: vec![],
+            refused: false,
         };
         let mut places: Vec<Place> = worker.setting("places")?;
         if places.is_empty() {
@@ -173,6 +185,8 @@ impl Desk {
             places,
             chosen: worker.setting("agents")?,
             trouble: vec![],
+            refused_keys: BTreeMap::new(),
+            signing_in: vec![],
         });
         let (reports, _) = broadcast::channel(1024);
         let watched = Mutex::default();
@@ -380,6 +394,7 @@ impl Desk {
                 );
                 vec![Report::Quota { profile, readings }]
             }
+            Update::SignIn { .. } => vec![],
             Update::Gone { thread } => vec![Report::ThreadGone { thread }],
         }
     }
@@ -527,10 +542,13 @@ impl Desk {
             }
         }
         let mut held = self.0.held.lock().unwrap();
-        for place in &places {
+        let signed_in = self.take_finished_sign_ins(&mut held);
+        for place in &mut places {
             let same =
                 |held: &&mut Place| held.harness == place.harness && held.folder == place.folder;
             if let Some(held) = held.places.iter_mut().find(same) {
+                let is_new = signed_in.contains(&(place.harness, place.folder.clone()));
+                place.refused = held.refused && !is_new;
                 held.clone_from(place);
             }
         }
@@ -541,7 +559,7 @@ impl Desk {
         self.match_up(&mut held);
         let found = places.into_iter().filter_map(|place| {
             let account = place.account?;
-            if matches!(account, Account::ApiKey { .. }) {
+            if place.refused || matches!(account, Account::ApiKey { .. }) {
                 return None;
             }
             Some(FoundAccount {
@@ -642,17 +660,53 @@ impl Desk {
                 plan,
             });
         }
-        let place = places.iter().find(|place| {
-            place.harness == profile.harness
-                && place
-                    .account
-                    .as_ref()
-                    .is_some_and(|found| found.is(&profile.account))
-        })?;
+        let place = places.iter().find(|place| place.is_for(profile))?;
         Some(SignIn {
             home: place.folder.clone(),
             ..Default::default()
         })
+    }
+
+    fn is_refused(&self, held: &Held, profile: &Profile) -> bool {
+        match key_of(profile) {
+            Some(name) => held.refused_keys.contains_key(&name),
+            None => {
+                let place = held.places.iter().find(|place| place.is_for(profile));
+                place.is_some_and(|place| place.refused)
+            }
+        }
+    }
+
+    pub fn sign_in_changed(&self, id: ProfileId, works: bool) {
+        let mut held = self.0.held.lock().unwrap();
+        let Some(profile) = held.state.profiles.get(&id).cloned() else {
+            return;
+        };
+        if let Some(name) = key_of(&profile) {
+            let lent = self.0.lent.lock().unwrap().0.get(&name).cloned();
+            match lent.filter(|_| !works) {
+                Some(key) => held.refused_keys.insert(name, key),
+                None => held.refused_keys.remove(&name),
+            };
+        } else if let Some(place) = held.places.iter_mut().find(|place| place.is_for(&profile)) {
+            place.refused = !works;
+            let saved = self.0.worker.set_setting("places", &held.places);
+            log_error("couldn't save accounts", saved);
+        }
+        self.match_up(&mut held);
+    }
+
+    fn take_finished_sign_ins(&self, held: &mut Held) -> Vec<(Harness, Option<PathBuf>)> {
+        let terminals = self.terminals();
+        let mut done = vec![];
+        held.signing_in.retain(|(id, harness, folder)| {
+            if terminals.take_success(id) {
+                done.push((*harness, folder.clone()));
+                return false;
+            }
+            terminals.is_open(id)
+        });
+        done
     }
 
     fn match_up(&self, held: &mut Held) {
@@ -666,7 +720,9 @@ impl Desk {
                     continue;
                 }
                 self.0.launcher.set_profile(*id, profile.harness, sign_in);
-                profiles.insert(*id);
+                if !self.is_refused(held, profile) {
+                    profiles.insert(*id);
+                }
             }
         }
         let here = |id: &&ProjectId| held.checkouts.get(id).is_some_and(|path| path.is_dir());
@@ -704,15 +760,24 @@ impl Desk {
                 .chain(held.trouble.iter().cloned())
                 .collect();
         }
+        let back = info.profiles.difference(&held.info.profiles);
+        let back: BTreeSet<_> = back.copied().collect();
         if info != held.info {
             held.info = info.clone();
             self.report(Report::Info { info });
         }
+        if !back.is_empty() {
+            self.0.worker.signed_in(back);
+        }
     }
 
     fn set_lent(&self, lent: Lent) {
+        let mut held = self.0.held.lock().unwrap();
+        held.refused_keys
+            .retain(|name, key| lent.0.get(name) == Some(key));
         *self.0.lent.lock().unwrap() = lent;
-        self.match_up(&mut self.0.held.lock().unwrap());
+        self.match_up(&mut held);
+        drop(held);
         self.0.agents.notify_one();
     }
 
@@ -892,7 +957,9 @@ impl Desk {
             }
             WorkerCommand::Models { profile } => self.models(profile).await,
             WorkerCommand::SetKey { harness, key } => self.try_key(harness, key.trim()).await,
-            WorkerCommand::SignIn { harness } => Ok(json!(self.begin_sign_in(harness).await?)),
+            WorkerCommand::SignIn { harness, profile } => {
+                Ok(json!(self.begin_sign_in(harness, profile).await?))
+            }
             WorkerCommand::SignInToGitHub => {
                 let id = "sign-in-github".to_owned();
                 let command = "gh auth login --hostname github.com --git-protocol https --web";
@@ -979,7 +1046,11 @@ impl Desk {
         is_chatgpt(name).then(|| lent.0.get(name).cloned())?
     }
 
-    async fn begin_sign_in(&self, harness: Harness) -> Result<String, String> {
+    async fn begin_sign_in(
+        &self,
+        harness: Harness,
+        profile: Option<ProfileId>,
+    ) -> Result<String, String> {
         let agents = self.0.launcher.agents();
         let is_new = agents.is_some_and(|agents| !agents.installed.contains(&harness));
         self.need_agent(harness).await?;
@@ -987,20 +1058,25 @@ impl Desk {
             self.look_for_accounts().await;
         }
         let id = format!("sign-in-{}", now_ms());
-        self.run_sign_in(harness, &id)?;
+        self.run_sign_in(harness, profile, &id)?;
         Ok(id)
     }
 
-    fn run_sign_in(&self, harness: Harness, id: &str) -> Result<(), String> {
+    fn run_sign_in(
+        &self,
+        harness: Harness,
+        profile: Option<ProfileId>,
+        id: &str,
+    ) -> Result<(), String> {
         let mut held = self.0.held.lock().unwrap();
-        let usual = |place: &&Place| place.harness == harness && place.folder.is_none();
-        let signed_out = held
-            .places
-            .iter()
-            .find(usual)
-            .is_some_and(|place| place.account.is_none());
-        let folder = if signed_out {
-            None
+        let again = profile.and_then(|id| held.state.profiles.get(&id));
+        let own = again.and_then(|profile| held.places.iter().find(|place| place.is_for(profile)));
+        let is_free = |place: &&Place| {
+            place.harness == harness && place.folder.is_none() && place.account.is_none()
+        };
+        let known = own.or_else(|| held.places.iter().find(is_free));
+        let folder = if let Some(place) = known {
+            place.folder.clone()
         } else {
             let name = format!(
                 "{}-{}",
@@ -1015,6 +1091,7 @@ impl Desk {
                 folder: Some(folder.clone()),
                 account,
                 models,
+                refused: false,
             });
             self.0
                 .worker
@@ -1022,6 +1099,8 @@ impl Desk {
                 .map_err(say)?;
             Some(folder)
         };
+        held.signing_in
+            .push((id.to_owned(), harness, folder.clone()));
         drop(held);
         let (command, environment) = self.0.launcher.sign_in(harness, folder.as_deref())?;
         let at = home_folder();
@@ -1299,6 +1378,7 @@ fn alert(kind: &EventKind, summary: &Summary) -> Option<(Why, String)> {
     let title = &summary.title;
     match kind {
         EventKind::Asked { question, .. } => Some((Why::NeedsYou, question.clone())),
+        EventKind::SignInNeeded { text, told: false } => Some((Why::NeedsYou, text.clone())),
         _ if summary.parent.is_some() => None,
         EventKind::TurnFinished {
             end: TurnEnd::Failed { error },

@@ -41,6 +41,15 @@ With Sign in with ChatGPT, the sign-in itself never leaves the gateway:
   ]}
 />
 
+## When a sign-in stops working
+
+Sign-ins run out, and accounts change their password. That isn't the thread's failure, so it doesn't say
+it failed. It says what it needs, such as “Sign in to Claude on linux-02 again”, and waits.
+
+- **One notification,** however many threads use that account.
+- **Sign in from the thread.** The agent's own page opens in your browser, as it did the first time.
+- **Every thread that waited carries on** where it stopped.
+
 ## Keeping accounts apart
 
 - **Limit a profile to a tag,** and it only runs on workers with that tag. Its key isn't lent to any

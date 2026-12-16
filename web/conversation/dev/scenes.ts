@@ -136,6 +136,16 @@ export function scenes(now: number): Record<string, Scene> {
       [52, { kind: "turn_finished", outcome: "interrupted", usage }],
     ], now, { paused_until_ms: half, auto_resume: true }),
 
+    signedOut: scene("Trim the build image", [
+      [22, { kind: "user_message", id: "m1", device: DESK, content: text("The build image is 2 GB. Find out what's in it and get it under 500 MB.") }],
+      [22, { kind: "turn_started" }],
+      [21, { kind: "step", id: "s1", action: "read", subject: "Dockerfile", status: "done" }],
+      [20, { kind: "step", id: "s2", action: "run", subject: "docker history api-server", status: "done" }],
+      [19, { kind: "agent_message", id: "m2", content: text("Most of it is the toolchain, which only the first stage needs. I'll copy just the binary into the last one.") }],
+      [18, { kind: "sign_in_needed", text: "Sign in to Claude on linux-02 again" }],
+      [18, { kind: "turn_finished", outcome: "interrupted", usage }],
+    ], now, { sign_in: "Sign in to Claude on linux-02 again", waiting_since_ms: now - 18 * MINUTE }),
+
     running: scene("Rate limiter for login", [
       [3, { kind: "user_message", id: "m1", device: DESK, content: text("Add a rate limiter to /login: 5 attempts per minute per IP.") }],
       [3, { kind: "turn_started" }],

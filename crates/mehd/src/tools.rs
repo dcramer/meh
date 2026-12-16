@@ -90,6 +90,7 @@ struct Open {
 pub fn state(summary: &Summary) -> &'static str {
     match summary.mark() {
         Mark::Idle | Mark::Failed | Mark::Done if summary.due => "about to start",
+        Mark::NeedsYou if summary.sign_in.is_some() => "held until the person signs in again",
         Mark::NeedsYou => "waiting for the person",
         Mark::Running => "running",
         Mark::Failed => "failed",

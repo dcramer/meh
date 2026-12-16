@@ -17,7 +17,7 @@ use meh_proto::{
     thread::Summary,
 };
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     future::Future,
     path::{Path, PathBuf},
     pin::Pin,
@@ -79,6 +79,10 @@ pub enum Update {
         profile: ProfileId,
         readings: Vec<Reading>,
     },
+    SignIn {
+        profile: ProfileId,
+        works: bool,
+    },
     Gone {
         thread: ThreadId,
     },
@@ -131,6 +135,7 @@ enum Command {
     WaitsOver(Vec<Over>),
     CancelWait(WaitId),
     DontResume,
+    SignedIn,
     Ask {
         question: String,
         choices: Vec<String>,
@@ -192,6 +197,7 @@ struct Shared {
     launcher: Arc<dyn Launcher>,
     updates: broadcast::Sender<Update>,
     traces: Mutex<HashMap<ThreadId, String>>,
+    signed_out: Mutex<HashSet<ProfileId>>,
 }
 
 impl Shared {
@@ -254,6 +260,7 @@ impl Worker {
             launcher,
             updates,
             traces: Mutex::default(),
+            signed_out: Mutex::default(),
         });
         let worker = Self {
             shared,
@@ -489,6 +496,28 @@ impl Worker {
         self.ask(thread, Command::DontResume).await
     }
 
+    pub fn signed_in(&self, profiles: BTreeSet<ProfileId>) {
+        let mut out = self.shared.signed_out.lock().unwrap();
+        out.retain(|profile| !profiles.contains(profile));
+        drop(out);
+        let waits =
+            |summary: &Summary| summary.sign_in.is_some() && profiles.contains(&summary.profile);
+        let all = self.all().unwrap_or_default().into_iter();
+        let waiting = all.filter(|(_, (_, summary))| waits(summary));
+        let waiting: Vec<_> = waiting.map(|(thread, _)| thread).collect();
+        if waiting.is_empty() {
+            return;
+        }
+        let worker = self.clone();
+        tokio::spawn(async move {
+            for thread in waiting {
+                if let Err(error) = worker.ask(thread, Command::SignedIn).await {
+                    tracing::error!("exception.message" = %error, "gen_ai.conversation.id" = %thread, "couldn't pick a thread up again");
+                }
+            }
+        });
+    }
+
     pub async fn ask_user(
         &self,
         thread: ThreadId,
@@ -583,6 +612,7 @@ impl Worker {
             slot: None,
             waiting: None,
             traced: Traced::default(),
+            tries_again: false,
         })
     }
 
@@ -611,6 +641,7 @@ struct Actor {
     slot: Option<OwnedSemaphorePermit>,
     waiting: Option<WaitingForSlot>,
     traced: Traced,
+    tries_again: bool,
 }
 
 impl Actor {
@@ -640,7 +671,7 @@ impl Actor {
                     self.deliver().await;
                 }
                 output = next_output(&mut self.agent) => self.output(output).await,
-                () = sleep(resume), if resume.is_some() => self.resume().await,
+                () = sleep(resume), if resume.is_some() => self.resume("Your usage limit has reset.").await,
                 result = finished(&mut self.setup) => {
                     self.set_up(result);
                     self.deliver().await;
@@ -701,9 +732,14 @@ impl Actor {
                     return Err(WorkerError::Empty);
                 }
                 self.traced.asked_by(traceparent);
+                if device.is_some() && self.summary.sign_in.is_some() {
+                    self.log(EventKind::Resumed)?;
+                    self.tries_again = true;
+                }
                 let id = MessageId::new(now_ms());
                 let queued = self.summary.running
                     || self.summary.paused_until_ms.is_some()
+                    || self.summary.sign_in.is_some()
                     || self.waiting.is_some();
                 self.log(EventKind::UserMessage {
                     id,
@@ -836,6 +872,12 @@ impl Actor {
                     until_ms,
                     auto_resume: false,
                 })?;
+            }
+            Command::SignedIn => {
+                if self.summary.sign_in.is_some() {
+                    self.tries_again = true;
+                    self.resume("You're signed in again.").await;
+                }
             }
             Command::Ask {
                 question,
@@ -1063,7 +1105,8 @@ impl Actor {
 
     async fn hand_over(&mut self, between: bool) {
         let working = self.summary.running && self.agent.is_some();
-        if self.summary.paused_until_ms.is_some() || (working && !between) {
+        let is_held = self.summary.paused_until_ms.is_some() || self.summary.sign_in.is_some();
+        if is_held || (working && !between) {
             return;
         }
         let queued = match self.queued() {
@@ -1308,6 +1351,13 @@ impl Actor {
         match output {
             Some(Output::Event(kind)) => {
                 let ended = matches!(kind, EventKind::TurnFinished { .. });
+                let went_well = matches!(
+                    &kind,
+                    EventKind::TurnFinished {
+                        end: TurnEnd::Finished,
+                        ..
+                    }
+                );
                 let done = matches!(&kind, EventKind::Step(step)
                     if step.status != StepStatus::Running && step.helper.is_none());
                 if let EventKind::Asked { id, .. } = &kind {
@@ -1320,6 +1370,12 @@ impl Actor {
                 if ended {
                     self.native = None;
                     self.outlived = self.summary.question.is_some();
+                    if std::mem::take(&mut self.tries_again) && went_well {
+                        self.sign_in_works(true);
+                    }
+                    if self.summary.sign_in.is_some() {
+                        self.agent = None;
+                    }
                     self.deliver().await;
                 }
             }
@@ -1336,6 +1392,14 @@ impl Actor {
                     .shared
                     .updates
                     .send(Update::Quota { profile, readings });
+            }
+            Some(Output::SignedOut) => {
+                let profile = self.summary.profile;
+                let name = self.shared.name.lock().unwrap().clone();
+                let text = self.shared.launcher.sign_in_words(profile, &name);
+                let told = !self.shared.signed_out.lock().unwrap().insert(profile);
+                self.record(EventKind::SignInNeeded { text, told });
+                self.sign_in_works(false);
             }
             None => {
                 self.agent = None;
@@ -1373,11 +1437,16 @@ impl Actor {
         Some(Duration::from_millis(until.saturating_sub(now_ms())))
     }
 
-    async fn resume(&mut self) {
+    fn sign_in_works(&self, works: bool) {
+        let profile = self.summary.profile;
+        let update = Update::SignIn { profile, works };
+        let _ = self.shared.updates.send(update);
+    }
+
+    async fn resume(&mut self, why: &str) {
         self.record(EventKind::Resumed);
         if self.local.nudge.is_none() && matches!(self.queued(), Ok(None)) {
-            let text = "Your usage limit has reset. Carry on where you left off.";
-            self.nudge(text.to_owned());
+            self.nudge(format!("{why} Carry on where you left off."));
             self.save();
         }
         self.deliver().await;
@@ -1611,6 +1680,7 @@ mod tests {
         worker: Worker,
         updates: broadcast::Receiver<Update>,
         setup: Setup,
+        profile: ProfileId,
     }
 
     impl Bench {
@@ -1635,6 +1705,7 @@ mod tests {
                 worker,
                 updates,
                 setup: Setup::default(),
+                profile: ProfileId::new(1),
             }
         }
 
@@ -1650,7 +1721,7 @@ mod tests {
                 title: None,
                 setup: self.setup.clone(),
                 project: ProjectId::new(1),
-                profile: ProfileId::new(1),
+                profile: self.profile,
                 choice: ModelChoice {
                     model: "m".into(),
                     effort: None,
@@ -2047,6 +2118,88 @@ mod tests {
         bench.started().await;
         assert!(now_ms() >= until_ms);
         assert_eq!(bench.fake.heard(), ["send one", "send two"]);
+    }
+
+    fn needs_sign_in(kind: &EventKind) -> bool {
+        matches!(kind, EventKind::SignInNeeded { .. })
+    }
+
+    fn sign_in_dies(bench: &Bench) {
+        let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
+        say.send(Output::SignedOut).unwrap();
+        let over = finished(TurnEnd::Interrupted);
+        say.send(Output::Event(over)).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_dead_sign_in_holds_the_thread_until_it_works_again() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        sign_in_dies(&bench);
+        let held = bench.until(needs_sign_in).await;
+        assert_eq!(held.mark(), Mark::NeedsYou);
+        bench
+            .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+            .await;
+        bench.worker.wake(thread, "news".into()).await.unwrap();
+        assert_eq!(bench.fake.heard(), ["send one"], "news doesn't wake it");
+
+        let profile = held.profile;
+        bench.worker.signed_in(BTreeSet::from([ProfileId::new(9)]));
+        bench.worker.signed_in(BTreeSet::from([profile]));
+        bench.started().await;
+        assert_eq!(bench.fake.heard()[1], "send news");
+        assert_eq!(bench.worker.summary(thread).unwrap().sign_in, None);
+        assert_eq!(bench.fake.0.lock().unwrap().launches.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn one_dead_sign_in_is_told_once_and_a_message_tries_it_again() {
+        let mut bench = Bench::new();
+        bench.thread("one").await;
+        bench.started().await;
+        sign_in_dies(&bench);
+        let mut seen = vec![];
+        bench
+            .until(|kind| {
+                seen.push(kind.clone());
+                matches!(kind, EventKind::TurnFinished { .. })
+            })
+            .await;
+        let two = bench.thread("two").await;
+        bench.started().await;
+        sign_in_dies(&bench);
+        bench
+            .until(|kind| {
+                seen.push(kind.clone());
+                matches!(kind, EventKind::TurnFinished { .. })
+            })
+            .await;
+        let told = seen.iter().filter_map(|kind| match kind {
+            EventKind::SignInNeeded { told, .. } => Some(*told),
+            _ => None,
+        });
+        assert_eq!(told.collect::<Vec<_>>(), [false, true]);
+
+        let mut updates = bench.worker.updates();
+        let person = Some(DeviceId::new(1));
+        let again = vec![Block::text("again")];
+        bench.worker.send(two, again, person).await.unwrap();
+        bench.started().await;
+        bench.fake.say(finished(TurnEnd::Finished));
+        let works = async {
+            loop {
+                if let Update::SignIn { works, .. } = updates.recv().await.unwrap() {
+                    return works;
+                }
+            }
+        };
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), works)
+                .await
+                .unwrap()
+        );
     }
 
     #[tokio::test]

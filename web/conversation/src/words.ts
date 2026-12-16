@@ -242,6 +242,10 @@ export function answered(asked: { question: string; choices: string[]; answer: A
 }
 
 export function paused(pause: Omit<ItemOf<"pause">, "is" | "key" | "rev">, profile: string, now: number): string {
+  if (pause.signIn) {
+    if (pause.resumed === null) return `${pause.signIn}, and it carries on where it stopped.`;
+    return `${profile}'s sign-in stopped working. It picked up again at ${clockOn(pause.resumed, now)}.`;
+  }
   const limit = pause.window ? `its ${pause.window} limit` : "its limit";
   const what = `${profile} hit ${limit}, so the thread paused at ${clockOn(pause.at, now)}.`;
   if (pause.resumed !== null) return `${what} It picked up again at ${clockOn(pause.resumed, now)}.`;
@@ -258,6 +262,7 @@ export function status(turn: Turn, mood: Mood, now: number): string {
   if (turn.state === "paused") {
     const pause = turn.items.findLast((item) => item.is === "pause");
     if (!pause || pause.over) return "Starting again.";
+    if (pause.signIn) return "Waiting for you to sign in.";
     return pause.auto ? `Waiting for a limit until ${clockOn(pause.until, now)}.` : "Paused by a limit.";
   }
   const facts = [turn.steps ? count(turn.steps, "step") : "", turn.plan ? progress(turn.plan.items) : ""].filter(Boolean);
@@ -296,6 +301,7 @@ export function pullRequest(pr: PullRequest): string {
 
 export function stateLine(summary: Summary, times: { created: number | null; started: number | null }, now: number): string {
   if (summary.question && summary.waiting_since_ms !== null) return `Waiting for you since ${clockOn(summary.waiting_since_ms, now)}.`;
+  if (summary.sign_in) return "Waiting for you to sign in.";
   if (summary.running) return times.started === null ? "Running." : `Running for ${duration(now - times.started)}.`;
   if (summary.paused_until_ms !== null) {
     return summary.auto_resume ? `Paused until ${clockOn(summary.paused_until_ms, now)}.` : "Paused.";

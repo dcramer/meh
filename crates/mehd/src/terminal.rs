@@ -1,7 +1,7 @@
 use crate::processes::Environment;
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     io::{Read, Write},
     path::Path,
     sync::{Arc, Mutex},
@@ -27,6 +27,7 @@ type Listener = Arc<dyn Fn(&str, u64, &[u8]) + Send + Sync>;
 
 pub struct Terminals {
     open: Arc<Mutex<HashMap<String, Terminal>>>,
+    succeeded: Arc<Mutex<HashSet<String>>>,
     listener: Listener,
 }
 
@@ -49,6 +50,7 @@ impl Terminals {
     pub fn new(listener: impl Fn(&str, u64, &[u8]) + Send + Sync + 'static) -> Self {
         Self {
             open: Arc::default(),
+            succeeded: Arc::default(),
             listener: Arc::new(listener),
         }
     }
@@ -97,11 +99,12 @@ impl Terminals {
         });
         let kept = Arc::<Mutex<Kept>>::default();
         let killer = child.clone_killer();
-        let (name, keep, listener, all) = (
+        let (name, keep, listener, all, succeeded) = (
             id.to_owned(),
             kept.clone(),
             self.listener.clone(),
             self.open.clone(),
+            self.succeeded.clone(),
         );
         std::thread::spawn(move || {
             let mut buffer = [0; 16 * 1024];
@@ -121,7 +124,9 @@ impl Terminals {
                     }
                 }
             }
-            let _ = child.wait();
+            if child.wait().is_ok_and(|status| status.success()) {
+                succeeded.lock().unwrap().insert(name.clone());
+            }
             all.lock().unwrap().remove(&name);
             listener(&name, 0, b"");
         });
@@ -137,6 +142,10 @@ impl Terminals {
             },
         );
         Ok(())
+    }
+
+    pub fn take_success(&self, id: &str) -> bool {
+        self.succeeded.lock().unwrap().remove(id)
     }
 
     pub fn replay(&self, id: &str) -> Option<(Vec<u8>, u64)> {
@@ -224,5 +233,24 @@ mod tests {
         {}
         assert!(!terminals.is_open("t"));
         assert!(terminals.write("t", vec![]).is_err());
+        assert!(terminals.take_success("t"));
+        assert!(!terminals.take_success("t"), "only once");
+    }
+
+    #[test]
+    fn a_command_that_fails_is_no_success() {
+        let (heard, hear) = mpsc::channel();
+        let terminals = Terminals::new(move |_, _, bytes| {
+            heard.send(bytes.is_empty()).unwrap();
+        });
+        let command = ["sh", "-c", "exit 1"].map(str::to_owned);
+        let start = Start {
+            command: &command,
+            folder: Path::new("/"),
+            environment: &Environment::default(),
+        };
+        terminals.start("t", &start).unwrap();
+        while !hear.recv_timeout(Duration::from_secs(5)).unwrap() {}
+        assert!(!terminals.take_success("t"));
     }
 }

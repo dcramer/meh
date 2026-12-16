@@ -77,12 +77,15 @@ impl Shell {
         done: impl Fn(&mut Self, Option<String>, &mut Window, &mut Context<Self>) + 'static,
     ) {
         let Some(link) = self.link(cx) else { return };
+        let profile = self.signing_in_again();
         let command = match site {
             Site::Claude => WorkerCommand::SignIn {
                 harness: Harness::ClaudeCode,
+                profile,
             },
             Site::ChatGpt => WorkerCommand::SignIn {
                 harness: Harness::Codex,
+                profile,
             },
             Site::GitHub => WorkerCommand::SignInToGitHub,
         };

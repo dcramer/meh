@@ -58,6 +58,7 @@ export type Call =
   | { call: "openPanel"; name: "changes" | "thread" | "file" | "attachment"; detail: string }
   | { call: "openLink"; url: string }
   | { call: "dontResume" }
+  | { call: "signIn" }
   | { call: "editMessage"; message: Id; text: string }
   | { call: "removeMessage"; message: Id }
   | { call: "stopAndSend" }

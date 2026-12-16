@@ -80,10 +80,13 @@ test("live text becomes the final message in the same element", async () => {
   assert.doesNotMatch(await tab.run("return document.querySelector('.log').innerText"), /late/);
 });
 
-test("don't resume, open links and threads go through the bridge", async () => {
+test("don't resume, signing in, open links and threads go through the bridge", async () => {
   const paused = await host.open("paused");
   await paused.tab.run(`[...document.querySelectorAll("button")].find((b) => b.textContent === "Don't resume").click()`);
   assert.deepEqual((await calls(paused.tab)).map((call) => call.call), ["dontResume"]);
+  const signedOut = await host.open("signedOut");
+  await signedOut.tab.run(`[...document.querySelectorAll("button")].find((b) => b.textContent === "Sign in").click()`);
+  assert.deepEqual((await calls(signedOut.tab)).map((call) => call.call), ["signIn"]);
   const { tab, scene } = await host.open("everything", { height: 4000 });
   await tab.run(`for (const words of ["the runbook", "refresh.rs", "Ask Claude to fix"]) [...document.querySelectorAll("a, button")].find((b) => b.textContent === words).click()`);
   const made = (await calls(tab)).map(({ token: _t, thread: _h, ...call }) => call);

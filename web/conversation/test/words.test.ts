@@ -170,6 +170,13 @@ test("a pause says whose limit, and whether it picks up by itself", () => {
   assert.equal(paused({ ...pause, auto: false }, "Work Claude", today), "Work Claude hit its 5-hour limit, so the thread paused at 13:38. It won't pick up by itself.");
 });
 
+test("a dead sign-in says what to do, and later that it's over", () => {
+  const signIn = "Sign in to Claude on linux-02 again";
+  const pause = { window: "", until: 0, auto: false, signIn, resumed: null, over: false, at: at(13, 38) };
+  assert.equal(paused(pause, "Work Claude", today), `${signIn}, and it carries on where it stopped.`);
+  assert.equal(paused({ ...pause, resumed: at(13, 50), over: true }, "Work Claude", today), "Work Claude's sign-in stopped working. It picked up again at 13:50.");
+});
+
 test("only a pull request that's open can need fixing", () => {
   const pr: PullRequest = { number: 482, url: "https://x.test/1", state: "open", checks: "failing", changes_requested: false };
   assert.equal(needsFix(pr), true);
@@ -185,6 +192,7 @@ test("the line under the title follows meh-proto's order of states", () => {
   assert.equal(stateLine({ ...base, running: true }, times, now), "Running for 14 minutes.");
   assert.equal(stateLine({ ...base, running: true, question: "q", waiting_since_ms: at(13, 54) }, times, now), "Waiting for you since 13:54.");
   assert.equal(stateLine({ ...base, paused_until_ms: at(14, 30) }, times, now), "Paused until 14:30.");
+  assert.equal(stateLine({ ...base, sign_in: "Sign in to Claude again", waiting_since_ms: at(13, 54) }, times, now), "Waiting for you to sign in.");
   assert.equal(stateLine({ ...base, failed: true }, times, now), "The last turn failed. Started at 13:46.");
 });
 

@@ -145,7 +145,9 @@ fn need(thread: &Named, name: String, now: u64) -> Vec<String> {
     let summary = thread.summary();
     let since = summary.waiting_since_ms.unwrap_or(summary.last_active_ms);
     let age = words::span(now.saturating_sub(since));
-    let what = if summary.question.is_some() {
+    let what = if let Some(sign_in) = &summary.sign_in {
+        sign_in.clone()
+    } else if summary.question.is_some() {
         format!("asked {age} ago")
     } else {
         format!("failed {age} ago")

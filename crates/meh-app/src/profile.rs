@@ -133,6 +133,10 @@ impl Shell {
         }
     }
 
+    pub fn signing_in_again(&mut self) -> Option<ProfileId> {
+        self.adding().and_then(|adding| adding.again)
+    }
+
     pub fn add_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let gateway = self.link(cx).map(|link| link.paired().gateway);
         let is_online =

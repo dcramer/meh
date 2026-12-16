@@ -47,11 +47,13 @@ fn before(wait: WaitId) -> String {
 
 fn settled(found: &Found) -> bool {
     let going = |summary: &Summary| {
-        summary.due || matches!(summary.mark(), Mark::Running | Mark::Paused | Mark::Waiting)
+        summary.due
+            || summary.sign_in.is_some()
+            || matches!(summary.mark(), Mark::Running | Mark::Paused | Mark::Waiting)
     };
     found
         .values()
-        .any(|listed| listed.summary.mark() == Mark::NeedsYou)
+        .any(|listed| listed.summary.question.is_some())
         || !found.values().any(|listed| going(&listed.summary))
 }
 
@@ -192,7 +194,7 @@ impl Desk {
                 let titles = quoted(&titles.collect::<Vec<_>>());
                 let asks = found
                     .values()
-                    .find(|listed| listed.summary.mark() == Mark::NeedsYou);
+                    .find(|listed| listed.summary.question.is_some());
                 let note = match asks {
                     Some(listed) => format!("\"{}\" needs you.", listed.summary.title),
                     None if found.len() == 1 => format!("{titles} is finished."),

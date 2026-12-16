@@ -76,6 +76,10 @@ function received(message: Posted) {
       scene.summary.auto_resume = false;
       push({ kind: "paused", window: "", until_ms: scene.summary.paused_until_ms, auto_resume: false });
       break;
+    case "signIn":
+      delete scene.summary.sign_in;
+      push({ kind: "resumed" });
+      break;
     case "editMessage": {
       const before = scene.events.findLast((event) => (event.kind === "user_message" || event.kind === "message_edited") && event.id === message.message) as { content: Block[] };
       const others = before.content.filter((block) => block.type !== "text");

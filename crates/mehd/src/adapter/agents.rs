@@ -325,6 +325,23 @@ impl Launcher for Agents {
         self.door.environment(thread, port)
     }
 
+    fn sign_in_words(&self, profile: ProfileId, device: &str) -> String {
+        let Ok((harness, sign_in)) = self.profile(profile) else {
+            return "Sign in again".to_owned();
+        };
+        let agent = match harness {
+            Harness::ClaudeCode => "Claude",
+            Harness::Codex => "Codex",
+        };
+        match sign_in {
+            SignIn { plan: Some(_), .. } => "Sign in to ChatGPT again".to_owned(),
+            SignIn {
+                api_key: Some(_), ..
+            } => format!("Enter a new API key for {agent}"),
+            _ => format!("Sign in to {agent} on {device} again"),
+        }
+    }
+
     fn forget(&self, profile: ProfileId, session: &str) {
         if let Ok((harness, sign_in)) = self.profile(profile) {
             let folder = sign_in.home;

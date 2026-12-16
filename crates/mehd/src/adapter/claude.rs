@@ -34,6 +34,7 @@ pub struct Translator {
     total: Usage,
     readings: BTreeMap<String, Reading>,
     full: Option<(String, u64)>,
+    signed_out: bool,
 }
 
 impl Translator {
@@ -49,6 +50,7 @@ impl Translator {
             total: Usage::default(),
             readings: BTreeMap::new(),
             full: None,
+            signed_out: false,
         }
     }
 
@@ -71,6 +73,10 @@ impl Translator {
         let helper = message["parent_tool_use_id"].as_str();
         match message["type"].as_str() {
             Some("stream_event") if helper.is_none() => self.live(&message["event"], now_ms),
+            Some("assistant") if message["error"] == "authentication_failed" => {
+                self.signed_out = true;
+                vec![]
+            }
             Some("assistant") => {
                 let mut out = if helper.is_none() {
                     self.begin()
@@ -352,12 +358,17 @@ impl Translator {
         self.planning.clear();
 
         let full = self.full.take().filter(|(_, at)| *at > now_ms);
+        let signed_out = std::mem::take(&mut self.signed_out);
         let stopped = std::mem::take(&mut self.interrupting);
         let failed = result["is_error"] == true || result["subtype"] != "success";
         let mut out = vec![];
         let end = match full {
             _ if !failed => TurnEnd::Finished,
             _ if stopped => TurnEnd::Interrupted,
+            _ if signed_out => {
+                out.push(Output::SignedOut);
+                TurnEnd::Interrupted
+            }
             Some((window, until_ms)) => {
                 out.push(Output::Event(EventKind::Paused {
                     window,
@@ -711,6 +722,24 @@ mod tests {
             retry(500.into()),
             trouble("Anthropic answered with an error (500). Trying again.")
         );
+    }
+
+    #[test]
+    fn a_dead_sign_in_is_neither_a_reply_nor_a_failure() {
+        let mut claude = Translator::new("/work");
+        claude.begin();
+        let said = json!({"type": "assistant", "error": "authentication_failed", "message": {
+            "content": [{"type": "text", "text": "Please run /login"}]}});
+        assert_eq!(claude.message(&said, NOW), []);
+        let over = claude.message(&failed(), NOW);
+        let [
+            Output::SignedOut,
+            Output::Event(EventKind::TurnFinished { end, .. }),
+        ] = &over[..]
+        else {
+            panic!("{over:?}")
+        };
+        assert_eq!(*end, TurnEnd::Interrupted);
     }
 
     #[test]

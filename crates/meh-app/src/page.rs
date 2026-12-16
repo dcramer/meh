@@ -48,6 +48,7 @@ pub enum Said {
         url: String,
     },
     DontResume,
+    SignIn,
     EditMessage {
         message: MessageId,
         text: String,

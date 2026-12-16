@@ -178,13 +178,12 @@ export class Turns {
           this.#touch(turn, item);
           break;
         }
-        const turn = this.#between(seq);
-        this.#pause = this.#say({ key, is: "pause", window, until, auto, resumed: null, over: false }, at, turn);
-        this.#stopClock(turn, at);
-        if (turn.state === "running") turn.state = "paused";
-        this.#cutOffSteps(turn);
+        this.#hold({ key, is: "pause", window, until, auto, resumed: null, over: false }, at, seq);
         break;
       }
+      case "sign_in_needed":
+        this.#hold({ key, is: "pause", window: "", until: 0, auto: false, signIn: event.text, resumed: null, over: false }, at, seq);
+        break;
       case "resumed":
         this.#resume(at);
         break;
@@ -331,6 +330,14 @@ export class Turns {
       for (const step of going) step.cutOff = true;
       if (going.length) this.#touch(turn, item);
     }
+  }
+
+  #hold(pause: Extract<Fresh, { is: "pause" }>, at: number, seq: number) {
+    const turn = this.#between(seq);
+    this.#pause = this.#say(pause, at, turn);
+    this.#stopClock(turn, at);
+    if (turn.state === "running") turn.state = "paused";
+    this.#cutOffSteps(turn);
   }
 
   #resume(at: number) {

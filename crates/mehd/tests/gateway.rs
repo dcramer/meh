@@ -1,5 +1,8 @@
 use meh_link::{
-    api::{FoundServer, Index, Moved, NewCode, News, StartThread, ThreadCommand, ThreadNews},
+    api::{
+        FoundServer, Index, Moved, NewCode, News, StartThread, ThreadCommand, ThreadNews,
+        WorkerCommand,
+    },
     client::{self, Client, ClientError, Paired, Stream},
     keys::DeviceKey,
     pairing::{Bytes, DeviceKind, Introduction},
@@ -105,7 +108,7 @@ impl Launcher for Echoes {
         _: Harness,
         _: Option<&std::path::Path>,
     ) -> Result<mehd::adapter::Command, String> {
-        Err("nothing to sign in to".into())
+        Ok((vec!["true".to_owned()], Default::default()))
     }
 }
 
@@ -1522,6 +1525,7 @@ mod tracker {
         pub greeted: usize,
         pub calls: Vec<String>,
         pub revoked: Vec<String>,
+        pub refuses: bool,
         issued: usize,
     }
 
@@ -1560,6 +1564,9 @@ mod tracker {
             return StatusCode::UNAUTHORIZED.into_response();
         };
         let mut seen = tracker.seen.lock().unwrap();
+        if seen.refuses {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
         let result = match asked["method"].as_str().unwrap() {
             "initialize" => {
                 seen.greeted += 1;
@@ -1616,6 +1623,37 @@ mod tracker {
         let mut seen = tracker.seen.lock().unwrap();
         seen.revoked.push(fields["token"].clone());
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dead_sign_in_leaves_the_device_until_you_sign_in_again() {
+    let remote = remote_in(Net::new().await).await;
+    let (mut news, mut index) = remote.ready().await;
+    let (desk, profile) = (&remote.desk, remote.profile);
+    let is_here = |index: &Index| index.workers[&remote.worker].profiles.contains(&profile);
+    assert!(is_here(&index));
+
+    desk.sign_in_changed(profile, false);
+    until(&mut news, &mut index, |index| !is_here(index)).await;
+    let found = desk.look_for_accounts().await;
+    assert!(found.is_empty(), "what the agent says isn't enough");
+    assert!(!desk.info().profiles.contains(&profile));
+
+    let harness = Harness::Codex;
+    let again = WorkerCommand::SignIn {
+        harness,
+        profile: Some(profile),
+    };
+    let path = format!("/v1/workers/{}", remote.worker);
+    let terminal = remote.app.post::<String>(&path, &again).await.unwrap();
+    soon(async {
+        while desk.terminals().is_open(&terminal) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert_eq!(desk.look_for_accounts().await.len(), 1);
+    until(&mut news, &mut index, is_here).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1709,6 +1747,29 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
         used.is_some_and(|used| used.calls_this_week == 3)
     })
     .await;
+
+    tracker.seen.lock().unwrap().refuses = true;
+    for _ in 0..2 {
+        let params = json!({"name": "find", "arguments": {}});
+        let asked = desk
+            .proxy()
+            .agent(desk, threads[0], "Tracker", "tools/call", params);
+        let refused = asked.await.unwrap_err().message;
+        assert_eq!(
+            refused,
+            "it says you aren't allowed in. Sign in again in Settings, under Connectors"
+        );
+    }
+    let events = desk.worker().after(threads[0], 0, 100).unwrap();
+    let lines = events.into_iter().filter_map(|event| match event.kind {
+        EventKind::Note { text } if text.contains("Sign in again") => Some(text),
+        _ => None,
+    });
+    assert_eq!(
+        lines.collect::<Vec<_>>(),
+        ["Tracker: it says you aren't allowed in. Sign in again in Settings, under Connectors."],
+        "said once"
+    );
 
     let written = Command::new("grep")
         .args(["-rlaE", "access-[0-9]|refresh-[0-9]"])

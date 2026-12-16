@@ -22,6 +22,7 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "editing", scene: "queue", height: 900, inset: 96, do: `[...document.querySelectorAll(".tray button")].find((b) => b.textContent === "Edit").click()` },
   { name: "waiting", scene: "waiting", height: 760 },
   { name: "paused", scene: "paused", height: 560 },
+  { name: "signed-out", scene: "signedOut", height: 560 },
   { name: "gallery", scene: "gallery", height: 1700 },
   { name: "viewer", scene: "gallery", height: 760, do: `document.querySelectorAll(".several .tile")[1].click()` },
   { name: "long", scene: "long", height: 900, inset: 96, do: `document.querySelector(".scroll").scrollTop -= 1200` },

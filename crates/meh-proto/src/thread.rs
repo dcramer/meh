@@ -46,6 +46,8 @@ pub struct Summary {
     pub due: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waits: Vec<Wait>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -94,6 +96,7 @@ impl Summary {
             restored: false,
             due: false,
             waits: vec![],
+            sign_in: None,
         })
     }
 
@@ -116,6 +119,7 @@ impl Summary {
                 self.failed = false;
                 self.paused_until_ms = None;
                 self.restored = false;
+                self.signed_in();
             }
             EventKind::Asked { id, .. } => {
                 self.question = Some(*id);
@@ -132,7 +136,15 @@ impl Summary {
                 self.auto_resume = *auto_resume;
                 self.paused_until_ms = Some(*until_ms);
             }
-            EventKind::Resumed => self.paused_until_ms = None,
+            EventKind::Resumed => {
+                self.paused_until_ms = None;
+                self.signed_in();
+            }
+            EventKind::SignInNeeded { text, .. } => {
+                self.running = false;
+                self.sign_in = Some(text.clone());
+                self.waiting_since_ms = Some(event.at_ms);
+            }
             EventKind::TurnFinished { end, usage } => {
                 self.running = false;
                 self.failed = matches!(end, TurnEnd::Failed { .. });
@@ -150,6 +162,7 @@ impl Summary {
             EventKind::Archived { why } => {
                 self.archived = Some(*why);
                 self.archived_at_ms = Some(event.at_ms);
+                self.sign_in = None;
                 self.stop_waiting();
                 self.waits.clear();
             }
@@ -180,7 +193,7 @@ impl Summary {
     }
 
     pub fn mark(&self) -> Mark {
-        if self.question.is_some() {
+        if self.question.is_some() || self.sign_in.is_some() {
             return Mark::NeedsYou;
         }
         if self.running {
@@ -210,7 +223,15 @@ impl Summary {
 
     fn stop_waiting(&mut self) {
         self.question = None;
-        self.waiting_since_ms = None;
+        if self.sign_in.is_none() {
+            self.waiting_since_ms = None;
+        }
+    }
+
+    fn signed_in(&mut self) {
+        if self.sign_in.take().is_some() && self.question.is_none() {
+            self.waiting_since_ms = None;
+        }
     }
 
     fn add(&mut self, more: &Usage) {
@@ -359,6 +380,24 @@ mod tests {
         };
         assert_eq!(log.push(paused), Mark::Paused);
         assert_eq!(log.push(EventKind::TurnStarted), Mark::Running);
+    }
+
+    #[test]
+    fn a_dead_sign_in_needs_you_until_it_works_again() {
+        let mut log = Log::new();
+        log.push(EventKind::TurnStarted);
+        let needed = EventKind::SignInNeeded {
+            text: "Sign in to Claude on linux-02 again".into(),
+            told: false,
+        };
+        assert_eq!(log.push(needed.clone()), Mark::NeedsYou);
+        assert_eq!(log.push(finished(TurnEnd::Interrupted)), Mark::NeedsYou);
+        assert!(log.0.waiting_since_ms.is_some());
+        assert_eq!(log.push(EventKind::Resumed), Mark::Idle);
+        assert_eq!(log.0.waiting_since_ms, None);
+        log.push(needed);
+        let why = Archived::ByHand;
+        assert_eq!(log.push(EventKind::Archived { why }), Mark::Idle);
     }
 
     #[test]

@@ -105,7 +105,7 @@ fn is_over(summary: &Summary) -> bool {
         || summary.due
         || !summary.waits.is_empty()
         || (summary.paused_until_ms.is_some() && summary.auto_resume);
-    summary.question.is_some() || !goes_on
+    summary.question.is_some() || summary.sign_in.is_some() || !goes_on
 }
 
 fn ended(summary: &Summary, name: &str) -> Result<()> {
@@ -167,6 +167,7 @@ fn say(kind: &EventKind, name: &str) -> Option<String> {
         EventKind::Paused { until_ms, .. } => {
             format!("Out of usage until {}.", words::when(*until_ms, now))
         }
+        EventKind::SignInNeeded { text, .. } => format!("{text}, in the app."),
         EventKind::PrChanged { note, .. } => format!("  {note}"),
         EventKind::TurnFinished { end, .. } => match end {
             TurnEnd::Finished => "Finished.".to_owned(),

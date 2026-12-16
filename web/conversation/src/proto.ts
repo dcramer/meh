@@ -88,6 +88,7 @@ export type EventKind =
   | { kind: "model_changed"; choice: ModelChoice }
   | { kind: "paused"; window: string; until_ms: number; auto_resume: boolean }
   | { kind: "resumed" }
+  | { kind: "sign_in_needed"; text: string; told?: boolean }
   | {
       kind: "turn_finished";
       outcome: "finished" | "interrupted" | "failed";
@@ -121,4 +122,5 @@ export interface Summary {
   pr: PullRequest | null;
   usage: Usage;
   last_active_ms: number;
+  sign_in?: string;
 }

@@ -139,7 +139,7 @@ fn row(index: &Index, thread: ThreadId, subthread: bool) -> Row {
 
 fn detail(index: &Index, listed: &Listed) -> String {
     let summary = &listed.summary;
-    if summary.question.is_some() {
+    if summary.question.is_some() || summary.sign_in.is_some() {
         return "needs you".into();
     }
     if summary.archived.is_some() {
@@ -177,7 +177,7 @@ pub fn waiting(index: &Index) -> Vec<ThreadId> {
     let since = |summary: &Summary| {
         summary
             .waiting_since_ms
-            .filter(|_| summary.question.is_some())
+            .filter(|_| summary.question.is_some() || summary.sign_in.is_some())
     };
     let mut waiting: Vec<_> = index
         .threads
@@ -368,6 +368,7 @@ pub(crate) mod tests {
             restored: false,
             due: false,
             waits: vec![],
+            sign_in: None,
         }
     }
 

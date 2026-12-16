@@ -342,6 +342,8 @@ pub enum WorkerCommand {
     },
     SignIn {
         harness: Harness,
+        #[serde(default)]
+        profile: Option<ProfileId>,
     },
     SignInToGitHub,
     WhoOnGitHub,
@@ -416,7 +418,7 @@ impl WorkerCommand {
         Some(match self {
             Self::Checkout { project, path } => format!("used {path} for project {project}"),
             Self::SetKey { harness, .. } => format!("added an API key for {}", harness.name()),
-            Self::SignIn { harness } => format!("started signing in to {}", harness.name()),
+            Self::SignIn { harness, .. } => format!("started signing in to {}", harness.name()),
             Self::UseAgent { harness, on: true } => format!("added {}", harness.name()),
             Self::UseAgent { harness, on: false } => format!("removed {}", harness.name()),
             Self::Update => "started a newer version of meh".into(),

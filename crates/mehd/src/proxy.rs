@@ -13,7 +13,7 @@ use meh_proto::{
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
     process::Stdio,
     sync::{
@@ -89,6 +89,7 @@ type Shared = Arc<tokio::sync::Mutex<Option<(Setup, Arc<Server>)>>>;
 pub struct Proxy {
     slots: Mutex<HashMap<SlotKey, Shared>>,
     said: Mutex<HashMap<(ThreadId, String), String>>,
+    locked_out: Mutex<HashSet<(ThreadId, String)>>,
 }
 
 struct Server {
@@ -230,6 +231,10 @@ impl Proxy {
             .lock()
             .unwrap()
             .retain(|(its, _), _| *its != thread);
+        self.locked_out
+            .lock()
+            .unwrap()
+            .retain(|(its, _)| *its != thread);
     }
 
     async fn request(
@@ -272,36 +277,56 @@ impl Proxy {
                 Ok(json!({"tools": tools}))
             }
             "tools/call" => {
-                let server = self.server(desk, thread, name).await?;
-                let tool = server.tool(desk, &params, "model").await?;
-                desk.connectors().count(server.serving.source);
-                desk.tell_connectors();
-                let mut result = self
-                    .request(desk, thread, name, method, params.clone())
-                    .await?;
-                let page = page_of(&tool).filter(|_| result["isError"] != true);
-                if let Some(uri) = page {
-                    match show(desk, thread, name, &server, uri, &params, &result).await {
-                        Ok(())
-                            if result["content"]
-                                .as_array()
-                                .is_some_and(|all| !all.is_empty()) =>
-                        {
-                            result
-                                .as_object_mut()
-                                .map(|all| (all.remove("structuredContent"), all.remove("_meta")));
-                        }
-                        Ok(()) => {}
-                        Err(error) => {
-                            let text = format!("Couldn't show {name}'s app: {error}");
-                            let _ = desk.worker().record(thread, EventKind::Note { text }).await;
-                        }
-                    }
-                }
-                Ok(result)
+                let answer = self.call_tool(desk, thread, name, params).await;
+                self.tell_if_locked_out(desk, thread, name, &answer).await;
+                answer
             }
             _ => self.request(desk, thread, name, method, params).await,
         }
+    }
+
+    async fn tell_if_locked_out(&self, desk: &Desk, thread: ThreadId, name: &str, answer: &Answer) {
+        let key = (thread, name.to_owned());
+        let refused = answer.as_ref().err().map(|refusal| &refusal.message);
+        let Some(refused) = refused.filter(|text| text.starts_with(ConnectorUse::NOT_LET_IN))
+        else {
+            self.locked_out.lock().unwrap().remove(&key);
+            return;
+        };
+        if self.locked_out.lock().unwrap().insert(key) {
+            let text = format!("{name}: {refused}.");
+            let _ = desk.worker().record(thread, EventKind::Note { text }).await;
+        }
+    }
+
+    async fn call_tool(&self, desk: &Desk, thread: ThreadId, name: &str, params: Value) -> Answer {
+        let server = self.server(desk, thread, name).await?;
+        let tool = server.tool(desk, &params, "model").await?;
+        desk.connectors().count(server.serving.source);
+        desk.tell_connectors();
+        let mut result = self
+            .request(desk, thread, name, "tools/call", params.clone())
+            .await?;
+        let page = page_of(&tool).filter(|_| result["isError"] != true);
+        if let Some(uri) = page {
+            match show(desk, thread, name, &server, uri, &params, &result).await {
+                Ok(())
+                    if result["content"]
+                        .as_array()
+                        .is_some_and(|all| !all.is_empty()) =>
+                {
+                    result
+                        .as_object_mut()
+                        .map(|all| (all.remove("structuredContent"), all.remove("_meta")));
+                }
+                Ok(()) => {}
+                Err(error) => {
+                    let text = format!("Couldn't show {name}'s app: {error}");
+                    let _ = desk.worker().record(thread, EventKind::Note { text }).await;
+                }
+            }
+        }
+        Ok(result)
     }
 
     pub async fn app(

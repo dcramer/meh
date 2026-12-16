@@ -82,8 +82,10 @@ export class LineView implements ItemView {
       }
       case "pause": {
         const said = words.paused(item, words.profileName(names, profile), now);
+        const signIn = el("button", { class: "button", onclick: () => send({ call: "signIn" }) }, "Sign in");
         const stop = el("button", { class: "link", onclick: () => send({ call: "dontResume" }) }, "Don't resume");
-        return ["paused", said, ...(item.auto && !item.over ? [" ", stop] : [])];
+        const act = item.over ? null : item.signIn ? signIn : item.auto ? stop : null;
+        return ["paused", said, ...(act ? [" ", act] : [])];
       }
       case "pr": {
         const said = drawNumbered(item.note || words.pullRequest(item.pr), item.pr, send);

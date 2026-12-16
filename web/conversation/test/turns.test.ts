@@ -205,6 +205,17 @@ test("a limit pauses a turn, and it goes on as the same one", () => {
   assert.deepEqual(is(shown(all[0]!)), ["message", "said"]);
 });
 
+test("a dead sign-in holds the turn, which goes on as the same one", () => {
+  const needed: EventKind = { kind: "sign_in_needed", text: "Sign in to Claude on linux-02 again" };
+  const going: EventKind[] = [you("a"), started, needed, interrupted];
+  const turn = turnsOf(...going).last!;
+  assert.equal(turn.state, "paused");
+  assert.equal(only(turn.items, "pause").signIn, "Sign in to Claude on linux-02 again");
+  const { all } = turnsOf(...going, { kind: "resumed" }, started, said("m"), finished);
+  assert.equal(all.length, 1);
+  assert.equal(only(all[0]!.items, "pause").over, true);
+});
+
 test("don't resume keeps the pause and the limit's name", () => {
   const pause: EventKind = { kind: "paused", window: "5-hour", until_ms: 0, auto_resume: true };
   const list = items(started, pause, interrupted, { ...pause, window: "", auto_resume: false });

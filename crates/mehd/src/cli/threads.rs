@@ -97,6 +97,7 @@ pub fn state(summary: &Summary, now: u64) -> String {
     match summary.mark() {
         _ if summary.archived.is_some() => "archived".to_owned(),
         Mark::Idle | Mark::Failed | Mark::Done if summary.due => "about to start".to_owned(),
+        Mark::NeedsYou if summary.sign_in.is_some() => "needs you to sign in".to_owned(),
         Mark::NeedsYou => "needs you".to_owned(),
         Mark::Running => "running".to_owned(),
         Mark::Failed => "failed".to_owned(),

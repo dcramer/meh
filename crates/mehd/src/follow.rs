@@ -39,6 +39,7 @@ impl Desk {
                         });
                     }
                 }
+                Ok(Update::SignIn { profile, works }) => self.sign_in_changed(profile, works),
                 Ok(_) | Err(RecvError::Lagged(_)) => {}
                 Err(RecvError::Closed) => return,
             }

@@ -569,6 +569,12 @@ impl Shell {
             Said::OpenPanel { name, detail } => self.open_from_page(name, detail, window, cx),
             Said::OpenLink { url } => self.open_link(url, window, cx),
             Said::DontResume => self.tell(thread, ThreadCommand::DontResume, cx),
+            Said::SignIn => {
+                let threads = &self.hub.read(cx).index.threads;
+                if let Some(profile) = threads.get(&thread).map(|it| it.summary.profile) {
+                    self.sign_in_to(profile, window, cx);
+                }
+            }
             Said::EditMessage { message, text } => {
                 let content = page.read(cx).reworded(*message, text);
                 let command = match content {

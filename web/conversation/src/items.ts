@@ -16,7 +16,7 @@ export type Item = { key: string; at: number; rev: number } & (
   | { is: "card"; placed: Placed; by: Step | string }
   | { is: "question"; id: Id; question: string; choices: string[]; pick: number | null; answer: Answer | "open" | "dropped" }
   | { is: "subthread"; thread: Id; title: string; summary: string | null }
-  | { is: "pause"; window: string; until: number; auto: boolean; resumed: number | null; over: boolean }
+  | { is: "pause"; window: string; until: number; auto: boolean; signIn?: string; resumed: number | null; over: boolean }
   | { is: "pr"; pr: PullRequest; note: string; seq: number; canAct: boolean }
   | { is: "model"; choice: ModelChoice }
   | { is: "note"; text: string }

@@ -235,6 +235,11 @@ pub enum EventKind {
         auto_resume: bool,
     },
     Resumed,
+    SignInNeeded {
+        text: String,
+        #[serde(default)]
+        told: bool,
+    },
     TurnFinished {
         #[serde(flatten)]
         end: TurnEnd,
@@ -404,6 +409,10 @@ mod tests {
                 auto_resume: true,
             },
             EventKind::Resumed,
+            EventKind::SignInNeeded {
+                text: text(),
+                told: true,
+            },
             EventKind::TurnFinished { end: failed, usage },
             EventKind::TurnFinished {
                 end: TurnEnd::Finished,
@@ -449,9 +458,10 @@ mod tests {
                 EventKind::Compacted => 26,
                 EventKind::Waiting(_) => 27,
                 EventKind::WaitOver { .. } => 28,
+                EventKind::SignInNeeded { .. } => 29,
             });
         }
-        assert_eq!(seen.len(), 29, "a kind is missing from the list");
+        assert_eq!(seen.len(), 30, "a kind is missing from the list");
         kinds
     }
 

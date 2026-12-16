@@ -64,6 +64,14 @@ pub struct Translator {
     pub on_plan: bool,
 }
 
+fn is_signed_out(info: &Value) -> bool {
+    let status = info
+        .as_object()
+        .and_then(|info| info.values().next())
+        .map(|why| &why["httpStatusCode"]);
+    info == "unauthorized" || status.is_some_and(|status| status == 401)
+}
+
 const PLAN_USED_UP: &str = "OpenAI is refusing requests on your ChatGPT plan. Usually that means \
 the plan is used up, or a limit you set for meh is. You can see both at \
 https://chatgpt.com/settings/usage";
@@ -201,6 +209,11 @@ impl Translator {
         };
         self.messages.clear();
 
+        if turn["status"] == "failed" && is_signed_out(&turn["error"]["codexErrorInfo"]) {
+            let end = TurnEnd::Interrupted;
+            let over = EventKind::TurnFinished { end, usage };
+            return vec![Output::SignedOut, Output::Event(over)];
+        }
         let mut paused = None;
         let end = match turn["status"].as_str() {
             Some("completed") => TurnEnd::Finished,
@@ -664,6 +677,25 @@ mod tests {
             auto_resume: true,
         };
         assert_eq!(out_of_room(&mut codex)[0], Output::Event(paused));
+    }
+
+    #[test]
+    fn a_dead_sign_in_isnt_a_failure() {
+        let refused = json!({"responseStreamConnectionFailed": {"httpStatusCode": 401}});
+        for info in [json!("unauthorized"), refused] {
+            let turn =
+                json!({"status": "failed", "error": {"message": "401", "codexErrorInfo": info}});
+            let turn = json!({"threadId": "main", "turn": turn});
+            let over = codex().notification("turn/completed", &turn, NOW);
+            assert_eq!(over[0], Output::SignedOut);
+            assert!(matches!(
+                over[1],
+                Output::Event(EventKind::TurnFinished {
+                    end: TurnEnd::Interrupted,
+                    ..
+                })
+            ));
+        }
     }
 
     #[test]
