@@ -88,6 +88,13 @@ test("failures are said in words", () => {
   assert.equal(sentence(step("1", "read", "a"), step("2", "run", "b", { status: "failed" })), "Read 1 file, ran `b`. 1 step failed.");
 });
 
+test("a command's exit code is said as it is", () => {
+  const missing = (id: string) => step(id, "run", "ls x", { status: "failed", result: [{ type: "text", text: "Exit code 2\nls: x: No such file" }] });
+  assert.equal(sentence(missing("1")), "Ran `ls x`. It ended with exit code 2.");
+  assert.equal(sentence(step("1", "read", "a"), missing("2")), "Read 1 file, ran `ls x`. 1 command ended with exit code 2.");
+  assert.equal(sentence(missing("1"), missing("2"), step("3", "run", "b", { status: "failed" })), "Ran 3 commands. 2 commands ended with an exit code. 1 step failed.");
+});
+
 test("a long or many-line command is cut to fit the sentence", () => {
   assert.equal(sentence(step("1", "run", "cat <<E\nhello\nE")), "Ran `cat <<E…`.");
   assert.ok(sentence(step("1", "run", "x".repeat(500))).length < 100);
