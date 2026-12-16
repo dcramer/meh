@@ -286,6 +286,11 @@ export function status(turn: Turn, mood: Mood, now: number): string {
   return `${what}${plan}.${more ? ` ${more}` : ""}`;
 }
 
+export function asks(question: string): string {
+  const all = question.split(/\n+|(?<=[.?!][)"”*_`]*)\s+/).map((one) => one.replace(/^\s*(?:[#>*-]+|\d+\.)\s+/, "").trim()).filter(Boolean);
+  return all.findLast((one) => /\?[)"”*_`]*$/.test(one)) ?? all[0] ?? "";
+}
+
 export function progress(items: PlanItem[]): string {
   return `${items.filter((item) => item.status === "done").length} of ${items.length} done`;
 }

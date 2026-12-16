@@ -117,6 +117,12 @@ export function scenes(now: number): Record<string, Scene> {
       [1, { kind: "turn_finished", outcome: "finished", usage }],
     ], now, { pr }),
 
+    asksInLong: asking(long(now), "The queries in `billing` were never checked against the database, and 0.9 checks all of them. How should I fix the 11 that fail?", ["Check them against the dev database", "Keep them unchecked", "Leave `billing` on 0.8"], now),
+    asksMuch: asking(scene("Settings page redesign", [
+      [9, { kind: "user_message", id: "u1", device: DESK, content: text("Split settings into tabs.") }],
+      [9, { kind: "turn_started" }],
+      [4, { kind: "agent_message", id: "a1", content: text("Settings is one long page, and other pages link into the middle of it.") }],
+    ], now), MUCH, Array.from({ length: 11 }, (_, i) => `Option ${i + 1}: move ${i + 3} modules first, and leave the rest until their owners have looked at the change and agreed to it`), now),
     question: scene("Bump sqlx to 0.9", [
       [19, { kind: "user_message", id: "m1", device: DESK, content: text("Bump sqlx to 0.9 across the workspace and fix whatever breaks.") }],
       [19, { kind: "turn_started" }],
@@ -350,4 +356,13 @@ function long(now: number): Scene {
     );
   }
   return scene("Five hundred messages", lines, now);
+}
+
+const MUCH = "Before I go on, here's what I found.\n\n1. The old tabs are linked from **14 pages**, and 3 of them are in emails that were already sent.\n2. `/settings/profile` is also what the desktop app opens.\n\n```ts\nredirect(\"/settings/profile\", \"/settings?tab=profile\");\n```\n\nA redirect keeps all of them working, but it has to stay for as long as those emails are around. Which pages should move first?";
+
+function asking(before: Scene, question: string, choices: string[], now: number): Scene {
+  const seq = before.summary.seq + 1;
+  before.events.push({ seq, at_ms: now - MINUTE, kind: "asked", id: "q1", question, choices, pick: 0 });
+  Object.assign(before.summary, { seq, question: "q1", waiting_since_ms: now - MINUTE, running: false });
+  return before;
 }

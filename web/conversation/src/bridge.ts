@@ -46,10 +46,11 @@ export interface Page {
   motion(motion: Motion): void;
   capabilities(capabilities: Capabilities): void;
   names(names: Names): void;
-  inset(bottom: number): void;
+  inset(bottom: number, joined?: boolean): void;
   round(corner: boolean): void;
   place(computer: string | null): void;
   reply(text: string): void;
+  choose(number: number): void;
   latest(): void;
   appReply(id: number, reply: AppReply): void;
 }

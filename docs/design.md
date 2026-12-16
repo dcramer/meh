@@ -1516,6 +1516,9 @@ with numbers of their own.
   under the answer. This replaces the overview's rules for replies (RP) and the transcript (TR) where
   they differ.
 - **Your messages are on the right,** so you can find them while you scroll.
+- **An open question sits on the composer** (this changes NY2), so it's always in reach. It folds to one
+  line while you scroll back, and a number key then opens it before it answers. Once answered, its line
+  is in the conversation where it was asked. A thread has one open question at a time.
 - **A turn with nothing for you** ends with the words “Nothing for you.”, which meh asks for when it
   wakes a thread. `mehd` then skips the notification, and the page shows its one line instead. A
   subthread isn't asked, because its last message goes to its parent.

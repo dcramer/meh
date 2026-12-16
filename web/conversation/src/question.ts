@@ -1,42 +1,29 @@
 import { el, setIcon } from "./dom.ts";
-import { type ItemView, type ViewContext, drawParts, row } from "./item-view.ts";
+import { type ItemView, type ViewContext, drawParts } from "./item-view.ts";
 import type { Item, ItemOf } from "./items.ts";
 import { MarkdownView, type Send, drawSaid } from "./markdown-view.ts";
-import { arrive } from "./motion.ts";
 import type { Id } from "./proto.ts";
 import { looksSecret } from "./secret.ts";
 import * as words from "./words.ts";
 
-export class QuestionView implements ItemView {
+export class AnsweredView implements ItemView {
   readonly el: HTMLElement;
-  card: QuestionCard | null = null;
   #context: ViewContext;
 
   constructor(item: ItemOf<"question">, context: ViewContext) {
     this.#context = context;
-    this.el = el("div", { key: item.key });
+    this.el = el("div", { class: "entry line", key: item.key });
     this.update(item);
-  }
-
-  get open(): boolean {
-    return this.card !== null;
   }
 
   update(item: Item) {
     const asked = item as ItemOf<"question">;
-    const { agent, names, send } = this.#context;
     const { answer } = asked;
-    if (answer === "open") {
-      if (this.card) return this.card.rename(agent);
-      this.card = new QuestionCard(asked, agent, send);
-      return this.el.replaceChildren(row(asked, this.card.el));
-    }
+    if (answer === "open") return;
+    const { agent, names, send } = this.#context;
     const mark = el("span", { class: "mark" });
     setIcon(mark, answer !== "dropped" ? "done" : "note");
-    const line = el("div", { class: "entry line" }, mark, el("div", {}, ...drawParts(words.answered({ ...asked, answer }, agent, names, Date.now()), send)));
-    this.el.replaceChildren(line);
-    if (this.card) arrive(line);
-    this.card = null;
+    this.el.replaceChildren(mark, el("div", {}, ...drawParts(words.answered({ ...asked, answer }, agent, names, Date.now()), send)));
   }
 }
 
@@ -44,48 +31,61 @@ const ANSWER_MS = 10_000;
 
 export class QuestionCard {
   readonly el: HTMLElement;
+  readonly id: Id;
   readonly choices: string[];
-  #id: Id;
   #send: Send;
-  #options: HTMLElement;
-  #hint = el("p", { class: "hint" });
+  #changed: () => void;
+  #pick: number | null;
+  #agent = "";
+  #options: { button: HTMLButtonElement; about: HTMLElement }[];
+  #sent = el("p", { class: "hint", hidden: true }, "Sending your answer.");
   #warning = el("div", { class: "warning", hidden: true });
-  #usual: string;
-  #pick = el("span", { class: "pick" });
 
-  constructor(entry: ItemOf<"question">, agent: string, send: Send) {
-    this.#id = entry.id;
+  constructor(asked: ItemOf<"question">, agent: string, send: Send, changed: () => void) {
+    this.id = asked.id;
     this.#send = send;
-    this.choices = entry.choices;
-    this.#usual = hint(entry.choices.length);
-    this.#hint.textContent = this.#usual;
+    this.#changed = changed;
+    this.choices = asked.choices;
+    this.#pick = asked.pick;
 
     const question = new MarkdownView(send);
-    question.update(entry.question);
-    this.#options = el("div", { class: "options" }, ...entry.choices.map((choice, i) =>
-      el(
+    question.update(asked.question);
+    this.#options = asked.choices.map((choice, i) => {
+      const about = el("span", { class: "pick" });
+      const button = el(
         "button",
         { class: "option", onclick: () => this.answer(choice) },
         i < 9 ? el("kbd", {}, String(i + 1)) : el("span"),
         el("span", {}, ...drawSaid(choice, () => {})),
-        i === entry.pick && this.#pick,
-      ),
-    ));
+        about,
+      );
+      return { button, about };
+    });
     this.el = el(
       "div",
       { class: "question" },
-      el("div", { class: "asks" }, el("span", { class: "needs-you" }), question.el),
-      entry.choices.length > 0 && this.#options,
-      this.#hint,
+      el(
+        "div",
+        { class: "asking" },
+        el("div", { class: "asks" }, el("span", { class: "needs-you" }), question.el),
+        this.#options.length > 0 && el("div", { class: "options" }, ...this.#options.map(({ button }) => button)),
+      ),
+      this.#sent,
       this.#warning,
     );
     this.el.setAttribute("role", "group");
     this.rename(agent);
   }
 
+  get isWarning(): boolean {
+    return !this.#warning.hidden;
+  }
+
   rename(agent: string) {
+    if (agent === this.#agent) return;
+    this.#agent = agent;
     this.el.setAttribute("aria-label", `${agent} needs you`);
-    this.#pick.textContent = `${agent}'s pick`;
+    if (!this.#sending) this.#label(null);
   }
 
   answer(text: string) {
@@ -106,28 +106,29 @@ export class QuestionCard {
 
   #warned(on: boolean) {
     this.#warning.hidden = !on;
-    this.#hint.hidden = on;
+    this.#changed();
   }
 
   #go(text: string) {
     this.#warned(false);
-    this.#busy(true);
-    this.#send({ call: "answer", question: this.#id, text });
+    this.#busy(text);
+    this.#send({ call: "answer", question: this.id, text });
     setTimeout(() => {
-      if (this.el.isConnected) this.#busy(false);
+      if (this.el.isConnected) this.#busy(null);
     }, ANSWER_MS);
   }
 
-  #busy(on: boolean) {
-    this.el.classList.toggle("sending", on);
-    for (const option of this.#options.querySelectorAll("button")) option.disabled = on;
-    this.#hint.textContent = on ? "Sending your answer." : this.#usual;
+  #busy(text: string | null) {
+    this.el.classList.toggle("sending", text !== null);
+    for (const { button } of this.#options) button.disabled = text !== null;
+    this.#label(text);
   }
-}
 
-function hint(choices: number): string {
-  if (choices === 0) return "Reply in your own words below.";
-  const keys = Math.min(choices, 9);
-  const which = keys === 1 ? "1" : `1 ${keys === 2 ? "or" : "to"} ${keys}`;
-  return `Press ${which}, or reply in your own words below.`;
+  #label(sending: string | null) {
+    const chosen = sending === null ? -1 : this.choices.indexOf(sending);
+    this.#sent.hidden = sending === null || chosen >= 0;
+    for (const [i, { about }] of this.#options.entries()) {
+      about.textContent = i === chosen ? "Sending your answer." : i === this.#pick ? `${this.#agent}'s pick` : "";
+    }
+  }
 }

@@ -1,7 +1,6 @@
 import { el, inUse } from "./dom.ts";
 import type { ViewContext } from "./item-view.ts";
 import { arrive } from "./motion.ts";
-import type { QuestionCard } from "./question.ts";
 import type { Anchor } from "./scroll.ts";
 import { TurnView, guess } from "./turn-view.ts";
 import type { Turns } from "./turns.ts";
@@ -61,12 +60,6 @@ export class Conversation {
 
   rename() {
     for (const { view } of this.#shown) view.rename();
-  }
-
-  get question(): QuestionCard | null {
-    const asked = this.#turns?.question;
-    if (!asked) return null;
-    return this.#bring(this.#turns!.all.lastIndexOf(asked.turn)).question?.card ?? null;
   }
 
   find(key: string): HTMLElement | null {

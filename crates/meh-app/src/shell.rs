@@ -93,6 +93,7 @@ pub struct Shell {
     pub list_focus: FocusHandle,
     region: Rc<Cell<Option<Bounds<Pixels>>>>,
     under: Rc<Cell<Pixels>>,
+    pub joined: bool,
     pub chips: Rc<Cell<Bounds<Pixels>>>,
     pub past: Vec<UsageReport>,
     wanted: Option<At>,
@@ -241,6 +242,7 @@ impl Shell {
             list_focus: cx.focus_handle(),
             region: Rc::default(),
             under: Rc::default(),
+            joined: false,
             chips: Rc::default(),
             past: vec![],
             wanted: at.or(last),
@@ -1370,6 +1372,7 @@ impl Render for Shell {
         let place = {
             let (region, holes) = (self.region.clone(), self.holes.clone());
             let (page, under) = (self.page.clone(), self.under.clone());
+            let joined = self.joined;
             let side = self.side.webs(cx);
             let corner = !self.kept.sidebar_hidden;
             move |_: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
@@ -1377,7 +1380,7 @@ impl Render for Shell {
                     let holes = holes.0.borrow();
                     if let Some(page) = page {
                         page.update(cx, |page, _| {
-                            page.set_inset(under.get());
+                            page.set_inset(under.get(), joined);
                             page.set_corner(corner);
                         });
                         let web = page.read(cx).web();

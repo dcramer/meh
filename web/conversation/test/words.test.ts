@@ -5,7 +5,7 @@ import { type ItemOf, type Turn, needsFix, stretches } from "../src/items.ts";
 import type { Block, EventKind, PullRequest, Step, Summary } from "../src/proto.ts";
 import { spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
-import { answered, gallery, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, stateLine, status, stepLine, stepsSentence, testResult, waiting, worked } from "../src/words.ts";
+import { answered, asks, gallery, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, stateLine, status, stepLine, stepsSentence, testResult, waiting, worked } from "../src/words.ts";
 import { MINUTE, finished, log, said, started, step, turnsOf, words, you } from "./log-of.ts";
 
 const names: Names = {
@@ -166,6 +166,12 @@ test("a gallery says how many it has from where", () => {
   assert.equal(words(gallery(pictures("preview", 3))), "3 screenshots from Preview");
   assert.equal(words(gallery([...pictures("preview", 1), ...pictures({ id: "1", action: "run", subject: "cargo bench", status: "done" }, 2)])), "1 screenshot from Preview, 2 images from `cargo bench`");
   assert.equal(words(gallery(pictures("show", 2))), "2 images");
+});
+
+test("a folded question is the sentence that asks", () => {
+  assert.equal(asks("sqlx 0.9 has no offline mode (see `ci.yml`). How should I handle it?"), "How should I handle it?");
+  assert.equal(asks("# Tabs\n\n- One is broken.\n\n**Which first?**\n\nTake your time."), "**Which first?**");
+  assert.equal(asks("Tell me the branch. I'll wait."), "Tell me the branch.");
 });
 
 test("an answered question folds to what was chosen, where and when", () => {

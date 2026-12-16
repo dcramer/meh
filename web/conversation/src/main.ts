@@ -2,6 +2,7 @@ import { Aloud } from "./aloud.ts";
 import { AppFrames } from "./app-frame.ts";
 import type { AppReply, BlockRef, Call, Capabilities, Motion, Names, Page, Place, Posted, Setup, Theme } from "./bridge.ts";
 import { drawWhole } from "./cards.ts";
+import { Dock } from "./dock.ts";
 import { el, icon } from "./dom.ts";
 import { Log } from "./log.ts";
 import { onSystemMotion } from "./motion.ts";
@@ -107,13 +108,21 @@ const column = el("main", {}, el("header", {}, title, state), conversation.el, w
 const latest = el("button", { class: "latest", hidden: true, onclick: () => scroll.toBottom() }, icon("down"), el("span"));
 const box = el("div", { class: "scroll" }, column, el("div", { class: "fade" }));
 box.tabIndex = -1;
-document.body.append(box, latest, tray.el, aloud.el);
-
 const root = document.documentElement;
+const dock = new Dock(send, (full, seen) => {
+  root.style.setProperty("--dock", `${full}px`);
+  root.style.setProperty("--dock-seen", `${seen}px`);
+  scroll.settle();
+});
+document.body.append(box, latest, tray.el, dock.el, aloud.el);
+
 const scroll = new Scroll(box, column, {
   first: () => conversation.first(),
   moved: fill,
-  followed: showLatest,
+  followed: (following) => {
+    dock.follow(following);
+    showLatest();
+  },
 });
 new ResizeObserver(() => {
   root.style.setProperty("--tray", tray.el.hidden ? "0px" : `${tray.el.offsetHeight + 8}px`);
@@ -134,6 +143,7 @@ function showLatest() {
 }
 
 let drawing = 0;
+let opening = false;
 function draw() {
   drawing ||= requestAnimationFrame(drawNow);
 }
@@ -143,6 +153,8 @@ function drawNow() {
   drawing = 0;
   if (!summary) return;
   conversation.update();
+  scroll.settle();
+  dock.update(turns.question?.item ?? null, agentName(names, summary.profile), !opening);
   drawAside();
   drawState();
   askForMissing();
@@ -238,14 +250,8 @@ function tellMotion() {
 function openAt(place: Place | null | undefined) {
   scroll.toBottom();
   fill();
-  const card = conversation.question?.el;
-  const top = box.getBoundingClientRect().top;
-  if (card) {
-    if (card.getBoundingClientRect().top < top + 16) scroll.goTo(card, 16);
-  } else {
-    const node = place && conversation.find(place.key);
-    if (node) scroll.goTo(node, place.offset);
-  }
+  const node = place && !dock.isOpen && conversation.find(place.key);
+  if (node) scroll.goTo(node, place.offset);
   fill();
   showLatest();
 }
@@ -274,7 +280,9 @@ const page: Page = {
     add(events, next, false);
     conversation.show(turns);
     seen = turns.news;
+    opening = true;
     drawNow();
+    opening = false;
     openAt(place);
     tellMotion();
   },
@@ -315,13 +323,18 @@ const page: Page = {
   round(corner) {
     root.toggleAttribute("data-corner", corner);
   },
-  inset(bottom) {
+  inset(bottom, joined = false) {
+    root.toggleAttribute("data-joined", joined);
     root.style.setProperty("--inset", `${Math.max(0, bottom)}px`);
     scroll.settle();
   },
   place: setPlace,
   reply(text) {
-    conversation.question?.answer(text);
+    scroll.toBottom();
+    dock.answer(text);
+  },
+  choose(number) {
+    dock.choose(number);
   },
   latest() {
     scroll.toBottom();
@@ -348,13 +361,7 @@ document.addEventListener("keydown", (event) => {
   }
   if (!typing) {
     const plain = !ctrl && !meta && !alt;
-    const question = plain && !event.repeat && /^[1-9]$/.test(key) ? conversation.question : null;
-    const choice = question?.choices[Number(key) - 1];
-    if (choice !== undefined) {
-      event.preventDefault();
-      question!.answer(choice);
-      return;
-    }
+    if (plain && !event.repeat && /^[1-9]$/.test(key) && dock.choose(Number(key))) return event.preventDefault();
     if (OWN_KEYS.test(key)) return;
     if (plain && (key === " " || key === "Enter")) return;
     if ((ctrl || meta) && !shift && !alt && /^[ac]$/i.test(key)) return;

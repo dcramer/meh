@@ -10,7 +10,7 @@ await mkdir(folder, { recursive: true });
 const unfold = `document.querySelectorAll(".fold .act:enabled").forEach((b) => b.click());`;
 const half = "The limiter works, with **one catch**: behind the proxy every request has the same IP, so I read `X-Forwarded-For` instead.\n\n```ts\nconst ip = request.hea";
 
-const SHOTS: { name: string; scene: string; height: number; do?: string; inset?: number }[] = [
+const SHOTS: { name: string; scene: string; height: number; do?: string; inset?: number; joined?: boolean }[] = [
   { name: "running", scene: "running", height: 760, do: `meh.live({ live: "thinking" })` },
   { name: "watching", scene: "running", height: 860, do: `meh.live(${JSON.stringify({ live: "text", message: "live1", append: half })})` },
   { name: "delegated", scene: "delegated", height: 760 },
@@ -18,7 +18,11 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "finished", scene: "finished", height: 900 },
   { name: "opened", scene: "finished", height: 1000, do: unfold },
   { name: "steps", scene: "failure", height: 1100, do: `${unfold} document.querySelectorAll(".step-line").forEach((b) => b.click()); document.querySelectorAll(".steps .step-line").forEach((b) => b.click())` },
-  { name: "question", scene: "question", height: 760 },
+  { name: "question", scene: "question", height: 760, inset: 96, joined: true },
+  { name: "question-apart", scene: "question", height: 760, inset: 130 },
+  { name: "question-reading", scene: "asksInLong", height: 760, inset: 96, joined: true, do: `document.querySelector(".scroll").scrollTop -= 500` },
+  { name: "question-unfolded", scene: "asksInLong", height: 760, inset: 96, joined: true, do: `document.querySelector(".scroll").scrollTop -= 500; await new Promise((r) => setTimeout(r, 200)); document.querySelector(".dock-line").click()` },
+  { name: "question-much", scene: "asksMuch", height: 760, inset: 96, joined: true },
   { name: "failure", scene: "failure", height: 560 },
   { name: "queue", scene: "queue", height: 900, inset: 96 },
   { name: "editing", scene: "queue", height: 900, inset: 96, do: `[...document.querySelectorAll(".tray button")].find((b) => b.textContent === "Edit").click()` },
@@ -38,11 +42,11 @@ async function shoot(tab: Tab, name: string) {
 
 const host = await start();
 try {
-  for (const { name, scene, height, do: act, inset } of SHOTS) {
+  for (const { name, scene, height, do: act, inset, joined = false } of SHOTS) {
     if (wanted && wanted !== name) continue;
     for (const [theme, width] of [["dark", 1000], ["light", 1000], ["dark", 360], ["light", 360]] as const) {
       const { tab } = await host.open(scene, { theme, height: width === 360 ? Math.round(height * 1.15) : height, width });
-      if (inset) await tab.run(`meh.inset(${inset})`);
+      if (inset) await tab.run(`meh.inset(${inset}, ${joined})`);
       await sleep(400);
       if (act) await tab.run(act);
       await sleep(900);
@@ -52,6 +56,7 @@ try {
   }
   if (!wanted || wanted === "secret") {
     const { tab } = await host.open("question", { width: 390, height: 860 });
+    await tab.run("meh.inset(96, true)");
     await tab.run(`meh.reply("the password is hunter2")`);
     await sleep(300);
     await shoot(tab, "secret-dark-390");

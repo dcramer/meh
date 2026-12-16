@@ -401,7 +401,7 @@ export class Turns {
   }
 
   #say<F extends Fresh>(fresh: F, at: number, turn = this.#working()) {
-    if (fresh.is === "message" || fresh.is === "question") this.news++;
+    if (fresh.is === "message") this.news++;
     this.#endStepGroups();
     const said = this.#push(turn, fresh, at);
     if (fresh.is === "said") {

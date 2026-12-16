@@ -1,0 +1,86 @@
+import { el, icon } from "./dom.ts";
+import type { ItemOf } from "./items.ts";
+import { type Send, drawSaid } from "./markdown-view.ts";
+import { arrive } from "./motion.ts";
+import { QuestionCard } from "./question.ts";
+import { count } from "./time.ts";
+import { asks } from "./words.ts";
+
+export class Dock {
+  readonly el = el("section", { class: "dock", hidden: true });
+  #send: Send;
+  #resized: (full: number, seen: number) => void;
+  #card: QuestionCard | null = null;
+  #said = el("span", { class: "asked" });
+  #choices = el("span", { class: "many" });
+  #line = el("button", { class: "dock-line", onclick: () => this.#hold(true) }, el("span", { class: "needs-you" }), this.#said, this.#choices, icon("opens"));
+  #fold = el("button", { class: "dock-fold", title: "Fold the question", onclick: () => this.#hold(false) }, icon("opens"));
+  #following = true;
+  #held = false;
+  #sizes = new ResizeObserver(() => this.#measure());
+
+  constructor(send: Send, resized: (full: number, seen: number) => void) {
+    this.#send = send;
+    this.#resized = resized;
+    this.#sizes.observe(this.el);
+  }
+
+  get isOpen(): boolean {
+    return this.#card !== null;
+  }
+
+  update(asked: ItemOf<"question"> | null, agent: string, news: boolean) {
+    if (asked && this.#card?.id === asked.id) return this.#card.rename(agent);
+    if (!asked && !this.#card) return;
+    if (this.#card) this.#sizes.unobserve(this.#card.el);
+    this.#held = false;
+    this.#card = asked && new QuestionCard(asked, agent, this.#send, () => this.#show());
+    if (asked && this.#card) {
+      this.#said.replaceChildren(...drawSaid(asks(asked.question), () => {}));
+      this.#choices.textContent = asked.choices.length ? count(asked.choices.length, "choice") : "";
+      this.el.replaceChildren(this.#line, this.#card.el, this.#fold);
+      this.#sizes.observe(this.#card.el);
+      if (news) arrive(this.#card.el);
+    } else this.el.replaceChildren();
+    this.#show();
+    this.#measure();
+  }
+
+  follow(following: boolean) {
+    if (following) this.#held = false;
+    this.#following = following;
+    this.#show();
+  }
+
+  answer(text: string) {
+    this.#card?.answer(text);
+  }
+
+  choose(number: number): boolean {
+    const choice = this.#card?.choices[number - 1];
+    if (choice === undefined) return false;
+    if (this.#isFolded) this.#hold(true);
+    else this.answer(choice);
+    return true;
+  }
+
+  get #isFolded(): boolean {
+    return !this.#following && !this.#held && !this.#card?.isWarning;
+  }
+
+  #hold(on: boolean) {
+    this.#held = on;
+    this.#show();
+  }
+
+  #show() {
+    this.el.hidden = !this.#card;
+    this.el.classList.toggle("folded", this.#isFolded);
+    this.#line.hidden = !this.#isFolded;
+    this.#fold.hidden = this.#isFolded || this.#following;
+  }
+
+  #measure() {
+    this.#resized(this.#card?.el.offsetHeight ?? 0, this.#card ? this.el.offsetHeight : 0);
+  }
+}

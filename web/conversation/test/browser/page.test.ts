@@ -375,12 +375,13 @@ test("only a new turn, a question, its answer, a reply and what a turn made move
     tab.run<string[]>(`meh.append(${JSON.stringify({ seq: ++seq, at_ms: Date.now(), ...kind })}, ${JSON.stringify({ ...scene.summary, ...change, seq })});
       await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); return ${NEWS}`);
   await tab.run("document.documentElement.style.setProperty('--pace', '20')");
-  const moves = (kind: { kind: string }) => ["asked", "answered", "turn_finished"].includes(kind.kind);
+  const moves = (kind: { kind: string }) => ["asked", "turn_finished"].includes(kind.kind);
   let expected = 0;
   for (const [kind, change] of scene.then!) {
     if (moves(kind)) expected++;
     const moving = await push(kind, change);
     assert.equal(moving.filter((name) => name === "arrive").length, expected, JSON.stringify(kind));
+    if (kind.kind === "answered") assert.equal(await tab.run("return document.querySelector('.log .is-done').closest('.entry').getAnimations().length"), 1, "the answer takes the question's place");
   }
   await push({ kind: "user_message", id: "next", device: null, content: [{ type: "text", text: "Another." }] });
   assert.equal(await tab.run("return document.querySelector('.turn:last-child').getAnimations().length"), 1);

@@ -23,7 +23,7 @@ use meh_link::{
 use meh_proto::{
     content::{Block, Data},
     event::ModelChoice,
-    id::{DeviceId, ProfileId, ProjectId, ThreadId},
+    id::{DeviceId, ProfileId, ProjectId, QuestionId, ThreadId},
     profile::Model,
 };
 use std::{collections::BTreeSet, path::PathBuf};
@@ -161,12 +161,14 @@ impl Shell {
             At::Thread(thread) => index.threads.get(&thread).map(|listed| &listed.summary),
             _ => None,
         };
+        let has_choices = self.has_choice(1, cx);
         let words = match (summary, agent) {
             (None, _) => "What should we work on?".to_owned(),
             (Some(summary), _) if summary.paused_until_ms.is_some() => {
                 let until = summary.paused_until_ms.unwrap_or_default();
                 format!("Reply, sent at {}", words::clock(until))
             }
+            (Some(_), _) if has_choices => "Or answer in your own words".to_owned(),
             (Some(summary), Some(agent)) if summary.question.is_some() => format!("Answer {agent}"),
             (_, Some(agent)) => format!("Reply to {agent}"),
             _ => "Reply".to_owned(),
@@ -387,7 +389,6 @@ impl Shell {
     }
 
     fn choose_answer(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let At::Thread(thread) = self.at else { return };
         let empty =
             self.composer.field.read(cx).value().is_empty() && self.composer.attached.is_empty();
         if !empty || event.is_held || event.keystroke.modifiers.modified() {
@@ -396,20 +397,27 @@ impl Shell {
         let Ok(number) = event.keystroke.key.parse() else {
             return;
         };
-        let question = self
-            .hub
-            .read(cx)
-            .index
-            .threads
-            .get(&thread)
-            .and_then(|listed| listed.summary.question);
-        let (Some(question), Some(page)) = (question, &self.page) else {
-            return;
-        };
-        if let Some(choice) = page.read(cx).choice(question, number) {
-            page.read(cx).reply(&choice);
+        if let Some(page) = &self.page
+            && self.has_choice(number, cx)
+        {
+            page.read(cx).choose(number);
             cx.stop_propagation();
         }
+    }
+
+    fn question(&self, cx: &App) -> Option<QuestionId> {
+        let At::Thread(thread) = self.at else {
+            return None;
+        };
+        let page = self.page.as_ref()?.read(cx);
+        let listed = self.hub.read(cx).index.threads.get(&thread)?;
+        listed.summary.question.filter(|_| page.is_shown())
+    }
+
+    fn has_choice(&self, number: usize, cx: &App) -> bool {
+        self.question(cx)
+            .zip(self.page.as_ref())
+            .is_some_and(|(question, page)| page.read(cx).choice(question, number).is_some())
     }
 
     fn start_thread(
@@ -659,6 +667,8 @@ impl Shell {
             _ => None,
         });
         let notice = notice.or_else(|| self.too_old_for_the_model(cx));
+        let joined = notice.is_none() && self.question(cx).is_some();
+        self.joined = joined;
         let send_at = match left {
             Some((_, Room::Out { until_ms })) => Some(until_ms),
             _ => None,
@@ -751,6 +761,9 @@ impl Shell {
             .max_w(widest)
             .relative()
             .rounded(px(12.))
+            .when(joined, |box_| {
+                box_.rounded_t(px(0.)).border_t_1().border_color(look.line)
+            })
             .bg(look.raise)
             .p(px(11.))
             .children(self.render_attached(cx))
@@ -776,7 +789,7 @@ impl Shell {
             .w_full()
             .px(margin)
             .pb(margin)
-            .pt(px(4.))
+            .when(!joined, |area| area.pt(px(4.)))
             .children(notice.map(|words| {
                 div()
                     .relative()

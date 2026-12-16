@@ -300,7 +300,7 @@ test("a turn that a wait started may end without a word, and only its line is le
   assert.deepEqual(ends(said("m", "**Nothing for you**"), finished), [true, [], 0]);
   assert.deepEqual(ends(said("m", "It's merged."), finished), [false, ["quiet", "said"], 1]);
   assert.deepEqual(ends(replied("r"), said("m", "Nothing for you."), finished), [false, ["quiet", "reply"], 1]);
-  assert.deepEqual(ends(asked, said("m", "Nothing for you."), finished), [false, ["quiet", "question", "said"], 2]);
+  assert.deepEqual(ends(asked, said("m", "Nothing for you."), finished), [false, ["quiet", "question", "said"], 1]);
   assert.deepEqual(ends(failed), [false, ["quiet", "failed"], 0]);
 });
 
@@ -364,9 +364,9 @@ test("a kind this version doesn't know is skipped", () => {
   assert.deepEqual(items({ kind: "teleported" } as unknown as EventKind), []);
 });
 
-test("news is what shows: not steps, and what the agent says only once it's the answer", () => {
+test("news is what you can miss while you read back: not steps, not a question, and what the agent says only once it's the answer", () => {
   const going: EventKind[] = [you("a"), started, step("1", "read", "a"), said("m"), step("2", "read", "b"), said("n"), asked];
-  assert.equal(turnsOf(...going).news, 2);
-  assert.equal(turnsOf(...going, finished).news, 3);
+  assert.equal(turnsOf(...going).news, 1);
+  assert.equal(turnsOf(...going, finished).news, 2);
   assert.equal(turnsOf(you("a"), started, replied("r"), said("m"), finished).news, 2);
 });

@@ -142,7 +142,7 @@ pub struct Page {
     kept: VecDeque<Kept>,
     following: Option<Task<()>>,
     setup: Value,
-    inset: f32,
+    inset: (f32, bool),
     corner: bool,
     elsewhere: Option<String>,
     only: Option<(BlockRef, Block)>,
@@ -193,7 +193,7 @@ impl Page {
             kept: VecDeque::new(),
             following: None,
             setup: Value::Null,
-            inset: 0.,
+            inset: (0., false),
             corner: false,
             elsewhere: None,
             only: None,
@@ -256,16 +256,16 @@ impl Page {
 
     fn begin(&self) {
         self.call("start", &[&self.setup]);
-        self.call("inset", &[&self.inset]);
+        self.call("inset", &[&self.inset.0, &self.inset.1]);
         self.call("round", &[&self.corner]);
         self.call("place", &[&self.elsewhere]);
     }
 
-    pub fn set_inset(&mut self, bottom: Pixels) {
-        let bottom = f32::from(bottom).round();
-        if self.inset != bottom {
-            self.inset = bottom;
-            self.call("inset", &[&bottom]);
+    pub fn set_inset(&mut self, bottom: Pixels, joined: bool) {
+        let inset = (f32::from(bottom).round(), joined);
+        if self.inset != inset {
+            self.inset = inset;
+            self.call("inset", &[&inset.0, &inset.1]);
         }
     }
 
@@ -435,6 +435,10 @@ impl Page {
 
     pub fn reply(&self, text: &str) {
         self.call("reply", &[&text]);
+    }
+
+    pub fn choose(&self, number: usize) {
+        self.call("choose", &[&number]);
     }
 
     pub fn latest(&self) {

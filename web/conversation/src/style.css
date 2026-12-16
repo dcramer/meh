@@ -42,6 +42,8 @@
   --bleed: 12px;
   --inset: 0px;
   --tray: 0px;
+  --dock: 0px;
+  --dock-seen: 0px;
   --curve: cubic-bezier(0.2, 0.8, 0.2, 1);
   --sans: "Atkinson Hyperlegible Next", system-ui, sans-serif;
   --mono: "Atkinson Hyperlegible Mono", ui-monospace, monospace;
@@ -78,8 +80,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .scroll:focus-visible { outline: none; }
 
 .scroll { height: 100%; overflow-y: auto; overflow-anchor: none; padding: 0 24px; }
-main { max-width: 700px; margin: 0 auto; padding-bottom: calc(24px + var(--inset) + var(--tray)); }
-.fade { position: sticky; bottom: 0; z-index: 2; height: calc(var(--inset) + 20px); margin-top: calc(-20px - var(--inset)); pointer-events: none; background: linear-gradient(to bottom, transparent, var(--ink) 20px); }
+main { max-width: 700px; margin: 0 auto; padding-bottom: calc(24px + var(--inset) + var(--dock) + var(--tray)); }
+.fade { position: sticky; bottom: 0; z-index: 2; height: calc(var(--inset) + var(--dock-seen) + 20px); margin-top: calc(-20px - var(--inset) - var(--dock-seen)); pointer-events: none; background: linear-gradient(to bottom, transparent, var(--ink) 20px); }
 :root:not([style*="--inset"]) .fade { display: none; }
 header { padding: 28px 0 8px; }
 h1, h2, h3 { color: var(--text); }
@@ -285,7 +287,21 @@ figcaption code { font-size: 12px; }
 .ask-app p { flex: 1 1 240px; }
 .address { overflow-wrap: anywhere; font-weight: 600; }
 
-.question { background: var(--raise); border-radius: 12px; margin: 0 calc(-1 * var(--bleed)); padding: 14px calc(var(--bleed) - 8px) 12px; display: flex; flex-direction: column; gap: 8px; }
+.dock { position: fixed; bottom: calc(var(--inset) + 8px); left: calc(24px - var(--bleed)); right: calc(24px - var(--bleed)); z-index: 3; max-width: calc(700px + 2 * var(--bleed)); margin: 0 auto; border-radius: 12px; background: var(--raise); }
+[data-joined] .dock { bottom: var(--inset); border-radius: 12px 12px 0 0; }
+.question { display: flex; flex-direction: column; gap: 8px; max-height: min(60vh, 100vh - var(--inset) - 72px); padding: 14px calc(var(--bleed) - 8px) 8px; }
+.folded .question { position: absolute; bottom: 0; left: 0; right: 0; visibility: hidden; }
+.asking { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow-y: auto; }
+.dock-line { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto auto; gap: 10px; align-items: center; width: 100%; padding: 10px var(--bleed); border-radius: inherit; color: var(--text); text-align: left; }
+.dock-line:hover { background: var(--raise-2); }
+.dock-line .needs-you { justify-self: center; }
+.dock-line .asked { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-line .many { font-size: 12px; color: var(--quiet); }
+.dock-line .icon { rotate: -90deg; }
+.dock-fold { position: absolute; top: 12px; right: var(--bleed); display: flex; padding: 4px; border-radius: 6px; color: var(--quiet); }
+.dock-fold:hover { background: var(--raise-3); color: var(--text); }
+.dock-fold .icon { rotate: 90deg; }
+.question:has(+ .dock-fold:not([hidden])) .asks { padding-right: 36px; }
 .asks { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 10px; padding: 0 8px; color: var(--text); }
 .asks .needs-you { justify-self: center; margin-top: 8px; }
 .asks .md > p:first-child { font-weight: 600; }
@@ -296,6 +312,7 @@ figcaption code { font-size: 12px; }
 .option:disabled { cursor: default; color: var(--quiet); }
 kbd { font: 600 12px/20px var(--mono); color: var(--quiet); background: var(--key); border-radius: 5px; text-align: center; }
 .pick { font-size: 12px; color: var(--quiet); }
+.pick:empty { display: none; }
 .warning { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 8px; font-size: 13px; }
 .warning p { flex: 1 0 100%; }
 
@@ -304,7 +321,7 @@ kbd { font: 600 12px/20px var(--mono); color: var(--quiet); background: var(--ke
 .button:disabled { color: var(--faint); cursor: default; }
 .button.main { background: var(--text); color: var(--ink); }
 
-.tray { position: fixed; bottom: calc(var(--inset) + 8px); left: calc(24px - var(--bleed)); right: calc(24px - var(--bleed)); z-index: 3; max-width: calc(700px + 2 * var(--bleed)); max-height: 45vh; overflow-y: auto; margin: 0 auto; padding: 10px var(--bleed); border-radius: 12px; background: var(--raise-2); font-size: 13px; }
+.tray { position: fixed; bottom: calc(var(--inset) + var(--dock-seen) + 8px); left: calc(24px - var(--bleed)); right: calc(24px - var(--bleed)); z-index: 3; max-width: calc(700px + 2 * var(--bleed)); max-height: 45vh; overflow-y: auto; margin: 0 auto; padding: 10px var(--bleed); border-radius: 12px; background: var(--raise-2); font-size: 13px; }
 .tray-head { display: flex; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; font-size: 12px; color: var(--quiet); }
 .tray ul { list-style: none; }
 .tray li { padding-top: 6px; }
@@ -319,7 +336,7 @@ kbd { font: 600 12px/20px var(--mono); color: var(--quiet); background: var(--ke
 .tray .sending { opacity: 0.6; }
 .tray textarea { display: block; width: 100%; max-height: 30vh; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--ink); color: var(--text); font: inherit; line-height: 1.5; resize: none; }
 
-.latest { position: fixed; z-index: 3; bottom: calc(16px + var(--inset) + var(--tray)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px 0 10px; border-radius: 8px; background: var(--raise-3); font-size: 13px; font-weight: 600; }
+.latest { position: fixed; z-index: 3; bottom: calc(16px + var(--inset) + var(--dock-seen) + var(--tray)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px 0 10px; border-radius: 8px; background: var(--raise-3); font-size: 13px; font-weight: 600; }
 .latest .icon { stroke: currentColor; }
 
 @media (max-width: 520px) {
@@ -327,5 +344,5 @@ kbd { font: 600 12px/20px var(--mono); color: var(--quiet); background: var(--ke
   .pick { grid-column: 2; margin-top: -8px; }
   .scroll { padding: 0 16px; }
   header { padding-top: 20px; }
-  .tray { left: calc(16px - var(--bleed)); right: calc(16px - var(--bleed)); }
+  .tray, .dock { left: calc(16px - var(--bleed)); right: calc(16px - var(--bleed)); }
 }

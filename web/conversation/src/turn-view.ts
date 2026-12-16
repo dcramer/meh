@@ -5,7 +5,7 @@ import { type Item, type ItemOf, type Stretch, type Turn, isRunning, lead, runni
 import { drawSaid } from "./markdown-view.ts";
 import { MessageView } from "./message-view.ts";
 import { arrive } from "./motion.ts";
-import { QuestionView } from "./question.ts";
+import { AnsweredView } from "./question.ts";
 import { StepsView } from "./step-view.ts";
 import { spent } from "./time.ts";
 import * as words from "./words.ts";
@@ -31,11 +31,6 @@ export class TurnView {
     this.el = el("section", { class: "turn", key: turn.key });
   }
 
-  get question(): QuestionView | null {
-    for (const { view } of this.#items.values()) if (view instanceof QuestionView && view.open) return view;
-    return null;
-  }
-
   view(key: string): HTMLElement | undefined {
     return this.#items.get(key)?.view.el;
   }
@@ -53,7 +48,7 @@ export class TurnView {
 
   rename() {
     for (const { view } of this.#items.values()) {
-      if (view instanceof LineView || view instanceof QuestionView) for (const item of this.turn.items) if (item.key === view.el.dataset.key) view.update(item);
+      if (view instanceof LineView || view instanceof AnsweredView) for (const item of this.turn.items) if (item.key === view.el.dataset.key) view.update(item);
     }
   }
 
@@ -87,7 +82,7 @@ export class TurnView {
         folds.add(key);
       }
       for (const item of stretch.items) {
-        if (!open && stretch.work.has(item)) continue;
+        if ((!open && stretch.work.has(item)) || isOpen(item)) continue;
         if (isOver && item === lastWord(turn, all)) nodes.push(...this.#drawMade(news));
         const node = this.#item(item, news);
         node.classList.toggle("past", stretch.work.has(item));
@@ -193,7 +188,7 @@ export class TurnView {
       case "plan":
         return new PlanView(item, context);
       case "question":
-        return new QuestionView(item, context);
+        return new AnsweredView(item, context);
       default:
         return new LineView(item, context);
     }
@@ -202,8 +197,10 @@ export class TurnView {
 
 function lastWord(turn: Turn, all: Stretch[]): Item | null {
   const last = all.at(-1)?.items.at(-1);
-  return last && (last === turn.end || (last.is === "question" && last.answer === "open")) ? last : null;
+  return last && last === turn.end ? last : null;
 }
+
+const isOpen = (item: Item) => item.is === "question" && item.answer === "open";
 
 class Fold {
   readonly el: HTMLElement;
@@ -270,7 +267,7 @@ export function guess(turn: Turn, width: number): number {
     "content" in item ? item.content.reduce((sum, { block }) => {
       if (block.type !== "text") return sum + 260;
       return sum + 24 * Math.ceil(block.text.length / across) + 14 * (block.text.split("\n").length - 1);
-    }, 20) : item.is === "gallery" ? 240 : item.is === "card" ? 300 : item.is === "question" ? 220 : 40;
+    }, 20) : item.is === "gallery" ? 240 : item.is === "card" ? 300 : isOpen(item) ? 0 : 40;
   const all = stretches(turn);
   const shown = [...lead(turn), ...all.flatMap(({ items, work }) => items.filter((item) => !work.has(item)))];
   const folds = all.filter(({ work }) => work.size).length;
