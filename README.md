@@ -3,9 +3,9 @@
 Run coding agents, on your own computers, from one app. Claude Code and Codex, each
 thread in its own git worktree, on this computer or any other you've added.
 
-The design is in [docs/design.md](docs/design.md), as it was before there was any code.
-[docs/v1.md](docs/v1.md) says what's built, what was seen working, and where the code
-differs from the notes.
+[meh.tools/docs](https://meh.tools/docs/) says how it works, part by part. The design is in
+[docs/design.md](docs/design.md), as it was before there was any code. [docs/v1.md](docs/v1.md)
+says what's built, what was seen working, and where the code differs from the notes.
 
 ## What's here
 
@@ -23,7 +23,6 @@ differs from the notes.
 | [`api.md`](web/site/src/content/docs/docs/api.md) | The gateway's API, for your own client. It's a page of the docs |
 | [`docs/telemetry.md`](docs/telemetry.md) | Traces, logs and errors, and how to see them with `sentry local` |
 | [`docs/motion.md`](docs/motion.md) | How meh moves, its small words, and a gallery of both |
-| [`docs/website-docs.md`](docs/website-docs.md) | The plan for docs on meh.tools |
 
 ## Working on it
 
@@ -58,8 +57,9 @@ The site is built with Astro, and its docs with [Starlight](https://starlight.as
 cd web/site && npm run dev
 ```
 
-The docs are in `web/site/src/content/docs/docs`. If a change makes a page wrong, change the page
-along with it. `npm run build` fails on a broken link between them.
+The docs are in `web/site/src/content/docs/docs`, and their drawings in `web/site/src/drawings`. If
+a change makes a page wrong, change the page along with it. `npm test` there fails when a command
+or an agent's tool isn't on its page, and `npm run build` when a link is broken.
 
 ### The Windows app, from WSL
 
