@@ -14,6 +14,7 @@ pub mod github;
 pub mod install;
 pub mod janitor;
 pub mod link;
+pub mod machine;
 pub mod moving;
 pub mod names;
 pub mod panels;

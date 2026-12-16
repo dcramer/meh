@@ -65,7 +65,9 @@ impl IntoResponse for GatewayError {
             Self::NoThread => StatusCode::NOT_FOUND,
             Self::Offline(_) | Self::Moving(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Moved(_) => StatusCode::MISDIRECTED_REQUEST,
-            Self::Worker(_) | Self::ChatGpt(_) | Self::SignIn(_) => StatusCode::CONFLICT,
+            Self::Worker(_) | Self::ChatGpt(_) | Self::SignIn(_) | Self::SetUpAlready(_) => {
+                StatusCode::CONFLICT
+            }
             Self::Store(_) | Self::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
         let error = self.to_string();

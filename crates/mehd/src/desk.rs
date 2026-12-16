@@ -3,7 +3,7 @@ use crate::{
     connectors::{self, Connectors, Serving, Source},
     doctor,
     found_servers::{Found, Places},
-    github, install, moving, now_ms,
+    github, install, machine, moving, now_ms,
     panels::{self, preview},
     processes::Environment,
     proxy::{self, Proxy},
@@ -175,6 +175,7 @@ impl Desk {
             release: env!("CARGO_PKG_VERSION").to_owned(),
             system: std::env::consts::OS.to_owned(),
             tags: tags::automatic(),
+            machine: machine::id(&home),
             ..WorkerInfo::default()
         };
         let (state, checkouts) = (State::default(), worker.setting("checkouts")?);
@@ -575,7 +576,15 @@ impl Desk {
         self.used(&self.0.held.lock().unwrap())
     }
 
+    fn runs_threads(&self, state: &State) -> bool {
+        let own = state.devices.get(&self.0.own);
+        own.is_none_or(|device| !device.no_threads)
+    }
+
     fn used(&self, held: &Held) -> BTreeSet<Harness> {
+        if !self.runs_threads(&held.state) {
+            return BTreeSet::new();
+        }
         let signed_in = |of: Harness| {
             let place = |place: &Place| place.harness == of && place.account.is_some();
             let lent = |profile: &Profile| {
@@ -843,7 +852,17 @@ impl Desk {
     ) -> Answer {
         let worker = &self.0.worker;
         let done = match command {
-            ThreadCommand::Send { content } => worker.send(thread, content, device).await,
+            ThreadCommand::Send { content } => {
+                let state = self.state();
+                if !self.runs_threads(&state) {
+                    let name = state.devices.get(&self.0.own).map(|own| own.name.as_str());
+                    let name = name.unwrap_or("this device");
+                    return Err(format!(
+                        "{name} doesn't run threads any more. You can change that in Settings, under Devices"
+                    ));
+                }
+                worker.send(thread, content, device).await
+            }
             ThreadCommand::Edit { message, content } => worker.edit(thread, message, content).await,
             ThreadCommand::Remove { message } => worker.remove(thread, message).await,
             ThreadCommand::CancelWait { wait } => worker.cancel_wait(thread, wait).await,

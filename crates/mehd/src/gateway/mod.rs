@@ -56,6 +56,11 @@ pub enum GatewayError {
     NotPaired,
     #[error("{0} is offline")]
     Offline(String),
+    #[error(
+        "meh is already set up on this device, as {0}. If that's no longer true, remove {0} in the \
+         app first, under Settings, Devices"
+    )]
+    SetUpAlready(String),
     #[error("no such thread")]
     NoThread,
     #[error("{0} is becoming your gateway. Try again in a moment")]
@@ -519,6 +524,9 @@ impl Gateway {
             you_are: another.clone(),
         };
         let confirmation = attempt.accept(own, &device, &finish.confirmation, &welcome)?;
+        if let Some(name) = already_there(&core.index, finish.machine.as_deref()) {
+            return Err(GatewayError::SetUpAlready(name));
+        }
         core.offer = None;
         core.attempts.clear();
         let id = device.id;
@@ -1585,6 +1593,17 @@ impl Drop for Watching {
             let _ = core.send(self.worker, None, what);
         }
     }
+}
+
+fn already_there(index: &Index, machine: Option<&str>) -> Option<String> {
+    let machine = machine?;
+    let same = |info: &WorkerInfo| info.machine.as_deref() == Some(machine);
+    let (id, _) = index.workers.iter().find(|(_, info)| same(info))?;
+    index
+        .state
+        .devices
+        .get(id)
+        .map(|device| device.name.clone())
 }
 
 fn another_name(state: &State, device: &Introduction) -> Option<String> {

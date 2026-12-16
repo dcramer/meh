@@ -1626,6 +1626,72 @@ mod tracker {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_second_install_on_the_same_device_is_turned_away() {
+    let remote = remote_in(Net::new().await).await;
+    let (mut news, mut index) = remote.ready().await;
+    let machine = Some("the same one".to_owned());
+    remote
+        .desk
+        .set_info(|info| info.machine.clone_from(&machine));
+    until(&mut news, &mut index, |index| {
+        index.workers[&remote.worker].machine == machine
+    })
+    .await;
+
+    let code = remote.net.gateway.new_code().code.parse().unwrap();
+    let join = async |machine: Option<String>, kind| {
+        let introduction = Introduction {
+            id: DeviceId::new(1),
+            key: DeviceKey::generate().public(),
+            name: "again".into(),
+            kind,
+        };
+        let address = &remote.net.address;
+        client::pair_machine(address, &code, false, introduction, machine).await
+    };
+    let refused = join(machine, DeviceKind::Computer).await.unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "meh is already set up on this device, as gpu-01. If that's no longer true, remove gpu-01 \
+         in the app first, under Settings, Devices"
+    );
+    let other = Some("another".to_owned());
+    let joined = join(other, DeviceKind::Computer).await;
+    assert!(joined.is_ok(), "the code still works");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_runs_no_threads_takes_no_messages() {
+    let remote = remote_in(Net::new().await).await;
+    let (mut news, mut index) = remote.ready().await;
+    let thread = remote.start("One").await;
+    let id = remote.worker;
+    change(&remote.app, [Op::DeviceThreads { id, on: false }]).await;
+    until(&mut news, &mut index, |index| {
+        index.state.devices[&id].no_threads
+    })
+    .await;
+    soon(async {
+        while !remote.desk.state().devices[&id].no_threads {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(remote.desk.used_agents().is_empty());
+    let content = vec![Block::text("more")];
+    let path = format!("/v1/threads/{thread}");
+    let sent = remote
+        .app
+        .post::<Value>(&path, &ThreadCommand::Send { content })
+        .await;
+    let refused = sent.unwrap_err().to_string();
+    assert!(
+        refused.starts_with("gpu-01 doesn't run threads any more"),
+        "{refused}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_dead_sign_in_leaves_the_device_until_you_sign_in_again() {
     let remote = remote_in(Net::new().await).await;
     let (mut news, mut index) = remote.ready().await;

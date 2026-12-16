@@ -39,6 +39,8 @@ pub struct PairFinish {
     pub attempt: String,
     pub introduction: Introduction,
     pub confirmation: Bytes,
+    #[serde(default)]
+    pub machine: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -159,6 +161,7 @@ pub struct WorkerInfo {
     #[serde(default)]
     pub branches: BTreeMap<ThreadId, String>,
     pub connectors: BTreeMap<ConnectorId, ConnectorUse>,
+    pub machine: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

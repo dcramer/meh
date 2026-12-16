@@ -284,6 +284,16 @@ pub async fn pair(
     own_code: bool,
     introduction: Introduction,
 ) -> Result<(Paired, Option<String>)> {
+    pair_machine(address, code, own_code, introduction, None).await
+}
+
+pub async fn pair_machine(
+    address: &str,
+    code: &Code,
+    own_code: bool,
+    introduction: Introduction,
+    machine: Option<String>,
+) -> Result<(Paired, Option<String>)> {
     let (tls, seen) = tls::noting().map_err(|e| ClientError::Tls(e.to_string()))?;
     let http = http(tls)?;
     let (joining, message) = Joining::start(code);
@@ -301,6 +311,7 @@ pub async fn pair(
         attempt: started.attempt,
         introduction,
         confirmation,
+        machine,
     };
     let finished: PairFinished = post(&http, address, "/v1/pair/finish", &finish).await?;
     proving.check(&finished.welcome, &finished.confirmation)?;

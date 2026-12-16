@@ -1316,12 +1316,15 @@ impl Shell {
                         .join(" or ");
                     about.push(format!("Reserved: runs only profiles limited to {tags}."));
                 }
+                if device.no_threads {
+                    about.push("Doesn't run threads.".into());
+                }
                 let names: Vec<_> = info
                     .projects
                     .iter()
                     .map(|project| meh_client::project_name(&hub.index, *project))
                     .collect();
-                if !names.is_empty() {
+                if !names.is_empty() && !device.no_threads {
                     about.push(format!("Runs {}.", words::all(&names)));
                 }
                 if info.disk_bytes > 0 {
@@ -1639,6 +1642,17 @@ impl Shell {
             .into_any_element()
     }
 
+    fn run_threads_on(&mut self, id: DeviceId, on: bool, cx: &mut Context<Self>) {
+        let name = self.hub.read(cx).device_name(id);
+        let words = if on {
+            format!("{name} runs threads again.")
+        } else {
+            format!("{name} takes no more threads. The ones running there finish first.")
+        };
+        self.change(Op::DeviceThreads { id, on }, cx);
+        self.toast(words, None, cx);
+    }
+
     fn reserve(&mut self, id: DeviceId, reserved: bool, cx: &mut Context<Self>) {
         let index = &self.hub.read(cx).index;
         let Some(name) = index
@@ -1781,6 +1795,15 @@ impl Shell {
             };
             lines.push(Line::new(words, move |shell, _, cx| {
                 shell.reserve(id, !reserved, cx)
+            }));
+            let on = device.no_threads;
+            let words = if on {
+                "Run threads on it"
+            } else {
+                "Don't run threads on it"
+            };
+            lines.push(Line::new(words, move |shell, _, cx| {
+                shell.run_threads_on(id, on, cx)
             }));
         }
         let info = hub.index.workers.get(&id);

@@ -1,4 +1,4 @@
-use crate::{desk::Home, secrets::write_private};
+use crate::{desk::Home, machine, secrets::write_private};
 use meh_link::{
     api::DEFAULT_PORT,
     client::{self, ClientError, Paired},
@@ -159,13 +159,19 @@ impl Config {
             kind: DeviceKind::Computer,
         };
         let (paired, another_name) = match code {
-            Some(code) => client::pair(&address, code, false, introduction).await?,
+            Some(code) => {
+                let machine = machine::id(home);
+                client::pair_machine(&address, code, false, introduction, machine).await?
+            }
             None => {
                 let code = Code::generate();
                 show(code.reveal());
                 let until = Instant::now() + Duration::from_millis(CODE_LIFETIME_MS);
                 loop {
-                    match client::pair(&address, &code, true, introduction.clone()).await {
+                    let (introduction, machine) = (introduction.clone(), machine::id(home));
+                    let pairing =
+                        client::pair_machine(&address, &code, true, introduction, machine);
+                    match pairing.await {
                         Ok(paired) => break paired,
                         Err(ClientError::Refused {
                             status: 403 | 410, ..
