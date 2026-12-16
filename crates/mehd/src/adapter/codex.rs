@@ -16,6 +16,7 @@ use std::{
 
 pub const CAPABILITIES: Capabilities = Capabilities {
     steer: true,
+    steers_at_once: false,
     fork: true,
     switch_model: true,
     subthreads: true,

@@ -31,7 +31,7 @@ What you type decides what the pretend agents do:
 
 | Message has | You get |
 | --- | --- |
-| none of these | Claude asks a question, then edits a file. Codex only edits |
+| none of these | Claude asks a question, then edits a file. Codex and Antigravity only edit |
 | `quick` | One sentence |
 | `long` | Headings, lists, code and a table, enough to scroll |
 | `huge` | Hundreds of steps and 60 pictures, for how fast it opens. From Claude only |
@@ -41,10 +41,11 @@ What you type decides what the pretend agents do:
 | `pictures` | Seven pictures in one turn. From Claude only |
 | `fail` | A turn that fails |
 | `low` | An account with 9% of a limit left. From Claude only |
-| `out` | One with nothing left, and a thread that waits for more. From Claude only |
+| `out` | One with nothing left, and a thread that waits for more. From Claude and Antigravity |
 
-With both signed in, either may be the one a new thread starts with. `--agents claude`
-decides it.
+With several signed in, any may be the one a new thread starts with. `--agents claude`
+decides it. `--agents antigravity` is there too, but only when you ask for it. In its sign-in, the
+code `wrong` is refused, and Agent Platform only knows the project `acme-1`.
 
 ## Before calling a screen done
 
@@ -54,7 +55,7 @@ been called done got it wrong.
 | Look at it | With | Ask |
 | --- | --- | --- |
 | As someone new | `start` | Does it say what to do next, and where to get what it asks for? |
-| With one agent, then the other | `--agents claude`, `--agents codex` | Does it ask for the one you don't use? |
+| With one agent, then another | `--agents claude`, `--agents codex`, `--agents antigravity` | Does it ask for the one you don't use? |
 | With none | `--agents none` | Is there a way on? |
 | Tall | `--size 1500x1300` | Is everything stuck at the top, with nothing below? |
 | Small | `--size 700x560` | Is anything cut off or on top of something else? |

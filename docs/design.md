@@ -1486,6 +1486,13 @@ with numbers of their own.
 - **Claude Code before 2.1.326** can't be told about connectors over stdin, only on its command line,
   which every user of the computer can read. There, the thread's key goes in the environment instead.
 
+- **Antigravity** needs 1.5.28, not the overview's 1.5.5. From 1.5.17 to 1.5.27 one `agy` could
+  disturb another's threads. It was built from Google's docs and the reports people filed, and its
+  tests use a pretend `agy`.
+- **Its own MCP servers stay on,** because `agy acp` has no way to turn them off (CN4 allows for it).
+- **Its hooks are a plugin** in `~/.gemini`, since a Google account only works from that folder. A
+  Gemini key and Agent Platform get a folder of their own under `~/.meh/accounts`.
+
 ### Where the notes don't say
 
 - The snapshot before a folder is removed (C3) is a hidden git ref, `refs/meh/<name>`.

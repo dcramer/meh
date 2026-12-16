@@ -1074,7 +1074,9 @@ mod tests {
                 ..WorkerInfo::default()
             }
         };
-        let of = |info: &WorkerInfo| Harness::ALL.map(|harness| presence(info, harness));
+        let of = |info: &WorkerInfo| {
+            [Harness::ClaudeCode, Harness::Codex].map(|harness| presence(info, harness))
+        };
         let only_claude = info(&["Claude Code"], Some(&[]), &[]);
         assert_eq!(of(&only_claude), [Presence::Here, Presence::Absent]);
         assert!(has_its_agents(&only_claude));

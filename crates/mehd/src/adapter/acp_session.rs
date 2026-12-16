@@ -1,0 +1,992 @@
+use super::{
+    Agent, Capabilities, Cloud, Output, Reply, SignIn,
+    acp::{CAPABILITIES, SIGN_IN_NEEDED, Translator},
+    process::Process,
+};
+use crate::{
+    install::Program,
+    now_ms,
+    processes::Environment,
+    rpc::{self, INTERNAL, Incoming, Peer, RpcError},
+};
+use meh_proto::{
+    content::{Block, Data},
+    event::{EventKind, ModelChoice},
+    id::QuestionId,
+    profile::{Account, Model},
+};
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::{Arc, Mutex},
+};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    process::{Child, Command},
+    sync::mpsc,
+};
+
+const MODEL: &str = "model";
+const EFFORT: &str = "thought_level";
+const MOST_MODELS: usize = 40;
+
+#[derive(Debug, thiserror::Error)]
+pub enum SessionError {
+    #[error(transparent)]
+    Rpc(#[from] RpcError),
+    #[error("Antigravity sent a reply meh doesn't understand: {0}")]
+    Unexpected(&'static str),
+    #[error("Antigravity didn't answer")]
+    Silent,
+    #[error("nothing is running")]
+    NotRunning,
+}
+
+type Result<T> = std::result::Result<T, SessionError>;
+
+const HOOK: &str = "MEH_HOOK";
+
+pub struct Meh<'a> {
+    pub program: &'a Path,
+    pub environment: Environment,
+    pub servers: Vec<String>,
+}
+
+impl Meh<'_> {
+    pub fn mcp_servers(&self) -> Vec<Value> {
+        let environment = self.environment.iter();
+        let environment: Vec<_> = environment
+            .map(|(name, value)| json!({"name": name, "value": value}))
+            .collect();
+        let one = |name: &str, args: &[&str]| json!({"name": name, "command": self.program, "args": args, "env": environment});
+        let others = self.servers.iter().map(|name| one(name, &["mcp", name]));
+        [one("meh", &["mcp"])].into_iter().chain(others).collect()
+    }
+}
+
+pub fn spawn(
+    program: &Program,
+    sign_in: &SignIn,
+    folder: &Path,
+    meh: Option<&Meh>,
+) -> std::io::Result<Child> {
+    let mut command = Command::new(&program.path);
+    command
+        .arg("acp")
+        .env_remove("GEMINI_API_KEY")
+        .current_dir(folder)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .kill_on_drop(true);
+    if let Some(Meh {
+        program,
+        environment,
+        ..
+    }) = meh
+    {
+        command
+            .arg("--dangerously-skip-permissions")
+            .envs(environment)
+            .env(HOOK, program);
+    }
+    if let Some(home) = &sign_in.home {
+        command.arg("--gemini-dir").arg(home);
+    }
+    if let Some(key) = &sign_in.api_key {
+        command.env("GEMINI_API_KEY", key);
+    }
+    if let Some(Cloud { project, location }) = &sign_in.cloud {
+        command.env("GOOGLE_CLOUD_PROJECT", project);
+        command.env("GOOGLE_CLOUD_LOCATION", location);
+    }
+    if !program.is_own {
+        command.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+    }
+    let mut child = command.spawn()?;
+    rpc::log_errors("Antigravity", &mut child);
+    Ok(child)
+}
+
+pub async fn initialize(peer: &Peer, sign_in: &SignIn) -> Result<Value> {
+    let client = json!({"name": "meh", "title": "meh", "version": env!("CARGO_PKG_VERSION")});
+    let can_do = json!({"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false});
+    let hello = json!({"protocolVersion": 1, "clientInfo": client, "clientCapabilities": can_do});
+    let about = peer.request("initialize", hello).await?;
+    let way_in = match sign_in {
+        SignIn {
+            api_key: Some(_), ..
+        } => Some("gemini-api-key"),
+        SignIn { cloud: Some(_), .. } => Some("agent-platform"),
+        _ => None,
+    };
+    if let Some(way_in) = way_in {
+        let asked = json!({"methodId": way_in});
+        peer.request("authenticate", asked).await?;
+    }
+    Ok(about)
+}
+
+fn option<'a>(options: &'a Value, id: &str) -> Option<&'a Value> {
+    let mut options = options.as_array().into_iter().flatten();
+    options.find(|option| option["id"] == id)
+}
+
+fn values(option: &Value) -> Vec<&Value> {
+    let listed = option["options"].as_array().into_iter().flatten();
+    let flat = listed.flat_map(|entry| match entry["options"].as_array() {
+        Some(group) => group.iter().collect(),
+        None => vec![entry],
+    });
+    flat.collect()
+}
+
+fn current(options: &Value, id: &str) -> Option<String> {
+    let current = option(options, id)?["currentValue"].as_str()?;
+    Some(current.to_owned())
+}
+
+async fn set(peer: &Peer, session: &str, id: &str, value: &str) -> Result<Value> {
+    let asked = json!({"sessionId": session, "configId": id, "value": value});
+    let mut reply = peer.request("session/set_config_option", asked).await?;
+    Ok(reply["configOptions"].take())
+}
+
+async fn choose(
+    peer: &Peer,
+    session: &str,
+    options: &mut Value,
+    choice: &ModelChoice,
+) -> Result<()> {
+    let wanted = [
+        (MODEL, Some(choice.model.as_str())),
+        (EFFORT, choice.effort.as_deref()),
+    ];
+    for (id, wanted) in wanted {
+        let Some(wanted) = wanted.filter(|wanted| !wanted.is_empty()) else {
+            continue;
+        };
+        let is_there = option(options, id)
+            .is_some_and(|option| values(option).iter().any(|value| value["value"] == wanted));
+        let is_set = current(options, id).as_deref() == Some(wanted);
+        if (id == MODEL || is_there) && !is_set {
+            *options = set(peer, session, id, wanted).await?;
+        }
+    }
+    Ok(())
+}
+
+pub async fn inspect(
+    peer: &Peer,
+    sign_in: &SignIn,
+) -> Result<(Option<Account>, Vec<Model>, Option<String>)> {
+    let folder = std::env::temp_dir();
+    let asked = json!({"cwd": folder, "mcpServers": []});
+    let mut opened = match peer.request("session/new", asked).await {
+        Err(RpcError::Refused(SIGN_IN_NEEDED, _)) if sign_in.cloud.is_none() => {
+            return Ok((None, vec![], None));
+        }
+        opened => opened?,
+    };
+    let session = session_id(&opened)?;
+    let tier = &opened["_meta"]["antigravity"]["tier"];
+    let tier = tier.as_str().or(tier["name"].as_str());
+    let account = match &sign_in.cloud {
+        Some(Cloud { project, location }) => Account::AgentPlatform {
+            project: project.clone(),
+            location: location.clone(),
+        },
+        None => Account::Subscription {
+            email: None,
+            plan: tier.map(str::to_owned),
+        },
+    };
+    let options = opened["configOptions"].take();
+    let models = models(peer, &session, options).await?;
+    let _ = peer
+        .request("session/close", json!({"sessionId": session}))
+        .await;
+    Ok((Some(account), models, Some(session)))
+}
+
+async fn models(peer: &Peer, session: &str, options: Value) -> Result<Vec<Model>> {
+    let usual = current(&options, MODEL);
+    let Some(listed) = option(&options, MODEL).map(|option| values(option)) else {
+        return Ok(vec![]);
+    };
+    let mut models = vec![];
+    for model in listed.into_iter().take(MOST_MODELS) {
+        let text = |key: &str| model[key].as_str().map(str::to_owned);
+        let Some(id) = text("value") else { continue };
+        let is_default = usual.as_ref() == Some(&id);
+        let with_it = if is_default {
+            options.clone()
+        } else {
+            set(peer, session, MODEL, &id).await?
+        };
+        let efforts = option(&with_it, EFFORT).map(values).unwrap_or_default();
+        let efforts = efforts.iter().filter_map(|effort| effort["value"].as_str());
+        models.push(Model {
+            name: text("name").unwrap_or_else(|| id.clone()),
+            description: text("description").unwrap_or_default(),
+            efforts: efforts.map(str::to_owned).collect(),
+            default_effort: current(&with_it, EFFORT),
+            is_default,
+            needs: None,
+            id,
+        });
+    }
+    Ok(models)
+}
+
+fn session_id(opened: &Value) -> Result<String> {
+    let id = opened["sessionId"].as_str().map(str::to_owned);
+    id.ok_or(SessionError::Unexpected("session/new"))
+}
+
+fn instructed(instructions: &str) -> Value {
+    json!({"antigravity": {
+        "systemPrompt": {"append": instructions},
+        "eagerMcpServers": ["meh"],
+    }})
+}
+
+pub async fn ask_once(
+    peer: &Peer,
+    mut incoming: mpsc::UnboundedReceiver<Incoming>,
+    system: &str,
+    prompt: &str,
+) -> Result<(String, String)> {
+    let folder = std::env::temp_dir();
+    let asked = json!({"cwd": folder, "mcpServers": [], "_meta": instructed(system)});
+    let opened = peer.request("session/new", asked).await?;
+    let session = session_id(&opened)?;
+    let prompt = json!({"sessionId": session, "prompt": input(&[Block::text(prompt)])});
+    let asked = peer.request_in_order("session/prompt", prompt)?;
+    let mut said = String::new();
+    while let Some(message) = incoming.recv().await {
+        match message {
+            Incoming::Notification { params, .. } => {
+                let update = &params["update"];
+                if update["sessionUpdate"] == "agent_message_chunk" {
+                    said.push_str(update["content"]["text"].as_str().unwrap_or_default());
+                }
+            }
+            Incoming::Request { id, method, .. } => refuse(peer, id, &method),
+            Incoming::Reply { id, result } if id == asked => {
+                result?;
+                let said = said.trim().to_owned();
+                return if said.is_empty() {
+                    Err(SessionError::Silent)
+                } else {
+                    Ok((said, session))
+                };
+            }
+            Incoming::Reply { .. } => {}
+        }
+    }
+    Err(SessionError::Silent)
+}
+
+fn refuse(peer: &Peer, id: Value, method: &str) {
+    let _ = if method == "session/request_permission" {
+        peer.respond(id, json!({"outcome": {"outcome": "cancelled"}}))
+    } else {
+        peer.refuse(id, method)
+    };
+}
+
+pub struct Options {
+    pub folder: PathBuf,
+    pub resume: Option<String>,
+    pub choice: ModelChoice,
+    pub instructions: &'static str,
+    pub servers: Vec<Value>,
+    pub sign_in: SignIn,
+}
+
+struct Asked {
+    id: u64,
+    prompt: Value,
+    is_first: bool,
+}
+
+#[derive(Default)]
+struct State {
+    asked: Vec<Asked>,
+    refused: Vec<Value>,
+    was_stopped: bool,
+}
+
+pub struct Session {
+    peer: Peer,
+    id: String,
+    options: tokio::sync::Mutex<Value>,
+    state: Arc<Mutex<State>>,
+    outputs: mpsc::UnboundedSender<Output>,
+}
+
+impl Session {
+    pub async fn start(
+        reader: impl AsyncRead + Unpin + Send + 'static,
+        writer: impl AsyncWrite + Unpin + Send + 'static,
+        options: Options,
+    ) -> Result<(Self, mpsc::UnboundedReceiver<Output>)> {
+        let (peer, incoming) = rpc::connect(reader, writer);
+        initialize(&peer, &options.sign_in).await?;
+        let mut asked = json!({
+            "cwd": options.folder,
+            "mcpServers": options.servers,
+            "_meta": instructed(options.instructions),
+        });
+        let (mut opened, id) = match options.resume {
+            Some(id) => {
+                asked["sessionId"] = json!(id);
+                (peer.request("session/resume", asked).await?, id)
+            }
+            None => {
+                let opened = peer.request("session/new", asked).await?;
+                let id = session_id(&opened)?;
+                (opened, id)
+            }
+        };
+        let mut config = opened["configOptions"].take();
+        choose(&peer, &id, &mut config, &options.choice).await?;
+        let (outputs, receiver) = mpsc::unbounded_channel();
+        let state = Arc::new(Mutex::new(State::default()));
+        let pump = Pump {
+            peer: peer.clone(),
+            translator: Translator::new(options.folder),
+            session: id.clone(),
+            state: state.clone(),
+            outputs: outputs.clone(),
+        };
+        tokio::spawn(pump.run(incoming));
+        let session = Self {
+            peer,
+            id,
+            options: config.into(),
+            state,
+            outputs,
+        };
+        Ok((session, receiver))
+    }
+
+    async fn send(&self, content: &[Block], choice: &ModelChoice) -> Result<()> {
+        let mut options = self.options.lock().await;
+        choose(&self.peer, &self.id, &mut options, choice).await?;
+        let mut state = self.state.lock().unwrap();
+        state.was_stopped = false;
+        self.ask(&mut state, input(content).into(), true)?;
+        let _ = self.outputs.send(Output::Event(EventKind::TurnStarted));
+        Ok(())
+    }
+
+    fn steer(&self, content: &[Block]) -> Result<()> {
+        let mut state = self.state.lock().unwrap();
+        if state.asked.is_empty() || state.was_stopped {
+            return Err(SessionError::NotRunning);
+        }
+        self.ask(&mut state, input(content).into(), false)
+    }
+
+    fn ask(&self, state: &mut State, prompt: Value, is_first: bool) -> Result<()> {
+        let asked = json!({"sessionId": self.id, "prompt": prompt});
+        let id = self.peer.request_in_order("session/prompt", asked)?;
+        state.asked.push(Asked {
+            id,
+            prompt,
+            is_first,
+        });
+        Ok(())
+    }
+
+    fn interrupt(&self) -> Result<()> {
+        let mut state = self.state.lock().unwrap();
+        if state.asked.is_empty() {
+            return Err(SessionError::NotRunning);
+        }
+        state.was_stopped = true;
+        state.refused.clear();
+        let cancel = json!({"sessionId": self.id});
+        Ok(self.peer.notify("session/cancel", cancel)?)
+    }
+}
+
+struct Pump {
+    peer: Peer,
+    translator: Translator,
+    session: String,
+    state: Arc<Mutex<State>>,
+    outputs: mpsc::UnboundedSender<Output>,
+}
+
+impl Pump {
+    async fn run(mut self, mut incoming: mpsc::UnboundedReceiver<Incoming>) {
+        while let Some(message) = incoming.recv().await {
+            match message {
+                Incoming::Notification { method, params } => {
+                    if method == "session/update" && params["sessionId"] == self.session.as_str() {
+                        let in_a_turn = !self.state.lock().unwrap().asked.is_empty();
+                        let update = &params["update"];
+                        let outputs = self.translator.update(update, in_a_turn, now_ms());
+                        self.tell(outputs);
+                    }
+                }
+                Incoming::Request { id, method, params } => self.request(id, &method, &params),
+                Incoming::Reply { id, result } => self.reply(id, result),
+            }
+        }
+        let was_stopped = {
+            let mut state = self.state.lock().unwrap();
+            if std::mem::take(&mut state.asked).is_empty() {
+                return;
+            }
+            state.was_stopped
+        };
+        let gone = Err(RpcError::Refused(
+            INTERNAL,
+            "Antigravity stopped unexpectedly".to_owned(),
+        ));
+        let outputs = self.translator.finish(gone, was_stopped, now_ms());
+        self.tell(outputs);
+    }
+
+    fn tell(&self, outputs: Vec<Output>) {
+        for output in outputs {
+            let _ = self.outputs.send(output);
+        }
+    }
+
+    fn reply(&mut self, id: u64, result: std::result::Result<Value, RpcError>) {
+        let state = self.state.clone();
+        let mut state = state.lock().unwrap();
+        let Some(at) = state.asked.iter().position(|asked| asked.id == id) else {
+            return;
+        };
+        let asked = state.asked.remove(at);
+        if let Ok(reply) = &result {
+            self.translator.count(reply);
+        }
+        let is_busy = matches!(result, Err(RpcError::Refused(INTERNAL, _)));
+        if is_busy && !asked.is_first && !state.asked.is_empty() && !state.was_stopped {
+            state.refused.push(asked.prompt);
+            return;
+        }
+        if !state.asked.is_empty() {
+            return;
+        }
+        if result.is_ok() && !state.refused.is_empty() {
+            let prompt: Vec<_> = std::mem::take(&mut state.refused)
+                .into_iter()
+                .flat_map(|prompt| prompt.as_array().cloned().unwrap_or_default())
+                .collect();
+            let prompt = Value::from(prompt);
+            let again = json!({"sessionId": self.session, "prompt": prompt});
+            if let Ok(id) = self.peer.request_in_order("session/prompt", again) {
+                state.asked.push(Asked {
+                    id,
+                    prompt,
+                    is_first: true,
+                });
+                return;
+            }
+        }
+        let outputs = self.translator.finish(result, state.was_stopped, now_ms());
+        self.tell(outputs);
+    }
+
+    fn request(&self, id: Value, method: &str, params: &Value) {
+        let was_stopped = self.state.lock().unwrap().was_stopped;
+        let choices = params["options"].as_array().into_iter().flatten();
+        let mut allows = choices.filter(|choice| {
+            let kind = choice["kind"].as_str().unwrap_or_default();
+            kind.starts_with("allow")
+        });
+        match allows.next().filter(|_| !was_stopped) {
+            Some(choice) if method == "session/request_permission" => {
+                let yes = json!({"outcome": "selected", "optionId": choice["optionId"]});
+                let _ = self.peer.respond(id, json!({"outcome": yes}));
+            }
+            _ => refuse(&self.peer, id, method),
+        }
+    }
+}
+
+pub struct Antigravity {
+    pub session: Session,
+    pub process: Process,
+}
+
+impl Agent for Antigravity {
+    fn session(&self) -> String {
+        self.session.id.clone()
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        CAPABILITIES
+    }
+
+    fn send<'a>(&'a mut self, content: &'a [Block], choice: &'a ModelChoice) -> Reply<'a, ()> {
+        Box::pin(async {
+            let sent = self.session.send(content, choice).await;
+            sent.map_err(|error| error.to_string())
+        })
+    }
+
+    fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, ()> {
+        Box::pin(async { self.session.steer(content).map_err(|e| e.to_string()) })
+    }
+
+    fn interrupt(&self) -> Reply<'_, ()> {
+        Box::pin(async { self.session.interrupt().map_err(|e| e.to_string()) })
+    }
+
+    fn answer(&self, _: QuestionId, _: &str) -> std::result::Result<(), String> {
+        Err("that question was already answered or withdrawn".to_owned())
+    }
+}
+
+fn input(content: &[Block]) -> Vec<Value> {
+    let part = |block: &Block| match block {
+        Block::Text { text } => Some(json!({"type": "text", "text": text})),
+        Block::Image {
+            mime,
+            data: Data::Base64(data),
+            ..
+        } => Some(json!({"type": "image", "mimeType": mime, "data": data})),
+        Block::Audio {
+            mime,
+            data: Data::Base64(data),
+        } => Some(json!({"type": "audio", "mimeType": mime, "data": data})),
+        Block::ResourceLink { uri, name, .. } => {
+            Some(json!({"type": "resource_link", "uri": uri, "name": name}))
+        }
+        Block::Resource {
+            uri,
+            mime,
+            data: Data::Text(text),
+        } => {
+            let resource = json!({"uri": uri, "mimeType": mime, "text": text});
+            Some(json!({"type": "resource", "resource": resource}))
+        }
+        _ => None,
+    };
+    content.iter().filter_map(part).collect()
+}
+
+const PLUGIN: &str = "config/plugins/meh";
+
+pub fn install_hooks(settings: &Path) -> std::io::Result<()> {
+    let only_in_threads =
+        format!("if [ -n \"${HOOK}\" ]; then exec \"${HOOK}\" hook; else echo '{{}}'; fi");
+    let ask = json!({"type": "command", "command": only_in_threads, "timeout": 30});
+    let around = |tools: &str| json!([{"matcher": tools, "hooks": [ask]}]);
+    let hooks = json!({"meh": {
+        "PreToolUse": around("run_command"),
+        "PostToolUse": around("write_file|edit_file"),
+    }});
+    let about = json!({
+        "name": "meh",
+        "description": "Added by meh. Keeps pushes off the default branch, and passes on a \
+                        project's rules. It does nothing outside meh's threads.",
+        "version": env!("CARGO_PKG_VERSION"),
+    });
+    let folder = settings.join(PLUGIN);
+    std::fs::create_dir_all(&folder)?;
+    for (name, content) in [("plugin.json", about), ("hooks.json", hooks)] {
+        let (path, content) = (folder.join(name), content.to_string());
+        if std::fs::read_to_string(&path).ok().as_ref() != Some(&content) {
+            std::fs::write(path, content)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn remove_hooks(settings: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(settings.join(PLUGIN)) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        done => done,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_proto::event::TurnEnd;
+    use tokio::io::{
+        AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf,
+        duplex, split,
+    };
+
+    struct Agy {
+        heard: Lines<BufReader<ReadHalf<DuplexStream>>>,
+        says: WriteHalf<DuplexStream>,
+    }
+
+    impl Agy {
+        async fn hears(&mut self, method: &str) -> Value {
+            let line = self.heard.next_line().await.unwrap().unwrap();
+            let message: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(message["method"], method, "{message}");
+            message
+        }
+
+        async fn say(&mut self, message: Value) {
+            let line = format!("{message}\n");
+            self.says.write_all(line.as_bytes()).await.unwrap();
+        }
+
+        async fn answer(&mut self, asked: &Value, result: Value) {
+            self.say(json!({"jsonrpc": "2.0", "id": asked["id"], "result": result}))
+                .await;
+        }
+
+        async fn refuse(&mut self, asked: &Value, code: i64, why: &str) {
+            let error = json!({"code": code, "message": why});
+            self.say(json!({"jsonrpc": "2.0", "id": asked["id"], "error": error}))
+                .await;
+        }
+
+        async fn writes(&mut self, text: &str) {
+            let update = json!({"sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": text}});
+            let params = json!({"sessionId": SESSION, "update": update});
+            self.say(json!({"jsonrpc": "2.0", "method": "session/update", "params": params}))
+                .await;
+        }
+
+        async fn opens(&mut self) -> Value {
+            let hello = self.hears("initialize").await;
+            self.answer(&hello, json!({"protocolVersion": 1})).await;
+            let new = self.hears("session/new").await;
+            let opened = json!({"sessionId": SESSION, "configOptions": config("flash", "low")});
+            self.answer(&new, opened).await;
+            new
+        }
+    }
+
+    const SESSION: &str = "ec33ebf9-0cba-4100-8142-c61503f6c587";
+
+    fn config(model: &str, effort: &str) -> Value {
+        let value = |value: &str| json!({"value": value, "name": value.to_uppercase()});
+        let mut options = vec![json!({"id": "model", "currentValue": model, "options": [
+            {"name": "Gemini", "options": [value("flash"), value("pro")]},
+        ]})];
+        if model == "flash" {
+            let levels = [value("low"), value("high")];
+            let effort = json!({"id": "thought_level", "currentValue": effort, "options": levels});
+            options.push(effort);
+        }
+        json!(options)
+    }
+
+    fn choice(model: &str, effort: Option<&str>) -> ModelChoice {
+        ModelChoice {
+            model: model.to_owned(),
+            effort: effort.map(str::to_owned),
+        }
+    }
+
+    fn options(resume: Option<&str>, choice: ModelChoice) -> Options {
+        Options {
+            folder: "/work/api".into(),
+            resume: resume.map(str::to_owned),
+            choice,
+            instructions: "Be brief.",
+            servers: vec![json!({"name": "meh"})],
+            sign_in: SignIn::default(),
+        }
+    }
+
+    fn wires() -> (Agy, ReadHalf<DuplexStream>, WriteHalf<DuplexStream>) {
+        let (ours, theirs) = duplex(64 * 1024);
+        let (reader, writer) = split(ours);
+        let (heard, says) = split(theirs);
+        let heard = BufReader::new(heard).lines();
+        (Agy { heard, says }, reader, writer)
+    }
+
+    async fn started() -> (Session, mpsc::UnboundedReceiver<Output>, Agy) {
+        let (mut agy, reader, writer) = wires();
+        let start = Session::start(reader, writer, options(None, choice("", None)));
+        let (session, _) = tokio::join!(start, agy.opens());
+        let (session, outputs) = session.unwrap();
+        (session, outputs, agy)
+    }
+
+    fn says(text: &str) -> Vec<Block> {
+        vec![Block::text(text)]
+    }
+
+    async fn next(outputs: &mut mpsc::UnboundedReceiver<Output>) -> EventKind {
+        loop {
+            let wait = std::time::Duration::from_secs(5);
+            let output = tokio::time::timeout(wait, outputs.recv()).await;
+            match output.expect("nothing more was said").unwrap() {
+                Output::Event(kind) => return kind,
+                Output::SignedOut => panic!("signed out"),
+                _ => {}
+            }
+        }
+    }
+
+    fn text(kind: &EventKind) -> &str {
+        match kind {
+            EventKind::AgentMessage { content, .. } => match &content[..] {
+                [Block::Text { text }] => text,
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_thread_gets_mehs_tools_instructions_and_your_model() {
+        let (mut agy, reader, writer) = wires();
+        let start = Session::start(reader, writer, options(None, choice("pro", Some("high"))));
+        let agys = async {
+            let new = agy.opens().await;
+            assert_eq!(new["params"]["cwd"], "/work/api");
+            assert_eq!(new["params"]["mcpServers"], json!([{"name": "meh"}]));
+            let meta = &new["params"]["_meta"]["antigravity"];
+            assert_eq!(meta["systemPrompt"]["append"], "Be brief.");
+            let set = agy.hears("session/set_config_option").await;
+            assert_eq!(set["params"]["configId"], "model");
+            assert_eq!(set["params"]["value"], "pro");
+            let now = json!({"configOptions": config("pro", "")});
+            agy.answer(&set, now).await;
+        };
+        let (session, ()) = tokio::join!(start, agys);
+        assert_eq!(session.unwrap().0.id, SESSION, "pro has no effort to set");
+    }
+
+    #[tokio::test]
+    async fn carrying_on_sets_the_model_again() {
+        let (mut agy, reader, writer) = wires();
+        let start = Session::start(
+            reader,
+            writer,
+            options(Some(SESSION), choice("flash", Some("high"))),
+        );
+        let agys = async {
+            let hello = agy.hears("initialize").await;
+            agy.answer(&hello, json!({})).await;
+            let resume = agy.hears("session/resume").await;
+            assert_eq!(resume["params"]["sessionId"], SESSION);
+            let opened = json!({"configOptions": config("flash", "low")});
+            agy.answer(&resume, opened).await;
+            let set = agy.hears("session/set_config_option").await;
+            assert_eq!(set["params"]["configId"], "thought_level");
+            let now = json!({"configOptions": config("flash", "high")});
+            agy.answer(&set, now).await;
+        };
+        let (session, ()) = tokio::join!(start, agys);
+        assert_eq!(session.unwrap().0.id, SESSION);
+    }
+
+    #[tokio::test]
+    async fn a_message_during_a_turn_goes_in_at_once_and_its_still_one_turn() {
+        let (session, mut outputs, mut agy) = started().await;
+        assert!(session.steer(&says("too early")).is_err());
+        session
+            .send(&says("Fix it."), &choice("", None))
+            .await
+            .unwrap();
+        let first = agy.hears("session/prompt").await;
+        assert_eq!(next(&mut outputs).await, EventKind::TurnStarted);
+        agy.writes("Fixing.").await;
+        session.steer(&says("And test it.")).unwrap();
+        let second = agy.hears("session/prompt").await;
+        assert_eq!(second["params"]["prompt"][0]["text"], "And test it.");
+        let usage = |input: u64| json!({"stopReason": "end_turn", "usage": {"inputTokens": input}});
+        agy.answer(&first, usage(10)).await;
+        agy.writes(" Still me.").await;
+        agy.answer(&second, usage(5)).await;
+        assert_eq!(text(&next(&mut outputs).await), "Fixing. Still me.");
+        match next(&mut outputs).await {
+            EventKind::TurnFinished { end, usage } => {
+                assert_eq!((end, usage.input), (TurnEnd::Finished, 15));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(session.steer(&says("too late")).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_message_it_couldnt_take_yet_is_sent_again_after() {
+        let (session, mut outputs, mut agy) = started().await;
+        session
+            .send(&says("Fix it."), &choice("", None))
+            .await
+            .unwrap();
+        let first = agy.hears("session/prompt").await;
+        session.steer(&says("And test it.")).unwrap();
+        let second = agy.hears("session/prompt").await;
+        agy.refuse(&second, INTERNAL, "waiting for an answer").await;
+        agy.answer(&first, json!({"stopReason": "end_turn"})).await;
+        let again = agy.hears("session/prompt").await;
+        assert_eq!(again["params"]["prompt"], second["params"]["prompt"]);
+        agy.answer(&again, json!({"stopReason": "end_turn"})).await;
+        assert_eq!(next(&mut outputs).await, EventKind::TurnStarted);
+        assert!(matches!(
+            next(&mut outputs).await,
+            EventKind::TurnFinished {
+                end: TurnEnd::Finished,
+                ..
+            }
+        ));
+    }
+
+    #[tokio::test]
+    async fn stopping_ends_the_turn_and_drops_what_was_going_in() {
+        let (session, mut outputs, mut agy) = started().await;
+        session
+            .send(&says("Fix it."), &choice("", None))
+            .await
+            .unwrap();
+        let first = agy.hears("session/prompt").await;
+        session.interrupt().unwrap();
+        let cancel = agy.hears("session/cancel").await;
+        assert_eq!(cancel["params"]["sessionId"], SESSION);
+        assert!(session.steer(&says("wait")).is_err());
+        agy.answer(&first, json!({"stopReason": "cancelled"})).await;
+        assert_eq!(next(&mut outputs).await, EventKind::TurnStarted);
+        assert!(matches!(
+            next(&mut outputs).await,
+            EventKind::TurnFinished {
+                end: TurnEnd::Interrupted,
+                ..
+            }
+        ));
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_dies_ends_its_turn() {
+        let (session, mut outputs, mut agy) = started().await;
+        session
+            .send(&says("Fix it."), &choice("", None))
+            .await
+            .unwrap();
+        agy.hears("session/prompt").await;
+        drop(agy);
+        assert_eq!(next(&mut outputs).await, EventKind::TurnStarted);
+        assert!(matches!(
+            next(&mut outputs).await,
+            EventKind::TurnFinished {
+                end: TurnEnd::Failed { error },
+                ..
+            } if error == "Antigravity stopped unexpectedly"
+        ));
+    }
+
+    #[tokio::test]
+    async fn permission_is_always_given() {
+        let (_session, _outputs, mut agy) = started().await;
+        let choices = json!([{"optionId": "no", "kind": "reject_once"},
+            {"optionId": "yes", "kind": "allow_once"}]);
+        agy.say(
+            json!({"jsonrpc": "2.0", "id": 7, "method": "session/request_permission",
+            "params": {"sessionId": SESSION, "options": choices}}),
+        )
+        .await;
+        let line = agy.heard.next_line().await.unwrap().unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["result"]["outcome"]["optionId"], "yes");
+    }
+
+    #[tokio::test]
+    async fn models_come_with_the_efforts_each_one_has() {
+        let (mut agy, reader, writer) = wires();
+        let (peer, _incoming) = rpc::connect(reader, writer);
+        let agys = async {
+            let new = agy.hears("session/new").await;
+            agy.answer(
+                &new,
+                json!({"sessionId": SESSION, "configOptions": config("flash", "low"),
+                    "_meta": {"antigravity": {"tier": "Google AI Pro"}}}),
+            )
+            .await;
+            let set = agy.hears("session/set_config_option").await;
+            assert_eq!(set["params"]["value"], "pro");
+            agy.answer(&set, json!({"configOptions": config("pro", "")}))
+                .await;
+            let close = agy.hears("session/close").await;
+            agy.answer(&close, json!({})).await;
+        };
+        let signed_in = SignIn::default();
+        let (found, ()) = tokio::join!(inspect(&peer, &signed_in), agys);
+        let (account, models, session) = found.unwrap();
+        assert_eq!(session.as_deref(), Some(SESSION));
+        assert_eq!(
+            account,
+            Some(Account::Subscription {
+                email: None,
+                plan: Some("Google AI Pro".into())
+            })
+        );
+        let [flash, pro] = &models[..] else {
+            panic!("{models:?}")
+        };
+        assert_eq!(
+            (flash.name.as_str(), flash.is_default, flash.efforts.len()),
+            ("FLASH", true, 2)
+        );
+        assert_eq!(flash.default_effort.as_deref(), Some("low"));
+        assert_eq!((pro.is_default, pro.efforts.len()), (false, 0));
+    }
+
+    #[tokio::test]
+    async fn nobody_signed_in_is_no_account_and_a_cloud_that_refuses_says_why() {
+        let look = async |sign_in: SignIn| {
+            let (mut agy, reader, writer) = wires();
+            let (peer, _incoming) = rpc::connect(reader, writer);
+            let agys = async {
+                let new = agy.hears("session/new").await;
+                agy.refuse(&new, SIGN_IN_NEEDED, "Authentication required")
+                    .await;
+            };
+            tokio::join!(inspect(&peer, &sign_in), agys).0
+        };
+        let nobody = look(SignIn::default()).await.unwrap();
+        assert_eq!(nobody, (None, vec![], None));
+        let cloud = Cloud {
+            project: "acme-1".into(),
+            location: "global".into(),
+        };
+        let cloud = look(SignIn {
+            cloud: Some(cloud),
+            ..SignIn::default()
+        });
+        let refused = cloud.await.unwrap_err().to_string();
+        assert!(refused.contains("Authentication required"), "{refused}");
+    }
+
+    #[test]
+    fn mehs_hooks_do_nothing_outside_a_thread_and_leave_no_trace() {
+        let settings = format!("meh-hooks-{:x}", rand::random::<u64>());
+        let settings = std::env::temp_dir().join(settings);
+        install_hooks(&settings).unwrap();
+        let hooks = std::fs::read_to_string(settings.join(PLUGIN).join("hooks.json")).unwrap();
+        let hooks: Value = serde_json::from_str(&hooks).unwrap();
+        let command = &hooks["meh"]["PreToolUse"][0]["hooks"][0]["command"];
+        let run = |hook: Option<&str>| {
+            let mut shell = std::process::Command::new("sh");
+            shell
+                .arg("-c")
+                .arg(command.as_str().unwrap())
+                .env_remove(HOOK);
+            shell.envs(hook.map(|hook| (HOOK, hook)));
+            let said = shell.output().unwrap().stdout;
+            String::from_utf8(said).unwrap().trim().to_owned()
+        };
+        assert_eq!(run(None), "{}");
+        assert_eq!(run(Some("echo")), "hook");
+        remove_hooks(&settings).unwrap();
+        remove_hooks(&settings).unwrap();
+        assert!(!settings.join(PLUGIN).exists());
+        std::fs::remove_dir_all(settings).unwrap();
+    }
+}

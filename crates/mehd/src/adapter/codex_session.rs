@@ -1,6 +1,7 @@
 use super::{
     Agent, Capabilities, Output, Reply, SignIn,
     codex::{CAPABILITIES, Translator},
+    process::Process,
 };
 use crate::{
     now_ms,
@@ -462,40 +463,6 @@ impl Session {
     }
 }
 
-pub struct Process(Option<Child>);
-
-const GRACE: std::time::Duration = std::time::Duration::from_secs(5);
-
-impl Process {
-    pub fn new(child: Child) -> Self {
-        Self(Some(child))
-    }
-}
-
-impl Drop for Process {
-    fn drop(&mut self) {
-        let Some(mut child) = self.0.take() else {
-            return;
-        };
-        let Some(pid) = child.id() else { return };
-        let signal = move |name: &str| {
-            let group = format!("-{pid}");
-            let _ = std::process::Command::new("kill")
-                .args([name, "--", &group])
-                .stderr(Stdio::null())
-                .status();
-        };
-        signal("-TERM");
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move {
-                if tokio::time::timeout(GRACE, child.wait()).await.is_err() {
-                    signal("-KILL");
-                }
-            });
-        }
-    }
-}
-
 pub struct Codex {
     pub session: Session,
     pub process: Process,
@@ -587,6 +554,7 @@ impl Pump {
             match message {
                 Incoming::Notification { method, params } => self.notification(&method, &params),
                 Incoming::Request { id, method, params } => self.request(id, &method, params),
+                Incoming::Reply { .. } => {}
             }
         }
         let mut state = self.state.lock().unwrap();

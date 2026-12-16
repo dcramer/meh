@@ -2,6 +2,7 @@ use crate::{
     adapter::agents::Programs,
     agent_versions::{needed_for_all, oldest},
     desk::Home,
+    google::{self, Downloads, GoogleError},
     npm::{self, NpmError, Registry},
     own_agents::{self, Own, OwnAgents},
     trial,
@@ -59,6 +60,8 @@ pub enum InstallError {
     Fetch(#[from] FetchError),
     #[error(transparent)]
     Npm(#[from] NpmError),
+    #[error(transparent)]
+    Google(#[from] GoogleError),
     #[error("the newest one there is, {0}, is too old")]
     NothingNewer(Version),
     #[error("{0} doesn't start on this device")]
@@ -120,6 +123,52 @@ fn short_name(of: Harness) -> &'static str {
     match of {
         Harness::ClaudeCode => "claude",
         Harness::Codex => "codex",
+        Harness::Antigravity => "antigravity",
+    }
+}
+
+fn on_npm(of: Harness) -> Option<npm::Agent> {
+    match of {
+        Harness::ClaudeCode => Some(npm::Agent::Claude),
+        Harness::Codex => Some(npm::Agent::Codex),
+        Harness::Antigravity => None,
+    }
+}
+
+fn program_in(of: Harness, folder: &Path) -> Option<PathBuf> {
+    match on_npm(of) {
+        Some(agent) => npm::program(agent, folder),
+        None => google::program(folder),
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Sources {
+    pub npm: Registry,
+    pub google: Downloads,
+}
+
+impl Sources {
+    async fn newest(&self, of: Harness) -> Result<Version> {
+        Ok(match on_npm(of) {
+            Some(agent) => self.npm.newest(agent).await?,
+            None => self.google.newest(system()?).await?,
+        })
+    }
+
+    async fn unpack(&self, of: Harness, version: Version, folder: &Path) -> Result<()> {
+        let (system, archive) = (system()?, folder.join("package.tgz"));
+        let folders_around_it = match on_npm(of) {
+            Some(agent) => {
+                self.npm.get(agent, version, system, &archive).await?;
+                1
+            }
+            None => {
+                self.google.get(version, system, &archive).await?;
+                0
+            }
+        };
+        unpack(&archive, folder, folders_around_it, "unpacking it").await
     }
 }
 
@@ -137,7 +186,7 @@ pub fn programs(home: &Home) -> Programs {
     let node = given("MEH_NODE").unwrap_or_else(|| all.join(node_name()).join("bin/node"));
     let installer = match given("MEH_AGENTS") {
         Some(folder) => Installer::given(folder, node),
-        None => Installer::new(all, node, OwnAgents::default(), Registry::default()),
+        None => Installer::new(all, node, OwnAgents::default(), Sources::default()),
     };
     Programs {
         openai: std::env::var("MEH_OPENAI_API")
@@ -174,29 +223,31 @@ pub struct Installer {
     node: PathBuf,
     given: bool,
     own: OwnAgents,
-    registry: Registry,
+    sources: Sources,
     now: watch::Sender<Agents>,
     yours: std::sync::Mutex<BTreeMap<Harness, Own>>,
     in_use: std::sync::Mutex<BTreeMap<String, Weak<()>>>,
     sidecar_turn: Mutex<()>,
     claude_turn: Mutex<Option<Instant>>,
     codex_turn: Mutex<Option<Instant>>,
+    antigravity_turn: Mutex<Option<Instant>>,
 }
 
 impl Installer {
-    pub fn new(all: PathBuf, node: PathBuf, own: OwnAgents, registry: Registry) -> Self {
+    pub fn new(all: PathBuf, node: PathBuf, own: OwnAgents, sources: Sources) -> Self {
         let installer = Self {
             all,
             node,
             given: false,
             own,
-            registry,
+            sources,
             now: watch::Sender::default(),
             yours: std::sync::Mutex::default(),
             in_use: std::sync::Mutex::default(),
             sidecar_turn: Mutex::default(),
             claude_turn: Mutex::default(),
             codex_turn: Mutex::default(),
+            antigravity_turn: Mutex::default(),
         };
         installer.settle();
         installer
@@ -204,7 +255,7 @@ impl Installer {
 
     pub fn given(folder: PathBuf, node: PathBuf) -> Self {
         let nobodys = OwnAgents::among(vec![]);
-        let mut installer = Self::new(folder, node, nobodys, Registry::default());
+        let mut installer = Self::new(folder, node, nobodys, Sources::default());
         installer.given = true;
         installer.settle();
         installer
@@ -242,6 +293,7 @@ impl Installer {
         match of {
             Harness::ClaudeCode => &self.claude_turn,
             Harness::Codex => &self.codex_turn,
+            Harness::Antigravity => &self.antigravity_turn,
         }
     }
 
@@ -267,7 +319,7 @@ impl Installer {
 
     fn copy(&self, of: Harness) -> Option<Program> {
         let (version, name) = self.newest_copy(of)?;
-        let path = npm::program(of, &self.all.join(&name))?;
+        let path = program_in(of, &self.all.join(&name))?;
         let mut in_use = self.in_use.lock().unwrap();
         let held = in_use.get(&name).and_then(Weak::upgrade);
         let held = held.unwrap_or_default();
@@ -389,7 +441,7 @@ impl Installer {
         if let Some(program) = self.find(of, needed) {
             return Ok(program);
         }
-        let newest = self.registry.newest(of).await?;
+        let newest = self.sources.newest(of).await?;
         *looked = Some(Instant::now());
         if newest < needed {
             return Err(InstallError::NothingNewer(newest));
@@ -405,13 +457,10 @@ impl Installer {
     }
 
     async fn fetch(&self, of: Harness, version: Version, name: &str) -> Result<()> {
-        let system = system()?;
         tracing::info!("gen_ai.agent.name" = of.name(), "installing an agent");
         self.put(name, async |folder| {
-            let archive = folder.join("package.tgz");
-            self.registry.get(of, version, system, &archive).await?;
-            unpack(&archive, folder, "unpacking it").await?;
-            let says = match npm::program(of, folder) {
+            self.sources.unpack(of, version, folder).await?;
+            let says = match program_in(of, folder) {
                 Some(program) => own_agents::version(&program).await,
                 None => None,
             };
@@ -457,7 +506,7 @@ impl Installer {
             return Ok(());
         };
         if may_look && looked.is_none_or(|at| at.elapsed() >= DAY) {
-            let newest = self.registry.newest(of).await?;
+            let newest = self.sources.newest(of).await?;
             let next = next_name(of, newest);
             if newest > has && !self.all.join(&next).is_dir() {
                 self.fetch(of, newest, &next).await?;
@@ -478,8 +527,11 @@ impl Installer {
 
     fn nobody_is_installing(&self) -> Option<Turns<'_>> {
         let sidecar = self.sidecar_turn.try_lock().ok()?;
-        let claude = self.claude_turn.try_lock().ok()?;
-        Some((sidecar, claude, self.codex_turn.try_lock().ok()?))
+        let mut agents = vec![];
+        for of in Harness::ALL {
+            agents.push(self.turn(of).try_lock().ok()?);
+        }
+        Some((sidecar, agents))
     }
 
     pub async fn keep_only(&self, used: &BTreeSet<Harness>) {
@@ -523,27 +575,33 @@ impl Installer {
     }
 }
 
-type Turns<'a> = (
-    MutexGuard<'a, ()>,
-    MutexGuard<'a, Option<Instant>>,
-    MutexGuard<'a, Option<Instant>>,
-);
+type Turns<'a> = (MutexGuard<'a, ()>, Vec<MutexGuard<'a, Option<Instant>>>);
 
 fn given(folder: &Path, of: Harness) -> Option<Program> {
+    let Some(agent) = on_npm(of) else {
+        let folder = folder.join(short_name(of));
+        let version = std::fs::read_to_string(folder.join("version")).unwrap_or_default();
+        return Some(Program {
+            path: program_in(of, &folder)?,
+            version: version.trim().parse().ok(),
+            is_own: false,
+            _in_use: Arc::default(),
+        });
+    };
     let modules = folder.join("node_modules");
-    let (scope, about, field) = match of {
-        Harness::ClaudeCode => (
+    let (scope, about, field) = match agent {
+        npm::Agent::Claude => (
             "@anthropic-ai",
             "claude-agent-sdk/package.json",
             "claudeCodeVersion",
         ),
-        Harness::Codex => ("@openai", "codex/package.json", "version"),
+        npm::Agent::Codex => ("@openai", "codex/package.json", "version"),
     };
     let scope = modules.join(scope);
     let packages = std::fs::read_dir(&scope).ok()?.flatten();
     let packages = packages.map(|entry| entry.path());
     let mut packages = packages.filter(|path| !path.to_string_lossy().ends_with("-musl"));
-    let path = packages.find_map(|package| npm::program(of, &package))?;
+    let path = packages.find_map(|package| npm::program(agent, &package))?;
     let about = std::fs::read(scope.join(about)).unwrap_or_default();
     let about: Value = serde_json::from_slice(&about).unwrap_or_default();
     Some(Program {
@@ -563,6 +621,7 @@ pub fn settings_folder(of: Harness) -> PathBuf {
     match of {
         Harness::ClaudeCode => folder_from("CLAUDE_CONFIG_DIR", ".claude"),
         Harness::Codex => folder_from("CODEX_HOME", ".codex"),
+        Harness::Antigravity => crate::desk::home_folder().join(".gemini"),
     }
 }
 
@@ -573,6 +632,7 @@ pub fn seems_signed_in(of: Harness) -> bool {
             .is_file(),
         Harness::ClaudeCode => settings_folder(of).join(".credentials.json").is_file(),
         Harness::Codex => settings_folder(of).join("auth.json").is_file(),
+        Harness::Antigravity => settings_folder(of).join("antigravity-cli").is_dir(),
     }
 }
 
@@ -586,18 +646,18 @@ async fn unpack_node(node: &Path) -> Result<()> {
     let archive = node.join("node.tar.gz");
     let url = format!("https://nodejs.org/dist/v{NODE}/{name}.tar.gz");
     download(&url, sum.unwrap_or_default(), &archive).await?;
-    unpack(&archive, node, "unpacking Node").await?;
+    unpack(&archive, node, 1, "unpacking Node").await?;
     let _ = tokio::fs::remove_dir_all(node.join("include")).await;
     Ok(())
 }
 
-async fn unpack(archive: &Path, folder: &Path, doing: &str) -> Result<()> {
+async fn unpack(archive: &Path, folder: &Path, above: u8, doing: &str) -> Result<()> {
     let mut tar = Command::new("tar");
     tar.arg("-xzf")
         .arg(archive)
         .arg("-C")
         .arg(folder)
-        .arg("--strip-components=1");
+        .arg(format!("--strip-components={above}"));
     finish(tar, doing).await?;
     Ok(tokio::fs::remove_file(archive).await?)
 }
@@ -697,6 +757,7 @@ mod tests {
         }
     }
 
+    const GOOGLES: &str = "1.5.99";
     const NEW: Version = Version::new(0, 200, 0);
     const NEWER: Version = Version::new(0, 201, 0);
 
@@ -726,6 +787,8 @@ mod tests {
             let app = Router::new()
                 .route("/{package}/{version}", get(Self::list))
                 .route("/files/codex/{version}", get(Self::file))
+                .route("/{manifest}", get(Self::manifest))
+                .route("/files/antigravity", get(Self::antigravity))
                 .with_state(npm.clone());
             tokio::spawn(async move { axum::serve(listener, app).await });
             npm
@@ -782,12 +845,46 @@ mod tests {
             }}))
         }
 
+        async fn manifest(
+            State(npm): State<Arc<Self>>,
+            axum::extract::Path(name): axum::extract::Path<String>,
+        ) -> Json<Value> {
+            npm.asked.lock().unwrap().push(name);
+            let whole = digest::digest(&digest::SHA512, &antigravity(GOOGLES));
+            let forged = *npm.forged.lock().unwrap();
+            let sum = if forged {
+                "00".repeat(64)
+            } else {
+                hex(whole.as_ref())
+            };
+            Json(json!({"version": GOOGLES, "sha512": sum,
+                "url": format!("{}/files/antigravity", npm.at)}))
+        }
+
+        async fn antigravity() -> Vec<u8> {
+            antigravity(GOOGLES)
+        }
+
         async fn file(
             State(npm): State<Arc<Self>>,
             axum::extract::Path(version): axum::extract::Path<String>,
         ) -> Vec<u8> {
             npm.archive(&version)
         }
+    }
+
+    fn antigravity(version: &str) -> Vec<u8> {
+        let folder = scratch("google");
+        pretend(&folder, "antigravity", &format!("echo {version}"));
+        let made = std::process::Command::new("tar")
+            .args(["-czf", "it.tgz", "--mtime=2026-01-01", "antigravity"])
+            .env("GZIP", "-n")
+            .current_dir(&folder)
+            .status();
+        assert!(made.unwrap().success());
+        let archive = std::fs::read(folder.join("it.tgz")).unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
+        archive
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -811,7 +908,11 @@ mod tests {
             let own = OwnAgents::among(vec![home.join("bin")]);
             let all = home.join("agents");
             std::fs::create_dir_all(&all).unwrap();
-            let installer = Installer::new(all, home.join("node"), own, npm.registry());
+            let sources = Sources {
+                npm: npm.registry(),
+                google: Downloads { at: npm.at.clone() },
+            };
+            let installer = Installer::new(all, home.join("node"), own, sources);
             Self {
                 home,
                 npm,
@@ -945,6 +1046,34 @@ mod tests {
         let now = bench.installer.now();
         assert_eq!(now.failed.len(), 1);
         assert!(now.installed.is_empty() && now.installing.is_empty());
+    }
+
+    #[tokio::test]
+    async fn antigravity_comes_from_google_and_only_as_google_made_it() {
+        let bench = Bench::new().await;
+        let of = Harness::Antigravity;
+        *bench.npm.forged.lock().unwrap() = true;
+        let refused = bench.installer.need(of, oldest(of)).await.unwrap_err();
+        assert!(refused.to_string().contains("doesn't match its checksum"));
+        assert!(bench.folders().is_empty());
+
+        *bench.npm.forged.lock().unwrap() = false;
+        let program = bench.installer.need(of, oldest(of)).await.unwrap();
+        assert_eq!(bench.folders(), ["antigravity-1.5.99"]);
+        assert_eq!(program.version, GOOGLES.parse().ok());
+        assert!(program.path.ends_with("antigravity-1.5.99/antigravity"));
+        let asked = bench.npm.asked.lock().unwrap().clone();
+        assert!(
+            asked.iter().all(|name| name.ends_with(".json")),
+            "{asked:?}"
+        );
+
+        pretend(&bench.home.join("bin"), "agy", "echo 1.5.20");
+        let program = bench.installer.need(of, oldest(of)).await.unwrap();
+        assert!(!program.is_own, "yours is too old");
+        pretend(&bench.home.join("bin"), "agy", "echo 1.5.40");
+        let program = bench.installer.need(of, oldest(of)).await.unwrap();
+        assert_eq!(program.path, bench.home.join("bin/agy"));
     }
 
     #[tokio::test]

@@ -1,6 +1,5 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use meh_link::release::{FetchError, Version, download, fetch, is_signed};
-use meh_proto::profile::Harness;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -54,18 +53,24 @@ impl Default for Registry {
     }
 }
 
-fn package(of: Harness) -> &'static str {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Agent {
+    Claude,
+    Codex,
+}
+
+fn package(of: Agent) -> &'static str {
     match of {
-        Harness::ClaudeCode => "@anthropic-ai/claude-code",
-        Harness::Codex => "@openai/codex",
+        Agent::Claude => "@anthropic-ai/claude-code",
+        Agent::Codex => "@openai/codex",
     }
 }
 
-fn package_for(of: Harness, version: Version, system: &str) -> (String, String) {
+fn package_for(of: Agent, version: Version, system: &str) -> (String, String) {
     let name = package(of);
     match of {
-        Harness::ClaudeCode => (format!("{name}-{system}"), version.to_string()),
-        Harness::Codex => (name.to_owned(), format!("{version}-{system}")),
+        Agent::Claude => (format!("{name}-{system}"), version.to_string()),
+        Agent::Codex => (name.to_owned(), format!("{version}-{system}")),
     }
 }
 
@@ -90,7 +95,7 @@ impl Registry {
             .ok_or_else(|| NpmError::Signature(name.to_owned()))
     }
 
-    pub async fn newest(&self, of: Harness) -> Result<Version, NpmError> {
+    pub async fn newest(&self, of: Agent) -> Result<Version, NpmError> {
         let listing = self.listing(package(of), "latest").await?;
         let version = listing.version.parse();
         version.map_err(|()| NpmError::Unreadable(listing.name))
@@ -98,7 +103,7 @@ impl Registry {
 
     pub async fn get(
         &self,
-        of: Harness,
+        of: Agent,
         version: Version,
         system: &str,
         to: &Path,
@@ -112,10 +117,10 @@ impl Registry {
     }
 }
 
-pub fn program(of: Harness, folder: &Path) -> Option<PathBuf> {
+pub fn program(of: Agent, folder: &Path) -> Option<PathBuf> {
     let program = match of {
-        Harness::ClaudeCode => folder.join("claude"),
-        Harness::Codex => {
+        Agent::Claude => folder.join("claude"),
+        Agent::Codex => {
             let mut systems = std::fs::read_dir(folder.join("vendor")).ok()?.flatten();
             systems.next()?.path().join("bin/codex")
         }

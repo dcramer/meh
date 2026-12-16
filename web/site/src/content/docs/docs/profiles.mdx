@@ -10,13 +10,14 @@ import Source from "../../../drawings/Source.astro";
 A profile is an agent and the account it uses, such as “Claude, with your work account”. Each thread
 uses one, from start to end, and only that account pays for it.
 
-## Three kinds of account
+## Kinds of account
 
 | | Set up | What's left on it |
 | --- | --- | --- |
 | **The agent's own sign-in** | On each worker | Shown, if the agent says |
 | **API key** | Once | Not known |
 | **Sign in with ChatGPT**, for Codex | Once | Not known |
+| **Agent Platform**, for Antigravity | On each worker, with `gcloud` | Not known |
 
 meh makes a profile by itself for each account that's already signed in on a worker.
 

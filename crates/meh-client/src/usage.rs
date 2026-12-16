@@ -71,7 +71,10 @@ pub fn page(index: &Index, reports: &[UsageReport], days: u64, now: u64) -> Page
         .iter()
         .map(|(&id, profile)| {
             let (tokens, cost) = by_profile.get(&id).copied().unwrap_or_default();
-            let billed = matches!(profile.account, Account::ApiKey { .. });
+            let billed = matches!(
+                profile.account,
+                Account::ApiKey { .. } | Account::AgentPlatform { .. }
+            );
             let cost = cost.map(words::dollars);
             let cost = if billed {
                 cost

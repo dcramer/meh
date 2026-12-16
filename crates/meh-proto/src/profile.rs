@@ -5,15 +5,17 @@ use serde::{Deserialize, Serialize};
 pub enum Harness {
     ClaudeCode,
     Codex,
+    Antigravity,
 }
 
 impl Harness {
-    pub const ALL: [Self; 2] = [Self::ClaudeCode, Self::Codex];
+    pub const ALL: [Self; 3] = [Self::ClaudeCode, Self::Codex, Self::Antigravity];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::ClaudeCode => "Claude Code",
             Self::Codex => "Codex",
+            Self::Antigravity => "Antigravity",
         }
     }
 
@@ -21,6 +23,7 @@ impl Harness {
         match self {
             Self::ClaudeCode => "anthropic",
             Self::Codex => "openai",
+            Self::Antigravity => "gcp.gen_ai",
         }
     }
 }
@@ -41,6 +44,10 @@ pub enum Account {
     ChatGpt {
         id: String,
         email: Option<String>,
+    },
+    AgentPlatform {
+        project: String,
+        location: String,
     },
 }
 
@@ -80,7 +87,7 @@ impl Account {
     }
 
     pub fn is_shared(&self) -> bool {
-        !matches!(self, Self::Subscription { .. })
+        !matches!(self, Self::Subscription { .. } | Self::AgentPlatform { .. })
     }
 
     pub fn is(&self, other: &Self) -> bool {
@@ -89,6 +96,9 @@ impl Account {
                 Self::Subscription { email: Some(a), .. },
                 Self::Subscription { email: Some(b), .. },
             ) => a.eq_ignore_ascii_case(b),
+            (Self::Subscription { email: None, .. }, Self::Subscription { email: None, .. }) => {
+                true
+            }
             (Self::ApiKey { ends: a, .. }, Self::ApiKey { ends: b, .. }) => a == b && !a.is_empty(),
             (Self::ChatGpt { id: a, .. }, Self::ChatGpt { id: b, .. }) => a == b,
             (Self::ApiKey { .. }, _) | (_, Self::ApiKey { .. }) => false,
@@ -128,6 +138,19 @@ mod tests {
         assert!(plan("oaiapp_1").is(&plan("oaiapp_1")));
         assert!(!plan("oaiapp_1").is(&plan("oaiapp_2")), "another workspace");
         assert!(!plan("oaiapp_1").is(&person("dana@acme.dev", "pro")));
+        let nameless = |plan: &str| Account::Subscription {
+            email: None,
+            plan: Some(plan.into()),
+        };
+        assert!(nameless("pro").is(&nameless("ultra")), "a plan can change");
+        assert!(!nameless("pro").is(&person("dana@acme.dev", "pro")));
+        let cloud = |location: &str| Account::AgentPlatform {
+            project: "acme-1".into(),
+            location: location.into(),
+        };
+        assert!(cloud("global").is(&cloud("global")));
+        assert!(!cloud("global").is(&cloud("us-central1")));
+        assert!(!cloud("global").is_shared());
     }
 
     #[test]

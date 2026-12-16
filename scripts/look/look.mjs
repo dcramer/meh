@@ -9,7 +9,7 @@ import { png } from './png.mjs';
 
 const USAGE = `./dev look start            build meh and open it as someone new would
   --ready                   already set up, with a project to start threads in
-  --agents claude,codex     who's signed in: one, both, or none
+  --agents claude,codex     who's signed in: any of them, antigravity too, or none
   --look light              or dark, which it is without this
   --size 1280x860           the window's size
   --asks                    a build that has somewhere to report to, so setup asks about it
@@ -67,9 +67,12 @@ function furnish({ agents, look, size: [width, height] }) {
   const about = (folder, content) => put(join(base, 'agents/node_modules', folder, 'package.json'), JSON.stringify(content));
   about('@anthropic-ai/claude-agent-sdk', { claudeCodeVersion: process.env.LOOK_CLAUDE ?? '2.1.348' });
   about('@openai/codex', { version: '0.178.0' });
+  program('antigravity/antigravity', 'antigravity.mjs');
+  put(join(base, 'agents/antigravity/version'), '1.5.32');
   put(join(base, 'agents/claude.mjs'), `import ${JSON.stringify(join(here, 'claude.mjs'))};\n`);
   if (agents.includes('claude')) put(join(home, '.claude/.credentials.json'), '{}');
   if (agents.includes('codex')) put(join(home, '.codex/auth.json'), '{}');
+  if (agents.includes('antigravity')) put(join(home, '.gemini/antigravity-cli/antigravity-oauth-token'), 'pretend');
   put(join(base, 'bin/systemctl'), '#!/bin/sh\nexit 1\n', 0o755);
   put(join(base, 'bin/tickets'), `#!/bin/sh\nexec ${node} "${join(here, 'tickets.mjs')}" "$@"\n`, 0o755);
   put(join(home, '.claude.json'), JSON.stringify({ mcpServers: { tickets: { command: 'tickets', env: { TICKETS_KEY: 'pretend' } } } }));
@@ -310,7 +313,7 @@ async function start([app, mehd, ...options]) {
     else if (options[at] === '--size') wanted.size = value().split('x').map(Number);
     else fail(`don't know ${options[at]}. ./dev look says what there is`);
   }
-  if (!wanted.agents.every((name) => ['claude', 'codex', 'none'].includes(name))) fail('--agents is claude, codex, both with a comma, or none');
+  if (!wanted.agents.every((name) => ['claude', 'codex', 'antigravity', 'none'].includes(name))) fail('--agents is claude, codex and antigravity, with commas between them, or none');
   if (!['light', 'dark'].includes(wanted.look)) fail('--look is light or dark');
   if (wanted.size.length !== 2 || !wanted.size.every((side) => side > 0)) fail('--size is like 1280x860');
   if (ready && wanted.agents.includes('none')) fail('--ready needs an agent');

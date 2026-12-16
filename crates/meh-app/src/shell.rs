@@ -1439,6 +1439,7 @@ pub fn agent_name(harness: meh_proto::profile::Harness) -> &'static str {
     match harness {
         meh_proto::profile::Harness::ClaudeCode => "Claude",
         meh_proto::profile::Harness::Codex => "Codex",
+        meh_proto::profile::Harness::Antigravity => "Antigravity",
     }
 }
 

@@ -1,13 +1,13 @@
 ---
 title: Agents
-description: How meh runs Claude Code and Codex, how they differ, and what it changes about them.
+description: How meh runs Claude Code, Codex and Antigravity, how they differ, and what it changes about them.
 ---
 
 import Agents from "../../../drawings/Agents.astro";
 import Source from "../../../drawings/Source.astro";
 
-meh runs the real Claude Code and Codex. For each there's an **adapter**, which starts the agent and
-turns what it says into events.
+meh runs the real Claude Code, Codex and Antigravity. For each there's an **adapter**, which starts
+the agent and turns what it says into events.
 
 <Agents />
 
@@ -23,15 +23,26 @@ restart, a pause or a week.
 
 ## How they differ
 
-| | Claude Code | Codex |
-| --- | --- | --- |
-| A message during a turn | Goes in after the tool calls that are running | The same |
-| Sign in with ChatGPT | No | Yes |
+| | Claude Code | Codex | Antigravity |
+| --- | --- | --- | --- |
+| **A message during a turn** | Goes in after the tool calls that are running | The same | Goes in at once, and stops what it was doing |
+| **One sign-in for every device** | An API key | ChatGPT, or an API key | A Gemini API key |
+| **A sign-in per device** | A Claude subscription | Its own | A Google account, or Agent Platform |
+| **Limits** | Shown | Shown | Only once one is reached |
+
+:::caution[Antigravity with a Google account]
+Google's forum has told people that using a Google account's quota in other software risks a
+suspension. A Gemini API key and Agent Platform don't have that risk, so meh offers the key first.
+:::
+
+A device has one Google account at a time, the one `agy` is signed in with. **Agent Platform** bills a
+Google Cloud project, on devices where you've run `gcloud auth application-default login`.
 
 ## Removing a profile
 
-meh signs out of ChatGPT, and deletes API keys. A Claude or Codex sign-in that's kept on a device can
-only be signed out there, so the app shows the command for each device before you remove the profile.
+meh signs out of ChatGPT, and deletes API keys. A sign-in that's kept on a device can only be signed
+out there, so the app shows the command for each device before you remove the profile. Your `gcloud`
+login is left alone.
 
 ## What meh changes
 
@@ -40,7 +51,8 @@ only be signed out there, so the app shows the command for each device before yo
 | **Permissions** | Agents never ask. Everything is allowed, and their own sandboxes are off |
 | **Questions** | They use meh's [`ask_user`](/docs/agent-tools/), so any app can answer |
 | **Worktrees** | meh makes them. Claude Code's own are turned off, and so is its plan mode |
-| **Tools** | They get [meh's tools](/docs/agent-tools/) and the project's [connectors](/docs/mcp/), and none from their own settings |
+| **Tools** | They get [meh's tools](/docs/agent-tools/) and the project's [connectors](/docs/mcp/), and [none from their own settings](/docs/mcp/#agents-only-get-whats-here), except in Antigravity |
+| **Hooks** | Antigravity gets a small plugin of meh's, in `~/.gemini/config/plugins/meh`. It does nothing when you use `agy` yourself, and goes when no profile uses Antigravity |
 | **API keys** | One in your shell, such as `ANTHROPIC_API_KEY`, is hidden from the agent. Otherwise it would quietly pay for a thread that should use your subscription |
 
 The repository's own files still count, such as `CLAUDE.md` and `AGENTS.md`.
@@ -52,18 +64,19 @@ terminal is what your threads use.
 
 It installs its own copy only where there's none, or where yours is too old:
 
-| | Claude Code | Codex |
-| --- | --- | --- |
-| **For meh** | 2.1.219 | 0.150.0 |
-| **For Opus 5.5** | 2.1.280 | |
-| **For Sonnet 5.5** | 2.1.284 | |
-| **For Haiku 5.5** | 2.1.293 | |
-| **For Fable 5.2** | 2.1.321 | |
+| | Claude Code | Codex | Antigravity |
+| --- | --- | --- | --- |
+| **For meh** | 2.1.219 | 0.150.0 | 1.5.28 |
+| **For Opus 5.5** | 2.1.280 | | |
+| **For Sonnet 5.5** | 2.1.284 | | |
+| **For Haiku 5.5** | 2.1.293 | | |
+| **For Fable 5.2** | 2.1.321 | | |
 
 Say yours can't run the model you picked. The app tells you before you send, the thread runs on meh's
 copy, and it names the command that updates yours. Threads on other models still use yours.
 
-**meh's copy** comes from npm, and only if npm signed it. It's kept in meh's own folder, and nothing
+**meh's copy** comes from npm, and only if npm signed it. Antigravity isn't there, so it comes from
+Google, and only if it's the file Google's own list describes. It's kept in meh's own folder, and nothing
 else on the device sees it. meh looks for a newer one once a day, and changes over when no turn is
 running on that agent, or after a day of waiting. A running thread keeps the one it started with. Once
 yours is new enough for every model, meh's copy goes.

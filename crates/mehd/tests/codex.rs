@@ -181,6 +181,7 @@ async fn try_with(plan: bool) {
         home: Some(account.clone()),
         api_key: (!plan).then(|| "sk-made-up".into()),
         plan: plan.then(|| agents.plan("codex-chatgpt-one")),
+        ..SignIn::default()
     };
     agents.set_profile(profile, Harness::Codex, sign_in);
     let worker = Worker::start(Store::open(&dir.join("threads.db")).unwrap(), agents).unwrap();

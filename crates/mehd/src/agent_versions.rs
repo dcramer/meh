@@ -2,6 +2,7 @@ use meh_link::release::Version;
 use meh_proto::profile::Harness;
 
 pub const TAKES_SERVERS_ON_STDIN: Version = Version::new(2, 1, 326);
+const ONE_PROCESS_LEAVES_ANOTHERS_THREADS_ALONE: Version = Version::new(1, 5, 28);
 
 struct Needs {
     alias: &'static str,
@@ -47,6 +48,7 @@ pub fn oldest(of: Harness) -> Version {
     match of {
         Harness::ClaudeCode => Version::new(2, 1, 219),
         Harness::Codex => Version::new(0, 150, 0),
+        Harness::Antigravity => ONE_PROCESS_LEAVES_ANOTHERS_THREADS_ALONE,
     }
 }
 
@@ -95,6 +97,7 @@ mod tests {
             read("codex-cli 0.180.0-alpha.2").as_deref(),
             Some("0.180.0")
         );
+        assert_eq!(read("1.5.32\n").as_deref(), Some("1.5.32"));
         assert_eq!(read("Volta error: Node is not available"), None);
     }
 

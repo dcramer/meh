@@ -12,6 +12,7 @@ pub mod follow;
 pub mod found_servers;
 pub mod gateway;
 pub mod github;
+pub mod google;
 pub mod install;
 pub mod janitor;
 pub mod link;

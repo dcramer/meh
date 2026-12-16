@@ -67,6 +67,9 @@ fn account(account: &Account) -> String {
         Account::ChatGpt { email, .. } => [Some("ChatGPT plan".to_owned()), email.clone()],
         Account::ApiKey { ends, .. } if ends.is_empty() => [Some("API key".to_owned()), None],
         Account::ApiKey { ends, .. } => [Some(format!("API key ending in {ends}")), None],
+        Account::AgentPlatform { project, .. } => {
+            [Some("Agent Platform".to_owned()), Some(project.clone())]
+        }
     };
     let parts: Vec<_> = parts.into_iter().flatten().collect();
     if parts.is_empty() {

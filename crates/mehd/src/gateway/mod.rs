@@ -1427,7 +1427,9 @@ impl Gateway {
                 Account::ApiKey { ends, .. } => {
                     Some((key_name(*harness, &ends), key.trim().to_owned()))
                 }
-                Account::Subscription { .. } | Account::ChatGpt { .. } => None,
+                Account::Subscription { .. }
+                | Account::ChatGpt { .. }
+                | Account::AgentPlatform { .. } => None,
             },
             _ => None,
         };

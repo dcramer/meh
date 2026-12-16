@@ -1,5 +1,5 @@
 use crate::{
-    adapter::{Agent, Launch, Launcher, Output},
+    adapter::{Agent, Launch, Launcher, Output, Running},
     now_ms, processes,
     store::{Local, Store, StoreError},
     traced::Traced,
@@ -1120,6 +1120,8 @@ impl Actor {
     async fn hand_over(&mut self, between: bool) {
         let working = self.summary.running && self.agent.is_some();
         let is_held = self.summary.paused_until_ms.is_some() || self.summary.sign_in.is_some();
+        let at_once = |(agent, _): &Running| agent.capabilities().steers_at_once;
+        let between = between || self.agent.as_ref().is_some_and(at_once);
         if is_held || (working && !between) {
             return;
         }
@@ -1271,6 +1273,9 @@ impl Actor {
                 port: self.local.port,
             };
             match self.shared.launcher.launch(launch).await {
+                Ok((agent, _)) if !agent.is_signed_in() => {
+                    return self.start_unheard(content, queued.as_ref());
+                }
                 Ok(running) => {
                     self.local.session = Some(running.0.session());
                     self.agent = Some(running);
@@ -1300,6 +1305,24 @@ impl Actor {
         if let Err(error) = agent.send(&content, &choice).await {
             self.fail(error);
         }
+    }
+
+    fn start_unheard(&mut self, content: &[Block], queued: Option<&Queued>) {
+        self.tries_again = false;
+        if queued.is_none() {
+            let news = content.iter().filter_map(|block| match block {
+                Block::Text { text } => Some(text.clone()),
+                _ => None,
+            });
+            self.local.notes.extend(news);
+            self.save();
+        }
+        self.record(EventKind::TurnStarted);
+        self.signed_out();
+        self.record(EventKind::TurnFinished {
+            end: TurnEnd::Interrupted,
+            usage: Usage::default(),
+        });
     }
 
     fn with_notes(&mut self, content: &[Block], first: bool) -> Vec<Block> {
@@ -1416,14 +1439,7 @@ impl Actor {
                     .updates
                     .send(Update::Quota { profile, readings });
             }
-            Some(Output::SignedOut) => {
-                let profile = self.summary.profile;
-                let name = self.shared.name.lock().unwrap().clone();
-                let text = self.shared.launcher.sign_in_words(profile, &name);
-                let told = !self.shared.signed_out.lock().unwrap().insert(profile);
-                self.record(EventKind::SignInNeeded { text, told });
-                self.sign_in_works(false);
-            }
+            Some(Output::SignedOut) => self.signed_out(),
             None => {
                 self.agent = None;
                 self.native = None;
@@ -1446,6 +1462,15 @@ impl Actor {
             .paused_until_ms
             .filter(|_| self.summary.auto_resume)?;
         Some(Duration::from_millis(until.saturating_sub(now_ms())))
+    }
+
+    fn signed_out(&mut self) {
+        let profile = self.summary.profile;
+        let name = self.shared.name.lock().unwrap().clone();
+        let text = self.shared.launcher.sign_in_words(profile, &name);
+        let told = !self.shared.signed_out.lock().unwrap().insert(profile);
+        self.record(EventKind::SignInNeeded { text, told });
+        self.sign_in_works(false);
     }
 
     fn sign_in_works(&self, works: bool) {
@@ -1584,7 +1609,7 @@ async fn sleep(duration: Option<Duration>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adapter::{Capabilities, Inspected, Reply, Running, SignIn};
+    use crate::adapter::{Capabilities, Inspected, NotSignedIn, Reply, SignIn};
     use meh_proto::{content::Data, profile::Harness, thread::Mark};
     use std::process::Command as Process;
 
@@ -1594,6 +1619,8 @@ mod tests {
         launches: Vec<Option<String>>,
         say: Option<mpsc::UnboundedSender<Output>>,
         steerable: bool,
+        steers_at_once: bool,
+        signed_out: bool,
         broken: bool,
         too_old_for: Option<String>,
     }
@@ -1636,9 +1663,10 @@ mod tests {
             "session-1".into()
         }
         fn capabilities(&self) -> Capabilities {
-            let steer = self.0.lock().unwrap().steerable;
+            let script = self.0.lock().unwrap();
             Capabilities {
-                steer,
+                steer: script.steerable,
+                steers_at_once: script.steers_at_once,
                 ..crate::adapter::codex::CAPABILITIES
             }
         }
@@ -1670,6 +1698,9 @@ mod tests {
             script.launches.push(launch.resume);
             if script.broken {
                 return Box::pin(async { Err("Codex isn't signed in here".to_owned()) });
+            }
+            if script.signed_out {
+                return Box::pin(async { Ok(NotSignedIn::running()) });
             }
             let (say, outputs) = mpsc::unbounded_channel();
             script.say = Some(say);
@@ -2177,6 +2208,43 @@ mod tests {
         assert!(bench.fake.heard()[1].starts_with("send news"));
         assert_eq!(bench.worker.summary(thread).unwrap().sign_in, None);
         assert_eq!(bench.fake.0.lock().unwrap().launches.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_message_nobody_was_signed_in_to_read_waits_for_the_sign_in() {
+        let mut bench = Bench::new();
+        bench.fake.0.lock().unwrap().signed_out = true;
+        let thread = bench.thread("one").await;
+        let held = bench.until(needs_sign_in).await;
+        bench
+            .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+            .await;
+        assert!(!bench.worker.summary(thread).unwrap().running);
+        assert!(bench.fake.heard().is_empty());
+        bench.tell(thread, "two").await;
+
+        bench.fake.0.lock().unwrap().signed_out = false;
+        bench.worker.signed_in(BTreeSet::from([held.profile]));
+        bench.started().await;
+        assert_eq!(bench.fake.heard(), ["send one+two"]);
+        let made = bench.fake.0.lock().unwrap().launches.clone();
+        assert_eq!(made, [None, None], "there was no session to carry on");
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_steers_at_once_gets_a_message_in_the_middle_of_a_step() {
+        let mut bench = Bench::new();
+        {
+            let mut script = bench.fake.0.lock().unwrap();
+            (script.steerable, script.steers_at_once) = (true, true);
+        }
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        bench.tell(thread, "two").await;
+        let is_delivered = |kind: &EventKind| matches!(kind, EventKind::Delivered { .. });
+        let summary = bench.until(is_delivered).await;
+        assert!(summary.running, "it's still the same turn");
+        assert_eq!(bench.fake.heard(), ["send one", "steer two"]);
     }
 
     #[tokio::test]

@@ -169,7 +169,7 @@ pub const TYPE: [Credit; 2] = [
     },
 ];
 
-pub const INSTALLED: [Credit; 5] = [
+pub const INSTALLED: [Credit; 6] = [
     Credit {
         name: "Node.js",
         by: "OpenJS Foundation",
@@ -190,6 +190,13 @@ pub const INSTALLED: [Credit; 5] = [
         does: "An agent meh runs.",
         license: "Apache-2.0",
         packages: &["@openai/codex"],
+    },
+    Credit {
+        name: "Antigravity",
+        by: "Google",
+        does: "An agent meh runs. Not open source.",
+        license: "Google's terms",
+        packages: &[],
     },
     Credit {
         name: "Claude Agent SDK",

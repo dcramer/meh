@@ -1,3 +1,4 @@
+use crate::adapter::Cloud;
 use meh_link::shared::{Connector, McpServer, Profile, Project, State};
 use meh_proto::{
     id::{ConnectorId, ProjectId},
@@ -17,9 +18,20 @@ pub fn key_name(harness: Harness, ends: &str) -> String {
     let harness = match harness {
         Harness::ClaudeCode => "claude",
         Harness::Codex => "codex",
+        Harness::Antigravity => "antigravity",
     };
     let ends: String = ends.chars().filter(char::is_ascii_alphanumeric).collect();
     format!("{harness}-key-{ends}")
+}
+
+pub fn cloud_name(cloud: &Cloud) -> String {
+    let safe = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    let part = |text: &str| text.replace(|c| !safe(c), "_");
+    format!(
+        "antigravity-cloud-{}-in-{}",
+        part(&cloud.project),
+        part(&cloud.location)
+    )
 }
 
 pub fn chatgpt_name(id: &str) -> String {
@@ -39,7 +51,7 @@ pub fn key_of(profile: &Profile) -> Option<String> {
     match &profile.account {
         Account::ApiKey { ends, .. } => Some(key_name(profile.harness, ends)),
         Account::ChatGpt { id, .. } => Some(chatgpt_name(id)),
-        Account::Subscription { .. } => None,
+        Account::Subscription { .. } | Account::AgentPlatform { .. } => None,
     }
 }
 

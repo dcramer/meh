@@ -1,7 +1,7 @@
 use meh_link::{
     api::{
-        FoundServer, Index, Moved, NewCode, News, StartThread, ThreadCommand, ThreadNews,
-        WorkerCommand,
+        FoundAccount, FoundServer, Index, Moved, NewCode, News, StartThread, ThreadCommand,
+        ThreadNews, WorkerCommand,
     },
     client::{self, Client, ClientError, Paired, Stream},
     keys::DeviceKey,
@@ -17,7 +17,9 @@ use meh_proto::{
     thread::Mark,
 };
 use mehd::{
-    adapter::{Agent, Capabilities, Inspected, Launch, Launcher, Output, Reply, Running, SignIn},
+    adapter::{
+        Agent, Capabilities, Cloud, Inspected, Launch, Launcher, Output, Reply, Running, SignIn,
+    },
     config::{Config, Role},
     desk::{Desk, Home},
     gateway::{Gateway, http},
@@ -44,6 +46,7 @@ impl Agent for Echo {
     }
     fn capabilities(&self) -> Capabilities {
         Capabilities {
+            steers_at_once: false,
             steer: false,
             fork: false,
             switch_model: true,
@@ -88,7 +91,14 @@ impl Launcher for Echoes {
         Box::pin(async { Ok((Box::new(Echo(say)) as Box<dyn Agent>, outputs)) })
     }
     fn set_profile(&self, _: ProfileId, _: Harness, _: SignIn) {}
-    fn inspect<'a>(&'a self, harness: Harness, _: &'a SignIn) -> Reply<'a, Inspected> {
+    fn inspect<'a>(&'a self, harness: Harness, sign_in: &'a SignIn) -> Reply<'a, Inspected> {
+        if let Some(Cloud { project, location }) = sign_in.cloud.clone() {
+            if project == "not-yours" {
+                return Box::pin(async { Err("permission denied".to_owned()) });
+            }
+            let account = Account::AgentPlatform { project, location };
+            return Box::pin(async { Ok((Some(account), vec![])) });
+        }
         let account = (harness == Harness::Codex).then(|| Account::Subscription {
             email: Some("dana@acme.dev".into()),
             plan: None,
@@ -163,6 +173,7 @@ async fn a_computer_has_only_the_agents_you_use() {
     let desk = open();
     desk.use_agent(Harness::ClaudeCode, true);
     desk.use_agent(Harness::Codex, false);
+    desk.use_agent(Harness::Antigravity, false);
     assert_eq!(desk.used_agents(), [Harness::ClaudeCode].into());
     assert_eq!(desk.info().installing, Some(vec!["Claude Code".to_owned()]));
     assert!(
@@ -174,9 +185,8 @@ async fn a_computer_has_only_the_agents_you_use() {
     desk.show_agents();
     assert_eq!(desk.info().agents, ["Claude Code"]);
     assert_eq!(desk.info().installing, Some(vec![]));
-    let found = |found: Vec<meh_link::api::FoundAccount>| {
-        found.into_iter().map(|its| its.harness).collect::<Vec<_>>()
-    };
+    let found =
+        |found: Vec<FoundAccount>| found.into_iter().map(|its| its.harness).collect::<Vec<_>>();
     assert_eq!(found(desk.look_for_accounts().await), [Harness::ClaudeCode]);
 
     launcher.install(Harness::Codex).await.unwrap();
@@ -1750,6 +1760,42 @@ async fn a_dead_sign_in_leaves_the_device_until_you_sign_in_again() {
     .await;
     assert_eq!(desk.look_for_accounts().await.len(), 1);
     until(&mut news, &mut index, is_here).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agent_platform_is_a_sign_in_of_the_device_it_was_tried_on() {
+    let remote = remote_in(Net::new().await).await;
+    let (mut news, mut index) = remote.ready().await;
+    let path = format!("/v1/workers/{}", remote.worker);
+    let try_it = |project: &str| WorkerCommand::UseAgentPlatform {
+        project: project.to_owned(),
+        location: "global".to_owned(),
+    };
+    let refused = remote.app.post::<Value>(&path, &try_it("not-yours")).await;
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.contains("permission denied"), "{refused}");
+    assert!(refused.contains("gcloud auth application-default login"));
+
+    let found: FoundAccount = remote.app.post(&path, &try_it("acme-1")).await.unwrap();
+    let (
+        id,
+        FoundAccount {
+            account, harness, ..
+        },
+    ) = (ProfileId::new(9), found);
+    assert!(!account.is_shared());
+    let profile = Op::Profile {
+        id,
+        harness,
+        account,
+    };
+    change(&remote.app, [profile]).await;
+    let is_here = |index: &Index| index.workers[&remote.worker].profiles.contains(&id);
+    until(&mut news, &mut index, is_here).await;
+    let sign_outs = &index.workers[&remote.worker].sign_outs;
+    assert!(!sign_outs.contains_key(&id), "that would sign out gcloud");
+    let found = remote.desk.look_for_accounts().await;
+    assert_eq!(found.len(), 2, "it's still there after a look: {found:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

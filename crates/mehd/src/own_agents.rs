@@ -93,6 +93,7 @@ pub fn program_name(of: Harness) -> &'static str {
     match of {
         Harness::ClaudeCode => "claude",
         Harness::Codex => "codex",
+        Harness::Antigravity => "agy",
     }
 }
 
@@ -122,16 +123,18 @@ pub async fn version(program: &Path) -> Option<Version> {
 pub fn how_to_update(of: Harness, own: &Path) -> String {
     let real = own.canonicalize().unwrap_or_else(|_| own.to_owned());
     let is_in = |folder: &str| real.components().any(|part| part.as_os_str() == folder);
+    let itself = format!("{} update", program_name(of));
     let (package, formula) = match of {
         Harness::ClaudeCode => ("@anthropic-ai/claude-code", "claude-code"),
         Harness::Codex => ("@openai/codex", "codex"),
+        Harness::Antigravity => return itself,
     };
     if is_in("node_modules") {
         format!("npm install -g {package}@latest")
     } else if is_in("Cellar") || is_in("Caskroom") {
         format!("brew upgrade {formula}")
     } else {
-        format!("{} update", program_name(of))
+        itself
     }
 }
 
@@ -191,6 +194,10 @@ pub mod tests {
         assert_eq!(
             how(Harness::Codex, "/opt/homebrew/Caskroom/codex/0.170.0/codex"),
             "brew upgrade codex"
+        );
+        assert_eq!(
+            how(Harness::Antigravity, "/home/sam/.local/bin/agy"),
+            "agy update"
         );
     }
 }

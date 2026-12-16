@@ -1,0 +1,53 @@
+use std::{
+    process::{Command, Stdio},
+    time::Duration,
+};
+use tokio::process::{Child, ChildStdin, ChildStdout};
+
+pub struct Process(Option<Child>);
+
+const GRACE: Duration = Duration::from_secs(5);
+
+impl Process {
+    pub fn new(child: Child) -> Self {
+        Self(Some(child))
+    }
+
+    pub async fn end(mut self) {
+        if let Some(child) = self.0.take() {
+            signal(&child, "-TERM");
+            insist(child).await;
+        }
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let Some(child) = self.0.take() else {
+            return;
+        };
+        signal(&child, "-TERM");
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(insist(child));
+        }
+    }
+}
+
+async fn insist(mut child: Child) {
+    if tokio::time::timeout(GRACE, child.wait()).await.is_err() {
+        signal(&child, "-KILL");
+    }
+}
+
+fn signal(child: &Child, name: &str) {
+    let Some(pid) = child.id() else { return };
+    let _ = Command::new("kill")
+        .args([name, "--", &format!("-{pid}")])
+        .stderr(Stdio::null())
+        .status();
+}
+
+pub fn pipes(process: &mut Child) -> Result<(ChildStdout, ChildStdin), String> {
+    let pipes = process.stdout.take().zip(process.stdin.take());
+    pipes.ok_or_else(|| "the agent has no pipes".to_owned())
+}

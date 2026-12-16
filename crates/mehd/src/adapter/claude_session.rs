@@ -188,6 +188,7 @@ async fn route(
 ) {
     while let Some(message) = incoming.recv().await {
         match message {
+            Incoming::Reply { .. } => {}
             Incoming::Notification { method, mut params } => {
                 let Ok(thread) = serde_json::from_value(params["thread"].take()) else {
                     continue;

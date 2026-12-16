@@ -68,7 +68,15 @@ pub fn limits(index: &Index, id: ProfileId, past: &[UsageReport], now: u64) -> L
         .flatten()
         .collect();
     let about = match profile.account {
-        Account::ApiKey { .. } => "Billed for what you use, with no limit of its own.".to_owned(),
+        Account::ApiKey { .. } | Account::AgentPlatform { .. } => {
+            "Billed for what you use, with no limit of its own.".to_owned()
+        }
+        Account::Subscription { .. } if profile.harness == Harness::Antigravity => {
+            "Antigravity only says when a limit is reached, and when it resets. Google has said that \
+             using an account outside its own apps risks a suspension. An API key or Agent \
+             Platform doesn't."
+                .to_owned()
+        }
         Account::ChatGpt { .. } => {
             "OpenAI doesn't say how much is left of a plan your gateway is signed in to.".to_owned()
         }
@@ -92,6 +100,7 @@ fn elsewhere(harness: Harness) -> &'static str {
         Harness::Codex => {
             "Codex on the web and on other devices uses the same limits, and shows up here after this profile's next reply."
         }
+        Harness::Antigravity => "Antigravity on other devices uses the same limits.",
     }
 }
 

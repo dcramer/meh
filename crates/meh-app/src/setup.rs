@@ -29,7 +29,7 @@ use meh_link::{
 };
 use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId},
-    profile::{Account, Harness},
+    profile::Harness,
 };
 use std::collections::BTreeSet;
 
@@ -1343,21 +1343,13 @@ impl Shell {
         let mine = found.iter().filter(|account| account.harness == harness);
         let mine: Vec<_> = mine
             .map(|found| {
-                let who = match &found.account {
-                    Account::Subscription {
-                        email: Some(email), ..
-                    } => email.clone(),
-                    other => words::account(harness, other),
-                };
+                let how = words::signed_in(harness, &found.account);
                 let mut profiles = index.state.profiles.values().filter(its);
                 match profiles.find(|profile| profile.account.is(&found.account)) {
                     Some(profile) => {
-                        format!(
-                            "Signed in as {who}. Its profile is called {}.",
-                            profile.name
-                        )
+                        format!("{how}. Its profile is called {}.", profile.name)
                     }
-                    None => format!("Signed in as {who}."),
+                    None => format!("{how}."),
                 }
             })
             .collect();

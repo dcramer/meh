@@ -94,8 +94,11 @@ async fn view(context: &Context<'_>) -> Result<View, String> {
     }
     if let (Some(micros), Some(profile)) = (used.cost_micros, profile) {
         let dollars = micros as f64 / 1e6;
-        let text = match profile.account {
+        let text = match &profile.account {
             Account::ApiKey { .. } => format!("${dollars:.2}, billed to this API key."),
+            Account::AgentPlatform { project, .. } => {
+                format!("${dollars:.2}, billed to {project} on Google Cloud.")
+            }
             Account::Subscription { .. } | Account::ChatGpt { .. } => format!(
                 "${dollars:.2} at API prices, as reported by the agent. Not billed: this profile \
                  uses a subscription."

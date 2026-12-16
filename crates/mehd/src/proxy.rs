@@ -626,6 +626,7 @@ fn run(
                         changed.store(true, Ordering::Relaxed);
                     }
                 }
+                Incoming::Reply { .. } => {}
             }
         }
     });

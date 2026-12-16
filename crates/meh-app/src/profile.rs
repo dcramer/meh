@@ -13,6 +13,7 @@ use gpui_kit::{component::input::InputState, *};
 use meh_client::{
     browser::Door,
     compose::{self, Presence, presence},
+    link::Asked,
     setup, words,
 };
 use meh_link::{
@@ -26,6 +27,8 @@ use meh_proto::{
     profile::{Account, Harness},
 };
 use std::collections::BTreeSet;
+
+const EVERYWHERE: &str = "global";
 
 pub struct Adding {
     worker: DeviceId,
@@ -44,12 +47,16 @@ enum How {
     Plan,
     Subscription,
     Key,
+    AgentPlatform,
 }
 
 enum Stage {
     Kind,
     Installing,
     Key,
+    AgentPlatform {
+        location: Entity<InputState>,
+    },
     Browser {
         url: Option<String>,
         _waiting: Task<()>,
@@ -76,7 +83,11 @@ impl Adding {
     pub fn signing_in_on(&self) -> Option<DeviceId> {
         let busy = matches!(
             self.stage,
-            Stage::Handoff(_) | Stage::Key | Stage::Checking | Stage::Installing
+            Stage::Handoff(_)
+                | Stage::Key
+                | Stage::AgentPlatform { .. }
+                | Stage::Checking
+                | Stage::Installing
         );
         busy.then_some(self.worker)
     }
@@ -95,11 +106,13 @@ impl Adding {
             self.how = How::Plan;
         } else {
             let own = |account: &FoundAccount| account.harness == self.harness;
-            self.how = self
-                .here
-                .iter()
-                .position(own)
-                .map_or(How::Subscription, How::Here);
+            let is_safe_anywhere = self.harness != Harness::Antigravity;
+            let usual = if is_safe_anywhere {
+                How::Subscription
+            } else {
+                How::Key
+            };
+            self.how = self.here.iter().position(own).map_or(usual, How::Here);
         }
     }
 
@@ -228,6 +241,7 @@ impl Shell {
             Account::ApiKey { .. } => How::Key,
             Account::ChatGpt { .. } => How::Plan,
             Account::Subscription { .. } => How::Subscription,
+            Account::AgentPlatform { .. } => How::AgentPlatform,
         };
         self.add_profile_on(worker, window, cx);
         if let Some(adding) = self.adding() {
@@ -257,9 +271,16 @@ impl Shell {
         if adding.how == How::Plan {
             return self.continue_with_chatgpt(window, cx);
         }
+        if adding.how == How::AgentPlatform {
+            return self.ask_for_a_cloud(window, cx);
+        }
         if adding.how == How::Key {
             adding.stage = Stage::Key;
-            let field = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("sk-…"));
+            let starts = match harness {
+                Harness::ClaudeCode | Harness::Codex => "sk-…",
+                Harness::Antigravity => "AIza…",
+            };
+            let field = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(starts));
             listen(&field, window, cx);
             field.update(cx, |field, cx| field.focus(window, cx));
             if let Some(setup) = &mut self.setup {
@@ -284,6 +305,72 @@ impl Shell {
                 (Err(error), _) => shell.profile_failed(Stage::Kind, error, cx),
             },
             |shell, complaint, window, cx| shell.look_who(complaint, window, cx),
+        );
+    }
+
+    fn ask_for_a_cloud(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let again = self.adding().and_then(|adding| adding.again);
+        let state = &self.hub.read(cx).index.state;
+        let before = again.and_then(|id| state.profiles.get(&id));
+        let (project, location) = match before.map(|profile| &profile.account) {
+            Some(Account::AgentPlatform { project, location }) => {
+                (project.clone(), location.clone())
+            }
+            _ => Default::default(),
+        };
+        let mut ask = |usual: &'static str, value: String| {
+            let field = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(usual)
+                    .default_value(value)
+            });
+            listen(&field, window, cx);
+            field
+        };
+        let (project, location) = (ask("my-project", project), ask(EVERYWHERE, location));
+        project.update(cx, |field, cx| field.focus(window, cx));
+        if let Some(setup) = &mut self.setup {
+            (setup.field, setup.trouble) = (project, None);
+        }
+        if let Some(adding) = self.adding() {
+            adding.stage = Stage::AgentPlatform { location };
+        }
+        cx.notify();
+    }
+
+    fn try_account(
+        &mut self,
+        asked: Asked<FoundAccount>,
+        back: Stage,
+        another: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let again = self.adding().and_then(|adding| adding.again);
+        if let Some(setup) = &mut self.setup {
+            setup.waiting = true;
+        }
+        self.ask_either(
+            asked,
+            window,
+            cx,
+            move |shell, account, window, cx| match (account, again) {
+                (Err(error), _) => shell.profile_failed(back, error, cx),
+                (Ok(account), Some(id)) => {
+                    let profile = shell.hub.read(cx).index.state.profiles.get(&id).cloned();
+                    let right = profile
+                        .as_ref()
+                        .is_some_and(|p| p.account.is(&account.account));
+                    let name = profile.map(|profile| profile.name).unwrap_or_default();
+                    if right {
+                        shell.use_profile(Some(id), format!("Signed in to {name}"), window, cx);
+                    } else {
+                        let error = format!("That's another {another}, not the one {name} uses.");
+                        shell.profile_failed(back, error, cx);
+                    }
+                }
+                (Ok(account), None) => shell.found_account(account, window, cx),
+            },
         );
     }
 
@@ -504,39 +591,26 @@ impl Shell {
             Stage::Browser { .. } if !typed.is_empty() => self.back_from_chatgpt(typed, window, cx),
             Stage::Key if typed.is_empty() => {}
             Stage::Key => {
-                let (worker, harness, again) = (adding.worker, adding.harness, adding.again);
-                let asked = link.ask_worker::<FoundAccount>(
-                    worker,
-                    WorkerCommand::SetKey {
-                        harness,
-                        key: typed,
-                    },
-                );
-                if let Some(setup) = &mut self.setup {
-                    setup.waiting = true;
-                }
-                self.ask_either(asked, window, cx, move |shell, account, window, cx| match (
-                    account, again,
-                ) {
-                    (Err(error), _) => shell.profile_failed(Stage::Key, error, cx),
-                    (Ok(account), Some(id)) => {
-                        let profile = shell.hub.read(cx).index.state.profiles.get(&id).cloned();
-                        let right = profile
-                            .as_ref()
-                            .is_some_and(|p| p.account.is(&account.account));
-                        let name = profile.map(|profile| profile.name).unwrap_or_default();
-                        if right {
-                            shell.use_profile(Some(id), format!("Signed in to {name}"), window, cx);
-                        } else {
-                            shell.profile_failed(
-                                Stage::Key,
-                                format!("That's another key, not the one {name} uses."),
-                                cx,
-                            );
-                        }
-                    }
-                    (Ok(account), None) => shell.found_account(account, window, cx),
-                });
+                let (worker, harness) = (adding.worker, adding.harness);
+                let key = WorkerCommand::SetKey {
+                    harness,
+                    key: typed,
+                };
+                let asked = link.ask_worker::<FoundAccount>(worker, key);
+                self.try_account(asked, Stage::Key, "key", window, cx);
+            }
+            Stage::AgentPlatform { .. } if typed.is_empty() => {}
+            Stage::AgentPlatform { location } => {
+                let (worker, location) = (adding.worker, location.clone());
+                let place = location.read(cx).value().trim().to_owned();
+                let place = Some(place).filter(|place| !place.is_empty());
+                let cloud = WorkerCommand::UseAgentPlatform {
+                    project: typed,
+                    location: place.unwrap_or_else(|| EVERYWHERE.to_owned()),
+                };
+                let asked = link.ask_worker::<FoundAccount>(worker, cloud);
+                let back = Stage::AgentPlatform { location };
+                self.try_account(asked, back, "project", window, cx);
             }
             Stage::Where {
                 account,
@@ -654,6 +728,22 @@ impl Shell {
                     cx,
                 ),
             ],
+            Stage::AgentPlatform { location } => vec![
+                heading("Use Agent Platform").into_any_element(),
+                field("Google Cloud project", typed, cx),
+                field("Location", location, cx),
+                text(format!("{name} signs in with the login gcloud keeps on it. Google bills the project for what you use."), cx)
+                    .into_any_element(),
+                self.foot(
+                    None,
+                    vec![self.next_button(
+                        if *waiting { "Checking it" } else { "Continue" },
+                        !typed.read(cx).value().is_empty(),
+                        cx,
+                    )],
+                    cx,
+                ),
+            ],
             Stage::Browser { url, .. } => {
                 let mut content = vec![heading("Continue with ChatGPT").into_any_element()];
                 let Some(url) = url.clone() else {
@@ -706,12 +796,9 @@ impl Shell {
 
     fn render_kind(&self, adding: &Adding, name: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let look = look(cx);
-        let agents = [Harness::ClaudeCode, Harness::Codex].map(|harness| {
+        let agents = Harness::ALL.map(|harness| {
             let on = adding.harness == harness;
-            let agent = match harness {
-                Harness::ClaudeCode => "Claude Code",
-                Harness::Codex => "Codex",
-            };
+            let agent = harness.name();
             div()
                 .id(words::tile(harness))
                 .role(Role::RadioButton)
@@ -758,6 +845,10 @@ impl Shell {
                 "One device at a time. Shows how much of your plan is left.",
                 "For every device. Billed per use to your OpenAI account.",
             ),
+            Harness::Antigravity => (
+                "Google has said that using one outside its own apps risks a suspension. The other two don't.",
+                "For every device. Billed per use by Google.",
+            ),
         };
         let choose = |how: How| {
             cx.listener(
@@ -790,10 +881,11 @@ impl Shell {
             })
             .collect();
         let codex = adding.harness == Harness::Codex;
-        let another = match (codex, kinds.is_empty()) {
-            (true, _) => "Codex's own sign-in",
-            (false, true) => "A subscription",
-            (false, false) => "Another subscription",
+        let another = match (adding.harness, kinds.is_empty()) {
+            (Harness::Codex, _) => "Codex's own sign-in",
+            (Harness::ClaudeCode, true) => "A subscription",
+            (Harness::ClaudeCode, false) => "Another subscription",
+            (Harness::Antigravity, _) => "A Google account",
         };
         if codex {
             let plan = option(
@@ -815,10 +907,25 @@ impl Shell {
             )
             .on_click(choose(How::Subscription)),
         );
+        let google = adding.harness == Harness::Antigravity;
+        let key = if google {
+            "A Gemini API key"
+        } else {
+            "An API key"
+        };
         kinds.push(
-            option("api-key", "An API key", keys, adding.how == How::Key, cx)
-                .on_click(choose(How::Key)),
+            option("api-key", key, keys, adding.how == How::Key, cx).on_click(choose(How::Key)),
         );
+        if google {
+            let cloud = option(
+                "agent-platform",
+                "Agent Platform",
+                "Billed to a Google Cloud project, on devices gcloud is signed in on.",
+                adding.how == How::AgentPlatform,
+                cx,
+            );
+            kinds.push(cloud.on_click(choose(How::AgentPlatform)));
+        }
         let why = match (self.at, &self.composer.start.on) {
             (At::New(_), Some(Where::Computer { .. })) => ", where this thread will run".to_owned(),
             (At::New(_), Some(Where::Tag { tag })) => {
@@ -832,6 +939,14 @@ impl Shell {
             How::Plan => (
                 "Your gateway keeps the sign-in. Other devices only borrow it.".to_owned(),
                 "Continue with ChatGPT",
+            ),
+            How::Subscription if google => (
+                format!("A device has one Google account at a time. This signs in on {name}{why}."),
+                "Sign in",
+            ),
+            How::AgentPlatform => (
+                format!("Uses the Google Cloud login on {name}{why}."),
+                "Continue",
             ),
             How::Subscription => (
                 format!(
@@ -895,6 +1010,17 @@ impl Shell {
                      towards it, and you can manage that in ChatGPT's settings. {models} available."
                 ),
             ),
+            Account::AgentPlatform { project, location } => (
+                "Agent Platform works".to_owned(),
+                format!("Google bills {project}, in {location}. {models} available."),
+            ),
+            Account::Subscription { email: None, plan }
+                if account.harness == Harness::Antigravity =>
+            {
+                let plan = plan.as_ref().map(|plan| format!("{plan}. "));
+                let about = format!("{}{models} available.", plan.unwrap_or_default());
+                ("Signed in with Google".to_owned(), about)
+            }
             Account::Subscription { email, plan } => {
                 let only = |email: Option<String>| Account::Subscription {
                     email,
@@ -909,7 +1035,7 @@ impl Shell {
                             let plan = words::account(harness, &only(None));
                             let maker = match harness {
                                 Harness::ClaudeCode => "Claude ",
-                                Harness::Codex => "",
+                                Harness::Codex | Harness::Antigravity => "",
                             };
                             format!("{maker}{plan}. {models} available.")
                         }

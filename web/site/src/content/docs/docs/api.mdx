@@ -199,6 +199,7 @@ that may use it.
 | Request | |
 | --- | --- |
 | `POST /v1/workers/{worker}` with `set_key` | Tries an API key on that device, and keeps it if it works |
+| `POST /v1/workers/{worker}` with `use_agent_platform` | Tries a Google Cloud project with that device's own login. Nothing secret is sent |
 | `POST /v1/projects/{project}/secrets` `{"name", "value"}` | Sets a secret for one of the project's MCP servers. An empty value forgets it |
 | `POST /v1/connectors/{connector}/secrets` `{"name", "value"}` | The same for one of your [connectors](/docs/mcp/) |
 | `POST /v1/connectors/{connector}/sign-in` `{"redirect"}` | Starts signing in to one, and answers with the page to open. `redirect` is an address on this device |

@@ -1,8 +1,13 @@
 use super::{
-    Agent, Capabilities, Command, Host, Inspected, Launch, Launcher, Plan, Reply, Running, SignIn,
+    Agent, Capabilities, Command, Host, Inspected, Launch, Launcher, NotSignedIn, Plan, Reply,
+    Running, SignIn,
+    acp::SIGN_IN_NEEDED,
+    acp_session::{self, Antigravity},
     claude_session::Sidecar,
-    codex_session::{self, Codex, Options, Process},
-    plan, sessions,
+    codex_session::{self, Codex, Options},
+    plan,
+    process::{Process, pipes},
+    sessions,
 };
 use crate::{
     agent_versions,
@@ -10,7 +15,7 @@ use crate::{
     install::{self, Installer, Program},
     own_agents::{Own, how_to_update, program_name},
     processes::Environment,
-    rpc::{Incoming, Peer},
+    rpc::{Incoming, Peer, RpcError},
 };
 use meh_link::release::Version;
 use meh_proto::{
@@ -19,6 +24,7 @@ use meh_proto::{
     id::{ProfileId, QuestionId, ThreadId},
     profile::Harness,
 };
+use reqwest::StatusCode;
 use std::{
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
@@ -98,6 +104,10 @@ impl Agent for Started {
     fn answer(&self, question: QuestionId, answer: &str) -> Result<(), String> {
         self.agent.answer(question, answer)
     }
+
+    fn is_signed_in(&self) -> bool {
+        self.agent.is_signed_in()
+    }
 }
 
 const INSTRUCTIONS: &str = "You're working in meh, in a git worktree made for this thread. \
@@ -158,6 +168,16 @@ impl Agents {
         Ok((Process::new(process), peer, incoming))
     }
 
+    fn spare_antigravity(&self, sign_in: &SignIn) -> Result<(Process, Peer, Incomings), String> {
+        let here = std::env::temp_dir();
+        let program = self.programs.ready(Harness::Antigravity)?;
+        let mut process = acp_session::spawn(&program, sign_in, &here, None)
+            .map_err(|e| format!("couldn't start Antigravity: {e}"))?;
+        let (stdout, stdin) = pipes(&mut process)?;
+        let (peer, incoming) = crate::rpc::connect(stdout, stdin);
+        Ok((Process::new(process), peer, incoming))
+    }
+
     fn profile(&self, id: ProfileId) -> Result<(Harness, SignIn), String> {
         let profile = self.profiles.lock().unwrap().get(&id).cloned();
         profile.ok_or_else(|| "this profile isn't signed in on this device".to_owned())
@@ -185,6 +205,17 @@ impl Agents {
                         .await
                         .map_err(say)
                 }
+                Harness::Antigravity => {
+                    let (process, peer, incoming) = self.spare_antigravity(&sign_in)?;
+                    let asking = async {
+                        acp_session::initialize(&peer, &sign_in).await?;
+                        acp_session::ask_once(&peer, incoming, TITLE, exchange).await
+                    };
+                    let (title, session) = asking.await.map_err(|e| e.to_string())?;
+                    process.end().await;
+                    forget_session(harness, &sign_in, &session);
+                    Ok(title)
+                }
             }
         };
         let answer = tokio::time::timeout(TITLE_WAIT, asking).await;
@@ -211,6 +242,19 @@ impl Agents {
                     ))
                 };
                 read.await.map_err(|e| e.to_string())?
+            }
+            Harness::Antigravity => {
+                let (process, peer, _incoming) = self.spare_antigravity(sign_in)?;
+                let read = async {
+                    acp_session::initialize(&peer, sign_in).await?;
+                    acp_session::inspect(&peer, sign_in).await
+                };
+                let (account, models, session) = read.await.map_err(|e| e.to_string())?;
+                process.end().await;
+                if let Some(session) = session {
+                    forget_session(harness, sign_in, &session);
+                }
+                (account, models)
             }
         };
         for model in &mut models {
@@ -281,6 +325,35 @@ impl Agents {
                     .map_err(|e| e.to_string())?;
                 (Box::new(Codex { session, process }), outputs)
             }
+            Harness::Antigravity => {
+                let hooked = acp_session::install_hooks(&settings_folder(harness, &sign_in));
+                hooked.map_err(|e| format!("couldn't add meh's hooks to Antigravity: {e}"))?;
+                let meh = acp_session::Meh {
+                    program: &self.door.program,
+                    environment,
+                    servers: self.host.servers(launch.thread),
+                };
+                let mut process =
+                    acp_session::spawn(&program, &sign_in, &launch.folder, Some(&meh))
+                        .map_err(|e| format!("couldn't start Antigravity: {e}"))?;
+                let (stdout, stdin) = pipes(&mut process)?;
+                let process = Process::new(process);
+                let options = acp_session::Options {
+                    folder: launch.folder,
+                    resume: launch.resume,
+                    choice: launch.choice,
+                    instructions: INSTRUCTIONS,
+                    servers: meh.mcp_servers(),
+                    sign_in,
+                };
+                match acp_session::Session::start(stdout, stdin, options).await {
+                    Ok((session, outputs)) => (Box::new(Antigravity { session, process }), outputs),
+                    Err(acp_session::SessionError::Rpc(RpcError::Refused(SIGN_IN_NEEDED, _))) => {
+                        NotSignedIn::running()
+                    }
+                    Err(error) => return Err(error.to_string()),
+                }
+            }
         };
         let of = harness;
         Ok((Box::new(Started { agent, of, program }), outputs))
@@ -307,6 +380,15 @@ impl Agents {
     }
 }
 
+fn settings_folder(harness: Harness, sign_in: &SignIn) -> PathBuf {
+    let folder = sign_in.home.clone();
+    folder.unwrap_or_else(|| install::settings_folder(harness))
+}
+
+fn forget_session(harness: Harness, sign_in: &SignIn, session: &str) {
+    sessions::forget(harness, &settings_folder(harness, sign_in), session);
+}
+
 async fn plan_settings(
     codex: &Program,
     sign_in: &SignIn,
@@ -319,16 +401,6 @@ async fn plan_settings(
     let version = version.unwrap_or_else(|| "0.0.0".to_owned());
     plan::prepare(&codex.path, &version, sign_in, checking).await?;
     Ok(plan::settings(of, Some(&plan::models_file(home, &version))))
-}
-
-fn pipes(
-    process: &mut tokio::process::Child,
-) -> Result<(tokio::process::ChildStdout, tokio::process::ChildStdin), String> {
-    process
-        .stdout
-        .take()
-        .zip(process.stdin.take())
-        .ok_or_else(|| "the agent has no pipes".to_owned())
 }
 
 async fn check_key(harness: Harness, key: &str) -> Result<(), String> {
@@ -351,9 +423,17 @@ async fn check_key(harness: Harness, key: &str) -> Result<(), String> {
             http.get("https://api.openai.com/v1/models")
                 .bearer_auth(key),
         ),
+        Harness::Antigravity => (
+            "Google",
+            http.get("https://generativelanguage.googleapis.com/v1beta/models")
+                .header("x-goog-api-key", key),
+        ),
+    };
+    let is_refused = |status: StatusCode| {
+        status == 401 || (harness == Harness::Antigravity && (status == 400 || status == 403))
     };
     match asked.send().await {
-        Ok(reply) if reply.status() == 401 => Err(format!("{who} says that key doesn't work")),
+        Ok(reply) if is_refused(reply.status()) => Err(format!("{who} says that key doesn't work")),
         Ok(reply) if reply.status().is_success() || reply.status() == 403 => Ok(()),
         Ok(reply) => Err(format!("{who} couldn't check that key: {}", reply.status())),
         Err(_) => Err(format!("couldn't reach {who} to check that key")),
@@ -388,8 +468,12 @@ impl Launcher for Agents {
         let agent = match harness {
             Harness::ClaudeCode => "Claude",
             Harness::Codex => "Codex",
+            Harness::Antigravity => "Antigravity",
         };
         match sign_in {
+            SignIn { cloud: Some(_), .. } => {
+                format!("Sign in to Google Cloud on {device} again")
+            }
             SignIn { plan: Some(_), .. } => "Sign in to ChatGPT again".to_owned(),
             SignIn {
                 api_key: Some(_), ..
@@ -416,9 +500,7 @@ impl Launcher for Agents {
 
     fn forget(&self, profile: ProfileId, session: &str) {
         if let Ok((harness, sign_in)) = self.profile(profile) {
-            let folder = sign_in.home;
-            let folder = folder.unwrap_or_else(|| install::settings_folder(harness));
-            sessions::forget(harness, &folder, session);
+            forget_session(harness, &sign_in, session);
         }
     }
 
@@ -435,12 +517,14 @@ impl Launcher for Agents {
         let args = match harness {
             Harness::ClaudeCode => &["auth", "login"],
             Harness::Codex => &["login", "--device-auth"],
+            Harness::Antigravity => &["acp", "--login"],
         };
         let program = self.programs.ready(harness)?.path;
         let mut command = vec![program.display().to_string()];
         command.extend(args.iter().map(|arg| (*arg).to_owned()));
-        let variable = home_variable(harness).to_owned();
-        let home = home.map(|home| (variable, home.display().to_string()));
+        let variable = home_variable(harness).map(str::to_owned);
+        let home = home.map(|home| home.display().to_string());
+        let home = variable.zip(home);
         let browser = ("BROWSER".to_owned(), "true".to_owned());
         Ok((command, home.into_iter().chain([browser]).collect()))
     }
@@ -472,18 +556,20 @@ impl Launcher for Agents {
     }
 }
 
-fn home_variable(of: Harness) -> &'static str {
+fn home_variable(of: Harness) -> Option<&'static str> {
     match of {
-        Harness::ClaudeCode => "CLAUDE_CONFIG_DIR",
-        Harness::Codex => "CODEX_HOME",
+        Harness::ClaudeCode => Some("CLAUDE_CONFIG_DIR"),
+        Harness::Codex => Some("CODEX_HOME"),
+        Harness::Antigravity => None,
     }
 }
 
 fn sign_out_command(of: Harness, program: &Path, home: Option<&Path>) -> String {
-    let home = home.map(|home| format!("{}={}", home_variable(of), for_a_shell(home)));
+    let home = home_variable(of).zip(home);
+    let home = home.map(|(variable, home)| format!("{variable}={}", for_a_shell(home)));
     let args = match of {
         Harness::ClaudeCode => "auth logout",
-        Harness::Codex => "logout",
+        Harness::Codex | Harness::Antigravity => "logout",
     };
     let command = format!("{} {args}", for_a_shell(program));
     home.into_iter()
@@ -524,5 +610,6 @@ mod tests {
             of(Harness::Codex, "/Users/sam o'neil/codex", Some("/tmp/$a")),
             r"CODEX_HOME='/tmp/$a' '/Users/sam o'\''neil/codex' logout"
         );
+        assert_eq!(of(Harness::Antigravity, "agy", None), "agy logout");
     }
 }

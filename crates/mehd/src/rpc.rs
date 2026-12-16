@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, atomic::AtomicBool},
 };
 use tokio::{
@@ -58,12 +58,17 @@ pub enum Incoming {
         method: String,
         params: Value,
     },
+    Reply {
+        id: u64,
+        result: Result<Value, RpcError>,
+    },
 }
 
 #[derive(Default)]
 struct Calls {
     next: u64,
     waiting: HashMap<u64, oneshot::Sender<Result<Value, RpcError>>>,
+    in_order: HashSet<u64>,
     closed: bool,
 }
 
@@ -126,10 +131,7 @@ fn receive(mut message: Value, calls: &Mutex<Calls>, inbox: &mpsc::UnboundedSend
     let Some(id) = id.as_ref().and_then(Value::as_u64) else {
         return;
     };
-    let Some(waiting) = calls.lock().unwrap().waiting.remove(&id) else {
-        return;
-    };
-    let _ = waiting.send(match message.get("error") {
+    let result = match message.get("error") {
         Some(error) => {
             let text = error["message"]
                 .as_str()
@@ -140,7 +142,13 @@ fn receive(mut message: Value, calls: &Mutex<Calls>, inbox: &mpsc::UnboundedSend
             ))
         }
         None => Ok(message["result"].take()),
-    });
+    };
+    let mut calls = calls.lock().unwrap();
+    if calls.in_order.remove(&id) {
+        let _ = inbox.send(Incoming::Reply { id, result });
+    } else if let Some(waiting) = calls.waiting.remove(&id) {
+        let _ = waiting.send(result);
+    }
 }
 
 pub fn call(mut message: Value, params: Value) -> Value {
@@ -165,6 +173,18 @@ impl Peer {
         };
         self.send(call(json!({"id": id, "method": method}), params))?;
         wait.await.unwrap_or(Err(RpcError::Closed))
+    }
+
+    pub fn request_in_order(&self, method: &str, params: Value) -> Result<u64, RpcError> {
+        let mut calls = self.calls.lock().unwrap();
+        if calls.closed {
+            return Err(RpcError::Closed);
+        }
+        calls.next += 1;
+        let id = calls.next;
+        calls.in_order.insert(id);
+        self.send(call(json!({"id": id, "method": method}), params))?;
+        Ok(id)
     }
 
     pub fn notify(&self, method: &str, params: Value) -> Result<(), RpcError> {
@@ -243,6 +263,31 @@ mod tests {
             peer.request("late", Value::Null).await,
             Err(RpcError::Closed)
         );
+    }
+
+    #[tokio::test]
+    async fn a_reply_can_keep_its_place_among_the_news() {
+        let (ours, theirs) = duplex(4096);
+        let (reader, writer) = split(ours);
+        let (peer, mut incoming) = connect(reader, writer);
+        let id = peer.request_in_order("prompt", json!({})).unwrap();
+        let text = format!(
+            "{{\"method\":\"news\",\"params\":1}}\n{{\"id\":{id},\"result\":2}}\n\
+             {{\"method\":\"news\",\"params\":3}}\n"
+        );
+        let (_reader, mut theirs) = split(theirs);
+        theirs.write_all(text.as_bytes()).await.unwrap();
+        let news = |params: u8| Incoming::Notification {
+            method: "news".into(),
+            params: params.into(),
+        };
+        let reply = Incoming::Reply {
+            id,
+            result: Ok(2.into()),
+        };
+        for expected in [news(1), reply, news(3)] {
+            assert_eq!(incoming.recv().await, Some(expected));
+        }
     }
 
     #[tokio::test]

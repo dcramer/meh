@@ -131,25 +131,117 @@ fn token(socket: &Path, name: &str) -> Result<()> {
 fn hook() -> Result<()> {
     let text = io::read_to_string(io::stdin())?;
     let input: Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
-    let event = input["hook_event_name"].as_str().unwrap_or_default();
-    let when = if event == "PreToolUse" {
+    let is_antigravitys = input["toolCall"].is_object();
+    let asked = if is_antigravitys {
+        antigravitys_call(&input)
+    } else {
+        call(&input)
+    };
+    let advice_if_any = Thread::of_this_process()
+        .and_then(|thread| thread.ask("steer", asked).ok())
+        .unwrap_or_default();
+    let answer = if is_antigravitys {
+        Some(for_antigravity(&input, &advice_if_any))
+    } else {
+        for_the_others(&input, &advice_if_any)
+    };
+    if let Some(answer) = answer {
+        println!("{answer}");
+    }
+    Ok(())
+}
+
+fn when(event: &Value) -> &'static str {
+    if event == "PreToolUse" {
         "before"
     } else {
         "after"
-    };
-    let params = json!({"when": when, "tool": input["tool_name"], "input": input["tool_input"]});
-    let advice_if_any = Thread::of_this_process()
-        .and_then(|thread| thread.ask("steer", params).ok())
-        .unwrap_or_default();
-    let output = if let Some(reason) = advice_if_any["deny"].as_str() {
+    }
+}
+
+fn call(input: &Value) -> Value {
+    let when = when(&input["hook_event_name"]);
+    json!({"when": when, "tool": input["tool_name"], "input": input["tool_input"]})
+}
+
+fn antigravitys_call(input: &Value) -> Value {
+    let (call, when) = (&input["toolCall"], when(&input["hookEventName"]));
+    let given = &call["args"];
+    match call["name"].as_str() {
+        Some("run_command") => json!({
+            "when": when, "tool": "Bash", "input": {"command": given["CommandLine"]},
+        }),
+        Some("write_file" | "edit_file") => json!({
+            "when": when, "tool": "Edit", "input": {"file_path": given["Path"]},
+        }),
+        _ => json!({"when": when, "tool": call["name"], "input": given}),
+    }
+}
+
+fn for_the_others(input: &Value, advice: &Value) -> Option<Value> {
+    let mut output = if let Some(reason) = advice["deny"].as_str() {
         json!({"permissionDecision": "deny", "permissionDecisionReason": reason})
-    } else if let Some(note) = advice_if_any["note"].as_str() {
-        json!({"additionalContext": note})
     } else {
-        return Ok(());
+        json!({"additionalContext": advice["note"].as_str()?})
     };
-    let mut output = output;
-    output["hookEventName"] = json!(event);
-    println!("{}", json!({"hookSpecificOutput": output}));
-    Ok(())
+    output["hookEventName"] = input["hook_event_name"].clone();
+    Some(json!({"hookSpecificOutput": output}))
+}
+
+fn for_antigravity(input: &Value, advice: &Value) -> Value {
+    if let Some(reason) = advice["deny"].as_str() {
+        return json!({"decision": "deny", "reason": reason});
+    }
+    match (advice["note"].as_str(), input["result"].as_str()) {
+        (Some(note), Some(result)) => json!({"overwriteResult": format!("{result}\n\n{note}")}),
+        _ => json!({}),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn antigravitys_calls_are_asked_about_like_everyone_elses() {
+        let command = json!({"hookEventName": "PreToolUse", "toolCall": {
+            "id": "1", "name": "run_command", "args": {"CommandLine": "git push origin main"}}});
+        assert_eq!(
+            antigravitys_call(&command),
+            json!({"when": "before", "tool": "Bash", "input": {"command": "git push origin main"}})
+        );
+        let edit = json!({"hookEventName": "PostToolUse", "result": "Done.", "toolCall": {
+            "id": "2", "name": "edit_file", "args": {"Path": "/work/api/a.rs", "Target": "x"}}});
+        assert_eq!(
+            antigravitys_call(&edit),
+            json!({"when": "after", "tool": "Edit", "input": {"file_path": "/work/api/a.rs"}})
+        );
+    }
+
+    #[test]
+    fn antigravity_hears_a_note_after_what_the_tool_said() {
+        let edit = json!({"hookEventName": "PostToolUse", "result": "Done."});
+        let noted = for_antigravity(&edit, &json!({"note": "Run the linter."}));
+        assert_eq!(
+            noted,
+            json!({"overwriteResult": "Done.\n\nRun the linter."})
+        );
+        assert_eq!(for_antigravity(&edit, &json!({})), json!({}));
+        let push = json!({"hookEventName": "PreToolUse"});
+        assert_eq!(
+            for_antigravity(&push, &json!({"deny": "Not there."})),
+            json!({"decision": "deny", "reason": "Not there."})
+        );
+    }
+
+    #[test]
+    fn the_others_are_only_answered_when_theres_something_to_say() {
+        let push = json!({"hook_event_name": "PreToolUse"});
+        assert_eq!(for_the_others(&push, &json!({})), None);
+        assert_eq!(
+            for_the_others(&push, &json!({"deny": "Not there."})).unwrap()["hookSpecificOutput"],
+            json!({"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                "permissionDecisionReason": "Not there."})
+        );
+    }
 }

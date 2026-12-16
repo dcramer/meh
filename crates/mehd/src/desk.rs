@@ -1,5 +1,5 @@
 use crate::{
-    adapter::{Launcher, SignIn},
+    adapter::{Cloud, Launcher, SignIn},
     connectors::{self, Connectors, Serving, Source},
     doctor,
     found_servers::{Found, Places},
@@ -9,8 +9,8 @@ use crate::{
     proxy::{self, Proxy},
     reporting,
     secrets::{
-        chatgpt_name, connector_secret, connector_sign_in, is_chatgpt, key_name, key_of,
-        secret_name, server_secrets,
+        chatgpt_name, cloud_name, connector_secret, connector_sign_in, is_chatgpt, key_name,
+        key_of, secret_name, server_secrets,
     },
     tags,
     terminal::{Start, Terminals},
@@ -78,6 +78,14 @@ impl Place {
     fn is_for(&self, profile: &Profile) -> bool {
         let account = self.account.as_ref();
         self.harness == profile.harness && account.is_some_and(|found| found.is(&profile.account))
+    }
+
+    fn sign_in(&self) -> SignIn {
+        SignIn {
+            home: self.folder.clone(),
+            cloud: self.account.as_ref().and_then(Cloud::of),
+            ..SignIn::default()
+        }
     }
 }
 
@@ -168,8 +176,11 @@ impl Desk {
             refused: false,
         };
         let mut places: Vec<Place> = worker.setting("places")?;
-        if places.is_empty() {
-            places = vec![usual(Harness::ClaudeCode), usual(Harness::Codex)];
+        for of in Harness::ALL {
+            let has_one = |place: &Place| place.harness == of && place.folder.is_none();
+            if !places.iter().any(has_one) {
+                places.push(usual(of));
+            }
         }
         let info = WorkerInfo {
             release: env!("CARGO_PKG_VERSION").to_owned(),
@@ -533,11 +544,12 @@ impl Desk {
             held.places.iter().filter(asks).cloned().collect::<Vec<_>>()
         };
         for place in &mut places {
-            let sign_in = SignIn {
-                home: place.folder.clone(),
-                ..Default::default()
-            };
-            match self.0.launcher.inspect(place.harness, &sign_in).await {
+            match self
+                .0
+                .launcher
+                .inspect(place.harness, &place.sign_in())
+                .await
+            {
                 Ok((account, models)) => (place.account, place.models) = (account, models),
                 Err(error) => tracing::warn!(
                     "exception.message" = %error,
@@ -671,13 +683,11 @@ impl Desk {
                 home: Some(self.0.home.accounts().join(name)),
                 api_key,
                 plan,
+                cloud: None,
             });
         }
         let place = places.iter().find(|place| place.is_for(profile))?;
-        Some(SignIn {
-            home: place.folder.clone(),
-            ..Default::default()
-        })
+        Some(place.sign_in())
     }
 
     fn is_refused(&self, held: &Held, profile: &Profile) -> bool {
@@ -726,7 +736,7 @@ impl Desk {
         let (mut profiles, mut sign_outs) = (BTreeSet::new(), BTreeMap::new());
         for (id, profile) in &held.state.profiles {
             if let Some(sign_in) = self.sign_in(&held.places, profile) {
-                if key_of(profile).is_none() {
+                if key_of(profile).is_none() && sign_in.cloud.is_none() {
                     let folder = sign_in.home.as_deref();
                     let command = self.0.launcher.sign_out(profile.harness, folder);
                     sign_outs.extend(command.map(|command| (*id, command)));
@@ -994,6 +1004,10 @@ impl Desk {
             }
             WorkerCommand::Models { profile } => self.models(profile).await,
             WorkerCommand::SetKey { harness, key } => self.try_key(harness, key.trim()).await,
+            WorkerCommand::UseAgentPlatform { project, location } => {
+                let cloud = Cloud { project, location };
+                self.try_agent_platform(cloud).await
+            }
             WorkerCommand::SignIn { harness, profile } => {
                 Ok(json!(self.begin_sign_in(harness, profile).await?))
             }
@@ -1045,12 +1059,51 @@ impl Desk {
         let sign_in = SignIn {
             home: Some(home),
             api_key: Some(key.to_owned()),
-            plan: None,
+            ..SignIn::default()
         };
         let (_, models) = self.0.launcher.inspect(harness, &sign_in).await?;
         Ok(json!(FoundAccount {
             harness,
             account: Account::key(key),
+            models
+        }))
+    }
+
+    async fn try_agent_platform(&self, cloud: Cloud) -> Answer {
+        let harness = Harness::Antigravity;
+        self.need_agent(harness).await?;
+        let folder = self.0.home.accounts().join(cloud_name(&cloud));
+        std::fs::create_dir_all(&folder).map_err(say)?;
+        let sign_in = SignIn {
+            home: Some(folder.clone()),
+            cloud: Some(cloud),
+            ..SignIn::default()
+        };
+        let asked = self.0.launcher.inspect(harness, &sign_in).await;
+        let refused = |error: String| {
+            format!(
+                "Google Cloud didn't let this device in: {error}. Run gcloud auth \
+                 application-default login on it, then try again"
+            )
+        };
+        let (account, models) = asked.map_err(refused)?;
+        let account = account.ok_or_else(|| refused("it isn't signed in".to_owned()))?;
+        let mut held = self.0.held.lock().unwrap();
+        held.places
+            .retain(|place| place.folder.as_ref() != Some(&folder));
+        held.places.push(Place {
+            harness,
+            folder: Some(folder),
+            account: Some(account.clone()),
+            models: models.clone(),
+            refused: false,
+        });
+        let saved = self.0.worker.set_setting("places", &held.places);
+        log_error("couldn't save accounts", saved);
+        self.match_up(&mut held);
+        Ok(json!(FoundAccount {
+            harness,
+            account,
             models
         }))
     }
@@ -1066,7 +1119,7 @@ impl Desk {
         let sign_in = SignIn {
             home: Some(home),
             plan: Some(self.0.launcher.plan(&name)),
-            api_key: None,
+            ..SignIn::default()
         };
         let harness = Harness::Codex;
         self.need_agent(harness).await?;
@@ -1112,6 +1165,12 @@ impl Desk {
             place.harness == harness && place.folder.is_none() && place.account.is_none()
         };
         let known = own.or_else(|| held.places.iter().find(is_free));
+        let has_one_account_a_device = harness == Harness::Antigravity;
+        let usual = |place: &&Place| place.harness == harness && place.folder.is_none();
+        let known = known.or_else(|| {
+            let mut places = held.places.iter();
+            places.find(usual).filter(|_| has_one_account_a_device)
+        });
         let folder = if let Some(place) = known {
             place.folder.clone()
         } else {

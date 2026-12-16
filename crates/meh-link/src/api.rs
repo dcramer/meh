@@ -357,6 +357,10 @@ pub enum WorkerCommand {
         #[serde(default)]
         profile: Option<ProfileId>,
     },
+    UseAgentPlatform {
+        project: String,
+        location: String,
+    },
     SignInToGitHub,
     WhoOnGitHub,
     Usage {
@@ -431,6 +435,9 @@ impl WorkerCommand {
             Self::Checkout { project, path } => format!("used {path} for project {project}"),
             Self::SetKey { harness, .. } => format!("added an API key for {}", harness.name()),
             Self::SignIn { harness, .. } => format!("started signing in to {}", harness.name()),
+            Self::UseAgentPlatform { project, .. } => {
+                format!("used Google Cloud's {project} for Antigravity")
+            }
             Self::UseAgent { harness, on: true } => format!("added {}", harness.name()),
             Self::UseAgent { harness, on: false } => format!("removed {}", harness.name()),
             Self::Update => "started a newer version of meh".into(),

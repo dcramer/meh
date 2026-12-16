@@ -13,6 +13,7 @@ use meh_proto::{id::DeviceId, profile::Harness};
 pub enum Site {
     Claude,
     ChatGpt,
+    Google,
     GitHub,
 }
 
@@ -21,6 +22,7 @@ impl Site {
         match harness {
             Harness::ClaudeCode => Self::Claude,
             Harness::Codex => Self::ChatGpt,
+            Harness::Antigravity => Self::Google,
         }
     }
 
@@ -30,14 +32,20 @@ impl Site {
         match self {
             Self::Claude => ["claude.ai", "claude.com", "platform.claude.com"].contains(&host),
             Self::ChatGpt => host == "auth.openai.com",
+            Self::Google => host == "accounts.google.com",
             Self::GitHub => link == "https://github.com/login/device",
         }
     }
 
     fn read(self, shown: &str) -> Option<(String, Option<String>)> {
-        let page = find_link(shown).filter(|link| self.owns(link))?;
+        let links = shown.match_indices("https://");
+        let mut links = links.filter_map(|(at, _)| find_link(&shown[at..]));
+        let page = links.find(|link| self.owns(link))?;
         match self {
             Self::Claude => shown.contains("Paste code").then_some((page, None)),
+            Self::Google => shown
+                .contains("paste the authorization code")
+                .then_some((page, None)),
             Self::ChatGpt | Self::GitHub => find_code(shown).map(|code| (page, Some(code))),
         }
     }
@@ -85,6 +93,10 @@ impl Shell {
             },
             Site::ChatGpt => WorkerCommand::SignIn {
                 harness: Harness::Codex,
+                profile,
+            },
+            Site::Google => WorkerCommand::SignIn {
+                harness: Harness::Antigravity,
                 profile,
             },
             Site::GitHub => WorkerCommand::SignInToGitHub,
@@ -273,6 +285,20 @@ mod tests {
         assert_eq!(Site::Claude.read(&all), Some((page.to_owned(), None)));
         let elsewhere = all.replace("claude.ai", "claude.ai.evil.example");
         assert_eq!(Site::Claude.read(&elsewhere), None);
+    }
+
+    #[test]
+    fn google_waits_for_a_code_to_be_pasted() {
+        let page = "https://accounts.google.com/o/oauth2/auth?client_id=1&state=abc";
+        let shown = format!("See https://antigravity.google/terms\n\n  {page}\n");
+        assert_eq!(Site::Google.read(&shown), None);
+        let all = format!(
+            "{shown}\nThen paste the authorization code, or the full URL of the page you land on, \
+             and press Enter:"
+        );
+        assert_eq!(Site::Google.read(&all), Some((page.to_owned(), None)));
+        let elsewhere = all.replace("accounts.google.com", "accounts.google.com.evil.example");
+        assert_eq!(Site::Google.read(&elsewhere), None);
     }
 
     #[test]

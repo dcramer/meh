@@ -183,7 +183,7 @@ impl Shell {
         let mut content = vec![
             heading("Profiles").into_any_element(),
             text(
-                "An agent and its account. Add a ChatGPT plan or an API key once, and every device can use it. Claude subscriptions are signed in to on each device.",
+                "An agent and its account. Add a ChatGPT plan or an API key once, and every device can use it. A Claude subscription, a Google account and Agent Platform are signed in to on each device.",
                 cx,
             )
             .into_any_element(),
@@ -356,6 +356,7 @@ impl Shell {
         let kept = match profile.account {
             Account::ChatGpt { .. } => "Your gateway signs out of ChatGPT.",
             Account::ApiKey { .. } => "Your gateway deletes its copy of the key.",
+            Account::AgentPlatform { .. } => "Google Cloud stays signed in on your devices.",
             Account::Subscription { .. } if sign_outs.is_empty() => {
                 "The account stays signed in on your devices."
             }

@@ -30,8 +30,8 @@ listen on the network, and doesn't choose which threads it gets.
 
 - **One thing at a time:** a thread handles its messages in order. Two apps can't start two turns, or
   answer a question twice.
-- **The agent is busy:** Codex gets your message in the middle of its work. Claude Code gets it when
-  the turn ends.
+- **The agent is busy:** Claude Code and Codex get your message once the tool calls that are running
+  finish. Antigravity gets it at once.
 - **The device is busy:** a worker runs as many turns at once as it has cores, from 4 to 16. A
   thread that's waiting for your answer gives up its place.
 

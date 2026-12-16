@@ -54,6 +54,13 @@ fn files(harness: Harness, folder: &Path, session: &str) -> Vec<PathBuf> {
                 .filter(ends)
                 .collect()
         }
+        Harness::Antigravity => {
+            let its = |path: &PathBuf| name(path).starts_with(session);
+            let kinds = ["conversations", "brain"];
+            let kinds = kinds.map(|kind| folder.join("antigravity-cli").join(kind));
+            let all = kinds.iter().flat_map(|kind| inside(kind));
+            all.filter(its).collect()
+        }
     }
 }
 
@@ -107,17 +114,20 @@ mod tests {
                 format!("projects/-home-dana-api/{id}/subagents/one.jsonl"),
                 format!("file-history/{id}/a@v1"),
                 format!("sessions/2026/04/19/rollout-2026-04-19T09-09-32-{id}.jsonl"),
+                format!("antigravity-cli/conversations/{id}.db"),
+                format!("antigravity-cli/brain/{id}/plan.md"),
             ] {
                 write(&folder, &path);
             }
         }
         write(&folder, "history.jsonl");
         forget(Harness::ClaudeCode, &folder, "019d");
-        assert_eq!(left(&folder).len(), 9);
+        assert_eq!(left(&folder).len(), 13);
         forget(Harness::ClaudeCode, &folder, OWN);
         forget(Harness::Codex, &folder, OWN);
+        forget(Harness::Antigravity, &folder, OWN);
         let left = left(&folder);
-        assert_eq!(left.len(), 5, "{left:?}");
+        assert_eq!(left.len(), 7, "{left:?}");
         assert!(left.iter().all(|path| !path.contains(OWN)), "{left:?}");
         fs::remove_dir_all(folder).unwrap();
     }

@@ -121,6 +121,7 @@ pub fn agent(harness: Harness) -> &'static str {
     match harness {
         Harness::ClaudeCode => "Claude",
         Harness::Codex => "Codex",
+        Harness::Antigravity => "Antigravity",
     }
 }
 
@@ -128,6 +129,7 @@ pub fn tile(harness: Harness) -> &'static str {
     match harness {
         Harness::ClaudeCode => "CC",
         Harness::Codex => "CX",
+        Harness::Antigravity => "AG",
     }
 }
 
@@ -135,11 +137,13 @@ pub fn account(harness: Harness, account: &Account) -> String {
     match account {
         Account::Subscription { email, plan } => {
             let plan = plan.as_ref().map(|plan| match harness {
-                Harness::ClaudeCode => plan_name(plan),
+                Harness::ClaudeCode | Harness::Antigravity => plan_name(plan),
                 Harness::Codex => format!("ChatGPT {}", plan_name(plan)),
             });
             let parts: Vec<_> = plan.into_iter().chain(email.clone()).collect();
-            if parts.is_empty() {
+            if parts.is_empty() && harness == Harness::Antigravity {
+                "Google account".into()
+            } else if parts.is_empty() {
                 "Subscription".into()
             } else {
                 parts.join(", ")
@@ -148,6 +152,9 @@ pub fn account(harness: Harness, account: &Account) -> String {
         Account::ChatGpt { email, .. } => {
             let email = email.as_ref().map(|email| format!(", {email}"));
             format!("ChatGPT plan{}", email.unwrap_or_default())
+        }
+        Account::AgentPlatform { project, location } => {
+            format!("Agent Platform, {project} in {location}")
         }
         Account::ApiKey { organization, ends } => {
             let key = if ends.is_empty() {
@@ -159,6 +166,18 @@ pub fn account(harness: Harness, account: &Account) -> String {
                 .as_ref()
                 .map_or(key.clone(), |name| format!("{key}, {name}"))
         }
+    }
+}
+
+pub fn signed_in(harness: Harness, found: &Account) -> String {
+    match found {
+        Account::Subscription {
+            email: Some(email), ..
+        } => format!("Signed in as {email}"),
+        Account::Subscription { email: None, .. } if harness == Harness::Antigravity => {
+            "Signed in with Google".to_owned()
+        }
+        other => format!("Signed in as {}", account(harness, other)),
     }
 }
 
@@ -228,7 +247,7 @@ pub const CHATGPT_USAGE: &str = "https://chatgpt.com/settings/usage";
 impl Room {
     pub fn of(profile: &Profile, readings: &[Reading], now: u64) -> Self {
         match profile.account {
-            Account::ApiKey { .. } => return Self::PerUse,
+            Account::ApiKey { .. } | Account::AgentPlatform { .. } => return Self::PerUse,
             Account::ChatGpt { .. } | Account::Subscription { .. } => {}
         }
         Self::tightest(readings.iter().filter(|r| is_general(r)), now)
@@ -457,6 +476,13 @@ mod tests {
             account(Harness::ClaudeCode, &Account::key("sk-ant-4f2a")),
             "API key ending in 4f2a"
         );
+        let google = |plan: Option<&str>| {
+            let plan = plan.map(str::to_owned);
+            let account = Account::Subscription { email: None, plan };
+            super::account(Harness::Antigravity, &account)
+        };
+        assert_eq!(google(None), "Google account");
+        assert_eq!(google(Some("Google AI Pro")), "Google AI Pro");
         let high = ModelChoice {
             model: "opus".into(),
             effort: Some("high".into()),

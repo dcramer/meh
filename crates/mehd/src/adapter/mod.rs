@@ -1,9 +1,12 @@
+pub mod acp;
+pub mod acp_session;
 pub mod agents;
 pub mod claude;
 pub mod claude_session;
 pub mod codex;
 pub mod codex_session;
 mod plan;
+mod process;
 mod sessions;
 
 use crate::{
@@ -46,6 +49,7 @@ fn retrying(company: &str, status: Option<u64>) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Capabilities {
     pub steer: bool,
+    pub steers_at_once: bool,
     pub fork: bool,
     pub switch_model: bool,
     pub subthreads: bool,
@@ -65,6 +69,45 @@ pub trait Agent: Send + Sync {
     fn can_run(&self, _model: &str) -> bool {
         true
     }
+    fn is_signed_in(&self) -> bool {
+        true
+    }
+}
+
+pub struct NotSignedIn;
+
+impl NotSignedIn {
+    pub fn running() -> Running {
+        (Box::new(Self), mpsc::unbounded_channel().1)
+    }
+
+    fn refuse<T>() -> Result<T, String> {
+        Err("this profile isn't signed in on this device".to_owned())
+    }
+}
+
+impl Agent for NotSignedIn {
+    fn session(&self) -> String {
+        String::new()
+    }
+    fn capabilities(&self) -> Capabilities {
+        acp::CAPABILITIES
+    }
+    fn send<'a>(&'a mut self, _: &'a [Block], _: &'a ModelChoice) -> Reply<'a, ()> {
+        Box::pin(async { Self::refuse() })
+    }
+    fn steer<'a>(&'a self, _: &'a [Block]) -> Reply<'a, ()> {
+        Box::pin(async { Self::refuse() })
+    }
+    fn interrupt(&self) -> Reply<'_, ()> {
+        Box::pin(async { Self::refuse() })
+    }
+    fn answer(&self, _: QuestionId, _: &str) -> Result<(), String> {
+        Self::refuse()
+    }
+    fn is_signed_in(&self) -> bool {
+        false
+    }
 }
 
 pub struct Launch {
@@ -83,6 +126,25 @@ pub struct SignIn {
     pub home: Option<PathBuf>,
     pub api_key: Option<String>,
     pub plan: Option<Plan>,
+    pub cloud: Option<Cloud>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cloud {
+    pub project: String,
+    pub location: String,
+}
+
+impl Cloud {
+    pub fn of(account: &Account) -> Option<Self> {
+        match account {
+            Account::AgentPlatform { project, location } => Some(Self {
+                project: project.clone(),
+                location: location.clone(),
+            }),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
