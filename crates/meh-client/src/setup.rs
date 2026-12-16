@@ -276,6 +276,11 @@ pub fn name_for(harness: Harness, account: &Account, state: &State) -> String {
     format!("{agent} ({about})")
 }
 
+pub fn is_first_chatgpt(account: &Account, state: &State) -> bool {
+    let is_chatgpt = |account: &Account| matches!(account, Account::ChatGpt { .. });
+    is_chatgpt(account) && !state.profiles.values().any(|it| is_chatgpt(&it.account))
+}
+
 pub fn profile_for(found: &FoundAccount, state: &State) -> (ProfileId, Vec<Op>) {
     let same = state.profiles.iter().find(|(_, profile)| {
         profile.harness == found.harness && profile.account.is(&found.account)
@@ -474,7 +479,28 @@ pub fn folder_of(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_link::shared::Profile;
     use meh_proto::profile::Model;
+
+    #[test]
+    fn only_the_first_chatgpt_plan_needs_explaining() {
+        let plan = |id: &str| Account::ChatGpt {
+            id: id.into(),
+            email: None,
+        };
+        let mut state = State::default();
+        assert!(is_first_chatgpt(&plan("one"), &state));
+        assert!(!is_first_chatgpt(&Account::on_device("apiKey"), &state));
+
+        let first = Profile {
+            name: "Codex".into(),
+            harness: Harness::Codex,
+            account: plan("one"),
+            group: None,
+        };
+        state.profiles.insert(ProfileId::made_at(1), first);
+        assert!(!is_first_chatgpt(&plan("two"), &state));
+    }
 
     #[test]
     fn knows_this_computers_own_mehd_whatever_its_role() {

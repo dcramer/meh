@@ -63,6 +63,7 @@ pub struct Prefs {
     pub last_project: Option<ProjectId>,
     pub seen_note: Option<String>,
     pub welcomed: bool,
+    pub knows_chatgpt_pays: bool,
     pub tunnels: Vec<String>,
     pub diagnostics: Diagnostics,
     pub no_updates: bool,

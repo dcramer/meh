@@ -99,8 +99,18 @@ pub struct Dialog {
     pub text: String,
     pub commands: Vec<(String, String)>,
     pub field: Option<Entity<InputState>>,
+    other: Other,
     pub button: String,
     pub then: Rc<dyn Fn(&mut Shell, String, &mut Window, &mut Context<Shell>)>,
+}
+
+#[derive(Clone, Copy)]
+enum Other {
+    Cancel,
+    Page {
+        name: &'static str,
+        url: &'static str,
+    },
 }
 
 pub enum Over {
@@ -226,10 +236,25 @@ impl Shell {
             text: text.into(),
             commands,
             field: None,
+            other: Other::Cancel,
             button: button.into(),
             then: Rc::new(move |shell, _, window, cx| run(shell, window, cx)),
         }));
         cx.notify();
+    }
+
+    pub fn explain(
+        &mut self,
+        title: &str,
+        text: &str,
+        (name, url): (&'static str, &'static str),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.confirm(title, text, "Got it", then(|_, _, _| {}), window, cx);
+        if let Some(Over::Dialog(dialog)) = &mut self.over {
+            dialog.other = Other::Page { name, url };
+        }
     }
 
     pub fn ask_for(
@@ -253,6 +278,7 @@ impl Shell {
             text: String::new(),
             commands: vec![],
             field: Some(field),
+            other: Other::Cancel,
             button: button.into(),
             then: Rc::new(run),
         }));
@@ -691,11 +717,17 @@ impl Shell {
                     .justify_end()
                     .gap(px(8.))
                     .pt(px(8.))
-                    .child(
-                        ui::button("cancel", "Cancel", Weight::Plain, cx).on_click(
-                            cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)),
-                        ),
-                    )
+                    .child(match dialog.other {
+                        Other::Cancel => ui::button("cancel", "Cancel", Weight::Plain, cx)
+                            .on_click(
+                                cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)),
+                            ),
+                        Other::Page { name, url } => ui::button("page", name, Weight::Plain, cx)
+                            .on_click(cx.listener(move |shell, _, window, cx| {
+                                cx.open_url(url);
+                                shell.dismiss(window, cx);
+                            })),
+                    })
                     .child(
                         ui::button("agree", dialog.button.clone(), Weight::Main, cx)
                             .on_click(cx.listener(|shell, _, window, cx| shell.agree(window, cx))),

@@ -581,6 +581,7 @@ impl Shell {
         let group = self.setup.as_ref().and_then(|setup| setup.group.clone());
         let state = &self.hub.read(cx).index.state;
         let name = setup::name_for(account.harness, &account.account, state);
+        let is_first_chatgpt = setup::is_first_chatgpt(&account.account, state);
         let (id, mut ops) = setup::profile_for(&account, state);
         if !ops.is_empty() && group.is_some() {
             ops.push(Op::ProfileGroup { id, group });
@@ -595,9 +596,31 @@ impl Shell {
             window,
             cx,
             move |shell, added, window, cx| match added {
-                Ok(()) => shell.use_profile(Some(id), format!("Added {name}"), window, cx),
+                Ok(()) => {
+                    shell.use_profile(Some(id), format!("Added {name}"), window, cx);
+                    if is_first_chatgpt {
+                        shell.say_chatgpt_pays(window, cx);
+                    }
+                }
                 Err(error) => shell.profile_failed(Stage::Kind, error, cx),
             },
+        );
+    }
+
+    fn say_chatgpt_pays(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hub.read(cx).prefs.knows_chatgpt_pays {
+            return;
+        }
+        self.hub.update(cx, |hub, cx| {
+            hub.remember(cx, |prefs| prefs.knows_chatgpt_pays = true)
+        });
+        self.explain(
+            "You're using your ChatGPT plan",
+            "Threads with this profile use it. In ChatGPT's settings, you can see how much meh \
+             has used and limit it.",
+            ("Manage usage", words::CHATGPT_USAGE),
+            window,
+            cx,
         );
     }
 
