@@ -147,7 +147,7 @@ pub fn where_words(index: &Index, on: &Where) -> String {
     }
 }
 
-fn name(index: &Index, id: DeviceId) -> String {
+pub fn name(index: &Index, id: DeviceId) -> String {
     index
         .state
         .devices

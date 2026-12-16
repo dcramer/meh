@@ -1,9 +1,18 @@
-use crate::words;
+use crate::{compose, words};
 use meh_link::api::{Index, ThreadCommand};
-use meh_proto::{event::Archived, id::ThreadId};
+use meh_proto::{
+    event::Archived,
+    id::{DeviceId, ThreadId},
+};
+
+const SOON_MS: u64 = 60 * 60 * 1000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Note {
+    Restarting {
+        text: String,
+        device: DeviceId,
+    },
     Archived {
         text: String,
         threads: Vec<ThreadId>,
@@ -16,10 +25,34 @@ pub enum Note {
 }
 
 pub fn current(index: &Index, seen: Option<&str>, now: u64) -> Option<Note> {
-    archived(index, now)
-        .filter(|(day, _)| seen != Some(day))
-        .map(|(_, note)| note)
+    let archived = || {
+        let (day, note) = archived(index, now)?;
+        (seen != Some(&day)).then_some(note)
+    };
+    restarting(index, now)
+        .or_else(archived)
         .or_else(|| stale(index))
+}
+
+fn restarting(index: &Index, now: u64) -> Option<Note> {
+    let due = index
+        .workers
+        .iter()
+        .filter(|(_, worker)| worker.online)
+        .filter_map(|(id, worker)| {
+            let update = worker.update.as_ref()?;
+            Some((update.by_ms?, *id))
+        });
+    let (by, device) = due.min()?;
+    if by > now + SOON_MS {
+        return None;
+    }
+    let name = compose::name(index, device);
+    let text = format!(
+        "{name} restarts for an update at {}. That stops any turn still running there.",
+        words::when(by, now)
+    );
+    Some(Note::Restarting { text, device })
 }
 
 fn archived(index: &Index, now: u64) -> Option<(String, Note)> {
@@ -72,6 +105,7 @@ fn stale(index: &Index) -> Option<Note> {
 impl Note {
     pub fn choices(&self) -> Vec<(&'static str, Vec<(ThreadId, ThreadCommand)>)> {
         match self {
+            Self::Restarting { .. } => vec![],
             Self::Archived { threads, .. } => {
                 vec![(
                     "Undo",
@@ -90,7 +124,9 @@ impl Note {
 
     pub fn text(&self) -> &str {
         match self {
-            Self::Archived { text, .. } | Self::Stale { text, .. } => text,
+            Self::Restarting { text, .. }
+            | Self::Archived { text, .. }
+            | Self::Stale { text, .. } => text,
         }
     }
 }
@@ -99,6 +135,7 @@ impl Note {
 mod tests {
     use super::*;
     use crate::{sidebar::tests::Bench, words::DAY_MS};
+    use meh_link::api::NewVersion;
 
     const NOW: u64 = 1_797_300_000_000;
 
@@ -146,6 +183,29 @@ mod tests {
             current(&bench.index, None, NOW).unwrap().text(),
             "Archived 2 threads yesterday."
         );
+    }
+
+    #[test]
+    fn a_restart_that_wont_wait_is_told_an_hour_before() {
+        let mut bench = Bench::new();
+        let due = |bench: &mut Bench, by_ms| {
+            let worker = bench.index.workers.get_mut(&bench.worker).unwrap();
+            worker.update = Some(NewVersion {
+                version: "0.4.3".into(),
+                by_ms,
+                problem: None,
+            });
+        };
+        due(&mut bench, Some(NOW + SOON_MS + 1));
+        assert_eq!(current(&bench.index, None, NOW), None);
+        due(&mut bench, None);
+        assert_eq!(current(&bench.index, None, NOW), None);
+        due(&mut bench, Some(NOW + SOON_MS));
+        let note = current(&bench.index, None, NOW).unwrap();
+        assert!(note.text().contains("restarts for an update at"));
+        assert!(matches!(note, Note::Restarting { device, .. } if device == bench.worker));
+        bench.index.workers.get_mut(&bench.worker).unwrap().online = false;
+        assert_eq!(current(&bench.index, None, NOW), None);
     }
 
     #[test]

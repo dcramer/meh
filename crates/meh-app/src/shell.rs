@@ -1060,6 +1060,12 @@ impl Shell {
                 }),
             ));
         }
+        if let notes::Note::Restarting { device, .. } = note {
+            let now = ui::button("restart-now", "Update now", Weight::Quiet, cx);
+            row = row.child(now.on_click(cx.listener(move |shell, _, window, cx| {
+                shell.update_computer(device, window, cx);
+            })));
+        }
         if let notes::Note::Archived { day, .. } = note {
             row = row.child(div().flex_1()).child(
                 ui::icon_button("dismiss-note", "x", "Dismiss", &self.holes, cx).on_click(

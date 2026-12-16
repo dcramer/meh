@@ -1718,7 +1718,7 @@ impl Shell {
             .when(online, |line| line.child(button))
     }
 
-    fn update_computer(&mut self, id: DeviceId, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn update_computer(&mut self, id: DeviceId, window: &mut Window, cx: &mut Context<Self>) {
         let hub = self.hub.read(cx);
         let name = hub.device_name(id);
         let running = hub
@@ -1730,11 +1730,14 @@ impl Shell {
         if running == 0 {
             return self.start_new_version(id, window, cx);
         }
-        let verb = if running == 1 { "is" } else { "are" };
+        let (verb, turns) = match running {
+            1 => ("is", "its turn"),
+            _ => ("are", "their turns"),
+        };
         self.confirm(
             format!("Update {name} now?"),
             format!(
-                "{} {verb} running there. This interrupts what they're doing, and they pick it up afterwards.",
+                "{} {verb} running there. This stops {turns}. Send a message to go on from there.",
                 words::count(running, "thread")
             ),
             "Update now",
