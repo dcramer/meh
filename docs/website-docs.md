@@ -50,7 +50,7 @@ GitHub, which is in Pull requests.
 | --- | --- | --- | --- |
 | **Projects** `/docs/projects` | Defaults, setup scripts, reminders, limits on subthreads | 8 | `meh-link/src/shared.rs`, `meh-app/src/settings.rs` |
 | **Profiles** `/docs/profiles` | Accounts, signing in, API keys, models, how much is left | 7, 8, Limits and quotas | `meh-app/src/profile.rs`, `mehd/src/gateway/chatgpt.rs` |
-| **Computers** `/docs/computers` | Adding one, tags, choosing where a thread runs, reserving one | 6 | `mehd/src/tags.rs`, `meh-client/src/compose.rs` |
+| **Computers** `/docs/computers` | Adding one, tags, choosing where a thread runs, reserving one | 6, with Where a thread runs | `meh-link/src/place.rs`, `mehd/src/tags.rs` |
 | **The gateway** `/docs/gateway` | What it does, reaching it, when it's down, moving it | Computers, gateways and apps | `mehd/src/gateway`, `moving.rs` |
 | **Claude Code and Codex** `/docs/agents` | What each can and can't do in meh | Adapters | `mehd/src/adapter` |
 | **MCP servers** `/docs/mcp` | Adding one, its secrets, apps in the conversation | The conversation and inline apps | `mehd/src/proxy.rs` |
@@ -97,9 +97,15 @@ GitHub, which is in Pull requests.
 The voice is the app's: plain and brief. The dry lines stay on the landing page. Rule numbers
 such as `GW5` don't go in the docs.
 
-The artifact's mocks don't come along, because the app now looks different. Pages use screenshots
-of the real app with a made-up project. The two drawings worth making again are the picture of
-the parts and the path of one message.
+The artifact's mocks don't come along. They show what was planned, so pages use screenshots of
+the real app with a made-up project instead. Four drawings are worth making again:
+
+| Drawing | Page |
+| --- | --- |
+| How the parts fit together | What meh is, and The parts |
+| A thread from start to cleanup | Archiving |
+| How a thread gets its computer | Computers |
+| The path of one message | The parts |
 
 ## What stays behind
 
@@ -119,8 +125,12 @@ Copied as they are, these would mislead people. The first two matter most.
 | A gateway never holds API keys, and MCP secrets stay on the thread's computer | The gateway keeps API keys, MCP servers' secrets and ChatGPT sign-ins, and lends them out. Claude and GitHub sign-ins stay on each computer |
 | Nothing is built yet | v1 is done. There's no public release yet |
 | Running agents on this computer isn't offered on Windows | The Windows app installs mehd into WSL by itself |
+| A profile has to be signed in on each computer | Only with Claude's or Codex's own sign-in. API keys and "Sign in with ChatGPT" are set up once |
 | ⌘↵ sends | Enter sends. Shift+Enter or ⌘↵ makes a new line |
 | Several gateways, all equal | One. Another computer can take over from it |
+| A gateway can have "Runs threads" off | There's no such switch. A computer can only be reserved for some profiles |
+| A second install is noticed, even by another user | Only your own |
+| An API key's profile shows its organization | Only the key's last characters |
 | On Tailscale, a real `ts.net` certificate can be used | The gateway always makes its own |
 | The gateway issues a thread's token | The computer that runs the thread makes it |
 | Panels are WebAssembly plugins | They're built in, in Rust |
@@ -163,10 +173,10 @@ Each step can be merged by itself.
 
 - [ ] **1. The frame.** Starlight, meh's look, the sidebar, "What meh is", and `api.md` moved over
   with its links. This settles the look before there's much to change.
-- [ ] **2. Start and Threads.** Set up, then the five pages on threads, with the first screenshots.
+- [ ] **2. Start and Threads.** Set up, then the five pages on threads, with the first screenshots
+  and drawings.
 - [ ] **3. Your setup.** Six pages.
-- [ ] **4. How it works.** Four pages and the two drawings. Security is written first, straight
-  from the code.
+- [ ] **4. How it works.** Four pages. Security is written first, straight from the code.
 - [ ] **5. Open the door.** "Docs" on the landing page, links from the app where people get stuck
   (setup, WSL, a computer that's offline), and the README.
 - [ ] **6. The rest of Reference.** Four pages and the test.
@@ -176,20 +186,17 @@ stay away.
 
 ## The notes themselves
 
-Comments in the code and `v1.md` point at the notes' rules 333 times, by numbers such as `GW29`.
-The artifact was shortened and renumbered after that code was started. Now it stops at `GW9`,
-and some numbers mean something else: `T5` was about short-lived access and is now about
-threads' tokens.
+Comments in the code and `v1.md` point at the notes' rules about 400 times, by numbers such as
+`GW29`.
+The artifact was shortened and renumbered after that code was started. Of the
+159 rules mentioned, 96 are gone from it, and some of the rest mean something else: `FN2` was
+about sending review comments to the agent, and is now about archiving.
 
 So keep the older version, the one the code means, as `docs/design.md`, and point the README and
-`v1.md` there. All 138 rules the code mentions are in it. A copy from the night of 14 December is
-in the transcript of the session that built v1.
+`v1.md` there. All 159 are in it. A copy from the night of 14 December is in the transcript of
+the session that built v1.
 
-## Still to check
+## Before it's public
 
-- The newest notes could only be read from copies in earlier transcripts, and steps 5 and 6 and
-  the start of 7 (finish, add computers, add accounts) are missing from those. This plan uses the
-  older version for them. Compare them before writing Pull requests, Archiving, Computers and
-  Profiles.
 - The repository is private and has no license. Until that changes, the docs can't send people to
   the source or call meh open source.
