@@ -1,8 +1,10 @@
 !include "FileFunc.nsh"
+!include "LogicLib.nsh"
 
 Unicode true
 SetCompressor /SOLID lzma
 RequestExecutionLevel user
+ManifestDPIAware true
 Name "meh"
 OutFile "${TO}"
 Icon "..\icons\meh.ico"
@@ -21,6 +23,8 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" ""
 
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\meh"
+!define WEBVIEW2 "Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+!define GET_WEBVIEW2 "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
 
 Page instfiles
 UninstPage uninstConfirm
@@ -48,6 +52,17 @@ UninstPage instfiles
   closed:
 !macroend
 
+!macro FindWebView2 found
+  ReadRegStr ${found} HKLM "${WEBVIEW2}" "pv"
+  ${If} ${found} == ""
+  ${OrIf} ${found} == "0.0.0.0"
+    ReadRegStr ${found} HKCU "${WEBVIEW2}" "pv"
+  ${EndIf}
+  ${If} ${found} == "0.0.0.0"
+    StrCpy ${found} ""
+  ${EndIf}
+!macroend
+
 Section
   !insertmacro WaitUntilClosed
   SetOutPath "$INSTDIR"
@@ -68,6 +83,21 @@ Section
   WriteRegDWORD HKCU "${UNINSTALL}" "NoRepair" 1
   SectionGetSize 0 $0
   WriteRegDWORD HKCU "${UNINSTALL}" "EstimatedSize" $0
+SectionEnd
+
+Section
+  !insertmacro FindWebView2 $0
+  ${If} $0 == ""
+    DetailPrint "Getting WebView2 from Microsoft"
+    InitPluginsDir
+    nsExec::Exec '"$SYSDIR\curl.exe" -fsSL --proto-redir =https -o "$PLUGINSDIR\webview2.exe" "${GET_WEBVIEW2}"'
+    Pop $0
+    ExecWait '"$PLUGINSDIR\webview2.exe" /silent /install'
+    !insertmacro FindWebView2 $0
+    ${If} $0 == ""
+      MessageBox MB_OK|MB_ICONINFORMATION "meh is installed, but it can't show conversations without Microsoft's WebView2. Get it from https://go.microsoft.com/fwlink/p/?LinkId=2124703" /SD IDOK
+    ${EndIf}
+  ${EndIf}
 SectionEnd
 
 Function .onInstSuccess

@@ -63,13 +63,16 @@ case "$name" in
     chmod 755 "$bundle/MacOS/"*
     cp "$icons/meh.icns" "$bundle/Resources/"
     sed "s/@VERSION@/$version/" crates/meh-app/macos/Info.plist > "$bundle/Info.plist"
-    for part in "$bundle/MacOS/$name" "$work/disk/meh.app"; do
+    sign() {
       if [ -n "${MAC_IDENTITY:-}" ]; then
-        codesign --force --options runtime --timestamp --sign "$MAC_IDENTITY" "$part"
+        codesign --force --options runtime --timestamp --sign "$MAC_IDENTITY" "$@"
       else
-        codesign --force --sign - "$part"
+        codesign --force --sign - "$@"
       fi
-    done
+    }
+    sign --identifier tools.meh.mehd "$bundle/MacOS/$name"
+    sign "$work/disk/meh.app"
+    [ "$to/$name" -ef "$mehd" ] || cp "$bundle/MacOS/$name" "$to/$name"
     ln -s /Applications "$work/disk/Applications"
     disk="$to/meh-mac-$chip.dmg"
     hdiutil create -quiet -ov -volname meh -srcfolder "$work/disk" -format UDZO "$disk"

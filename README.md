@@ -122,7 +122,8 @@ It needs this once:
 2. A public repository, or nobody else can download from its releases. OpenAI's terms for "Sign
    in with ChatGPT" are for open-source apps, too.
 3. For macOS, an Apple developer certificate. Without one, people have to allow the app in
-   System Settings before it opens. Set the secrets `MAC_CERTIFICATE` (a "Developer ID
+   System Settings before it opens. It signs the mehd that updates get as well, so macOS keeps what
+   people allowed it. Set the secrets `MAC_CERTIFICATE` (a "Developer ID
    Application" `.p12`, in base64), `MAC_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_TEAM` and
    `APPLE_PASSWORD` (an app-specific one).
 
