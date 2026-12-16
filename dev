@@ -9,6 +9,8 @@ usage() {
 ./dev run [app]         build the app and open it
 ./dev build [app]       only build it
 ./dev test              run the tests that need no accounts
+./dev test --staged     the same, for exactly what's staged. A command after it runs instead
+./dev clean             delete outdated builds, or --check how much that is
 ./dev look              use a throwaway copy on a hidden display, with pretend agents
 ./dev package [app]     make what people download, in target/packages
 
@@ -40,7 +42,17 @@ case "$command" in
     fi
     exec node scripts/look/look.mjs "$@"
     ;;
-  run | build | package | test) ;;
+  clean)
+    [ "$(uname -s)" = Linux ] || fail 'this needs Linux, or WSL. Elsewhere, use cargo clean'
+    case "$*" in '' | --check) exec node scripts/clean.mjs "$@" ;; *) fail "don't know $*. ./dev says what there is" ;; esac
+    ;;
+  test)
+    if [ "${1:-}" = --staged ]; then
+      shift
+      exec scripts/staged.sh "$@"
+    fi
+    ;;
+  run | build | package) ;;
   '' | help | --help | -h) usage; exit ;;
   *) usage >&2; exit 1 ;;
 esac
@@ -71,7 +83,13 @@ if [ "$command" = test ]; then
   [ -d web/conversation/node_modules ] || fail 'run ./dev setup first'
   web/conversation/node_modules/.bin/ast-grep scan --no-ignore hidden
   npm --prefix web/conversation test
-  node --test scripts/licenses/licenses.test.mjs scripts/install.test.mjs
+  npm --prefix web/site test
+  if command -v "${CHROME:-google-chrome}" > /dev/null; then
+    npm --prefix web/conversation run test:browser
+  else
+    echo 'skipped the browser tests, which need Chrome. CHROME can say where it is'
+  fi
+  node --test scripts/licenses/licenses.test.mjs scripts/install.test.mjs scripts/clean.test.mjs
   node scripts/licenses/licenses.mjs --check
   cargo test --locked --workspace --exclude meh-app
   [ "$system" = mac ] || pkg-config --exists webkit2gtk-4.1 || fail "the app's tests need ./dev setup first"

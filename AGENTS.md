@@ -5,11 +5,13 @@
 | --- | --- |
 | Test one module | `cargo test --locked -p mehd worker::` |
 | All tests that need no accounts | `./dev test` |
+| The same, for exactly what's staged | `./dev test --staged` |
 | Conversation page: test, types | `npm test` and `npm run check` in `web/conversation` |
 | Site and docs: test, links | `npm test` and `npm run build` in `web/site` |
 | See the app | `./dev look` |
 | Lint | `cargo clippy --locked -p <crate> --all-targets` |
 | Look for comments | `web/conversation/node_modules/.bin/ast-grep scan --no-ignore hidden` |
+| Delete outdated builds | `./dev clean` |
 
 ## Leave the user's own meh alone
 - It runs on this computer: `~/.meh`, `~/.local/bin/mehd`, port 7433. Never test against it,
