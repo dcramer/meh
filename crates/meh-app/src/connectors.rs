@@ -78,7 +78,7 @@ impl Shell {
             content.push(section("Found on your devices", cx));
             content.push(
                 text(
-                    "Set up for the agents themselves. In meh, an agent only gets what's here. Import one and every agent can use it.",
+                    "Set up for the agents themselves. In meh, Claude and Codex only get what's here. Import one and every agent can use it.",
                     cx,
                 )
                 .mt(px(-8.))
