@@ -11,6 +11,15 @@ license = "Apache-2.0"
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
 
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.debug]
+debug = true
+
 [workspace.dependencies]
 meh-link = { path = "crates/meh-link" }
 meh-proto = { path = "crates/meh-proto" }

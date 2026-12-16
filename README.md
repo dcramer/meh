@@ -48,6 +48,9 @@ Then:
 means this computer. In WSL that's Windows, so for the Linux app there, say
 `./dev run linux`. What follows `--` goes to the app: `./dev run -- --gallery`.
 
+These builds only know which line each function is on, which is all a backtrace needs and makes them
+quicker. For a debugger, build with `cargo build --profile debug -p mehd -p meh-app`.
+
 `./dev look` opens a throwaway meh that nobody sees, with pretend agents, uses it and takes
 pictures. It's how a coding agent checks a screen, and it works while your own meh runs.
 
