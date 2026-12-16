@@ -10,7 +10,7 @@ use meh_proto::{
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::de::DeserializeOwned;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
@@ -302,6 +302,23 @@ impl Store {
             Ok((id, (project, serde_json::from_str(&summary)?)))
         })
         .collect()
+    }
+
+    pub fn projects(&self) -> Result<BTreeSet<ProjectId>> {
+        let mut query = self
+            .db
+            .prepare_cached("SELECT DISTINCT project FROM threads")?;
+        let rows = query.query_map([], |row| row.get::<_, String>(0))?;
+        rows.map(|id| id?.parse().map_err(|_| StoreError::NoThread))
+            .collect()
+    }
+
+    pub fn move_threads(&self, from: ProjectId, to: ProjectId) -> Result<()> {
+        self.db.execute(
+            "UPDATE threads SET project = ?2 WHERE project = ?1",
+            params![from.to_string(), to.to_string()],
+        )?;
+        Ok(())
     }
 
     pub fn project(&self, thread: ThreadId) -> Result<ProjectId> {

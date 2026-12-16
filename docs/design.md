@@ -1478,6 +1478,11 @@ may, and lends it out:
 - An API key's organization isn't shown.
 - An app opened large is a second copy that starts from the logged result.
 
+- **A lost gateway** looks the same as one that's off, so the app has one page for both, and always offers
+  another gateway. It keeps the old pairing until the new gateway says yes. A worker leaves a gateway only
+  once that doesn't answer or doesn't let it in, and brings its threads and their projects along. A
+  project the new gateway has for the same repository takes those threads in.
+
 ### The second version
 
 The [overview](https://claude.ai/artifact/CZegTt5Hr3facq1VAnPtXH) has the rules this was built from,

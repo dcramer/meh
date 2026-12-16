@@ -2153,3 +2153,113 @@ async fn a_server_set_up_for_the_agents_is_imported_with_its_secrets() {
     change(app, [Op::ConnectorGone { id }]).await;
     assert!(!kept());
 }
+
+async fn moved_to_a_new_gateway(remote: &Remote, name: &str) -> (Net, Client, Client) {
+    remote.link.abort();
+    let new = Net::new().await;
+    let app = new.join("laptop", DeviceKind::App).await;
+    let client = new.join(name, DeviceKind::Computer).await;
+    (new, app, client)
+}
+
+fn link_to(client: &Client, desk: &Desk) -> JoinHandle<Moved> {
+    tokio::spawn(link::stay_linked(
+        client.clone(),
+        desk.clone(),
+        Default::default(),
+        |_| {},
+    ))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn threads_come_to_a_new_gateway_with_their_project() {
+    let remote = remote().await;
+    let (mut news, mut index) = remote.ready().await;
+    let set = [
+        Op::Project {
+            id: remote.project,
+            name: "The API".into(),
+        },
+        Op::ProjectRemote {
+            id: remote.project,
+            remote: Some("https://github.com/acme/api".into()),
+        },
+    ];
+    change(&remote.app, set).await;
+    let thread = remote.start("one").await;
+    let idle = |index: &Index| {
+        let its = index.threads.get(&thread);
+        its.is_some_and(|its| its.summary.mark() == Mark::Idle)
+            && index.state.projects[&remote.project].remote.is_some()
+    };
+    until(&mut news, &mut index, idle).await;
+
+    let (_new, app, client) = moved_to_a_new_gateway(&remote, "gpu-01").await;
+    let link = link_to(&client, &remote.desk);
+    let mut news = app.stream::<News>("/v1/news").await.unwrap();
+    let mut index = Index::default();
+    let here = |index: &Index| {
+        index.threads.contains_key(&thread) && index.state.projects.contains_key(&remote.project)
+    };
+    until(&mut news, &mut index, here).await;
+    let project = &index.state.projects[&remote.project];
+    assert_eq!(project.name, "The API");
+    assert_eq!(
+        project.remote.as_deref(),
+        Some("https://github.com/acme/api")
+    );
+    assert_eq!(index.threads[&thread].project, remote.project);
+
+    change(&app, [Op::ProjectGone { id: remote.project }]).await;
+    link.abort();
+    let _link = link_to(&client, &remote.desk);
+    let gone = |index: &Index| !index.state.projects.contains_key(&remote.project);
+    until(&mut news, &mut index, gone).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let index: Index = app.get("/v1/index").await.unwrap();
+    assert!(gone(&index), "a removed project stays removed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn threads_join_the_project_a_new_gateway_has_for_the_same_repository() {
+    let remote = remote().await;
+    let (mut news, mut index) = remote.ready().await;
+    let its_remote = Op::ProjectRemote {
+        id: remote.project,
+        remote: Some("https://github.com/acme/api".into()),
+    };
+    change(&remote.app, [its_remote]).await;
+    let thread = remote.start("one").await;
+    let idle = |index: &Index| {
+        let its = index.threads.get(&thread);
+        its.is_some_and(|its| its.summary.mark() == Mark::Idle)
+            && index.state.projects[&remote.project].remote.is_some()
+    };
+    until(&mut news, &mut index, idle).await;
+
+    let (_new, app, client) = moved_to_a_new_gateway(&remote, "gpu-01").await;
+    let theirs = ProjectId::made_at(2);
+    let ops = [
+        Op::Project {
+            id: theirs,
+            name: "backend".into(),
+        },
+        Op::ProjectRemote {
+            id: theirs,
+            remote: Some("git@github.com:acme/api.git".into()),
+        },
+    ];
+    change(&app, ops).await;
+    let _link = link_to(&client, &remote.desk);
+    let mut news = app.stream::<News>("/v1/news").await.unwrap();
+    let mut index = Index::default();
+    let moved = |index: &Index| {
+        let its = index.threads.get(&thread);
+        let info = index.workers.values().find(|info| info.online);
+        its.is_some_and(|its| its.project == theirs)
+            && info.is_some_and(|info| info.projects.contains(&theirs))
+    };
+    until(&mut news, &mut index, moved).await;
+    assert!(!index.state.projects.contains_key(&remote.project));
+    assert_eq!(remote.desk.worker().project(thread).unwrap(), theirs);
+}

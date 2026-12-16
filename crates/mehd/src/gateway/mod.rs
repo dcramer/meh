@@ -14,16 +14,16 @@ use crate::{
 use chatgpt::Session;
 use meh_link::{
     api::{
-        AppInfo, Ask, Challenge, ChatGptStarted, Commits, FinishChatGpt, Index, Lent, Listed,
-        Moved, NewCode, News, Order, PairFinish, PairFinished, PairStart, PairStarted, Report,
-        SignIn, StartChatGpt, StartThread, TerminalChunk, ThreadCommand, ThreadNews, Token, What,
-        Why, WorkerCommand, WorkerInfo, family, proof_of_key,
+        AppInfo, Ask, Challenge, ChatGptStarted, Commits, FinishChatGpt, Index, KnownProject, Lent,
+        Listed, Moved, NewCode, News, Order, PairFinish, PairFinished, PairStart, PairStarted,
+        Report, SignIn, StartChatGpt, StartThread, TerminalChunk, ThreadCommand, ThreadNews, Token,
+        What, Why, WorkerCommand, WorkerInfo, family, proof_of_key,
     },
     keys::{DeviceKey, Purpose},
     pairing::{Attempt, Bytes, Code, DeviceKind, Introduction, Offer, PairError, Welcome},
     place,
     release::Version,
-    shared::{Change, Op, Refused, Shared, Signed, State, Where},
+    shared::{Change, Op, Project, Refused, Shared, Signed, State, Where, same_remote},
     tls::GatewayCertificate,
 };
 use meh_proto::{
@@ -1029,8 +1029,13 @@ impl Gateway {
                 .is_none_or(|listed| listed.worker == worker)
         };
         match report {
-            Report::Hello { info, threads } => {
+            Report::Hello {
+                info,
+                threads,
+                projects,
+            } => {
                 self.set_info(core, worker, info)?;
+                self.take_in(core, projects)?;
                 let gone =
                     core.index.threads.iter().filter(|(id, listed)| {
                         listed.worker == worker && !threads.contains_key(id)
@@ -1207,6 +1212,29 @@ impl Gateway {
         for (worker, thread) in due.collect::<Vec<_>>() {
             let _ = core.send(worker, None, What::ArchiveWithParent { thread });
         }
+    }
+
+    fn take_in(&self, core: &mut Core, known: BTreeMap<ProjectId, KnownProject>) -> Result<()> {
+        for (id, KnownProject { name, remote }) in known {
+            let projects = &core.index.state.projects;
+            let is_known = projects.contains_key(&id) || core.shared.is_project_gone(id);
+            let is_same = |project: &Project| match (&project.remote, &remote) {
+                (Some(its), Some(remote)) => same_remote(its, remote),
+                _ => false,
+            };
+            if is_known || name.trim().is_empty() || projects.values().any(is_same) {
+                continue;
+            }
+            let mut ops = vec![Op::Project { id, name }];
+            if remote.is_some() {
+                ops.push(Op::ProjectRemote { id, remote });
+            }
+            for op in ops {
+                let signed = core.shared.sign(op, &self.0.key, now_ms());
+                self.accept(core, &signed)?;
+            }
+        }
+        Ok(())
     }
 
     fn forget(&self, core: &mut Core, thread: ThreadId) -> Result<()> {

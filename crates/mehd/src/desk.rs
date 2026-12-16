@@ -21,9 +21,9 @@ use crate::{
 };
 use meh_link::{
     api::{
-        BlobReply, Commits, FoundAccount, FoundRepository, Lent, Order, Report, StartThread,
-        TerminalAction, TerminalChunk, ThreadCommand, UsageReport, UsedTurn, What, Why,
-        WorkerCommand, WorkerInfo,
+        BlobReply, Commits, FoundAccount, FoundRepository, KnownProject, Lent, Order, Report,
+        StartThread, TerminalAction, TerminalChunk, ThreadCommand, UsageReport, UsedTurn, What,
+        Why, WorkerCommand, WorkerInfo,
     },
     pairing::Bytes,
     place,
@@ -145,11 +145,24 @@ struct Held {
     state: State,
     info: WorkerInfo,
     checkouts: BTreeMap<ProjectId, PathBuf>,
+    known: BTreeMap<ProjectId, KnownProject>,
     places: Vec<Place>,
     chosen: BTreeMap<Harness, bool>,
     trouble: Vec<String>,
     refused_keys: BTreeMap<String, String>,
     signing_in: Vec<(String, Harness, Option<PathBuf>)>,
+}
+
+impl Held {
+    fn knows(&self, project: ProjectId) -> Option<KnownProject> {
+        self.known.get(&project).cloned().or_else(|| {
+            let path = self.checkouts.get(&project)?;
+            Some(KnownProject {
+                name: path.file_name()?.to_string_lossy().into_owned(),
+                remote: worktree::remote(path),
+            })
+        })
+    }
 }
 
 pub type Answer = Result<Value, String>;
@@ -215,6 +228,7 @@ impl Desk {
             state,
             info,
             checkouts,
+            known: worker.setting("projects")?,
             places,
             chosen: worker.setting("agents")?,
             trouble: vec![],
@@ -327,11 +341,73 @@ impl Desk {
     }
 
     fn hello(&self) -> Result<Report, String> {
-        let info = self.0.held.lock().unwrap().info.clone();
+        let its_projects = self.0.worker.projects().map_err(say)?;
+        let held = self.0.held.lock().unwrap();
+        let info = held.info.clone();
+        let projects = its_projects
+            .into_iter()
+            .filter_map(|id| Some((id, held.knows(id)?)))
+            .collect();
+        drop(held);
         Ok(Report::Hello {
             info,
             threads: self.0.worker.all().map_err(say)?,
+            projects,
         })
+    }
+
+    fn follow_projects(&self, held: &mut Held) -> Result<Vec<ProjectId>, WorkerError> {
+        let its_projects = self.0.worker.projects()?;
+        let mut known = held.known.clone();
+        let mut moved = vec![];
+        for (id, project) in &held.state.projects {
+            let (name, remote) = (project.name.clone(), project.remote.clone());
+            known.insert(*id, KnownProject { name, remote });
+        }
+        for id in its_projects {
+            if held.state.projects.contains_key(&id) {
+                continue;
+            }
+            let Some(remote) = held.knows(id).and_then(|project| project.remote) else {
+                continue;
+            };
+            let same = held.state.projects.iter().find(|(_, project)| {
+                let its = project.remote.as_deref();
+                its.is_some_and(|its| shared::same_remote(its, &remote))
+            });
+            let Some(to) = same.map(|(to, _)| *to) else {
+                continue;
+            };
+            self.0.worker.move_threads(id, to)?;
+            known.remove(&id);
+            if let Some(path) = held.checkouts.remove(&id) {
+                held.checkouts.entry(to).or_insert(path);
+                self.0.worker.set_setting("checkouts", &held.checkouts)?;
+            }
+            moved.push(to);
+        }
+        if known != held.known {
+            self.0.worker.set_setting("projects", &known)?;
+            held.known = known;
+        }
+        Ok(moved)
+    }
+
+    fn show_moved(&self, projects: &[ProjectId]) -> Result<(), WorkerError> {
+        if projects.is_empty() {
+            return Ok(());
+        }
+        for (thread, (project, summary)) in self.0.worker.all()? {
+            if projects.contains(&project) {
+                let summary = Box::new(summary);
+                self.report(Report::Thread {
+                    thread,
+                    project,
+                    summary,
+                });
+            }
+        }
+        Ok(())
     }
 
     pub fn open(&self) -> (Session, mpsc::Receiver<Report>) {
@@ -862,6 +938,10 @@ impl Desk {
             log_error("couldn't save the diagnostics setting", saved);
         }
         held.state = state;
+        let moved = log_error(
+            "couldn't follow where projects went",
+            self.follow_projects(&mut held),
+        );
         self.match_up(&mut held);
         self.0.agents.notify_one();
         let missing: Vec<_> = held
@@ -872,6 +952,10 @@ impl Desk {
             .filter_map(|(id, project)| Some((*id, project.remote.clone()?)))
             .collect();
         drop(held);
+        log_error(
+            "couldn't say where threads went",
+            self.show_moved(&moved.unwrap_or_default()),
+        );
         self.0.connectors.keep_only(&self.all_servers());
         self.tell_connectors();
         if missing.is_empty() {

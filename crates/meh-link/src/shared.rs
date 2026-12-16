@@ -575,6 +575,10 @@ impl Shared {
         Ok(Some(slot))
     }
 
+    pub fn is_project_gone(&self, id: ProjectId) -> bool {
+        self.slots.contains_key(&Op::ProjectGone { id }.slot())
+    }
+
     fn is_gone(&self, id: DeviceId) -> bool {
         self.slots.contains_key(&Op::DeviceGone { id }.slot())
     }

@@ -664,11 +664,20 @@ pub struct Finished {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KnownProject {
+    pub name: String,
+    #[serde(default)]
+    pub remote: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "report", rename_all = "snake_case")]
 pub enum Report {
     Hello {
         info: WorkerInfo,
         threads: BTreeMap<ThreadId, (ProjectId, Summary)>,
+        #[serde(default)]
+        projects: BTreeMap<ProjectId, KnownProject>,
     },
     Info {
         info: WorkerInfo,

@@ -337,6 +337,14 @@ impl Worker {
         Ok(self.shared.store.lock().unwrap().all()?)
     }
 
+    pub fn projects(&self) -> Result<BTreeSet<ProjectId>> {
+        Ok(self.shared.store.lock().unwrap().projects()?)
+    }
+
+    pub fn move_threads(&self, from: ProjectId, to: ProjectId) -> Result<()> {
+        Ok(self.shared.store.lock().unwrap().move_threads(from, to)?)
+    }
+
     pub fn project(&self, thread: ThreadId) -> Result<ProjectId> {
         Ok(self.shared.store.lock().unwrap().project(thread)?)
     }
@@ -612,13 +620,12 @@ impl Worker {
     fn actor(&self, thread: ThreadId) -> Result<Actor> {
         let store = self.shared.store.lock().unwrap();
         let summary = store.summary(thread)?.ok_or(StoreError::NoThread)?;
-        let (local, project) = (store.local(thread)?, store.project(thread)?);
+        let local = store.local(thread)?;
         let shared = self.shared.clone();
         Ok(Actor {
             outlived: summary.question.is_some() && !summary.running,
             shared,
             thread,
-            project,
             summary,
             local,
             agent: None,
@@ -645,7 +652,6 @@ type SettingUp = Pin<Box<dyn Future<Output = std::result::Result<(), String>> + 
 struct Actor {
     shared: Arc<Shared>,
     thread: ThreadId,
-    project: ProjectId,
     summary: Summary,
     local: Local,
     agent: Option<(Box<dyn Agent>, mpsc::UnboundedReceiver<Output>)>,
@@ -725,7 +731,8 @@ impl Actor {
             self.slot = None;
         }
         let summary = Box::new(summary);
-        let (thread, project) = (self.thread, self.project);
+        let thread = self.thread;
+        let project = self.shared.store.lock().unwrap().project(thread)?;
         let _ = self.shared.updates.send(Update::Event {
             thread,
             project,
