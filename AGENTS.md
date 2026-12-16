@@ -45,6 +45,7 @@
 | --- | --- |
 | Setup, Windows from WSL, releases | `README.md` |
 | Design, and what changed since | `docs/design.md` |
+| Installers and updates, before changing either | `docs/installers.md` |
 | Animation and tone | `docs/motion.md` |
 | Traces and logs | `docs/telemetry.md` |
 | API | `web/site/src/content/docs/docs/api.mdx` |

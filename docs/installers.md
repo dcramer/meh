@@ -1,0 +1,66 @@
+# Installing and updating
+
+People install meh once. After that it keeps itself up to date, in the same way on every system.
+How to make a release is in the [README](../README.md#releasing).
+
+## Two programs
+
+| | Runs on | Comes from |
+| --- | --- | --- |
+| **The app** | Windows, macOS, Linux | An installer |
+| **mehd** | macOS, Linux, WSL | The app, which carries one for its own computer, or the install command |
+
+A computer that only runs agents gets mehd and no app.
+
+## What people install
+
+| | File | Goes in | Made with |
+| --- | --- | --- | --- |
+| **Windows** | `meh-windows-x64.exe` | `%LOCALAPPDATA%\Programs\meh` | NSIS, from [`setup.nsi`](../crates/meh-app/windows/setup.nsi) |
+| **macOS** | `meh-mac-<chip>.dmg` | Applications | `codesign`, `hdiutil`, Apple's notary |
+| **Linux** | `meh-linux-<chip>.tar.gz` | `~/.local/lib/meh` | `tar` |
+| **mehd** | `mehd-<system>-<chip>` | `~/.local/bin` | Nothing: it's one file |
+
+[`package.sh`](../scripts/package.sh) makes all of them, on GitHub and for `./dev package`.
+[`install.sh`](../scripts/install.sh) is the install command. It puts mehd in place, or with `--app`
+the Linux app and its menu entry.
+
+## Rules
+
+- **meh owns its files.** The app and mehd replace themselves, so both go where their user can
+  write, and never ask for an administrator.
+- **No `.deb`, `.rpm` or anything else a package manager keeps track of.** It would still think it has
+  the old version after an update. If somebody else packages meh, the app sees that it's in `/usr`,
+  `/opt` or `/nix`, and leaves updating to them.
+- **Nothing is used before its signature is checked.** `release.txt` has the checksum of every file in
+  a release, and meh's own key signs it. The install command, the app and mehd all check it. Nothing
+  of ours checks a first download in the browser. On macOS Apple's signature covers that, and on Windows
+  nothing does until the installer is signed.
+- **Every macOS program is signed by the same Apple team,** also the mehd that updates download.
+  macOS remembers what people allowed by that signature.
+- **The installer gets what the app can't open without,** or says what's missing: WebView2 on Windows,
+  libraries on Linux.
+- **File names have no version.** The site's links to the latest release depend on it.
+
+## How each one updates
+
+| | |
+| --- | --- |
+| **Windows** | The app runs the new installer with `/S`, and `/OPEN` to start again |
+| **macOS** | The app copies `meh.app` out of the new `.dmg`, checks Apple's signature and swaps it |
+| **Linux** | The app unpacks next to itself, then swaps the files |
+| **mehd** | It replaces its own file, and goes back if the new one doesn't work |
+
+The app's part is in [`updater.rs`](../crates/meh-client/src/updater.rs), and mehd's in
+[`update.rs`](../crates/mehd/src/update.rs) and [`trial.rs`](../crates/mehd/src/trial.rs).
+[App](https://meh.tools/docs/app/#new-versions) and [mehd](https://meh.tools/docs/mehd/#updates) in
+the docs say what people see.
+
+## Changing a file's name, or adding one
+
+These have to agree: `package.sh`, the names [`release.sh`](../scripts/release.sh) accepts, `package()`
+in `updater.rs`, `file_name()` in `update.rs`, `install.sh`, and the redirects in
+[`vercel.json`](../web/site/vercel.json). Versions that are already out look for the old name, so
+renaming a file stops them from updating.
+
+`node --test scripts/install.test.mjs` tests the install command with a release of its own.
