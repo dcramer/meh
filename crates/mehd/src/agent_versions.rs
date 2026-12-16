@@ -72,6 +72,15 @@ pub fn needed_for_all(of: Harness) -> Version {
     most.unwrap_or(oldest(of))
 }
 
+pub fn too_old_for(of: Harness, own: Version) -> Vec<&'static str> {
+    if own < oldest(of) {
+        return vec!["meh"];
+    }
+    let models = CLAUDE_MODELS.iter().filter(|_| of == Harness::ClaudeCode);
+    let newer = models.filter(|needs| needs.version > own);
+    newer.map(|needs| needs.name).collect()
+}
+
 pub fn name(of: Harness, model: Option<&str>) -> &'static str {
     let model = model.and_then(|model| needs(of, model));
     model.map_or("meh", |needs| needs.name)
@@ -113,6 +122,18 @@ mod tests {
         }
         let codex = needed(Harness::Codex, Some("opus"));
         assert_eq!(codex, oldest(Harness::Codex));
+    }
+
+    #[test]
+    fn an_old_agent_is_too_old_for_some_models_or_for_meh() {
+        let claude = |version: &str| too_old_for(Harness::ClaudeCode, version.parse().unwrap());
+        assert_eq!(claude("2.1.300"), ["Fable 5.2"]);
+        assert_eq!(claude("2.1.284"), ["Haiku 5.5", "Fable 5.2"]);
+        assert!(claude("2.1.321").is_empty());
+        assert_eq!(claude("2.1.218"), ["meh"]);
+        let codex = |version: &str| too_old_for(Harness::Codex, version.parse().unwrap());
+        assert!(codex("0.150.0").is_empty());
+        assert_eq!(codex("0.149.0"), ["meh"]);
     }
 
     #[test]

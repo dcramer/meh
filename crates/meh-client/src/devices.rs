@@ -1,6 +1,6 @@
 use crate::words;
 use meh_link::{
-    api::{Index, NewVersion, WorkerInfo},
+    api::{AgentVersion, AppInfo, Index, NewVersion, OldAgent, WorkerInfo},
     release::Version,
 };
 use meh_proto::id::DeviceId;
@@ -109,11 +109,65 @@ fn new_version(new: &NewVersion, is_automatic: bool, now: u64) -> String {
     }
 }
 
-pub fn progress(index: &Index) -> Option<String> {
+fn newest(index: &Index) -> Option<Version> {
     let workers = || index.workers.values();
     let offered = workers().filter_map(|info| read(&info.update.as_ref()?.version));
     let running = workers().filter_map(|info| read(&info.release));
-    let newest = offered.chain(running).max()?;
+    offered.chain(running).max()
+}
+
+pub fn is_old_app(index: &Index, release: &str) -> bool {
+    let own = read(release);
+    own.is_some() && own < newest(index)
+}
+
+pub fn seen(info: &AppInfo, now: u64) -> String {
+    match info.online {
+        true => "Connected".to_owned(),
+        false => format!("Seen {}", words::ago(info.seen_ms, now)),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentLine {
+    pub name: String,
+    pub words: String,
+    pub whose: &'static str,
+    pub update: Option<String>,
+}
+
+pub fn agent_lines(name: &str, about: &AgentVersion) -> Vec<AgentLine> {
+    let line = |version: &str, whose| AgentLine {
+        name: format!("{name} {version}"),
+        words: String::new(),
+        whose,
+        update: None,
+    };
+    let old = about.yours.as_ref().map(|old| AgentLine {
+        words: too_old(old),
+        update: Some(old.update.clone()),
+        ..line(&old.version, "")
+    });
+    let in_use = match about.is_own {
+        true if old.is_some() => None,
+        true => Some(line(&about.version, "Yours")),
+        false => Some(line(&about.version, "meh's copy")),
+    };
+    old.into_iter().chain(in_use).collect()
+}
+
+fn too_old(old: &OldAgent) -> String {
+    let what = words::all(&old.too_old_for);
+    match old.too_old_for.as_slice() {
+        [only] if only == "meh" => "Yours, and too old for meh, so meh uses its own copy.".into(),
+        [_] => format!("Yours, and too old for {what}. meh uses its own copy for that."),
+        _ => format!("Yours, and too old for {what}. meh uses its own copy for those."),
+    }
+}
+
+pub fn progress(index: &Index) -> Option<String> {
+    let workers = || index.workers.values();
+    let newest = newest(index)?;
     let is_on_it = |info: &&WorkerInfo| read(&info.release) == Some(newest);
     let proving = workers().any(|info| info.online && info.is_proving);
     let updated = workers()
@@ -150,6 +204,64 @@ mod tests {
     use meh_link::{pairing::DeviceKind, shared::Device};
 
     const NOW: u64 = 1_790_000_000_000;
+
+    #[test]
+    fn an_old_agent_of_yours_is_listed_beside_the_copy_that_stands_in() {
+        let old = |models: &[&str]| {
+            Some(OldAgent {
+                version: "2.1.250".into(),
+                too_old_for: models.iter().map(|it| (*it).to_owned()).collect(),
+                update: "claude update".into(),
+            })
+        };
+        let lines = |version: &str, is_own, yours| {
+            let version = version.to_owned();
+            let about = AgentVersion {
+                version,
+                is_own,
+                yours,
+            };
+            agent_lines("Claude Code", &about)
+        };
+        let fine = lines("2.1.348", true, None);
+        assert_eq!((fine.len(), fine[0].whose), (1, "Yours"));
+        assert_eq!(fine[0].name, "Claude Code 2.1.348");
+
+        let alone = lines("2.1.250", true, old(&["Opus 5.5"]));
+        assert_eq!(alone.len(), 1, "it's only listed once");
+        assert_eq!(
+            alone[0].words,
+            "Yours, and too old for Opus 5.5. meh uses its own copy for that."
+        );
+        assert_eq!(alone[0].update.as_deref(), Some("claude update"));
+
+        let both = lines("2.1.348", false, old(&["Opus 5.5", "Haiku 5.5"]));
+        assert!(both[0].words.ends_with("for those."), "{}", both[0].words);
+        assert_eq!(both[0].name, "Claude Code 2.1.250");
+        assert_eq!(both[1].name, "Claude Code 2.1.348");
+        assert_eq!((both[1].whose, &both[1].update), ("meh's copy", &None));
+
+        let ancient = lines("2.1.348", false, old(&["meh"]));
+        assert!(ancient[0].words.contains("too old for meh"));
+    }
+
+    #[test]
+    fn an_app_says_when_it_was_last_open() {
+        let app = |online, ago| AppInfo {
+            online,
+            seen_ms: NOW - ago,
+            release: "0.4.3".into(),
+        };
+        assert_eq!(seen(&app(true, 90_000_000), NOW), "Connected");
+        assert_eq!(seen(&app(false, 5 * 60_000), NOW), "Seen 5 minutes ago");
+        let mut bench = Bench::new();
+        assert!(!is_old_app(&bench.index, "0.4.3"));
+        let first = bench.index.workers.entry(bench.first).or_default();
+        first.release = "0.4.4".into();
+        assert!(is_old_app(&bench.index, "0.4.3"));
+        assert!(!is_old_app(&bench.index, "0.4.4"));
+        assert!(!is_old_app(&bench.index, ""), "it never said");
+    }
 
     struct Bench {
         index: Index,

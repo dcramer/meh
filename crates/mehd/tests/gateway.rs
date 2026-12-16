@@ -326,6 +326,7 @@ async fn until(news: &mut Stream<News>, index: &mut Index, wanted: impl Fn(&Inde
                 News::Thread { thread, listed } => drop(index.threads.insert(thread, *listed)),
                 News::ThreadGone { thread } => drop(index.threads.remove(&thread)),
                 News::Worker { worker, info } => drop(index.workers.insert(worker, *info)),
+                News::App { app, info } => drop(index.apps.insert(app, info)),
                 News::SignIns { sign_ins } => index.sign_ins = sign_ins,
                 News::Quota { .. } | News::Alert { .. } | News::Moved { .. } => {}
             }
@@ -485,6 +486,51 @@ impl Remote {
             .post(&format!("/v1/threads/{thread}"), &command)
             .await
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_is_known_by_its_version_and_when_it_was_last_open() {
+    let net = Net::new().await;
+    let desktop = net.join("desktop", DeviceKind::App).await;
+    let laptop = net.join("laptop", DeviceKind::App).await;
+    let worker = net.join("gpu-01", DeviceKind::Computer).await;
+    let id = laptop.paired().device;
+    let mut news = desktop.stream::<News>("/v1/news").await.unwrap();
+    let mut index = Index::default();
+    until(&mut news, &mut index, |index| index.apps.len() == 1).await;
+
+    let first = laptop.stream::<News>("/v1/news").await.unwrap();
+    let is_open = |index: &Index| index.apps.get(&id).is_some_and(|app| app.online);
+    until(&mut news, &mut index, is_open).await;
+    assert_eq!(index.apps[&id].release, env!("CARGO_PKG_VERSION"));
+    let opened = index.apps[&id].seen_ms;
+
+    let again = laptop.stream::<News>("/v1/news").await.unwrap();
+    let is_again = |index: &Index| index.apps[&id].seen_ms > opened;
+    until(&mut news, &mut index, is_again).await;
+    drop(first);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let now: Index = desktop.get("/v1/index").await.unwrap();
+    assert!(now.apps[&id].online, "one of its two connections is left");
+
+    drop(again);
+    until(&mut news, &mut index, |index| !is_open(index)).await;
+    assert!(index.apps[&id].seen_ms > opened);
+
+    drop(worker.stream::<News>("/v1/news").await.unwrap());
+    let now: Index = desktop.get("/v1/index").await.unwrap();
+    assert!(!now.apps.contains_key(&worker.paired().device));
+    change(&desktop, [Op::DeviceGone { id }]).await;
+    let now: Index = desktop.get("/v1/index").await.unwrap();
+    assert!(!now.apps.contains_key(&id));
+
+    let own = net.gateway.id();
+    let key = net.gateway.key().clone();
+    let folder = net.dir.join("atlas");
+    let restarted = Gateway::open(&folder, own, key, "atlas").unwrap().index();
+    let desktop = &restarted.apps[&desktop.paired().device];
+    assert!(!desktop.online, "it was open when the gateway stopped");
+    assert!(desktop.seen_ms > opened);
 }
 
 #[tokio::test(flavor = "multi_thread")]

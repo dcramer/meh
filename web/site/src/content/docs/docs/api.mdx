@@ -91,7 +91,7 @@ Send the token as `Authorization: Bearer …` with everything below. It lasts 10
 ## Everything at a glance
 
 `GET /v1/index` is one `Index`: the shared settings, every thread's summary, what each device
-says about itself, and each profile's limits.
+says about itself, each profile's limits, and each app's version and when it was last connected.
 
 `GET /v1/news` streams the same as server-sent events, one JSON object in each. The first is
 `{"news": "all", "index"}`. It can come again if you fall behind, and then it replaces
@@ -103,6 +103,7 @@ everything you had. After it:
 | `thread` | `thread`, `listed`: a thread is new or changed |
 | `thread_gone` | `thread` |
 | `worker` | `worker`, `info`: a device came, went, or changed |
+| `app` | `app`, `info`: an app or script connected or left. `info` has `online`, `seen_ms` and `release` |
 | `quota` | `profile`, `readings` |
 | `alert` | `thread`, `why`, `text`: worth a notification. Only one app gets it |
 | `moved` | `to`: another device is the gateway now. It's the last news from this one |

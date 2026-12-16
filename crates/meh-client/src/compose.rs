@@ -1061,6 +1061,7 @@ mod tests {
             let about = AgentVersion {
                 version: version.into(),
                 is_own,
+                yours: None,
             };
             let info = WorkerInfo {
                 versions: [("Claude Code".to_owned(), about)].into(),

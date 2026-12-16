@@ -1499,8 +1499,9 @@ with numbers of their own.
   Profiles that use it, and accounts found on a worker, still work.
 - **Each device has a page,** with its group, GitHub sign-in, tags, and the versions of meh and its
   agents. The list says which are behind and why. There's no page for GitHub, and updates moved here
-  from General. A device doesn't say that an agent is too old for a model, because only a thread that
-  picks that model finds out.
+  from General. A device lists your own agent beside meh's copy when yours is too old for a model, with
+  the command that updates it. Apps say their version when they connect, and the gateway keeps that and
+  when they left.
 - **The queue** is in the log. A message sent while the agent works can be edited and removed until
   the agent takes it, in between two tool calls or when its turn ends. meh holds it until then,
   because neither agent gives one back. An agent that's only writing hears when it's done.

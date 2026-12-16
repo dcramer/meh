@@ -1,6 +1,6 @@
 use crate::trial;
 use meh_link::{
-    api::{Listed, WorkerInfo},
+    api::{AppInfo, Listed, WorkerInfo},
     pairing::Bytes,
     shared::Signed,
 };
@@ -24,7 +24,7 @@ pub enum StoreError {
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [&str; 2] = [
+const STEPS: [&str; 3] = [
     "CREATE TABLE changes (
          slot TEXT PRIMARY KEY,
          change TEXT NOT NULL,
@@ -42,6 +42,7 @@ const STEPS: [&str; 2] = [
      ) STRICT;",
     "CREATE TABLE quotas (profile TEXT PRIMARY KEY, readings TEXT NOT NULL)
          STRICT, WITHOUT ROWID;",
+    "CREATE TABLE apps (id TEXT PRIMARY KEY, info TEXT NOT NULL) STRICT, WITHOUT ROWID;",
 ];
 const STRETCH_MS: i64 = 5 * 60 * 1000;
 const AUDIT_ROWS: i64 = 50_000;
@@ -161,6 +162,24 @@ impl Store {
             "INSERT OR REPLACE INTO workers (id, info) VALUES (?1, ?2)",
             params![worker.to_string(), json(info)],
         )?;
+        Ok(())
+    }
+
+    pub fn apps(&self) -> Result<BTreeMap<DeviceId, AppInfo>> {
+        self.pairs("SELECT id, info FROM apps")
+    }
+
+    pub fn put_app(&self, app: DeviceId, info: &AppInfo) -> Result<()> {
+        self.fast.execute(
+            "INSERT OR REPLACE INTO apps (id, info) VALUES (?1, ?2)",
+            params![app.to_string(), json(info)],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_app(&self, app: DeviceId) -> Result<()> {
+        self.durable
+            .execute("DELETE FROM apps WHERE id = ?1", [app.to_string()])?;
         Ok(())
     }
 

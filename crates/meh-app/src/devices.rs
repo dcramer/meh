@@ -193,6 +193,14 @@ impl Shell {
             DeviceKind::Script => ("terminal", "Script"),
             _ => ("laptop", ""),
         };
+        let info = hub.index.apps.get(&id).cloned();
+        let release = match (is_own, &info) {
+            (true, _) => env!("CARGO_PKG_VERSION").to_owned(),
+            (false, Some(info)) => info.release.clone(),
+            (false, None) => String::new(),
+        };
+        let is_behind = devices::is_old_app(&hub.index, &release);
+        let seen = info.map(|info| devices::seen(&info, meh_client::now_ms()));
         let more = ui::more(("app", at), &self.spots, &self.holes, cx).on_click(cx.listener(
             move |shell, _, window, cx| {
                 let at = shell.spots.menu(("app", at));
@@ -204,14 +212,14 @@ impl Shell {
             let (words, button) = self.app_update(cx);
             let about = ["This app".to_owned(), words.unwrap_or_default()];
             let row = row.detail(joined(&about));
-            let row = match button {
+            match button {
                 Some(button) => row.control(button),
                 None => row,
-            };
-            row.show_some(version(env!("CARGO_PKG_VERSION"), false, cx))
+            }
         } else {
-            row.detail(what)
+            row.detail(joined(&[what.to_owned(), seen.unwrap_or_default()]))
         };
+        let row = row.show_some(version(&release, is_behind, cx));
         Some(row.control(more).render(cx))
     }
 
@@ -395,13 +403,16 @@ impl Shell {
             };
             rows.push(row.render(cx));
         }
-        rows.extend(info.versions.iter().map(|(name, about)| {
-            let whose = match about.is_own {
-                true => "Yours",
-                false => "meh's copy",
+        let agents = info.versions.iter();
+        let lines = agents.flat_map(|(name, about)| devices::agent_lines(name, about));
+        let device = self.hub.read(cx).device_name(id);
+        rows.extend(lines.enumerate().map(|(at, line)| {
+            let row = Row::new(line.name).detail(line.words);
+            let row = match line.update {
+                Some(command) => row.control(copy_update(at, command, device.clone(), cx)),
+                None => row.state(line.whose, cx),
             };
-            let row = Row::new(format!("{name} {}", about.version));
-            row.state(whose, cx).render(cx)
+            row.render(cx)
         }));
         rows
     }
@@ -728,6 +739,19 @@ fn busy_state(words: String, id: impl Into<ElementId>, cx: &App) -> Div {
         .gap(px(7.))
         .child(ui::mark(Mark::Running, id, &look))
         .child(ui::quiet(words, cx))
+}
+
+fn copy_update(at: usize, command: String, device: String, cx: &Context<Shell>) -> Stateful<Div> {
+    ui::button(
+        ("copy-update", at),
+        "Copy update command",
+        Weight::Plain,
+        cx,
+    )
+    .on_click(cx.listener(move |shell, _, _, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
+        shell.toast(format!("Copied “{command}”. Run it on {device}."), None, cx);
+    }))
 }
 
 fn version(release: &str, is_behind: bool, cx: &App) -> Option<Div> {

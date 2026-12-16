@@ -20,7 +20,9 @@ use meh_link::{
         StartChatGpt, StartSignIn, StartThread, TakeSecrets, ThreadCommand, WantCode,
         WorkerCommand,
     },
+    client::USER_AGENT,
     pairing::PairError,
+    release::Version as Release,
     shared::{Refused, Signed},
 };
 use meh_proto::{
@@ -433,10 +435,21 @@ fn stream(received: mpsc::Receiver<Sent>) -> Response {
         .into_response()
 }
 
-async fn news(State(gateway): State<Gateway>, Caller(device): Caller) -> Response {
+fn release_of(headers: &HeaderMap) -> Option<Release> {
+    let agent = headers.get(header::USER_AGENT)?.to_str().ok()?;
+    agent.strip_prefix(USER_AGENT)?.parse().ok()
+}
+
+async fn news(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    headers: HeaderMap,
+) -> Response {
     let (out, received) = mpsc::channel(64);
     let mut session = gateway.session(device);
+    let open = gateway.app_opened(device, release_of(&headers));
     tokio::spawn(async move {
+        let _open = open;
         let follow = async {
             loop {
                 let (index, mut news) = gateway.news();

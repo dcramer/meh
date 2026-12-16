@@ -14,10 +14,10 @@ use crate::{
 use chatgpt::Session;
 use meh_link::{
     api::{
-        Ask, Challenge, ChatGptStarted, Commits, FinishChatGpt, Index, Lent, Listed, Moved,
-        NewCode, News, Order, PairFinish, PairFinished, PairStart, PairStarted, Report, SignIn,
-        StartChatGpt, StartThread, TerminalChunk, ThreadCommand, ThreadNews, Token, What, Why,
-        WorkerCommand, WorkerInfo, family, proof_of_key,
+        AppInfo, Ask, Challenge, ChatGptStarted, Commits, FinishChatGpt, Index, Lent, Listed,
+        Moved, NewCode, News, Order, PairFinish, PairFinished, PairStart, PairStarted, Report,
+        SignIn, StartChatGpt, StartThread, TerminalChunk, ThreadCommand, ThreadNews, Token, What,
+        Why, WorkerCommand, WorkerInfo, family, proof_of_key,
     },
     keys::{DeviceKey, Purpose},
     pairing::{Attempt, Bytes, Code, DeviceKind, Introduction, Offer, PairError, Welcome},
@@ -112,6 +112,7 @@ struct Core {
     tokens: HashMap<String, (DeviceId, Instant)>,
     sessions: HashMap<DeviceId, watch::Sender<()>>,
     links: HashMap<DeviceId, Link>,
+    open_apps: HashMap<DeviceId, usize>,
     watches: HashMap<ThreadId, Watched>,
     terminals: HashMap<String, broadcast::Sender<TerminalChunk>>,
     used: HashMap<DeviceId, Instant>,
@@ -124,6 +125,17 @@ struct Core {
     is_proven: bool,
     notice: Option<String>,
     next: u64,
+}
+
+struct OpenApp {
+    gateway: Gateway,
+    app: DeviceId,
+}
+
+impl Drop for OpenApp {
+    fn drop(&mut self) {
+        self.gateway.app_closed(self.app);
+    }
 }
 
 enum Moving {
@@ -273,6 +285,11 @@ impl Gateway {
         }
         let mut workers = store.workers()?;
         workers.values_mut().for_each(|info| info.online = false);
+        let mut apps = store.apps()?;
+        for (id, info) in apps.iter_mut().filter(|(_, info)| info.online) {
+            (info.online, info.seen_ms) = (false, now_ms());
+            store.put_app(*id, info)?;
+        }
         let index = Index {
             state: shared.state().clone(),
             newest: shared.newest(),
@@ -280,6 +297,7 @@ impl Gateway {
             workers,
             quotas: store.quotas()?,
             sign_ins: BTreeMap::new(),
+            apps,
         };
         let core = Core {
             shared,
@@ -291,6 +309,7 @@ impl Gateway {
             tokens: HashMap::new(),
             sessions: HashMap::new(),
             links: HashMap::new(),
+            open_apps: HashMap::new(),
             watches: HashMap::new(),
             terminals: HashMap::new(),
             used: HashMap::new(),
@@ -611,6 +630,50 @@ impl Gateway {
             .subscribe()
     }
 
+    fn app_opened(&self, app: DeviceId, release: Option<Version>) -> Option<OpenApp> {
+        let mut core = self.core();
+        let device = core.index.state.devices.get(&app)?;
+        if device.kind == DeviceKind::Computer {
+            return None;
+        }
+        *core.open_apps.entry(app).or_default() += 1;
+        let release = release.map_or_else(String::new, |release| release.to_string());
+        self.set_app(&mut core, app, true, release);
+        Some(OpenApp {
+            gateway: self.clone(),
+            app,
+        })
+    }
+
+    fn app_closed(&self, app: DeviceId) {
+        let mut core = self.core();
+        let Some(open) = core.open_apps.get_mut(&app) else {
+            return;
+        };
+        *open -= 1;
+        if *open > 0 {
+            return;
+        }
+        core.open_apps.remove(&app);
+        if let Some(info) = core.index.apps.get(&app) {
+            let release = info.release.clone();
+            self.set_app(&mut core, app, false, release);
+        }
+    }
+
+    fn set_app(&self, core: &mut Core, app: DeviceId, online: bool, release: String) {
+        let info = AppInfo {
+            online,
+            seen_ms: now_ms(),
+            release,
+        };
+        if let Err(error) = core.store.put_app(app, &info) {
+            tracing::error!("exception.message" = %error, "couldn't save when an app was seen");
+        }
+        core.index.apps.insert(app, info.clone());
+        self.tell(News::App { app, info });
+    }
+
     pub fn index(&self) -> Index {
         self.core().index.clone()
     }
@@ -824,6 +887,8 @@ impl Gateway {
         core.links.remove(&device);
         core.store.remove_worker(device)?;
         core.index.workers.remove(&device);
+        core.store.remove_app(device)?;
+        core.index.apps.remove(&device);
         let its = |(id, listed): (&ThreadId, &Listed)| (listed.worker == device).then_some(*id);
         for thread in core
             .index

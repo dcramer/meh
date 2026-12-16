@@ -1,6 +1,6 @@
 use crate::{
     adapter::agents::Programs,
-    agent_versions::{needed_for_all, oldest},
+    agent_versions::{needed_for_all, oldest, too_old_for},
     desk::Home,
     google::{self, Downloads, GoogleError},
     npm::{self, NpmError, Registry},
@@ -8,7 +8,7 @@ use crate::{
     trial,
 };
 use meh_link::{
-    api::AgentVersion,
+    api::{AgentVersion, OldAgent},
     release::{FetchError, Version, download},
 };
 use meh_proto::profile::Harness;
@@ -363,6 +363,16 @@ impl Installer {
         })
     }
 
+    fn old_one_of_yours(&self, of: Harness) -> Option<OldAgent> {
+        let own = self.yours(of)?;
+        let too_old_for = too_old_for(of, own.version);
+        (!too_old_for.is_empty()).then(|| OldAgent {
+            version: own.version.to_string(),
+            too_old_for: too_old_for.into_iter().map(str::to_owned).collect(),
+            update: own_agents::how_to_update(of, &own.path),
+        })
+    }
+
     fn settle(&self) {
         let ready = Harness::ALL
             .into_iter()
@@ -370,8 +380,12 @@ impl Installer {
         let ready: BTreeMap<_, _> = ready.collect();
         let versions = ready.iter().filter_map(|(of, program)| {
             let version = program.version?.to_string();
-            let is_own = program.is_own;
-            Some((*of, AgentVersion { version, is_own }))
+            let about = AgentVersion {
+                version,
+                is_own: program.is_own,
+                yours: self.old_one_of_yours(*of),
+            };
+            Some((*of, about))
         });
         let versions: BTreeMap<_, _> = versions.collect();
         self.now.send_if_modified(|now| {
@@ -1024,6 +1038,19 @@ mod tests {
             oldest(CODEX),
             "it's still yours to update"
         );
+        assert_eq!(bench.installer.old_one_of_yours(CODEX), None);
+        let ancient = Version::new(0, 149, 0);
+        bench.yours(ancient);
+        bench.installer.look_around().await;
+        let now = bench.installer.now();
+        let codex = &now.versions[&CODEX];
+        assert_eq!((codex.is_own, &*codex.version), (false, "0.200.0"));
+        let yours = codex.yours.as_ref().unwrap();
+        assert_eq!(
+            (&*yours.version, &*yours.update),
+            ("0.149.0", "codex update")
+        );
+        assert_eq!(yours.too_old_for, ["meh"]);
         let more = bench.installer.need(CODEX, NEWER).await.unwrap_err();
         assert_eq!(
             more.to_string(),

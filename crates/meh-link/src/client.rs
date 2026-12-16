@@ -5,6 +5,7 @@ use crate::{
     },
     keys::{DeviceKey, PublicKey, Purpose},
     pairing::{Bytes, Code, Fingerprint, Introduction, Joining, PairError},
+    release::Version,
     shared::State,
     tls,
 };
@@ -91,6 +92,7 @@ pub enum ClientError {
 
 type Result<T> = std::result::Result<T, ClientError>;
 
+pub const USER_AGENT: &str = "meh/";
 const CONNECT: Duration = Duration::from_secs(5);
 const SILENCE: Duration = Duration::from_secs(40);
 
@@ -108,6 +110,7 @@ pub async fn can_reach(addresses: &[String]) -> bool {
 fn http(tls: rustls::ClientConfig) -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .tls_backend_preconfigured(tls)
+        .user_agent(format!("{USER_AGENT}{}", Version::own()))
         .https_only(true)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())

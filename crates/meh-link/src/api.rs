@@ -114,6 +114,16 @@ pub struct Index {
     pub quotas: BTreeMap<ProfileId, Vec<Reading>>,
     #[serde(default)]
     pub sign_ins: BTreeMap<ConnectorId, ConnectorSignIn>,
+    #[serde(default)]
+    pub apps: BTreeMap<DeviceId, AppInfo>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppInfo {
+    pub online: bool,
+    pub seen_ms: u64,
+    pub release: String,
 }
 
 pub type Threads = BTreeMap<ThreadId, Listed>;
@@ -173,6 +183,15 @@ pub struct WorkerInfo {
 pub struct AgentVersion {
     pub version: String,
     pub is_own: bool,
+    pub yours: Option<OldAgent>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OldAgent {
+    pub version: String,
+    pub too_old_for: Vec<String>,
+    pub update: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -230,6 +249,10 @@ pub enum News {
     Worker {
         worker: DeviceId,
         info: Box<WorkerInfo>,
+    },
+    App {
+        app: DeviceId,
+        info: AppInfo,
     },
     Quota {
         profile: ProfileId,
