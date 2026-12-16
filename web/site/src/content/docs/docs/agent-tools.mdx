@@ -1,0 +1,64 @@
+---
+title: Agent tools
+description: What agents can ask of meh. Ask you something, hand work to another thread, show a result, open a pull request.
+---
+
+import Seq from "../../../drawings/Seq.astro";
+import Thread from "../../../drawings/Thread.astro";
+
+Every agent gets a few tools from meh. They're also there as the `meh` command inside a thread, for
+scripts.
+
+| Tool | Command | |
+| --- | --- | --- |
+| `ask_user` | `meh ask` | Ask you, and wait for the answer |
+| `notify` | `meh notify` | Leave a note in the conversation |
+| `show` | `meh show` | Show Markdown, a table, a chart or a page |
+| `preview` | `meh preview` | Open a web page in the Preview panel |
+| `pr_open` | `meh pr open` | Push, and open a [pull request](/docs/pull-requests/) |
+| `pr_status` | `meh pr status` | Read its checks and reviews |
+| `thread_start` | `meh thread start` | Hand work to a new thread |
+| `thread_send` | `meh thread send` | Send a thread a message |
+| `thread_wait` | `meh thread wait` | Wait until threads finish, or one needs you |
+| `thread_read` | `meh thread read` | Read a thread's latest messages |
+| `thread_list` | `meh thread list` | List threads in the project |
+| `thread_stop` | `meh thread stop` | Stop a thread it started |
+| `computers` | `meh computers` | List workers that could run a thread |
+
+## Asking you
+
+<Seq
+  actors={["Agent", "Worker", "You"]}
+  steps={[
+    { from: "Agent", to: "Worker", say: "<code>ask_user</code>" },
+    { from: "Worker", to: "You", say: "The question" },
+    { later: "Minutes or hours. Another thread gets the free place" },
+    { from: "You", to: "Worker", say: "Your answer" },
+    { from: "Worker", to: "Agent", say: "The answer. The same turn goes on" },
+  ]}
+/>
+
+<Thread name="question" alt="A thread that needs you: a question with three numbered choices, the first marked as Claude's pick." />
+
+## Handing work on
+
+A thread that another thread starts is a **subthread**.
+
+<Seq
+  actors={["Thread", "Worker", "Subthread"]}
+  steps={[
+    { at: "Thread", do: "Commits its work" },
+    { from: "Thread", to: "Worker", say: "<code>thread_start</code>" },
+    { from: "Worker", to: "Subthread", say: "A worktree from that commit, and the task" },
+    { at: "Subthread", do: "Works on its own" },
+    { from: "Subthread", to: "Thread", say: "“Finished: added 2 tests”" },
+  ]}
+  caption="It can run on another worker, such as one with a GPU. Its commits come back as a branch."
+/>
+
+A thread can have 6 subthreads going at once, and they can go 2 deep. Each project can change that.
+
+## Limits
+
+- An agent only sees threads in its own project.
+- A request always counts for the thread it comes from. Each has its own key, which meh gives it.

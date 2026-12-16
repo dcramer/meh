@@ -1,0 +1,30 @@
+---
+title: Where a thread runs
+description: How the gateway picks a worker for a new thread, and how tags and limits steer it.
+---
+
+import Picking from "../../../drawings/Picking.astro";
+
+You ask for one computer, for a tag, or for anywhere. The [gateway](/docs/gateway/) picks the worker
+once, when the thread starts.
+
+<Picking />
+
+1. **Fits:** it has the tag you asked for, and [may run the profile](/docs/profiles/).
+2. **Can have the project:** it has a checkout, or can clone it.
+3. **Online.**
+4. **Signed in** to the profile's account.
+
+Of those left, one with a checkout goes first, and then the one with the fewest threads running. If
+none are left, you're told why.
+
+## Tags
+
+| Every worker has | |
+| --- | --- |
+| Its system | `linux` or `mac` |
+| Its chip | `x86-64` or `arm64` |
+| `windows` | If it's in WSL |
+| `gpu` | If it has an NVIDIA card, or an AMD card with its compute driver. Not on a Mac |
+
+Add your own under **Settings > Devices**, such as `work`. A tag is one word.

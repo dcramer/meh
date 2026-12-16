@@ -1,0 +1,31 @@
+---
+title: When something's wrong
+description: What meh doctor checks, and what to do about the most common problems.
+---
+
+Run `meh doctor` on the computer with the problem. It says what's wrong and what to do.
+
+```text
+✓ atlas belongs to forge
+✓ mehd 0.1.0 is running
+✗ not connected to its gateway. Check that the gateway is on, and that
+  this computer is on the same network or tailnet
+✓ it starts by itself
+```
+
+## What you see
+
+| | Why | What to do |
+| --- | --- | --- |
+| **“atlas is offline”** | It's off, asleep, or can't reach the gateway | Wake it, then run `meh doctor` there |
+| **The app can't connect** | The gateway is off, or you're on another network | Turn on the gateway or your VPN |
+| **Offline after each restart** | Nothing starts mehd there | `meh start` |
+| **A thread won't start** | No worker fits | The message says why. See [Where a thread runs](/docs/placement/) |
+| **“meh stopped while this was running”** | mehd or the computer restarted | Send a message. The agent goes on where it left off |
+| **A thread is paused** | The account's limit ran out | Wait. It goes on by itself |
+| **The code doesn't work** | It was used, or is older than 10 minutes | Get a new one in **Settings > Devices**, or with `meh code` |
+
+## Asking for help
+
+**Settings > Devices > Copy debug report** collects what every computer finds, with the end of its log.
+Secrets, email addresses and your user name are taken out. Read it before you share it anyway.

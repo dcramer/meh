@@ -1,0 +1,55 @@
+---
+title: Gateway
+description: The one part of meh that listens. It lets devices in, keeps what they share, and passes everything between apps and workers.
+---
+
+import Gateway from "../../../drawings/Gateway.astro";
+import Seq from "../../../drawings/Seq.astro";
+
+The gateway is the only part that listens. Apps and [workers](/docs/worker/) connect to it, and
+never to each other. There's one, and the computer it's on is also a worker.
+
+<Gateway />
+
+| It does | It doesn't |
+| --- | --- |
+| [Let devices in](/docs/pairing/), and cut them off | Run agents |
+| Keep the [shared settings](/docs/shared-settings/) | Keep conversations. Workers do |
+| [Pick a worker](/docs/placement/) for each new thread | Move a thread to another worker |
+| Lend [keys](/docs/profiles/) to workers | Show a key to an app |
+
+## When a worker is offline
+
+A worker that's silent for 45 seconds counts as offline. Orders for it are refused at once:
+“atlas is offline”. Nothing waits in a queue, so a message can't surprise you hours later.
+
+The one exception is deleting a thread. That happens when the worker is back.
+
+## When the gateway is off
+
+Threads carry on, but no app can see or answer them. Workers keep trying to connect, at least every
+30 seconds, and then report the state of every thread. Nothing is missed.
+
+## Moving it to another computer
+
+<Seq
+  actors={["Old gateway", "New gateway", "Everyone else"]}
+  steps={[
+    { from: "Old gateway", to: "New gateway", say: "Can I reach you?" },
+    { at: "Old gateway", do: "Stops taking changes" },
+    { from: "Old gateway", to: "New gateway", say: "Everything it keeps" },
+    { from: "New gateway", to: "Old gateway", say: "“I'm the gateway now”" },
+    { at: "Old gateway", do: "Steps down" },
+    { from: "Old gateway", to: "Everyone else", say: "“It moved. Go there”, for 30 days" },
+  ]}
+  caption="If anything fails before the new one answers, nothing has changed."
+/>
+
+Threads stay on their workers. Start it in **Settings > Devices**, with **Make it the gateway…** under
+the other computer's **⋯**. Neither of the two may be running a thread.
+
+## Where it listens
+
+On port 7433, on the local network, [Tailscale](https://tailscale.com) and the computer itself. It
+never uses a public address unless you name one with
+[`meh gateway --listen`](/docs/command/).

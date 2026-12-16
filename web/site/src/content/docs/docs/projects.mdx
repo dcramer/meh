@@ -1,0 +1,45 @@
+---
+title: Projects
+description: A project is a git repository and its settings. How workers find it, and what you can set.
+---
+
+import Fan from "../../../drawings/Fan.astro";
+import Steps from "../../../drawings/Steps.astro";
+
+A project is a git repository and its settings. You set it up once, and every worker can use it.
+
+<Fan
+  from={["api", "Settings, on the gateway<br><code>github.com/acme/api</code>"]}
+  to={[
+    ["atlas", "Uses your checkout in <code>~/src/api</code>"],
+    ["forge", "Cloned it for its first thread"],
+    ["build-02", "Doesn't have it yet"],
+  ]}
+  caption="A checkout belongs to a project if both have the same remote."
+/>
+
+## What you can set
+
+| | |
+| --- | --- |
+| **Profiles** | Which ones may be used, and which is the default |
+| **Runs on** | [Where](/docs/placement/) new threads go |
+| **New worktrees** | [Files to copy, a setup script and a cleanup script](/docs/worktrees/) |
+| **Archiving** | [How long](/docs/threads/) finished threads stay |
+| **Subthreads** | [How many](/docs/agent-tools/) at once, and how deep |
+| **MCP servers** | [More tools](/docs/mcp/) for the agent |
+| **Reminders** | Notes for the agent about certain files |
+
+## Reminders
+
+A reminder is a pattern and a note. The agent gets the note right after it changes a file that fits,
+which is when it matters.
+
+<Steps
+  steps={[
+    ["You set", "<code>migrations/**</code> “Run make schema after changing these”"],
+    ["The agent edits", "<code>migrations/0042.sql</code>"],
+    ["It gets the note", "“Run make schema after changing these”"],
+    ["It runs", "<code>make schema</code>"],
+  ]}
+/>

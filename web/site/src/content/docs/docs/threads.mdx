@@ -1,0 +1,69 @@
+---
+title: Threads
+description: A thread is a numbered log. What's in it, what its marks mean, and how it ends.
+---
+
+import Log from "../../../drawings/Log.astro";
+import Mark from "../../../drawings/Mark.astro";
+import Steps from "../../../drawings/Steps.astro";
+import Thread from "../../../drawings/Thread.astro";
+
+A thread is one conversation with one agent, in [a folder of its own](/docs/worktrees/), on one
+[worker](/docs/worker/). It's kept as a log of events.
+
+<Log
+  events={[
+    [null, "Created", "Claude Code, on atlas"],
+    [null, "Your message", "“Bump sqlx to 0.9”"],
+    ["running", "Turn started", ""],
+    [null, "Step", "Edited <code>Cargo.toml</code>"],
+    [null, "Step", "Ran <code>cargo build</code>, which failed"],
+    ["needs-you", "Question", "“Your CI uses offline mode. Commit the query data?”"],
+    ["running", "Your answer", "“Yes”"],
+    [null, "Agent's message", "“Done. I opened a draft pull request.”"],
+    [null, "Pull request", "Draft #491"],
+    [null, "Turn finished", ""],
+  ]}
+  caption="An app that was away asks for everything after the last number it has."
+/>
+
+Only the worker writes in the log. If two apps answer the same question, the first one to arrive
+counts.
+
+## The marks
+
+| | | |
+| --- | --- | --- |
+| <Mark is="needs-you" /> | **Needs you** | The agent asked something |
+| <Mark is="running" /> | **Running** | A turn is going on |
+| <Mark is="paused" /> | **Paused** | The account's limit ran out |
+| <Mark is="failed" /> | **Failed** | The turn or a check failed, or a reviewer wants changes |
+| <Mark is="done" /> | **Done** | The pull request is merged |
+
+## When a limit runs out
+
+<Thread name="paused" alt="A paused thread. It says that it hit its 5-hour limit and picks up by itself at 17:00, with a link that says Don't resume." />
+
+If the agent doesn't say when its limit resets, the turn fails instead. meh never guesses a time.
+
+## How it ends
+
+<Steps
+  steps={[
+    ["Merged", "Or closed, or nothing in it"],
+    ["Archived", "Gone from the sidebar"],
+    ["Folder deleted", "A day later, <a href='/docs/worktrees/'>if nothing would be lost</a>"],
+  ]}
+/>
+
+| A thread with | Is archived |
+| --- | --- |
+| A merged pull request | After an hour |
+| A closed pull request | After 3 days |
+| No changes at all | After a day |
+| Changes, but no pull request | Never by itself. After a week, meh asks |
+
+Each project can change the first three. A thread that's running, paused, pinned, open in an app or
+waiting for you is left alone.
+
+Archived isn't gone. Send a message or choose **Restore**, and it's back, folder and all.

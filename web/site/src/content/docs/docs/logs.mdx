@@ -1,0 +1,46 @@
+---
+title: Logs and reports
+description: What meh writes down, how to send it to Sentry, and what's left out.
+---
+
+mehd writes what it does to `~/.meh/mehd.log`. It can also send errors, traces and logs to
+[Sentry](https://sentry.io).
+
+**Nothing is sent until you turn it on.**
+
+## One turn, one trace
+
+A trace follows a message across your computers:
+
+```text
+POST /v1/threads/{thread}        the app
+└─ POST /v1/threads/{thread}     the gateway
+   └─ thread/send                the worker
+      └─ invoke_agent Codex      the turn: model, tokens, how it ended
+         ├─ execute_tool Bash    what the agent did
+         └─ tools/call ask_user  what it asked of meh
+```
+
+The names are [OpenTelemetry's](https://opentelemetry.io/docs/specs/semconv/).
+
+## Turning it on
+
+| | |
+| --- | --- |
+| `MEH_SENTRY_DSN` | Where to report. Empty turns it off |
+| `"sentry_dsn"` in `~/.meh/meh.json` | The same for mehd, when it runs as a service |
+| `SENTRY_TRACES_SAMPLE_RATE` | How many traces to send, from 0 to 1. Usually all |
+| `MEH_LOG` | How much to log: `error`, `warn`, `info`, `debug` or `trace` |
+
+To look without sending anything anywhere, run `npx sentry local` and start mehd and the app with
+`SENTRY_SPOTLIGHT=1`. Everything then shows up on your own computer, messages included.
+
+## What's left out
+
+| Left out | Can be in there |
+| --- | --- |
+| What you and agents write, commands and their results | Names of files, branches and folders, in an error |
+| What agents and MCP servers print | The gateway's address on your network |
+| Your computer's name | Names of tools and models |
+
+To include messages, set `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true`.

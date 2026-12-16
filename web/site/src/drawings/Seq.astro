@@ -1,0 +1,65 @@
+---
+// Who says what to whom, from top to bottom. On a phone it's a list.
+//
+// A step is { from, to, say }, or { at, do } for something one of them does alone.
+// { later } is a pause in between.
+const { actors, steps, caption } = Astro.props;
+const place = (name) => {
+  const at = actors.indexOf(name);
+  if (at < 0) throw new Error(`There's no ${name} in this drawing`);
+  return at;
+};
+const rows = steps.map((step) => {
+  const [from, to] = [place(step.from ?? step.at ?? actors[0]), place(step.to ?? step.at ?? actors.at(-1))];
+  const kind = step.later ? "later" : step.at ? "alone" : from < to ? "right" : "left";
+  return { ...step, kind, style: `--a:${Math.min(from, to)};--b:${Math.max(from, to)}` };
+});
+---
+
+<figure class="drawing not-content seq" style={`--n:${actors.length}`}>
+  <div class="actors" aria-hidden="true">{actors.map((actor) => <b>{actor}</b>)}</div>
+  <div class="body">
+    {actors.map((_, at) => <i style={`--a:${at}`} />)}
+    <ol>
+      {rows.map((row) => (
+        <li class={row.kind} style={row.style}>
+          {row.later ? <span class="text">{row.later}</span> : (
+            <>
+              <span class="who">{row.at ?? <>{row.from} <span aria-hidden="true">→</span><span class="sr-only">to</span> {row.to}</>}</span>
+              <span class="text" set:html={row.say ?? row.do} />
+            </>
+          )}
+        </li>
+      ))}
+    </ol>
+  </div>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<style>
+  .actors { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); }
+  .actors b { justify-self: center; padding: 5px 13px; border-radius: 8px; background: var(--part); box-shadow: inset 0 0 0 1.5px var(--edge); text-align: center; }
+  .body { position: relative; padding: 14px 0 6px; }
+  .body > i { position: absolute; top: 0; bottom: 0; left: calc((var(--a) + 0.5) * 100% / var(--n)); width: 1px; background: var(--sl-color-gray-5); }
+  ol { position: relative; display: grid; gap: 11px; }
+  li { position: relative; margin-left: calc((var(--a) + 0.5) * 100% / var(--n)); width: calc((var(--b) - var(--a)) * 100% / var(--n)); text-align: center; }
+  .who { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .right, .left { padding: 0 12px 6px; border-bottom: 1.5px solid var(--sl-color-gray-4); }
+  .right .text, .left .text { display: inline-block; padding: 0 5px; background: var(--sl-color-bg); }
+  :is(.right, .left)::after { content: ""; position: absolute; bottom: -4.75px; width: 7px; height: 7px; border: solid var(--sl-color-gray-4); border-width: 1.5px 1.5px 0 0; }
+  .right::after { right: 1px; rotate: 45deg; }
+  .left::after { left: 1px; rotate: -135deg; }
+  .alone { margin-left: calc(var(--a) * 100% / var(--n) + 6px); width: calc(100% / var(--n) - 12px); }
+  .alone .text { display: inline-block; padding: 6px 11px; border-radius: 8px; background: var(--part); color: var(--sl-color-white); }
+  .later { margin: 0; width: 100%; }
+  .later .text { padding: 0 10px; background: var(--sl-color-bg); color: var(--sl-color-gray-3); }
+
+  @media (max-width: 40rem) {
+    .actors, .body > i, .left::after, .right::after { display: none; }
+    .body { padding: 0; }
+    ol { gap: 0; }
+    ol li { margin: 0; width: auto; padding: 8px 0 8px 14px; text-align: left; border: 0; border-left: 1.5px solid var(--sl-color-gray-5); }
+    .who { position: static; display: block; width: auto; height: auto; clip-path: none; font-weight: 600; color: var(--sl-color-white); }
+    .right .text, .left .text, .alone .text, .later .text { padding: 0; background: none; color: var(--sl-color-gray-2); }
+  }
+</style>

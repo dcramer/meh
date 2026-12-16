@@ -2,7 +2,10 @@ import starlight from "@astrojs/starlight";
 import { defineConfig } from "astro/config";
 import linksValidator from "starlight-links-validator";
 
+const page = (name) => `docs/${name}`;
+
 export default defineConfig({
+  devToolbar: { enabled: false },
   // Set `site: "https://meh.tools"` when the docs open. It adds a sitemap, so not before.
   integrations: [
     starlight({
@@ -15,11 +18,16 @@ export default defineConfig({
         { tag: "link", attrs: { rel: "icon", href: "data:," } },
       ],
       plugins: [linksValidator()],
-      // The plan for the rest is in docs/website-docs.md.
       sidebar: [
         { label: "Start", items: ["docs"] },
-        { label: "Components", items: ["docs/gateway", "docs/worker"] },
-        { label: "Reference", items: ["docs/api"] },
+        {
+          label: "Components",
+          items: ["gateway", "worker", "app", "mehd", "agents", "agent-tools", "mcp", "conversation"].map(page),
+        },
+        { label: "What they work with", items: ["threads", "worktrees", "projects", "profiles", "pull-requests"].map(page) },
+        { label: "How they connect", items: ["pairing", "shared-settings", "placement", "security"].map(page) },
+        { label: "Using meh", items: ["setup", "command", "trouble"].map(page) },
+        { label: "Reference", items: ["api", "logs"].map(page) },
       ],
     }),
   ],

@@ -1,0 +1,41 @@
+---
+title: Conversation
+description: How a thread's events become the conversation you read, and what a page inside it can and can't do.
+---
+
+import Thread from "../../../drawings/Thread.astro";
+
+The conversation is a thread's [log](/docs/threads/), drawn as a page. It has nothing of its own, so
+every app shows the same.
+
+<Thread name="finished" alt="A finished thread. Your message, the agent's reply, its steps summed up in a line, a subthread, an app with a small chart, and a draft pull request." />
+
+Steps are summed up in one line. **Show steps** has each command and its output.
+
+## What an agent can show
+
+| | |
+| --- | --- |
+| **Text** | Markdown, code, tables from CSV |
+| **Charts** | Lines and bars |
+| **Files** | Images, sound, and links to anything else |
+| **Pages** | HTML the agent wrote |
+| **Apps** | Pages from [MCP servers](/docs/mcp/), labelled with the server's name |
+
+## Pages are locked in
+
+Pages and apps come from somebody else, so each runs in a frame of its own.
+
+| It can | It can't |
+| --- | --- |
+| Draw, and react to clicks | Reach your files, or anything in meh |
+| Load from sites its MCP server named | Reach any other site |
+| Use its own server's tools | Use another server's |
+| Send a message as you, once you click | Send a form, or open a frame |
+
+The conversation itself never uses the network.
+
+## Secrets
+
+If you answer a question with something that looks like a key or a password, the app asks first. The
+agent would see it, and it would stay in the log.

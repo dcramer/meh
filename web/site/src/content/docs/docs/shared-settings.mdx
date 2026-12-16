@@ -1,0 +1,41 @@
+---
+title: Shared settings
+description: How projects, profiles and devices stay the same everywhere, and which change wins.
+---
+
+import Seq from "../../../drawings/Seq.astro";
+
+Projects, profiles and devices are the same everywhere. You change them in any app, and the
+[gateway](/docs/gateway/) passes them on.
+
+<Seq
+  actors={["An app", "Gateway", "All others"]}
+  steps={[
+    { at: "An app", do: "Rename api to backend" },
+    { from: "An app", to: "Gateway", say: "The new name, signed" },
+    { at: "Gateway", do: "Is it the newest?" },
+    { from: "Gateway", to: "All others", say: "The new settings" },
+  ]}
+/>
+
+Workers get all of it each time they connect, so they never have to ask.
+
+## Which change wins
+
+Each setting counts by itself. If you change a project's name on one laptop and its script on
+another, you get both. If two apps change the same setting, the newest wins:
+
+| Project name | When | |
+| --- | --- | --- |
+| backend, from the laptop | 10:02 | |
+| server, from the desktop | 10:05 | **Wins,** even if it arrives first |
+
+- A change from a clock that's more than 5 minutes ahead is refused.
+- Removing something is final.
+
+`meh audit` on the gateway shows who changed what.
+
+## What isn't in here
+
+[Keys and secrets](/docs/profiles/) are only on the gateway. [Threads](/docs/threads/) are only on
+their workers.

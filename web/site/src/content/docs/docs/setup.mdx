@@ -1,0 +1,43 @@
+---
+title: Set up
+description: Where to put the gateway, and how to add computers and apps.
+---
+
+import Ways from "../../../drawings/Ways.astro";
+
+Install the app. It asks where your agents should run, and that's where your
+[gateway](/docs/gateway/) will be.
+
+<Ways />
+
+You can [move it](/docs/gateway/#moving-it-to-another-computer) later.
+
+## On another computer
+
+The app shows a command. Run it there, and paste the link it prints back into the app.
+
+```sh
+curl -fsSL https://meh.tools/install | sh -s -- --gateway --code K7Q4M2
+```
+
+Both have to reach each other, on the same network or through a VPN such as
+[Tailscale](https://tailscale.com).
+
+## On Windows
+
+The app runs on Windows, and agents run in WSL. Install that first, with `wsl --install`, and open meh
+again. The app does the rest.
+
+## Add more
+
+Under **Settings > Devices**:
+
+| | |
+| --- | --- |
+| **Add a computer** | Gives you a command to run there |
+| **Add another app** | Gives you a link. In the other app, choose **I already have a gateway** and paste it |
+
+## What a worker needs
+
+macOS or Linux, and git 2.20 or newer. For pull requests, also GitHub's
+[`gh`](https://cli.github.com), signed in. meh brings the agents. `meh doctor` checks all of it.

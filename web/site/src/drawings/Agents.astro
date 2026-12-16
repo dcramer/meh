@@ -1,0 +1,21 @@
+---
+// Two agents that say different things, and one list of events.
+import Arrow from "./Arrow.astro";
+---
+
+<figure class="drawing not-content agents">
+  <div class="box"><b>Claude Code</b><span>One process per thread</span></div>
+  <div class="box"><b>Codex</b><span>One process per thread</span></div>
+  <Arrow /><Arrow />
+  <div class="box"><b>Claude adapter</b><span>Uses the Agent SDK</span></div>
+  <div class="box"><b>Codex adapter</b><span>Uses <code>codex app-server</code></span></div>
+  <Arrow /><Arrow />
+  <div class="box main"><b>Events</b><span>The same for both. Past this point, nothing in meh needs to know which agent it is</span></div>
+</figure>
+
+<style>
+  .agents { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; text-align: center; }
+  .box { display: grid; gap: 2px; align-content: start; }
+  .main { grid-column: 1 / -1; }
+  .agents :global(.arrow) { justify-self: center; rotate: 90deg; margin: 11px 0; }
+</style>

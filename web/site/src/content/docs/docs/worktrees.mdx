@@ -1,0 +1,41 @@
+---
+title: Worktrees
+description: How each thread gets a folder and a branch, how that's made ready, and when it's deleted.
+---
+
+import Branches from "../../../drawings/Branches.astro";
+import Steps from "../../../drawings/Steps.astro";
+
+Each thread works in its own git worktree: a separate folder, on a separate branch. So threads don't
+get in each other's way, or in yours.
+
+<Branches />
+
+| | |
+| --- | --- |
+| **Branch** | `meh/`, then the thread's title |
+| **Folder** | `~/.meh/worktrees/`, then the project and the title |
+| **Port** | A free one for each thread, in `PORT`, so two dev servers don't collide |
+
+## Making it ready
+
+<Steps
+  steps={[
+    ["Fetch", "The newest main branch"],
+    ["Branch", "And a folder for it"],
+    ["Copy", "Files git doesn't have, such as <code>.env</code>"],
+    ["Script", "Such as <code>npm ci</code>"],
+    ["Agent", "Starts working"],
+  ]}
+/>
+
+You choose the files and the script in the [project](/docs/projects/). If the script fails, the agent
+is told, and can fix it.
+
+## Deleting it
+
+A folder goes a day after its thread is archived, or sooner if a worker has more than 20. It stays if
+it has changes that aren't committed, or commits that aren't pushed or merged.
+
+The project's cleanup script runs first. The branch stays, and meh remembers the last commit. That's
+how a restored thread gets its folder back.

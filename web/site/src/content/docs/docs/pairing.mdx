@@ -1,0 +1,39 @@
+---
+title: Pairing
+description: How a new app or computer is let in, how it signs in after that, and how it's removed.
+---
+
+import Seq from "../../../drawings/Seq.astro";
+
+A device can only connect after you pair it, with a code from your
+[gateway](/docs/gateway/). That goes for apps and [workers](/docs/worker/) alike.
+
+<Seq
+  actors={["You", "New device", "Gateway"]}
+  steps={[
+    { from: "Gateway", to: "You", say: "A code: <code>K7Q4M2</code>" },
+    { from: "You", to: "New device", say: "Type it, or paste the link" },
+    { from: "New device", to: "Gateway", say: "Proves it knows the code, and shows its key" },
+    { from: "Gateway", to: "New device", say: "Proves it too, and shows its own" },
+    { later: "From now on they know each other by their keys" },
+  ]}
+  caption="The code itself is never sent, so nobody listening in can use it."
+/>
+
+| A code | |
+| --- | --- |
+| Works | Once, for 10 minutes |
+| Allows | 5 tries |
+| Comes from | **Settings > Devices**, or `meh code` on the gateway |
+
+## Signing in
+
+A paired device proves that it has its key, and gets a pass for 10 minutes. It asks for a new one by
+itself. All of this is encrypted, and a device talks to no other gateway than its own.
+
+## Removing a device
+
+It's cut off at once, for good. To let it back in, pair it again. It then counts as a new device.
+
+If a laptop with only the app is stolen, that's enough. A worker also has threads and sign-ins of its
+own, so change those too.

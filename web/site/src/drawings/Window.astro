@@ -1,0 +1,60 @@
+---
+// The app's window, roughly.
+import Mark from "./Mark.astro";
+const threads = [
+  ["needs-you", "Bump sqlx to 0.9"],
+  ["running", "Fix login race"],
+  ["paused", "Settings redesign"],
+  ["done", "Rename the flag"],
+];
+---
+
+<figure class="drawing not-content window">
+  <div class="main">
+    <div class="side">
+      <p class="label">api</p>
+      {threads.map(([mark, title], at) => <p class:list={["row", at === 1 && "on"]}><Mark is={mark} /><span>{title}</span></p>)}
+    </div>
+    <div class="talk">
+      <b>Fix login race</b>
+      <p>Make refresh single-flight, and add a test.</p>
+      <p class="quiet">Read 3 files, edited refresh.rs</p>
+      <p class="quiet">Running cargo test</p>
+      <p class="type">Reply</p>
+    </div>
+    <div class="panel">
+      <p class="on">Changes</p><p>Terminal</p><p>Preview</p><p>Files</p><p>Usage</p><p>Info</p>
+    </div>
+  </div>
+  <ul>
+    <li><b>Sidebar</b> Every thread, by project</li>
+    <li><b>Conversation</b> The thread that's open</li>
+    <li><b>Panel</b> Tools on the thread's worker</li>
+  </ul>
+</figure>
+
+<style>
+  .main, .drawing ul { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr) minmax(0, 0.7fr); }
+  .drawing .main { border-radius: 11px; overflow: hidden; box-shadow: 0 0 0 1.5px var(--edge); }
+  .main > div { padding: 14px; }
+  .side, .panel { background: var(--sl-color-bg-sidebar); }
+  .side { display: grid; gap: 2px; align-content: start; }
+  .label { padding: 0 8px 4px; }
+  .row { display: flex; gap: 8px; align-items: center; padding: 4px 8px; border-radius: 6px; }
+  .row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .on { background: var(--pick); color: var(--sl-color-white); }
+  .talk { display: grid; gap: 7px; align-content: start; }
+  .quiet { color: var(--sl-color-gray-3); }
+  .type { margin-top: 14px; padding: 9px 12px; border-radius: 8px; background: var(--part); color: var(--sl-color-gray-4); }
+  .panel { display: grid; gap: 2px; align-content: start; }
+  .panel p { padding: 4px 8px; border-radius: 6px; }
+  .drawing ul { margin-top: 12px; color: var(--sl-color-gray-3); }
+  .drawing ul li { padding: 0 14px; }
+  .drawing ul b { display: block; }
+  @media (max-width: 40rem) {
+    .main { grid-template-columns: minmax(0, 1fr); }
+    .panel { display: flex; flex-wrap: wrap; }
+    .drawing ul { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+    .drawing ul li { padding: 0; }
+  }
+</style>

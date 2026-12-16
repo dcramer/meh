@@ -1,62 +1,59 @@
 ---
 title: What meh is
-description: The parts meh is made of, what each one does, and how a message gets from you to an agent and back.
+description: The parts meh is made of, the words it uses, and what happens to one message.
 ---
 
 import Parts from "../../../drawings/Parts.astro";
+import Seq from "../../../drawings/Seq.astro";
 
 meh runs coding agents, Claude Code and Codex, on your own computers. You follow and answer them
-from a desktop app. It has three parts: a gateway, workers and apps.
+from a desktop app.
 
 <Parts />
 
 ## The parts
 
-| Part | What it does | How many |
+| | | How many |
 | --- | --- | --- |
-| [**Gateway**](/docs/gateway/) | The only part that listens. It decides who gets in, keeps what's shared, such as projects and profiles, and passes messages between apps and workers | One |
-| [**Worker**](/docs/worker/) | Runs threads. It owns their conversations, their folders and the agents working on them. It connects to the gateway | One on every computer |
-| **App** | Shows threads and sends what you type. It holds nothing that matters, so closing it stops nothing | As many as you like |
+| [**App**](/docs/app/) | Shows threads and sends what you type. Closing it stops nothing | Any number |
+| [**Gateway**](/docs/gateway/) | Lets devices in, keeps settings, passes everything on | One |
+| [**Worker**](/docs/worker/) | Runs threads: their conversations, folders and agents | One per computer |
 
-The gateway and the worker aren't separate programs. Both are roles of **mehd**, the program that
-runs in the background on each computer. Every mehd is a worker, and one of them is the gateway as
-well. With a single computer, that one mehd is both.
+The gateway and the worker are two roles of one program, [**mehd**](/docs/mehd/). Every mehd is a
+worker. One of them is the gateway too. The app's settings call a worker a computer.
 
-In the app's settings a worker is simply called a computer.
-
-## What they work with
+## The words
 
 | | |
 | --- | --- |
-| **Project** | A git repository. Workers can each have a checkout of it |
-| **Thread** | One conversation with one agent, in its own git worktree. It belongs to one worker for good |
-| **Profile** | An agent and the account it uses |
-| **Turn** | The agent's work between your message and the moment it stops |
-| **Event** | One thing that happened in a thread, such as a message or a finished step. A thread is a numbered list of them |
-| **Tag** | A word on a worker, such as `linux` or `gpu`, so a thread can ask for a kind of computer |
+| [**Project**](/docs/projects/) | A git repository and its settings |
+| [**Profile**](/docs/profiles/) | An agent and the account it uses |
+| [**Thread**](/docs/threads/) | One conversation with one agent, in a folder of its own |
+| **Turn** | The agent's work from your message until it stops |
+| **Event** | One thing that happened in a thread. A thread is a numbered list of them |
+| **Tag** | A word on a worker, such as `linux` or `gpu` |
 
-## One message, end to end
+## One message, start to finish
 
-1. You press Enter. The app sends the message to the gateway over HTTPS.
-2. The gateway checks that the app is allowed in, looks up which worker has the thread, and sends
-   the message down that worker's connection. If the worker isn't connected, it refuses.
-3. The worker writes the message in the thread's log as its next event. From here on it can't get
-   lost, and the app is told so.
-4. The worker starts the agent in the thread's worktree, or wakes the one that's there, and gives
-   it the message.
-5. The agent talks to its model, reads and edits files, and runs commands. The worker turns all of
-   that into events and logs them too.
-6. The events go up to the gateway, and from there to every app that has the thread open.
+<Seq
+  actors={["App", "Gateway", "Worker", "Agent"]}
+  steps={[
+    { from: "App", to: "Gateway", say: "“Fix the login bug”" },
+    { from: "Gateway", to: "Worker", say: "Passes it on" },
+    { at: "Worker", do: "Writes it in the log" },
+    { from: "Worker", to: "Agent", say: "Starts a turn" },
+    { at: "Agent", do: "Reads, edits, runs" },
+    { from: "Agent", to: "Worker", say: "What it did" },
+    { at: "Worker", do: "Logs each step" },
+    { from: "Worker", to: "Gateway", say: "New events" },
+    { from: "Gateway", to: "App", say: "New events" },
+  ]}
+  caption="Once it's in the log, a message can't get lost."
+/>
 
-## Where the edges are
+## What to know first
 
-**Agents aren't locked in.** They run without asking for permission, and there's no sandbox yet. A
-worktree keeps an agent's changes apart from yours, but the agent can do anything on that computer
-that your user can.
-
-**There's no server of ours in between.** Workers talk to your gateway, and the agents talk to
-Anthropic or OpenAI as they always do. meh itself goes online for updates, for the agents it
-installs, and for GitHub.
-
-**Not built yet:** a phone app, agents other than these two, search in old conversations, plugins
-made by others, and a second gateway. Workers run on macOS and Linux, and on Windows in WSL.
+- **There's no sandbox.** An agent can do anything on that computer that your user can. See
+  [Security](/docs/security/).
+- **There's no server of ours in between.** Agents talk to Anthropic and OpenAI as they always do.
+- **Not built yet:** a phone app, other agents, search in old conversations, and a second gateway.

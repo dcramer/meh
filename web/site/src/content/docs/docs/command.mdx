@@ -1,0 +1,54 @@
+---
+title: The meh command
+description: Everything the meh command does, on a computer and inside a thread.
+---
+
+`meh` comes with [mehd](/docs/mehd/), on every worker.
+
+## On a computer
+
+| | |
+| --- | --- |
+| `meh gateway` | Make this computer the [gateway](/docs/gateway/) |
+| `meh join [address]` | Join a gateway, as a [worker](/docs/worker/) |
+| `meh code` | A code for one more app or computer |
+| `meh audit` | What each device did, newest last |
+| `meh start` | Start mehd, or restart it |
+| `meh stop` | Stop mehd until you start it |
+| `meh doctor` | Check that everything works |
+| `meh reset` | Leave the gateway |
+| `meh uninstall` | Remove meh. Your threads stay unless you say otherwise |
+
+`meh code` and `meh audit` only work on the gateway.
+
+| Option | |
+| --- | --- |
+| `meh gateway --listen 10.8.0.2` | Listen on this address instead of the usual ones |
+| `meh join --code K7Q4M2` | Use the code the app shows. Works with `meh gateway` too |
+| `meh audit --limit 200` | More lines. Usually 50 |
+| `meh doctor --report` | A report to share, without secrets |
+| `meh reset --yes` | Don't ask first |
+
+## Inside a thread
+
+These act for the thread they're run in. [Agent tools](/docs/agent-tools/) says what each one does.
+
+```sh
+meh ask "Which branch?" -c main -c release --pick 1
+meh notify "Tests pass, starting on the docs"
+meh show results.csv --title "Before and after"
+meh preview http://localhost:$PORT
+
+meh pr open --title "Fix login race" --body "…"
+meh pr status
+
+meh thread start "Write a race test" --on gpu
+meh thread wait <thread>
+meh thread read <thread>
+meh thread send <thread> "Use the new helper"
+meh thread stop <thread>
+meh thread list --project
+meh computers --tag gpu
+```
+
+Pull requests open as drafts, unless you add `--ready`.

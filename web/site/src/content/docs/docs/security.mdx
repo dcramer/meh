@@ -1,0 +1,42 @@
+---
+title: Security
+description: Who trusts whom, what an agent can reach, and what goes out to the internet.
+---
+
+import Trust from "../../../drawings/Trust.astro";
+
+:::caution[There's no sandbox]
+Agents run without asking, and can do anything on their worker that your user can. If a web page or
+an issue tricks one, so can whoever wrote it.
+:::
+
+<Trust />
+
+## What that means
+
+| If this is taken over | It can reach |
+| --- | --- |
+| An agent | Everything your user can there: files, sign-ins, borrowed keys |
+| An app | Every thread, and through agents every worker |
+| The gateway | Everything |
+
+A worktree keeps changes apart. It isn't a wall.
+
+## What you can do
+
+- Give a worker its own user, or its own virtual machine, with only what it needs.
+- Keep accounts on the computers they belong to, by [limiting profiles to a tag](/docs/profiles/).
+- Protect your main branch on GitHub.
+- [Remove](/docs/pairing/) devices you no longer use.
+- Look at what each device did, with `meh audit` on the gateway.
+
+## What goes online
+
+| | To |
+| --- | --- |
+| Your conversations and code | Anthropic or OpenAI, from the agents themselves |
+| Pushes and pull requests | GitHub, through `git` and `gh` |
+| Updates, and installing agents | meh.tools, and where the agents come from |
+| Errors and traces | Nobody, [unless you turn it on](/docs/logs/) |
+
+There's no account with us, and none of your data passes through a server of ours.

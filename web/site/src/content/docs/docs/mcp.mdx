@@ -1,0 +1,39 @@
+---
+title: MCP servers
+description: How a project's MCP servers are started, who holds their secrets, and how their apps get into the conversation.
+---
+
+import Seq from "../../../drawings/Seq.astro";
+
+A [project](/docs/projects/) can list MCP servers. The worker starts them for each thread, next to
+the agent, and stands in between.
+
+<Seq
+  actors={["Agent", "Worker", "MCP server"]}
+  steps={[
+    { from: "Agent", to: "Worker", say: "Use this tool" },
+    { from: "Worker", to: "MCP server", say: "Passes it on, with the secrets" },
+    { from: "MCP server", to: "Worker", say: "The result, and maybe an app" },
+    { at: "Worker", do: "Shows you the app" },
+    { from: "Worker", to: "Agent", say: "The result" },
+  ]}
+/>
+
+An **app** is a small page that comes with a tool, such as a chart you can click.
+[Conversation](/docs/conversation/) has a picture of one.
+
+## Two kinds
+
+| | You enter | Secrets go in |
+| --- | --- | --- |
+| **A command** | `npx -y linear-mcp` | Its environment |
+| **An address** | `https://mcp.example.com` | Its headers |
+
+You set a secret once. The gateway keeps it, and lends it to the workers that need it.
+
+## Good to know
+
+- Tools that are only for an app are hidden from the agent.
+- A server gets two minutes to start, because it may have to be downloaded first.
+- When you change the list, a thread gets it the next time its agent starts.
+- Servers that need you to sign in through a browser don't work yet.

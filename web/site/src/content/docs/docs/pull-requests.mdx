@@ -1,0 +1,47 @@
+---
+title: Pull requests
+description: How a thread's work reaches GitHub, how meh follows it, and when the agent is woken.
+---
+
+import Seq from "../../../drawings/Seq.astro";
+
+A thread has at most one open pull request. The agent opens it, and the worker follows it.
+
+<Seq
+  actors={["Agent", "Worker", "GitHub"]}
+  steps={[
+    { from: "Agent", to: "Worker", say: "<code>pr_open</code>" },
+    { from: "Worker", to: "GitHub", say: "Pushes, and opens a draft" },
+    { from: "Worker", to: "GitHub", say: "“Any news?” Every minute" },
+    { from: "GitHub", to: "Worker", say: "A check failed" },
+    { from: "Worker", to: "Agent", say: "Wakes it, with what failed" },
+    { from: "Agent", to: "Worker", say: "<code>pr_open</code> again" },
+    { from: "Worker", to: "GitHub", say: "Pushes the fix" },
+    { later: "You merge it" },
+    { from: "GitHub", to: "Worker", say: "Merged" },
+    { at: "Worker", do: "Archives the thread an hour later" },
+  ]}
+/>
+
+While checks are running, it asks every 20 seconds. GitHub never has to reach your computers.
+
+## What wakes the agent
+
+| News | |
+| --- | --- |
+| A check failed | Wakes it, up to 3 times in a row. After that it waits for you |
+| A review, a comment, a conflict | Noted in the conversation. The agent hears of it with your next message |
+
+## What you can do from the app
+
+The **Changes** panel has the pull request with its checks, reviews and comments. There you can comment,
+mark it ready, approve someone else's, merge it the way the repository usually does, or ask the
+agent to fix what's failing.
+
+## Signing in
+
+meh uses GitHub's own `gh` on the thread's worker. Sign in once per worker, with `gh auth login` or
+under **Settings > GitHub**.
+
+Agents are kept from pushing to the main branch. It catches mistakes, but it isn't a lock. For that,
+protect the branch on GitHub.

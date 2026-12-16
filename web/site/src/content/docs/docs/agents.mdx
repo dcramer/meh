@@ -1,0 +1,33 @@
+---
+title: Agents
+description: How meh runs Claude Code and Codex, how they differ, and what it changes about them.
+---
+
+import Agents from "../../../drawings/Agents.astro";
+
+meh runs the real Claude Code and Codex. For each there's an **adapter**, which starts the agent and
+turns what it says into events.
+
+<Agents />
+
+## How they differ
+
+| | Claude Code | Codex |
+| --- | --- | --- |
+| A message during a turn | Waits until the turn ends | Goes in right away |
+| Sign in with ChatGPT | No | Yes |
+
+## What meh changes
+
+| | |
+| --- | --- |
+| **Permissions** | Agents never ask. Everything is allowed, and [there's no sandbox](/docs/security/) |
+| **Questions** | They use meh's [`ask_user`](/docs/agent-tools/), so any app can answer |
+| **Worktrees** | meh makes them. Claude Code's own are turned off, and so is its plan mode |
+| **Tools** | They get [meh's tools](/docs/agent-tools/) and the project's [MCP servers](/docs/mcp/) |
+
+The repository's own files still count, such as `CLAUDE.md` and `AGENTS.md`.
+
+## Which version
+
+meh installs its own copies, at versions it was tested with. The ones you installed aren't touched.

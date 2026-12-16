@@ -1,0 +1,29 @@
+---
+// Three places for the gateway.
+const ways = [
+  { name: "This computer", at: [["Your laptop", ["App", "Gateway + worker"]]], text: "The simplest. Threads stop when it sleeps." },
+  { name: "Another computer", at: [["Your laptop", ["App"]], ["Home server", ["Gateway + worker"]]], text: "Threads carry on when your laptop sleeps." },
+  { name: "Windows", at: [["Your PC", ["App"]], ["WSL, on the same PC", ["Gateway + worker"]]], text: "Threads stop when the PC sleeps." },
+];
+---
+
+<figure class="drawing not-content ways">
+  {ways.map(({ name, at, text }) => (
+    <div class="way">
+      <b>{name}</b>
+      <div class="places">
+        {at.map(([place, parts]) => <div class="place main"><p class="label">{place}</p>{parts.map((part) => <p class="part">{part}</p>)}</div>)}
+      </div>
+      <p>{text}</p>
+    </div>
+  ))}
+</figure>
+
+<style>
+  .ways { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+  .way { display: grid; grid-template-rows: auto 1fr auto; gap: 8px; }
+  .places { display: grid; gap: 8px; align-content: start; }
+  .place { display: grid; gap: 6px; align-content: start; padding: 10px 12px; border-radius: 9px; }
+  .part { padding: 6px 10px; border-radius: 6px; background: var(--part); color: var(--sl-color-white); }
+  @media (max-width: 40rem) { .ways { grid-template-columns: minmax(0, 1fr); gap: 24px; } }
+</style>

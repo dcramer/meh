@@ -1,0 +1,44 @@
+---
+title: Profiles
+description: A profile is an agent and the account it uses. Where each kind of sign-in is kept, and who gets to use it.
+---
+
+import Kept from "../../../drawings/Kept.astro";
+import Seq from "../../../drawings/Seq.astro";
+
+A profile is an agent and the account it uses, such as “Claude, with your work account”. Each thread
+uses one.
+
+## Three kinds of account
+
+| | Set up | What's left on it |
+| --- | --- | --- |
+| **The agent's own sign-in** | On each worker | Shown, if the agent says |
+| **API key** | Once | Not known |
+| **Sign in with ChatGPT**, for Codex | Once | Not known |
+
+meh makes a profile by itself for each account that's already signed in on a worker.
+
+## Where sign-ins are kept
+
+<Kept />
+
+A worker is only lent what it can use: keys of profiles that may run there, and secrets of projects
+it can have. In settings you see an API key's last four characters, and never the rest.
+
+<Seq
+  actors={["OpenAI", "Gateway", "Worker"]}
+  steps={[
+    { from: "Gateway", to: "OpenAI", say: "Renews your sign-in" },
+    { from: "OpenAI", to: "Gateway", say: "A pass for one hour" },
+    { from: "Gateway", to: "Worker", say: "Lends the pass" },
+    { at: "Worker", do: "Runs Codex" },
+  ]}
+  caption="With Sign in with ChatGPT, the sign-in itself never leaves the gateway."
+/>
+
+## Keeping accounts apart
+
+- **Limit a profile to a tag,** and it only runs on workers with that tag. So a work account stays on
+  work computers.
+- **Reserve a computer for its tags,** and it only runs profiles limited to one of them.

@@ -1,0 +1,65 @@
+---
+title: mehd
+description: The program behind the gateway and the workers. What it starts, where it keeps things, and how it updates.
+---
+
+import Steps from "../../../drawings/Steps.astro";
+
+mehd is the program that runs in the background on each of your computers. It's a
+[worker](/docs/worker/) everywhere, and the [gateway](/docs/gateway/) on one of them.
+
+## What it starts
+
+```text
+mehd
+├─ node claude.mjs        one helper for all Claude threads
+│  ├─ claude              a thread
+│  └─ claude              another thread
+├─ codex app-server       a Codex thread
+├─ zsh                    a terminal you opened
+└─ npx some-mcp-server    a project's MCP server
+```
+
+All of it runs as your user. mehd refuses to run as root.
+
+## What it keeps
+
+```text
+~/.meh
+├─ meh.json         which gateway it belongs to
+├─ device.key       proves which device this is
+├─ threads.db       every thread's log
+├─ worktrees/       a folder per thread
+├─ repositories/    projects it cloned itself
+├─ agents/          its own Claude Code, Codex and Node
+├─ accounts/        sign-ins made in meh
+├─ mehd.log
+│
+├─ gateway.db       only on the gateway: settings, thread list, who did what
+└─ secrets.json     only on the gateway: keys and secrets
+```
+
+If the gateway's folder is lost, so are your settings and keys. Threads are still on their workers.
+
+## Updates
+
+<Steps
+  steps={[
+    ["Found", "The gateway looks every 6 hours"],
+    ["Checked", "Only a signed release is taken"],
+    ["Passed on", "Workers take the gateway's version"],
+    ["Restarted", "Once no turn is running, or after a day"],
+  ]}
+/>
+
+It never goes back to an older version.
+
+## Starting and stopping
+
+| | |
+| --- | --- |
+| **Linux** | systemd starts it |
+| **macOS** | launchd starts it |
+| **Neither** | Run `meh start` after each restart |
+
+`meh stop` stops it, and every agent with it.

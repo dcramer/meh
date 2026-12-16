@@ -1,0 +1,23 @@
+---
+// One thing, and what comes of it in several places. Everything is [name, details].
+import Arrow from "./Arrow.astro";
+const { from, to, caption } = Astro.props;
+---
+
+<figure class="drawing not-content fan">
+  <div class="box main"><b>{from[0]}</b><span set:html={from[1]} /></div>
+  <Arrow />
+  <div class="to">{to.map(([name, text]) => <div class="box"><b>{name}</b><span set:html={text} /></div>)}</div>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<style>
+  .fan { display: grid; grid-template-columns: minmax(0, 1fr) 34px minmax(0, 1.2fr); gap: 0 14px; align-items: center; }
+  .box { display: grid; gap: 2px; }
+  .to { display: grid; gap: 8px; }
+  figcaption { grid-column: 1 / -1; }
+  @media (max-width: 40rem) {
+    .fan { grid-template-columns: minmax(0, 1fr); }
+    .fan :global(.arrow) { justify-self: center; margin: 16px 0; }
+  }
+</style>

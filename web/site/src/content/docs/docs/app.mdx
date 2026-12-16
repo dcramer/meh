@@ -1,0 +1,53 @@
+---
+title: App
+description: What the desktop app shows, what it keeps, and where its side panel really runs.
+---
+
+import Window from "../../../drawings/Window.astro";
+
+The app shows threads and sends what you type. It talks only to the [gateway](/docs/gateway/).
+You can have several, all with the same threads.
+
+<Window />
+
+## What it keeps
+
+| On this computer only | Never |
+| --- | --- |
+| Drafts, and which thread was open | Conversations |
+| How the window looks | API keys and sign-ins |
+| Which gateway it belongs to, and its own key | |
+
+So a lost laptop loses no work. Remove it under **Settings > Devices** on another app, and it's cut off
+at once.
+
+## The panel
+
+Its tools run on the thread's worker. The app only draws them.
+
+| | |
+| --- | --- |
+| **Changes** | What the thread changed, and its [pull request](/docs/pull-requests/) |
+| **Terminal** | A shell in the thread's folder. Every app sees the same screen |
+| **Preview** | A web page, such as the thread's dev server |
+| **Files** | The thread's folder |
+| **Usage** | What the thread has used, and what's left on the account |
+| **Info** | Branch, folder, worker and model |
+
+## Notifications
+
+You get one when a thread needs you, fails or finishes. It goes to the app you used last. Subthreads
+only send one for a question.
+
+## Keys
+
+With **⌘** on a Mac and **Ctrl** elsewhere:
+
+| | |
+| --- | --- |
+| **N** | New thread |
+| **Shift+N** | Next thread that needs you |
+| **K** | Jump to a thread |
+| **[** and **]** | Back and forward |
+| **\\** | Show or hide the sidebar |
+| **,** | Settings |

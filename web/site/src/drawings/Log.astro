@@ -1,0 +1,26 @@
+---
+// A thread as its log. Each event is [mark, what it is, details].
+import Mark from "./Mark.astro";
+const { events, caption } = Astro.props;
+---
+
+<figure class="drawing not-content log">
+  <ol class="box">
+    {events.map(([mark, name, text], at) => (
+      <li><span class="n">{at + 1}</span><Mark is={mark} /><b>{name}</b><span class="text" set:html={text} /></li>
+    ))}
+  </ol>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<style>
+  .drawing ol { padding: 8px 14px; }
+  li { display: grid; grid-template-columns: 1.4em 14px 10.5em minmax(0, 1fr); gap: 0 10px; align-items: baseline; padding: 5px 0; }
+  li + li { border-top: 1px solid var(--sl-color-gray-5); }
+  li :global(.mark) { align-self: center; }
+  .n { text-align: right; font-family: var(--sl-font-mono); color: var(--sl-color-gray-4); }
+  @media (max-width: 40rem) {
+    li { grid-template-columns: 1.4em 14px minmax(0, 1fr); }
+    .text { grid-column: 3; }
+  }
+</style>
