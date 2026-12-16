@@ -20,7 +20,7 @@ says what's built, what was seen working, and where the code differs from the no
 | [`web/conversation`](web/conversation) | The conversation, as a web page the app shows |
 | [`web/site`](web/site) | [meh.tools](https://meh.tools) and its docs, as static pages for Vercel |
 | [`agents`](agents) | The agents mehd installs, pinned by checksum, and the way to Claude Code |
-| [`api.md`](web/site/src/content/docs/docs/api.md) | The gateway's API, for your own client. It's a page of the docs |
+| [`api.mdx`](web/site/src/content/docs/docs/api.mdx) | The gateway's API, for your own client. It's a page of the docs |
 | [`docs/telemetry.md`](docs/telemetry.md) | Traces, logs and errors, and how to see them with `sentry local` |
 | [`docs/motion.md`](docs/motion.md) | How meh moves, its small words, and a gallery of both |
 

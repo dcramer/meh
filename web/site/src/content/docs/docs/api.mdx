@@ -3,17 +3,31 @@ title: The gateway's API
 description: Everything an app can ask of a gateway, for writing your own client.
 ---
 
-What the desktop app and the `meh` command use to talk to a gateway, and what your own
-client can use too. [Gateway](/docs/gateway/) says what one is.
+import Seq from "../../../drawings/Seq.astro";
 
-The types are in meh's source, in `crates/meh-link/src/api.rs` and `crates/meh-proto`. Where
-this page and the types differ, the types are right. `crates/meh-client` is a complete client in
+This is what the desktop app uses to talk to a [gateway](/docs/gateway/), and what your own client can
+use too.
+
+<Seq
+  actors={["Your client", "Gateway"]}
+  steps={[
+    { from: "Your client", to: "Gateway", say: "<code>/v1/pair</code>, once" },
+    { from: "Your client", to: "Gateway", say: "<code>/v1/token</code>, every 10 minutes" },
+    { from: "Gateway", to: "Your client", say: "<code>/v1/news</code>: everything, then each change" },
+    { from: "Gateway", to: "Your client", say: "<code>/v1/threads/…/events</code>: one thread, as it happens" },
+    { from: "Your client", to: "Gateway", say: "<code>/v1/threads/…</code>: send, answer, stop" },
+  ]}
+/>
+
+The types are in [`api.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-link/src/api.rs)
+and [`meh-proto`](https://github.com/dcramer/meh/tree/main/crates/meh-proto). Where this page and
+the types differ, the types are right.
+[`meh-client`](https://github.com/dcramer/meh/tree/main/crates/meh-client) is a complete client in
 Rust.
 
-A gateway understands apps one release older than itself. For that to work both ways:
-
-- Ignore fields, events and news you don't know. New ones appear between releases.
-- Requests under `/link/` are for [workers](/docs/worker/). They aren't part of this API.
+A gateway understands apps one release older than itself. For that to work both ways, ignore fields,
+events and news you don't know. Requests under `/link/` are for [workers](/docs/worker/), and aren't
+part of this API.
 
 ## The basics
 
@@ -76,7 +90,7 @@ Send the token as `Authorization: Bearer …` with everything below. It lasts 10
 
 ## Everything at a glance
 
-`GET /v1/index` is one `Index`: the shared state, every thread's summary, what each computer
+`GET /v1/index` is one `Index`: the shared settings, every thread's summary, what each computer
 says about itself, and each profile's limits.
 
 `GET /v1/news` streams the same as server-sent events, one JSON object in each. The first is
@@ -85,7 +99,7 @@ everything you had. After it:
 
 | `news` | Has |
 | --- | --- |
-| `state` | `state`, `newest`: all of the shared state |
+| `state` | `state`, `newest`: all of the shared settings |
 | `thread` | `thread`, `listed`: a thread is new or changed |
 | `thread_gone` | `thread` |
 | `worker` | `worker`, `info`: a computer came, went, or changed |
@@ -125,8 +139,8 @@ from 1 with no gaps, so ask again with `after` set to the last `seq` you have.
 | `gone` | The thread was deleted |
 
 An event has `seq`, `at_ms`, `kind`, and that kind's fields. The kinds are in
-`crates/meh-proto/src/event.rs`, and what messages are made of is in
-`content.rs` next to it.
+[`event.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-proto/src/event.rs), and what messages are made of is in
+[`content.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-proto/src/content.rs).
 
 `GET /v1/threads/{thread}/blobs/{blob}` gives the bytes of anything too large for an event.
 A blob never changes. Agents make them, so never trust one as a page of your own.
@@ -151,7 +165,7 @@ A blob never changes. Agents make them, so never trust one as a page of your own
 
 ## Settings
 
-`POST /v1/changes` takes a list of signed changes to the shared state: projects, profiles
+`POST /v1/changes` takes a list of signed changes to the shared settings: projects, profiles
 and devices. Each is `{"change", "signature"}`. `change` is JSON **as a string**, because the
 signature covers its exact bytes:
 
@@ -160,7 +174,7 @@ signature covers its exact bytes:
 ```
 
 Sign `meh change v1`, a zero byte, and the string. Every kind of change is an `Op` in
-`crates/meh-link/src/shared.rs`.
+[`shared.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-link/src/shared.rs).
 
 The newest change to a thing wins, whatever order they arrive in. So your stamp has to be
 newer than `newest` in the index: use the later of your clock and its `ms`, and if that's its
@@ -174,25 +188,32 @@ newer than `newest` in the index: use the later of your clock and its `ms`, and 
 ## Computers
 
 `POST /v1/workers/{worker}` asks a computer for something that isn't about a thread: which
-repositories and accounts it has, an account's models, usage, a debug report, a sign-in,
-adding or removing an agent, or trying an API key. The gateway keeps a key that works, and
-lends it to the computers its profile may run on, which hold it in memory. The requests are
-`WorkerCommand` in `api.rs`.
+repositories and accounts it has, usage, a debug report, adding or removing an agent. The requests are
+`WorkerCommand` in [`api.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-link/src/api.rs).
 
-`POST /v1/projects/{project}/secrets` `{"name", "value"}` sets a secret for one of the
-project's MCP servers. The gateway keeps it the same way. An empty value forgets it. Nothing
-gives keys or secrets back to an app.
+## Keys and secrets
 
-`POST /v1/chatgpt` starts "Sign in with ChatGPT" for a Codex profile, and
-`POST /v1/chatgpt/finish` ends it with what the browser came back with. The gateway keeps
-the sign-in and renews it.
+You can set these, but nothing gives them back. The gateway keeps them, and lends each to the workers
+that may use it.
 
-`POST /v1/gateway` `{"to"}` makes another computer the gateway. It answers when that's done,
-with `{"gateway", "key", "name", "addresses", "certificate"}`. You get the same as `moved`
-if you missed it. Go on there with the device ID and key you have, and accept only that
-certificate. Before you ask, see if you can connect to it: the worker command `could_host`
-says where it would be, and listens there for 20 seconds.
+| Request | |
+| --- | --- |
+| `POST /v1/workers/{worker}` with `set_key` | Tries an API key on that computer, and keeps it if it works |
+| `POST /v1/projects/{project}/secrets` `{"name", "value"}` | Sets a secret for one of the project's MCP servers. An empty value forgets it |
+| `POST /v1/chatgpt` | Starts “Sign in with ChatGPT” for a Codex profile |
+| `POST /v1/chatgpt/finish` | Ends it, with what the browser came back with |
 
-`GET /v1/terminals/{terminal}` streams a terminal's output as `{"at", "bytes"}`, where `at`
-counts bytes from its start. Open it, then ask for what's there so far with the worker
-command `terminal` and `{"action": "read"}`, and skip chunks from before that.
+## Moving the gateway
+
+1. Send the worker command `could_host`. It says where the new gateway would be, and listens there
+   for 20 seconds, so you can see if you can connect.
+2. Send `POST /v1/gateway` `{"to"}`. When it's done you get
+   `{"gateway", "key", "name", "addresses", "certificate"}`. If you missed it, `moved` has the same.
+3. Go on there with the device ID and key you have. Accept only that certificate.
+
+## Terminals
+
+1. Open `GET /v1/terminals/{terminal}`. It streams `{"at", "bytes"}`, where `at` counts bytes from
+   the terminal's start.
+2. Ask for what's there so far, with the worker command `terminal` and `{"action": "read"}`.
+3. Skip chunks from before that.

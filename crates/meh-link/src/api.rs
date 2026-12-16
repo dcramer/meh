@@ -1,7 +1,7 @@
 //! What apps say to a gateway, and gateways to workers.
 //!
 //! The first half is meh's public API (GW25): it's documented in
-//! `web/site/src/content/docs/docs/api.md`, and a gateway keeps understanding apps one
+//! `web/site/src/content/docs/docs/api.mdx`, and a gateway keeps understanding apps one
 //! release older. The second half is internal, but still tolerates one release of
 //! difference (ON6). So new fields need a default, and nothing refuses fields it doesn't
 //! know.
