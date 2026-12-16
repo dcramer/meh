@@ -271,6 +271,7 @@ pub fn name_for(harness: Harness, account: &Account, state: &State) -> String {
         Account::ApiKey { ends, .. } => format!("key {ends}"),
         Account::AgentPlatform { project, .. } => project.clone(),
         Account::ChatGpt { .. } => "ChatGPT plan".into(),
+        Account::OnDevice { .. } => crate::words::account(harness, account),
     };
     format!("{agent} ({about})")
 }

@@ -43,7 +43,7 @@ impl Start {
             let place = place.or_else(|| places.iter().find(may)).or(places.first());
             place.map(|place| Where::Computer { id: place.worker })
         });
-        let allowed = allowed(index, project);
+        let allowed = place::allowed(&index.state, project);
         let ready = |id: &ProfileId| {
             let on = on.as_ref().unwrap_or(&Where::Anywhere);
             place::pick(index, project, *id, on).is_ok()
@@ -499,7 +499,7 @@ pub fn candidates(
     on: Option<&Where>,
     now: u64,
 ) -> (Vec<Candidate>, usize) {
-    let allowed = allowed(index, project);
+    let allowed = place::allowed(&index.state, project);
     let hidden = index.state.profiles.len() - allowed.len();
     let last = recent::profile(index, project);
     let mut candidates: Vec<_> = allowed
@@ -529,16 +529,6 @@ pub fn candidates(
             .then(b.room.rank().total_cmp(&a.room.rank()))
     });
     (candidates, hidden)
-}
-
-fn allowed(index: &Index, project: ProjectId) -> Vec<ProfileId> {
-    index
-        .state
-        .profiles
-        .keys()
-        .copied()
-        .filter(|id| place::allows(&index.state, project, *id))
-        .collect()
 }
 
 pub fn needs_sign_in(index: &Index, profile: ProfileId) -> bool {
@@ -932,6 +922,37 @@ mod tests {
             notice(&bench.index, project, &start(Where::Anywhere, home)),
             None
         );
+    }
+
+    #[test]
+    fn a_first_thread_isnt_billed_when_a_plan_could_run_it() {
+        let mut bench = Bench::new();
+        bench.index.workers.clear();
+        bench.index.threads.clear();
+        let project = bench.project;
+        let [billed, plan] = [1, 2].map(|n| add_profile(&mut bench, n, &format!("p{n}")));
+        let profile = bench.index.state.profiles.get_mut(&billed).unwrap();
+        profile.account = Account::on_device("bedrock");
+        let both = WorkerInfo {
+            online: true,
+            projects: [project].into(),
+            profiles: [billed, plan].into(),
+            ..WorkerInfo::default()
+        };
+        let worker = add_computer(&mut bench, "atlas", both.clone());
+        let first = |bench: &Bench| Start::usual(&bench.index, project, None).profile;
+        assert_eq!(first(&bench), Some(plan));
+
+        let only_billed = WorkerInfo {
+            profiles: [billed].into(),
+            ..both.clone()
+        };
+        bench.index.workers.insert(worker, only_billed);
+        assert_eq!(first(&bench), Some(billed), "the plan isn't there");
+
+        bench.index.workers.insert(worker, both);
+        started(&mut bench, project, billed, worker);
+        assert_eq!(first(&bench), Some(billed), "it's what you used last");
     }
 
     #[test]

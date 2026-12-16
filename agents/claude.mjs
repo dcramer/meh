@@ -95,16 +95,22 @@ function steering(thread) {
   };
 }
 
-function environment({ claude, config_dir, api_key, env }) {
+const SIGNS_IN = /^CLAUDE_CODE_(USE_|SKIP_\w+_AUTH$|OAUTH_|API_KEY_|CLIENT_)/;
+
+function environment({ claude, config_dir, as_it_is, api_key, env }) {
   const result = { ...process.env, ...env };
+  const inClaudeCode = 'CLAUDECODE' in result;
   for (const name of Object.keys(result)) {
+    if (as_it_is && (!inClaudeCode || SIGNS_IN.test(name))) continue;
     if (name === 'CLAUDECODE' || name.startsWith('CLAUDE_CODE_')) delete result[name];
   }
-  delete result.ANTHROPIC_API_KEY;
-  delete result.ANTHROPIC_AUTH_TOKEN;
+  if (!as_it_is) {
+    delete result.ANTHROPIC_API_KEY;
+    delete result.ANTHROPIC_AUTH_TOKEN;
+  }
   if (api_key) {
     result.ANTHROPIC_API_KEY = api_key;
-  } else {
+  } else if (!as_it_is) {
     result.CLAUDE_CODE_ARTIFACT = '1';
     result.CLAUDE_CODE_ARTIFACT_AUTO_OPEN = '0';
     result.CLAUDE_CODE_ARTIFACT_COMMENTS_AUTOREACT = '0';
@@ -242,7 +248,8 @@ const methods = {
         systemPrompt: system,
         tools: [],
         mcpServers: {},
-        settingSources: [],
+        settingSources: sign_in.as_it_is ? ['user'] : [],
+        settings: sign_in.as_it_is ? { disableAllHooks: true } : undefined,
         strictMcpConfig: true,
         maxTurns: 1,
         persistSession: false,

@@ -1430,6 +1430,10 @@ may, and lends it out:
 - Claude subscriptions stay on each computer because
   [Anthropic's rules](https://code.claude.com/docs/en/legal-and-compliance) don't let other
   programs store them or pass them on. meh runs Claude Code's own sign-in and never sees the result.
+- Those rules also say that the program can't be modified, and that none of its ways of signing in may
+  be taken away. So meh asks Claude Code twice who it is: once with only its subscription, and once
+  with nothing removed. What the second finds, such as Amazon Bedrock or a key, is an account of that
+  device. Codex is asked the same way.
 - "Sign in with ChatGPT" is OpenAI's way in for
   [open-source apps that run on your own computers](https://developers.openai.com/siwc/token-sharing-open-source.md).
   It doesn't say how much of the plan is left. Codex's own sign-in does.

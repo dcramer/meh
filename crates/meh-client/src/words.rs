@@ -156,6 +156,7 @@ pub fn account(harness: Harness, account: &Account) -> String {
         Account::AgentPlatform { project, location } => {
             format!("Agent Platform, {project} in {location}")
         }
+        Account::OnDevice { way } => way_name(way),
         Account::ApiKey { organization, ends } => {
             let key = if ends.is_empty() {
                 "API key".into()
@@ -177,8 +178,23 @@ pub fn signed_in(harness: Harness, found: &Account) -> String {
         Account::Subscription { email: None, .. } if harness == Harness::Antigravity => {
             "Signed in with Google".to_owned()
         }
+        Account::OnDevice { way } => format!("Uses {}", way_name(way)),
         other => format!("Signed in as {}", account(harness, other)),
     }
+}
+
+fn way_name(way: &str) -> String {
+    let name = match way {
+        "bedrock" => "Amazon Bedrock",
+        "vertex" => "Google Cloud",
+        "foundry" => "Microsoft Foundry",
+        "anthropicAws" => "Claude Platform on AWS",
+        "gateway" => "your organization's gateway",
+        "/login managed key" => "Anthropic Console",
+        "apiKey" => "Codex's own API key",
+        variable => return format!("{variable} on the device"),
+    };
+    name.to_owned()
 }
 
 fn plan_name(plan: &str) -> String {
@@ -246,9 +262,8 @@ pub const CHATGPT_USAGE: &str = "https://chatgpt.com/settings/usage";
 
 impl Room {
     pub fn of(profile: &Profile, readings: &[Reading], now: u64) -> Self {
-        match profile.account {
-            Account::ApiKey { .. } | Account::AgentPlatform { .. } => return Self::PerUse,
-            Account::ChatGpt { .. } | Account::Subscription { .. } => {}
+        if profile.account.pays_per_use() {
+            return Self::PerUse;
         }
         Self::tightest(readings.iter().filter(|r| is_general(r)), now)
     }
@@ -353,6 +368,22 @@ mod tests {
             account,
             group: None,
         }
+    }
+
+    #[test]
+    fn a_device_says_what_its_agent_already_uses() {
+        let claude = |way: &str| account(Harness::ClaudeCode, &Account::on_device(way));
+        assert_eq!(claude("bedrock"), "Amazon Bedrock");
+        assert_eq!(claude("/login managed key"), "Anthropic Console");
+        assert_eq!(
+            claude("ANTHROPIC_API_KEY"),
+            "ANTHROPIC_API_KEY on the device"
+        );
+        let found = Account::on_device("bedrock");
+        assert_eq!(
+            signed_in(Harness::ClaudeCode, &found),
+            "Uses Amazon Bedrock"
+        );
     }
 
     #[test]

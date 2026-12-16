@@ -158,14 +158,17 @@ pub fn spawn(
         .args(meh.map(Meh::hooks).unwrap_or_default())
         .args(more)
         .envs(meh.map(|meh| &meh.environment).into_iter().flatten())
-        .env_remove("OPENAI_API_KEY")
-        .env_remove("CODEX_API_KEY")
         .current_dir(folder)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0)
         .kill_on_drop(true);
+    if !sign_in.as_it_is {
+        command
+            .env_remove("OPENAI_API_KEY")
+            .env_remove("CODEX_API_KEY");
+    }
     if let Some(home) = &sign_in.home {
         command.env("CODEX_HOME", home);
     }
@@ -230,18 +233,23 @@ pub fn server_name(as_codex_knows_it: &str) -> &str {
     name.unwrap_or(as_codex_knows_it)
 }
 
-pub async fn account(peer: &Peer) -> Result<Option<Account>> {
+pub async fn account(peer: &Peer, sign_in: &SignIn) -> Result<Option<Account>> {
     let reply = peer.request("account/read", json!({})).await?;
-    let account = &reply["account"];
+    Ok(read_account(&reply["account"], sign_in.as_it_is))
+}
+
+fn read_account(account: &Value, as_it_is: bool) -> Option<Account> {
     let text = |key: &str| account[key].as_str().map(str::to_owned);
-    Ok(match account["type"].as_str() {
+    match account["type"].as_str() {
+        Some("chatgpt") if as_it_is => None,
+        Some(way) if as_it_is => Some(Account::on_device(way)),
         Some("chatgpt") => Some(Account::Subscription {
             email: text("email"),
             plan: text("planType"),
         }),
         Some(_) => Some(Account::unknown_key()),
         None => None,
-    })
+    }
 }
 
 pub async fn models(peer: &Peer) -> Result<Vec<Model>> {
@@ -631,6 +639,16 @@ impl Pump {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_codex_saved_itself_belongs_to_the_device() {
+        let key = json!({"type": "apiKey"});
+        assert_eq!(read_account(&key, true), Some(Account::on_device("apiKey")));
+        assert_eq!(read_account(&key, false), Some(Account::unknown_key()));
+        let plan = json!({"type": "chatgpt", "email": "dana@acme.dev", "planType": "pro"});
+        assert_eq!(read_account(&plan, true), None, "that's the usual sign-in");
+        assert_eq!(read_account(&json!(null), true), None);
+    }
     use tokio::io::{
         AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf,
         duplex, split,
@@ -872,7 +890,7 @@ mod tests {
         let _process = Process::new(child);
         let (peer, _incoming) = rpc::connect(stdout, stdin);
         initialize(&peer, None).await.unwrap();
-        assert!(account(&peer).await.unwrap().is_some());
+        assert!(account(&peer, &SignIn::default()).await.unwrap().is_some());
         let models = models(&peer).await.unwrap();
         assert_eq!(
             models.iter().filter(|m| m.is_default).count(),

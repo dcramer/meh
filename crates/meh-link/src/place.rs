@@ -148,6 +148,13 @@ pub fn sign_in_at(index: &Index, project: ProjectId, on: &Where) -> Option<Devic
     })
 }
 
+pub fn allowed(state: &State, project: ProjectId) -> Vec<ProfileId> {
+    let all = state.profiles.keys().copied();
+    let mut allowed: Vec<_> = all.filter(|id| allows(state, project, *id)).collect();
+    allowed.sort_by_key(|id| state.profiles[id].account.pays_per_use());
+    allowed
+}
+
 pub fn pick(
     index: &Index,
     project: ProjectId,

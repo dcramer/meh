@@ -178,8 +178,11 @@ And before anybody uses it:
 - Decide if releases can report to a Sentry project of meh's. With its DSN in the
   `MEH_SENTRY_DSN` variable, meh asks people once and [sends nothing](docs/telemetry.md)
   before they say yes. Without it, meh never asks. That project should store no IP addresses.
-- Find out if Anthropic's terms allow Claude subscriptions through the Agent SDK. API keys work
-  either way.
+- Ask Anthropic if an app like meh may start people's own Claude Code through the Agent SDK, with
+  their own subscription. meh does what its [terms](https://code.claude.com/docs/en/legal-and-compliance)
+  say about running Claude Code: the program is unmodified, every way of signing in works, and signing
+  in is Anthropic's own flow. But the Agent SDK's page says that apps need approval to offer claude.ai
+  login. API keys work either way.
 
 What can be built where:
 

@@ -6,8 +6,9 @@ description: How meh runs Claude Code, Codex and Antigravity, how they differ, a
 import Agents from "../../../drawings/Agents.astro";
 import Source from "../../../drawings/Source.astro";
 
-meh runs the real Claude Code, Codex and Antigravity. For each there's an **adapter**, which starts
-the agent and turns what it says into events.
+meh runs the real Claude Code, Codex and Antigravity, just as their makers publish them. It never
+changes the programs. For each there's an **adapter**, which starts the agent and turns what it says
+into events.
 
 <Agents />
 
@@ -28,7 +29,22 @@ restart, a pause or a week.
 | **A message during a turn** | Goes in after the tool calls that are running | The same | Goes in at once, and stops what it was doing |
 | **One sign-in for every device** | An API key | ChatGPT, or an API key | A Gemini API key |
 | **A sign-in per device** | A Claude subscription | Its own | A Google account, or Agent Platform |
+| **What's set up on the device** | Any way Claude Code has: a key, the Console, Amazon Bedrock, Google Cloud, Microsoft Foundry | A key you gave Codex | |
 | **Limits** | Shown | Shown | Only once one is reached |
+
+## Signing in is between you and the agent
+
+To sign in to a subscription, meh runs the agent's own command, such as `claude auth login`. You sign in
+on its maker's page. If that page ends with a code, meh hands the code to the command and doesn't keep
+it. The agent keeps the sign-in, and meh never reads it. You can also run the command yourself, in a
+terminal on that device.
+
+If Claude Code or Codex is set up there in another way, meh offers that as an account too. Then the
+agent runs with your settings as they are, and meh takes no way of signing in away from it.
+
+mehd runs as a service, so it doesn't see what your shell's profile exports. Put variables such as
+`CLAUDE_CODE_USE_BEDROCK` under `env` in `~/.claude/settings.json`, where Claude Code finds them
+however it's started.
 
 :::caution[Antigravity with a Google account]
 Google's forum has told people that using a Google account's quota in other software risks a
@@ -53,7 +69,7 @@ login is left alone.
 | **Worktrees** | meh makes them. Claude Code's own are turned off, and so is its plan mode |
 | **Tools** | They get [meh's tools](/docs/agent-tools/) and the project's [connectors](/docs/mcp/), and [none from their own settings](/docs/mcp/#agents-only-get-whats-here), except in Antigravity |
 | **Hooks** | Antigravity gets a small plugin of meh's, in `~/.gemini/config/plugins/meh`. It does nothing when you use `agy` yourself, and goes when no profile uses Antigravity |
-| **API keys** | One in your shell, such as `ANTHROPIC_API_KEY`, is hidden from the agent. Otherwise it would quietly pay for a thread that should use your subscription |
+| **API keys** | A thread only uses its profile's account. A key in your shell, such as `ANTHROPIC_API_KEY`, never quietly pays for one that should use your subscription. To use that key, pick its own profile |
 
 The repository's own files still count, such as `CLAUDE.md` and `AGENTS.md`.
 

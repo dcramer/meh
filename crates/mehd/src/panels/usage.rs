@@ -99,7 +99,10 @@ async fn view(context: &Context<'_>) -> Result<View, String> {
             Account::AgentPlatform { project, .. } => {
                 format!("${dollars:.2}, billed to {project} on Google Cloud.")
             }
-            Account::Subscription { .. } | Account::ChatGpt { .. } => format!(
+            account if account.pays_per_use() => {
+                format!("${dollars:.2}, billed to the account this device uses.")
+            }
+            _ => format!(
                 "${dollars:.2} at API prices, as reported by the agent. Not billed: this profile \
                  uses a subscription."
             ),

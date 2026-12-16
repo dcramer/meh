@@ -63,6 +63,7 @@ fn account(account: &Account) -> String {
         Account::AgentPlatform { project, .. } => {
             [Some("Agent Platform".to_owned()), Some(project.clone())]
         }
+        Account::OnDevice { way } => [Some(format!("{way}, as set up on the device")), None],
     };
     let parts: Vec<_> = parts.into_iter().flatten().collect();
     if parts.is_empty() {

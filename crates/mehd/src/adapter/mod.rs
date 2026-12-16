@@ -127,6 +127,7 @@ pub struct SignIn {
     pub api_key: Option<String>,
     pub plan: Option<Plan>,
     pub cloud: Option<Cloud>,
+    pub as_it_is: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

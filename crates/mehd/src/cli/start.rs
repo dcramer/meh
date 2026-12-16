@@ -87,15 +87,13 @@ fn project_here(reach: &Reach) -> Result<ProjectId> {
 }
 
 fn usual_profile(index: &Index, project: ProjectId) -> Result<ProfileId> {
-    let state = &index.state;
-    let allowed = || {
-        let all = state.profiles.keys().copied();
-        all.filter(|id| place::allows(state, project, *id))
-    };
+    let allowed = place::allowed(&index.state, project);
     let is_ready = |id: &ProfileId| place::pick(index, project, *id, &Where::Anywhere).is_ok();
-    let usual = recent::profile(index, project).or_else(|| allowed().find(is_ready));
+    let usual = recent::profile(index, project)
+        .or_else(|| allowed.iter().copied().find(is_ready))
+        .or(allowed.first().copied());
     let none = || Problem::from("this project has no profile yet").hint("add one in the meh app");
-    usual.or_else(|| allowed().next()).ok_or_else(none)
+    usual.ok_or_else(none)
 }
 
 fn read_place(reach: &Reach, wanted: &str) -> Result<Where> {

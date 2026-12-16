@@ -83,15 +83,27 @@ impl Agent for Echo {
     }
 }
 
-struct Echoes;
+fn echo() -> Reply<'static, Running> {
+    let (say, outputs) = mpsc::unbounded_channel();
+    Box::pin(async { Ok((Box::new(Echo(say)) as Box<dyn Agent>, outputs)) })
+}
+
+#[derive(Default)]
+struct Echoes {
+    way: Mutex<Option<&'static str>>,
+}
 
 impl Launcher for Echoes {
     fn launch(&self, _: Launch) -> Reply<'_, Running> {
-        let (say, outputs) = mpsc::unbounded_channel();
-        Box::pin(async { Ok((Box::new(Echo(say)) as Box<dyn Agent>, outputs)) })
+        echo()
     }
     fn set_profile(&self, _: ProfileId, _: Harness, _: SignIn) {}
     fn inspect<'a>(&'a self, harness: Harness, sign_in: &'a SignIn) -> Reply<'a, Inspected> {
+        if sign_in.as_it_is {
+            let way = *self.way.lock().unwrap();
+            let way = way.filter(|_| harness == Harness::ClaudeCode);
+            return Box::pin(async move { Ok((way.map(Account::on_device), vec![])) });
+        }
         if let Some(Cloud { project, location }) = sign_in.cloud.clone() {
             if project == "not-yours" {
                 return Box::pin(async { Err("permission denied".to_owned()) });
@@ -126,8 +138,8 @@ impl Launcher for Echoes {
 struct Stocked(Mutex<install::Agents>);
 
 impl Launcher for Stocked {
-    fn launch(&self, launch: Launch) -> Reply<'_, Running> {
-        Echoes.launch(launch)
+    fn launch(&self, _: Launch) -> Reply<'_, Running> {
+        echo()
     }
     fn set_profile(&self, _: ProfileId, _: Harness, _: SignIn) {}
     fn agents(&self) -> Option<install::Agents> {
@@ -137,8 +149,11 @@ impl Launcher for Stocked {
         self.0.lock().unwrap().installed.insert(harness);
         Box::pin(async { Ok(()) })
     }
-    fn inspect<'a>(&'a self, harness: Harness, _: &'a SignIn) -> Reply<'a, Inspected> {
+    fn inspect<'a>(&'a self, harness: Harness, sign_in: &'a SignIn) -> Reply<'a, Inspected> {
         assert!(self.0.lock().unwrap().installed.contains(&harness));
+        if sign_in.as_it_is {
+            return Box::pin(async { Ok((None, vec![])) });
+        }
         let account = Account::Subscription {
             email: Some("dana@acme.dev".into()),
             plan: None,
@@ -218,6 +233,7 @@ struct Net {
     dir: PathBuf,
     gateway: Gateway,
     address: String,
+    echoes: Arc<Echoes>,
 }
 
 impl Net {
@@ -237,6 +253,7 @@ impl Net {
             dir,
             gateway,
             address: listening[0].to_string(),
+            echoes: Arc::default(),
         }
     }
 
@@ -259,7 +276,7 @@ impl Net {
         let home = self.dir.join(name);
         std::fs::create_dir_all(&home).unwrap();
         let store = Store::open(&home.join("threads.db")).unwrap();
-        let launcher = Arc::new(Echoes);
+        let launcher = self.echoes.clone();
         let worker = Worker::start(store, launcher.clone()).unwrap();
         Desk::new(own, Home(home), worker, launcher).unwrap()
     }
@@ -1817,6 +1834,44 @@ async fn a_dead_sign_in_leaves_the_device_until_you_sign_in_again() {
     .await;
     assert_eq!(desk.look_for_accounts().await.len(), 1);
     until(&mut news, &mut index, is_here).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_an_agent_already_uses_on_a_device_is_an_account_too() {
+    let remote = remote_in(Net::new().await).await;
+    let (mut news, mut index) = remote.ready().await;
+    let (desk, echoes) = (&remote.desk, &remote.net.echoes);
+    let plan = desk.look_for_accounts().await;
+    assert_eq!(plan.len(), 1, "only the plan: {plan:?}");
+
+    *echoes.way.lock().unwrap() = Some("bedrock");
+    let found = desk.look_for_accounts().await;
+    let account = Account::on_device("bedrock");
+    let both: Vec<_> = found.iter().map(|its| its.account.clone()).collect();
+    assert_eq!(both, [plan[0].account.clone(), account.clone()]);
+
+    let id = ProfileId::made_at(9);
+    let harness = Harness::ClaudeCode;
+    let profile = Op::Profile {
+        id,
+        harness,
+        account,
+    };
+    change(&remote.app, [profile]).await;
+    let is_here = |index: &Index| index.workers[&remote.worker].profiles.contains(&id);
+    until(&mut news, &mut index, is_here).await;
+    let info = &index.workers[&remote.worker];
+    assert!(info.profiles.contains(&remote.profile), "the plan stays");
+    assert!(!info.sign_outs.contains_key(&id), "meh didn't sign it in");
+
+    desk.sign_in_changed(id, false);
+    until(&mut news, &mut index, |index| !is_here(index)).await;
+    desk.look_for_accounts().await;
+    until(&mut news, &mut index, is_here).await;
+
+    *echoes.way.lock().unwrap() = None;
+    assert_eq!(desk.look_for_accounts().await, plan);
+    until(&mut news, &mut index, |index| !is_here(index)).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

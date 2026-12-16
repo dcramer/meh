@@ -89,7 +89,7 @@ if [ "$command" = test ]; then
   else
     echo 'skipped the browser tests, which need Chrome. CHROME can say where it is'
   fi
-  node --test scripts/licenses/licenses.test.mjs scripts/install.test.mjs scripts/clean.test.mjs
+  node --test scripts/licenses/licenses.test.mjs scripts/install.test.mjs scripts/clean.test.mjs agents/claude.test.mjs
   node scripts/licenses/licenses.mjs --check
   cargo test --locked --workspace --exclude meh-app
   [ "$system" = mac ] || pkg-config --exists webkit2gtk-4.1 || fail "the app's tests need ./dev setup first"

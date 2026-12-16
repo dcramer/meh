@@ -3,7 +3,6 @@ use meh_link::api::{Index, UsedTurn};
 use meh_proto::{
     event::Usage,
     id::{ProfileId, ThreadId},
-    profile::Account,
 };
 use std::{cmp::Reverse, collections::BTreeMap};
 
@@ -61,12 +60,8 @@ pub fn used<'a>(
             *day += tokens;
         }
     }
-    let is_billed = index.state.profiles.get(&id).is_some_and(|profile| {
-        matches!(
-            profile.account,
-            Account::ApiKey { .. } | Account::AgentPlatform { .. }
-        )
-    });
+    let its = index.state.profiles.get(&id);
+    let is_billed = its.is_some_and(|profile| profile.account.pays_per_use());
     let mut heaviest: Vec<_> = by_thread
         .into_iter()
         .filter_map(|(thread, (tokens, project))| {
@@ -98,7 +93,7 @@ mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
     use meh_link::shared::Profile;
-    use meh_proto::profile::Harness;
+    use meh_proto::profile::{Account, Harness};
 
     const NOW: u64 = 1_797_300_000_000;
 

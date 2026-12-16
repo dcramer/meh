@@ -235,7 +235,7 @@ impl Agents {
                 let (_process, peer, _incoming) = self.spare_codex(sign_in, true).await?;
                 let read = async {
                     codex_session::initialize(&peer, sign_in.api_key.as_deref()).await?;
-                    let account = codex_session::account(&peer).await?;
+                    let account = codex_session::account(&peer, sign_in).await?;
                     Ok::<_, codex_session::SessionError>((
                         account,
                         codex_session::models(&peer).await?,
@@ -478,6 +478,9 @@ impl Launcher for Agents {
             SignIn {
                 api_key: Some(_), ..
             } => format!("Enter a new API key for {agent}"),
+            SignIn { as_it_is: true, .. } => {
+                format!("{agent} couldn't sign in the way {device} is set up. Fix that there")
+            }
             _ => format!("Sign in to {agent} on {device} again"),
         }
     }

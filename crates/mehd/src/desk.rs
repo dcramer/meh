@@ -72,9 +72,32 @@ struct Place {
     models: Vec<Model>,
     #[serde(default)]
     refused: bool,
+    #[serde(default)]
+    as_it_is: bool,
 }
 
 impl Place {
+    fn new(harness: Harness, folder: Option<PathBuf>) -> Self {
+        Self {
+            harness,
+            folder,
+            account: None,
+            models: vec![],
+            refused: false,
+            as_it_is: false,
+        }
+    }
+
+    fn is_usual(&self, of: Harness) -> bool {
+        self.harness == of && self.folder.is_none() && !self.as_it_is
+    }
+
+    fn is_same(&self, other: &Self) -> bool {
+        self.harness == other.harness
+            && self.folder == other.folder
+            && self.as_it_is == other.as_it_is
+    }
+
     fn is_for(&self, profile: &Profile) -> bool {
         let account = self.account.as_ref();
         self.harness == profile.harness && account.is_some_and(|found| found.is(&profile.account))
@@ -84,6 +107,7 @@ impl Place {
         SignIn {
             home: self.folder.clone(),
             cloud: self.account.as_ref().and_then(Cloud::of),
+            as_it_is: self.as_it_is,
             ..SignIn::default()
         }
     }
@@ -168,18 +192,15 @@ impl Desk {
         for folder in [home.worktrees(), home.repositories(), home.accounts()] {
             std::fs::create_dir_all(folder)?;
         }
-        let usual = |harness| Place {
-            harness,
-            folder: None,
-            account: None,
-            models: vec![],
-            refused: false,
-        };
         let mut places: Vec<Place> = worker.setting("places")?;
-        for of in Harness::ALL {
-            let has_one = |place: &Place| place.harness == of && place.folder.is_none();
-            if !places.iter().any(has_one) {
-                places.push(usual(of));
+        let as_it_is = [Harness::ClaudeCode, Harness::Codex].map(|of| Place {
+            as_it_is: true,
+            ..Place::new(of, None)
+        });
+        let usual = Harness::ALL.map(|of| Place::new(of, None));
+        for place in usual.into_iter().chain(as_it_is) {
+            if !places.iter().any(|known| known.is_same(&place)) {
+                places.push(place);
             }
         }
         let info = WorkerInfo {
@@ -561,10 +582,10 @@ impl Desk {
         let mut held = self.0.held.lock().unwrap();
         let signed_in = self.take_finished_sign_ins(&mut held);
         for place in &mut places {
-            let same =
-                |held: &&mut Place| held.harness == place.harness && held.folder == place.folder;
+            let same = |held: &&mut Place| held.is_same(place);
             if let Some(held) = held.places.iter_mut().find(same) {
-                let is_new = signed_in.contains(&(place.harness, place.folder.clone()));
+                let is_new =
+                    place.as_it_is || signed_in.contains(&(place.harness, place.folder.clone()));
                 place.refused = held.refused && !is_new;
                 held.clone_from(place);
             }
@@ -683,7 +704,7 @@ impl Desk {
                 home: Some(self.0.home.accounts().join(name)),
                 api_key,
                 plan,
-                cloud: None,
+                ..SignIn::default()
             });
         }
         let place = places.iter().find(|place| place.is_for(profile))?;
@@ -736,7 +757,9 @@ impl Desk {
         let (mut profiles, mut sign_outs) = (BTreeSet::new(), BTreeMap::new());
         for (id, profile) in &held.state.profiles {
             if let Some(sign_in) = self.sign_in(&held.places, profile) {
-                if key_of(profile).is_none() && sign_in.cloud.is_none() {
+                let is_its_own =
+                    key_of(profile).is_none() && sign_in.cloud.is_none() && !sign_in.as_it_is;
+                if is_its_own {
                     let folder = sign_in.home.as_deref();
                     let command = self.0.launcher.sign_out(profile.harness, folder);
                     sign_outs.extend(command.map(|command| (*id, command)));
@@ -1096,7 +1119,7 @@ impl Desk {
             folder: Some(folder),
             account: Some(account.clone()),
             models: models.clone(),
-            refused: false,
+            ..Place::new(harness, None)
         });
         let saved = self.0.worker.set_setting("places", &held.places);
         log_error("couldn't save accounts", saved);
@@ -1161,12 +1184,10 @@ impl Desk {
         let mut held = self.0.held.lock().unwrap();
         let again = profile.and_then(|id| held.state.profiles.get(&id));
         let own = again.and_then(|profile| held.places.iter().find(|place| place.is_for(profile)));
-        let is_free = |place: &&Place| {
-            place.harness == harness && place.folder.is_none() && place.account.is_none()
-        };
+        let is_free = |place: &&Place| place.is_usual(harness) && place.account.is_none();
         let known = own.or_else(|| held.places.iter().find(is_free));
         let has_one_account_a_device = harness == Harness::Antigravity;
-        let usual = |place: &&Place| place.harness == harness && place.folder.is_none();
+        let usual = |place: &&Place| place.is_usual(harness);
         let known = known.or_else(|| {
             let mut places = held.places.iter();
             places.find(usual).filter(|_| has_one_account_a_device)
@@ -1181,14 +1202,7 @@ impl Desk {
             );
             let folder = self.0.home.accounts().join(name);
             std::fs::create_dir_all(&folder).map_err(say)?;
-            let (account, models) = (None, vec![]);
-            held.places.push(Place {
-                harness,
-                folder: Some(folder.clone()),
-                account,
-                models,
-                refused: false,
-            });
+            held.places.push(Place::new(harness, Some(folder.clone())));
             self.0
                 .worker
                 .set_setting("places", &held.places)

@@ -1465,7 +1465,8 @@ impl Gateway {
                 }
                 Account::Subscription { .. }
                 | Account::ChatGpt { .. }
-                | Account::AgentPlatform { .. } => None,
+                | Account::AgentPlatform { .. }
+                | Account::OnDevice { .. } => None,
             },
             _ => None,
         };

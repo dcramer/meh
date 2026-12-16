@@ -68,8 +68,8 @@ pub fn limits(index: &Index, id: ProfileId, past: &[UsageReport], now: u64) -> L
         .filter_map(|report| report.readings.get(&id))
         .flatten()
         .collect();
-    let about = match profile.account {
-        Account::ApiKey { .. } | Account::AgentPlatform { .. } => {
+    let about = match &profile.account {
+        account if account.pays_per_use() => {
             "Billed for what you use, with no limit of its own.".to_owned()
         }
         Account::Subscription { .. } if profile.harness == Harness::Antigravity => {
@@ -81,7 +81,7 @@ pub fn limits(index: &Index, id: ProfileId, past: &[UsageReport], now: u64) -> L
         Account::ChatGpt { .. } => {
             "OpenAI doesn't say how much is left of a plan your gateway is signed in to.".to_owned()
         }
-        Account::Subscription { .. } => match latest.iter().map(|r| r.as_of_ms).max() {
+        _ => match latest.iter().map(|r| r.as_of_ms).max() {
             None => "Its limits show here after its first reply.".to_owned(),
             Some(as_of) => format!("As of {}. {}", ago(as_of, now), elsewhere(profile.harness)),
         },

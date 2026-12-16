@@ -49,6 +49,9 @@ pub enum Account {
         project: String,
         location: String,
     },
+    OnDevice {
+        way: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +67,22 @@ pub struct Model {
 }
 
 impl Account {
+    pub const PLAN_TOKEN: &str = "CLAUDE_CODE_OAUTH_TOKEN";
+
+    pub fn on_device(way: &str) -> Self {
+        Self::OnDevice {
+            way: way.to_owned(),
+        }
+    }
+
+    pub fn pays_per_use(&self) -> bool {
+        match self {
+            Self::ApiKey { .. } | Self::AgentPlatform { .. } => true,
+            Self::OnDevice { way } => way != Self::PLAN_TOKEN,
+            Self::Subscription { .. } | Self::ChatGpt { .. } => false,
+        }
+    }
+
     pub fn unknown_key() -> Self {
         Self::ApiKey {
             organization: None,
@@ -87,7 +106,7 @@ impl Account {
     }
 
     pub fn is_shared(&self) -> bool {
-        !matches!(self, Self::Subscription { .. } | Self::AgentPlatform { .. })
+        matches!(self, Self::ApiKey { .. } | Self::ChatGpt { .. })
     }
 
     pub fn is(&self, other: &Self) -> bool {
@@ -151,6 +170,18 @@ mod tests {
         assert!(cloud("global").is(&cloud("global")));
         assert!(!cloud("global").is(&cloud("us-central1")));
         assert!(!cloud("global").is_shared());
+        let bedrock = Account::on_device("bedrock");
+        assert!(bedrock.is(&Account::on_device("bedrock")));
+        assert!(!bedrock.is(&Account::on_device("vertex")));
+        assert!(!bedrock.is(&Account::unknown_key()));
+        assert!(!bedrock.is_shared());
+    }
+
+    #[test]
+    fn a_plans_token_is_the_only_way_on_a_device_that_isnt_billed() {
+        assert!(Account::on_device("ANTHROPIC_API_KEY").pays_per_use());
+        assert!(Account::on_device("bedrock").pays_per_use());
+        assert!(!Account::on_device(Account::PLAN_TOKEN).pays_per_use());
     }
 
     #[test]

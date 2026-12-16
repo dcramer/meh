@@ -107,14 +107,20 @@ impl Sidecar {
         sign_in: &SignIn,
     ) -> Result<(Option<Account>, Vec<Model>), RpcError> {
         let params = json!({"claude": about(claude), "config_dir": sign_in.home,
-            "api_key": sign_in.api_key});
+            "as_it_is": sign_in.as_it_is, "api_key": sign_in.api_key});
         let reply = self.peer.request("inspect", params).await?;
         let models = reply["models"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(read_model);
-        Ok((read_account(&reply["account"]), models.collect()))
+        let account = &reply["account"];
+        let account = if sign_in.as_it_is {
+            read_way(account)
+        } else {
+            read_account(account)
+        };
+        Ok((account, models.collect()))
     }
 
     pub async fn ask(
@@ -125,7 +131,7 @@ impl Sidecar {
         prompt: &str,
     ) -> Result<String, RpcError> {
         let params = json!({"claude": about(claude), "config_dir": sign_in.home,
-            "api_key": sign_in.api_key, "system": system, "prompt": prompt});
+            "as_it_is": sign_in.as_it_is, "api_key": sign_in.api_key, "system": system, "prompt": prompt});
         let reply = self.peer.request("ask", params).await?;
         Ok(reply.as_str().unwrap_or_default().to_owned())
     }
@@ -152,6 +158,7 @@ impl Sidecar {
             "model": launch.choice.model,
             "effort": launch.choice.effort,
             "config_dir": sign_in.home,
+            "as_it_is": sign_in.as_it_is,
             "api_key": sign_in.api_key,
             "env": environment,
             "instructions": instructions,
@@ -292,6 +299,17 @@ fn read_account(account: &Value) -> Option<Account> {
     has_key.then(Account::unknown_key)
 }
 
+fn read_way(account: &Value) -> Option<Account> {
+    let text = |key: &str, usual: &str| {
+        let text = account[key].as_str();
+        text.filter(|text| *text != "none" && *text != usual)
+    };
+    let way = text("apiProvider", "firstParty")
+        .or_else(|| text("tokenSource", "claude.ai"))
+        .or_else(|| text("apiKeySource", "none"))?;
+    Some(Account::on_device(way))
+}
+
 fn read_model(model: &Value) -> Option<Model> {
     let text = |key: &str| model[key].as_str().map(str::to_owned);
     let id = text("value")?;
@@ -407,6 +425,34 @@ impl Agent for Claude {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whatever_claude_code_already_uses_has_a_name() {
+        let way = |says: Value| read_way(&says);
+        let on_device = |way: &str| Some(Account::on_device(way));
+        let direct = "firstParty";
+        assert_eq!(
+            way(json!({"tokenSource": "none", "apiProvider": direct})),
+            None
+        );
+        let key = json!({"tokenSource": "none", "apiKeySource": "ANTHROPIC_API_KEY",
+            "apiProvider": direct});
+        assert_eq!(way(key), on_device("ANTHROPIC_API_KEY"));
+        let key_beside_a_plan = json!({"tokenSource": "claude.ai",
+            "apiKeySource": "ANTHROPIC_API_KEY", "apiProvider": direct});
+        assert_eq!(way(key_beside_a_plan), on_device("ANTHROPIC_API_KEY"));
+        let plan = json!({"tokenSource": "claude.ai", "apiProvider": direct});
+        assert_eq!(way(plan), None, "that's the usual sign-in");
+        let token = json!({"tokenSource": "CLAUDE_CODE_OAUTH_TOKEN", "apiProvider": direct});
+        assert_eq!(way(token), on_device(Account::PLAN_TOKEN));
+        let helper = json!({"tokenSource": "apiKeyHelper", "apiKeySource": "apiKeyHelper",
+            "apiProvider": direct});
+        assert_eq!(way(helper), on_device("apiKeyHelper"));
+        assert_eq!(way(json!({"apiProvider": "bedrock"})), on_device("bedrock"));
+        let plan = json!({"subscriptionType": "Claude Max", "apiProvider": direct});
+        assert_eq!(way(plan.clone()), None, "that's the usual sign-in");
+        assert!(read_account(&plan).is_some());
+    }
 
     #[test]
     fn session_ids_are_valid_uuids() {

@@ -51,7 +51,9 @@ pub fn key_of(profile: &Profile) -> Option<String> {
     match &profile.account {
         Account::ApiKey { ends, .. } => Some(key_name(profile.harness, ends)),
         Account::ChatGpt { id, .. } => Some(chatgpt_name(id)),
-        Account::Subscription { .. } | Account::AgentPlatform { .. } => None,
+        Account::Subscription { .. } | Account::AgentPlatform { .. } | Account::OnDevice { .. } => {
+            None
+        }
     }
 }
 

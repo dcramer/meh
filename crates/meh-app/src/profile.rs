@@ -231,6 +231,7 @@ impl Shell {
             Account::ChatGpt { .. } => How::Plan,
             Account::Subscription { .. } => How::Subscription,
             Account::AgentPlatform { .. } => How::AgentPlatform,
+            Account::OnDevice { .. } => return self.look_on_device(worker, shared, window, cx),
         };
         self.add_profile_on(worker, window, cx);
         if let Some(adding) = self.adding() {
@@ -238,6 +239,35 @@ impl Shell {
             (adding.how, adding.again) = (how, Some(profile));
         }
         self.begin(window, cx);
+    }
+
+    fn look_on_device(
+        &mut self,
+        worker: DeviceId,
+        profile: Profile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(link) = self.link(cx) else { return };
+        let on = self.hub.read(cx).device_name(worker);
+        let asked = link.ask_worker::<Vec<FoundAccount>>(worker, WorkerCommand::FindAccounts);
+        self.ask_either(asked, window, cx, move |shell, found, _, cx| {
+            let is_it = |found: &FoundAccount| {
+                found.harness == profile.harness && found.account.is(&profile.account)
+            };
+            let said = match found {
+                Ok(found) if found.iter().any(is_it) => format!("{on} can use {}", profile.name),
+                Ok(_) => {
+                    let way = words::account(profile.harness, &profile.account);
+                    let agent = profile.harness.name();
+                    format!(
+                        "{agent} on {on} isn't set up for {way}. Do that there, then try again."
+                    )
+                }
+                Err(error) => error,
+            };
+            shell.toast(said, None, cx);
+        });
     }
 
     fn begin(&mut self, window: &mut Window, cx: &mut Context<Self>) {

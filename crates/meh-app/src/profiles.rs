@@ -188,8 +188,8 @@ impl Shell {
             row.child(meters(id, windows, cx)).id("limits")
         } else {
             let row = panel(cx).min_h(px(52.)).justify_between().id("limits");
-            match profile.account {
-                Account::ApiKey { .. } | Account::AgentPlatform { .. } => return None,
+            match &profile.account {
+                account if account.pays_per_use() => return None,
                 Account::ChatGpt { .. } => {
                     let see = ui::button("chatgpt", "See in ChatGPT", Weight::Plain, cx)
                         .on_click(|_, _, cx| cx.open_url(words::CHATGPT_USAGE));
@@ -200,9 +200,7 @@ impl Shell {
                     let words = "Antigravity only says when a limit is reached.";
                     row.child(ui::quiet(words, cx))
                 }
-                Account::Subscription { .. } => {
-                    row.child(ui::quiet("Shown after its first reply.", cx))
-                }
+                _ => row.child(ui::quiet("Shown after its first reply.", cx)),
             }
         };
         Some(section("Limits", [row]))
@@ -301,6 +299,7 @@ impl Shell {
             Account::ChatGpt { .. } => "Your gateway signs out of ChatGPT.",
             Account::ApiKey { .. } => "Your gateway deletes its copy of the key.",
             Account::AgentPlatform { .. } => "Google Cloud stays signed in on your devices.",
+            Account::OnDevice { .. } => "Nothing changes on your devices.",
             Account::Subscription { .. } if sign_outs.is_empty() => {
                 "The account stays signed in on your devices."
             }
