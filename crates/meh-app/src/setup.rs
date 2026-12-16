@@ -18,15 +18,18 @@ use gpui_kit::{
     component::input::{Input, InputEvent, InputState},
     *,
 };
-use meh_client::{compose, setup, words, wsl};
+use meh_client::{
+    compose::{self, Presence},
+    setup, words, wsl,
+};
 use meh_link::{
-    api::{FoundAccount, FoundRepository, NewCode, WorkerCommand},
+    api::{FoundAccount, FoundRepository, NewCode, WorkerCommand, WorkerInfo},
     client::{self, ClientError},
     pairing::Code,
-    shared::{Profile, Where},
+    shared::{Op, Profile, Where},
 };
 use meh_proto::{
-    id::{DeviceId, ProjectId},
+    id::{DeviceId, ProfileId, ProjectId},
     profile::{Account, Harness},
 };
 use std::collections::BTreeSet;
@@ -49,10 +52,7 @@ pub enum Step {
     },
     /// Another app is already paired with a gateway.
     Existing,
-    SettingUp {
-        found: Option<Vec<FoundAccount>>,
-        asked: bool,
-    },
+    SettingUp(Agents),
     Project {
         worker: Option<DeviceId>,
         found: Option<Vec<FoundRepository>>,
@@ -66,14 +66,38 @@ pub enum Step {
     },
     Joined {
         worker: DeviceId,
-        found: Option<Vec<FoundAccount>>,
-        asked: bool,
+        agents: Agents,
     },
     Profile(Adding),
     GitHub {
         worker: DeviceId,
         handoff: Option<Handoff>,
     },
+}
+
+/// Which agents a new computer has, and who's signed in to them.
+#[derive(Default)]
+pub struct Agents {
+    found: Option<Vec<FoundAccount>>,
+    /// The agents that were there when it was last asked who's signed in.
+    asked: Option<Vec<String>>,
+    /// Profiles made for what was found, which go again if you don't want that agent.
+    made: Vec<(ProfileId, Harness)>,
+}
+
+impl Agents {
+    /// Whether to ask who's signed in, because there are other agents now.
+    fn asks(&mut self, info: Option<&WorkerInfo>) -> bool {
+        let Some(info) = info.filter(|info| info.online) else {
+            return false;
+        };
+        let some = !info.agents.is_empty() || compose::has_its_agents(info);
+        if !some || self.asked.as_ref() == Some(&info.agents) {
+            return false;
+        }
+        self.asked = Some(info.agents.clone());
+        true
+    }
 }
 
 pub struct Setup {
@@ -96,6 +120,8 @@ pub enum Moved {
     /// There's nothing left to set up.
     Done,
     AskAccounts(DeviceId),
+    /// The agent you're adding a profile for is installed.
+    Installed,
     AskRepositories(DeviceId),
     Joined(DeviceId),
 }
@@ -222,7 +248,7 @@ impl Setup {
 
     /// Whether you can leave it here.
     pub fn closable(&self) -> bool {
-        let over = matches!(self.step, Step::SettingUp { .. } | Step::Joined { .. });
+        let over = matches!(self.step, Step::SettingUp(_) | Step::Joined { .. });
         !self.first && !over && !self.running_first
     }
 
@@ -232,29 +258,22 @@ impl Setup {
 
     pub fn hub_changed(&mut self, hub: &Entity<Hub>, cx: &App) -> Moved {
         let hub = hub.read(cx);
+        let info = |id: &DeviceId| hub.index.workers.get(id);
         match &mut self.step {
             // Another app has done all this.
-            Step::SettingUp { asked: false, .. }
+            Step::SettingUp(Agents { asked: None, .. })
                 if hub.status == Status::Online && !hub.index.state.projects.is_empty() =>
             {
                 Moved::Done
             }
-            Step::SettingUp { asked, .. } if !*asked && hub.status == Status::Online => {
+            Step::SettingUp(agents) if hub.status == Status::Online => {
                 let gateway = hub.link.as_ref().map(|link| link.paired().gateway);
-                let ready = |id: &DeviceId| {
-                    hub.index
-                        .workers
-                        .get(id)
-                        .is_some_and(|w| w.online && !w.agents.is_empty())
-                };
-                match gateway.filter(ready) {
-                    Some(worker) => {
-                        *asked = true;
-                        Moved::AskAccounts(worker)
-                    }
+                match gateway.filter(|gateway| agents.asks(info(gateway))) {
+                    Some(worker) => Moved::AskAccounts(worker),
                     None => Moved::No,
                 }
             }
+            Step::Profile(adding) if adding.has_its_agent(hub) => Moved::Installed,
             Step::Computer { known, .. } => {
                 let new = hub
                     .index
@@ -263,18 +282,10 @@ impl Setup {
                     .find(|(id, info)| info.online && !known.contains(id));
                 new.map_or(Moved::No, |(id, _)| Moved::Joined(*id))
             }
-            Step::Joined { worker, asked, .. } if !*asked => {
-                let ready = hub
-                    .index
-                    .workers
-                    .get(worker)
-                    .is_some_and(|info| !info.agents.is_empty());
-                if ready {
-                    *asked = true;
-                    return Moved::AskAccounts(*worker);
-                }
-                Moved::No
-            }
+            Step::Joined { worker, agents } => match agents.asks(info(worker)) {
+                true => Moved::AskAccounts(*worker),
+                false => Moved::No,
+            },
             Step::Project {
                 worker: worker @ None,
                 ..
@@ -302,13 +313,13 @@ impl Shell {
             Moved::No => {}
             Moved::Done => self.close_setup(window, cx),
             Moved::AskAccounts(worker) => self.find_accounts(worker, window, cx),
+            Moved::Installed => self.agent_installed(window, cx),
             Moved::AskRepositories(worker) => self.find_repositories(worker, window, cx),
             Moved::Joined(worker) => {
                 if let Some(setup) = &mut self.setup {
                     setup.step = Step::Joined {
                         worker,
-                        found: None,
-                        asked: false,
+                        agents: Agents::default(),
                     };
                     let step = setup.hub_changed(&self.hub.clone(), cx);
                     self.setup_moved(step, window, cx);
@@ -317,9 +328,43 @@ impl Shell {
         }
     }
 
+    fn new_agents(&mut self) -> Option<&mut Agents> {
+        match &mut self.setup.as_mut()?.step {
+            Step::SettingUp(agents) | Step::Joined { agents, .. } => Some(agents),
+            _ => None,
+        }
+    }
+
+    /// Have an agent on this computer, or don't. Without it, what was found there for it
+    /// has no use either.
+    fn use_agent(&mut self, worker: DeviceId, harness: Harness, on: bool, cx: &mut Context<Self>) {
+        let Some(link) = self.link(cx) else { return };
+        let asked = link.ask_worker::<()>(worker, WorkerCommand::UseAgent { harness, on });
+        self.hub.update(cx, |hub, cx| hub.report(asked, cx));
+        if !on && let Some(agents) = self.new_agents() {
+            let made = std::mem::take(&mut agents.made);
+            let (gone, kept): (Vec<_>, _) = made.into_iter().partition(|(_, of)| *of == harness);
+            agents.made = kept;
+            if let Some(found) = &mut agents.found {
+                found.retain(|account| account.harness != harness);
+            }
+            // So that it asks again if you change your mind.
+            agents.asked = Some(vec![]);
+            let gone: Vec<_> = gone
+                .into_iter()
+                .map(|(id, _)| Op::ProfileGone { id })
+                .collect();
+            if !gone.is_empty() {
+                self.hub.update(cx, |hub, cx| hub.change(gone, cx));
+            }
+        }
+        cx.notify();
+    }
+
     /// Every account found signed in gets a profile, named for you.
     fn find_accounts(&mut self, worker: DeviceId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
+        let there = self.new_agents().and_then(|agents| agents.asked.clone());
         self.ask_who_on_github(&link, worker, window, cx);
         let asked = link.ask_worker::<Vec<FoundAccount>>(worker, WorkerCommand::FindAccounts);
         self.ask_either(asked, window, cx, move |shell, accounts, _, cx| {
@@ -327,16 +372,26 @@ impl Shell {
                 shell.toast(sentence(&error), None, cx);
                 vec![]
             });
-            let ops = setup::profiles_for(&accounts, &shell.hub.read(cx).index.state);
+            let agents = shell.new_agents();
+            if agents.as_ref().is_some_and(|agents| agents.asked != there) {
+                // There are other agents by now, so another answer is coming.
+                return;
+            }
+            let known = agents.and_then(|agents| agents.found.replace(accounts.clone()));
+            let known = known.unwrap_or_default();
+            let new: Vec<_> = accounts
+                .into_iter()
+                .filter(|account| !known.contains(account))
+                .collect();
+            let ops = setup::profiles_for(&new, &shell.hub.read(cx).index.state);
+            if let Some(agents) = shell.new_agents() {
+                agents.made.extend(ops.iter().filter_map(|op| match op {
+                    Op::Profile { id, harness, .. } => Some((*id, *harness)),
+                    _ => None,
+                }));
+            }
             if !ops.is_empty() {
                 shell.hub.update(cx, |hub, cx| hub.change(ops, cx));
-            }
-            if let Some(Setup {
-                step: Step::SettingUp { found, .. } | Step::Joined { found, .. },
-                ..
-            }) = &mut shell.setup
-            {
-                *found = Some(accounts);
             }
         });
     }
@@ -472,7 +527,7 @@ impl Shell {
                     },
                 }
             }
-            Step::SettingUp { .. } => {
+            Step::SettingUp(_) => {
                 if self.hub.read(cx).index.state.projects.is_empty() {
                     let next = Setup {
                         first: false,
@@ -610,10 +665,7 @@ impl Shell {
                     });
                     if let Some(setup) = &mut shell.setup {
                         (setup.waiting, setup.first) = (false, false);
-                        setup.step = Step::SettingUp {
-                            found: None,
-                            asked: false,
-                        };
+                        setup.step = Step::SettingUp(Agents::default());
                     }
                     shell.hub.update(cx, |_, cx| cx.notify());
                 }
@@ -854,10 +906,10 @@ impl Shell {
             Step::Choose(pick) => self.render_choose(pick, cx),
             Step::Command { code } => self.render_command(code, cx),
             Step::Existing => self.render_existing(cx),
-            Step::SettingUp { found, .. } => self.render_setting_up(found.as_deref(), cx),
+            Step::SettingUp(agents) => self.render_setting_up(agents, cx),
             Step::Project { .. } => self.render_add_project(cx),
             Step::Computer { .. } => self.render_add_computer(cx),
-            Step::Joined { worker, found, .. } => self.render_joined(*worker, found.as_deref(), cx),
+            Step::Joined { worker, agents } => self.render_joined(*worker, agents, cx),
             Step::Profile(_) => self.render_add_profile(window, cx),
             Step::GitHub { worker, handoff } => self.render_github(*worker, handoff.as_ref(), cx),
         };
@@ -1149,11 +1201,7 @@ impl Shell {
         content
     }
 
-    fn render_setting_up(
-        &self,
-        found: Option<&[FoundAccount]>,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    fn render_setting_up(&self, agents: &Agents, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let hub = self.hub.read(cx);
         let Some(gateway) = hub.link.as_ref().map(|link| link.paired().clone()) else {
             return vec![];
@@ -1171,10 +1219,12 @@ impl Shell {
             .cloned()
             .unwrap_or_default();
         let mut lines = vec![done(format!("Connected to {name} at {address}"), cx)];
-        lines.extend(self.agent_lines(gateway.gateway, &info, found, None, cx));
-        let nobody = found.is_some_and(<[_]>::is_empty) && hub.index.state.profiles.is_empty();
+        let nobody =
+            agents.found.as_ref().is_some_and(Vec::is_empty) && hub.index.state.profiles.is_empty();
+        lines.extend(self.agent_lines(gateway.gateway, &info, agents, false, cx));
+        let ready = agents.found.is_some() && compose::has_its_agents(&info);
         // Nothing can run without an account, so it's worth asking now. It can wait.
-        let buttons = if nobody {
+        let buttons = if ready && nobody {
             let worker = gateway.gateway;
             vec![
                 ui::button("skip-sign-in", "Skip for now", Weight::Quiet, cx)
@@ -1190,7 +1240,7 @@ impl Shell {
                     .into_any_element(),
             ]
         } else {
-            vec![self.next_button("Continue", found.is_some(), cx)]
+            vec![self.next_button("Continue", ready, cx)]
         };
         vec![
             heading(format!("Setting up {name}")).into_any_element(),
@@ -1211,86 +1261,21 @@ impl Shell {
         ]
     }
 
-    /// What's installed and who's signed in, as it becomes known.
+    /// Which agents are there and who's signed in, as it becomes known. You can leave one
+    /// out, or add one that nobody has signed in to.
     fn agent_lines(
         &self,
         worker: DeviceId,
-        info: &meh_link::api::WorkerInfo,
-        found: Option<&[FoundAccount]>,
-        joined: Option<&str>,
-        cx: &App,
+        info: &WorkerInfo,
+        agents: &Agents,
+        joined: bool,
+        cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let mut lines = vec![];
-        if !info.problems.is_empty() {
-            lines.extend(
-                info.problems
-                    .iter()
-                    .map(|problem| failed(problem.clone(), cx)),
-            );
-        }
-        if info.agents.is_empty() {
-            if info.problems.is_empty() {
-                lines.push(busy(
-                    "Installing Claude Code and Codex. This takes a minute or two.",
-                    cx,
-                ));
-            }
-            return lines;
-        }
-        lines.push(done(format!("Installed {}", info.agents.join(" and ")), cx));
-        let Some(found) = found else {
-            lines.push(busy("Looking for accounts that are signed in", cx));
-            return lines;
-        };
-        let state = &self.hub.read(cx).index.state;
-        for account in found {
-            let agent = match account.harness {
-                Harness::ClaudeCode => "Claude Code",
-                Harness::Codex => "Codex",
-            };
-            let who = match &account.account {
-                Account::Subscription {
-                    email: Some(email), ..
-                } => email.clone(),
-                other => words::account(account.harness, other),
-            };
-            let profile = state
-                .profiles
-                .values()
-                .find(|p| p.harness == account.harness && p.account.is(&account.account));
-            let name = profile
-                .map(|profile| profile.name.clone())
-                .unwrap_or_default();
-            lines.push(done(
-                match joined {
-                    Some(_) => format!("{name} is already signed in here"),
-                    None => format!(
-                        "Found {agent} signed in as {who}, and made a profile for it: {name}"
-                    ),
-                },
-                cx,
-            ));
-        }
-        // What the gateway keeps needs nothing from this computer.
-        let index = &self.hub.read(cx).index;
-        let lent = |id, profile: &Profile| {
-            joined.is_some()
-                && profile.account.is_shared()
-                && compose::is_signed_in(index, worker, id)
-        };
-        let lent: Vec<_> = state
-            .profiles
+        let mut lines: Vec<_> = info
+            .problems
             .iter()
-            .filter(|(id, profile)| lent(**id, profile))
-            .map(|(_, profile)| profile)
+            .map(|problem| failed(problem.clone(), cx))
             .collect();
-        for profile in &lent {
-            let name = &profile.name;
-            lines.push(done(
-                format!("{name} works here too, through your gateway"),
-                cx,
-            ));
-        }
         let github = self.fields.github.get(&worker);
         if let Some(Ok(who)) = github {
             lines.push(done(
@@ -1298,25 +1283,92 @@ impl Shell {
                 cx,
             ));
         }
-        let missing: Vec<_> = [Harness::ClaudeCode, Harness::Codex]
-            .into_iter()
-            .filter(|harness| !found.iter().any(|account| account.harness == *harness))
-            .filter(|harness| !lent.iter().any(|profile| profile.harness == *harness))
-            .map(words::agent)
-            .chain(matches!(github, Some(Err(_))).then_some("GitHub"))
-            .collect();
-        let missing = match &missing[..] {
-            [one] => format!("{one} asks to sign in the first time you use it."),
-            [most @ .., last] => format!(
-                "{} and {last} ask to sign in the first time you use them.",
-                most.join(", ")
-            ),
-            [] => String::new(),
-        };
-        if !missing.is_empty() {
-            lines.push(text(missing, cx).into_any_element());
+        if info.installing.is_none() && info.agents.is_empty() {
+            if info.problems.is_empty() {
+                lines.push(busy("Looking for the agents you use", cx));
+            }
+            return lines;
+        }
+        let rows = Harness::ALL.map(|harness| {
+            let presence = compose::presence(info, harness);
+            let on = presence != Presence::Absent;
+            let detail = self.agent_detail(worker, harness, &presence, agents, joined, cx);
+            tick_row(harness.name(), harness.name(), &detail, on, cx)
+                .on_click(
+                    cx.listener(move |shell, _, _, cx| shell.use_agent(worker, harness, !on, cx)),
+                )
+                .into_any_element()
+        });
+        lines.push(
+            div()
+                .pt(px(6.))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(ui::label("Agents to use here", cx))
+                .children(rows)
+                .into_any_element(),
+        );
+        if matches!(github, Some(Err(_))) {
+            let words = "GitHub asks to sign in the first time you use it.";
+            lines.push(text(words, cx).into_any_element());
         }
         lines
+    }
+
+    fn agent_detail(
+        &self,
+        worker: DeviceId,
+        harness: Harness,
+        presence: &Presence,
+        agents: &Agents,
+        joined: bool,
+        cx: &App,
+    ) -> String {
+        match presence {
+            Presence::Here => {}
+            Presence::Coming | Presence::Unknown => {
+                return "Installing it. This can take a minute.".into();
+            }
+            Presence::Failed => return "Not installed yet.".into(),
+            Presence::Absent => return "Not installed. You can add it any time.".into(),
+        }
+        let index = &self.hub.read(cx).index;
+        let its = |profile: &&Profile| profile.harness == harness;
+        // What the gateway keeps needs nothing from this computer.
+        let lent = index.state.profiles.iter().find(|(id, profile)| {
+            let is_lent = profile.account.is_shared() && compose::is_signed_in(index, worker, **id);
+            joined && its(profile) && is_lent
+        });
+        let Some(found) = &agents.found else {
+            return "Looking for who's signed in.".into();
+        };
+        let mine = found.iter().filter(|account| account.harness == harness);
+        let mine: Vec<_> = mine
+            .map(|found| {
+                let who = match &found.account {
+                    Account::Subscription {
+                        email: Some(email), ..
+                    } => email.clone(),
+                    other => words::account(harness, other),
+                };
+                let mut profiles = index.state.profiles.values().filter(its);
+                match profiles.find(|profile| profile.account.is(&found.account)) {
+                    Some(profile) => {
+                        format!(
+                            "Signed in as {who}. Its profile is called {}.",
+                            profile.name
+                        )
+                    }
+                    None => format!("Signed in as {who}."),
+                }
+            })
+            .collect();
+        match lent {
+            _ if !mine.is_empty() => mine.join(" "),
+            Some((_, profile)) => format!("{} works here, through your gateway.", profile.name),
+            None => "Nobody's signed in here. It asks the first time you use it.".into(),
+        }
     }
 
     fn render_add_project(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1586,7 +1638,7 @@ impl Shell {
     fn render_joined(
         &self,
         worker: DeviceId,
-        found: Option<&[FoundAccount]>,
+        agents: &Agents,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let hub = self.hub.read(cx);
@@ -1598,7 +1650,7 @@ impl Shell {
                 .flex()
                 .flex_col()
                 .gap(px(10.))
-                .children(self.agent_lines(worker, &info, found, Some(&name), cx))
+                .children(self.agent_lines(worker, &info, agents, true, cx))
                 .into_any_element(),
             self.foot(None, vec![self.next_button("Done", true, cx)], cx),
         ]
@@ -1710,9 +1762,27 @@ pub fn option(
         .when(on, |ring| {
             ring.child(div().size(px(7.)).rounded_full().bg(look.text))
         });
+    answer(id, dot, title, detail, cx)
+        .role(Role::RadioButton)
+        .when(on, |row| row.bg(look.raise))
+}
+
+/// One of a few things to have or not, with what it means.
+fn tick_row(id: &'static str, title: &str, detail: &str, on: bool, cx: &App) -> Stateful<Div> {
+    let tick = ui::tick_box((ElementId::from(id), "box"), on, cx).mt(px(3.));
+    answer(id, tick, title, detail, cx).role(Role::CheckBox)
+}
+
+fn answer(
+    id: impl Into<ElementId>,
+    mark: impl IntoElement,
+    title: &str,
+    detail: &str,
+    cx: &App,
+) -> Stateful<Div> {
+    let look = look(cx);
     div()
         .id(id.into())
-        .role(Role::RadioButton)
         .aria_label(title.to_owned())
         .tab_index(0)
         .flex()
@@ -1722,10 +1792,9 @@ pub fn option(
         .py(px(10.))
         .rounded(px(8.))
         .cursor_pointer()
-        .when(on, |row| row.bg(look.raise))
         .hover(|style| style.bg(look.raise))
         .ring(look.focus)
-        .child(dot)
+        .child(mark)
         .child(
             div()
                 .min_w_0()
@@ -1776,7 +1845,7 @@ pub fn done(words: impl Into<SharedString>, cx: &App) -> AnyElement {
     sign(motion::pop(tick, words.clone(), cx), words)
 }
 
-fn failed(words: impl Into<SharedString>, cx: &App) -> AnyElement {
+pub fn failed(words: impl Into<SharedString>, cx: &App) -> AnyElement {
     sign(
         ui::icon("x")
             .size(px(14.))

@@ -81,8 +81,10 @@ impl Bench {
         let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../agents");
         let programs = Programs {
             node: "node".into(),
-            folder,
+            claude: folder.clone(),
+            codex: folder,
             openai: String::new(),
+            installer: None,
         };
         let agents = Arc::new(Agents::new(programs, self.meh.clone(), self.door.clone()));
         agents.set_profile(self.profile, self.harness, SignIn::default());

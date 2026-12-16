@@ -91,14 +91,29 @@ function tool(subject: string): Part {
   return /\s/.test(subject) ? { said: `“${subject}”` } : { code: subject };
 }
 
+/** What a command that ran ended with, when that wasn't 0. */
+export function exitCode(step: Step): number | null {
+  if (step.action !== "run" || step.status !== "failed") return null;
+  const said = /^Exit code (\d+)/.exec(output(step));
+  return said ? Number(said[1]) : null;
+}
+
+/** An exit code is an answer, often an expected one. Only the agent knows if it's bad. */
+function failure(step: Step): string {
+  const code = exitCode(step);
+  return code === null ? "It failed." : `It ended with exit code ${code}.`;
+}
+
 function ending(steps: PlacedStep[], active: boolean): Part[] {
-  const failed = steps.filter((step) => step.status === "failed").length;
+  const codes = steps.flatMap((step) => exitCode(step) ?? []);
+  const failed = steps.filter((step) => step.status === "failed").length - codes.length;
   const cut = active ? 0 : steps.filter((step) => step.status === "running").length;
   const last = steps.findLast((step) => step.action === "run");
   const tests = last && last.status !== "running" ? testResult(output(last)) : null;
   if (tests) return [" ", tests];
-  if (steps.length === 1) return failed ? [" It failed."] : cut ? [" It didn't finish."] : [];
-  return [failed ? ` ${count(failed, "step")} failed.` : "", cut ? ` ${count(cut, "step")} didn't finish.` : ""];
+  if (steps.length === 1) return failed || codes.length ? [` ${failure(steps[0]!)}`] : cut ? [" It didn't finish."] : [];
+  const ended = codes.length > 1 ? `${codes.length} commands ended with an exit code.` : `1 command ended with exit code ${codes[0]}.`;
+  return [codes.length ? ` ${ended}` : "", failed ? ` ${count(failed, "step")} failed.` : "", cut ? ` ${count(cut, "step")} didn't finish.` : ""];
 }
 
 export function output(step: Step): string {
@@ -129,7 +144,7 @@ export function stepLine(step: Step, active: boolean): Part[] {
     step.action === "search" ? " for " : " ",
     subject,
     ...lines(step.files ?? []),
-    step.status === "failed" ? ". It failed." : step.status === "running" && !now ? ". It didn't finish." : "",
+    step.status === "failed" ? `. ${failure(step)}` : step.status === "running" && !now ? ". It didn't finish." : "",
   ]);
 }
 

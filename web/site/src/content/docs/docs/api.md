@@ -174,9 +174,9 @@ newer than `newest` in the index: use the later of your clock and its `ms`, and 
 ## Computers
 
 `POST /v1/workers/{worker}` asks a computer for something that isn't about a thread: which
-repositories and accounts it has, an account's models, usage, a debug report, a sign-in, or
-trying an API key. The gateway keeps a key that works, and lends it to the computers its
-profile may run on, which hold it in memory. The requests are
+repositories and accounts it has, an account's models, usage, a debug report, a sign-in,
+adding or removing an agent, or trying an API key. The gateway keeps a key that works, and
+lends it to the computers its profile may run on, which hold it in memory. The requests are
 `WorkerCommand` in `api.rs`.
 
 `POST /v1/projects/{project}/secrets` `{"name", "value"}` sets a secret for one of the

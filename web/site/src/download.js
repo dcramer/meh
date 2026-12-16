@@ -34,15 +34,14 @@ export function offer(get) {
   const link = get.querySelector(".download a");
   const more = get.querySelector(".download button");
   const systems = get.querySelector(".systems");
-  const choices = [...systems.querySelectorAll("button")];
-  let chosen = false;
+  const others = [...systems.querySelectorAll("a")];
 
   const show = (build) => {
     const [system, chip] = BUILDS[build];
     link.href = `/download/${build}`;
     link.querySelector("b").textContent = `Download for ${system}`;
     link.querySelector("small").textContent = chip;
-    for (const choice of choices) choice.ariaPressed = String(choice.value === build);
+    for (const other of others) other.hidden = other.pathname === link.pathname;
   };
   const open = (yes) => {
     systems.hidden = !yes;
@@ -52,18 +51,11 @@ export function offer(get) {
   const { build, phone } = guess(navigator);
   show(build);
   get.querySelector(".phone").hidden = !phone;
-  look(navigator).then((build) => chosen || show(build));
+  look(navigator).then(show);
 
   more.hidden = false;
   more.addEventListener("click", () => open(systems.hidden));
-  for (const choice of choices) {
-    choice.addEventListener("click", () => {
-      chosen = true;
-      show(choice.value);
-      open(false);
-      link.focus();
-    });
-  }
+  systems.addEventListener("click", () => open(false));
   get.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || systems.hidden) return;
     open(false);

@@ -2,7 +2,11 @@
 //! WR11).
 
 use crate::words::Room;
-use meh_link::{api::Index, place, shared::Where};
+use meh_link::{
+    api::{Index, WorkerInfo},
+    place,
+    shared::Where,
+};
 use meh_proto::{
     event::ModelChoice,
     id::{DeviceId, ProfileId, ProjectId},
@@ -260,6 +264,44 @@ pub fn all_tags(index: &Index) -> BTreeSet<String> {
         .collect()
 }
 
+/// Whether an agent is on a computer.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Presence {
+    Here,
+    Coming,
+    /// It couldn't be installed. It keeps trying.
+    Failed,
+    /// It isn't used there. It comes when you first add it.
+    Absent,
+    /// The computer hasn't said yet.
+    Unknown,
+}
+
+pub fn presence(info: &WorkerInfo, harness: Harness) -> Presence {
+    let names = |list: &[String]| list.iter().any(|name| name == harness.name());
+    match &info.installing {
+        _ if names(&info.agents) => Presence::Here,
+        Some(coming) if !names(coming) => Presence::Absent,
+        _ if info
+            .problems
+            .iter()
+            .any(|why| why.starts_with(harness.name())) =>
+        {
+            Presence::Failed
+        }
+        Some(_) => Presence::Coming,
+        None => Presence::Unknown,
+    }
+}
+
+/// Whether every agent that's used there is ready.
+pub fn has_its_agents(info: &WorkerInfo) -> bool {
+    match &info.installing {
+        Some(coming) => coming.is_empty(),
+        None => !info.agents.is_empty(),
+    }
+}
+
 /// What sending will do that you might not expect, or why it won't work (NT7, WR4).
 pub fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String> {
     let on = start.on.as_ref()?;
@@ -270,12 +312,20 @@ pub fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String
     if let Some(profile) = start.profile
         && let Err(why) = place::pick(index, project, profile, on)
     {
-        let installing = info
-            .is_some_and(|info| info.online && info.agents.is_empty() && info.problems.is_empty());
-        return Some(if installing {
-            format!("{computer} is still installing its agents. That takes a minute or two.")
-        } else {
-            format!("{why}.")
+        let harness = index.state.profiles.get(&profile).map(|its| its.harness);
+        let coming = info.filter(|info| info.online).zip(harness);
+        let coming = coming.filter(|(info, harness)| {
+            matches!(
+                presence(info, *harness),
+                Presence::Coming | Presence::Unknown
+            )
+        });
+        return Some(match coming {
+            Some((_, harness)) => format!(
+                "{computer} is still installing {}. That can take a minute.",
+                harness.name()
+            ),
+            None => format!("{why}."),
         });
     }
     if info?.projects.contains(&project) {
@@ -695,5 +745,36 @@ mod tests {
         };
         bench.index.state.profiles.get_mut(&id).unwrap().choice = Some(own.clone());
         assert_eq!(choice(&bench.index, id, &[model("a", true)]), own);
+    }
+
+    #[test]
+    fn an_agent_is_there_coming_or_not_used() {
+        let info = |agents: &[&str], installing: Option<&[&str]>, problems: &[&str]| {
+            let own = |list: &[&str]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
+            WorkerInfo {
+                online: true,
+                agents: own(agents),
+                installing: installing.map(own),
+                problems: own(problems),
+                ..WorkerInfo::default()
+            }
+        };
+        let of = |info: &WorkerInfo| Harness::ALL.map(|harness| presence(info, harness));
+        let only_claude = info(&["Claude Code"], Some(&[]), &[]);
+        assert_eq!(of(&only_claude), [Presence::Here, Presence::Absent]);
+        assert!(has_its_agents(&only_claude));
+        let adding = info(&["Claude Code"], Some(&["Codex"]), &[]);
+        assert_eq!(of(&adding), [Presence::Here, Presence::Coming]);
+        assert!(!has_its_agents(&adding));
+        let problem = "Codex isn't installed yet: couldn't reach nodejs.org. It keeps trying";
+        let failing = info(&[], Some(&["Codex"]), &["git isn't installed", problem]);
+        assert_eq!(of(&failing), [Presence::Absent, Presence::Failed]);
+        // One that hasn't worked it out, or is from before it said.
+        assert_eq!(
+            of(&info(&[], None, &[])),
+            [Presence::Unknown, Presence::Unknown]
+        );
+        assert!(!has_its_agents(&info(&[], None, &[])));
+        assert!(has_its_agents(&info(&["Claude Code", "Codex"], None, &[])));
     }
 }

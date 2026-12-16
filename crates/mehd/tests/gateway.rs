@@ -21,13 +21,18 @@ use mehd::{
     config::{Config, Role},
     desk::{Desk, Home},
     gateway::{Gateway, http},
-    link,
+    install, link,
     store::Store,
     tools::Tools,
     worker::Worker,
 };
 use serde_json::{Value, json};
-use std::{path::PathBuf, process::Command, sync::Arc, time::Duration};
+use std::{
+    path::PathBuf,
+    process::Command,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::{sync::mpsc, task::JoinHandle, time::timeout};
 
 /// Repeats what it's told, one turn per message.
@@ -105,6 +110,101 @@ impl Launcher for Echoes {
     ) -> Result<mehd::adapter::Command, String> {
         Err("nothing to sign in to".into())
     }
+}
+
+/// The same, with agents that can be missing.
+#[derive(Default)]
+struct Stocked(Mutex<install::Agents>);
+
+impl Launcher for Stocked {
+    fn launch(&self, launch: Launch) -> Reply<'_, Running> {
+        Echoes.launch(launch)
+    }
+    fn set_profile(&self, _: ProfileId, _: Harness, _: SignIn) {}
+    fn agents(&self) -> Option<install::Agents> {
+        Some(self.0.lock().unwrap().clone())
+    }
+    fn install(&self, harness: Harness) -> Reply<'_, ()> {
+        self.0.lock().unwrap().installed.insert(harness);
+        Box::pin(async { Ok(()) })
+    }
+    fn inspect<'a>(&'a self, harness: Harness, _: &'a SignIn) -> Reply<'a, Inspected> {
+        assert!(self.0.lock().unwrap().installed.contains(&harness));
+        let account = Account::Subscription {
+            email: Some("dana@acme.dev".into()),
+            plan: None,
+        };
+        Box::pin(async { Ok((Some(account), vec![])) })
+    }
+    fn sign_in(
+        &self,
+        _: Harness,
+        _: Option<&std::path::Path>,
+    ) -> Result<mehd::adapter::Command, String> {
+        Err("nothing to sign in to".into())
+    }
+}
+
+/// Only agents you use are on a computer, and it remembers which (ON8).
+#[tokio::test]
+async fn a_computer_has_only_the_agents_you_use() {
+    let dir = std::env::temp_dir().join(format!("meh-agents-{}", ThreadId::new(1)));
+    std::fs::create_dir_all(&dir).unwrap();
+    let launcher = Arc::new(Stocked::default());
+    let open = || {
+        let store = Store::open(&dir.join("threads.db")).unwrap();
+        let worker = Worker::start(store, launcher.clone()).unwrap();
+        Desk::new(
+            DeviceId::new(1),
+            Home(dir.clone()),
+            worker,
+            launcher.clone(),
+        )
+        .unwrap()
+    };
+    let desk = open();
+    desk.use_agent(Harness::ClaudeCode, true);
+    desk.use_agent(Harness::Codex, false);
+    assert_eq!(desk.used_agents(), [Harness::ClaudeCode].into());
+    assert_eq!(desk.info().installing, Some(vec!["Claude Code".to_owned()]));
+    assert!(
+        desk.look_for_accounts().await.is_empty(),
+        "nothing to ask yet"
+    );
+
+    launcher.install(Harness::ClaudeCode).await.unwrap();
+    desk.show_agents();
+    assert_eq!(desk.info().agents, ["Claude Code"]);
+    assert_eq!(desk.info().installing, Some(vec![]));
+    let found = |found: Vec<meh_link::api::FoundAccount>| {
+        found.into_iter().map(|its| its.harness).collect::<Vec<_>>()
+    };
+    assert_eq!(found(desk.look_for_accounts().await), [Harness::ClaudeCode]);
+
+    // One that's there from before doesn't count, and nobody asks it anything.
+    launcher.install(Harness::Codex).await.unwrap();
+    desk.show_agents();
+    assert_eq!(desk.info().agents, ["Claude Code"]);
+    assert_eq!(found(desk.look_for_accounts().await), [Harness::ClaudeCode]);
+
+    let why = "couldn't reach nodejs.org".to_owned();
+    launcher
+        .0
+        .lock()
+        .unwrap()
+        .failed
+        .insert(Harness::Codex, why);
+    desk.show_agents();
+    assert!(desk.info().problems.is_empty(), "it isn't wanted");
+    launcher.0.lock().unwrap().installed.remove(&Harness::Codex);
+    desk.use_agent(Harness::Codex, true);
+    let said = "Codex isn't installed yet: couldn't reach nodejs.org. It keeps trying";
+    assert_eq!(desk.info().problems, [said]);
+
+    desk.use_agent(Harness::Codex, false);
+    drop(desk);
+    assert_eq!(open().used_agents(), [Harness::ClaudeCode].into());
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 struct Net {

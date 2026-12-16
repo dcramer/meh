@@ -7,17 +7,21 @@ use crate::{
     hub::Hub,
     look::look,
     over::Line,
-    setup::{Setup, Step, again, busy, field, listen, option, text},
+    setup::{Setup, Step, again, busy, failed, field, listen, option, text},
     shell::{At, Shell, agent_name, heading},
     ui::{self, Weight},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{component::input::InputState, *};
-use meh_client::{chatgpt::Door, compose, setup, words};
+use meh_client::{
+    chatgpt::Door,
+    compose::{self, Presence, presence},
+    setup, words,
+};
 use meh_link::{
     api::{FoundAccount, WorkerCommand},
     place,
-    shared::{Op, Where},
+    shared::{Op, Profile, State, Where},
 };
 use meh_proto::{
     event::ModelChoice,
@@ -55,6 +59,8 @@ enum How {
 
 enum Stage {
     Kind,
+    /// This computer is getting the agent.
+    Installing,
     Key,
     /// ChatGPT's page is open, or about to be.
     Browser {
@@ -84,8 +90,18 @@ impl Adding {
 
     /// Only while something is happening there.
     pub fn signing_in_on(&self) -> Option<DeviceId> {
-        matches!(self.stage, Stage::Handoff(_) | Stage::Key | Stage::Checking)
-            .then_some(self.worker)
+        let busy = matches!(
+            self.stage,
+            Stage::Handoff(_) | Stage::Key | Stage::Checking | Stage::Installing
+        );
+        busy.then_some(self.worker)
+    }
+
+    /// Whether the agent it was waiting for is there.
+    pub fn has_its_agent(&self, hub: &Hub) -> bool {
+        let info = hub.index.workers.get(&self.worker);
+        matches!(self.stage, Stage::Installing)
+            && info.is_some_and(|info| presence(info, self.harness) == Presence::Here)
     }
 
     /// Once for every computer is the least work, and then what's there already.
@@ -105,11 +121,11 @@ impl Adding {
         }
     }
 
-    fn new(worker: DeviceId, from: Option<ProjectId>) -> Self {
+    fn new(worker: DeviceId, from: Option<ProjectId>, harness: Harness) -> Self {
         Self {
             worker,
             from,
-            harness: Harness::ClaudeCode,
+            harness,
             how: How::Subscription,
             picked: false,
             here: vec![],
@@ -117,6 +133,12 @@ impl Adding {
             stage: Stage::Kind,
         }
     }
+}
+
+/// Whether there's no profile for it yet.
+fn is_new(account: &FoundAccount, state: &State) -> bool {
+    let known = |p: &Profile| p.harness == account.harness && p.account.is(&account.account);
+    !state.profiles.values().any(known)
 }
 
 impl Shell {
@@ -170,7 +192,15 @@ impl Shell {
             At::New(project) | At::Project(project) => Some(project),
             _ => None,
         };
-        self.setup = Some(Setup::profile(Adding::new(worker, from), window, cx));
+        // Most likely another account for the agent you use.
+        let info = self.hub.read(cx).index.workers.get(&worker);
+        let used = info.and_then(|info| {
+            Harness::ALL
+                .into_iter()
+                .find(|harness| presence(info, *harness) == Presence::Here)
+        });
+        let adding = Adding::new(worker, from, used.unwrap_or(Harness::ClaudeCode));
+        self.setup = Some(Setup::profile(adding, window, cx));
         self.over = None;
         self.let_go_of_page(cx);
         self.focus.focus(window, cx);
@@ -181,12 +211,7 @@ impl Shell {
             // Not knowing only means there's one answer fewer to choose from.
             let mut found = found.unwrap_or_default();
             let state = &shell.hub.read(cx).index.state;
-            found.retain(|account| {
-                let known = |p: &meh_link::shared::Profile| {
-                    p.harness == account.harness && p.account.is(&account.account)
-                };
-                !state.profiles.values().any(known)
-            });
+            found.retain(|account| is_new(account, state));
             if let Some(adding) = shell.adding()
                 && adding.worker == worker
             {
@@ -238,6 +263,12 @@ impl Shell {
     fn begin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(adding) = self.adding() else { return };
         let (worker, harness) = (adding.worker, adding.harness);
+        let hub = self.hub.read(cx);
+        let info = hub.index.workers.get(&worker);
+        if info.is_some_and(|info| presence(info, harness) != Presence::Here) {
+            return self.install_agent(cx);
+        }
+        let Some(adding) = self.adding() else { return };
         if let How::Here(at) = adding.how {
             if let Some(account) = adding.here.get(at).cloned() {
                 self.found_account(account, window, cx);
@@ -276,6 +307,54 @@ impl Shell {
             },
             |shell, complaint, window, cx| shell.look_who(complaint, window, cx),
         );
+    }
+
+    /// It's only on computers that use it, and this one is about to.
+    fn install_agent(&mut self, cx: &mut Context<Self>) {
+        let Some(link) = self.link(cx) else { return };
+        let Some(adding) = self.adding() else { return };
+        adding.stage = Stage::Installing;
+        let (worker, harness) = (adding.worker, adding.harness);
+        let asked = link.ask_worker::<()>(worker, WorkerCommand::UseAgent { harness, on: true });
+        self.hub.update(cx, |hub, cx| hub.report(asked, cx));
+        cx.notify();
+    }
+
+    /// Now it can say who's signed in to it, which may be all you need.
+    pub fn agent_installed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(link) = self.link(cx) else { return };
+        let Some(adding) = self.adding() else { return };
+        adding.stage = Stage::Checking;
+        let (worker, harness, again) = (adding.worker, adding.harness, adding.again);
+        if adding.how != How::Subscription {
+            return self.begin(window, cx);
+        }
+        let asked = link.ask_worker::<Vec<FoundAccount>>(worker, WorkerCommand::FindAccounts);
+        self.ask_either(asked, window, cx, move |shell, found, window, cx| {
+            let mut found = found.unwrap_or_default();
+            let state = &shell.hub.read(cx).index.state;
+            if let Some(profile) = again.and_then(|id| state.profiles.get(&id)) {
+                let is_it = |found: &FoundAccount| {
+                    found.harness == harness && found.account.is(&profile.account)
+                };
+                if found.iter().any(is_it) {
+                    let said = format!("Signed in to {}", profile.name);
+                    return shell.use_profile(again, said, window, cx);
+                }
+                return shell.begin(window, cx);
+            }
+            found.retain(|account| is_new(account, state));
+            let Some(adding) = shell.adding() else { return };
+            let own = found.iter().position(|account| account.harness == harness);
+            adding.here = found;
+            match own {
+                Some(at) => {
+                    (adding.how, adding.stage) = (How::Here(at), Stage::Kind);
+                }
+                None => shell.begin(window, cx),
+            }
+        });
+        cx.notify();
     }
 
     /// ChatGPT's own page, in this device's browser. What comes of it goes to the gateway,
@@ -545,7 +624,7 @@ impl Shell {
                 });
             }
             Stage::Handoff(_) => self.send_code(&typed, cx),
-            Stage::Browser { .. } | Stage::Checking => {}
+            Stage::Browser { .. } | Stage::Checking | Stage::Installing => {}
         }
         cx.notify();
     }
@@ -581,6 +660,18 @@ impl Shell {
         let agent = agent_name(adding.harness);
         match &adding.stage {
             Stage::Kind => self.render_kind(adding, &name, cx),
+            Stage::Installing => {
+                let agent = adding.harness.name();
+                let info = self.hub.read(cx).index.workers.get(&adding.worker);
+                let why = info.into_iter().flat_map(|info| &info.problems);
+                let why = why.filter(|why| why.starts_with(agent));
+                let mut content =
+                    vec![heading(format!("Installing {agent} on {name}")).into_any_element()];
+                content.extend(why.map(|why| failed(why.clone(), cx)));
+                content.push(busy("meh only installs agents you use. This can take a minute.", cx));
+                content.push(self.foot(None, vec![], cx));
+                content
+            }
             Stage::Key => vec![
                 heading(format!("Add an API key for {agent}")).into_any_element(),
                 field("API key", typed, cx),

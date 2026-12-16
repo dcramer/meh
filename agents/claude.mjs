@@ -119,7 +119,16 @@ function environment({ config_dir, api_key, env }) {
   // subscription, so only the profile's own key gets through.
   delete result.ANTHROPIC_API_KEY;
   delete result.ANTHROPIC_AUTH_TOKEN;
-  if (api_key) result.ANTHROPIC_API_KEY = api_key;
+  if (api_key) {
+    result.ANTHROPIC_API_KEY = api_key;
+  } else {
+    // Opening and making artifacts, claude.ai's pages, takes a subscription. Claude Code
+    // leaves it out for programs that run it, unless they ask.
+    result.CLAUDE_CODE_ARTIFACT = '1';
+    // Nobody may be at this computer to see a page open, and only meh starts turns.
+    result.CLAUDE_CODE_ARTIFACT_AUTO_OPEN = '0';
+    result.CLAUDE_CODE_ARTIFACT_COMMENTS_AUTOREACT = '0';
+  }
   if (config_dir) result.CLAUDE_CONFIG_DIR = config_dir;
   // The first time, a project's server may have to be downloaded.
   result.MCP_TIMEOUT ??= '120000';

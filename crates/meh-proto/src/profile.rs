@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Harness {
     ClaudeCode,
@@ -10,6 +10,8 @@ pub enum Harness {
 }
 
 impl Harness {
+    pub const ALL: [Self; 2] = [Self::ClaudeCode, Self::Codex];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::ClaudeCode => "Claude Code",

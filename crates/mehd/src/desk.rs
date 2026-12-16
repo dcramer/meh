@@ -5,7 +5,7 @@
 
 use crate::{
     adapter::{Launcher, SignIn},
-    doctor, github, moving, now_ms,
+    doctor, github, install, moving, now_ms,
     panels::{self, preview},
     processes::Environment,
     proxy::{self, Proxy},
@@ -43,7 +43,7 @@ use std::{
     sync::{Arc, Mutex, Weak},
     task::Poll,
 };
-use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::sync::{Notify, broadcast, mpsc, oneshot};
 use tracing::{Instrument, Span, field::Empty};
 
 /// Everything mehd keeps, under `~/.meh`.
@@ -92,6 +92,8 @@ struct Inner {
     gateways: Mutex<Vec<mpsc::WeakSender<Report>>>,
     asked: Mutex<Asked>,
     untold: tokio::sync::Mutex<()>,
+    /// Which agents are used here may have changed.
+    agents: Notify,
 }
 
 /// Questions the gateway hasn't answered yet.
@@ -106,6 +108,11 @@ struct Held {
     info: WorkerInfo,
     checkouts: BTreeMap<ProjectId, PathBuf>,
     places: Vec<Place>,
+    /// Agents that were used here once, or turned off. Any other is used if there's a
+    /// sign-in for it.
+    chosen: BTreeMap<Harness, bool>,
+    /// What's wrong here besides the agents.
+    trouble: Vec<String>,
 }
 
 pub type Answer = Result<Value, String>;
@@ -146,6 +153,8 @@ impl Desk {
             info,
             checkouts,
             places,
+            chosen: worker.setting("agents")?,
+            trouble: vec![],
         });
         let (reports, _) = broadcast::channel(1024);
         let watched = Mutex::default();
@@ -171,6 +180,7 @@ impl Desk {
             gateways: Mutex::default(),
             asked: Mutex::default(),
             untold: tokio::sync::Mutex::default(),
+            agents: Notify::new(),
         };
         Ok(Self(Arc::new(inner)))
     }
@@ -425,6 +435,12 @@ impl Desk {
             return Err(format!("that profile isn't allowed in {}", project.name));
         }
         self.may_run(start.profile)?;
+        if let Some(harness) = self.0.launcher.harness(start.profile)
+            && self.0.launcher.agents().is_some()
+        {
+            // Its first turn waits for it, if it was turned off here.
+            self.use_agent(harness, true);
+        }
         let repo = self.checkout(start.project).await?;
         let at = repo.clone();
         // From what the parent has committed so far (H2).
@@ -466,7 +482,16 @@ impl Desk {
 
     /// Ask every agent who's signed in. Slow, because it starts them.
     pub async fn look_for_accounts(&self) -> Vec<FoundAccount> {
-        let mut places = self.0.held.lock().unwrap().places.clone();
+        let mut places = {
+            let held = self.0.held.lock().unwrap();
+            let here = self.0.launcher.agents().map(|agents| agents.installed);
+            let asks = |place: &&Place| {
+                here.as_ref()
+                    .is_none_or(|here| here.contains(&place.harness))
+                    && held.chosen.get(&place.harness) != Some(&false)
+            };
+            held.places.iter().filter(asks).cloned().collect::<Vec<_>>()
+        };
         for place in &mut places {
             let sign_in = SignIn {
                 home: place.folder.clone(),
@@ -510,6 +535,88 @@ impl Desk {
             })
         });
         found.collect()
+    }
+
+    /// The agents to have here: what you said, or else whichever has a sign-in.
+    pub fn used_agents(&self) -> BTreeSet<Harness> {
+        self.used(&self.0.held.lock().unwrap())
+    }
+
+    fn used(&self, held: &Held) -> BTreeSet<Harness> {
+        let signed_in = |of: Harness| {
+            let place = |place: &Place| place.harness == of && place.account.is_some();
+            // What the gateway lends works here without anybody signing in.
+            let lent = |profile: &Profile| {
+                profile.harness == of
+                    && key_of(profile).is_some()
+                    && self.sign_in(&held.places, profile).is_some()
+            };
+            held.places.iter().any(place)
+                || held.state.profiles.values().any(lent)
+                || install::seems_signed_in(of)
+        };
+        let used = |of: &Harness| {
+            held.chosen
+                .get(of)
+                .copied()
+                .unwrap_or_else(|| signed_in(*of))
+        };
+        Harness::ALL.into_iter().filter(used).collect()
+    }
+
+    /// From now on, have this agent here or don't.
+    pub fn use_agent(&self, harness: Harness, on: bool) {
+        let mut held = self.0.held.lock().unwrap();
+        if held.chosen.insert(harness, on) != Some(on) {
+            let saved = self.0.worker.set_setting("agents", &held.chosen);
+            log_error("couldn't save which agents are used", saved);
+        }
+        self.match_up(&mut held);
+        self.0.agents.notify_one();
+    }
+
+    /// Being signed out for a while is no reason to remove it, so using it once counts.
+    pub fn used_agent(&self, harness: Harness) {
+        let mut held = self.0.held.lock().unwrap();
+        if held.chosen.contains_key(&harness) {
+            return;
+        }
+        held.chosen.insert(harness, true);
+        let saved = self.0.worker.set_setting("agents", &held.chosen);
+        log_error("couldn't save which agents are used", saved);
+    }
+
+    /// Returns once it's installed, which can take a minute the first time.
+    async fn need_agent(&self, harness: Harness) -> Result<(), String> {
+        self.use_agent(harness, true);
+        self.0.launcher.install(harness).await
+    }
+
+    pub async fn agents_changed(&self) {
+        self.0.agents.notified().await;
+    }
+
+    /// Whether a thread's agent is in the middle of something here.
+    pub fn is_working(&self, harness: Harness) -> bool {
+        let all = self.0.worker.all().unwrap_or_default();
+        all.values().any(|(_, summary)| {
+            summary.running && self.0.launcher.harness(summary.profile) == Some(harness)
+        })
+    }
+
+    /// Say again which agents are here, and what's wrong.
+    pub fn show_agents(&self) {
+        self.match_up(&mut self.0.held.lock().unwrap());
+    }
+
+    pub fn info(&self) -> WorkerInfo {
+        self.0.held.lock().unwrap().info.clone()
+    }
+
+    pub fn set_trouble(&self, trouble: Vec<String>) {
+        let mut held = self.0.held.lock().unwrap();
+        held.trouble = trouble;
+        self.match_up(&mut held);
     }
 
     /// How a profile signs in here, or `None` if it isn't signed in (PF2, PF3).
@@ -564,12 +671,34 @@ impl Desk {
         let remotes = unknown
             .filter_map(|id| Some((*id, worktree::remote(&held.checkouts[id])?)))
             .collect();
-        let info = WorkerInfo {
+        let mut info = WorkerInfo {
             projects,
             remotes,
             profiles,
             ..held.info.clone()
         };
+        if let Some(agents) = self.0.launcher.agents() {
+            let used = self.used(held);
+            let names = |some: &BTreeSet<Harness>| {
+                some.intersection(&used)
+                    .map(|of| of.name().to_owned())
+                    .collect()
+            };
+            info.agents = names(&agents.installed);
+            // One that failed is still on its way.
+            let coming = used.difference(&agents.installed).copied().collect();
+            info.installing = Some(names(&coming));
+            let failed = agents.failed.iter().filter(|(of, _)| used.contains(of));
+            info.problems = failed
+                .map(|(of, error)| {
+                    format!(
+                        "{} isn't installed yet: {error}. It keeps trying",
+                        of.name()
+                    )
+                })
+                .chain(held.trouble.iter().cloned())
+                .collect();
+        }
         if info != held.info {
             held.info = info.clone();
             self.report(Report::Info { info });
@@ -579,6 +708,7 @@ impl Desk {
     fn set_lent(&self, lent: Lent) {
         *self.0.lent.lock().unwrap() = lent;
         self.match_up(&mut self.0.held.lock().unwrap());
+        self.0.agents.notify_one();
     }
 
     /// Change what this computer says about itself.
@@ -596,6 +726,7 @@ impl Desk {
         let mut held = self.0.held.lock().unwrap();
         held.state = state;
         self.match_up(&mut held);
+        self.0.agents.notify_one();
         // A project added on another computer may already be checked out here.
         let missing: Vec<_> = held
             .state
@@ -730,9 +861,18 @@ impl Desk {
                 Ok(Value::Null)
             }
             WorkerCommand::FindAccounts => Ok(json!(self.look_for_accounts().await)),
+            WorkerCommand::UseAgent { harness, on } => {
+                self.use_agent(harness, on);
+                if on {
+                    // Now, and not after whatever else is being installed.
+                    let desk = self.clone();
+                    tokio::spawn(async move { desk.0.launcher.install(harness).await });
+                }
+                Ok(Value::Null)
+            }
             WorkerCommand::Models { profile } => self.models(profile).await,
             WorkerCommand::SetKey { harness, key } => self.try_key(harness, key.trim()).await,
-            WorkerCommand::SignIn { harness } => self.begin_sign_in(harness).map(|id| json!(id)),
+            WorkerCommand::SignIn { harness } => Ok(json!(self.begin_sign_in(harness).await?)),
             WorkerCommand::SignInToGitHub => {
                 let id = "sign-in-github".to_owned();
                 let command = "gh auth login --hostname github.com --git-protocol https --web";
@@ -769,6 +909,7 @@ impl Desk {
             return Err("that isn't an API key".to_owned());
         }
         self.0.launcher.check_key(harness, key).await?;
+        self.need_agent(harness).await?;
         let home = self.0.home.accounts().join(key_name(harness, &ends));
         std::fs::create_dir_all(&home).map_err(say)?;
         let sign_in = SignIn {
@@ -800,6 +941,7 @@ impl Desk {
             api_key: None,
         };
         let harness = Harness::Codex;
+        self.need_agent(harness).await?;
         let (_, models) = self.0.launcher.inspect(harness, &sign_in).await?;
         Ok(json!(FoundAccount {
             harness,
@@ -815,7 +957,20 @@ impl Desk {
     }
 
     /// Run the agent's own sign-in, which is the only thing that ever sees it (M4).
-    fn begin_sign_in(&self, harness: Harness) -> Result<String, String> {
+    async fn begin_sign_in(&self, harness: Harness) -> Result<String, String> {
+        let agents = self.0.launcher.agents();
+        let is_new = agents.is_some_and(|agents| !agents.installed.contains(&harness));
+        self.need_agent(harness).await?;
+        if is_new {
+            // It may be signed in already, which nobody could ask it until now.
+            self.look_for_accounts().await;
+        }
+        let id = format!("sign-in-{}", now_ms());
+        self.run_sign_in(harness, &id)?;
+        Ok(id)
+    }
+
+    fn run_sign_in(&self, harness: Harness, id: &str) -> Result<(), String> {
         let mut held = self.0.held.lock().unwrap();
         let usual = |place: &&Place| place.harness == harness && place.folder.is_none();
         let signed_out = held
@@ -849,15 +1004,13 @@ impl Desk {
         };
         drop(held);
         let (command, environment) = self.0.launcher.sign_in(harness, folder.as_deref())?;
-        let id = format!("sign-in-{}", now_ms());
         let at = home_folder();
         let start = Start {
             command: &command,
             folder: &at,
             environment: &environment,
         };
-        self.terminals().start(&id, &start)?;
-        Ok(id)
+        self.terminals().start(id, &start)
     }
 
     pub fn proxy(&self) -> &Proxy {

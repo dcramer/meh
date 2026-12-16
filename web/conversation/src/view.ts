@@ -142,7 +142,7 @@ export class Conversation {
     const { send } = context;
     const running = entry.active && entry.steps.some((step) => step.status === "running");
     const only = entry.steps.length === 1 ? entry.steps[0]! : null;
-    const mark = running ? "running" : only?.status === "failed" ? "failed" : entry.steps.every((step) => step.action === "run") ? "run" : "steps";
+    const mark = running ? "running" : only && isTrouble(only) ? "failed" : entry.steps.every((step) => step.action === "run") ? "run" : "steps";
     const said = el("span", {}, ...this.#parts(words.stepsSentence(entry), send));
     const node = line(mark, said);
 
@@ -158,7 +158,7 @@ export class Conversation {
 
   #step(step: PlacedStep, active: boolean, send: Send): HTMLElement {
     const running = active && step.status === "running";
-    const mark = el("span", { class: "mark" }, running ? icon("running") : step.status === "failed" ? icon("failed") : null);
+    const mark = el("span", { class: "mark" }, running ? icon("running") : isTrouble(step) ? icon("failed") : null);
     const said = el("div", {}, ...this.#parts(words.stepLine(step, active), send));
     for (const file of step.files ?? []) {
       const open = el("button", { class: "link", onclick: () => send({ call: "openPanel", name: "changes", detail: file.path }) }, "Open changes");
@@ -382,4 +382,9 @@ function hint(choices: number): string {
   const keys = Math.min(choices, 9);
   const which = keys === 1 ? "1" : `1 ${keys === 2 ? "or" : "to"} ${keys}`;
   return `Press ${which}, or reply in your own words below.`;
+}
+
+/** Agents run things to see what happens, so an exit code is no cause for a red mark. */
+function isTrouble(step: PlacedStep): boolean {
+  return step.status === "failed" && words.exitCode(step) === null;
 }

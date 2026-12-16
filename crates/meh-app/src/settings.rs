@@ -15,7 +15,7 @@ use gpui_kit::{
     *,
 };
 use meh_client::{
-    compose,
+    compose::{self, Presence},
     prefs::{Look, Motion},
     sidebar::Page,
     words::{self, Room},
@@ -29,7 +29,7 @@ use meh_link::{
 };
 use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId},
-    profile::Account,
+    profile::{Account, Harness},
     thread::Mark,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -427,14 +427,30 @@ impl Shell {
             Account::ApiKey { .. } => "Your gateway deletes its copy of the key.",
             Account::Subscription { .. } => "The account stays signed in on your computers.",
         };
+        let harness = profile.harness;
+        let mut all = self.hub.read(cx).index.state.profiles.iter();
+        let is_last = !all.any(|(other, its)| *other != id && its.harness == harness);
+        let agent = if is_last {
+            format!(
+                " It's your last profile for {}, so meh removes its own copy of that too.",
+                harness.name()
+            )
+        } else {
+            String::new()
+        };
         lines.push(Line {
             danger: true,
             ..Line::new("Remove…", move |shell, window, cx| {
                 shell.confirm(
                     format!("Remove {remove}?"),
-                    format!("Threads that use it can't take new turns. {kept}"),
+                    format!("Threads that use it can't take new turns. {kept}{agent}"),
                     "Remove profile",
-                    then(move |shell, _, cx| shell.change(Op::ProfileGone { id }, cx)),
+                    then(move |shell, _, cx| {
+                        shell.change(Op::ProfileGone { id }, cx);
+                        if is_last {
+                            shell.remove_agent(harness, cx);
+                        }
+                    }),
                     window,
                     cx,
                 );
@@ -1869,6 +1885,21 @@ impl Shell {
         {
             self.ask_who_on_github(&link, worker, window, cx);
         }
+    }
+
+    /// Nothing uses it any more. It comes back with the next profile for it.
+    fn remove_agent(&mut self, harness: Harness, cx: &mut Context<Self>) {
+        let Some(link) = self.link(cx) else { return };
+        self.hub.update(cx, |hub, cx| {
+            for (worker, info) in &hub.index.workers {
+                // A mehd from before agents could be removed doesn't say what's coming.
+                let can = info.online && info.installing.is_some();
+                if can && compose::presence(info, harness) != Presence::Absent {
+                    let off = WorkerCommand::UseAgent { harness, on: false };
+                    hub.report(link.ask_worker::<()>(*worker, off), cx);
+                }
+            }
+        });
     }
 
     pub fn ask_who_on_github(
