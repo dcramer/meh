@@ -6,12 +6,11 @@ use crate::{
 use meh_proto::{
     event::{Awaited, Checks, EventKind, PrState},
     id::ThreadId,
-    pr::{CheckState, PrDetail},
+    pr::PrDetail,
 };
 use std::{collections::HashMap, path::PathBuf, time::Duration};
 
-const USUAL: Duration = Duration::from_secs(60);
-const SOON: Duration = Duration::from_secs(20);
+const EVERY: Duration = Duration::from_secs(60);
 
 fn key(thread: ThreadId) -> String {
     format!("pr/{thread}")
@@ -115,8 +114,7 @@ impl Desk {
         Ok(())
     }
 
-    async fn check_prs(&self) -> Result<bool, WorkerError> {
-        let mut waiting = false;
+    async fn check_prs(&self) -> Result<(), WorkerError> {
         let mut by_repo: HashMap<PathBuf, Vec<(ThreadId, u64)>> = HashMap::new();
         for (thread, (_, summary)) in self.worker().all()? {
             let Some(pr) = summary
@@ -125,10 +123,6 @@ impl Desk {
             else {
                 continue;
             };
-            waiting |= summary
-                .waits
-                .iter()
-                .any(|wait| matches!(wait.what, Awaited::Checks | Awaited::Review));
             let repo = self.worker().local(thread)?.repo;
             by_repo.entry(repo).or_default().push((thread, pr.number));
         }
@@ -144,23 +138,19 @@ impl Desk {
                     }
                 };
                 for pr in &found {
-                    waiting |= pr
-                        .checks
-                        .iter()
-                        .any(|check| check.state == CheckState::Running);
                     for (thread, _) in some.iter().filter(|(_, number)| *number == pr.number) {
                         self.heard(*thread, pr).await?;
                     }
                 }
             }
         }
-        Ok(waiting)
+        Ok(())
     }
 
     pub async fn watch_prs(self) {
         loop {
-            let waiting = log_error("couldn't check pull requests", self.check_prs().await);
-            tokio::time::sleep(if waiting == Some(true) { SOON } else { USUAL }).await;
+            log_error("couldn't check pull requests", self.check_prs().await);
+            tokio::time::sleep(EVERY).await;
         }
     }
 

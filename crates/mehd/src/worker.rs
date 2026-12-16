@@ -147,8 +147,10 @@ enum Command {
     Restore,
     Clean {
         cleanup: Option<String>,
+        merged_at: Option<String>,
         done: oneshot::Sender<Cleanup>,
     },
+    Forget,
     Delete,
     Quit,
 }
@@ -526,10 +528,24 @@ impl Worker {
         self.ask(thread, Command::Restore).await
     }
 
-    pub async fn clean(&self, thread: ThreadId, cleanup: Option<String>) -> Result<Cleanup> {
+    pub async fn clean(
+        &self,
+        thread: ThreadId,
+        cleanup: Option<String>,
+        merged_at: Option<String>,
+    ) -> Result<Cleanup> {
         let (done, result) = oneshot::channel();
-        self.ask(thread, Command::Clean { cleanup, done }).await?;
+        let clean = Command::Clean {
+            cleanup,
+            merged_at,
+            done,
+        };
+        self.ask(thread, clean).await?;
         result.await.map_err(|_| WorkerError::Gone)
+    }
+
+    pub async fn forget_folder(&self, thread: ThreadId) -> Result<()> {
+        self.ask(thread, Command::Forget).await
     }
 
     pub async fn delete(&self, thread: ThreadId) -> Result<()> {
@@ -862,9 +878,14 @@ impl Actor {
                 self.log(EventKind::Restored)?;
             }
             Command::Restore => {}
-            Command::Clean { cleanup, done } => {
-                let _ = done.send(self.clean(cleanup).await?);
+            Command::Clean {
+                cleanup,
+                merged_at,
+                done,
+            } => {
+                let _ = done.send(self.clean(cleanup, merged_at).await?);
             }
+            Command::Forget => self.forget_folder().await?,
             Command::Delete | Command::Quit => unreachable!("handled by the loop, which they end"),
         }
         Ok(())
@@ -892,6 +913,10 @@ impl Actor {
         self.stop(TurnEnd::Interrupted).await;
         let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
         blocking(move || worktree::discard(&repo, &tree)).await??;
+        if let Some(session) = self.local.session.clone() {
+            let (launcher, profile) = (self.shared.launcher.clone(), self.summary.profile);
+            blocking(move || launcher.forget(profile, &session)).await?;
+        }
         self.shared.store.lock().unwrap().delete(self.thread)?;
         let _ = self.shared.updates.send(Update::Gone {
             thread: self.thread,
@@ -899,7 +924,21 @@ impl Actor {
         Ok(())
     }
 
-    async fn clean(&mut self, cleanup: Option<String>) -> Result<Cleanup> {
+    async fn forget_folder(&mut self) -> Result<()> {
+        if self.local.removed && !self.local.forgotten {
+            let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
+            blocking(move || worktree::forget(&repo, &tree)).await??;
+            self.local.forgotten = true;
+            self.save();
+        }
+        Ok(())
+    }
+
+    async fn clean(
+        &mut self,
+        cleanup: Option<String>,
+        merged_at: Option<String>,
+    ) -> Result<Cleanup> {
         if self.local.removed {
             return Ok(Cleanup::Removed);
         }
@@ -929,9 +968,15 @@ impl Actor {
         }
         blocking(move || {
             if !nothing_lost(worktree::unsaved(&tree)?) {
-                return Ok(Cleanup::Kept);
+                return Ok::<_, worktree::GitError>(Cleanup::Kept);
             }
-            worktree::remove(&repo, &tree).map(|()| Cleanup::Removed)
+            worktree::remove(&repo, &tree)?;
+            if let Some(commit) = merged_at
+                && let Err(error) = worktree::drop_branch_merged_at(&repo, &tree, &commit)
+            {
+                tracing::warn!("exception.message" = %error, "couldn't delete a merged branch");
+            }
+            Ok(Cleanup::Removed)
         })
         .await?
         .inspect(|cleanup| {
@@ -947,7 +992,7 @@ impl Actor {
         if self.local.removed {
             let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
             blocking(move || worktree::restore(&repo, &tree)).await??;
-            self.local.removed = false;
+            (self.local.removed, self.local.forgotten) = (false, false);
             self.save();
         }
         Ok(())
@@ -2324,7 +2369,7 @@ mod tests {
             bench.worker.local(thread).unwrap().worktree,
         );
         assert_eq!(
-            worker.clean(thread, None).await.unwrap(),
+            worker.clean(thread, None, None).await.unwrap(),
             Cleanup::Kept,
             "still in use"
         );
@@ -2336,10 +2381,16 @@ mod tests {
         );
 
         std::fs::write(tree.path.join("work.txt"), "unsaved").unwrap();
-        assert_eq!(worker.clean(thread, None).await.unwrap(), Cleanup::Kept);
+        assert_eq!(
+            worker.clean(thread, None, None).await.unwrap(),
+            Cleanup::Kept
+        );
         assert!(tree.path.join("work.txt").exists());
         std::fs::remove_file(tree.path.join("work.txt")).unwrap();
-        assert_eq!(worker.clean(thread, None).await.unwrap(), Cleanup::Removed);
+        assert_eq!(
+            worker.clean(thread, None, None).await.unwrap(),
+            Cleanup::Removed
+        );
         assert!(!tree.path.exists());
 
         bench.tell(thread, "two").await;

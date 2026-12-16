@@ -18,6 +18,7 @@ use std::{
 
 const EVERY: Duration = Duration::from_secs(60);
 const KEEP_FOLDER_MS: u64 = 24 * 60 * 60 * 1000;
+const KEEP_SNAPSHOT_MS: u64 = 30 * KEEP_FOLDER_MS;
 const MOST_FOLDERS: usize = 20;
 const STALE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const MEASURE: Duration = Duration::from_secs(60 * 60);
@@ -30,7 +31,7 @@ fn due(
 ) -> Option<Archived> {
     let busy = matches!(
         summary.mark(),
-        Mark::Running | Mark::NeedsYou | Mark::Paused
+        Mark::Running | Mark::NeedsYou | Mark::Paused | Mark::Waiting
     );
     let wanted = summary.pinned || summary.restored;
     if summary.archived.is_some() || wanted || busy || summary.parent.is_some() {
@@ -144,7 +145,13 @@ impl Desk {
         let mut folders = 0;
         let mut archived = vec![];
         for (thread, (project, summary)) in self.worker().all()? {
-            if self.worker().local(thread)?.removed {
+            let local = self.worker().local(thread)?;
+            if local.removed {
+                let since = summary.archived_at_ms.unwrap_or(summary.last_active_ms);
+                if !local.forgotten && now_ms().saturating_sub(since) >= KEEP_SNAPSHOT_MS {
+                    let what = format!("couldn't delete the snapshot of thread {thread}");
+                    log_error(&what, self.worker().forget_folder(thread).await);
+                }
                 continue;
             }
             folders += 1;
@@ -162,9 +169,12 @@ impl Desk {
                 .get(&project)
                 .and_then(|p| p.setup.cleanup.clone());
             let what = format!("couldn't clean up thread {thread}");
-            if log_error(&what, self.worker().clean(thread, cleanup).await)
-                == Some(Cleanup::Removed)
-            {
+            let merged = self
+                .known_pr(thread)
+                .filter(|pr| pr.state == PrState::Merged);
+            let merged_at = merged.map(|pr| pr.head).filter(|head| !head.is_empty());
+            let cleaned = self.worker().clean(thread, cleanup, merged_at).await;
+            if log_error(&what, cleaned) == Some(Cleanup::Removed) {
                 folders -= 1;
             }
         }
@@ -191,11 +201,20 @@ fn size(folder: &Path) -> u64 {
 mod tests {
     use super::*;
     use meh_proto::{
-        event::{Checks, Event, EventKind, ModelChoice, PullRequest},
-        id::ProfileId,
+        event::{Awaited, Checks, Event, EventKind, ModelChoice, PullRequest, Wait},
+        id::{ProfileId, WaitId},
     };
 
     const HOUR: u64 = 60 * 60 * 1000;
+
+    fn a_wait() -> Wait {
+        Wait {
+            id: WaitId::new(1),
+            what: Awaited::Checks,
+            text: "checks".into(),
+            until_ms: 1,
+        }
+    }
 
     fn thread(pr: Option<PrState>) -> Summary {
         let choice = ModelChoice {
@@ -271,10 +290,11 @@ mod tests {
 
     #[test]
     fn never_while_someone_might_still_want_it() {
-        let busy: [fn(&mut Summary); 6] = [
+        let busy: [fn(&mut Summary); 7] = [
             |s| s.running = true,
             |s| s.question = Some(meh_proto::id::QuestionId::new(1)),
             |s| s.paused_until_ms = Some(1),
+            |s| s.waits = vec![a_wait()],
             |s| s.pinned = true,
             |s| s.restored = true,
             |s| s.parent = Some(ThreadId::new(1)),

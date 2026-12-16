@@ -449,6 +449,7 @@ mod tests {
             mergeable: Mergeable::Yes,
             changes_requested: false,
             yours: false,
+            head: String::new(),
         };
         let shown = |pr: &PrDetail, merge| {
             let views = pull_request(pr, merge, &Archiving::default());

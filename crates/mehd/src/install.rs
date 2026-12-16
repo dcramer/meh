@@ -246,20 +246,25 @@ impl Installer {
     }
 }
 
-pub fn seems_signed_in(of: Harness) -> bool {
-    let folder = |variable: &str, usual: &str| {
-        let own = std::env::var_os(variable).map(PathBuf::from);
-        own.unwrap_or_else(|| crate::desk::home_folder().join(usual))
-    };
+fn folder_from(variable: &str, usual: &str) -> PathBuf {
+    let own = std::env::var_os(variable).map(PathBuf::from);
+    own.unwrap_or_else(|| crate::desk::home_folder().join(usual))
+}
+
+pub fn settings_folder(of: Harness) -> PathBuf {
     match of {
-        Harness::ClaudeCode if cfg!(target_os = "macos") => {
-            let settings = folder("CLAUDE_CONFIG_DIR", "");
-            settings.join(".claude.json").is_file()
-        }
-        Harness::ClaudeCode => folder("CLAUDE_CONFIG_DIR", ".claude")
-            .join(".credentials.json")
+        Harness::ClaudeCode => folder_from("CLAUDE_CONFIG_DIR", ".claude"),
+        Harness::Codex => folder_from("CODEX_HOME", ".codex"),
+    }
+}
+
+pub fn seems_signed_in(of: Harness) -> bool {
+    match of {
+        Harness::ClaudeCode if cfg!(target_os = "macos") => folder_from("CLAUDE_CONFIG_DIR", "")
+            .join(".claude.json")
             .is_file(),
-        Harness::Codex => folder("CODEX_HOME", ".codex").join("auth.json").is_file(),
+        Harness::ClaudeCode => settings_folder(of).join(".credentials.json").is_file(),
+        Harness::Codex => settings_folder(of).join("auth.json").is_file(),
     }
 }
 

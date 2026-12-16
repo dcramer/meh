@@ -65,14 +65,14 @@ If the agent doesn't say when its limit resets, the turn fails instead. meh neve
 | No changes at all | After a day |
 | Changes, but no pull request | Never by itself. After a week, meh asks |
 
-Each project can change the first three. A thread that's running, paused, pinned, open in an app or
-waiting for you is left alone. Send an archived thread a message or choose **Restore**, and it's back,
+Each project can change the first three. A thread that's running, paused, pinned, open in an app,
+waiting for something or waiting for you is left alone. Send an archived thread a message or choose **Restore**, and it's back,
 folder and all.
 
 ## What stays in the log
 
 Everything, including a password that a command happened to print. It's on the worker's disk, not
-encrypted, and only your user can open it. **Delete** removes a thread's log and folder for good. Its
-branch stays, and so does the agent's own [session](/docs/agents/).
+encrypted, and only your user can open it. **Delete** removes a thread's log and folder for good, and
+the agent's own [session](/docs/agents/) with it. Its branch stays.
 
 <Source files={["crates/meh-proto/src/event.rs", "crates/mehd/src/store.rs"]} />

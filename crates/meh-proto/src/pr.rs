@@ -66,6 +66,8 @@ pub struct PrDetail {
     pub changes_requested: bool,
     #[serde(default)]
     pub yours: bool,
+    #[serde(default)]
+    pub head: String,
 }
 
 impl PrDetail {
@@ -179,6 +181,7 @@ mod tests {
             mergeable: Mergeable::Unknown,
             changes_requested: false,
             yours: false,
+            head: String::new(),
         }
     }
 

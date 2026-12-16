@@ -45,6 +45,8 @@ pub struct Local {
     #[serde(default)]
     pub removed: bool,
     #[serde(default)]
+    pub forgotten: bool,
+    #[serde(default)]
     pub notes: Vec<String>,
     #[serde(default)]
     pub contexts: BTreeMap<String, String>,

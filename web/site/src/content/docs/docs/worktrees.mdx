@@ -44,12 +44,12 @@ worker has more than 20. But only if nothing would be lost:
     ["Pushed or merged?", "If not, it stays"],
     ["Cleanup script", "The project's own"],
     ["Checked again", "Something may have been written since"],
-    ["Deleted", "The branch stays"],
+    ["Deleted", "And the branch, if it was merged"],
   ]}
 />
 
-A branch whose pull request was merged counts as saved, even if GitHub deleted it. meh also remembers
-the last commit, and that's how a restored thread gets its folder back.
+A branch whose pull request was merged counts as saved, even if GitHub deleted it. For 30 days meh also
+keeps a snapshot of the last commit, and that's how a restored thread gets its folder back.
 
 ## It isn't a wall
 

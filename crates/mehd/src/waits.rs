@@ -332,6 +332,7 @@ mod tests {
             mergeable: Mergeable::Yes,
             changes_requested: false,
             yours: true,
+            head: String::new(),
         }
     }
 

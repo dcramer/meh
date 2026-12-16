@@ -4,6 +4,7 @@ pub mod claude_session;
 pub mod codex;
 pub mod codex_session;
 mod plan;
+mod sessions;
 
 use crate::{
     install,
@@ -133,6 +134,7 @@ pub trait Launcher: Send + Sync {
     fn install(&self, _: Harness) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
     }
+    fn forget(&self, _: ProfileId, _session: &str) {}
     fn sign_in(&self, harness: Harness, home: Option<&Path>) -> Result<Command, String>;
 }
 

@@ -2,7 +2,7 @@ use super::{
     Command, Host, Inspected, Launch, Launcher, Plan, Reply, Running, SignIn,
     claude_session::Sidecar,
     codex_session::{self, Codex, Options, Process},
-    plan,
+    plan, sessions,
 };
 use crate::{
     door::Door,
@@ -323,6 +323,14 @@ impl Launcher for Agents {
 
     fn environment(&self, thread: ThreadId, port: Option<u16>) -> Environment {
         self.door.environment(thread, port)
+    }
+
+    fn forget(&self, profile: ProfileId, session: &str) {
+        if let Ok((harness, sign_in)) = self.profile(profile) {
+            let folder = sign_in.home;
+            let folder = folder.unwrap_or_else(|| install::settings_folder(harness));
+            sessions::forget(harness, &folder, session);
+        }
     }
 
     fn plan(&self, name: &str) -> Plan {

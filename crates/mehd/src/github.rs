@@ -107,7 +107,7 @@ pub async fn push(folder: &Path, branch: &str) -> Result<()> {
     .map(drop)
 }
 
-const FIELDS: &str = "url title isDraft state headRefName mergeable mergeStateStatus
+const FIELDS: &str = "url title isDraft state headRefName headRefOid mergeable mergeStateStatus
     reviewDecision viewerDidAuthor
     latestReviews(first: 30) { nodes { id state body author { login } } }
     reviewThreads(first: 60) { nodes { isResolved
@@ -260,6 +260,7 @@ fn parse(pr: &Value, checks: &[Value]) -> Option<PrDetail> {
         url: text(&pr["url"]),
         title: text(&pr["title"]),
         branch: text(&pr["headRefName"]),
+        head: text(&pr["headRefOid"]),
         state,
         checks: newest(checks.iter())
             .into_iter()

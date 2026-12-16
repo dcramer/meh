@@ -271,9 +271,20 @@ pub fn remove(repo: &Path, tree: &Worktree) -> Result<()> {
     git(repo, args).map(drop)
 }
 
+pub fn drop_branch_merged_at(repo: &Path, tree: &Worktree, commit: &str) -> Result<()> {
+    if git(repo, ["rev-parse", &kept(tree)])? != commit {
+        return Ok(());
+    }
+    git(repo, ["branch", "--quiet", "-D", &tree.branch]).map(drop)
+}
+
+pub fn forget(repo: &Path, tree: &Worktree) -> Result<()> {
+    git(repo, ["update-ref", "-d", &kept(tree)]).map(drop)
+}
+
 pub fn discard(repo: &Path, tree: &Worktree) -> Result<()> {
     let path = tree.path.as_ref();
-    let _ = git(repo, ["update-ref", "-d", &kept(tree)]);
+    let _ = forget(repo, tree);
     let args: [&OsStr; 4] = [
         "worktree".as_ref(),
         "remove".as_ref(),
@@ -306,6 +317,10 @@ pub fn restore(repo: &Path, tree: &Worktree) -> Result<()> {
         return git(repo, args).map(drop);
     }
     let kept = kept(tree);
+    if git(repo, ["rev-parse", "--verify", "--quiet", &kept]).is_err() {
+        let why = "its folder was cleaned up more than 30 days ago, so it can't go on";
+        return Err(GitError::Git(why.to_owned()));
+    }
     let args: [&OsStr; 7] = [
         "worktree".as_ref(),
         "add".as_ref(),
@@ -706,6 +721,34 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_merged_branch_can_go_and_its_folder_still_come_back_until_the_snapshot_goes() {
+        let repo = Repo::new();
+        let tree = repo.thread("Work");
+        commit(&tree.path, "new");
+        let merged = git(&tree.path, ["rev-parse", "HEAD"]).unwrap();
+        let branch = format!("refs/heads/{}", tree.branch);
+        let has_branch = || git(&repo.repo(), ["rev-parse", "--verify", &branch]);
+        let go = || {
+            remove(&repo.repo(), &tree).unwrap();
+            drop_branch_merged_at(&repo.repo(), &tree, &merged).unwrap();
+        };
+        remove(&repo.repo(), &tree).unwrap();
+        drop_branch_merged_at(&repo.repo(), &tree, "some older commit").unwrap();
+        assert!(has_branch().is_ok());
+        restore(&repo.repo(), &tree).unwrap();
+
+        go();
+        assert!(has_branch().is_err());
+        restore(&repo.repo(), &tree).unwrap();
+        assert!(tree.path.join("new").exists());
+
+        go();
+        forget(&repo.repo(), &tree).unwrap();
+        let error = restore(&repo.repo(), &tree).unwrap_err().to_string();
+        assert!(error.contains("more than 30 days ago"), "{error}");
     }
 
     #[test]
