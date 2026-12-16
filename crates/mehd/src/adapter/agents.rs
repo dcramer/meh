@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{
     door::Door,
+    install::{self, Installer},
     processes::Environment,
     rpc::{Incoming, Peer},
 };
@@ -28,31 +29,45 @@ use tokio::sync::mpsc;
 #[derive(Clone, Debug)]
 pub struct Programs {
     pub node: PathBuf,
-    /// An installed copy of `agents/` from this repository.
-    pub folder: PathBuf,
+    /// Installed copies of `agents/` from this repository, each with its own agent. They can
+    /// be the same folder, with both.
+    pub claude: PathBuf,
+    pub codex: PathBuf,
     /// Where a ChatGPT plan is used.
     pub openai: String,
+    /// Fetches one when it's first needed. Without it, they're there already.
+    pub installer: Option<Arc<Installer>>,
 }
 
 impl Programs {
+    async fn need(&self, harness: Harness) -> Result<(), String> {
+        let Some(installer) = &self.installer else {
+            return Ok(());
+        };
+        let done = installer.need(harness).await;
+        done.map_err(|error| format!("couldn't install {}: {error}", harness.name()))
+    }
+
     fn sidecar(&self) -> PathBuf {
-        self.folder.join("claude.mjs")
+        self.claude.join("claude.mjs")
     }
 
     /// Claude Code itself, which comes inside the SDK's package.
     pub fn claude(&self) -> Option<PathBuf> {
-        self.find("@anthropic-ai", |package| package.join("claude"))
+        find(&self.claude, "@anthropic-ai", |package| {
+            package.join("claude")
+        })
     }
 
     fn codex_version(&self) -> String {
-        let about = self.folder.join("node_modules/@openai/codex/package.json");
+        let about = self.codex.join("node_modules/@openai/codex/package.json");
         let about = std::fs::read(about).unwrap_or_default();
         let about: serde_json::Value = serde_json::from_slice(&about).unwrap_or_default();
         about["version"].as_str().unwrap_or("0.0.0").to_owned()
     }
 
     pub fn codex(&self) -> Option<PathBuf> {
-        self.find("@openai", |package| {
+        find(&self.codex, "@openai", |package| {
             // One folder in there, named after this system.
             let vendor = std::fs::read_dir(package.join("vendor"))
                 .ok()
@@ -66,19 +81,19 @@ impl Programs {
         })
     }
 
-    /// npm only installs packages for this system, so whichever is there is right. Only a
-    /// folder of your own still has the ones for musl, which `install` takes out.
-    fn find(&self, scope: &str, program: impl Fn(PathBuf) -> PathBuf) -> Option<PathBuf> {
-        let packages = std::fs::read_dir(self.folder.join("node_modules").join(scope)).ok()?;
-        let packages = packages.flatten().map(|entry| entry.path());
-        let mut packages = packages.filter(|path| !path.to_string_lossy().ends_with("-musl"));
-        packages.find_map(|path| Some(program(path)).filter(|path| path.is_file()))
-    }
-
     fn need_codex(&self) -> Result<PathBuf, String> {
         self.codex()
             .ok_or_else(|| "Codex isn't installed on this computer yet".to_owned())
     }
+}
+
+/// npm only installs packages for this system, so whichever is there is right. Only a
+/// folder of your own still has the ones for musl, which `install` takes out.
+fn find(folder: &Path, scope: &str, program: impl Fn(PathBuf) -> PathBuf) -> Option<PathBuf> {
+    let packages = std::fs::read_dir(folder.join("node_modules").join(scope)).ok()?;
+    let packages = packages.flatten().map(|entry| entry.path());
+    let mut packages = packages.filter(|path| !path.to_string_lossy().ends_with("-musl"));
+    packages.find_map(|path| Some(program(path)).filter(|path| path.is_file()))
 }
 
 /// Some models only find MCP tools by searching for them, so this says where to look. Told
@@ -178,6 +193,7 @@ impl Agents {
     }
 
     async fn ask(&self, harness: Harness, sign_in: &SignIn) -> Result<Inspected, String> {
+        self.programs.need(harness).await?;
         match harness {
             Harness::ClaudeCode => {
                 let sidecar = self.sidecar().await?;
@@ -212,6 +228,7 @@ impl Agents {
 
     async fn start(&self, launch: Launch) -> Result<Running, String> {
         let (harness, sign_in) = self.profile(launch.profile)?;
+        self.programs.need(harness).await?;
         let environment = self.door.environment(launch.thread, launch.port);
         match harness {
             Harness::ClaudeCode => {
@@ -359,6 +376,15 @@ impl Launcher for Agents {
         // The app opens the page, in the browser of whoever is signing in.
         let browser = ("BROWSER".to_owned(), "true".to_owned());
         Ok((command, home.into_iter().chain([browser]).collect()))
+    }
+
+    fn agents(&self) -> Option<install::Agents> {
+        let installer = self.programs.installer.as_ref()?;
+        Some(installer.now())
+    }
+
+    fn install(&self, harness: Harness) -> Reply<'_, ()> {
+        Box::pin(self.programs.need(harness))
     }
 
     fn inspect<'a>(&'a self, harness: Harness, sign_in: &'a SignIn) -> Reply<'a, Inspected> {

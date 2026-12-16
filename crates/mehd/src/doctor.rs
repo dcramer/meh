@@ -6,6 +6,7 @@ use crate::{
     desk::Home,
     door, install, service,
 };
+use meh_link::api::WorkerInfo;
 use serde_json::{Value, json};
 use std::{path::Path, process::Stdio, time::Duration};
 use tokio::process::Command;
@@ -42,7 +43,8 @@ fn git_is_recent(version: &str) -> bool {
     (parts.next(), parts.next()) >= (Some(2), Some(20))
 }
 
-async fn tools(programs: &Programs) -> Vec<Check> {
+/// `info` is what this computer's mehd says about itself, if it's running.
+async fn tools(programs: &Programs, info: Option<WorkerInfo>) -> Vec<Check> {
     let mut checks = vec![];
     match version(Path::new("git")).await {
         Some(git) if git_is_recent(&git) => checks.push((true, git)),
@@ -59,18 +61,28 @@ async fn tools(programs: &Programs) -> Vec<Check> {
         ("Claude Code", programs.claude()),
         ("Codex", programs.codex()),
     ];
+    let info = info.unwrap_or_default();
+    let mut none = true;
     for (name, program) in agents {
-        let works = match program {
-            Some(program) => version(&program).await,
-            None => None,
+        let is_coming = info.installing.iter().flatten().any(|its| its == name);
+        let check = match program {
+            Some(program) => match version(&program).await {
+                Some(version) => (true, format!("{name}: {version}")),
+                None => (false, format!("{name} is installed, but it doesn't start")),
+            },
+            None if is_coming => match info.problems.iter().find(|why| why.starts_with(name)) {
+                Some(why) => (false, why.clone()),
+                None => (true, format!("{name} is being installed")),
+            },
+            // One you don't use isn't here, and that's fine.
+            None => continue,
         };
-        checks.push(match works {
-            Some(version) => (true, format!("{name}: {version}")),
-            None => (
-                false,
-                format!("{name} isn't installed yet. mehd tries again every half hour"),
-            ),
-        });
+        none = false;
+        checks.push(check);
+    }
+    if none {
+        let text = "no agents yet. meh installs one when you first use it";
+        checks.push((true, text.to_owned()));
     }
     checks.push(match crate::github::signed_in().await {
         Ok(()) => (true, "GitHub is signed in".to_owned()),
@@ -85,15 +97,10 @@ async fn tools(programs: &Programs) -> Vec<Check> {
     checks
 }
 
-/// What the app shows for this computer. GitHub isn't here: it's asked for when
-/// it's first needed.
-pub async fn problems(install: Option<install::InstallError>) -> Vec<String> {
-    let mut problems: Vec<_> = install
-        .into_iter()
-        .map(|error| {
-            format!("Claude Code and Codex aren't installed yet: {error}. It keeps trying")
-        })
-        .collect();
+/// What the app shows for this computer, besides its agents. GitHub isn't here: it's
+/// asked for when it's first needed.
+pub async fn problems() -> Vec<String> {
+    let mut problems = vec![];
     let git = version(Path::new("git")).await;
     if git.is_none_or(|git| !git_is_recent(&git)) {
         problems.push("git 2.20 or newer isn't installed. Threads can't start without it".into());
@@ -127,8 +134,10 @@ pub async fn check(home: &Home) -> Vec<Check> {
     let socket = home.0.join("run/mehd.sock");
     let status =
         tokio::task::spawn_blocking(move || door::ask(&socket, None, "status", Value::Null)).await;
+    let mut info = None;
     match status {
         Ok(Ok(status)) => {
+            info = serde_json::from_value(status["agents"].clone()).ok();
             checks.push((
                 true,
                 format!(
@@ -180,7 +189,7 @@ pub async fn check(home: &Home) -> Vec<Check> {
     });
     // They're installed when mehd first runs, so before that it's not a problem.
     if config.belongs_to().is_some() {
-        checks.extend(tools(&install::programs(home)).await);
+        checks.extend(tools(&install::programs(home), info).await);
     }
     checks
 }

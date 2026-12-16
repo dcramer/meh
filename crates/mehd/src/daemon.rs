@@ -7,7 +7,8 @@ use crate::{
     doctor,
     door::{Door, Owner},
     gateway::{Gateway, http},
-    install, link, moving, now_ms, processes,
+    install::{self, Installer},
+    link, moving, now_ms, processes,
     store::Store,
     tools::Tools,
     update::{Ready, Updates},
@@ -19,13 +20,15 @@ use meh_link::{
     pairing::Code,
     shared::Op,
 };
+use meh_proto::profile::Harness;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     net::SocketAddr,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
+use tokio::task::JoinSet;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -52,6 +55,7 @@ impl Daemon {
         let door = Door::new(&home.0.join("run"), program);
         let tools = Tools::new();
         let programs = install::programs(&home);
+        let installer = programs.installer.clone();
         let agents = Arc::new(Agents::new(programs, Arc::new(tools.clone()), door.clone()));
         let worker = Worker::start(Store::open(&home.0.join("threads.db"))?, agents.clone())?;
         let desk = Desk::new(config.device, home.clone(), worker, agents)?;
@@ -167,33 +171,16 @@ impl Daemon {
         tokio::spawn(desk.clone().watch_prs());
         tokio::spawn(desk.clone().tidy());
         tokio::spawn(desk.clone().follow());
-        let (looking, its_home) = (desk.clone(), home.clone());
-        tokio::spawn(async move {
-            let mut wait = TRY_AGAIN;
-            loop {
-                let installed = install::agents(&its_home).await;
-                log_error("couldn't install the agents", installed.as_ref().map(drop));
-                let ready = installed.is_ok();
-                looking.look_for_accounts().await;
-                looking.set_info(|info| {
-                    let names = if ready {
-                        &["Claude Code", "Codex"][..]
-                    } else {
-                        &[]
-                    };
-                    info.agents = names.iter().map(ToString::to_string).collect();
-                });
-                let problems = doctor::problems(installed.err()).await;
-                looking.set_info(|info| info.problems = problems);
-                // Usually it's the network, and nothing runs here until it works.
-                tokio::time::sleep(if ready { ACCOUNTS } else { wait }).await;
-                wait = if ready {
-                    TRY_AGAIN
-                } else {
-                    ACCOUNTS.min(wait * 2)
-                };
-            }
-        });
+        if let Some(installer) = installer {
+            let mut agents = installer.watch();
+            let telling = desk.clone();
+            tokio::spawn(async move {
+                while agents.changed().await.is_ok() {
+                    telling.show_agents();
+                }
+            });
+            tokio::spawn(keep_agents(desk.clone(), installer));
+        }
         Ok(Self {
             desk,
             gateway,
@@ -217,6 +204,57 @@ impl Daemon {
             .map(|all| all.into_keys().collect::<Vec<_>>());
         let threads = threads.unwrap_or_default();
         let _ = tokio::task::spawn_blocking(move || processes::stop_all(&threads)).await;
+    }
+}
+
+/// Have the agents that are used here, no others, and know who's signed in to them.
+async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
+    let mut wait = TRY_AGAIN;
+    let mut looked = None;
+    loop {
+        let used = desk.used_agents();
+        installer.expect(&used);
+        desk.show_agents();
+        let mut installing = JoinSet::new();
+        for of in used.iter().copied() {
+            let installer = installer.clone();
+            installing.spawn(async move { (of, installer.need(of).await) });
+        }
+        let mut ready = true;
+        for (of, done) in installing.join_all().await {
+            match log_error("couldn't install an agent", done) {
+                Some(()) => desk.used_agent(of),
+                None => ready = false,
+            }
+        }
+        let mut keep = desk.used_agents();
+        keep.extend(Harness::ALL.into_iter().filter(|of| desk.is_working(*of)));
+        installer.keep_only(&keep).await;
+        // The list of agents changes far more often than who's signed in to them.
+        let here = installer.now().installed;
+        if looked
+            .as_ref()
+            .is_none_or(|(at, them): &(Instant, _)| *them != here || at.elapsed() >= ACCOUNTS)
+        {
+            desk.look_for_accounts().await;
+            desk.set_trouble(doctor::problems().await);
+            looked = Some((Instant::now(), here));
+        }
+        // Usually it's the network, and nothing runs here until it works.
+        let rest = if ready { ACCOUNTS } else { wait };
+        wait = if ready {
+            TRY_AGAIN
+        } else {
+            ACCOUNTS.min(wait * 2)
+        };
+        let sleep = tokio::time::sleep(rest);
+        tokio::pin!(sleep);
+        loop {
+            tokio::select! {
+                () = &mut sleep => break,
+                () = desk.agents_changed() => if desk.used_agents() != used { break },
+            }
+        }
     }
 }
 
@@ -337,6 +375,7 @@ fn owner(
                     "gateway": gateway.as_ref().map(|_| listening.lock().unwrap().clone()),
                     "belongs_to": config.belongs_to(),
                     "linked": desk.is_linked(),
+                    "agents": desk.info(),
                     "running": desk.worker().all().map_err(|error| error.to_string())?
                         .values().filter(|(_, summary)| summary.running).count(),
                 })),

@@ -290,14 +290,23 @@ pub fn checkbox(
     cx: &App,
 ) -> Stateful<Div> {
     let look = look(cx);
+    tick_box(id, on, cx)
+        .role(Role::CheckBox)
+        .aria_label(label.into())
+        .tab_index(0)
+        .cursor_pointer()
+        .hover(|style| style.border_color(look.text))
+        .focus_visible(|style| style.border_color(look.focus))
+}
+
+/// Only what a checkbox looks like, for a row that is one as a whole.
+pub fn tick_box(id: impl Into<ElementId>, on: bool, cx: &App) -> Stateful<Div> {
+    let look = look(cx);
     let id = id.into();
     let tick = icon("check").size(px(12.)).text_color(look.text);
     let share = if on { 1. } else { 0. };
     div()
         .id(id.clone())
-        .role(Role::CheckBox)
-        .aria_label(label.into())
-        .tab_index(0)
         .flex()
         .flex_none()
         .items_center()
@@ -306,9 +315,6 @@ pub fn checkbox(
         .rounded(px(4.))
         .border_1()
         .border_color(look.faint)
-        .cursor_pointer()
-        .hover(|style| style.border_color(look.text))
-        .focus_visible(|style| style.border_color(look.focus))
         .child(motion::follow(
             tick,
             (id, "tick"),

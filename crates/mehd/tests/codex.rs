@@ -125,8 +125,10 @@ async fn try_with(plan: bool) {
     let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../agents");
     let programs = Programs {
         node: "node".into(),
-        folder,
+        claude: folder.clone(),
+        codex: folder,
         openai: String::new(),
+        installer: None,
     };
     *model.models.lock().unwrap() = json!({"models": [], "data": []});
     if plan {

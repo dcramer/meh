@@ -9,6 +9,7 @@ pub mod codex_session;
 mod plan;
 
 use crate::{
+    install,
     processes::{self, Environment},
     proxy::Refusal,
 };
@@ -158,6 +159,14 @@ pub trait Launcher: Send + Sync {
     /// The plan whose token is lent under this name.
     fn plan(&self, _name: &str) -> Plan {
         Plan::default()
+    }
+    /// Which agents are installed. `None` if that's not up to meh.
+    fn agents(&self) -> Option<install::Agents> {
+        None
+    }
+    /// Returns once this one is.
+    fn install(&self, _: Harness) -> Reply<'_, ()> {
+        Box::pin(async { Ok(()) })
     }
     /// The agent's own sign-in, to run in a terminal.
     fn sign_in(&self, harness: Harness, home: Option<&Path>) -> Result<Command, String>;

@@ -1,17 +1,26 @@
-//! Installs the agents, and the Node they need, in meh's own folder (ON1, ON8).
+//! Installs the agents, and the Node they need, in meh's own folder (ON1, ON8). Each one
+//! only comes to a computer that uses it, because each is hundreds of megabytes.
 //!
 //! Nothing here is system-wide, and nothing is trusted because of where it came
 //! from: Node is checked against a hash below, and npm checks every other file
 //! against `agents/package-lock.json`.
 
 use crate::{adapter::agents::Programs, desk::Home};
+use meh_proto::profile::Harness;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
+    collections::{BTreeMap, BTreeSet},
     io,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
-use tokio::{io::AsyncWriteExt, process::Command};
+use tokio::{
+    io::AsyncWriteExt,
+    process::Command,
+    sync::{Mutex, watch},
+};
 
 const PACKAGE: &str = include_str!("../../../agents/package.json");
 const LOCK: &str = include_str!("../../../agents/package-lock.json");
@@ -56,61 +65,236 @@ pub enum InstallError {
 type Result<T> = std::result::Result<T, InstallError>;
 
 /// Changes whenever anything that would be installed does.
-fn version() -> String {
+fn version(of: Harness) -> String {
+    let (package, lock) = only(of);
     let mut hash = Sha256::new();
-    for part in [NODE, PACKAGE, LOCK, SIDECAR] {
+    for part in [NODE, &package, &lock, sidecar(of).unwrap_or_default()] {
         hash.update(part);
         hash.update([0]);
     }
-    hex(&hash.finalize())[..12].to_owned()
+    let name = match of {
+        Harness::ClaudeCode => "claude",
+        Harness::Codex => "codex",
+    };
+    format!("{name}-{}", &hex(&hash.finalize())[..12])
 }
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// How meh talks to it, if it needs something of ours for that.
+fn sidecar(of: Harness) -> Option<&'static str> {
+    (of == Harness::ClaudeCode).then_some(SIDECAR)
+}
+
+/// The package and lockfile with only what one agent needs. Codex is one program that
+/// depends on nothing, so everything else is Claude Code's.
+fn only(of: Harness) -> (String, String) {
+    let its = |name: &str| name.starts_with("@openai/") == (of == Harness::Codex);
+    let keep = |list: &mut Value| {
+        if let Some(list) = list.as_object_mut() {
+            list.retain(|name, _| its(name));
+        }
+    };
+    let read = |text| serde_json::from_str::<Value>(text).unwrap_or_default();
+    let (mut package, mut lock) = (read(PACKAGE), read(LOCK));
+    keep(&mut package["dependencies"]);
+    keep(&mut lock["packages"][""]["dependencies"]);
+    if let Some(packages) = lock["packages"].as_object_mut() {
+        packages.retain(|path, _| path.is_empty() || its(path.trim_start_matches("node_modules/")));
+    }
+    (package.to_string(), lock.to_string())
+}
+
 /// Where the agents are, or will be. `MEH_AGENTS`, `MEH_NODE` and `MEH_OPENAI_API` point
 /// somewhere else, for working on meh.
 pub fn programs(home: &Home) -> Programs {
     let given = |name: &str| std::env::var_os(name).map(PathBuf::from);
-    let folder = home.0.join("agents").join(version());
+    let all = home.0.join("agents");
+    let own = given("MEH_AGENTS");
+    let folder = |of| own.clone().unwrap_or_else(|| all.join(version(of)));
     Programs {
-        node: given("MEH_NODE").unwrap_or_else(|| folder.join("node/bin/node")),
-        folder: given("MEH_AGENTS").unwrap_or(folder),
+        node: given("MEH_NODE").unwrap_or_else(|| all.join(node_name()).join("bin/node")),
+        claude: folder(Harness::ClaudeCode),
+        codex: folder(Harness::Codex),
         openai: std::env::var("MEH_OPENAI_API")
             .unwrap_or_else(|_| "https://api.openai.com/v1".to_owned()),
+        installer: Some(Arc::new(Installer::new(all, own.is_some()))),
     }
 }
 
-/// Install them if they aren't, and remove versions nothing uses.
-pub async fn agents(home: &Home) -> Result<()> {
-    if std::env::var_os("MEH_AGENTS").is_some() {
-        return Ok(());
-    }
-    let all = home.0.join("agents");
-    let folder = all.join(version());
-    if !folder.is_dir() {
-        // Put together elsewhere and moved into place, so half an install is never
-        // mistaken for a whole one.
-        let partial = all.join("partial");
-        let _ = tokio::fs::remove_dir_all(&partial).await;
-        tokio::fs::create_dir_all(&partial).await?;
-        tracing::info!("installing the agents");
-        node(&partial).await?;
-        packages(&partial).await?;
-        tokio::fs::rename(&partial, &folder).await?;
-        tracing::info!("installed the agents");
-    }
-    for entry in std::fs::read_dir(&all)?.flatten() {
-        // Agents only start from the current one, and an older mehd isn't running.
-        if entry.path() != folder {
-            let _ = tokio::fs::remove_dir_all(entry.path()).await;
+fn node_name() -> String {
+    format!("node-{NODE}")
+}
+
+/// Which agents are here, and which are on their way.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Agents {
+    pub installed: BTreeSet<Harness>,
+    pub installing: BTreeSet<Harness>,
+    /// Why one couldn't be installed, until it is.
+    pub failed: BTreeMap<Harness, String>,
+}
+
+/// Installs an agent when it's first needed.
+#[derive(Debug)]
+pub struct Installer {
+    all: PathBuf,
+    /// They're in a folder of your own, so there's nothing to download.
+    given: bool,
+    now: watch::Sender<Agents>,
+    node: Mutex<()>,
+    claude: Mutex<()>,
+    codex: Mutex<()>,
+}
+
+impl Installer {
+    fn new(all: PathBuf, given: bool) -> Self {
+        let mut now = Agents::default();
+        if !given {
+            let here = |of: &Harness| all.join(version(*of)).is_dir();
+            now.installed = Harness::ALL.into_iter().filter(here).collect();
+        }
+        Self {
+            all,
+            given,
+            now: watch::Sender::new(now),
+            node: Mutex::default(),
+            claude: Mutex::default(),
+            codex: Mutex::default(),
         }
     }
-    Ok(())
+
+    pub fn now(&self) -> Agents {
+        self.now.borrow().clone()
+    }
+
+    pub fn watch(&self) -> watch::Receiver<Agents> {
+        self.now.subscribe()
+    }
+
+    /// Say that these are coming, before the first one starts.
+    pub fn expect(&self, wanted: &BTreeSet<Harness>) {
+        self.now.send_if_modified(|now| {
+            let more: Vec<_> = wanted.difference(&now.installed).copied().collect();
+            let before = now.installing.len();
+            now.installing.extend(more);
+            now.installing.len() != before
+        });
+    }
+
+    /// Returns once it's installed, whoever started that.
+    pub async fn need(&self, of: Harness) -> Result<()> {
+        if self.now.borrow().installed.contains(&of) {
+            return Ok(());
+        }
+        self.expect(&[of].into());
+        let one_at_a_time = match of {
+            Harness::ClaudeCode => &self.claude,
+            Harness::Codex => &self.codex,
+        };
+        let _turn = one_at_a_time.lock().await;
+        if self.now.borrow().installed.contains(&of) {
+            return Ok(());
+        }
+        let done = self.install(of).await;
+        self.now.send_modify(|now| {
+            now.installing.remove(&of);
+            match &done {
+                Ok(()) => {
+                    now.installed.insert(of);
+                    now.failed.remove(&of);
+                }
+                Err(error) => drop(now.failed.insert(of, error.to_string())),
+            }
+        });
+        done
+    }
+
+    async fn install(&self, of: Harness) -> Result<()> {
+        let name = version(of);
+        if self.given || self.all.join(&name).is_dir() {
+            return Ok(());
+        }
+        tracing::info!("gen_ai.agent.name" = of.name(), "installing an agent");
+        let node = {
+            let _turn = self.node.lock().await;
+            let node = self.all.join(node_name());
+            if !node.is_dir() {
+                self.put(&node_name(), async |folder| unpack_node(folder).await)
+                    .await?;
+            }
+            node
+        };
+        self.put(&name, async |folder| packages(folder, of, &node).await)
+            .await?;
+        tracing::info!("gen_ai.agent.name" = of.name(), "installed an agent");
+        Ok(())
+    }
+
+    /// Put together elsewhere and moved into place, so half an install is never mistaken
+    /// for a whole one.
+    async fn put(&self, name: &str, fill: impl AsyncFnOnce(&Path) -> Result<()>) -> Result<()> {
+        let partial = self.all.join(format!("partial-{name}"));
+        let _ = tokio::fs::remove_dir_all(&partial).await;
+        tokio::fs::create_dir_all(&partial).await?;
+        fill(&partial).await?;
+        Ok(tokio::fs::rename(&partial, self.all.join(name)).await?)
+    }
+
+    /// Remove agents that aren't used here, and versions from before.
+    pub async fn keep_only(&self, used: &BTreeSet<Harness>) {
+        let mut keep = BTreeSet::new();
+        self.now.send_if_modified(|now| {
+            let before = now.clone();
+            now.installed.retain(|of| used.contains(of));
+            now.failed.retain(|of, _| used.contains(of));
+            keep = now.installed.union(&now.installing).copied().collect();
+            *now != before
+        });
+        if self.given {
+            return;
+        }
+        let mut names: BTreeSet<_> = keep.into_iter().map(version).collect();
+        if !names.is_empty() {
+            names.insert(node_name());
+        }
+        let Ok(entries) = std::fs::read_dir(&self.all) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            // What's still being put together counts too.
+            if !names.contains(name.trim_start_matches("partial-")) {
+                let _ = tokio::fs::remove_dir_all(entry.path()).await;
+            }
+        }
+    }
 }
 
-async fn node(folder: &Path) -> Result<()> {
+/// Whether somebody has signed in to it here, going by which files there are. What's in
+/// them is the agent's business.
+pub fn seems_signed_in(of: Harness) -> bool {
+    let folder = |variable: &str, usual: &str| {
+        let own = std::env::var_os(variable).map(PathBuf::from);
+        own.unwrap_or_else(|| crate::desk::home_folder().join(usual))
+    };
+    match of {
+        // On a Mac the sign-in itself is in the keychain, so this only sees that somebody
+        // has used it.
+        Harness::ClaudeCode if cfg!(target_os = "macos") => {
+            let settings = folder("CLAUDE_CONFIG_DIR", "");
+            settings.join(".claude.json").is_file()
+        }
+        Harness::ClaudeCode => folder("CLAUDE_CONFIG_DIR", ".claude")
+            .join(".credentials.json")
+            .is_file(),
+        Harness::Codex => folder("CODEX_HOME", ".codex").join("auth.json").is_file(),
+    }
+}
+
+async fn unpack_node(node: &Path) -> Result<()> {
     let system = match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => "darwin-arm64",
         ("macos", "x86_64") => "darwin-x64",
@@ -123,18 +307,18 @@ async fn node(folder: &Path) -> Result<()> {
         .find(|(name, _)| *name == system)
         .map(|(_, sum)| *sum);
     let name = format!("node-v{NODE}-{system}");
-    let archive = folder.join("node.tar.gz");
+    let archive = node.join("node.tar.gz");
     let url = format!("https://nodejs.org/dist/v{NODE}/{name}.tar.gz");
     download(&url, sum.unwrap_or_default(), &archive).await?;
-    let node = folder.join("node");
-    tokio::fs::create_dir(&node).await?;
     let mut tar = Command::new("tar");
     tar.arg("-xzf")
         .arg(&archive)
         .arg("-C")
-        .arg(&node)
+        .arg(node)
         .arg("--strip-components=1");
     finish(tar, "unpacking Node").await?;
+    // Nothing is compiled here, so the headers can go.
+    let _ = tokio::fs::remove_dir_all(node.join("include")).await;
     Ok(tokio::fs::remove_file(archive).await?)
 }
 
@@ -192,18 +376,21 @@ pub async fn download(url: &str, sum: &str, to: &Path) -> Result<()> {
     Ok(())
 }
 
-async fn packages(folder: &Path) -> Result<()> {
+async fn packages(folder: &Path, of: Harness, node: &Path) -> Result<()> {
+    let (package, lock) = only(of);
     for (name, text) in [
-        ("package.json", PACKAGE),
-        ("package-lock.json", LOCK),
-        ("claude.mjs", SIDECAR),
+        ("package.json", Some(&*package)),
+        ("package-lock.json", Some(&*lock)),
+        ("claude.mjs", sidecar(of)),
     ] {
-        tokio::fs::write(folder.join(name), text).await?;
+        if let Some(text) = text {
+            tokio::fs::write(folder.join(name), text).await?;
+        }
     }
-    let bin = folder.join("node/bin");
+    let bin = node.join("bin");
     let path = std::env::var("PATH").unwrap_or_default();
     let mut npm = Command::new(bin.join("node"));
-    npm.arg(folder.join("node/lib/node_modules/npm/bin/npm-cli.js"))
+    npm.arg(node.join("lib/node_modules/npm/bin/npm-cli.js"))
         // Exactly what the lockfile says, and no package gets to run anything.
         .args([
             "ci",
@@ -216,16 +403,16 @@ async fn packages(folder: &Path) -> Result<()> {
         .arg(folder.join("cache"))
         .current_dir(folder)
         .env("PATH", format!("{}:{path}", bin.display()));
-    finish(npm, "installing the agents' packages").await?;
-    // npm brings Claude Code for both C libraries, and Node itself needs glibc. Nothing
-    // is compiled here either, so the headers can go.
-    let mut packages = tokio::fs::read_dir(folder.join("node_modules/@anthropic-ai")).await?;
-    while let Some(package) = packages.next_entry().await? {
-        if package.file_name().to_string_lossy().ends_with("-musl") {
-            tokio::fs::remove_dir_all(package.path()).await?;
+    finish(npm, "installing its packages").await?;
+    if of == Harness::ClaudeCode {
+        // npm brings it for both C libraries, and Node itself needs glibc.
+        let mut packages = tokio::fs::read_dir(folder.join("node_modules/@anthropic-ai")).await?;
+        while let Some(package) = packages.next_entry().await? {
+            if package.file_name().to_string_lossy().ends_with("-musl") {
+                tokio::fs::remove_dir_all(package.path()).await?;
+            }
         }
     }
-    let _ = tokio::fs::remove_dir_all(folder.join("node/include")).await;
     Ok(tokio::fs::remove_dir_all(folder.join("cache")).await?)
 }
 
@@ -279,5 +466,75 @@ mod tests {
                 "{path} has no checksum"
             );
         }
+    }
+
+    #[test]
+    fn each_agent_comes_with_all_it_needs_and_not_the_other() {
+        let mut seen = 0;
+        for of in Harness::ALL {
+            let (package, lock) = only(of);
+            let [package, lock] =
+                [package, lock].map(|t| serde_json::from_str::<Value>(&t).unwrap());
+            let packages = lock["packages"].as_object().unwrap();
+            assert_eq!(package["dependencies"], packages[""]["dependencies"]);
+            assert!(!package["dependencies"].as_object().unwrap().is_empty());
+            for (path, about) in packages {
+                let needs = about["dependencies"].as_object().into_iter().flatten();
+                for (name, _) in needs {
+                    // Beside it, or anywhere above.
+                    let mut under = path.as_str();
+                    let found = loop {
+                        let slash = if under.is_empty() { "" } else { "/" };
+                        if packages.contains_key(&format!("{under}{slash}node_modules/{name}")) {
+                            break true;
+                        }
+                        match under.rfind("node_modules/") {
+                            Some(at) => under = under[..at].trim_end_matches('/'),
+                            None => break false,
+                        }
+                    };
+                    assert!(found, "{path} needs {name}, which {} leaves out", of.name());
+                }
+            }
+            seen += packages.len() - 1;
+        }
+        let all: Value = serde_json::from_str(LOCK).unwrap();
+        assert_eq!(seen, all["packages"].as_object().unwrap().len() - 1);
+        assert_ne!(version(Harness::ClaudeCode), version(Harness::Codex));
+    }
+
+    #[tokio::test]
+    async fn only_agents_in_use_stay() {
+        let all = std::env::temp_dir().join(format!("meh-agents-{:x}", rand::random::<u64>()));
+        let [claude, codex] = Harness::ALL.map(version);
+        for name in [
+            &*claude,
+            &codex,
+            &node_name(),
+            "ee0c02644cb4",
+            "partial-codex-old",
+        ] {
+            std::fs::create_dir_all(all.join(name)).unwrap();
+        }
+        let left = || {
+            let mut names: Vec<_> = std::fs::read_dir(&all)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        let installer = Installer::new(all.clone(), false);
+        assert_eq!(installer.now().installed, Harness::ALL.into());
+        installer.keep_only(&[Harness::ClaudeCode].into()).await;
+        assert_eq!(left(), [claude, node_name()]);
+        assert_eq!(installer.now().installed, [Harness::ClaudeCode].into());
+        installer.need(Harness::ClaudeCode).await.unwrap();
+        // One that's on its way isn't in the way.
+        installer.expect(&[Harness::Codex].into());
+        std::fs::create_dir(all.join(format!("partial-{codex}"))).unwrap();
+        installer.keep_only(&BTreeSet::new()).await;
+        assert_eq!(left(), [node_name(), format!("partial-{codex}")]);
+        std::fs::remove_dir_all(all).unwrap();
     }
 }

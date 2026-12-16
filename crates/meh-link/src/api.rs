@@ -173,8 +173,11 @@ pub struct WorkerInfo {
     pub remotes: BTreeMap<ProjectId, String>,
     /// Profiles signed in there (PF2).
     pub profiles: BTreeSet<ProfileId>,
-    /// Agents installed there, by the names people know. Empty while they install.
+    /// Agents installed there, by the names people know.
     pub agents: Vec<String>,
+    /// Agents on their way there. `None` until it has worked out which ones you use, and
+    /// from a mehd that always installs every one.
+    pub installing: Option<Vec<String>>,
     /// Why agents can't run there, or GitHub can't be reached.
     pub problems: Vec<String>,
     /// Threads with changes, no pull request, and nothing new for a week. meh asks
@@ -322,8 +325,12 @@ pub enum WorkerCommand {
     FindRepositories,
     /// Use this folder for a project.
     Checkout { project: ProjectId, path: String },
-    /// Which accounts the agents there are already signed in with (PF3).
+    /// Which accounts the agents there are already signed in with (PF3). Only asks agents
+    /// that are installed.
     FindAccounts,
+    /// Whether to have this agent there at all. It answers right away, and says in its
+    /// [`WorkerInfo`] when the agent is installed or gone.
+    UseAgent { harness: Harness, on: bool },
     /// Ask the agent which models an account can use (MS1).
     Models { profile: ProfileId },
     /// Try a key with the agent there. The gateway keeps one that works, for every
@@ -424,6 +431,8 @@ impl WorkerCommand {
             Self::Checkout { project, path } => format!("used {path} for project {project}"),
             Self::SetKey { harness, .. } => format!("added an API key for {}", harness.name()),
             Self::SignIn { harness } => format!("started signing in to {}", harness.name()),
+            Self::UseAgent { harness, on: true } => format!("added {}", harness.name()),
+            Self::UseAgent { harness, on: false } => format!("removed {}", harness.name()),
             Self::SignInToGitHub => "started signing in to GitHub".into(),
             Self::Terminal {
                 terminal,
