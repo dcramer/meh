@@ -1,7 +1,7 @@
 # meh
 
-Run coding agents, on your own computers, from one app. Claude Code and Codex, each
-thread in its own git worktree, on this computer or any other you've added.
+Run coding agents, on your own devices, from one app. Claude Code and Codex, each
+thread in its own git worktree, on this device or any other you've added.
 
 [meh.tools/docs](https://meh.tools/docs/) says how it works, part by part. The design is in
 [docs/design.md](docs/design.md), as it was before there was any code, with

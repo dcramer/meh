@@ -1,7 +1,7 @@
 use super::{commands::StartThread, out::Out, reach::Reach, text_or_input};
 use crate::{
     names, now_ms,
-    problem::{Problem, Result},
+    problem::{Exit, Problem, Result},
     words, worktree,
 };
 use meh_link::{
@@ -52,11 +52,11 @@ pub async fn run(reach: &Reach, asked: StartThread, out: Out) -> Result<()> {
     };
     let _: Value = reach.post("/v1/threads", &start).await?;
     let (name, title) = name_of(reach, id).await;
-    let on = reach.computer_name(picked);
+    let on = reach.device_name(picked);
     out.say(format!("Started \"{title}\" on {on} as {name}."));
     out.say(format!("Follow it with: meh thread follow {name}"));
     out.data(&json!({
-        "thread": id, "name": name, "title": title, "computer": on,
+        "thread": id, "name": name, "title": title, "device": on,
         "project": reach.project_name(project),
     }));
     Ok(())
@@ -105,7 +105,7 @@ fn read_place(reach: &Reach, wanted: &str) -> Result<Where> {
     if wanted.eq_ignore_ascii_case("anywhere") {
         return Ok(Where::Anywhere);
     }
-    if let Ok(id) = reach.computer(wanted) {
+    if let Ok(id) = reach.device(wanted) {
         return Ok(Where::Computer { id });
     }
     let tag = place::tag(wanted).map_err(|why| Problem::usage(words::sentence(&why)))?;
@@ -132,7 +132,7 @@ fn nowhere(reach: &Reach, on: &Where, wanted: &str, why: &str) -> Problem {
     let names: Vec<_> = fitting
         .iter()
         .filter(|id| !info(id).online)
-        .map(|id| (reach.computer_name(*id), info(id).gone_ms))
+        .map(|id| (reach.device_name(*id), info(id).gone_ms))
         .collect();
     let offline = names.iter().map(|(name, gone)| (name.as_str(), *gone));
     let wanted = if wanted.is_empty() {
@@ -140,13 +140,22 @@ fn nowhere(reach: &Reach, on: &Where, wanted: &str, why: &str) -> Problem {
     } else {
         wanted
     };
-    words::no_computer(
-        words::sentence(why),
-        on,
-        wanted,
-        offline.collect(),
-        is_one_ready,
-    )
+    let why = words::sentence(why);
+    let problem = words::no_device(why, on, offline.collect(), is_one_ready);
+    let hint = where_else(on, wanted, problem.exit);
+    problem.hint(hint)
+}
+
+fn where_else(on: &Where, wanted: &str, exit: Exit) -> String {
+    let list = match on {
+        Where::Tag { tag } if exit != Exit::Failed => format!("meh device list --tag {tag}"),
+        _ => "meh device list".to_owned(),
+    };
+    if wanted.eq_ignore_ascii_case("anywhere") {
+        list
+    } else {
+        format!("--on anywhere, or {list}")
+    }
 }
 
 async fn model(
@@ -196,4 +205,36 @@ async fn name_of(reach: &Reach, id: ThreadId) -> (String, String) {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     known
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thread_that_cant_run_there_gets_told_where_else() {
+        let gpu = Where::Tag { tag: "gpu".into() };
+        for (on, wanted, exit, hint) in [
+            (
+                &gpu,
+                "gpu",
+                Exit::Unreachable,
+                "--on anywhere, or meh device list --tag gpu",
+            ),
+            (
+                &gpu,
+                "gpu",
+                Exit::Failed,
+                "--on anywhere, or meh device list",
+            ),
+            (
+                &Where::Anywhere,
+                "anywhere",
+                Exit::Refused,
+                "meh device list",
+            ),
+        ] {
+            assert_eq!(where_else(on, wanted, exit), hint);
+        }
+    }
 }

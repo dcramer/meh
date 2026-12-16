@@ -8,7 +8,7 @@ import Seq from "../../../drawings/Seq.astro";
 import Source from "../../../drawings/Source.astro";
 
 The gateway is the only part that listens. Apps and [workers](/docs/worker/) connect to it, and
-never to each other. There's one, and the computer it's on is also a worker.
+never to each other. There's one, and the device it's on is also a worker.
 
 <Gateway />
 
@@ -29,7 +29,7 @@ port, and can be behind any router.
 | **A worker** is silent for 45 seconds | It counts as offline, and orders for it are refused: “atlas is offline”. Nothing waits in a queue, so a message can't surprise you hours later. Only deleting a thread waits |
 | **The gateway** is off | Threads carry on, but no app can see or answer them. Workers try again at least every 30 seconds, and then catch up |
 
-There's no second gateway to take over yet, so put it on a computer that stays on.
+There's no second gateway to take over yet, so put it on a device that stays on.
 
 ## Moving it
 
@@ -46,15 +46,15 @@ There's no second gateway to take over yet, so put it on a computer that stays o
   caption="If anything fails before the new one answers, nothing has changed."
 />
 
-Start it in **Settings > Devices**, with **Make it the gateway…** under the other computer's **⋯**. Threads
+Start it in **Settings > Devices**, with **Make it the gateway…** under the other device's **⋯**. Threads
 stay where they are. Neither of the two may be running one.
 
 ## Security
 
 **Whoever controls the gateway controls every worker,** and has your API keys. So it belongs on the
-computer you trust most.
+device you trust most.
 
-- It listens on port 7433, on the local network, [Tailscale](https://tailscale.com) and the computer
+- It listens on port 7433, on the local network, [Tailscale](https://tailscale.com) and the device
   itself. It never uses a public address unless you name one with
   [`meh setup gateway --listen`](/docs/command/).
 - Every connection is encrypted, and only [paired](/docs/pairing/) devices get past signing in.

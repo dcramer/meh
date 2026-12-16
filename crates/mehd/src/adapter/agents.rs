@@ -73,7 +73,7 @@ impl Programs {
 
     fn need_codex(&self) -> Result<PathBuf, String> {
         self.codex()
-            .ok_or_else(|| "Codex isn't installed on this computer yet".to_owned())
+            .ok_or_else(|| "Codex isn't installed on this device yet".to_owned())
     }
 }
 
@@ -146,7 +146,7 @@ impl Agents {
 
     fn profile(&self, id: ProfileId) -> Result<(Harness, SignIn), String> {
         let profile = self.profiles.lock().unwrap().get(&id).cloned();
-        profile.ok_or_else(|| "this profile isn't signed in on this computer".to_owned())
+        profile.ok_or_else(|| "this profile isn't signed in on this device".to_owned())
     }
 
     async fn write_title(&self, profile: ProfileId, exchange: &str) -> Result<String, String> {
@@ -347,7 +347,7 @@ impl Launcher for Agents {
                 "CODEX_HOME",
             ),
         };
-        let program = program.ok_or("the agent isn't installed on this computer")?;
+        let program = program.ok_or("the agent isn't installed on this device")?;
         let mut command = vec![program.display().to_string()];
         command.extend(args.iter().map(|arg| (*arg).to_owned()));
         let home = home.map(|home| (variable.to_owned(), home.display().to_string()));

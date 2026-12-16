@@ -23,7 +23,7 @@ pub fn tag(text: &str) -> Result<String, String> {
         return Err(format!("A tag can have {LONGEST} letters at most."));
     }
     if tag == "anywhere" {
-        return Err("Every computer counts as anywhere already.".to_owned());
+        return Err("Every device counts as anywhere already.".to_owned());
     }
     Ok(tag)
 }
@@ -50,7 +50,7 @@ pub fn may_run(
     let has = |tag: &String| automatic.contains(tag) || device.tags.contains(tag);
     match &profile.runs_on {
         _ if device.no_threads => Err(format!("{} doesn't run threads", device.name)),
-        Some(tag) if !has(tag) => Err(format!("{} only runs on {tag} computers", profile.name)),
+        Some(tag) if !has(tag) => Err(format!("{} only runs on {tag} devices", profile.name)),
         None if device.reserved => Err(format!("{} is reserved for other profiles", device.name)),
         _ => Ok(()),
     }
@@ -61,7 +61,7 @@ pub fn allowed(index: &Index, id: DeviceId, profile: ProfileId) -> Result<(), St
         .state
         .devices
         .get(&id)
-        .ok_or("That computer was removed")?;
+        .ok_or("That device was removed")?;
     let profile = index
         .state
         .profiles
@@ -92,7 +92,7 @@ pub fn can_have(index: &Index, id: DeviceId, project: ProjectId) -> Result<(), S
         .state
         .devices
         .get(&id)
-        .map_or("that computer", |device| &device.name);
+        .map_or("that device", |device| &device.name);
     Err(format!(
         "{} isn't on {device}, and has no remote to clone it from",
         shared.name
@@ -120,8 +120,8 @@ pub fn matching(index: &Index, on: &Where) -> Vec<DeviceId> {
 
 fn kind(on: &Where, article: &str) -> String {
     match on {
-        Where::Tag { tag } => format!("{article} {tag} computer"),
-        _ => format!("{article} computer"),
+        Where::Tag { tag } => format!("{article} {tag} device"),
+        _ => format!("{article} device"),
     }
 }
 
@@ -134,9 +134,9 @@ pub fn may(index: &Index, profile: ProfileId, on: &Where) -> Result<Vec<DeviceId
     let all = matching(index, on);
     if all.is_empty() {
         return Err(match on {
-            Where::Tag { tag } => format!("No computer is tagged {tag}"),
-            Where::Computer { .. } => "That computer was removed".to_owned(),
-            Where::Anywhere => "No computer is connected".to_owned(),
+            Where::Tag { tag } => format!("No device is tagged {tag}"),
+            Where::Computer { .. } => "That device was removed".to_owned(),
+            Where::Anywhere => "No device is connected".to_owned(),
         });
     }
     let (may, refusals): (Vec<_>, Vec<_>) = all
@@ -482,7 +482,7 @@ mod tests {
         assert_eq!(bench.pick(codex, "anywhere"), Ok(a));
         bench.info(a).online = false;
         assert_eq!(bench.pick(codex, "anywhere"), Ok(b));
-        assert_eq!(bench.pick(codex, "C"), Ok(c), "a computer by its name");
+        assert_eq!(bench.pick(codex, "C"), Ok(c), "a device by its name");
         assert_eq!(bench.pick(codex, "a"), refused("a is offline"));
     }
 
@@ -497,7 +497,7 @@ mod tests {
         let work = bench.profile("Work Claude", Some("work"), &[atlas, gpu]);
         assert_eq!(
             bench.pick(codex, "gpu"),
-            refused("Codex isn't signed in on any gpu computer")
+            refused("Codex isn't signed in on any gpu device")
         );
         assert_eq!(
             bench.pick(codex, "gpu-01"),
@@ -505,21 +505,18 @@ mod tests {
         );
         assert_eq!(
             bench.pick(work, "gpu"),
-            refused("Work Claude only runs on work computers")
+            refused("Work Claude only runs on work devices")
         );
         assert_eq!(bench.pick(work, "anywhere"), Ok(atlas));
-        assert_eq!(
-            bench.pick(codex, "big"),
-            refused("No computer is tagged big")
-        );
+        assert_eq!(bench.pick(codex, "big"), refused("No device is tagged big"));
         bench.info(atlas).online = false;
         assert_eq!(
             bench.pick(work, "work"),
-            refused("No work computer is online")
+            refused("No work device is online")
         );
         assert_eq!(
             bench.pick(codex, "linux"),
-            refused("Every linux computer where Codex is signed in is offline")
+            refused("Every linux device where Codex is signed in is offline")
         );
         bench
             .index
@@ -530,7 +527,7 @@ mod tests {
             .remote = None;
         assert_eq!(
             bench.pick(codex, "anywhere"),
-            refused("api isn't on any computer, and has no remote to clone it from")
+            refused("api isn't on any device, and has no remote to clone it from")
         );
     }
 
@@ -548,7 +545,7 @@ mod tests {
         assert_eq!(bench.pick(codex, "anywhere"), Ok(home));
         assert_eq!(
             bench.pick(codex, "work"),
-            refused("Every work computer is reserved for other profiles")
+            refused("Every work device is reserved for other profiles")
         );
         assert_eq!(
             bench.pick(codex, "lab-box"),
@@ -562,7 +559,7 @@ mod tests {
         );
         assert_eq!(
             bench.pick(work, "home"),
-            refused("Work Claude only runs on work computers")
+            refused("Work Claude only runs on work devices")
         );
     }
 

@@ -71,7 +71,7 @@ impl Desk {
                         summary,
                     })
                     .await;
-                log_error("couldn't tell another computer a subthread finished", told);
+                log_error("couldn't tell another device a subthread finished", told);
             });
             return Ok(());
         }

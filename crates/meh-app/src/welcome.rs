@@ -140,7 +140,7 @@ impl Shell {
             .into_any_element(),
             kinds.into_any_element(),
             text(
-                "Never your messages, code, commands or their output, or file and computer names.",
+                "Never your messages, code, commands or their output, or file and device names.",
                 cx,
             )
             .into_any_element(),

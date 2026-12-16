@@ -18,7 +18,7 @@ const MOST_UNTOLD: usize = 100;
 
 impl Desk {
     pub async fn ask(&self, what: Ask) -> Answer {
-        let nobody = "meh can't reach other computers right now";
+        let nobody = "meh can't reach other devices right now";
         let gateway = self.gateway().ok_or(nobody)?;
         let (reply, answer) = oneshot::channel();
         let ask = self.expect(reply);
@@ -72,7 +72,7 @@ impl Desk {
         state
             .devices
             .get(&listed.worker)
-            .map_or_else(|| "another computer".to_owned(), |d| d.name.clone())
+            .map_or_else(|| "another device".to_owned(), |d| d.name.clone())
     }
 
     pub async fn commits(&self, thread: ThreadId) -> Result<Commits, String> {
@@ -91,7 +91,7 @@ impl Desk {
         let computer = worktree::slug(&self.computer(listed));
         let name = format!(
             "{}/{computer}/{}",
-            worktree::COMPUTERS,
+            worktree::DEVICES,
             commits.branch.trim_start_matches("meh/")
         );
         let to = name.clone();

@@ -183,7 +183,7 @@ impl Shell {
         let mut content = vec![
             heading("Profiles").into_any_element(),
             text(
-                "An agent and its account. Add a ChatGPT plan or an API key once, and every computer can use it. Claude subscriptions are signed in to on each computer.",
+                "An agent and its account. Add a ChatGPT plan or an API key once, and every device can use it. Claude subscriptions are signed in to on each device.",
                 cx,
             )
             .into_any_element(),
@@ -205,7 +205,7 @@ impl Shell {
             let nowhere = places.is_empty();
             let places = match (&profile.account, places.is_empty()) {
                 (Account::ChatGpt { .. }, true) => "Not signed in any more.".into(),
-                (_, true) if shared => "No computer can use it now.".into(),
+                (_, true) if shared => "No device can use it now.".into(),
                 (_, true) => "Not signed in anywhere.".into(),
                 (_, false) if shared => {
                     format!("Kept by your gateway, for {}.", words::all(&places))
@@ -227,7 +227,7 @@ impl Shell {
             let limit = profile
                 .runs_on
                 .as_ref()
-                .map(|tag| format!("Only runs on {tag} computers."));
+                .map(|tag| format!("Only runs on {tag} devices."));
             let detail = [
                 Some(places),
                 limit,
@@ -351,7 +351,7 @@ impl Shell {
         let kept = match profile.account {
             Account::ChatGpt { .. } => "Your gateway signs out of ChatGPT.",
             Account::ApiKey { .. } => "Your gateway deletes its copy of the key.",
-            Account::Subscription { .. } => "The account stays signed in on your computers.",
+            Account::Subscription { .. } => "The account stays signed in on your devices.",
         };
         let harness = profile.harness;
         let mut all = self.hub.read(cx).index.state.profiles.iter();
@@ -396,12 +396,12 @@ impl Shell {
                 )
             })
         };
-        lines.push(limit(None, "Any computer".into()));
+        lines.push(limit(None, "Any device".into()));
         let mut tags = compose::all_tags(&self.hub.read(cx).index);
         tags.extend(profile.runs_on.clone());
         lines.extend(
             tags.into_iter()
-                .map(|tag| limit(Some(tag.clone()), format!("Only {tag} computers"))),
+                .map(|tag| limit(Some(tag.clone()), format!("Only {tag} devices"))),
         );
         let models = self.models_of(id).to_vec();
         if !models.is_empty() {
@@ -716,7 +716,7 @@ impl Shell {
     ) {
         let index = &self.hub.read(cx).index;
         let words = now.map_or_else(
-            || "The computer you used last".to_owned(),
+            || "The device you used last".to_owned(),
             |on| compose::where_words(index, on),
         );
         let button = ui::select("runs-on", None, words, &self.spots, cx).on_click(cx.listener(
@@ -748,7 +748,7 @@ impl Shell {
             })
         };
         let mut lines = vec![
-            line(None, "The computer you used last".into()),
+            line(None, "The device you used last".into()),
             line(Some(Where::Anywhere), "Anywhere".into()),
             Line::heading("Anywhere tagged"),
         ];
@@ -757,7 +757,7 @@ impl Shell {
                 .into_iter()
                 .map(|tag| line(Some(Where::Tag { tag: tag.clone() }), tag)),
         );
-        lines.push(Line::heading("One computer"));
+        lines.push(Line::heading("One device"));
         lines.extend(
             compose::computers(index, id, None)
                 .into_iter()
@@ -1273,7 +1273,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let title = format!(
-            "What's {name}? Your gateway keeps it, for every computer that runs this project."
+            "What's {name}? Your gateway keeps it, for every device that runs this project."
         );
         self.ask_for(
             title,
@@ -1307,16 +1307,19 @@ impl Shell {
             .sort_by_key(|(_, device)| (device.gateway.is_none(), device.kind == DeviceKind::App));
         for (at, (&id, device)) in devices.into_iter().enumerate() {
             let info = hub.index.workers.get(&id);
-            let mut about = vec![match (
-                device.kind,
-                Some(id) == gateway || device.gateway.is_some(),
-                id == hub.device,
-            ) {
-                (_, true, _) => "Gateway: your apps and other computers connect here.".to_owned(),
-                (_, _, true) => "This app.".into(),
-                (DeviceKind::App, ..) => "App.".into(),
-                _ => "Computer.".into(),
-            }];
+            let is_gateway = Some(id) == gateway || device.gateway.is_some();
+            let about = match (device.kind, is_gateway, id == hub.device) {
+                (_, true, _) => "Gateway: your clients and other devices connect here.",
+                (_, _, true) => "This app.",
+                (DeviceKind::App, ..) => "App.",
+                (DeviceKind::Phone, ..) => "Phone.",
+                (DeviceKind::Script, ..) => "Script.",
+                (DeviceKind::Computer, ..) => "",
+            };
+            let mut about: Vec<_> = Some(about.to_owned())
+                .filter(|about| !about.is_empty())
+                .into_iter()
+                .collect();
             let mut state = String::new();
             let (mut busy, mut gone) = (false, false);
             if let Some(info) = info {
@@ -1443,9 +1446,9 @@ impl Shell {
         }
         let tunnels = hub.prefs.tunnels.clone();
         content.extend(offer(
-            "Add a computer",
+            "Add a device",
             "It runs agents, and joins with one command.",
-            ui::button("new-computer", "Show the command", Weight::Plain, cx)
+            ui::button("new-device", "Show the command", Weight::Plain, cx)
                 .on_click(cx.listener(|shell, _, window, cx| shell.add_computer(window, cx))),
             cx,
         ));
@@ -1480,7 +1483,7 @@ impl Shell {
             content.push(section("Connected through SSH", cx));
             content.push(
                 text(
-                    "This app carries these computers' links while this one is awake.",
+                    "This app carries these devices' links while the device it's on is awake.",
                     cx,
                 )
                 .into_any_element(),
@@ -1506,13 +1509,13 @@ impl Shell {
         }
         let asking = self.fields.report.is_some();
         let label = if asking {
-            "Asking your computers"
+            "Asking your devices"
         } else {
             "Copy debug report"
         };
         content.extend(offer(
             "If something's wrong",
-            "A debug report has what meh finds on each computer, and the latest from its log. Secrets are taken out.",
+            "A debug report has what meh finds on each device, and the latest from its log. Secrets are taken out.",
             ui::button("debug-report", label, Weight::Plain, cx).when(!asking, |button| {
                 button.on_click(cx.listener(Self::copy_debug_report))
             }),
@@ -1534,7 +1537,7 @@ impl Shell {
         let computers = index.workers.iter().map(|(id, info)| {
             (
                 *id,
-                name(id).unwrap_or_else(|| "A computer".into()),
+                name(id).unwrap_or_else(|| "A device".into()),
                 info.online,
             )
         });
@@ -1550,7 +1553,7 @@ impl Shell {
                 .map(|(_, name, _)| format!("== {name}\nOffline")),
         );
         if online.is_empty() {
-            return self.toast("None of your computers is online.", None, cx);
+            return self.toast("None of your devices is online.", None, cx);
         }
         self.fields.report = Some((parts, online.len()));
         for (worker, name, _) in online {
@@ -1824,7 +1827,7 @@ impl Shell {
                 shell.confirm(
                     format!("Make {name} your gateway?"),
                     format!(
-                        "Your apps and other computers connect to {name} instead of {now}, so it has to stay on. What {now} keeps for them moves there: settings, API keys, sign-ins and secrets. Threads stay where they are."
+                        "Your clients and other devices connect to {name} instead of {now}, so it has to stay on. What {now} keeps for them moves there: settings, API keys, sign-ins and secrets. Threads stay where they are."
                     ),
                     "Make it the gateway",
                     then(move |shell, window, cx| {
@@ -1906,7 +1909,7 @@ impl Shell {
         let hub = self.hub.read(cx);
         let mut content = vec![
             heading("GitHub").into_any_element(),
-            text("Each computer uses its own sign-in, through GitHub's gh command, to clone, push and watch pull requests.", cx).into_any_element(),
+            text("Each device uses its own sign-in, through GitHub's gh command, to clone, push and watch pull requests.", cx).into_any_element(),
         ];
         for (at, (&worker, info)) in hub.index.workers.iter().enumerate() {
             let known = self.fields.github.get(&worker);

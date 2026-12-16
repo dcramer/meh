@@ -6,7 +6,7 @@ use crate::{
     github,
     names::{self, Named},
     now_ms,
-    problem::{self, Done, Exit, Problem},
+    problem::{self, Exit, Problem},
     proxy::Refusal,
     traced, words,
     worker::first_title,
@@ -36,16 +36,10 @@ pub struct Tools {
     desk: OnceLock<Desk>,
 }
 
-type Answer = problem::Result<Done>;
+type Answer = problem::Result<String>;
 
 fn read<T: for<'de> Deserialize<'de>>(arguments: Value) -> problem::Result<T> {
     serde_json::from_value(arguments).map_err(|error| Problem::usage(error.to_string()))
-}
-
-fn done(text: impl Into<String>) -> Answer {
-    let text = text.into();
-    let data = json!({"text": text});
-    Ok(Done { text, data })
 }
 
 #[derive(Deserialize)]
@@ -91,8 +85,6 @@ struct Open {
     body: String,
     #[serde(default)]
     ready: bool,
-    #[serde(rename = "draft")]
-    not_ready_as_agents_said_before: Option<bool>,
 }
 
 pub fn state(summary: &Summary) -> &'static str {
@@ -129,7 +121,7 @@ impl Tools {
         name_threads(desk, thread, &mut arguments).await?;
         match name {
             "thread_start" => start(desk, thread, read(arguments)?).await,
-            "computers" => computers(desk, thread, arguments["tag"].as_str()).await,
+            "devices" => devices(desk, thread, arguments["tag"].as_str()).await,
             "thread_send" => {
                 let Send {
                     thread: to,
@@ -145,11 +137,11 @@ impl Tools {
                     let command = ThreadCommand::Send { content };
                     tell(desk, to, command).await?;
                 }
-                Ok(Done::new("Sent.", json!({"thread": to})))
+                Ok("Sent.".to_owned())
             }
             "wait" => {
                 let arguments = with_minutes(arguments)?;
-                done(desk.begin_wait(thread, read(arguments)?).await?)
+                Ok(desk.begin_wait(thread, read(arguments)?).await?)
             }
             "thread_read" => {
                 let One {
@@ -158,25 +150,17 @@ impl Tools {
                 } = read(arguments)?;
                 let limit = limit.unwrap_or(3).clamp(1, 20);
                 let listed = find(desk, thread, which).await?;
-                let text = if listed.worker == desk.own() {
-                    describe(desk, which, limit)?
-                } else {
-                    let what = AskGateway::Describe {
-                        thread: which,
-                        limit,
-                    };
-                    let said = desk.ask(what).await.map_err(from_the_gateways_words)?;
-                    let said = said.as_str().unwrap_or_default();
-                    format!("{said}\n\n{}", work(desk, thread, which, &listed).await)
+                if listed.worker == desk.own() {
+                    return Ok(describe(desk, which, limit)?);
+                }
+                let what = AskGateway::Describe {
+                    thread: which,
+                    limit,
                 };
-                let data = json!({
-                    "thread": which,
-                    "title": listed.summary.title,
-                    "state": listed.summary.mark(),
-                    "computer": desk.computer(&listed),
-                    "text": text,
-                });
-                Ok(Done::new(text, data))
+                let said = desk.ask(what).await.map_err(from_the_gateways_words)?;
+                let said = said.as_str().unwrap_or_default();
+                let work = work(desk, thread, which, &listed).await;
+                Ok(format!("{said}\n\n{work}"))
             }
             "thread_list" => list(desk, thread, arguments["scope"] == "project").await,
             "thread_stop" => {
@@ -185,14 +169,14 @@ impl Tools {
                 let all = desk.project_threads(project).await?;
                 if !family(&all, thread).contains(&which) {
                     let problem = Problem::refused("you can only stop threads you started");
-                    return Err(problem.hint("meh thread list, to see them"));
+                    return Err(problem.hint("thread_list, to see them"));
                 }
                 if all[&which].worker == desk.own() {
                     worker.interrupt(which).await.map_err(say)?;
                 } else {
                     tell(desk, which, ThreadCommand::Interrupt).await?;
                 }
-                Ok(Done::new("Stopped.", json!({"thread": which})))
+                Ok("Stopped.".to_owned())
             }
             "ask_user" => {
                 let Ask {
@@ -209,9 +193,10 @@ impl Tools {
                     .ask_user(thread, question, choices, pick)
                     .await
                     .map_err(say)?;
-                done(
+                Ok(
                     "Asked. The answer comes as a message. End your turn if nothing else is left \
-                     to do.",
+                     to do."
+                        .to_owned(),
                 )
             }
             "reply" => {
@@ -224,7 +209,7 @@ impl Tools {
                     content: vec![Block::text(text)],
                 };
                 worker.record(thread, kind).await.map_err(say)?;
-                done("Sent.")
+                Ok("Sent.".to_owned())
             }
             "notify" => {
                 let text = arguments["message"]
@@ -235,7 +220,7 @@ impl Tools {
                     .record(thread, EventKind::Note { text })
                     .await
                     .map_err(say)?;
-                done("Noted.")
+                Ok("Noted.".to_owned())
             }
             "show" => {
                 let shown = shown(read(arguments)?).map_err(Problem::usage)?;
@@ -244,7 +229,7 @@ impl Tools {
                     .record(thread, EventKind::Shown { content: shown, by })
                     .await
                     .map_err(say)?;
-                done("Shown.")
+                Ok("Shown.".to_owned())
             }
             "preview" => {
                 let url = &arguments["url"];
@@ -260,29 +245,18 @@ impl Tools {
                     .record(thread, EventKind::Shown { content, by })
                     .await
                     .map_err(say)?;
-                done("Shown in the Preview panel.")
+                Ok("Shown in the Preview panel.".to_owned())
             }
             "pr_open" => {
-                let Open {
-                    title,
-                    body,
-                    ready,
-                    not_ready_as_agents_said_before,
-                } = read(arguments)?;
-                let is_draft = not_ready_as_agents_said_before.unwrap_or(!ready);
-                let pr = desk.open_pr(thread, &title, &body, is_draft).await?;
-                let data = json!({"number": pr.number, "url": pr.url});
-                Ok(Done::new(
-                    format!("Opened #{}: {}", pr.number, pr.url),
-                    data,
-                ))
+                let Open { title, body, ready } = read(arguments)?;
+                let pr = desk.open_pr(thread, &title, &body, !ready).await?;
+                Ok(format!("Opened #{}: {}", pr.number, pr.url))
             }
             "pr_status" => {
                 let pr = desk.read_pr(thread).await?;
-                let none = || Problem::from("this thread has no pull request").hint("meh pr open");
+                let none = || Problem::from("this thread has no pull request").hint("pr_open");
                 let pr = pr.ok_or_else(none)?;
-                let text = serde_json::to_string_pretty(&pr).map_err(say)?;
-                Ok(Done::new(text, json!(pr)))
+                Ok(serde_json::to_string_pretty(&pr).map_err(say)?)
             }
             _ => Err(Problem::usage(format!("meh has no tool called {name}"))),
         }
@@ -410,34 +384,11 @@ impl Host for Arc<Tools> {
         let tools = self.clone();
         Box::pin(async move {
             let (text, failed) = match tools.run_traced(thread, &name, arguments).await {
-                Ok(done) => (done.text, false),
+                Ok(text) => (text, false),
                 Err(problem) => (problem.to_string(), true),
             };
             json!({"content": [{"type": "text", "text": text}], "isError": failed})
         })
-    }
-
-    fn command(
-        &self,
-        thread: ThreadId,
-        name: String,
-        arguments: Value,
-    ) -> Work<problem::Result<Done>> {
-        let tools = self.clone();
-        Box::pin(async move { tools.run_traced(thread, &name, arguments).await })
-    }
-
-    fn about(&self, thread: ThreadId) -> Value {
-        let known = || {
-            let desk = self.desk().ok()?;
-            let project = desk.worker().project(thread).ok()?;
-            let project = desk.state().projects.get(&project)?.name.clone();
-            let branch = desk.worker().local(thread).ok()?.worktree.branch;
-            Some(
-                json!({"thread": thread, "name": names::without_prefix(&branch), "project": project}),
-            )
-        };
-        known().unwrap_or_default()
     }
 
     fn steer(&self, thread: ThreadId, params: Value) -> Work<Value> {
@@ -492,7 +443,7 @@ async fn name_threads(desk: &Desk, own: ThreadId, arguments: &mut Value) -> prob
     let all = everyone(desk, own).await?;
     for value in names {
         let wanted = value.as_str().unwrap_or_default();
-        let found = names::find(&all, wanted)
+        let found = names::find(&all, wanted, "thread_list")
             .map_err(|problem| without_saying_if_another_project_has_it(problem, wanted));
         *value = json!(found?.id);
     }
@@ -505,7 +456,7 @@ fn without_saying_if_another_project_has_it(problem: Problem, wanted: &str) -> P
         _ => Problem {
             exit: Exit::Refused,
             text: format!("no thread in this project is called {wanted}"),
-            hint: Some("meh thread list --scope project".to_owned()),
+            hint: Some("thread_list, with the scope project".to_owned()),
             ..problem
         },
     }
@@ -616,7 +567,15 @@ async fn known_computers(desk: &Desk, thread: ThreadId) -> problem::Result<Vec<K
     Ok(serde_json::from_value(all.map_err(from_the_gateways_words)?).map_err(say)?)
 }
 
-async fn computers(desk: &Desk, thread: ThreadId, tag: Option<&str>) -> Answer {
+fn or_none(lines: Vec<String>) -> String {
+    if lines.is_empty() {
+        "None.".to_owned()
+    } else {
+        lines.join("\n")
+    }
+}
+
+async fn devices(desk: &Desk, thread: ThreadId, tag: Option<&str>) -> Answer {
     let mut all = known_computers(desk, thread).await?;
     all.retain(|computer| tag.is_none_or(|tag| computer.its.tags.contains(&tag.to_lowercase())));
     let line = |Known { its, gone_ms }: &Known| {
@@ -639,21 +598,7 @@ async fn computers(desk: &Desk, thread: ThreadId, tag: Option<&str>) -> Answer {
         let (name, tags) = (&its.name, tags.join(", "));
         format!("{name}{own}: {state}. Tags: {tags}. {profiles}")
     };
-    let data = all.iter().map(|computer| {
-        let mut data = json!(computer.its);
-        data["gone_ms"] = json!(computer.gone_ms);
-        data
-    });
-    let data = data.collect();
-    let lines: Vec<_> = all.iter().map(line).collect();
-    Ok(Done {
-        text: if lines.is_empty() {
-            "None.".to_owned()
-        } else {
-            lines.join("\n")
-        },
-        data,
-    })
+    Ok(or_none(all.iter().map(line).collect()))
 }
 
 async fn nowhere(desk: &Desk, thread: ThreadId, on: &Where, wanted: &str, why: String) -> Problem {
@@ -670,7 +615,12 @@ async fn nowhere(desk: &Desk, thread: ThreadId, on: &Where, wanted: &str, why: S
     let offline = fitting.iter().filter(|computer| !computer.its.online);
     let offline = offline.map(|computer| (computer.its.name.as_str(), computer.gone_ms));
     let is_one_ready = fitting.iter().any(|computer| computer.its.online);
-    words::no_computer(problem.text, on, wanted, offline.collect(), is_one_ready)
+    let problem = words::no_device(problem.text, on, offline.collect(), is_one_ready);
+    problem.hint(if wanted.eq_ignore_ascii_case("anywhere") {
+        "devices, to see them"
+    } else {
+        "anywhere, or devices to see them"
+    })
 }
 
 async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
@@ -687,7 +637,7 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
     if going.count() >= project.limits.subthreads as usize {
         let most = project.limits.subthreads;
         let why = format!("you already have {most} threads running, the most this project allows");
-        return Err(Problem::refused(why).hint("meh wait --thread <one of them>"));
+        return Err(Problem::refused(why).hint("wait, for one of them"));
     }
     let depth = std::iter::successors(own.parent, |id| all.get(id)?.summary.parent).count();
     if depth >= project.limits.depth as usize {
@@ -776,10 +726,8 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
         Some(name) if on != here => format!(" on {name}"),
         _ => String::new(),
     };
-    let data = json!({"thread": thread, "name": name, "title": title, "computer": computer});
-    Ok(Done::new(
-        format!("Started \"{title}\"{place} as {name}. Use wait to hear when it's finished."),
-        data,
+    Ok(format!(
+        "Started \"{title}\"{place} as {name}. Use wait to hear when it's finished."
     ))
 }
 
@@ -839,7 +787,6 @@ async fn list(desk: &Desk, own: ThreadId, whole_project: bool) -> Answer {
         };
         is_in_reach && thread.summary().archived.is_none()
     };
-    let wanted: Vec<_> = all.iter().filter(is_wanted).collect();
     let line = |thread: &&Named| {
         let there = thread.listed.worker != desk.own();
         let place = if there {
@@ -850,15 +797,9 @@ async fn list(desk: &Desk, own: ThreadId, whole_project: bool) -> Answer {
         let (name, title) = (names::name(&all, thread), &thread.summary().title);
         format!("{name} \"{title}\": {}{place}", state(thread.summary()))
     };
-    let lines: Vec<_> = wanted.iter().map(line).collect();
-    Ok(Done {
-        text: if lines.is_empty() {
-            "None.".to_owned()
-        } else {
-            lines.join("\n")
-        },
-        data: wanted.iter().map(|thread| thread.as_json(&all)).collect(),
-    })
+    Ok(or_none(
+        all.iter().filter(is_wanted).map(|it| line(&it)).collect(),
+    ))
 }
 
 fn shown(show: Show) -> Result<Vec<Block>, String> {
@@ -1018,10 +959,7 @@ mod tests {
     fn a_no_from_another_computer_says_what_kind_it_is() {
         for (text, exit) in [
             ("gpu-01 is offline", Exit::Unreachable),
-            (
-                "meh can't reach other computers right now",
-                Exit::Unreachable,
-            ),
+            ("meh can't reach other devices right now", Exit::Unreachable),
             ("gpu-01 took too long to answer", Exit::TimedOut),
             ("the project was removed", Exit::Failed),
         ] {

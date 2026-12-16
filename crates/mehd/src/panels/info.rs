@@ -29,7 +29,7 @@ impl Panel for Info {
                 state
                     .devices
                     .get(id)
-                    .map_or("this computer", |d| d.name.as_str())
+                    .map_or("this device", |d| d.name.as_str())
             };
             let computer = name(&desk.own()).to_owned();
             let profile = state.profiles.get(&summary.profile);

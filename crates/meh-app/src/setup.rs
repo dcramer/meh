@@ -230,7 +230,7 @@ impl Setup {
         match self.step {
             _ if self.running_first => "Set up",
             Step::Project { .. } => "Add a project",
-            Step::Computer { .. } | Step::Joined { .. } => "Add a computer",
+            Step::Computer { .. } | Step::Joined { .. } => "Add a device",
             Step::Profile(_) => "Add a profile",
             Step::GitHub { .. } => "Sign in to GitHub",
             _ => "Set up",
@@ -645,7 +645,7 @@ impl Shell {
             }
             pair(address).await.map_err(|error| match error {
                 ClientError::Unreachable { address } => format!(
-                    "Couldn't reach {address}. Check that the computer is on, that this one is on the same network or VPN, and that no firewall there blocks port {port}."
+                    "Couldn't reach {address}. Check that the device is on, that this one is on the same network or VPN, and that no firewall there blocks port {port}."
                 ),
                 error => error.to_string(),
             })
@@ -701,7 +701,7 @@ impl Shell {
 
     fn connect_through_ssh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ask_for(
-            "Which computer? As you'd type it after ssh.",
+            "Which device? As you'd type it after ssh.",
             "",
             "Connect",
             |shell, host, _, cx| {
@@ -774,7 +774,7 @@ impl Shell {
 
     fn choose_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ask_for(
-            "Which folder? Its full path on that computer.",
+            "Which folder? Its full path on that device.",
             "~/",
             "Add this folder",
             |shell, path, window, cx| {
@@ -1015,7 +1015,7 @@ impl Shell {
         let own = if cfg!(target_os = "macos") {
             "This Mac"
         } else {
-            "This computer"
+            "This device"
         };
         let mut picks = vec![];
         if !cfg!(windows) {
@@ -1036,8 +1036,8 @@ impl Shell {
         }
         picks.push((
             Pick::Another,
-            "Another computer".into(),
-            "One that stays on: a server, a desktop, a cloud machine. It becomes your gateway: the one computer your apps connect to.",
+            "Another device".into(),
+            "One that stays on: a server, a desktop, a cloud machine. It becomes your gateway: the one device your clients connect to.",
         ));
         let looking = setup.systems.is_none();
         let choices = picks
@@ -1125,9 +1125,9 @@ impl Shell {
         let ready = !setup.field.read(cx).value().trim().is_empty();
         vec![
             heading("Set up your gateway").into_any_element(),
-            text("Run this on that computer, in any terminal:", cx).into_any_element(),
+            text("Run this on that device, in any terminal:", cx).into_any_element(),
             self.command_box(setup::gateway_command(code), cx),
-            text("Works once, for 10 minutes. The two computers need to reach each other, on the same network or a VPN like Tailscale.", cx)
+            text("Works once, for 10 minutes. The two devices need to reach each other, on the same network or a VPN like Tailscale.", cx)
                 .into_any_element(),
             field("Then paste the link it prints", &setup.field, cx),
             self.foot(
@@ -1171,7 +1171,7 @@ impl Shell {
         };
         let mut content = vec![
             heading("Connect to your gateway").into_any_element(),
-            text("That's the computer you set meh up on first. It gives you a link, and there are two ways to get it.", cx)
+            text("That's the device you set meh up on first. It gives you a link, and there are two ways to get it.", cx)
                 .into_any_element(),
             way(
                 "From meh, on a device that's connected",
@@ -1435,7 +1435,7 @@ impl Shell {
         if clone {
             content.push(
                 text(
-                    "Which repository? Its first thread clones it on the computer it runs on.",
+                    "Which repository? Its first thread clones it on the device it runs on.",
                     cx,
                 )
                 .into_any_element(),
@@ -1555,7 +1555,7 @@ impl Shell {
             .as_ref()
             .is_some_and(|code| code.expires_ms <= meh_client::now_ms());
         let mut content = vec![
-            heading("Add a computer").into_any_element(),
+            heading("Add a device").into_any_element(),
             text(
                 format!("Run this on it, in any terminal. It joins {gateway}, your gateway."),
                 cx,
@@ -1583,7 +1583,7 @@ impl Shell {
         content.push(busy("Waiting for it to join", cx));
         content.push(match ssh {
             Some(host) => text(
-                format!("Its link goes through ssh to {host}, while this computer is awake. It uses your own keys, without asking for a password."),
+                format!("Its link goes through ssh to {host}, while this device is awake. It uses your own keys, without asking for a password."),
                 cx,
             )
             .into_any_element(),

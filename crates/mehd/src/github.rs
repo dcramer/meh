@@ -8,9 +8,9 @@ use tokio::process::Command;
 
 #[derive(Debug, thiserror::Error)]
 pub enum GitHubError {
-    #[error("GitHub's command, gh, isn't installed on this computer")]
+    #[error("GitHub's command, gh, isn't installed on this device")]
     NoGh,
-    #[error("this computer isn't signed in to GitHub. Run `gh auth login` on it")]
+    #[error("this device isn't signed in to GitHub. Run `gh auth login` on it")]
     SignedOut,
     #[error("{0}")]
     Refused(String),

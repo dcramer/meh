@@ -3,8 +3,6 @@ use serde_json::{Map, Value, json};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Text,
-    LongText,
-    FileContents,
     OneOf(&'static [&'static str]),
     List,
     Number,
@@ -17,14 +15,11 @@ pub struct Argument {
     pub about: &'static str,
     pub kind: Kind,
     pub required: bool,
-    pub positional: bool,
-    pub short: Option<char>,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Tool {
     pub name: &'static str,
-    pub command: &'static [&'static str],
     pub about: &'static str,
     pub arguments: &'static [Argument],
 }
@@ -35,8 +30,6 @@ const fn argument(name: &'static str, kind: Kind, about: &'static str) -> Argume
         about,
         kind,
         required: false,
-        positional: false,
-        short: None,
     }
 }
 
@@ -52,30 +45,9 @@ impl Argument {
         }
     }
 
-    const fn positional(self) -> Self {
-        Self {
-            positional: true,
-            ..self.required()
-        }
-    }
-
-    const fn short(self, short: char) -> Self {
-        Self {
-            short: Some(short),
-            ..self
-        }
-    }
-
-    pub fn option(&self) -> &'static str {
-        match self.kind {
-            Kind::List => self.name.strip_suffix('s').unwrap_or(self.name),
-            _ => self.name,
-        }
-    }
-
     fn schema(&self) -> Value {
         let kind = match self.kind {
-            Kind::Text | Kind::LongText | Kind::FileContents | Kind::OneOf(_) => "string",
+            Kind::Text | Kind::OneOf(_) => "string",
             Kind::List => "array",
             Kind::Number => "integer",
             Kind::Flag => "boolean",
@@ -105,49 +77,41 @@ const THREAD: Argument = text(
     "thread",
     "Its name, the start of its ID, or its pull request, such as #482",
 )
-.positional();
+.required();
 
 pub const TOOLS: &[Tool] = &[
     Tool {
         name: "thread_start",
-        command: &["thread", "start"],
         about: "Start another agent on a separate piece of work, in its own worktree branched from \
                 your last commit. Commit first if it needs your changes.",
         arguments: &[
-            argument(
+            text(
                 "prompt",
-                Kind::LongText,
                 "Everything it needs to know. It can't see this conversation",
             )
-            .positional(),
+            .required(),
             text("title", "A few words"),
             text("profile", "Defaults to yours"),
             text("model", "Defaults to yours"),
             text("effort", "Defaults to yours"),
             text(
                 "on",
-                "A computer, a tag such as gpu, or anywhere. Defaults to this computer",
+                "A device, a tag such as gpu, or anywhere. Defaults to this device",
             ),
         ],
     },
     Tool {
-        name: "computers",
-        command: &["computer", "list"],
-        about: "List computers that could run a subthread in this project, with their tags.",
+        name: "devices",
+        about: "List devices that could run a subthread in this project, with their tags.",
         arguments: &[text("tag", "Only ones with this tag")],
     },
     Tool {
         name: "thread_send",
-        command: &["thread", "send"],
         about: "Send a message to a thread in this project.",
-        arguments: &[
-            THREAD,
-            argument("message", Kind::LongText, "What to say").positional(),
-        ],
+        arguments: &[THREAD, text("message", "What to say").required()],
     },
     Tool {
         name: "wait",
-        command: &["wait"],
         about: "Wait for threads, your pull request's checks or review, or some time. Returns at \
                 once: end your turn, and what happens comes as your next message. Never poll or \
                 sleep.",
@@ -167,7 +131,6 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "thread_read",
-        command: &["thread", "read"],
         about: "Read a thread's state, latest messages and changed files.",
         arguments: &[
             THREAD,
@@ -176,7 +139,6 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "thread_list",
-        command: &["thread", "list"],
         about: "List the threads you started, or every open thread in this project.",
         arguments: &[argument(
             "scope",
@@ -186,13 +148,11 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "thread_stop",
-        command: &["thread", "stop"],
         about: "Interrupt a thread you started.",
         arguments: &[THREAD],
     },
     Tool {
         name: "ask_user",
-        command: &["ask"],
         about: "Ask the person to decide something only they can. Returns at once: the answer \
                 comes as a message, maybe hours later. Never ask for passwords or keys.",
         arguments: &[
@@ -200,8 +160,8 @@ pub const TOOLS: &[Tool] = &[
                 "question",
                 "One question, with what they need to know to answer it",
             )
-            .positional(),
-            argument("choices", Kind::List, "What they can choose from. Up to 9").short('c'),
+            .required(),
+            argument("choices", Kind::List, "What they can choose from. Up to 9"),
             argument(
                 "pick",
                 Kind::Number,
@@ -211,52 +171,42 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "reply",
-        command: &["reply"],
         about: "Give the person your answer. They see replies first, and the rest of what you \
                 write only if they look. Without one, your last message is your answer.",
-        arguments: &[argument(
-            "message",
-            Kind::LongText,
-            "What they need to know, in Markdown",
-        )
-        .positional()],
+        arguments: &[text("message", "What they need to know, in Markdown").required()],
     },
     Tool {
         name: "notify",
-        command: &["notify"],
         about: "Leave a one-line note in the conversation, without waiting for anything.",
-        arguments: &[text("message", "One sentence").positional()],
+        arguments: &[text("message", "One sentence").required()],
     },
     Tool {
         name: "show",
-        command: &["show"],
         about: "Show something in the conversation. Tables are CSV. Charts are \
                 {\"type\": \"bar\" or \"line\", \"labels\": [...], \"series\": [{\"name\", \
                 \"values\"}]}.",
         arguments: &[
-            argument("content", Kind::FileContents, "What to show").positional(),
+            text("content", "What to show").required(),
             argument(
                 "kind",
                 Kind::OneOf(&["markdown", "table", "chart", "html"]),
-                "Defaults to markdown, or what the file's name says",
+                "Defaults to markdown",
             ),
             text("title", "A few words"),
         ],
     },
     Tool {
         name: "preview",
-        command: &["preview"],
         about: "Open a page in the person's Preview panel. Run your dev server on $PORT first.",
-        arguments: &[text("url", "A URL, or a port on this computer").positional()],
+        arguments: &[text("url", "A URL, or a port on this device").required()],
     },
     Tool {
         name: "pr_open",
-        command: &["pr", "open"],
         about: "Push your branch and open a pull request for it. Use this instead of git push or \
                 gh.",
         arguments: &[
             text("title", "Title").required(),
-            argument("body", Kind::LongText, "Description, in Markdown").required(),
+            text("body", "Description, in Markdown").required(),
             argument(
                 "ready",
                 Kind::Flag,
@@ -266,7 +216,6 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "pr_status",
-        command: &["pr", "status"],
         about: "Read your pull request's checks, reviews and comments.",
         arguments: &[],
     },

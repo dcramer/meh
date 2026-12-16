@@ -151,7 +151,7 @@ fn name(index: &Index, id: DeviceId) -> String {
         .state
         .devices
         .get(&id)
-        .map_or_else(|| "A computer".to_owned(), |device| device.name.clone())
+        .map_or_else(|| "A device".to_owned(), |device| device.name.clone())
 }
 
 pub fn choice(index: &Index, profile: ProfileId, models: &[Model]) -> ModelChoice {
@@ -292,7 +292,7 @@ pub fn places(
 
     let anywhere = Where::Anywhere;
     let why = refused(&anywhere);
-    let anywhere = place(anywhere, "Picks a free computer when you send".into(), why);
+    let anywhere = place(anywhere, "Picks a free device when you send".into(), why);
 
     let mut names: BTreeSet<_> = index
         .workers
@@ -412,12 +412,12 @@ pub fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String
         }
         Where::Tag { tag } => {
             format!(
-                "{project_name} isn't on a free {tag} computer yet. Sending clones it to {computer}, then starts the thread."
+                "{project_name} isn't on a free {tag} device yet. Sending clones it to {computer}, then starts the thread."
             )
         }
         Where::Anywhere => {
             format!(
-                "{project_name} isn't on a free computer yet. Sending clones it to {computer}, then starts the thread."
+                "{project_name} isn't on a free device yet. Sending clones it to {computer}, then starts the thread."
             )
         }
     })
@@ -777,7 +777,7 @@ mod tests {
         let atlas = add_computer(&mut bench, "atlas", info(true, &[project]));
         assert!(
             !has_choice_of_computer(&bench.index, project),
-            "one computer is no choice"
+            "one device is no choice"
         );
         let lab = add_computer(&mut bench, "lab-box", info(true, &[]));
         let gpu = add_computer(&mut bench, "gpu-01", info(false, &[]));
@@ -810,15 +810,15 @@ mod tests {
         assert_eq!(
             of(home),
             [
-                line("Anywhere", "Picks a free computer when you send"),
+                line("Anywhere", "Picks a free device when you send"),
                 line("gpu", "None online"),
-                line("work", "Every work computer is reserved for other profiles"),
+                line("work", "Every work device is reserved for other profiles"),
                 line("atlas", "Last used"),
                 line("lab-box", "lab-box is reserved for other profiles"),
                 line("gpu-01", "Offline"),
             ]
         );
-        let only = "Work Claude only runs on work computers";
+        let only = "Work Claude only runs on work devices";
         let name = crate::project_name(&bench.index, project);
         assert_eq!(
             of(work)[2..],
@@ -851,7 +851,7 @@ mod tests {
             Some(lab)
         );
         let said = notice(&bench.index, project, &start(tag, work)).unwrap();
-        assert!(said.ends_with("isn't on a free work computer yet. Sending clones it to lab-box, then starts the thread."), "{said}");
+        assert!(said.ends_with("isn't on a free work device yet. Sending clones it to lab-box, then starts the thread."), "{said}");
         let said = notice(
             &bench.index,
             project,
@@ -890,7 +890,7 @@ mod tests {
         assert_eq!((names, hidden), (vec!["p3", "p2", "p1"], 1));
         assert!(
             !candidates[0].signed_in,
-            "nobody has signed in on that computer"
+            "nobody has signed in on that device"
         );
     }
 

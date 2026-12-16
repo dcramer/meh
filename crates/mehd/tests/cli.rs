@@ -15,7 +15,7 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     os::unix::fs::{PermissionsExt, symlink},
     path::PathBuf,
@@ -276,6 +276,27 @@ impl Place {
         self
     }
 
+    fn use_tool(&self, own: &[(&str, String)], name: &str, arguments: Value) -> String {
+        let own: Vec<_> = own.iter().map(|(name, its)| (*name, &**its)).collect();
+        let mut command = self.command("mehd mcp", &own);
+        let command = command.stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut server = command.spawn().unwrap();
+        let call = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": name, "arguments": arguments},
+        });
+        let mut input = server.stdin.take().unwrap();
+        writeln!(input, "{call}").unwrap();
+        let mut answer = String::new();
+        let output = server.stdout.take().unwrap();
+        BufReader::new(output).read_line(&mut answer).unwrap();
+        drop(input);
+        server.wait().unwrap();
+        let answer: Value = serde_json::from_str(&answer).unwrap();
+        let text = answer["result"]["content"][0]["text"].as_str();
+        text.unwrap_or_else(|| panic!("{answer}")).to_owned()
+    }
+
     fn key_of_the_last_thread(&self) -> [(&'static str, String); 2] {
         let heard = std::fs::read_to_string(self.folder.join("home/heard")).unwrap();
         let mut starts = heard.lines().filter_map(|line| {
@@ -306,7 +327,7 @@ fn meh_alone_never_starts_or_makes_anything() {
     assert_eq!((said.code, said.out.as_str()), (1, ""));
     assert_eq!(
         said.problem,
-        "error: this computer isn't set up\n  Try: meh setup gateway, or meh setup join <address>\n"
+        "error: this device isn't set up\n  Try: meh setup gateway, or meh setup join <address>\n"
     );
     assert!(!place.folder.join("home/.meh").exists());
 }
@@ -353,7 +374,7 @@ async fn a_script_joins_as_a_device_of_its_own() {
 
     let home = folder.display().to_string();
     let as_script = [("MEH_APP_HOME", home.as_str())];
-    let said = place.run_with("meh computer tag atlas big", &as_script);
+    let said = place.run_with("meh device tag atlas big", &as_script);
     assert_eq!(said.code, 0, "{}", said.problem);
     let audited = place.done("meh audit").out;
     assert!(
@@ -372,24 +393,24 @@ async fn a_script_joins_as_a_device_of_its_own() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn what_installers_and_older_apps_type_still_works() {
-    let place = Place::with_a_gateway().await;
-    let said = place.done("mehd code").out;
-    let first = said.lines().next().unwrap();
-    let start = format!("https://127.0.0.1:{}/#", place.port);
-    assert!(first.starts_with(&start), "{said}");
-    let said = place.run("mehd join atlas");
-    assert_eq!(said.code, 1);
-    assert!(
-        said.problem
-            .starts_with("meh: this computer already belongs to"),
-        "{}",
-        said.problem
-    );
-    let said = place.run("mehd reset");
+#[test]
+fn mehd_takes_only_flags() {
+    let place = Place::new();
+    for line in ["mehd code", "mehd reset", "mehd thread list"] {
+        let said = place.run(line);
+        assert_eq!(
+            (said.code, said.problem.as_str()),
+            (
+                2,
+                "meh: mehd takes no commands. Everything you type is meh\n  Try: meh --help\n"
+            ),
+            "{line}"
+        );
+    }
+    let said = place.run("mehd --join");
     assert_eq!(said.code, 2);
-    assert!(said.problem.starts_with("meh: "), "{}", said.problem);
+    assert!(said.problem.contains("--join"), "{}", said.problem);
+    assert!(!place.folder.join("home/.meh").exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -397,11 +418,10 @@ async fn each_exit_code_means_one_thing() {
     let mut place = Place::with_a_gateway().await.with_a_project().await;
     place.done("meh thread start 'Fix the race' --title Race");
 
-    let refused = place.run("meh computer remove atlas --yes");
+    let refused = place.run("meh device remove atlas --yes");
     let waited = place.run("meh thread follow race --until-done --deadline 1s");
     let failed = place.run("meh thread read nobody");
     let wrong = place.run("meh thread start");
-    let connector = place.run("meh connector add linear https://mcp.example.com");
     place.stop();
     let away = place.run("meh thread");
     let as_json = place.run("meh thread --json");
@@ -409,10 +429,9 @@ async fn each_exit_code_means_one_thing() {
     assert_eq!(failed.code, 1, "{}", failed.problem);
     assert_eq!(wrong.code, 2, "{}", wrong.problem);
     assert_eq!(refused.code, 3, "{}", refused.problem);
-    assert_eq!(connector.code, 3, "{}", connector.problem);
     assert_eq!(away.code, 4, "{}", away.problem);
     assert_eq!(waited.code, 5, "{}", waited.problem);
-    for said in [&failed, &refused, &connector, &away, &waited] {
+    for said in [&failed, &refused, &away, &waited] {
         assert!(said.problem.starts_with("error: "), "{}", said.problem);
         assert!(said.problem.contains("\n  Try: "), "{}", said.problem);
     }
@@ -422,7 +441,7 @@ async fn each_exit_code_means_one_thing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn inside_a_thread_the_same_words_act_for_it() {
+async fn agents_reach_meh_through_mcp_and_people_through_the_command() {
     let place = Place::with_a_gateway().await.with_a_project().await;
     let started = place
         .done("meh thread start 'Fix the race' --title Race")
@@ -434,54 +453,36 @@ async fn inside_a_thread_the_same_words_act_for_it() {
     let is_running = |said: &Said| said.out.contains("\nRunning\n  race");
     place.until("meh", is_running).await;
     let own = place.key_of_the_last_thread();
-    let own = own.each_ref().map(|(name, value)| (*name, value.as_str()));
-    let inside = |line: &str| place.run_with(line, &own);
 
-    let manual = inside("meh");
-    assert!(
-        manual.out.starts_with("meh, from inside race (api).\n"),
-        "{}",
-        manual.out
+    let typed_in_its_shell = {
+        let own = own.each_ref().map(|(name, value)| (*name, value.as_str()));
+        place.run_with("meh thread --json", &own)
+    };
+    assert_eq!(typed_in_its_shell.json()[0]["name"], "race");
+    assert_eq!(typed_in_its_shell.json()[0]["device"], "atlas");
+
+    assert_eq!(place.use_tool(&own, "thread_list", json!({})), "None.");
+    let started = place.use_tool(
+        &own,
+        "thread_start",
+        json!({"prompt": "Write a test", "title": "Test"}),
     );
-    assert!(manual.out.split_whitespace().count() < 400);
-    assert_eq!(inside("meh --help").out, manual.out);
-    assert_eq!(inside("meh help thread start").code, 0);
-    assert_eq!(inside("meh help waiting").code, 0);
-
-    assert_eq!(inside("meh thread --json").json(), json!([]));
-    let child = inside("meh thread start 'Write a test' --title Test");
-    assert_eq!(child.code, 0, "{}", child.problem);
-    let children = inside("meh thread --json").json();
-    assert_eq!(children.as_array().unwrap().len(), 1, "{children}");
-    assert_eq!(children[0]["name"], "test");
     assert_eq!(
-        place
-            .done("meh thread --json")
-            .json()
-            .as_array()
-            .unwrap()
-            .len(),
-        2
+        started,
+        "Started \"Test\" as test. Use wait to hear when it's finished."
     );
-    assert_eq!(inside("meh wait --thread test --deadline 1h").code, 0);
-    assert_eq!(inside("meh wait threads test --minutes 5").code, 0);
+    let children = place.use_tool(&own, "thread_list", json!({}));
+    assert!(children.starts_with("test \"Test\": "), "{children}");
+    let waiting = json!({"for": "threads", "threads": ["test"], "minutes": 60});
+    place.use_tool(&own, "wait", waiting);
+    let elsewhere = place.use_tool(&own, "thread_read", json!({"thread": "nobody"}));
+    assert_eq!(
+        elsewhere,
+        "no thread in this project is called nobody\n  Try: thread_list, with the scope project"
+    );
 
-    for line in [
-        "meh restart",
-        "meh setup code",
-        "meh thread archive test",
-        "meh code",
-    ] {
-        let said = inside(line);
-        assert_eq!(said.code, 3, "{line}: {}", said.problem);
-        assert!(said.problem.contains("Try: meh ask"), "{}", said.problem);
-    }
-    let elsewhere = inside("meh thread read nobody");
-    assert_eq!(elsewhere.code, 3, "{}", elsewhere.problem);
-    assert_eq!(inside("meh thread start x --on huge").code, 1);
-
-    let asked = inside("meh ask 'Keep the old API?' -c Yes -c No --pick 2");
-    assert_eq!(asked.code, 0, "{}", asked.problem);
+    let question = json!({"question": "Keep the old API?", "choices": ["Yes", "No"], "pick": 2});
+    place.use_tool(&own, "ask_user", question);
     let needs_you = |said: &Said| said.out.contains("meh thread answer race 1");
     let standing = place.until("meh", needs_you).await;
     assert!(

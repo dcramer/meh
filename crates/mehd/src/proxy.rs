@@ -578,7 +578,7 @@ fn run(
         .kill_on_drop(true)
         .spawn()
         .map_err(|error| match error.kind() {
-            std::io::ErrorKind::NotFound => format!("{command} isn't installed on this computer"),
+            std::io::ErrorKind::NotFound => format!("{command} isn't installed on this device"),
             _ => error.to_string(),
         })?;
     let pipes = child.stdout.take().zip(child.stdin.take());

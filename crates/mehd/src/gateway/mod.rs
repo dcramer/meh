@@ -158,7 +158,7 @@ impl Core {
 
     fn device_name(&self, id: DeviceId) -> String {
         let device = self.shared.state().devices.get(&id);
-        device.map_or_else(|| "that computer".to_owned(), |d| d.name.clone())
+        device.map_or_else(|| "that device".to_owned(), |d| d.name.clone())
     }
 
     fn send(
@@ -862,7 +862,7 @@ impl Gateway {
             if let Err(error) = core.store.put_worker(worker, &info) {
                 tracing::error!(
                     "exception.message" = format!("{error:#}"),
-                    "couldn't save when a computer left"
+                    "couldn't save when a device left"
                 );
             }
             self.tell(News::Worker {

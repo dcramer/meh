@@ -60,10 +60,6 @@ impl Door {
         &self.socket
     }
 
-    fn bin(&self) -> PathBuf {
-        self.socket.with_file_name("bin")
-    }
-
     fn key(&self, thread: ThreadId) -> String {
         let mut keys = self.keys.lock().unwrap();
         if let Some((key, _)) = keys.iter().find(|(_, held)| **held == thread) {
@@ -78,11 +74,6 @@ impl Door {
         let mut all = processes::environment(thread, port);
         all.insert(SOCKET.to_owned(), self.socket.display().to_string());
         all.insert(KEY.to_owned(), self.key(thread));
-        let path = std::env::var("PATH").unwrap_or_default();
-        all.insert(
-            "PATH".to_owned(),
-            format!("{}:{path}", self.bin().display()),
-        );
         all
     }
 
@@ -98,10 +89,6 @@ impl Door {
             ));
         }
         let _ = std::fs::remove_file(&self.socket);
-        let meh = self.bin().join("meh");
-        std::fs::create_dir_all(self.bin())?;
-        let _ = std::fs::remove_file(&meh);
-        std::os::unix::fs::symlink(&self.program, meh)?;
         let listener = UnixListener::bind(&self.socket).map_err(|error| match error.kind() {
             io::ErrorKind::InvalidInput => {
                 let said = format!(
@@ -168,13 +155,6 @@ impl Door {
                 let name = params["name"].as_str().unwrap_or_default().to_owned();
                 Reply::Ok(host.call(thread, name, params["arguments"].take()).await)
             }
-            "command" => {
-                let name = params["name"].as_str().unwrap_or_default().to_owned();
-                Reply::Ok(json!(
-                    host.command(thread, name, params["arguments"].take()).await
-                ))
-            }
-            "about" => Reply::Ok(host.about(thread)),
             "server" => {
                 let [name, method] = ["name", "method"]
                     .map(|key| params[key].as_str().unwrap_or_default().to_owned());
@@ -220,7 +200,7 @@ pub fn ask(
 }
 
 pub fn not_running() -> Problem {
-    Problem::unreachable("mehd isn't running on this computer")
+    Problem::unreachable("mehd isn't running on this device")
         .hint("meh start, or meh doctor to find out why")
 }
 
@@ -259,9 +239,6 @@ mod tests {
 
         let (one, two) = (ThreadId::new(1), ThreadId::new(2));
         let environment = door.environment(one, Some(4100));
-        let bin = dir.join("bin");
-        assert!(environment["PATH"].starts_with(&format!("{}:", bin.display())));
-        assert_eq!(std::fs::read_link(bin.join("meh")).unwrap(), door.program);
         assert_ne!(environment[KEY], door.environment(two, None)[KEY]);
         let socket = door.socket().to_owned();
         let asked = tokio::task::spawn_blocking(move || {

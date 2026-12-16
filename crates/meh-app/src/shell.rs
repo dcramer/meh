@@ -350,7 +350,7 @@ impl Shell {
                 (
                     *id,
                     if *id == hub.device {
-                        "this computer".into()
+                        "this device".into()
                     } else {
                         device.name.clone()
                     },
@@ -1168,7 +1168,7 @@ impl Shell {
         let look = look(cx);
         let hub = self.hub.read(cx);
         let words = match &hub.status {
-            Status::Connecting if hub.starting => "Starting meh on this computer.".into(),
+            Status::Connecting if hub.starting => "Starting meh on this device.".into(),
             Status::Connecting => format!("Connecting to {}.", hub.gateway_name()),
             Status::Offline(why) => {
                 format!("{} Trying again every few seconds.", sentence(why))

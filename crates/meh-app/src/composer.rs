@@ -405,7 +405,7 @@ impl Shell {
             return;
         };
         let Some(on) = self.composer.start.on.clone() else {
-            return self.toast("Choose a computer to run this on.", None, cx);
+            return self.toast("Choose a device to run this on.", None, cx);
         };
         let Some(profile) = self.composer.start.profile else {
             return self.add_profile(window, cx);

@@ -317,13 +317,13 @@ impl Op {
         };
         let place = |on: &Where| match on {
             Where::Anywhere => "anywhere".to_owned(),
-            Where::Tag { tag } => format!("computers tagged {tag}"),
+            Where::Tag { tag } => format!("devices tagged {tag}"),
             Where::Computer { id } => device(id),
         };
         match self {
             Self::Device { device } => {
                 let kind = match device.kind {
-                    DeviceKind::Computer => "computer",
+                    DeviceKind::Computer => "device",
                     DeviceKind::App => "app",
                     DeviceKind::Phone => "phone",
                     DeviceKind::Script => "script",
@@ -445,10 +445,10 @@ impl Op {
                 format!("changed the default model of {}", profile(id))
             }
             Self::ProfileRunsOn { id, tag: Some(tag) } => {
-                format!("limited {} to computers tagged {tag}", profile(id))
+                format!("limited {} to devices tagged {tag}", profile(id))
             }
             Self::ProfileRunsOn { id, tag: None } => {
-                format!("let {} run on any computer", profile(id))
+                format!("let {} run on any device", profile(id))
             }
         }
     }
@@ -845,7 +845,7 @@ mod tests {
         let on = Some(Where::Tag { tag: "gpu".into() });
         assert_eq!(
             says(Op::ProjectRunsOn { id, on }),
-            "made web-app run on computers tagged gpu"
+            "made web-app run on devices tagged gpu"
         );
         let server = Some(McpServer::Http {
             url: "https://example.com?key=secret".into(),
@@ -997,7 +997,7 @@ mod tests {
         assert!(shared.state().diagnostics.is_full());
         let updates = Op::AutomaticUpdates { on: false };
         shared.accept(&computer.sign(updates, NOW), NOW).unwrap();
-        assert!(shared.state().no_updates, "that stays on your computers");
+        assert!(shared.state().no_updates, "that stays on your devices");
     }
 
     #[test]

@@ -253,7 +253,7 @@ mod tests {
     fn a_new_gateway_gets_the_code_and_your_own_path() {
         let code: Code = "K7Q4M2".parse().unwrap();
         let output = run(
-            r#"[ "$1" = gateway ] || exit 1; case $PATH in /own/tools:*) echo "meh: $3, https://10.0.0.2:7433" ;; esac"#,
+            r#"[ "$1 $2" = "setup gateway" ] || exit 1; case $PATH in /own/tools:*) echo "meh: $4, https://10.0.0.2:7433" ;; esac"#,
         );
         assert!(String::from_utf8_lossy(&output.stdout).contains("K7Q4M2"));
         let (link, used) = read_set_up(&output, &code).unwrap();
@@ -268,7 +268,7 @@ mod tests {
     fn a_gateway_that_is_running_is_left_running() {
         let code: Code = "K7Q4M2".parse().unwrap();
         let output = run(
-            r#"[ "$1" = code ] || { echo "restarted it" >&2; exit 1; }; printf 'https://10.0.0.2:7433/#ABC234\n\nIt works once\n'"#,
+            r#"[ "$1 $2" = "setup code" ] || { echo "restarted it" >&2; exit 1; }; printf 'https://10.0.0.2:7433/#ABC234\n\nIt works once\n'"#,
         );
         let (link, used) = read_set_up(&output, &code).unwrap();
         assert_eq!(
@@ -281,8 +281,8 @@ mod tests {
     #[cfg(unix)]
     fn what_mehd_says_is_wrong_is_passed_on() {
         let code: Code = "K7Q4M2".parse().unwrap();
-        let output = run(r#"echo "meh: this computer belongs to atlas ($1)" >&2; exit 1"#);
+        let output = run(r#"echo "error: this device belongs to atlas ($2)" >&2; exit 1"#);
         let error = read_set_up(&output, &code).unwrap_err().to_string();
-        assert_eq!(error, "this computer belongs to atlas (gateway)");
+        assert_eq!(error, "this device belongs to atlas (gateway)");
     }
 }

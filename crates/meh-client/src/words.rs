@@ -356,7 +356,7 @@ mod tests {
         assert_eq!(
             ago(NOW + 5, NOW),
             "just now",
-            "another computer's clock may be ahead"
+            "another device's clock may be ahead"
         );
     }
 

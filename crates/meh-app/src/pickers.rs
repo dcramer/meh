@@ -84,12 +84,12 @@ impl Shell {
             lines.push(Line::heading("Tags"));
             lines.extend(tags.into_iter().map(line));
         }
-        lines.push(Line::heading("Computers"));
+        lines.push(Line::heading("Devices"));
         lines.extend(computers.into_iter().map(line));
         lines.push(Line::default());
         lines.push(Line {
             icon: Some("plus"),
-            ..Line::new("Add a computer…", |shell, window, cx| {
+            ..Line::new("Add a device…", |shell, window, cx| {
                 shell.add_computer(window, cx)
             })
         });
@@ -106,8 +106,8 @@ impl Shell {
         let on = self.composer.start.on.as_ref();
         let place = match on {
             Some(Where::Computer { id }) => hub.device_name(*id),
-            Some(Where::Tag { tag }) => format!("any {tag} computer"),
-            _ => "any computer".to_owned(),
+            Some(Where::Tag { tag }) => format!("any {tag} device"),
+            _ => "any device".to_owned(),
         };
         let (candidates, hidden) = compose::candidates(&hub.index, project, on, now);
         let typed = typed.to_lowercase();

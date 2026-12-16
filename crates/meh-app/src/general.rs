@@ -120,7 +120,7 @@ impl Shell {
     fn render_updates(&self, cx: &mut Context<Self>) -> [AnyElement; 3] {
         let on = !self.hub.read(cx).index.state.no_updates;
         let when = if on {
-            "Computers wait until no turn is running, for up to a day. This app updates when you quit it."
+            "Devices wait until no turn is running, for up to a day. This app updates when you quit it."
         } else {
             "You start each update yourself, here and in Devices."
         };
@@ -132,7 +132,7 @@ impl Shell {
             setting(
                 "Automatically",
                 when,
-                switch_and_words(switch, "This app and every computer"),
+                switch_and_words(switch, "This app and every device"),
                 cx,
             ),
             setting(
@@ -182,7 +182,7 @@ impl Shell {
             setting(
                 "Share",
                 what,
-                switch_and_words(switch, "From this app and every computer"),
+                switch_and_words(switch, "From this app and every device"),
                 cx,
             )
         });

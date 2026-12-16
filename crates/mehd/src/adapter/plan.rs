@@ -82,12 +82,12 @@ pub async fn prepare(
 
 async fn list(plan: &Plan, version: &str) -> Result<Value, String> {
     let [program, args @ ..] = &plan.token[..] else {
-        return Err("this computer has no ChatGPT sign-in".to_owned());
+        return Err("this device has no ChatGPT sign-in".to_owned());
     };
     let token = Command::new(program).args(args).output().await;
     let token = token.map_err(|e| format!("couldn't get your ChatGPT sign-in: {e}"))?;
     if !token.status.success() {
-        return Err("this computer has no ChatGPT sign-in".to_owned());
+        return Err("this device has no ChatGPT sign-in".to_owned());
     }
     let http = meh_link::tls::internet()
         .timeout(Duration::from_secs(20))

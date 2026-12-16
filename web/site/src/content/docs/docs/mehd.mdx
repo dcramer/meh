@@ -6,7 +6,7 @@ description: The program behind the gateway and the workers. What it starts, whe
 import Source from "../../../drawings/Source.astro";
 import Steps from "../../../drawings/Steps.astro";
 
-mehd is the program that runs in the background on each of your computers. It's a
+mehd is the program that runs in the background on each of your devices. It's a
 [worker](/docs/worker/) everywhere, and the [gateway](/docs/gateway/) on one of them.
 
 ## What it starts
@@ -23,6 +23,9 @@ mehd
 
 All of it runs as your user. mehd refuses to run as root. systemd starts it on Linux, and launchd on
 macOS. Where there's neither, run `meh start` after each restart. `meh stop` stops all of it.
+
+mehd takes no commands. Everything you type is [`meh`](/docs/command/), which talks to it. Its flags are
+for its service file and the installer: `--gateway`, `--join`, `--code` and `--listen`.
 
 ## What it keeps
 

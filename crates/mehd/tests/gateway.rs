@@ -879,12 +879,9 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     tools.connect(here.clone());
     let use_tool = |name: &'static str, arguments: Value| {
         let tools = tools.clone();
-        async move {
-            let done = soon(tools.run(parent, name, arguments)).await;
-            done.map(|done| done.text)
-        }
+        async move { soon(tools.run(parent, name, arguments)).await }
     };
-    let listed = use_tool("computers", json!({"tag": "Big"})).await.unwrap();
+    let listed = use_tool("devices", json!({"tag": "Big"})).await.unwrap();
     assert!(
         listed.starts_with("gpu-01: online, 0 running. Tags: big, "),
         "{listed}"
@@ -898,7 +895,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         .unwrap_err();
     assert_eq!(
         refused.to_string(),
-        "no computer is tagged huge\n  Try: --on anywhere, or meh computer list"
+        "no device is tagged huge\n  Try: anywhere, or devices to see them"
     );
     let started = use_tool("thread_start", json!({"prompt": "Train it", "on": "big"}))
         .await
@@ -910,7 +907,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     let child = there.worker().all().unwrap().into_keys().next().unwrap();
     assert!(
         here.worker().summary(child).is_err(),
-        "it isn't on this computer"
+        "it isn't on this device"
     );
     let its = there.worker().local(child).unwrap().worktree.path;
     assert!(
@@ -936,7 +933,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     };
     assert!(
         waited.contains(
-            "finished. It runs on gpu-01. Its commits are here as computers/gpu-01/train-it."
+            "finished. It runs on gpu-01. Its commits are here as devices/gpu-01/train-it."
         ),
         "{waited}"
     );
@@ -966,7 +963,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         }
     })
     .await;
-    git(&folder, "merge -q computers/gpu-01/train-it");
+    git(&folder, "merge -q devices/gpu-01/train-it");
     assert!(folder.join("model").exists(), "its commits came back");
     let read = use_tool("thread_read", json!({"thread": "meh/train-it"}))
         .await
@@ -1065,7 +1062,7 @@ async fn a_computer_refuses_profiles_that_may_not_run_there() {
         .unwrap();
     assert_eq!(
         refused(Where::Anywhere).await,
-        "Codex only runs on work computers"
+        "Codex only runs on work devices"
     );
     let own = Where::Computer { id: remote.worker };
     let settled = async {
@@ -1078,7 +1075,7 @@ async fn a_computer_refuses_profiles_that_may_not_run_there() {
     };
     soon(settled).await;
     let direct = remote.desk.start(start(own.clone()), None, None).await;
-    assert_eq!(direct.unwrap_err(), "Codex only runs on work computers");
+    assert_eq!(direct.unwrap_err(), "Codex only runs on work devices");
     gateway
         .set(Op::DeviceTag {
             id: remote.worker,

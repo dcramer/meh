@@ -1,5 +1,5 @@
 use super::{
-    commands::Computer,
+    commands::Device,
     confirm,
     out::Out,
     reach::{self, Reach},
@@ -17,20 +17,20 @@ use meh_link::{
 use meh_proto::id::DeviceId;
 use serde_json::{Value, json};
 
-pub async fn run(what: Option<Computer>, out: Out) -> Result<()> {
+pub async fn run(what: Option<Device>, out: Out) -> Result<()> {
     let reach = reach::connect().await?;
     match what {
         None => list(&reach, None, out),
-        Some(Computer::List { tag }) => list(&reach, tag.as_deref(), out),
-        Some(Computer::Rename { computer, name }) => {
-            let id = reach.computer(&computer)?;
-            let (old, name) = (reach.computer_name(id), name.trim().to_owned());
+        Some(Device::List { tag }) => list(&reach, tag.as_deref(), out),
+        Some(Device::Rename { device, name }) => {
+            let id = reach.device(&device)?;
+            let (old, name) = (reach.device_name(id), name.trim().to_owned());
             let is_taken = reach.index.state.devices.iter();
             let is_taken = is_taken
                 .filter(|(other, _)| **other != id)
                 .any(|(_, device)| device.name.eq_ignore_ascii_case(&name));
             if name.is_empty() {
-                return Err(Problem::usage("a computer needs a name"));
+                return Err(Problem::usage("a device needs a name"));
             }
             if is_taken {
                 return Err(format!("another device is called {name} already").into());
@@ -42,15 +42,15 @@ pub async fn run(what: Option<Computer>, out: Out) -> Result<()> {
                 })
                 .await?;
             out.say(format!("{old} is called {name} now."));
-            out.data(&json!({"computer": id, "name": name}));
+            out.data(&json!({"device": id, "name": name}));
         }
-        Some(Computer::Tag {
-            computer,
+        Some(Device::Tag {
+            device,
             tag,
             remove,
         }) => {
-            let id = reach.computer(&computer)?;
-            let name = reach.computer_name(id);
+            let id = reach.device(&device)?;
+            let name = reach.device_name(id);
             let tag = place::tag(&tag).map_err(|why| Problem::usage(words::sentence(&why)))?;
             let info = reach.index.workers.get(&id);
             if remove && info.is_some_and(|info| info.tags.contains(&tag)) {
@@ -71,18 +71,18 @@ pub async fn run(what: Option<Computer>, out: Out) -> Result<()> {
             } else {
                 format!("{name} isn't tagged {tag} any more.")
             });
-            out.data(&json!({"computer": id, "tag": tag, "on": on}));
+            out.data(&json!({"device": id, "tag": tag, "on": on}));
         }
-        Some(Computer::Remove { computer, yes }) => {
-            let id = reach.computer(&computer)?;
-            let name = reach.computer_name(id);
+        Some(Device::Remove { device, yes }) => {
+            let id = reach.device(&device)?;
+            let name = reach.device_name(id);
             if id == reach.gateway() {
                 let why = format!("{name} is your gateway, so it can't be removed");
                 return Err(Problem::refused(why)
-                    .hint("make another computer the gateway first, under Settings, Devices"));
+                    .hint("make another device the gateway first, under Settings, Devices"));
             }
             let question =
-                format!("Remove {name}? Its threads stay on it, but no app can reach them");
+                format!("Remove {name}? Its threads stay on it, but nothing can reach them");
             if !confirm(&question, yes)? {
                 return Ok(());
             }
@@ -90,7 +90,7 @@ pub async fn run(what: Option<Computer>, out: Out) -> Result<()> {
             out.say(format!(
                 "Removed {name}. To use it again, run on it: meh setup reset, then meh setup join"
             ));
-            out.data(&json!({"computer": id, "removed": true}));
+            out.data(&json!({"device": id, "removed": true}));
         }
     }
     Ok(())
@@ -119,7 +119,7 @@ fn list(reach: &Reach, tag: Option<&str>, out: Out) {
             continue;
         }
         let tags: Vec<_> = tags.into_iter().collect();
-        let (name, running) = (reach.computer_name(id), running(reach, id));
+        let (name, running) = (reach.device_name(id), running(reach, id));
         let is_gateway = id == reach.gateway();
         rows.push(vec![
             name.clone(),
@@ -134,14 +134,14 @@ fn list(reach: &Reach, tag: Option<&str>, out: Out) {
             info.release.clone(),
         ]);
         data.push(json!({
-            "computer": id, "name": name, "online": info.online, "gone_ms": info.gone_ms,
+            "device": id, "name": name, "online": info.online, "gone_ms": info.gone_ms,
             "running": running, "tags": tags, "gateway": is_gateway,
             "this": reach.own() == Some(id), "release": info.release, "system": info.system,
             "problems": info.problems, "update": info.update,
         }));
     }
     match &tag {
-        Some(tag) if rows.is_empty() => out.say(format!("No computer is tagged {tag}.")),
+        Some(tag) if rows.is_empty() => out.say(format!("No device is tagged {tag}.")),
         _ => out.table(&rows),
     }
     out.data(&data);
@@ -154,10 +154,10 @@ pub fn is_offline(name: &str, info: &WorkerInfo) -> Problem {
         .hint(format!("meh doctor, on {name} itself"))
 }
 
-pub async fn doctor(computer: Option<&str>, report: bool, out: Out) -> Result<()> {
-    if let Some(wanted) = computer {
+pub async fn doctor(device: Option<&str>, report: bool, out: Out) -> Result<()> {
+    if let Some(wanted) = device {
         let reach = reach::connect().await?;
-        let id = reach.computer(wanted)?;
+        let id = reach.device(wanted)?;
         if reach.own() != Some(id) {
             return elsewhere(&reach, id, out).await;
         }
@@ -182,7 +182,7 @@ pub async fn doctor(computer: Option<&str>, report: bool, out: Out) -> Result<()
 }
 
 async fn elsewhere(reach: &Reach, id: DeviceId, out: Out) -> Result<()> {
-    let name = reach.computer_name(id);
+    let name = reach.device_name(id);
     let info = &reach.index.workers[&id];
     if !info.online {
         return Err(is_offline(&name, info));
@@ -190,7 +190,7 @@ async fn elsewhere(reach: &Reach, id: DeviceId, out: Out) -> Result<()> {
     let report: Value = reach.worker(id, &WorkerCommand::DebugReport).await?;
     let report = report.as_str().unwrap_or_default();
     out.say(report);
-    out.data(&json!({"computer": id, "report": report}));
+    out.data(&json!({"device": id, "report": report}));
     let is_bad = report
         .lines()
         .filter(|line| line.starts_with("BAD "))

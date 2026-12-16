@@ -1,4 +1,3 @@
-use super::inside::Inside;
 use crate::{
     door,
     problem::{Problem, Result},
@@ -10,6 +9,24 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
+
+struct Thread {
+    socket: PathBuf,
+    key: String,
+}
+
+impl Thread {
+    fn of_this_process() -> Option<Self> {
+        Some(Self {
+            socket: std::env::var_os(door::SOCKET)?.into(),
+            key: std::env::var(door::KEY).ok()?,
+        })
+    }
+
+    fn ask(&self, method: &str, params: Value) -> Result<Value> {
+        door::ask(&self.socket, Some(&self.key), method, params)
+    }
+}
 
 pub enum Plumbing {
     Mcp(Option<String>),
@@ -43,7 +60,7 @@ fn outside() -> Problem {
 }
 
 fn mcp(server: Option<String>) -> Result<()> {
-    let inside = Arc::new(Inside::from_environment().ok_or_else(outside)?);
+    let thread = Arc::new(Thread::of_this_process().ok_or_else(outside)?);
     let one_line_at_a_time = Arc::new(Mutex::new(io::stdout()));
     let send = move |message: Value| {
         let mut out = one_line_at_a_time.lock().unwrap();
@@ -61,10 +78,10 @@ fn mcp(server: Option<String>) -> Result<()> {
         }
         let method = message["method"].as_str().unwrap_or_default().to_owned();
         let params = message["params"].take();
-        let (inside, send, server) = (inside.clone(), send.clone(), server.clone());
+        let (thread, send, server) = (thread.clone(), send.clone(), server.clone());
         let answer_beside_the_others = move || {
             if let Some(name) = server {
-                let asked = inside.ask(
+                let asked = thread.ask(
                     "server",
                     json!({"name": name, "method": method, "params": params}),
                 );
@@ -82,10 +99,10 @@ fn mcp(server: Option<String>) -> Result<()> {
                     "serverInfo": {"name": "meh", "version": env!("CARGO_PKG_VERSION")},
                 })),
                 "ping" => Ok(json!({})),
-                "tools/list" => inside
+                "tools/list" => thread
                     .ask("tools", Value::Null)
                     .map(|tools| json!({"tools": tools})),
-                "tools/call" => inside.ask("call", params),
+                "tools/call" => thread.ask("call", params),
                 _ => {
                     let error =
                         json!({"code": -32601, "message": format!("no such method: {method}")});
@@ -121,8 +138,8 @@ fn hook() -> Result<()> {
         "after"
     };
     let params = json!({"when": when, "tool": input["tool_name"], "input": input["tool_input"]});
-    let advice_if_any = Inside::from_environment()
-        .and_then(|inside| inside.ask("steer", params).ok())
+    let advice_if_any = Thread::of_this_process()
+        .and_then(|thread| thread.ask("steer", params).ok())
         .unwrap_or_default();
     let output = if let Some(reason) = advice_if_any["deny"].as_str() {
         json!({"permissionDecision": "deny", "permissionDecisionReason": reason})

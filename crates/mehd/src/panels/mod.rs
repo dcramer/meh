@@ -62,7 +62,7 @@ pub async fn act(
 ) -> Result<Shown, String> {
     let panel = ALL.iter().find(|panel| panel.id() == id);
     panel
-        .ok_or("this computer's meh doesn't have that tool")?
+        .ok_or("this device's meh doesn't have that tool")?
         .act(
             Context {
                 desk,

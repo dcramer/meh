@@ -80,7 +80,7 @@ pub async fn stay_linked(
                 status: 403,
                 message,
             }) => {
-                tracing::warn!("the gateway refused this computer: {message}");
+                tracing::warn!("the gateway refused this device: {message}");
                 tokio::time::sleep(REMOVED_RETRY).await;
                 continue;
             }

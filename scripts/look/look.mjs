@@ -292,7 +292,7 @@ async function stop() {
 const setup = (asks) => [
   'click:Continue',
   ...(asks ? ["click:Don't share"] : []),
-  ...['wait:This computer', 'click:Continue', 'wait:Codex', 'click:Continue', 'click:Add calc', 'wait:Message'],
+  ...['wait:This device', 'click:Continue', 'wait:Codex', 'click:Continue', 'click:Add calc', 'wait:Message'],
 ];
 
 async function start([app, mehd, ...options]) {

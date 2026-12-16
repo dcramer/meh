@@ -153,7 +153,7 @@ impl Shell {
         match worker {
             Some(worker) => self.add_profile_on(worker, window, cx),
             None => self.toast(
-                "None of your computers is online, so there's nowhere to sign in.",
+                "None of your devices is online, so there's nowhere to sign in.",
                 None,
                 cx,
             ),
@@ -638,7 +638,7 @@ impl Shell {
             Stage::Key => vec![
                 heading(format!("Add an API key for {agent}")).into_any_element(),
                 field("API key", typed, cx),
-                text(format!("{name} checks that it works. Your gateway keeps it for all your computers, and it can't be read back."), cx)
+                text(format!("{name} checks that it works. Your gateway keeps it for all your devices, and it can't be read back."), cx)
                     .into_any_element(),
                 self.foot(
                     None,
@@ -748,11 +748,11 @@ impl Shell {
         let (plans, keys) = match adding.harness {
             Harness::ClaudeCode => (
                 "Pro, Max, Team or Enterprise. Signs in with Claude.",
-                "For every computer. Billed per use to your Console account.",
+                "For every device. Billed per use to your Console account.",
             ),
             Harness::Codex => (
-                "One computer at a time. Shows how much of your plan is left.",
-                "For every computer. Billed per use to your OpenAI account.",
+                "One device at a time. Shows how much of your plan is left.",
+                "For every device. Billed per use to your OpenAI account.",
             ),
         };
         let choose = |how: How| {
@@ -795,7 +795,7 @@ impl Shell {
             let plan = option(
                 "chatgpt",
                 "Your ChatGPT plan",
-                "Sign in once, for every computer. ChatGPT doesn't tell meh how much is left.",
+                "Sign in once, for every device. ChatGPT doesn't tell meh how much is left.",
                 adding.how == How::Plan,
                 cx,
             );
@@ -818,27 +818,25 @@ impl Shell {
         let why = match (self.at, &self.composer.start.on) {
             (At::New(_), Some(Where::Computer { .. })) => ", where this thread will run".to_owned(),
             (At::New(_), Some(Where::Tag { tag })) => {
-                format!(", the {tag} computer this thread would get")
+                format!(", the {tag} device this thread would get")
             }
-            (At::New(_), Some(Where::Anywhere)) => {
-                ", the computer this thread would get".to_owned()
-            }
+            (At::New(_), Some(Where::Anywhere)) => ", the device this thread would get".to_owned(),
             _ => String::new(),
         };
         let (about, next) = match adding.how {
             How::Here(_) => (format!("Uses the sign-in on {name}{why}."), "Continue"),
             How::Plan => (
-                "Your gateway keeps the sign-in. Other computers only borrow it.".to_owned(),
+                "Your gateway keeps the sign-in. Other devices only borrow it.".to_owned(),
                 "Continue with ChatGPT",
             ),
             How::Subscription => (
                 format!(
-                    "Signs in on {name}{why}. Other computers sign in when you first use it there."
+                    "Signs in on {name}{why}. Other devices sign in when you first use it there."
                 ),
                 "Sign in",
             ),
             How::Key => (
-                "You type it once. Every computer can use it.".to_owned(),
+                "You type it once. Every device can use it.".to_owned(),
                 "Continue",
             ),
         };
@@ -889,7 +887,7 @@ impl Shell {
                     None => "Signed in with ChatGPT".to_owned(),
                 },
                 format!(
-                    "You're using your ChatGPT plan. What Codex uses on any of your computers counts \
+                    "You're using your ChatGPT plan. What Codex uses on any of your devices counts \
                      towards it, and you can manage that in ChatGPT's settings. {models} available."
                 ),
             ),
@@ -970,8 +968,8 @@ impl Shell {
                 .into_any_element()
         };
         let place = runs_on.map_or_else(
-            || "Any computer".to_owned(),
-            |tag| format!("Only {tag} computers"),
+            || "Any device".to_owned(),
+            |tag| format!("Only {tag} devices"),
         );
         let place = ui::wide_select("profile-runs-on", place, &self.spots, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.show_where_menu(window, cx)));
@@ -1026,10 +1024,10 @@ impl Shell {
                 }
             })
         };
-        let mut lines = vec![line(None, "Any computer".into())];
+        let mut lines = vec![line(None, "Any device".into())];
         lines.extend(
             tags.into_iter()
-                .map(|tag| line(Some(tag.clone()), format!("Only {tag} computers"))),
+                .map(|tag| line(Some(tag.clone()), format!("Only {tag} devices"))),
         );
         let at = self.spots.under("profile-runs-on");
         self.show_menu(at, lines, window, cx);

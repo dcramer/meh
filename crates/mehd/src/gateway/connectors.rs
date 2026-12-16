@@ -112,7 +112,7 @@ impl Gateway {
     ) -> Result<()> {
         let taken = self.order(worker, device, What::SecretsOfFound { found });
         let taken: BTreeMap<String, String> = serde_json::from_value(taken.await?)
-            .map_err(|_| GatewayError::Worker("that computer answered something else".into()))?;
+            .map_err(|_| GatewayError::Worker("that device answered something else".into()))?;
         let mut core = self.changing()?;
         for (name, value) in taken {
             core.new_secrets
@@ -200,7 +200,7 @@ impl Gateway {
                 })
             };
             let worker = own.or_else(other).ok_or_else(|| {
-                GatewayError::Worker("none of your computers is online to try it".into())
+                GatewayError::Worker("none of your devices is online to try it".into())
             })?;
             (worker, lent)
         };

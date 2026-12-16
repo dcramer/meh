@@ -26,7 +26,7 @@ const MOST_LISTED: usize = 12;
 
 pub async fn show(out: Out) -> Result<()> {
     let Some(way) = reach::way()? else {
-        out.say(format!("meh {VERSION}. This computer isn't set up yet.\n"));
+        out.say(format!("meh {VERSION}. This device isn't set up yet.\n"));
         out.say("  Make it your gateway       meh setup gateway");
         out.say("  Or join the one you have   meh setup join <address>\n");
         out.say("Everything else: meh --help");
@@ -108,7 +108,7 @@ pub async fn show(out: Out) -> Result<()> {
     let json = |its: &[&Named]| its.iter().map(|it| it.as_json(&all)).collect::<Vec<_>>();
     out.data(&json!({
         "version": VERSION, "set_up": true,
-        "gateway": reach.computer_name(reach.gateway()),
+        "gateway": reach.device_name(reach.gateway()),
         "needs_you": json(&needs_you), "running": json(&running), "waiting": json(&waiting),
         "problems": wrong,
     }));
@@ -125,16 +125,16 @@ fn mark(summary: &Summary) -> Mark {
 }
 
 fn headline(reach: &Reach) -> String {
-    let gateway = reach.computer_name(reach.gateway());
+    let gateway = reach.device_name(reach.gateway());
     let all = reach.index.workers.len();
     let online = reach.index.workers.values().filter(|info| info.online);
-    let own = reach.own().map(|id| reach.computer_name(id));
+    let own = reach.own().map(|id| reach.device_name(id));
     let place = match own {
         Some(own) if reach.gateway_is_here() => format!("on {own}, your gateway"),
         Some(own) => format!("on {own}. Your gateway is {gateway}"),
         None => format!("connected to {gateway}, your gateway"),
     };
-    let computers = words::count(all, "computer");
+    let computers = words::count(all, "device");
     format!(
         "meh {VERSION} {place}. {computers}, {} online.",
         online.count()
@@ -207,7 +207,7 @@ fn wrong(reach: &Reach, now: u64) -> Vec<String> {
     let mut lines = vec![];
     let is_automatic = !reach.index.state.no_updates;
     for (&id, info) in &reach.index.workers {
-        let name = reach.computer_name(id);
+        let name = reach.device_name(id);
         if !info.online {
             let since = words::offline(&name, None, info.gone_ms, now);
             lines.push(format!("{since}  meh doctor {name}"));

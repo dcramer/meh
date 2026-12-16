@@ -7,7 +7,6 @@ mod plan;
 
 use crate::{
     install,
-    problem::{self, Done},
     processes::{self, Environment},
     proxy::Refusal,
 };
@@ -92,12 +91,6 @@ pub type Inspected = (Option<Account>, Vec<Model>);
 pub trait Host: Send + Sync {
     fn tools(&self) -> Value;
     fn call(&self, thread: ThreadId, name: String, arguments: Value) -> Work<Value>;
-    fn command(&self, _: ThreadId, _: String, _: Value) -> Work<problem::Result<Done>> {
-        Box::pin(async { Err("this mehd has no commands".into()) })
-    }
-    fn about(&self, _: ThreadId) -> Value {
-        Value::Null
-    }
     fn servers(&self, _: ThreadId) -> Vec<String> {
         vec![]
     }

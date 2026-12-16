@@ -1,14 +1,15 @@
 ---
 title: The meh command
-description: See what needs you, run threads and look after your computers from a terminal, and what agents and scripts can do with it.
+description: See what needs you, run threads and look after your devices from a terminal, and use it in scripts.
 ---
 
 `meh` says where things stand: what needs you, what's running and what's waiting. It comes with
-[mehd](/docs/mehd/), so it's on every computer that runs it.
+[mehd](/docs/mehd/), so it's on every device that runs it. It's a client, like the app, and it's for
+people and their scripts. Agents have [tools](/docs/agent-tools/) instead.
 
 ```
 $ meh
-meh 0.4.2 on linux-01, your gateway. 3 computers, 2 online.
+meh 0.4.2 on linux-01, your gateway. 3 devices, 2 online.
 
 Needs you
   ● bump-sqlx  api-server  asked 6m ago
@@ -38,40 +39,40 @@ win-01 has been offline since 11:40.  meh doctor win-01
 | `meh thread archive fix-the-race` | Put it away |
 | `meh project` | Your projects, and where they are |
 | `meh profile` | Your [profiles](/docs/profiles/), and where they're signed in |
-| `meh connector` | Your connectors. You add those in the app, because they decide what leaves your computers |
+| `meh connector` | Your connectors. You add those in the app, because they decide what leaves your devices |
 
 `meh thread start` takes `--project`, `--profile`, `--model`, `--effort`, `--title` and `--on`: a
-computer, a tag such as `gpu`, or `anywhere`. For a long prompt, use `-` and standard input.
+device, a tag such as `gpu`, or `anywhere`. For a long prompt, use `-` and standard input.
 
 ### Names
 
 A thread goes by its branch, with or without `meh/` in front: `fix-the-race`. Its pull request,
 `#482`, and the start of its ID work too. If a name could mean several, meh lists them.
 
-## Running a computer
+## Running a device
 
 | | |
 | --- | --- |
-| `meh status` | How mehd is doing on this computer |
-| `meh doctor [computer]` | Check that everything works. `--report` makes a report to share, without secrets |
+| `meh status` | How mehd is doing on this device |
+| `meh doctor [device]` | Check that everything works. `--report` makes a report to share, without secrets |
 | `meh logs` | What mehd wrote down here. `-f` goes on, `-n 200` shows more |
-| `meh update [computer]` | Start a newer version now, instead of once nothing is running. `--all` is every computer, `--check` only looks |
+| `meh update [device]` | Start a newer version now, instead of once nothing is running. `--all` is every device, `--check` only looks |
 | `meh start` | Start mehd |
 | `meh stop` | Stop mehd until you start it |
 | `meh restart` | Stop it and start it again |
 | `meh audit` | What each device did, newest last |
-| `meh computer` | List your computers. `--tag gpu` only has some |
-| `meh computer rename gpu-01 trainer` | Call one something else |
-| `meh computer tag gpu-01 big` | Add a [tag](/docs/placement/). `--remove` takes it off |
-| `meh computer remove gpu-01` | Cut one off. Its threads stay on it |
+| `meh device` | List your devices. `--tag gpu` only has some |
+| `meh device rename gpu-01 trainer` | Call one something else |
+| `meh device tag gpu-01 big` | Add a [tag](/docs/placement/). `--remove` takes it off |
+| `meh device remove gpu-01` | Cut one off. Its threads stay on it |
 
 ## Setting up
 
 | | |
 | --- | --- |
-| `meh setup gateway` | Make this computer the [gateway](/docs/gateway/). `--listen 10.8.0.2` is for another address than the usual ones |
+| `meh setup gateway` | Make this device the [gateway](/docs/gateway/). `--listen 10.8.0.2` is for another address than the usual ones |
 | `meh setup join [address]` | Join a gateway, as a [worker](/docs/worker/) |
-| `meh setup code` | A code for one more app, computer or script. Only on the gateway |
+| `meh setup code` | A code for one more app, device or script. Only on the gateway |
 | `meh setup reset` | Leave the gateway |
 | `meh setup uninstall` | Remove meh. Your threads stay unless you say otherwise |
 
@@ -80,7 +81,7 @@ A thread goes by its branch, with or without `meh/` in front: `fix-the-race`. It
 ## Completions
 
 `meh completions` prints what your shell needs to complete commands, and the names of your threads,
-projects and computers:
+projects and devices:
 
 | Shell | Where | What |
 | --- | --- | --- |
@@ -102,7 +103,7 @@ projects and computers:
 | 1 | Failed |
 | 2 | Typed wrong, or a `--yes` is missing |
 | 3 | Refused |
-| 4 | A computer or the gateway can't be reached |
+| 4 | A device or the gateway can't be reached |
 | 5 | Out of time, with `--deadline` |
 
 ```sh
@@ -112,7 +113,7 @@ meh thread follow changelog --until-done --deadline 30m || meh thread read chang
 
 ### A script as a device of its own
 
-On a computer that runs mehd, `meh` uses that computer's key. Anywhere else, or to tell a script
+On a device that runs mehd, `meh` uses that device's key. Anywhere else, or to tell a script
 apart, let it join by itself. Run `meh setup code` on the gateway, then:
 
 ```sh
@@ -123,31 +124,3 @@ meh thread
 
 Its key stays in that folder. It's listed with your devices, it can do what an app can, and you
 [remove it](/docs/pairing/) like any other. [The API](/docs/api/) has the rest.
-
-## Inside a thread
-
-The same words act for the thread they're run in. `meh thread` lists its subthreads, and `meh --help`
-is a manual for the agent. What's for you, such as `meh thread answer`, is refused.
-[Agent tools](/docs/agent-tools/) says what each one does.
-
-```sh
-meh ask "Which branch?" -c main -c release --pick 1
-meh reply "The race is fixed. Both tests pass"
-meh notify "Tests pass, starting on the docs"
-meh show results.csv --title "Before and after"
-meh preview http://localhost:$PORT
-
-meh pr open --title "Fix login race" --body-file pr.md
-meh pr status
-
-meh thread start "Write a race test" --title "Race test" --on gpu
-meh wait --thread race-test --deadline 1h
-meh wait --for checks
-meh thread read race-test
-meh thread send race-test "Use the new helper"
-meh thread stop race-test
-meh thread list --scope project
-meh computer list --tag gpu
-```
-
-Pull requests open as drafts, unless you add `--ready`.

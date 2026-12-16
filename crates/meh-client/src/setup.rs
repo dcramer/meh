@@ -64,7 +64,7 @@ pub fn own_name() -> String {
     let name = named.unwrap_or_default();
     let name = name.trim().trim_end_matches(".local");
     if name.is_empty() {
-        "This computer".into()
+        "This device".into()
     } else {
         name.into()
     }
@@ -188,7 +188,7 @@ pub fn set_up_here(code: &Code) -> Result<String, LocalError> {
 }
 
 fn run_gateway(mehd: &Path, code: &Code) -> Result<String, LocalError> {
-    let output = run(mehd, &["gateway", "--code", code.reveal()])?;
+    let output = run(mehd, &["setup", "gateway", "--code", code.reveal()])?;
     link_in(&String::from_utf8_lossy(&output.stdout)).ok_or_else(|| complaint(&output))
 }
 
@@ -199,8 +199,10 @@ pub(crate) fn link_in(said: &str) -> Option<String> {
 }
 
 fn run(mehd: &Path, arguments: &[&str]) -> Result<std::process::Output, LocalError> {
-    std::process::Command::new(mehd)
-        .args(arguments)
+    let mut meh = std::process::Command::new(mehd);
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::arg0(&mut meh, "meh");
+    meh.args(arguments)
         .stdin(std::process::Stdio::null())
         .output()
         .map_err(|error| LocalError::Run {
@@ -211,7 +213,11 @@ fn run(mehd: &Path, arguments: &[&str]) -> Result<std::process::Output, LocalErr
 
 pub(crate) fn complaint(output: &std::process::Output) -> LocalError {
     let complaint = String::from_utf8_lossy(&output.stderr);
-    let complaint = complaint.trim().trim_start_matches("meh: ");
+    let complaint = complaint.trim();
+    let complaint = complaint
+        .strip_prefix("error: ")
+        .or_else(|| complaint.strip_prefix("meh: "))
+        .unwrap_or(complaint);
     LocalError::Said(if complaint.is_empty() {
         "mehd stopped without saying why".into()
     } else {

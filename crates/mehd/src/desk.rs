@@ -398,13 +398,13 @@ impl Desk {
             }
             return Err(format!("{name} isn't at {} anymore", path.display()));
         }
-        let remote = remote.ok_or_else(|| format!("{name} isn't on this computer"))?;
+        let remote = remote.ok_or_else(|| format!("{name} isn't on this device"))?;
         let path = self.0.home.repositories().join(worktree::slug(&name));
         let to = path.clone();
         blocking(move || worktree::clone(&remote, &to))
             .await?
             .map_err(|e| {
-                format!("couldn't clone {name} here: {e}. Does this computer have access to it?")
+                format!("couldn't clone {name} here: {e}. Does this device have access to it?")
             })?;
         self.set_checkout(project, path.clone())?;
         Ok(path)
@@ -428,7 +428,7 @@ impl Desk {
             .state
             .devices
             .get(&self.0.own)
-            .ok_or("this computer was removed")?;
+            .ok_or("this device was removed")?;
         place::may_run(own, &held.info.tags, profile)
     }
 
@@ -1214,7 +1214,7 @@ impl Desk {
             let sign_in = self.sign_in(&held.places, &profile);
             (
                 profile,
-                sign_in.ok_or("this profile isn't signed in on this computer")?,
+                sign_in.ok_or("this profile isn't signed in on this device")?,
             )
         };
         let (_, models) = self.0.launcher.inspect(profile.harness, &sign_in).await?;
@@ -1349,7 +1349,7 @@ impl Session {
         if let Some(id) = order["id"].as_u64() {
             self.answer(
                 id,
-                Err("that computer's meh needs an update first".to_owned()),
+                Err("that device's meh needs an update first".to_owned()),
             )
             .await;
         }

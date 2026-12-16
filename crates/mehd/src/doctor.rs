@@ -106,7 +106,7 @@ pub async fn check(home: &Home) -> Vec<Check> {
     match &config.role {
         Role::Undecided => {
             let text =
-                "this computer isn't set up. Run: meh setup gateway, or meh setup join <address>";
+                "this device isn't set up. Run: meh setup gateway, or meh setup join <address>";
             checks.push((false, text.to_owned()));
         }
         Role::Joining { address } => checks.push((
@@ -141,7 +141,7 @@ pub async fn check(home: &Home) -> Vec<Check> {
                     "connected to its gateway"
                 } else {
                     "not connected to its gateway. Check that the gateway is on, and that this \
-                     computer is on the same network or tailnet"
+                     device is on the same network or tailnet"
                 };
                 checks.push((linked, text.to_owned()));
             }

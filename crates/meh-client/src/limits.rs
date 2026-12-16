@@ -87,10 +87,10 @@ pub fn limits(index: &Index, id: ProfileId, past: &[UsageReport], now: u64) -> L
 fn elsewhere(harness: Harness) -> &'static str {
     match harness {
         Harness::ClaudeCode => {
-            "Claude on the web and on other computers uses the same limits, and shows up here after this profile's next reply."
+            "Claude on the web and on other devices uses the same limits, and shows up here after this profile's next reply."
         }
         Harness::Codex => {
-            "Codex on the web and on other computers uses the same limits, and shows up here after this profile's next reply."
+            "Codex on the web and on other devices uses the same limits, and shows up here after this profile's next reply."
         }
     }
 }

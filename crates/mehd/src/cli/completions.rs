@@ -1,4 +1,4 @@
-use super::{commands::Cli, inside, reach};
+use super::{commands::Cli, reach};
 use crate::{
     names,
     problem::{Problem, Result},
@@ -20,11 +20,9 @@ const PATIENCE: Duration = Duration::from_secs(1);
 
 pub fn answer(args: &[OsString]) -> Option<ExitCode> {
     std::env::var_os(ASKED)?;
-    let commands = || match inside::Inside::here() {
-        Some(_) => inside::command(),
-        None => Cli::command(),
-    };
-    let answering = CompleteEnv::with_factory(commands).var(ASKED).bin("meh");
+    let answering = CompleteEnv::with_factory(Cli::command)
+        .var(ASKED)
+        .bin("meh");
     let folder = std::env::current_dir().ok();
     match answering.try_complete(args, folder.as_deref()) {
         Ok(true) => Some(ExitCode::SUCCESS),
@@ -81,11 +79,11 @@ pub fn threads(typed: &OsStr) -> Vec<CompletionCandidate> {
     })
 }
 
-pub fn computers(typed: &OsStr) -> Vec<CompletionCandidate> {
+pub fn devices(typed: &OsStr) -> Vec<CompletionCandidate> {
     ask(typed, |reach| {
         let all = reach.index.workers.iter();
         let state = |online| if online { "online" } else { "offline" };
-        all.map(|(&id, info)| (reach.computer_name(id), state(info.online).to_owned()))
+        all.map(|(&id, info)| (reach.device_name(id), state(info.online).to_owned()))
             .collect()
     })
 }

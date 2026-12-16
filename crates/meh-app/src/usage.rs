@@ -48,10 +48,10 @@ impl Shell {
             .filter(|reports| !reports.is_empty())
         else {
             content.push(if self.fields.usage_waiting > 0 {
-                busy("Asking your computers", cx)
+                busy("Asking your devices", cx)
             } else {
                 text(
-                    "None of your computers is online, and the numbers stay with them.",
+                    "None of your devices is online, and the numbers stay with them.",
                     cx,
                 )
                 .into_any_element()

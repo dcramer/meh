@@ -117,7 +117,7 @@ function drawPreview(block: Block, ref: BlockRef, context: CardContext): Node | 
   }
 }
 
-export const NOT_LOADED = "It couldn't be loaded. The computer it's on may be offline.";
+export const NOT_LOADED = "It couldn't be loaded. The device it's on may be offline.";
 
 function later(data: Data, draw: (text: string) => Node): HTMLElement {
   const box = el("div", { class: "preview" });

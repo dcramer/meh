@@ -7,26 +7,25 @@ import Seq from "../../../drawings/Seq.astro";
 import Source from "../../../drawings/Source.astro";
 import Thread from "../../../drawings/Thread.astro";
 
-Every agent gets a few tools from meh. The same ones are there as [the `meh` command](/docs/command/)
-inside a thread, with the same arguments, for scripts and longer texts. `meh --help` there is a short
-manual for the agent, and `meh help waiting` and the like say more.
+Every agent gets a few tools from meh, over MCP. mehd offers the same ones to Claude Code and Codex,
+and that's the only way agents reach meh. [The `meh` command](/docs/command/) is for people.
 
-| Tool | Command | |
-| --- | --- | --- |
-| `reply` | `meh reply` | Give you its answer. Without it, its last message is the answer |
-| `ask_user` | `meh ask` | Ask you something. Your answer comes as its next message |
-| `wait` | `meh wait` | Be told when threads finish, checks are done, a review comes or time is up |
-| `notify` | `meh notify` | Leave a note in the conversation |
-| `show` | `meh show` | Show Markdown, a table, a chart or a page |
-| `preview` | `meh preview` | Open a web page in the Preview panel |
-| `pr_open` | `meh pr open` | Push, and open a [pull request](/docs/pull-requests/) |
-| `pr_status` | `meh pr status` | Read its checks, reviews and comments |
-| `thread_start` | `meh thread start` | Hand work to a new thread |
-| `thread_send` | `meh thread send` | Send a thread a message |
-| `thread_read` | `meh thread read` | Read a thread's latest messages |
-| `thread_list` | `meh thread list` | List threads in the project |
-| `thread_stop` | `meh thread stop` | Stop a thread it started |
-| `computers` | `meh computer list` | List workers that could run a thread |
+| Tool | |
+| --- | --- |
+| `reply` | Give you its answer. Without it, its last message is the answer |
+| `ask_user` | Ask you something. Your answer comes as its next message |
+| `wait` | Be told when threads finish, checks are done, a review comes or time is up |
+| `notify` | Leave a note in the conversation |
+| `show` | Show Markdown, a table, a chart or a page |
+| `preview` | Open a web page in the Preview panel |
+| `pr_open` | Push, and open a [pull request](/docs/pull-requests/) |
+| `pr_status` | Read its checks, reviews and comments |
+| `thread_start` | Hand work to a new thread |
+| `thread_send` | Send a thread a message |
+| `thread_read` | Read a thread's latest messages |
+| `thread_list` | List threads in the project |
+| `thread_stop` | Stop a thread it started |
+| `devices` | List devices that could run a thread |
 
 ## Asking you
 
@@ -88,9 +87,9 @@ A subthread goes by the name of its branch: “Race test” becomes `race-test`.
 | Reading other projects | A thread's tools only see its own project |
 | Posing as another thread | Each thread has its own key, and a request counts for the key it comes with |
 | Posing as you | A message from another thread says so: “From the thread …, not the person” |
-| Running meh itself | Inside a thread, `meh` refuses everything that's for you, such as `meh restart` or `meh thread answer` |
+| Changing meh's settings | No tool can. A thread's key only reaches its own thread, project and subthreads |
 
 This stops mistakes. An agent that was [tricked](/docs/security/) can get around it, because it runs as
-your user.
+your user, and could type `meh` like you.
 
 <Source files={["crates/mehd/src/tools/definitions.rs", "crates/mehd/src/tools.rs", "crates/mehd/src/door.rs"]} />

@@ -161,7 +161,7 @@ impl Daemon {
             }
             _ => {
                 return Err(
-                    "this computer isn't set up yet. Run: meh setup gateway, or meh setup join"
+                    "this device isn't set up yet. Run: meh setup gateway, or meh setup join"
                         .into(),
                 );
             }
@@ -332,7 +332,7 @@ fn owner(
             let hosting = || {
                 gateway
                     .as_ref()
-                    .ok_or("this computer isn't a gateway".to_owned())
+                    .ok_or("this device isn't a gateway".to_owned())
             };
             match method.as_str() {
                 "offer" => {
@@ -376,7 +376,7 @@ fn owner(
                 "token" => {
                     let name = params["name"].as_str().unwrap_or_default();
                     let token = desk.chatgpt_token(name);
-                    let why = "your gateway hasn't lent this computer a ChatGPT sign-in";
+                    let why = "your gateway hasn't lent this device a ChatGPT sign-in";
                     token.map(Value::String).ok_or_else(|| why.to_owned())
                 }
                 _ => Err(format!("mehd has no method called {method}")),

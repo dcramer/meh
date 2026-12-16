@@ -16,7 +16,7 @@ pub enum UpdateError {
     Write { at: String, error: io::Error },
     #[error("couldn't unpack it: {0}")]
     Unpack(String),
-    #[error("version {0} doesn't run on this computer")]
+    #[error("version {0} doesn't run on this device")]
     DoesntRun(Version),
     #[error("Apple's signature on it is wrong, so it wasn't used")]
     AppleSignature,

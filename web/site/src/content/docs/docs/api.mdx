@@ -48,8 +48,8 @@ part of this API.
 | 404 | No such thread, or no such request in this release |
 | 409 | The worker said no. `error` says why |
 | 410 | The pairing code was used, or has run out |
-| 421 | Another computer is the gateway now. `moved` says which |
-| 503 | The thread's computer is offline, or the gateway is moving. Nothing is queued |
+| 421 | Another device is the gateway now. `moved` says which |
+| 503 | The thread's device is offline, or the gateway is moving. Nothing is queued |
 
 ## Pairing
 
@@ -64,7 +64,7 @@ a device is for good, so an ID that was removed can never come back.
    `POST /v1/pair/start` `{"message"}` and get `{"attempt", "message"}`.
 2. Finish SPAKE2 with the reply's message. That gives the shared key.
 3. Send `POST /v1/pair/finish` `{"attempt", "introduction", "confirmation"}`, where
-   `introduction` is `{"id", "key", "name", "kind"}`. `kind` is `app`, `phone` or `computer`.
+   `introduction` is `{"id", "key", "name", "kind"}`. `kind` is `app`, `phone`, `computer` or `script`.
 4. Get `{"welcome", "confirmation"}`, where `welcome` is `{"gateway", "key", "name"}`. Check
    the confirmation before you believe any of it.
 
@@ -90,7 +90,7 @@ Send the token as `Authorization: Bearer …` with everything below. It lasts 10
 
 ## Everything at a glance
 
-`GET /v1/index` is one `Index`: the shared settings, every thread's summary, what each computer
+`GET /v1/index` is one `Index`: the shared settings, every thread's summary, what each device
 says about itself, and each profile's limits.
 
 `GET /v1/news` streams the same as server-sent events, one JSON object in each. The first is
@@ -102,10 +102,10 @@ everything you had. After it:
 | `state` | `state`, `newest`: all of the shared settings |
 | `thread` | `thread`, `listed`: a thread is new or changed |
 | `thread_gone` | `thread` |
-| `worker` | `worker`, `info`: a computer came, went, or changed |
+| `worker` | `worker`, `info`: a device came, went, or changed |
 | `quota` | `profile`, `readings` |
 | `alert` | `thread`, `why`, `text`: worth a notification. Only one app gets it |
-| `moved` | `to`: another computer is the gateway now. It's the last news from this one |
+| `moved` | `to`: another device is the gateway now. It's the last news from this one |
 
 ## Threads
 
@@ -123,7 +123,7 @@ everything you had. After it:
 ```
 
 `on` is `{"on": "anywhere"}`, a tag, or `{"on": "computer", "id"}`. The gateway picks the
-computer, or refuses and says why.
+device, or refuses and says why.
 
 `GET /v1/threads/{thread}/log?after=0&limit=200` gives events in order. They're numbered
 from 1 with no gaps, so ask again with `after` set to the last `seq` you have.
@@ -135,7 +135,7 @@ from 1 with no gaps, so ask again with `after` set to the last `seq` you have.
 | `event` | `event`: the next one, in order, with none missing |
 | `live` | `live`: text as it's written. It isn't kept: the whole message comes as an event |
 | `caught_up` | You have everything so far |
-| `offline` | The computer is offline. The stream stays open, and still has no gaps after |
+| `offline` | The device is offline. The stream stays open, and still has no gaps after |
 | `gone` | The thread was deleted |
 
 An event has `seq`, `at_ms`, `kind`, and that kind's fields. The kinds are in
@@ -158,10 +158,10 @@ A blob never changes. Agents make them, so never trust one as a page of your own
 | `pin` | `pinned` | |
 | `archive`, `restore` | | |
 | `keep` | | Don't ask about archiving it for a week |
-| `delete` | | For good, with its subthreads. Works while the computer is offline |
+| `delete` | | For good, with its subthreads. Works while the device is offline |
 | `panels`, `panel` | `panel`, `action` | The side panel's tools |
 | `app` | `seq`, `index`, `method`, `params` | A call from an MCP app in the conversation |
-| `fetch` | `fetch` | Load something from a port on the thread's computer |
+| `fetch` | `fetch` | Load something from a port on the thread's device |
 
 ## Settings
 
@@ -181,13 +181,13 @@ newer than `newest` in the index: use the later of your clock and its `ms`, and 
 `ms`, a `count` one higher. More than 5 minutes ahead of the gateway's clock is refused.
 
 `POST /v1/codes` `{}` makes a pairing code: `{"code", "expires_ms", "addresses"}`. With
-`{"code"}` it accepts the code a new computer is showing.
+`{"code"}` it accepts the code a new device is showing.
 
 `GET /v1/audit?limit=200` is who did what, newest first: `[{"at_ms", "device", "what"}]`.
 
-## Computers
+## Devices
 
-`POST /v1/workers/{worker}` asks a computer for something that isn't about a thread: which
+`POST /v1/workers/{worker}` asks a device for something that isn't about a thread: which
 repositories and accounts it has, usage, a debug report, adding or removing an agent. The requests are
 `WorkerCommand` in [`api.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-link/src/api.rs).
 
@@ -198,13 +198,13 @@ that may use it.
 
 | Request | |
 | --- | --- |
-| `POST /v1/workers/{worker}` with `set_key` | Tries an API key on that computer, and keeps it if it works |
+| `POST /v1/workers/{worker}` with `set_key` | Tries an API key on that device, and keeps it if it works |
 | `POST /v1/projects/{project}/secrets` `{"name", "value"}` | Sets a secret for one of the project's MCP servers. An empty value forgets it |
 | `POST /v1/connectors/{connector}/secrets` `{"name", "value"}` | The same for one of your [connectors](/docs/mcp/) |
 | `POST /v1/connectors/{connector}/sign-in` `{"redirect"}` | Starts signing in to one, and answers with the page to open. `redirect` is an address on this device |
 | `POST /v1/connectors/{connector}/sign-in/finish` `{"back"}` | Ends it, with the address the browser came back to |
-| `POST /v1/connectors/{connector}/look` | Connects to it once, on one of your computers, and lists its tools |
-| `POST /v1/connectors/{connector}/import` `{"worker", "found"}` | Takes the secrets of a server that's set up for the agents on a computer. Only the gateway gets them |
+| `POST /v1/connectors/{connector}/look` | Connects to it once, on one of your devices, and lists its tools |
+| `POST /v1/connectors/{connector}/import` `{"worker", "found"}` | Takes the secrets of a server that's set up for the agents on a device. Only the gateway gets them |
 | `POST /v1/chatgpt` | Starts “Sign in with ChatGPT” for a Codex profile |
 | `POST /v1/chatgpt/finish` | Ends it, with what the browser came back with |
 

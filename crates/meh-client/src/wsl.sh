@@ -40,6 +40,8 @@ run() {
     sed -n 's/^meh-path://p' | tail -n 1)
   [ -z "$path" ] || PATH=$path
   [ "$mehd" != - ] || mehd=$own
+  meh=${mehd%/*}/meh
+  [ ! -x "$mehd" ] || [ -e "$meh" ] || ln -s "${mehd##*/}" "$meh"
 
   case $what in
     up)
@@ -51,10 +53,10 @@ run() {
         printf '%s\n' "$installer" | sh -s -- --gateway --code "$more"
         return
       fi
-      "$mehd" code 2> /dev/null || "$mehd" gateway --code "$more"
+      "$meh" setup code 2> /dev/null || "$meh" setup gateway --code "$more"
       ;;
     keep)
-      running || "$mehd" start > /dev/null || exit 1
+      running || "$meh" start > /dev/null || exit 1
       echo running
       exec 9> "${XDG_RUNTIME_DIR:-/tmp}/meh-awake-$(id -u)"
       flock -n 9 || exit 0

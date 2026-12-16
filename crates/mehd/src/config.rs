@@ -66,7 +66,7 @@ pub struct Hosted {
 
 #[derive(Debug, thiserror::Error)]
 pub enum JoinError {
-    #[error("this computer already belongs to {0}. To join another gateway, run: meh setup reset")]
+    #[error("this device already belongs to {0}. To join another gateway, run: meh setup reset")]
     Taken(String),
     #[error(transparent)]
     Client(#[from] ClientError),
@@ -196,7 +196,7 @@ fn host_name() -> String {
     let name = output.map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned());
     let name = name.filter(|name| !name.is_empty());
     name.map_or_else(
-        || "computer".to_owned(),
+        || "device".to_owned(),
         |n| n.split('.').next().unwrap_or(&n).to_owned(),
     )
 }

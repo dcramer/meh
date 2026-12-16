@@ -23,46 +23,42 @@ function commands(name) {
   return found;
 }
 
-const nouns = { thread: "Thread", project: "List", profile: "List", connector: "Connector", computer: "Computer", setup: "Setup" };
+const nouns = { thread: "Thread", project: "List", profile: "List", connector: "List", device: "Device", setup: "Setup" };
 const alone = commands("Command").filter((name) => !(name in nouns));
-const outside = [
+const all = [
   ...alone,
   ...Object.entries(nouns).flatMap(([noun, verbs]) => commands(verbs).map((verb) => `${noun} ${verb}`)),
 ];
-const defined = [...tools.matchAll(/\bname: "(\w+)",\n\s+command: &\[(.+?)\]/g)].map(([, name, words]) => ({
-  name,
-  command: [...words.matchAll(/"([\w-]+)"/g)].map((word) => word[1]).join(" "),
-}));
-const inThreads = defined.map((tool) => tool.command);
+const defined = [...tools.matchAll(/^        name: "(\w+)",$/gm)].map(([, name]) => name);
 
 test("every command is on its page", () => {
-  assert.ok(outside.length > 25, `only found ${outside}`);
-  assert.ok(inThreads.length > 10, `only found ${inThreads}`);
+  assert.ok(all.length > 25, `only found ${all}`);
   const text = page("command");
   const isNamed = (name) => {
     const [noun, verb] = name.split(" ");
     return text.includes(verb === "list" ? `\`meh ${noun}\`` : `meh ${name}`);
   };
-  assert.deepEqual([...outside, ...inThreads].filter((name) => !isNamed(name)), []);
+  assert.deepEqual(all.filter((name) => !isNamed(name)), []);
 });
 
 test("the pages only have commands that exist", () => {
-  const known = new Set([...outside, ...inThreads, ...Object.keys(nouns), "pr"]);
-  const text = page("command") + page("agent-tools");
-  const said = [...text.matchAll(/(?:^|`)meh ([a-z]+)(?: ([a-z]+)\b)?/gm)].map(([, first, second]) => {
-    const isNoun = first in nouns || first === "pr";
-    return isNoun && second ? `${first} ${second}` : first;
+  const known = new Set([...all, ...Object.keys(nouns)]);
+  const signatures = "api.mdx";
+  const pages = readdirSync(new URL("content/docs/docs/", import.meta.url)).filter((name) => name !== signatures);
+  const quoted = pages.flatMap((name) => read(`content/docs/docs/${name}`).match(/`meh [a-z]+[^`]*`/g) ?? []);
+  const typed = page("command").match(/^meh [a-z]+.*$/gm);
+  const said = [...quoted, ...typed].map((text) => {
+    const [, first, second] = text.match(/meh ([a-z]+)(?: ([a-z]+)\b)?/);
+    return first in nouns && second ? `${first} ${second}` : first;
   });
   assert.ok(said.length > 40, `only found ${said}`);
   assert.deepEqual(said.filter((name) => !known.has(name)), []);
 });
 
-test("agents' tools are the ones on their page, with their commands", () => {
-  const listed = [...page("agent-tools").matchAll(/^\| `(\w+)` \| `meh ([a-z ]+)` \|/gm)];
-  const rows = listed.map(([, name, command]) => `${name}: ${command}`);
-  const real = defined.map(({ name, command }) => `${name}: ${command}`);
-  assert.ok(real.length > 10, `only found ${real}`);
-  assert.deepEqual(rows.toSorted(), real.toSorted());
+test("agents' tools are the ones on their page", () => {
+  const listed = [...page("agent-tools").matchAll(/^\| `(\w+)` \|/gm)].map(([, name]) => name);
+  assert.ok(defined.length > 10, `only found ${defined}`);
+  assert.deepEqual(listed.toSorted(), defined.toSorted());
 });
 
 test("the code that pages link to is there", () => {

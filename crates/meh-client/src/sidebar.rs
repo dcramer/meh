@@ -284,7 +284,7 @@ pub fn jump(index: &Index, typed: &str, now: u64) -> Vec<Found> {
     }
     add(Place::NewThread, "New thread".into(), "");
     add(Place::AddProject, "Add a project".into(), "");
-    add(Place::AddComputer, "Add a computer".into(), "");
+    add(Place::AddComputer, "Add a device".into(), "");
     add(Place::Usage, "Usage".into(), "By profile and project");
     for page in Page::ALL {
         add(

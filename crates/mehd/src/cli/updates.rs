@@ -1,5 +1,5 @@
 use super::{
-    computers, confirm,
+    confirm, devices,
     out::Out,
     reach::{self, Reach},
 };
@@ -37,12 +37,12 @@ pub fn say(update: &NewVersion, is_automatic: bool, now: u64) -> String {
 pub async fn run(whose: Whose, check: bool, yes: bool, out: Out) -> Result<()> {
     let reach = reach::connect().await?;
     let wanted: Vec<DeviceId> = match &whose {
-        Whose::Named(name) => vec![reach.computer(name)?],
+        Whose::Named(name) => vec![reach.device(name)?],
         Whose::All => reach.index.workers.keys().copied().collect(),
         Whose::Own => {
-            let none = || Problem::usage("this computer has the app, but doesn't run mehd");
+            let none = || Problem::usage("this device has the app, but doesn't run mehd");
             let own = reach.own();
-            vec![own.ok_or_else(|| none().hint("meh update <computer>, or meh update --all"))?]
+            vec![own.ok_or_else(|| none().hint("meh update <device>, or meh update --all"))?]
         }
     };
     let newest = newest(&reach).await;
@@ -60,7 +60,7 @@ pub async fn run(whose: Whose, check: bool, yes: bool, out: Out) -> Result<()> {
     if let [(id, info)] = known.as_slice()
         && !info.online
     {
-        return Err(computers::is_offline(&reach.computer_name(*id), info));
+        return Err(devices::is_offline(&reach.device_name(*id), info));
     }
     let (ready, away): (Vec<_>, Vec<_>) = known
         .iter()
@@ -69,7 +69,7 @@ pub async fn run(whose: Whose, check: bool, yes: bool, out: Out) -> Result<()> {
     if ready.is_empty() && away.is_empty() {
         return list(&reach, &known, out);
     }
-    let busy = ready.iter().map(|(id, _)| computers::running(&reach, *id));
+    let busy = ready.iter().map(|(id, _)| devices::running(&reach, *id));
     let busy: usize = busy.sum();
     if busy > 0 {
         let threads = words::count(busy, "thread");
@@ -88,7 +88,7 @@ pub async fn run(whose: Whose, check: bool, yes: bool, out: Out) -> Result<()> {
         .into_iter()
         .partition(|(id, _)| *id == reach.gateway());
     for (id, info) in reached_through_it.into_iter().chain(gateway) {
-        let name = reach.computer_name(*id);
+        let name = reach.device_name(*id);
         let version = info.update.as_ref().map(|update| update.version.clone());
         match reach.worker::<Value>(*id, &WorkerCommand::Update).await {
             Ok(_) => {
@@ -96,14 +96,14 @@ pub async fn run(whose: Whose, check: bool, yes: bool, out: Out) -> Result<()> {
                 out.say(format!(
                     "{name} is getting {version}, and starts it right after."
                 ));
-                data.push(json!({"computer": id, "name": name, "version": version}));
+                data.push(json!({"device": id, "name": name, "version": version}));
             }
             Err(problem) => failed.push((name, problem)),
         }
     }
     for (id, info) in away {
-        let name = reach.computer_name(*id);
-        failed.push((name.clone(), computers::is_offline(&name, info)));
+        let name = reach.device_name(*id);
+        failed.push((name.clone(), devices::is_offline(&name, info)));
     }
     out.data(&data);
     match failed.as_slice() {
@@ -142,14 +142,14 @@ fn list(reach: &Reach, known: &[(DeviceId, WorkerInfo)], out: Out) -> Result<()>
     let mut data = vec![];
     let mut rows = vec![];
     for (id, info) in known {
-        let name = reach.computer_name(*id);
+        let name = reach.device_name(*id);
         let next = match &info.update {
             Some(update) => say(update, is_automatic, now_ms()),
             None => "no newer version that it knows of".to_owned(),
         };
         rows.push(vec![name.clone(), info.release.clone(), next]);
         data.push(json!({
-            "computer": id, "name": name, "release": info.release, "update": info.update,
+            "device": id, "name": name, "release": info.release, "update": info.update,
             "online": info.online,
         }));
     }

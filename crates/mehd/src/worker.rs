@@ -248,7 +248,7 @@ impl Worker {
             slots,
             most,
             line: Arc::default(),
-            name: Mutex::new("this computer".to_owned()),
+            name: Mutex::new("this device".to_owned()),
             launcher,
             updates,
             traces: Mutex::default(),

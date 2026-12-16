@@ -56,7 +56,7 @@ pub async fn run(what: Setup, out: Out) -> Result<()> {
 
 fn taken(error: JoinError) -> Problem {
     match error {
-        JoinError::Taken(name) => Problem::from(format!("this computer already belongs to {name}"))
+        JoinError::Taken(name) => Problem::from(format!("this device already belongs to {name}"))
             .hint("meh setup reset, to leave it first"),
         other => other.to_string().into(),
     }
@@ -114,7 +114,7 @@ async fn join_as_computer(
     start_service(home, out)?;
     let gateway = config.belongs_to().unwrap_or_default();
     out.say(format!("meh: joined {gateway} as {}", config.name));
-    out.data(&json!({"gateway": gateway, "name": config.name, "computer": config.device}));
+    out.data(&json!({"gateway": gateway, "name": config.name, "device": config.device}));
     Ok(())
 }
 
@@ -125,16 +125,14 @@ pub async fn join(
     code: Option<&Code>,
 ) -> Result<()> {
     let show = |code: &str| {
-        eprintln!("meh: in the app, choose Add a computer, then enter this code: {code}");
+        eprintln!("meh: in the app, choose Add a device, then enter this code: {code}");
         eprintln!("meh: waiting. The code works once, for 10 minutes");
     };
     let joined = config.join(home, address, code, show).await;
     joined.map_err(|error| match error {
         JoinError::Client(ClientError::Unreachable { .. }) => {
             Problem::unreachable(format!("can't reach {address}"))
-                .detail(
-                    "Put this computer on your tailnet, or connect it through SSH from the app.",
-                )
+                .detail("Put this device on your tailnet, or connect it through SSH from the app.")
                 .hint("meh setup join, once it's there")
         }
         other => taken(other),
@@ -185,7 +183,7 @@ async fn join_as_script(address: &str, code: Option<Code>, name: &str, out: Out)
 
 async fn show_code(home: &Home, out: Out) -> Result<()> {
     let not_here = |problem: Problem| {
-        if problem.text == "this computer isn't a gateway" {
+        if problem.text == "this device isn't a gateway" {
             problem.hint("the same command on your gateway, or Settings, Devices in the app")
         } else {
             problem
@@ -197,7 +195,7 @@ async fn show_code(home: &Home, out: Out) -> Result<()> {
     let link = client::invitation(address, code);
     out.say(format!("{link}\n"));
     out.say("Paste that link into meh on another device. It works once, for 10 minutes.");
-    out.say("To run agents on another computer, run this on it instead:");
+    out.say("To run agents on another device, run this on it instead:");
     out.say(format!("meh setup join {address} --code {code}"));
     out.say("To let a script in, give it a folder for its key, and a name:");
     out.say(format!(
@@ -213,23 +211,23 @@ async fn show_code(home: &Home, out: Out) -> Result<()> {
 fn reset(home: &Home, yes: bool, out: Out) -> Result<()> {
     let mut config = Config::load(home)?;
     let Some(name) = config.belongs_to().map(str::to_owned) else {
-        return Err("this computer hasn't joined a gateway".into());
+        return Err("this device hasn't joined a gateway".into());
     };
     let question =
-        format!("Leave {name}? Its threads stay on this computer, but no app can reach them");
+        format!("Leave {name}? Its threads stay on this device, but nothing can reach them");
     if !confirm(&question, yes)? {
         return Ok(());
     }
     service::remove(home)?;
     config.role = Role::Undecided;
     config.save(home)?;
-    out.say("meh: done. Remove this computer in the app too, under Settings, Devices");
+    out.say("meh: done. Remove this device in the app too, under Settings, Devices");
     out.data(&json!({"left": name}));
     Ok(())
 }
 
 fn uninstall(home: &Home, yes: bool, delete_threads: bool, out: Out) -> Result<()> {
-    if !confirm("Remove meh from this computer", yes)? {
+    if !confirm("Remove meh from this device", yes)? {
         return Ok(());
     }
     let program = service::program()?;
@@ -370,7 +368,7 @@ mod tests {
         assert_eq!(problem.exit, Exit::Failed);
         assert_eq!(
             problem.to_string(),
-            "this computer already belongs to atlas\n  Try: meh setup reset, to leave it first"
+            "this device already belongs to atlas\n  Try: meh setup reset, to leave it first"
         );
     }
 

@@ -75,7 +75,7 @@ impl Shell {
                 .into_any_element(),
         );
         if !found.is_empty() {
-            content.push(section("Found on your computers", cx));
+            content.push(section("Found on your devices", cx));
             content.push(
                 text(
                     "Set up for the agents themselves. In meh, an agent only gets what's here. Import one and every agent can use it.",
@@ -508,7 +508,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.ask_for(
-            format!("What's {name}? Your gateway keeps it, for every computer that needs it."),
+            format!("What's {name}? Your gateway keeps it, for every device that needs it."),
             "",
             "Save it",
             move |shell, value, window, cx| {

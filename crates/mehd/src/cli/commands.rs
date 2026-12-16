@@ -1,52 +1,49 @@
-use super::completions;
+use super::{completions, manual};
 use clap::{Args, Parser, Subcommand};
 use clap_complete::engine::ArgValueCompleter;
 use meh_link::pairing::Code;
-use std::{net::IpAddr, path::PathBuf};
+use std::net::IpAddr;
 
 #[derive(Parser)]
 #[command(
-    about = "meh runs coding agents, each in its own git worktree",
     name = "meh",
     version,
-    disable_help_subcommand = true
+    disable_help_subcommand = true,
+    override_help = manual::HELP
 )]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Command>,
     #[arg(help = "Answer in JSON", long, global = true)]
     pub json: bool,
+}
+
+#[derive(Parser)]
+#[command(name = "mehd", version, override_help = manual::SERVICE)]
+pub struct Service {
     #[command(flatten)]
     pub run: Run,
 }
 
 #[derive(Args, Default)]
 pub struct Run {
-    #[arg(help = "Run as a gateway", long, hide = true)]
+    #[arg(help = "Run as a gateway", long)]
     pub gateway: bool,
     #[arg(
         help = "Join a gateway, then run",
         long,
         value_name = "ADDRESS",
-        hide = true,
         conflicts_with = "gateway"
     )]
     pub join: Option<String>,
-    #[arg(help = "The one-time code from the app", long, hide = true)]
+    #[arg(help = "The one-time code from the app", long)]
     pub code: Option<Code>,
     #[arg(
         help = "Listen on this address instead of the local network and Tailscale",
         long,
-        hide = true,
         requires = "gateway"
     )]
     pub listen: Vec<IpAddr>,
-}
-
-impl Run {
-    pub fn is_given(&self) -> bool {
-        self.gateway || self.join.is_some() || self.code.is_some() || !self.listen.is_empty()
-    }
 }
 
 #[derive(Subcommand)]
@@ -69,24 +66,24 @@ pub enum Command {
     #[command(about = "List your connectors, and the projects that use them")]
     Connector {
         #[command(subcommand)]
-        what: Option<Connector>,
+        what: Option<List>,
     },
-    #[command(about = "List your computers, and rename, tag or remove one")]
-    Computer {
+    #[command(about = "List your devices, and rename, tag or remove one")]
+    Device {
         #[command(subcommand)]
-        what: Option<Computer>,
+        what: Option<Device>,
     },
 
-    #[command(about = "Say how mehd is doing on this computer")]
+    #[command(about = "Say how mehd is doing on this device")]
     Status,
     #[command(about = "Check that everything works, and say what to do if it doesn't")]
     Doctor {
-        #[arg(help = "Another computer of yours. Defaults to this one", add = ArgValueCompleter::new(completions::computers))]
-        computer: Option<String>,
+        #[arg(help = "Another device of yours. Defaults to this one", add = ArgValueCompleter::new(completions::devices))]
+        device: Option<String>,
         #[arg(help = "Print a report to share, without secrets in it", long)]
         report: bool,
     },
-    #[command(about = "Show what mehd wrote down on this computer")]
+    #[command(about = "Show what mehd wrote down on this device")]
     Logs {
         #[arg(help = "Go on with what it writes from now on", long, short)]
         follow: bool,
@@ -95,9 +92,9 @@ pub enum Command {
     },
     #[command(about = "Start a newer version of meh now, if there is one")]
     Update {
-        #[arg(help = "Another computer of yours. Defaults to this one", add = ArgValueCompleter::new(completions::computers), conflicts_with = "all")]
-        computer: Option<String>,
-        #[arg(help = "Every computer that has one waiting", long)]
+        #[arg(help = "Another device of yours. Defaults to this one", add = ArgValueCompleter::new(completions::devices), conflicts_with = "all")]
+        device: Option<String>,
+        #[arg(help = "Every device that has one waiting", long)]
         all: bool,
         #[arg(help = "Only say whether there is one", long)]
         check: bool,
@@ -116,7 +113,7 @@ pub enum Command {
         limit: u32,
     },
 
-    #[command(about = "Set this computer up, or take meh off it")]
+    #[command(about = "Set this device up, or take meh off it")]
     Setup {
         #[command(subcommand)]
         what: Option<Setup>,
@@ -124,48 +121,14 @@ pub enum Command {
 
     #[command(about = "Print what makes a shell complete `meh` commands")]
     Completions { shell: String },
-    #[command(about = "Say more about a command, or about how to do something")]
-    Help {
-        #[arg(
-            help = "A command, or one of: subthreads, waiting, pull-requests, computers, replies"
-        )]
-        topic: Vec<String>,
-    },
-
-    #[command(
-        about = "Serve meh's tools to an agent over MCP, or pass on one of the project's servers",
-        hide = true
-    )]
-    Mcp { server: Option<String> },
-    #[command(about = "Runs around each of an agent's tool calls", hide = true)]
-    Hook,
-    #[command(
-        about = "Prints the ChatGPT token lent to this computer, for Codex. It asks again whenever one is refused, so a thread outlives its token",
-        hide = true
-    )]
-    Token { socket: PathBuf, name: String },
+    #[command(about = "Say more about a command")]
+    Help { topic: Vec<String> },
 }
 
 #[derive(Subcommand)]
 pub enum List {
     #[command(about = "List them")]
     List,
-}
-
-#[derive(Subcommand)]
-pub enum Connector {
-    #[command(about = "List them")]
-    List,
-    #[command(about = "Connectors are added in the app", hide = true)]
-    Add {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        rest: Vec<String>,
-    },
-    #[command(about = "And removed there", hide = true)]
-    Remove {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        rest: Vec<String>,
-    },
 }
 
 #[derive(Subcommand)]
@@ -242,12 +205,12 @@ pub struct StartThread {
     pub model: Option<String>,
     #[arg(help = "Defaults to the profile's", long)]
     pub effort: Option<String>,
-    #[arg(help = "A computer, a tag such as gpu, or anywhere", long, add = ArgValueCompleter::new(completions::computers))]
+    #[arg(help = "A device, a tag such as gpu, or anywhere", long, add = ArgValueCompleter::new(completions::devices))]
     pub on: Option<String>,
 }
 
 #[derive(Subcommand)]
-pub enum Computer {
+pub enum Device {
     #[command(about = "List them, with what they are and what they run")]
     List {
         #[arg(help = "Only ones with this tag", long)]
@@ -255,22 +218,22 @@ pub enum Computer {
     },
     #[command(about = "Call one something else")]
     Rename {
-        #[arg(add = ArgValueCompleter::new(completions::computers))]
-        computer: String,
+        #[arg(add = ArgValueCompleter::new(completions::devices))]
+        device: String,
         name: String,
     },
     #[command(about = "Give one a tag, so threads can ask for it")]
     Tag {
-        #[arg(add = ArgValueCompleter::new(completions::computers))]
-        computer: String,
+        #[arg(add = ArgValueCompleter::new(completions::devices))]
+        device: String,
         tag: String,
         #[arg(help = "Take the tag off again", long)]
         remove: bool,
     },
     #[command(about = "Cut one off from your gateway. Its threads stay on it")]
     Remove {
-        #[arg(add = ArgValueCompleter::new(completions::computers))]
-        computer: String,
+        #[arg(add = ArgValueCompleter::new(completions::devices))]
+        device: String,
         #[arg(help = "Don't ask first", long)]
         yes: bool,
     },
@@ -278,7 +241,7 @@ pub enum Computer {
 
 #[derive(Subcommand)]
 pub enum Setup {
-    #[command(about = "Make this computer your gateway: the one your apps connect to")]
+    #[command(about = "Make this device your gateway: the one your clients connect to")]
     Gateway {
         #[arg(help = "The one-time code from the app", long)]
         code: Option<Code>,
@@ -288,7 +251,7 @@ pub enum Setup {
         )]
         listen: Vec<IpAddr>,
     },
-    #[command(about = "Join a gateway, so threads can run on this computer too")]
+    #[command(about = "Join a gateway, so threads can run on this device too")]
     Join {
         #[arg(
             help = "The gateway's address, or the link `meh setup code` gives. Defaults to the one tried last"
@@ -297,21 +260,21 @@ pub enum Setup {
         #[arg(help = "The one-time code from the app", long)]
         code: Option<Code>,
         #[arg(
-            help = "Join as a script with this name, not as this computer",
+            help = "Join as a script with this name, not as this device",
             long,
             value_name = "NAME",
             requires = "address"
         )]
         script: Option<String>,
     },
-    #[command(about = "Show a code for connecting an app, another computer or a script")]
+    #[command(about = "Show a code for connecting an app, another device or a script")]
     Code,
-    #[command(about = "Leave the gateway this computer joined")]
+    #[command(about = "Leave the gateway this device joined")]
     Reset {
         #[arg(help = "Don't ask first", long)]
         yes: bool,
     },
-    #[command(about = "Remove meh from this computer")]
+    #[command(about = "Remove meh from this device")]
     Uninstall {
         #[arg(help = "Don't ask first. Your threads stay", long)]
         yes: bool,

@@ -8,8 +8,8 @@ import Source from "../../../drawings/Source.astro";
 import Steps from "../../../drawings/Steps.astro";
 import Worker from "../../../drawings/Worker.astro";
 
-A worker runs threads. Every computer with mehd is one, including the
-[gateway's](/docs/gateway/). The app's settings call it a computer.
+A worker runs threads. Every device with mehd is one, including the
+[gateway's](/docs/gateway/). The app's settings call it a device.
 
 <Worker />
 
@@ -21,7 +21,7 @@ listen on the network, and doesn't choose which threads it gets.
 <Steps
   steps={[
     ["Logged", "On disk before anyone sees it"],
-    ["Waits its turn", "If the agent or the computer is busy"],
+    ["Waits its turn", "If the agent or the device is busy"],
     ["Set up", "The first time: files and script"],
     ["Agent works", "Each step becomes an event"],
     ["Turn ends", "The next message starts at once"],
@@ -32,7 +32,7 @@ listen on the network, and doesn't choose which threads it gets.
   answer a question twice.
 - **The agent is busy:** Codex gets your message in the middle of its work. Claude Code gets it when
   the turn ends.
-- **The computer is busy:** a worker runs as many turns at once as it has cores, from 4 to 16. A
+- **The device is busy:** a worker runs as many turns at once as it has cores, from 4 to 16. A
   thread that's waiting for your answer gives up its place.
 
 ## When something stops
@@ -41,8 +41,8 @@ listen on the network, and doesn't choose which threads it gets.
 | --- | --- |
 | The connection | Threads carry on |
 | An agent | The turn fails. Your next message starts the agent where it left off |
-| mehd, or the computer | Running turns fail. Messages that were waiting are sent once it's back |
-| The worker is removed | Its threads stay on the computer, but no app reaches them |
+| mehd, or the device | Running turns fail. Messages that were waiting are sent once it's back |
+| The worker is removed | Its threads stay on the device, but no client reaches them |
 
 ## Catching up
 

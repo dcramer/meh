@@ -77,7 +77,7 @@ pub async fn run(what: Option<Thread>, out: Out) -> Result<()> {
 
 pub fn find(reach: &Reach, wanted: &str) -> Result<(Named, String)> {
     let all = reach.threads();
-    let found = names::find(&all, wanted)?;
+    let found = names::find(&all, wanted, "meh thread list")?;
     Ok((found.clone(), names::name(&all, found)))
 }
 

@@ -16,6 +16,7 @@ use mehd::{
 };
 use serde_json::json;
 use std::{
+    os::unix::process::CommandExt,
     path::PathBuf,
     process::{Child, Command, Stdio},
     time::Duration,
@@ -92,7 +93,12 @@ impl Computer {
 
     async fn code(&self) -> String {
         for _ in 0..100 {
-            let output = self.command().arg("code").output().unwrap();
+            let output = self
+                .command()
+                .arg0("meh")
+                .args(["setup", "code"])
+                .output()
+                .unwrap();
             let said = String::from_utf8(output.stdout).unwrap();
             let link = said.lines().next().unwrap_or_default();
             if let Some((_, code)) = link.split_once("/#") {

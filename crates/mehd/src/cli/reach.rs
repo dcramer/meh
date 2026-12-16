@@ -108,8 +108,7 @@ fn computer() -> Result<Option<Way>> {
 }
 
 pub fn not_set_up() -> Problem {
-    Problem::from("this computer isn't set up")
-        .hint("meh setup gateway, or meh setup join <address>")
+    Problem::from("this device isn't set up").hint("meh setup gateway, or meh setup join <address>")
 }
 
 pub struct Reach {
@@ -247,7 +246,7 @@ impl Reach {
                 id,
                 branch: branch.map(|branch| names::without_prefix(branch).to_owned()),
                 project: self.project_name(listed.project),
-                computer: self.computer_name(listed.worker),
+                computer: self.device_name(listed.worker),
                 listed: listed.clone(),
             }
         });
@@ -259,15 +258,15 @@ impl Reach {
         project.map_or_else(|| "?".to_owned(), |project| project.name.clone())
     }
 
-    pub fn computer_name(&self, id: DeviceId) -> String {
+    pub fn device_name(&self, id: DeviceId) -> String {
         let device = self.index.state.devices.get(&id);
         device.map_or_else(|| "?".to_owned(), |device| device.name.clone())
     }
 
-    pub fn computer(&self, wanted: &str) -> Result<DeviceId> {
+    pub fn device(&self, wanted: &str) -> Result<DeviceId> {
         let all = self.index.workers.keys();
-        let all = all.map(|&id| (id, self.computer_name(id)));
-        one(all, wanted, "computer")
+        let all = all.map(|&id| (id, self.device_name(id)));
+        one(all, wanted, "device")
     }
 
     pub fn project(&self, wanted: &str) -> Result<ProjectId> {
@@ -354,11 +353,11 @@ mod tests {
     #[test]
     fn a_name_nobody_has_says_which_there_are() {
         let all = || [(1, "atlas".to_owned()), (2, "gpu-01".to_owned())].into_iter();
-        assert_eq!(one(all(), "GPU-01", "computer"), Ok(2));
-        let problem = one(all(), "gpu", "computer").unwrap_err();
+        assert_eq!(one(all(), "GPU-01", "device"), Ok(2));
+        let problem = one(all(), "gpu", "device").unwrap_err();
         assert_eq!(
             problem.to_string(),
-            "no computer is called gpu\n  There's atlas and gpu-01.\n  Try: meh computer"
+            "no device is called gpu\n  There's atlas and gpu-01.\n  Try: meh device"
         );
         let twice = [(1, "api".to_owned()), (2, "api".to_owned())].into_iter();
         assert_eq!(one(twice, "api", "project").unwrap_err().exit, Exit::Usage);

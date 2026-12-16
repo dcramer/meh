@@ -68,10 +68,9 @@ pub fn sentence(text: &str) -> String {
     }
 }
 
-pub fn no_computer(
+pub fn no_device(
     why: String,
     on: &Where,
-    wanted: &str,
     offline: Vec<(&str, Option<u64>)>,
     is_one_ready: bool,
 ) -> Problem {
@@ -89,16 +88,7 @@ pub fn no_computer(
         .into_iter()
         .map(|(name, gone_ms)| self::offline(name, tag, gone_ms, now));
     let away: Vec<_> = if is_one_ready { vec![] } else { away.collect() };
-    let list = match tag {
-        Some(tag) if exit != Exit::Failed => format!("meh computer list --tag {tag}"),
-        _ => "meh computer list".to_owned(),
-    };
-    let hint = if wanted.eq_ignore_ascii_case("anywhere") {
-        list
-    } else {
-        format!("--on anywhere, or {list}")
-    };
-    Problem::new(exit, why).details(away).hint(hint)
+    Problem::new(exit, why).details(away)
 }
 
 pub fn minutes(text: &str) -> Result<f64, String> {
@@ -169,23 +159,19 @@ mod tests {
     }
 
     #[test]
-    fn a_thread_that_cant_run_says_who_is_away_and_what_to_try() {
+    fn a_thread_that_cant_run_says_who_is_away() {
         let gpu = Where::Tag { tag: "gpu".into() };
-        let why = || sentence("No gpu computer is online");
-        let problem = no_computer(why(), &gpu, "gpu", vec![("linux-02", None)], false);
+        let why = || sentence("No gpu device is online");
+        let problem = no_device(why(), &gpu, vec![("linux-02", None)], false);
         assert_eq!(problem.exit, Exit::Unreachable);
         assert_eq!(
             problem.to_string(),
-            "no gpu computer is online\n  linux-02 (gpu) is offline.\n  \
-             Try: --on anywhere, or meh computer list --tag gpu"
+            "no gpu device is online\n  linux-02 (gpu) is offline."
         );
-        let problem = no_computer(why(), &gpu, "gpu", vec![], false);
+        let problem = no_device(why(), &gpu, vec![], false);
         assert_eq!(problem.exit, Exit::Failed);
-        assert_eq!(problem.hint.unwrap(), "--on anywhere, or meh computer list");
-        let anywhere = Where::Anywhere;
-        let problem = no_computer(why(), &anywhere, "anywhere", vec![("a", None)], true);
+        let problem = no_device(why(), &Where::Anywhere, vec![("a", None)], true);
         assert_eq!((problem.exit, problem.details), (Exit::Refused, vec![]));
-        assert_eq!(problem.hint.unwrap(), "meh computer list");
         assert_eq!(sentence("Atlas is offline"), "Atlas is offline");
     }
 

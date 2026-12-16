@@ -35,7 +35,7 @@ impl Unsaved {
     }
 }
 
-pub const COMPUTERS: &str = "computers";
+pub const DEVICES: &str = "devices";
 const MOST_PACKED: usize = 32 * 1024 * 1024;
 
 fn git<S: AsRef<OsStr>>(dir: &Path, args: impl IntoIterator<Item = S>) -> Result<String> {
@@ -251,7 +251,7 @@ pub fn has_commits(tree: &Worktree) -> Result<bool> {
 pub fn unsaved(tree: &Worktree) -> Result<Unsaved> {
     let uncommitted = !git(&tree.path, ["status", "--porcelain"])?.is_empty();
     let range = format!("{}..HEAD", tree.base);
-    let but = format!("--exclude={COMPUTERS}/*");
+    let but = format!("--exclude={DEVICES}/*");
     let count = git(
         &tree.path,
         ["rev-list", "--count", &range, "--not", &but, "--remotes"],
@@ -621,14 +621,14 @@ mod tests {
         assert!(child.path.join("from-parent").exists());
 
         commit(&child.path, "from-child");
-        let name = format!("{COMPUTERS}/gpu-01/child");
+        let name = format!("{DEVICES}/gpu-01/child");
         receive(&here.repo(), &pack(&child).unwrap(), Some(&name)).unwrap();
         git(&parent.path, ["merge", "--quiet", &name]).unwrap();
         assert!(parent.path.join("from-child").exists());
         assert_eq!(
             unsaved(&parent).unwrap().unpushed,
             2,
-            "on another computer isn't pushed"
+            "on another device isn't pushed"
         );
 
         let lost = Commits {

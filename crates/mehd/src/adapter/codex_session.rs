@@ -889,7 +889,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "needs Codex on this computer"]
+    #[ignore = "needs Codex on this device"]
     async fn real_codex_reports_its_account_and_models() {
         let mut child = spawn(
             Path::new("codex"),

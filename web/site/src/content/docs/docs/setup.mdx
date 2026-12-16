@@ -1,6 +1,6 @@
 ---
 title: Set up
-description: Where to put the gateway, and how to add computers and apps.
+description: Where to put the gateway, and how to add devices and apps.
 ---
 
 import Ways from "../../../drawings/Ways.astro";
@@ -13,7 +13,7 @@ Then it asks where your agents should run, and that's where your [gateway](/docs
 
 You can [move it](/docs/gateway/#moving-it) later.
 
-## On another computer
+## On another device
 
 The app shows a command. Run it there, and paste the link it prints back into the app.
 
@@ -44,7 +44,7 @@ WebKitGTK 4.1 and Vulkan. On Ubuntu or Debian:
 sudo apt install libwebkit2gtk-4.1-0 libxkbcommon-x11-0 mesa-vulkan-drivers
 ```
 
-To remove the app, delete that folder and `~/.local/share/applications/meh.desktop`. A computer that only
+To remove the app, delete that folder and `~/.local/share/applications/meh.desktop`. A device that only
 runs agents doesn't need the app.
 
 ## Add more
@@ -53,11 +53,11 @@ Under **Settings > Devices**:
 
 | | |
 | --- | --- |
-| **Add a computer** | Gives you a command to run there |
+| **Add a device** | Gives you a command to run there |
 | **Add another app** | Gives you a link. In the other app, choose **I already have a gateway** and paste it |
 
 :::caution[Agents can do anything your user can]
-If a computer has things an agent shouldn't touch, have only the app there, and run agents on another
+If a device has things an agent shouldn't touch, have only the app there, and run agents on another
 one. A virtual machine or a user of their own works too. [Security](/docs/security/) says why.
 :::
 

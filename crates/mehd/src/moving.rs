@@ -112,7 +112,7 @@ pub fn take_over(desk: &Desk, to: &Moved, database: &Bytes, secrets: &Lent) -> R
     let home = desk.home();
     let mut config = Config::load(home).map_err(say)?;
     let Role::Worker { paired, hosted } = config.role else {
-        return Err("this computer doesn't belong to that gateway".into());
+        return Err("this device doesn't belong to that gateway".into());
     };
     let port = to.addresses.first().and_then(|address| {
         let (_, port) = address.rsplit_once(':')?;
@@ -176,7 +176,7 @@ pub async fn settle_in(gateway: &Gateway, home: &Home, before: &Before) -> bool 
         return false;
     }
     gateway.carry_on();
-    tracing::info!("this computer is the gateway now");
+    tracing::info!("this device is the gateway now");
     let saved = Config::load(home).and_then(|mut config| {
         if let Role::Gateway { from, .. } = &mut config.role {
             *from = None;
