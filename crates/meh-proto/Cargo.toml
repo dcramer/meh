@@ -3,6 +3,7 @@ name = "meh-proto"
 description = "Types shared by mehd, the meh CLI and the apps"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 serde.workspace = true

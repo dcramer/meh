@@ -142,3 +142,8 @@ stops if a GPUI update has changed them, and says how to make them again.
 `./dev package` makes the same packages on your own computer, and
 [`scripts/release.sh`](scripts/release.sh) signs a release. The icon is drawn by
 [`scripts/icons.ts`](scripts/icons.ts).
+
+## License
+
+[Apache 2.0](LICENSE). The fonts in [`crates/meh-app/fonts`](crates/meh-app/fonts) have their
+own, the [SIL Open Font License](crates/meh-app/fonts/OFL.txt).

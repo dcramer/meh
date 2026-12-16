@@ -3,6 +3,7 @@ name = "meh-link"
 description = "Keys, pairing and TLS, shared by gateways and everything that connects to one"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 meh-proto.workspace = true

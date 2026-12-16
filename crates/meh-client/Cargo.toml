@@ -3,6 +3,7 @@ name = "meh-client"
 description = "What an app knows and does, apart from drawing it"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 meh-link.workspace = true

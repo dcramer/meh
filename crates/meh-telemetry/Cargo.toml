@@ -3,6 +3,7 @@ name = "meh-telemetry"
 description = "Errors, traces, logs and metrics, sent to Sentry or to `sentry local`"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [features]
 # For other crates' tests: see what would be sent.

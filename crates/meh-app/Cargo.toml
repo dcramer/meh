@@ -3,6 +3,7 @@ name = "meh-app"
 description = "The desktop app"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [[bin]]
 name = "meh-app"
