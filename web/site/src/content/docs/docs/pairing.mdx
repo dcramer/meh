@@ -1,9 +1,10 @@
 ---
 title: Pairing
-description: How a new app or computer is let in, how it signs in after that, and how it's removed.
+description: How a new app or computer is let in, why a short code is enough, and how a device is removed.
 ---
 
 import Seq from "../../../drawings/Seq.astro";
+import Source from "../../../drawings/Source.astro";
 
 A device can only connect after you pair it, with a code from your
 [gateway](/docs/gateway/). That goes for apps and [workers](/docs/worker/) alike.
@@ -17,23 +18,30 @@ A device can only connect after you pair it, with a code from your
     { from: "Gateway", to: "New device", say: "Proves it too, and shows its own" },
     { later: "From now on they know each other by their keys" },
   ]}
-  caption="The code itself is never sent, so nobody listening in can use it."
 />
 
-| A code | |
+You get a code in **Settings > Devices**, or with `meh code` on the gateway.
+
+## Why six characters are enough
+
+| Somebody who | |
 | --- | --- |
-| Works | Once, for 10 minutes |
-| Allows | 5 tries |
-| Comes from | **Settings > Devices**, or `meh code` on the gateway |
+| Guesses | Gets 5 tries, within 10 minutes |
+| Finds the code later | Is too late. It works once |
+| Records the pairing | Learns nothing. The code is never sent, and guesses can't be checked against the recording |
+| Gets in between the two | Is noticed. Each side proves which certificate it sees, and they'd differ |
 
 ## Signing in
 
 A paired device proves that it has its key, and gets a pass for 10 minutes. It asks for a new one by
-itself. All of this is encrypted, and a device talks to no other gateway than its own.
+itself. It remembers its gateway's certificate, and talks to no other.
 
 ## Removing a device
 
-It's cut off at once, for good. To let it back in, pair it again. It then counts as a new device.
+It's cut off at once, in the middle of whatever it was doing, and for good. To let it back in, pair it
+again. It then counts as a new device.
 
-If a laptop with only the app is stolen, that's enough. A worker also has threads and sign-ins of its
-own, so change those too.
+A removed worker still has its threads, code and sign-ins on disk. If it was stolen, change those
+sign-ins too.
+
+<Source files={["crates/meh-link/src/pairing.rs", "crates/meh-link/src/tls.rs"]} />

@@ -1,8 +1,10 @@
 ---
 title: Conversation
-description: How a thread's events become the conversation you read, and what a page inside it can and can't do.
+description: How a thread's events become the conversation you read, and how pages from agents and MCP servers are kept locked in.
 ---
 
+import Seq from "../../../drawings/Seq.astro";
+import Source from "../../../drawings/Source.astro";
 import Thread from "../../../drawings/Thread.astro";
 
 The conversation is a thread's [log](/docs/threads/), drawn as a page. It has nothing of its own, so
@@ -22,9 +24,10 @@ Steps are summed up in one line. **Show steps** has each command and its output.
 | **Pages** | HTML the agent wrote |
 | **Apps** | Pages from [MCP servers](/docs/mcp/), labelled with the server's name |
 
-## Pages are locked in
+## None of it is trusted
 
-Pages and apps come from somebody else, so each runs in a frame of its own.
+Agents repeat what they read on the web, and apps are somebody else's code. So text is only ever
+shown as text, never run. Pages and apps run in a locked frame of their own:
 
 | It can | It can't |
 | --- | --- |
@@ -33,9 +36,21 @@ Pages and apps come from somebody else, so each runs in a frame of its own.
 | Use its own server's tools | Use another server's |
 | Send a message as you, once you click | Send a form, or open a frame |
 
-The conversation itself never uses the network.
+What an app says about itself isn't believed either:
 
-## Secrets
+<Seq
+  actors={["App", "Conversation", "Worker", "Its server"]}
+  steps={[
+    { from: "App", to: "Conversation", say: "Use the tool <code>refresh</code>" },
+    { from: "Conversation", to: "Worker", say: "The app in event 88 asks this" },
+    { at: "Worker", do: "Looks up in the log whose app that is" },
+    { from: "Worker", to: "Its server", say: "<code>refresh</code>" },
+  ]}
+/>
+
+## Secrets you type
 
 If you answer a question with something that looks like a key or a password, the app asks first. The
 agent would see it, and it would stay in the log.
+
+<Source files={["web/conversation"]} />

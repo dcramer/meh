@@ -1,9 +1,10 @@
 ---
 title: Projects
-description: A project is a git repository and its settings. How workers find it, and what you can set.
+description: A project is a git repository and its settings. How workers find it, what you can set, and who may change it.
 ---
 
 import Fan from "../../../drawings/Fan.astro";
+import Source from "../../../drawings/Source.astro";
 import Steps from "../../../drawings/Steps.astro";
 
 A project is a git repository and its settings. You set it up once, and every worker can use it.
@@ -17,6 +18,9 @@ A project is a git repository and its settings. You set it up once, and every wo
   ]}
   caption="A checkout belongs to a project if both have the same remote."
 />
+
+The code itself never goes through the gateway. Each worker clones from the remote, with its own
+access to it. A repository without a remote only works on the computer it's on.
 
 ## What you can set
 
@@ -32,8 +36,8 @@ A project is a git repository and its settings. You set it up once, and every wo
 
 ## Reminders
 
-A reminder is a pattern and a note. The agent gets the note right after it changes a file that fits,
-which is when it matters.
+A long list of rules at the start is easy to forget. A reminder comes right after the agent changes a
+file that fits its pattern, which is when it matters.
 
 <Steps
   steps={[
@@ -43,3 +47,12 @@ which is when it matters.
     ["It runs", "<code>make schema</code>"],
   ]}
 />
+
+## Scripts are code
+
+Setup scripts, cleanup scripts and MCP servers run on every worker that has a thread in the project.
+Any paired device can change them. `meh audit` shows which one did.
+
+If your remote's address has a password or token in it, that's left out of what devices share.
+
+<Source files={["crates/meh-link/src/shared.rs", "crates/mehd/src/desk.rs"]} />

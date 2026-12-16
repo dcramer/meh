@@ -1,8 +1,9 @@
 ---
 title: mehd
-description: The program behind the gateway and the workers. What it starts, where it keeps things, and how it updates.
+description: The program behind the gateway and the workers. What it starts, where it keeps things, and how it updates safely.
 ---
 
+import Source from "../../../drawings/Source.astro";
 import Steps from "../../../drawings/Steps.astro";
 
 mehd is the program that runs in the background on each of your computers. It's a
@@ -20,7 +21,8 @@ mehd
 └─ npx some-mcp-server    a project's MCP server
 ```
 
-All of it runs as your user. mehd refuses to run as root.
+All of it runs as your user. mehd refuses to run as root. systemd starts it on Linux, and launchd on
+macOS. Where there's neither, run `meh start` after each restart. `meh stop` stops all of it.
 
 ## What it keeps
 
@@ -39,27 +41,25 @@ All of it runs as your user. mehd refuses to run as root.
 └─ secrets.json     only on the gateway: keys and secrets
 ```
 
+Only your user can open this folder. Nothing in it is encrypted, so turn on your disk's encryption.
+
 If the gateway's folder is lost, so are your settings and keys. Threads are still on their workers.
 
 ## Updates
 
+mehd replaces itself while agents depend on it, so it's careful about what it takes and when.
+
 <Steps
   steps={[
     ["Found", "The gateway looks every 6 hours"],
-    ["Checked", "Only a signed release is taken"],
+    ["Checked", "Signed by us, and it starts"],
+    ["Waits", "Until no turn is running, for up to a day"],
+    ["Swapped", "And mehd starts again"],
     ["Passed on", "Workers take the gateway's version"],
-    ["Restarted", "Once no turn is running, or after a day"],
   ]}
 />
 
-It never goes back to an older version.
+The key that checks the signature is built into mehd, so a changed download is refused, even if it
+comes from our own site. It never goes back to an older version, whoever asks.
 
-## Starting and stopping
-
-| | |
-| --- | --- |
-| **Linux** | systemd starts it |
-| **macOS** | launchd starts it |
-| **Neither** | Run `meh start` after each restart |
-
-`meh stop` stops it, and every agent with it.
+<Source files={["crates/mehd/src/daemon.rs", "crates/mehd/src/update.rs"]} />

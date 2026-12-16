@@ -4,6 +4,7 @@ description: The part of meh that runs threads. What it owns, how a message beco
 ---
 
 import Seq from "../../../drawings/Seq.astro";
+import Source from "../../../drawings/Source.astro";
 import Steps from "../../../drawings/Steps.astro";
 import Worker from "../../../drawings/Worker.astro";
 
@@ -12,14 +13,8 @@ A worker runs threads. Every computer with mehd is one, including the
 
 <Worker />
 
-| It does | It doesn't |
-| --- | --- |
-| Keep each thread's [log](/docs/threads/) | Listen on the network |
-| Make [worktrees](/docs/worktrees/), and clean them up | Choose which threads it gets |
-| Start, resume and stop [agents](/docs/agents/) | Talk to apps directly |
-| Run terminals, setup scripts and [MCP servers](/docs/mcp/) | Save borrowed keys to disk |
-
-A thread stays on the worker it started on. That's where its files are.
+A thread stays on the worker it started on, because that's where its files are. The worker doesn't
+listen on the network, and doesn't choose which threads it gets.
 
 ## From a message to a turn
 
@@ -33,10 +28,21 @@ A thread stays on the worker it started on. That's where its files are.
   ]}
 />
 
-- **The agent is busy:** Codex gets your message right away, in the middle of its work. Claude Code
-  gets it when the turn ends.
+- **One thing at a time:** a thread handles its messages in order. Two apps can't start two turns, or
+  answer a question twice.
+- **The agent is busy:** Codex gets your message in the middle of its work. Claude Code gets it when
+  the turn ends.
 - **The computer is busy:** a worker runs as many turns at once as it has cores, from 4 to 16. A
   thread that's waiting for your answer gives up its place.
+
+## When something stops
+
+| What stops | What happens |
+| --- | --- |
+| The connection | Threads carry on |
+| An agent | The turn fails. Your next message starts the agent where it left off |
+| mehd, or the computer | Running turns fail. Messages that were waiting are sent once it's back |
+| The worker is removed | Its threads stay on the computer, but no app reaches them |
 
 ## Catching up
 
@@ -50,15 +56,12 @@ break of a week are handled the same way.
     { from: "Worker", to: "Gateway", say: "Its tags, checkouts and sign-ins" },
     { from: "Worker", to: "Gateway", say: "The state of every thread" },
   ]}
+  caption="A thread's events aren't in there. They go up only while an app has it open."
 />
 
-Conversations aren't in there. Their events go up only while an app has the thread open.
+## Security
 
-## When something stops
+**Agents run as your user,** with nothing in between. [Security](/docs/security/) says what that means.
+Borrowed keys are only in memory, never on disk, but an agent can read the key it runs with.
 
-| What stops | What happens |
-| --- | --- |
-| The connection | Threads carry on |
-| An agent | The turn fails. Your next message starts the agent where it left off |
-| mehd, or the computer | Running turns fail. Messages that were waiting are sent once it's back |
-| The worker is removed | Its threads stay on the computer, but no app reaches them |
+<Source files={["crates/mehd/src/worker.rs", "crates/mehd/src/link.rs"]} />

@@ -1,9 +1,10 @@
 ---
 title: Worktrees
-description: How each thread gets a folder and a branch, how that's made ready, and when it's deleted.
+description: How each thread gets a folder and a branch, how that's made ready, and how meh knows it's safe to delete.
 ---
 
 import Branches from "../../../drawings/Branches.astro";
+import Source from "../../../drawings/Source.astro";
 import Steps from "../../../drawings/Steps.astro";
 
 Each thread works in its own git worktree: a separate folder, on a separate branch. So threads don't
@@ -32,10 +33,27 @@ get in each other's way, or in yours.
 You choose the files and the script in the [project](/docs/projects/). If the script fails, the agent
 is told, and can fix it.
 
-## Deleting it
+## Deleting it without losing work
 
-A folder goes a day after its thread is archived, or sooner if a worker has more than 20. It stays if
-it has changes that aren't committed, or commits that aren't pushed or merged.
+Folders fill a disk quickly, so meh deletes them a day after their thread is archived, or sooner if a
+worker has more than 20. But only if nothing would be lost:
 
-The project's cleanup script runs first. The branch stays, and meh remembers the last commit. That's
-how a restored thread gets its folder back.
+<Steps
+  steps={[
+    ["Committed?", "If not, it stays"],
+    ["Pushed or merged?", "If not, it stays"],
+    ["Cleanup script", "The project's own"],
+    ["Checked again", "Something may have been written since"],
+    ["Deleted", "The branch stays"],
+  ]}
+/>
+
+A branch whose pull request was merged counts as saved, even if GitHub deleted it. meh also remembers
+the last commit, and that's how a restored thread gets its folder back.
+
+## It isn't a wall
+
+A worktree keeps changes apart. It doesn't keep an agent in: it can read and change anything your user
+can, and that includes a copied `.env`. See [Security](/docs/security/).
+
+<Source files={["crates/mehd/src/worktree.rs", "crates/mehd/src/janitor.rs"]} />

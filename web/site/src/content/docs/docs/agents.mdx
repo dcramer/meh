@@ -4,11 +4,22 @@ description: How meh runs Claude Code and Codex, how they differ, and what it ch
 ---
 
 import Agents from "../../../drawings/Agents.astro";
+import Source from "../../../drawings/Source.astro";
 
 meh runs the real Claude Code and Codex. For each there's an **adapter**, which starts the agent and
 turns what it says into events.
 
 <Agents />
+
+## Two records of one conversation
+
+| | Kept by | For |
+| --- | --- | --- |
+| **The session** | The agent, in its own files | What the agent remembers |
+| [**The log**](/docs/threads/) | meh | What you see |
+
+meh remembers which session belongs to a thread. That's how an agent goes on where it left off after a
+restart, a pause or a week.
 
 ## How they differ
 
@@ -21,16 +32,21 @@ turns what it says into events.
 
 | | |
 | --- | --- |
-| **Permissions** | Agents never ask. Everything is allowed, and [there's no sandbox](/docs/security/) |
+| **Permissions** | Agents never ask. Everything is allowed, and their own sandboxes are off |
 | **Questions** | They use meh's [`ask_user`](/docs/agent-tools/), so any app can answer |
 | **Worktrees** | meh makes them. Claude Code's own are turned off, and so is its plan mode |
 | **Tools** | They get [meh's tools](/docs/agent-tools/) and the project's [MCP servers](/docs/mcp/) |
+| **API keys** | One in your shell, such as `ANTHROPIC_API_KEY`, is hidden from the agent. Otherwise it would quietly pay for a thread that should use your subscription |
 
 The repository's own files still count, such as `CLAUDE.md` and `AGENTS.md`.
 
-## Installing them
+## Versions
 
-meh installs its own copies, at versions it was tested with. The ones you installed aren't touched.
+Agents change often, and an adapter has to understand every word of theirs. So meh installs its own
+copies, at versions it was tested with. New ones come with meh's updates. The ones you installed
+aren't touched.
 
 A worker only gets the agents you use: the ones already signed in there, and the ones you pick in
 setup or add a profile for. When an agent's last profile goes, so does the agent.
+
+<Source files={["crates/mehd/src/adapter", "agents"]} />

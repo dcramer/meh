@@ -4,6 +4,7 @@ description: How projects, profiles and devices stay the same everywhere, and wh
 ---
 
 import Seq from "../../../drawings/Seq.astro";
+import Source from "../../../drawings/Source.astro";
 
 Projects, profiles and devices are the same everywhere. You change them in any app, and the
 [gateway](/docs/gateway/) passes them on.
@@ -30,12 +31,18 @@ another, you get both. If two apps change the same setting, the newest wins:
 | backend, from the laptop | 10:02 | |
 | server, from the desktop | 10:05 | **Wins,** even if it arrives first |
 
-- A change from a clock that's more than 5 minutes ahead is refused.
-- Removing something is final.
+Newest only means something if clocks agree. So an app dates its change after the newest one it has
+seen, even if its own clock is behind. A change from more than 5 minutes ahead is refused, or it
+would win for ever.
 
-`meh audit` on the gateway shows who changed what.
+## Who can change them
+
+Any paired device. Each change is signed with the key of the device that made it, so `meh audit` can say
+which one it was. A removed device's changes are refused.
 
 ## What isn't in here
 
 [Keys and secrets](/docs/profiles/) are only on the gateway. [Threads](/docs/threads/) are only on
 their workers.
+
+<Source files={["crates/meh-link/src/shared.rs", "crates/meh-proto/src/hlc.rs"]} />

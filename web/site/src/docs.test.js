@@ -1,8 +1,8 @@
-// The docs list every command and every tool that agents get. This says so when one is
-// added, renamed or removed and the page isn't.
+// The docs list every command and every tool that agents get, and link to the code. This
+// says so when one is added, renamed or removed and the page isn't.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -49,4 +49,16 @@ test("agents' tools are the ones on their page", () => {
   const listed = [...page("agent-tools").matchAll(/^\| `(\w+)` \|/gm)].map((match) => match[1]);
   assert.ok(real.length > 10, `only found ${real}`);
   assert.deepEqual(listed.toSorted(), real.toSorted());
+});
+
+test("the code that pages link to is there", () => {
+  const pages = readdirSync(new URL("content/docs/docs/", import.meta.url));
+  const linked = pages.flatMap((name) => {
+    const text = read(`content/docs/docs/${name}`);
+    const listed = [...text.matchAll(/<Source files=\{(\[.*?\])\} \/>/g)].flatMap((found) => JSON.parse(found[1]));
+    const written = [...text.matchAll(/github\.com\/dcramer\/meh\/(?:blob|tree)\/main\/([^)\s]+)/g)].map((found) => found[1]);
+    return [...listed, ...written];
+  });
+  assert.ok(linked.length > 20, `only found ${linked}`);
+  assert.deepEqual(linked.filter((path) => !existsSync(new URL(`../../../${path}`, import.meta.url))), []);
 });

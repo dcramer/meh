@@ -10,7 +10,7 @@ Install the app. It asks where your agents should run, and that's where your
 
 <Ways />
 
-You can [move it](/docs/gateway/#moving-it-to-another-computer) later.
+You can [move it](/docs/gateway/#moving-it) later.
 
 ## On another computer
 
@@ -21,7 +21,7 @@ curl -fsSL https://meh.tools/install | sh -s -- --gateway --code K7Q4M2
 ```
 
 Both have to reach each other, on the same network or through a VPN such as
-[Tailscale](https://tailscale.com).
+[Tailscale](https://tailscale.com). [Pairing](/docs/pairing/) says what the code does.
 
 ## On Windows
 
@@ -36,6 +36,11 @@ Under **Settings > Devices**:
 | --- | --- |
 | **Add a computer** | Gives you a command to run there |
 | **Add another app** | Gives you a link. In the other app, choose **I already have a gateway** and paste it |
+
+:::caution[Agents can do anything your user can]
+If a computer has things an agent shouldn't touch, have only the app there, and run agents on another
+one. A virtual machine or a user of their own works too. [Security](/docs/security/) says why.
+:::
 
 ## What a worker needs
 

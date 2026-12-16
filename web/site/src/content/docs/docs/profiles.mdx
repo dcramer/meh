@@ -1,13 +1,14 @@
 ---
 title: Profiles
-description: A profile is an agent and the account it uses. Where each kind of sign-in is kept, and who gets to use it.
+description: A profile is an agent and the account it uses. Where each kind of sign-in is kept, and how accounts stay apart.
 ---
 
 import Kept from "../../../drawings/Kept.astro";
 import Seq from "../../../drawings/Seq.astro";
+import Source from "../../../drawings/Source.astro";
 
 A profile is an agent and the account it uses, such as “Claude, with your work account”. Each thread
-uses one.
+uses one, from start to end, and only that account pays for it.
 
 ## Three kinds of account
 
@@ -23,8 +24,12 @@ meh makes a profile by itself for each account that's already signed in on a wor
 
 <Kept />
 
-A worker is only lent what it can use: keys of profiles that may run there, and secrets of projects
-it can have. In settings you see an API key's last four characters, and never the rest.
+- **A worker is only lent what it can use:** keys of profiles that may run there, and secrets of
+  projects it can have.
+- **A key never comes back to an app.** Settings show an API key's last four characters.
+- **Unused keys are forgotten,** once no profile or MCP server needs them.
+
+With Sign in with ChatGPT, the sign-in itself never leaves the gateway:
 
 <Seq
   actors={["OpenAI", "Gateway", "Worker"]}
@@ -34,11 +39,12 @@ it can have. In settings you see an API key's last four characters, and never th
     { from: "Gateway", to: "Worker", say: "Lends the pass" },
     { at: "Worker", do: "Runs Codex" },
   ]}
-  caption="With Sign in with ChatGPT, the sign-in itself never leaves the gateway."
 />
 
 ## Keeping accounts apart
 
-- **Limit a profile to a tag,** and it only runs on workers with that tag. So a work account stays on
-  work computers.
+- **Limit a profile to a tag,** and it only runs on workers with that tag. Its key isn't lent to any
+  other. So a work account stays on work computers.
 - **Reserve a computer for its tags,** and it only runs profiles limited to one of them.
+
+<Source files={["crates/mehd/src/secrets.rs", "crates/mehd/src/gateway/chatgpt.rs"]} />

@@ -7,7 +7,7 @@ import Parts from "../../../drawings/Parts.astro";
 import Seq from "../../../drawings/Seq.astro";
 
 meh runs coding agents, Claude Code and Codex, on your own computers. You follow and answer them
-from a desktop app.
+from a desktop app. It's [open source](https://github.com/dcramer/meh).
 
 <Parts />
 
@@ -48,12 +48,15 @@ worker. One of them is the gateway too. The app's settings call a worker a compu
     { from: "Worker", to: "Gateway", say: "New events" },
     { from: "Gateway", to: "App", say: "New events" },
   ]}
-  caption="Once it's in the log, a message can't get lost."
 />
 
-## What to know first
+## What shapes the rest
 
-- **There's no sandbox.** An agent can do anything on that computer that your user can. See
-  [Security](/docs/security/).
-- **There's no server of ours in between.** Agents talk to Anthropic and OpenAI as they always do.
-- **Not built yet:** a phone app, other agents, search in old conversations, and a second gateway.
+- **Only the gateway listens.** Apps and workers connect out to it, so there's one door to guard.
+- **The log comes first.** A worker writes everything down before anyone sees it. What the app shows
+  is made from that.
+- **Agents never ask for permission.** You're only interrupted by real questions. It also means
+  there's [no sandbox](/docs/security/).
+- **Nothing goes through us.** There's no account and no server of ours.
+
+Not built yet: a phone app, other agents, search in old conversations, and a second gateway.

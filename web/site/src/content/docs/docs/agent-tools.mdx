@@ -1,9 +1,10 @@
 ---
 title: Agent tools
-description: What agents can ask of meh. Ask you something, hand work to another thread, show a result, open a pull request.
+description: What agents can ask of meh, how they ask you and hand on work, and what keeps them in check.
 ---
 
 import Seq from "../../../drawings/Seq.astro";
+import Source from "../../../drawings/Source.astro";
 import Thread from "../../../drawings/Thread.astro";
 
 Every agent gets a few tools from meh. They're also there as the `meh` command inside a thread, for
@@ -16,7 +17,7 @@ scripts.
 | `show` | `meh show` | Show Markdown, a table, a chart or a page |
 | `preview` | `meh preview` | Open a web page in the Preview panel |
 | `pr_open` | `meh pr open` | Push, and open a [pull request](/docs/pull-requests/) |
-| `pr_status` | `meh pr status` | Read its checks and reviews |
+| `pr_status` | `meh pr status` | Read its checks, reviews and comments |
 | `thread_start` | `meh thread start` | Hand work to a new thread |
 | `thread_send` | `meh thread send` | Send a thread a message |
 | `thread_wait` | `meh thread wait` | Wait until threads finish, or one needs you |
@@ -56,9 +57,16 @@ A thread that another thread starts is a **subthread**.
   caption="It can run on another worker, such as one with a GPU. Its commits come back as a branch."
 />
 
-A thread can have 6 subthreads going at once, and they can go 2 deep. Each project can change that.
+## What keeps them in check
 
-## Limits
+| What could go wrong | |
+| --- | --- |
+| Threads that start threads without end | 6 subthreads at once, 2 deep. Each project can change that |
+| Reading other projects | A thread's tools only see its own project |
+| Posing as another thread | Each thread has its own key, and a request counts for the key it comes with |
+| Posing as you | A message from another thread says so: “From the thread …, not the person” |
 
-- An agent only sees threads in its own project.
-- A request always counts for the thread it comes from. Each has its own key, which meh gives it.
+This stops mistakes. An agent that was [tricked](/docs/security/) can get around it, because it runs as
+your user.
+
+<Source files={["crates/mehd/src/tools.rs", "crates/mehd/src/door.rs"]} />

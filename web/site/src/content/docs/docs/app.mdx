@@ -1,8 +1,10 @@
 ---
 title: App
-description: What the desktop app shows, what it keeps, and where its side panel really runs.
+description: What the desktop app shows, how it stays up to date, and what it keeps.
 ---
 
+import Seq from "../../../drawings/Seq.astro";
+import Source from "../../../drawings/Source.astro";
 import Window from "../../../drawings/Window.astro";
 
 The app shows threads and sends what you type. It talks only to the [gateway](/docs/gateway/).
@@ -10,16 +12,20 @@ You can have several, all with the same threads.
 
 <Window />
 
-## What it keeps
+## Staying up to date
 
-| On this computer only | Never |
-| --- | --- |
-| Drafts, and which thread was open | Conversations |
-| How the window looks | API keys and sign-ins |
-| Which gateway it belongs to, and its own key | |
-
-So a lost laptop loses no work. Remove it under **Settings > Devices** on another app, and it's cut off
-at once.
+<Seq
+  actors={["App", "Gateway"]}
+  steps={[
+    { from: "App", to: "Gateway", say: "What's there?" },
+    { from: "Gateway", to: "App", say: "Every thread's title and state, and the settings" },
+    { from: "Gateway", to: "App", say: "Each change, as it happens" },
+    { later: "You open a thread" },
+    { from: "App", to: "Gateway", say: "Its events after number 214" },
+    { from: "Gateway", to: "App", say: "215, 216, and each new one" },
+  ]}
+  caption="After a break it asks again in the same way, so nothing is missing."
+/>
 
 ## The panel
 
@@ -39,6 +45,13 @@ Its tools run on the thread's worker. The app only draws them.
 You get one when a thread needs you, fails or finishes. It goes to the app you used last. Subthreads
 only send one for a question.
 
+## If the laptop is stolen
+
+No work is lost. The app keeps only drafts, how its window looks, and its own key to the gateway. It
+never has conversations on disk, API keys or sign-ins.
+
+That key lets it do everything you can, until you remove it: **Settings > Devices** on another app.
+
 ## Keys
 
 With **⌘** on a Mac and **Ctrl** elsewhere:
@@ -51,3 +64,5 @@ With **⌘** on a Mac and **Ctrl** elsewhere:
 | **[** and **]** | Back and forward |
 | **\\** | Show or hide the sidebar |
 | **,** | Settings |
+
+<Source files={["crates/meh-app", "crates/meh-client"]} />

@@ -4,23 +4,25 @@ description: How a project's MCP servers are started, who holds their secrets, a
 ---
 
 import Seq from "../../../drawings/Seq.astro";
+import Source from "../../../drawings/Source.astro";
 
-A [project](/docs/projects/) can list MCP servers. The worker starts them for each thread, next to
-the agent, and stands in between.
+A [project](/docs/projects/) can list MCP servers. The worker connects to them for each thread, and
+stands between them and the agent.
 
 <Seq
   actors={["Agent", "Worker", "MCP server"]}
   steps={[
     { from: "Agent", to: "Worker", say: "Use this tool" },
-    { from: "Worker", to: "MCP server", say: "Passes it on, with the secrets" },
+    { from: "Worker", to: "MCP server", say: "Passes it on" },
     { from: "MCP server", to: "Worker", say: "The result, and maybe an app" },
     { at: "Worker", do: "Shows you the app" },
     { from: "Worker", to: "Agent", say: "The result" },
   ]}
 />
 
-An **app** is a small page that comes with a tool, such as a chart you can click.
-[Conversation](/docs/conversation/) has a picture of one.
+It's in between because of **apps**: small pages that come with a tool, such as a chart you can click.
+Agents don't show those, so meh does. [Conversation](/docs/conversation/) has a picture, and says what
+an app may do.
 
 ## Two kinds
 
@@ -29,11 +31,17 @@ An **app** is a small page that comes with a tool, such as a chart you can click
 | **A command** | `npx -y linear-mcp` | Its environment |
 | **An address** | `https://mcp.example.com` | Its headers |
 
-You set a secret once. The gateway keeps it, and lends it to the workers that need it.
+A command is a program of its own in each thread, so ten threads with three servers are thirty
+programs. It gets two minutes to start, because it may have to be downloaded first. If it stops, the
+next request starts it again.
 
-## Good to know
+Servers that need you to sign in through a browser don't work yet.
 
-- Tools that are only for an app are hidden from the agent.
-- A server gets two minutes to start, because it may have to be downloaded first.
-- When you change the list, a thread gets it the next time its agent starts.
-- Servers that need you to sign in through a browser don't work yet.
+## Security
+
+- **A command runs as your user,** like the agent. Only add ones you'd install yourself.
+- You set a secret once. The gateway keeps it, and lends it to workers that can have the project.
+- meh doesn't tell the agent a server's secrets, but on the same computer it could find them. Give a
+  server a key that can do no more than it needs.
+
+<Source files={["crates/mehd/src/proxy.rs"]} />

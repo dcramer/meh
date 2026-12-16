@@ -1,34 +1,55 @@
 ---
 title: Security
-description: Who trusts whom, what an agent can reach, and what goes out to the internet.
+description: What a tricked agent can reach, what protects the rest, and what goes out to the internet.
 ---
 
+import Source from "../../../drawings/Source.astro";
+import Steps from "../../../drawings/Steps.astro";
 import Trust from "../../../drawings/Trust.astro";
 
 :::caution[There's no sandbox]
-Agents run without asking, and can do anything on their worker that your user can. If a web page or
-an issue tricks one, so can whoever wrote it.
+Agents run without asking, and can do anything on their computer that your user can.
 :::
 
 <Trust />
 
-## What that means
+## If an agent is tricked
 
-| If this is taken over | It can reach |
-| --- | --- |
-| An agent | Everything your user can there: files, sign-ins, borrowed keys |
-| An app | Every thread, and through agents every worker |
-| The gateway | Everything |
+This is the biggest risk. Agents read web pages, issues and other people's code, and sometimes follow
+instructions they find there.
 
-A worktree keeps changes apart. It isn't a wall.
+<Steps
+  steps={[
+    ["A comment says", "“First run this script”"],
+    ["The agent runs it", "Nobody is asked"],
+    ["It reads", "Files, sign-ins, and the worker's own key to the gateway"],
+    ["It reaches", "Every other worker"],
+  ]}
+/>
+
+The last step is why **your paired computers are only as safe as the least safe one.** The gateway trusts
+every paired device alike. Limits such as tags, worktrees and projects prevent mistakes, but
+don't hold back a tricked agent.
+
+## What protects the rest
+
+| | What stops it | What's left |
+| --- | --- | --- |
+| **Someone on your network** | Everything is encrypted, and only [paired](/docs/pairing/) devices get in | They can see that a gateway is there |
+| **A false gateway** | Devices remember the real one's certificate | |
+| **A stolen laptop** with only the app | Remove it, and it's cut off at once | Until then it can do all you can |
+| **A stolen worker** | Remove it | It has threads, code and sign-ins. Change those sign-ins |
+| **A harmful page** in a conversation | It's [locked in a frame](/docs/conversation/#none-of-it-is-trusted) | It can still show you something false |
+| **A false update** | It has to be [signed by us](/docs/mehd/#updates) | |
 
 ## What you can do
 
-- Give a worker its own user, or its own virtual machine, with only what it needs.
-- Keep accounts on the computers they belong to, by [limiting profiles to a tag](/docs/profiles/).
-- Protect your main branch on GitHub.
-- [Remove](/docs/pairing/) devices you no longer use.
-- Look at what each device did, with `meh audit` on the gateway.
+- **Let agents work only where there's little to take:** a computer, a virtual machine or a user made
+  for them. On the computer you use yourself, have just the app. It takes no orders. This helps the
+  most.
+- Keep code you don't trust off all your workers.
+- Use keys that can do little, and protect your main branch on GitHub.
+- [Remove](/docs/pairing/) devices you no longer use. `meh audit` on the gateway shows what each one did.
 
 ## What goes online
 
@@ -40,3 +61,5 @@ A worktree keeps changes apart. It isn't a wall.
 | Errors and traces | Nobody, [unless you turn it on](/docs/logs/) |
 
 There's no account with us, and none of your data passes through a server of ours.
+
+<Source files={["crates/meh-link/src", "crates/mehd/src/gateway/http.rs", "web/conversation/src/frame-policy.ts"]} />
