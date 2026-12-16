@@ -3,7 +3,7 @@
 Run coding agents, on your own computers, from one app. Claude Code and Codex, each
 thread in its own git worktree, on this computer or any other you've added.
 
-The design is in [Meh design notes](https://claude.ai/artifact/CZegTt5Hr3facq1VAnPtXH).
+The design is in [docs/design.md](docs/design.md), as it was before there was any code.
 [docs/v1.md](docs/v1.md) says what's built, what was seen working, and where the code
 differs from the notes.
 
