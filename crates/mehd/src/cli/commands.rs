@@ -250,6 +250,11 @@ pub enum Setup {
             long
         )]
         listen: Vec<IpAddr>,
+        #[arg(
+            help = "First leave the gateway this device belongs to, if that doesn't answer",
+            long
+        )]
+        leave: bool,
     },
     #[command(about = "Join a gateway, so threads can run on this device too")]
     Join {
@@ -266,6 +271,12 @@ pub enum Setup {
             requires = "address"
         )]
         script: Option<String>,
+        #[arg(
+            help = "First leave the gateway this device belongs to, if that doesn't answer",
+            long,
+            conflicts_with = "script"
+        )]
+        leave: bool,
     },
     #[command(about = "Show a code for connecting an app, another device or a script")]
     Code,

@@ -189,13 +189,15 @@ pub fn start_here() -> Result<(), LocalError> {
     }
 }
 
-pub fn set_up_here(code: &Code) -> Result<String, LocalError> {
+pub fn set_up_here(code: &Code, leaves: bool) -> Result<String, LocalError> {
     let mehd = find_mehd()?;
-    run_gateway(&mehd, code)
+    run_gateway(&mehd, code, leaves)
 }
 
-fn run_gateway(mehd: &Path, code: &Code) -> Result<String, LocalError> {
-    let output = run(mehd, &["setup", "gateway", "--code", code.reveal()])?;
+fn run_gateway(mehd: &Path, code: &Code, leaves: bool) -> Result<String, LocalError> {
+    let mut arguments = vec!["setup", "gateway", "--code", code.reveal()];
+    arguments.extend(leaves.then_some("--leave"));
+    let output = run(mehd, &arguments)?;
     link_in(&String::from_utf8_lossy(&output.stdout)).ok_or_else(|| complaint(&output))
 }
 

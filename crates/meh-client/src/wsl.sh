@@ -50,7 +50,7 @@ run() {
   [ ! -x "$mehd" ] || [ -e "$meh" ] || ln -s "${mehd##*/}" "$meh"
 
   case $what in
-    up)
+    up | switch)
       if [ ! -x "$mehd" ]; then
         installer=$(curl -fsSL https://meh.tools/install) || {
           echo "couldn't download meh for WSL" >&2
@@ -59,7 +59,9 @@ run() {
         printf '%s\n' "$installer" | sh -s -- --gateway --code "$more"
         return
       fi
-      "$meh" setup code 2> /dev/null || "$meh" setup gateway --code "$more"
+      leave=''
+      [ "$what" = up ] || leave=--leave
+      "$meh" setup code 2> /dev/null || "$meh" setup gateway --code "$more" $leave
       ;;
     keep)
       running || "$meh" start > /dev/null || exit 1

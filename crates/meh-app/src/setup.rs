@@ -750,11 +750,12 @@ impl Shell {
         if let Some(setup) = &mut self.setup {
             setup.waiting = true;
         }
+        let leaves = self.setup.as_ref().is_some_and(|it| it.leaving.is_some());
         let within = system.clone();
         let started = cx.background_spawn(async move {
             match within {
-                Some(system) => wsl::set_up(&system, &code),
-                None => setup::set_up_here(&code).map(|link| (link, code)),
+                Some(system) => wsl::set_up(&system, &code, leaves),
+                None => setup::set_up_here(&code, leaves).map(|link| (link, code)),
             }
         });
         cx.spawn(async move |shell, cx| {

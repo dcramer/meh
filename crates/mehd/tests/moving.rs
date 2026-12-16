@@ -340,6 +340,21 @@ async fn another_computer_becomes_the_gateway() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_gateway_is_only_lost_once_it_doesnt_answer() {
+    let mut net = Net::new().await;
+    let home = Home(net.gpu.home.clone());
+    let mut config = net.gpu.config();
+    assert!(!config.has_lost_its_gateway(&home).await.unwrap());
+    net.atlas.stop();
+    assert!(config.has_lost_its_gateway(&home).await.unwrap());
+
+    net.gpu.stop();
+    config.leave(&home).unwrap();
+    assert_eq!(net.gpu.config().role, Role::Undecided);
+    config.become_gateway(&home, vec![]).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn when_it_goes_wrong_the_old_gateway_carries_on() {
     let mut net = Net::new().await;
     let app = net.app.clone();

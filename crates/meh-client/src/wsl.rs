@@ -96,9 +96,10 @@ fn read_systems(listed: &[u8]) -> Vec<String> {
         .collect()
 }
 
-pub fn set_up(system: &str, code: &Code) -> Result<(String, Code), LocalError> {
+pub fn set_up(system: &str, code: &Code, leaves: bool) -> Result<(String, Code), LocalError> {
     bring(system)?;
-    read_set_up(&ask(system, "up", code.reveal())?, code)
+    let action = if leaves { "switch" } else { "up" };
+    read_set_up(&ask(system, action, code.reveal())?, code)
 }
 
 fn read_set_up(output: &Output, code: &Code) -> Result<(String, Code), LocalError> {
@@ -311,6 +312,21 @@ mod tests {
             (link.as_str(), used.reveal()),
             ("https://10.0.0.2:7433/#ABC234", "ABC234")
         );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn only_a_switch_leaves_the_gateway_before() {
+        let home = new_home();
+        let mehd = home.join("mehd");
+        write_program(&mehd, r#"[ "$2" = gateway ] || exit 1; echo "$@""#);
+        let said = |action| {
+            let output = run_in(&home, action, mehd.to_str().unwrap(), "K7Q4M2");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        assert_eq!(said("up"), "setup gateway --code K7Q4M2\n");
+        assert_eq!(said("switch"), "setup gateway --code K7Q4M2 --leave\n");
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

@@ -1,7 +1,7 @@
-use crate::{desk::Home, machine, secrets::write_private};
+use crate::{desk::Home, machine, moving, secrets::write_private};
 use meh_link::{
-    api::DEFAULT_PORT,
-    client::{self, ClientError, Paired},
+    api::{DEFAULT_PORT, Index},
+    client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
     pairing::{CODE_LIFETIME_MS, Code, DeviceKind, Introduction},
 };
@@ -15,6 +15,8 @@ use std::{
     process::Command,
     time::{Duration, Instant},
 };
+
+const ANSWERS: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Config {
@@ -113,6 +115,38 @@ impl Config {
             Role::Worker { paired, .. } => Some(&paired.gateway_name),
             Role::Undecided | Role::Joining { .. } => None,
         }
+    }
+
+    pub async fn has_lost_its_gateway(&self, home: &Home) -> io::Result<bool> {
+        let Role::Worker { paired, .. } = &self.role else {
+            return Ok(false);
+        };
+        let key = DeviceKey::load_or_create(&home.0.join("device.key"))?;
+        let Ok(client) = Client::new((**paired).clone(), key) else {
+            return Ok(true);
+        };
+        let asked = tokio::time::timeout(ANSWERS, client.get::<Index>("/v1/index")).await;
+        Ok(match asked {
+            Err(_) => true,
+            Ok(Err(error)) => matches!(
+                error,
+                ClientError::Unreachable { .. }
+                    | ClientError::WrongGateway { .. }
+                    | ClientError::Lost
+                    | ClientError::Refused {
+                        status: 401 | 403,
+                        ..
+                    }
+            ),
+            Ok(Ok(_)) => false,
+        })
+    }
+
+    pub fn leave(&mut self, home: &Home) -> io::Result<()> {
+        self.role = Role::Undecided;
+        self.save(home)?;
+        moving::forget(home, false);
+        Ok(())
     }
 
     pub fn become_gateway(&mut self, home: &Home, listen: Vec<IpAddr>) -> Result<(), JoinError> {

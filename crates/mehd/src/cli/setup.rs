@@ -24,9 +24,14 @@ use std::{os::unix::fs::PermissionsExt, time::Duration};
 pub async fn run(what: Setup, out: Out) -> Result<()> {
     let home = config::home();
     match what {
-        Setup::Gateway { code, listen } => {
+        Setup::Gateway {
+            code,
+            listen,
+            leave,
+        } => {
             service::not_as_root()?;
             let mut config = Config::load(&home)?;
+            leave_if_lost(&home, &mut config, leave).await?;
             config.become_gateway(&home, listen).map_err(taken)?;
             start_service(&home, out)?;
             show_gateway(&home, &config, code, out).await
@@ -35,6 +40,7 @@ pub async fn run(what: Setup, out: Out) -> Result<()> {
             address,
             code,
             script,
+            leave,
         } => {
             let given = address.as_deref().and_then(client::read_invitation);
             let code = code.or_else(|| given.as_ref().and_then(|(_, code)| code.clone()));
@@ -43,7 +49,7 @@ pub async fn run(what: Setup, out: Out) -> Result<()> {
                 let address = address.ok_or_else(which_gateway)?;
                 return join_as_script(&address, code, &name, out).await;
             }
-            join_as_computer(&home, address, code, out).await
+            join_as_computer(&home, address, code, leave, out).await
         }
         Setup::Code => show_code(&home, out).await,
         Setup::Reset { yes } => reset(&home, yes, out),
@@ -60,6 +66,40 @@ fn taken(error: JoinError) -> Problem {
             .hint("meh setup reset, to leave it first"),
         other => other.to_string().into(),
     }
+}
+
+async fn leave_if_lost(home: &Home, config: &mut Config, leave: bool) -> Result<()> {
+    use std::io::IsTerminal as _;
+    let Role::Worker { paired, .. } = &config.role else {
+        return Ok(());
+    };
+    let name = paired.gateway_name.clone();
+    if !config.has_lost_its_gateway(home).await? {
+        return Err(taken(JoinError::Taken(name)));
+    }
+    if !leave && !std::io::stdin().is_terminal() {
+        return Err(lost(&name));
+    }
+    let question = format!(
+        "This device belongs to {name}, which doesn't answer. Leave it? Its threads stay on this device"
+    );
+    if !confirm(&question, leave)? {
+        return Err(taken(JoinError::Taken(name)));
+    }
+    service::remove(home)?;
+    Ok(config.leave(home)?)
+}
+
+fn lost(gateway: &str) -> Problem {
+    Problem::from(format!(
+        "this device belongs to {gateway}, which doesn't answer"
+    ))
+    .hint("meh setup reset, to leave it, and then this again")
+}
+
+fn cant_reach(address: &str) -> Problem {
+    Problem::unreachable(format!("can't reach {address}"))
+        .detail("Put this device on your tailnet, or connect it through SSH from the app.")
 }
 
 fn which_gateway() -> Problem {
@@ -101,6 +141,7 @@ async fn join_as_computer(
     home: &Home,
     address: Option<String>,
     code: Option<Code>,
+    leave: bool,
     out: Out,
 ) -> Result<()> {
     service::not_as_root()?;
@@ -110,6 +151,12 @@ async fn join_as_computer(
         _ => None,
     };
     let address = address.or(tried).ok_or_else(which_gateway)?;
+    if matches!(config.role, Role::Worker { .. }) {
+        if !client::can_reach(&[client::read_address(&address)]).await {
+            return Err(cant_reach(&address));
+        }
+        leave_if_lost(home, &mut config, leave).await?;
+    }
     join(home, &mut config, &address, code.as_ref()).await?;
     start_service(home, out)?;
     let gateway = config.belongs_to().unwrap_or_default();
@@ -131,9 +178,7 @@ pub async fn join(
     let joined = config.join(home, address, code, show).await;
     joined.map_err(|error| match error {
         JoinError::Client(ClientError::Unreachable { .. }) => {
-            Problem::unreachable(format!("can't reach {address}"))
-                .detail("Put this device on your tailnet, or connect it through SSH from the app.")
-                .hint("meh setup join, once it's there")
+            cant_reach(address).hint("meh setup join, once it's there")
         }
         other => taken(other),
     })
@@ -369,6 +414,14 @@ mod tests {
         assert_eq!(
             problem.to_string(),
             "this device already belongs to atlas\n  Try: meh setup reset, to leave it first"
+        );
+    }
+
+    #[test]
+    fn a_computer_whose_gateway_is_lost_says_how_to_go_on() {
+        assert_eq!(
+            lost("atlas").to_string(),
+            "this device belongs to atlas, which doesn't answer\n  Try: meh setup reset, to leave it, and then this again"
         );
     }
 
