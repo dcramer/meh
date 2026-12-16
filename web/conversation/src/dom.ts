@@ -120,3 +120,9 @@ export function make<K extends keyof SVGElementTagNameMap>(tag: K, attributes: R
   for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
   return node;
 }
+
+export function inUse(node: Element): boolean {
+  if (node.contains(document.activeElement)) return true;
+  const selection = getSelection();
+  return !!selection && !selection.isCollapsed && selection.containsNode(node, true);
+}

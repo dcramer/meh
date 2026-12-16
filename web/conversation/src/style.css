@@ -89,33 +89,43 @@ header p { margin-top: 4px; color: var(--quiet); font-size: 13px; line-height: 1
 .aloud { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 .log { padding-top: 24px; }
-.turn { contain: layout style; padding-bottom: 24px; }
-.entry { position: relative; padding-bottom: 20px; }
-.agent:has(+ .work) { padding-bottom: 6px; }
+.turn { contain: layout style; padding-bottom: 28px; }
+.entry { position: relative; padding-bottom: 14px; }
+.you { padding-bottom: 24px; }
+.agent + .you, .did + .you { padding-top: 10px; }
+.past .what { color: var(--yours); }
 .when { position: absolute; z-index: 1; right: 0; bottom: 100%; display: flex; align-items: center; gap: 4px; height: 20px; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; opacity: 0; transition: opacity var(--quick); }
 .entry:hover > .when, .when:focus-within { opacity: 1; }
 .what { display: flex; flex-direction: column; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
 .words { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .words:empty { display: none; }
 .from { font-size: 12px; color: var(--quiet); }
-.you .what { color: var(--yours); background: var(--raise); border-radius: 10px; padding: 8px var(--bleed); margin: 0 calc(-1 * var(--bleed)); gap: 8px; width: fit-content; max-width: calc(100% + 2 * var(--bleed)); }
+.you .what { color: var(--text); background: var(--raise); border-radius: 12px; padding: 8px var(--bleed); margin: 0 calc(-1 * var(--bleed)) 0 auto; gap: 8px; width: fit-content; max-width: 80%; }
 .you .code { background: var(--raise-2); }
 .words.cut { max-height: calc(12 * 1.6em); overflow: hidden; }
 .what > .link { font-size: 13px; color: var(--quiet); align-self: flex-start; }
 
-.line { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 8px; font-size: 13px; line-height: 1.55; color: var(--quiet); overflow-wrap: anywhere; padding-bottom: 12px; }
+.line { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 8px; font-size: 13px; line-height: 1.55; color: var(--quiet); overflow-wrap: anywhere; }
 .line .mark { display: flex; padding-top: 3px; }
 .line .button { height: 26px; margin: -3px 0 -3px 6px; }
 .line .code { margin-top: 8px; }
 
-.work { padding: 4px 0; margin-bottom: 10px; font-variant-numeric: tabular-nums; }
-.work:not(.going) { display: block; }
-.work:not(.going) > .mark { display: none; }
-.work.going.open { position: sticky; top: 0; z-index: 1; background: var(--ink); }
-.work > div, .work > div > span:first-child { display: flex; flex-wrap: wrap; gap: 2px 16px; }
-.show-work { white-space: nowrap; }
-.work ~ .agent .what { color: var(--yours); }
-.latest-said > div { min-height: 1.55em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.act, .step-line { font-size: 13px; line-height: 1.55; color: var(--quiet); border-radius: 4px; }
+.act { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; vertical-align: top; }
+:is(.act, .step-line):hover:enabled { color: var(--text); }
+:is(.act, .step-line):disabled { cursor: default; }
+:is(.act, .step-line):disabled > .is-opens { display: none; }
+.is-opens { stroke: currentColor; opacity: 0.7; transition: rotate var(--quick) var(--curve); }
+[aria-expanded="true"] > .is-opens { rotate: 90deg; }
+.act code, .step-line code { font-size: 12px; color: inherit; }
+.now-line { font-variant-numeric: tabular-nums; }
+.now-line .act > span:first-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.made { display: flex; flex-wrap: wrap; gap: 8px; margin-left: calc(-1 * var(--bleed)); font-size: 13px; line-height: 20px; font-variant-numeric: tabular-nums; }
+.made button { display: flex; flex-wrap: wrap; gap: 0 12px; padding: 7px var(--bleed); border-radius: 8px; background: var(--raise); color: var(--quiet); }
+.made button:hover { background: var(--raise-2); }
+.made code { font-size: 12px; }
+.made .verb { color: var(--text); }
 
 .icon { flex: none; fill: none; stroke: var(--faint); stroke-linecap: round; stroke-linejoin: round; }
 .icon.is-failed { stroke: var(--failed); }
@@ -124,6 +134,9 @@ header p { margin-top: 4px; color: var(--quiet); font-size: 13px; line-height: 1
 
 code { font-family: var(--mono); font-size: 13px; }
 .line code { font-size: 12px; color: var(--code); }
+.words :not(pre) > code { padding: 1px 5px; border-radius: 4px; background: var(--raise-2); color: var(--text); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.words .link > code { padding: 0; background: none; }
+.words .md > :is(p, ul, ol, h2, h3, h4, h5, h6, blockquote) { max-width: 650px; }
 strong { font-weight: 600; color: var(--text); }
 .added { color: var(--added); }
 .removed { color: var(--removed); }
@@ -167,16 +180,15 @@ th { font-weight: 600; color: var(--quiet); }
 @media (hover: none) { .codebox > .copy { position: static; display: block; margin: 6px 0 0 auto; opacity: 1; } }
 
 .steps { list-style: none; display: flex; flex-direction: column; gap: 4px; }
-.step-line { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; width: 100%; border-radius: 4px; }
-.step-line:disabled { cursor: default; }
-.step-line:hover:enabled { color: var(--text); }
-.step-line:not([hidden]) + .steps:not(:empty) { margin-top: 4px; }
+.step-line { display: flex; align-items: center; gap: 6px; max-width: 100%; }
+.steps .step-line { width: 100%; }
+.step-line .took { margin-left: auto; padding-left: 10px; }
+.step-line:not([hidden]) + .steps:not(:empty) { margin-top: 6px; padding-left: 14px; }
 .said { min-width: 0; }
 .took { flex: none; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
 .steps .step-line:not([aria-expanded="true"]) .said { display: flex; white-space: pre; overflow: hidden; }
 .steps .said code { overflow: hidden; text-overflow: ellipsis; min-width: 4ch; }
-.steps .now { color: var(--code); }
-.output { margin: 6px 0 8px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.output { font-size: 13px; margin: 6px 0 8px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .output .code { max-height: 420px; font-size: 12px; line-height: 1.55; margin-top: 0; }
 .output .codebox + .link { display: block; margin-top: 6px; }
 

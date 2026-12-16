@@ -7,17 +7,17 @@ const folder = process.argv[2] ?? "dist/shots";
 const wanted = process.argv[3];
 await mkdir(folder, { recursive: true });
 
-const press = (words: string) => `[...document.querySelectorAll("button")].filter((b) => b.textContent.includes(${JSON.stringify(words)}) && !b.disabled).forEach((b) => b.click());`;
+const unfold = `document.querySelectorAll(".fold .act:enabled").forEach((b) => b.click());`;
 const half = "The limiter works, with **one catch**: behind the proxy every request has the same IP, so I read `X-Forwarded-For` instead.\n\n```ts\nconst ip = request.hea";
 
 const SHOTS: { name: string; scene: string; height: number; do?: string; inset?: number }[] = [
   { name: "running", scene: "running", height: 760, do: `meh.live({ live: "thinking" })` },
-  { name: "watching", scene: "running", height: 860, do: `${press("Show work")} meh.live(${JSON.stringify({ live: "text", message: "live1", append: half })})` },
+  { name: "watching", scene: "running", height: 860, do: `meh.live(${JSON.stringify({ live: "text", message: "live1", append: half })})` },
   { name: "delegated", scene: "delegated", height: 760 },
   { name: "quiet", scene: "quiet", height: 560 },
   { name: "finished", scene: "finished", height: 900 },
-  { name: "opened", scene: "finished", height: 1000, do: press("Show work") },
-  { name: "steps", scene: "failure", height: 1100, do: `${press("Show work")} document.querySelectorAll(".step-line").forEach((b) => b.click()); document.querySelectorAll(".steps .step-line").forEach((b) => b.click())` },
+  { name: "opened", scene: "finished", height: 1000, do: unfold },
+  { name: "steps", scene: "failure", height: 1100, do: `${unfold} document.querySelectorAll(".step-line").forEach((b) => b.click()); document.querySelectorAll(".steps .step-line").forEach((b) => b.click())` },
   { name: "question", scene: "question", height: 760 },
   { name: "failure", scene: "failure", height: 560 },
   { name: "queue", scene: "queue", height: 900, inset: 96 },

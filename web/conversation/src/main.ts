@@ -93,6 +93,7 @@ const conversation = new Conversation({
     return agentName(names, summary?.profile ?? "");
   },
   keep: (node, change, isGrowing) => scroll.keep(node, change, isGrowing),
+  reading: (node) => scroll.isReading(node),
   look: (pictures, at, from) => viewer.look(pictures, at, from),
 });
 

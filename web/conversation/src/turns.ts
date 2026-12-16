@@ -131,9 +131,10 @@ export class Turns {
       case "asked": {
         const { id, question, choices, pick } = event;
         this.#dropQuestions();
-        const asked = this.#say({ key: id, is: "question", id, question, choices, pick, answer: "open" }, at);
+        const asked = this.#say({ key: id, is: "question", id, question, choices, pick, answer: "open", workedMs: 0, steps: 0 }, at);
         this.#questions.set(id, asked);
         this.#stopClock(asked.turn, at);
+        Object.assign(asked.item, { workedMs: asked.turn.workedMs, steps: asked.turn.steps });
         break;
       }
       case "answered": {
@@ -359,26 +360,17 @@ export class Turns {
     const took = event.status === "running" || began === null ? null : at - began;
     const step: PlacedStep = { ...what, seq, began, took };
     this.#startClock(turn, at);
-    const show = (group: ItemOf<"steps">) => {
-      for (const other of this.#groups.values()) {
-        if (other.latest === (other === group)) continue;
-        other.latest = other === group;
-        this.#touch(turn, other);
-      }
-    };
     if (known) {
-      if (this.#groups.get(known.group.helper) === known.group) show(known.group);
       known.group.steps[known.at] = step;
       this.#touch(turn, known.group);
     } else {
       const helper = event.helper ?? null;
       let group = this.#groups.get(helper);
       if (!group) {
-        group = this.#push(turn, { key: String(seq), is: "steps", helper, steps: [], latest: false }, at).item;
+        group = this.#push(turn, { key: String(seq), is: "steps", helper, steps: [] }, at).item;
         this.#groups.set(helper, group);
       }
       this.#steps.set(event.id, { group, at: group.steps.push(step) - 1 });
-      show(group);
       turn.steps++;
       this.#touch(turn, group);
     }
@@ -427,10 +419,6 @@ export class Turns {
   }
 
   #endStepGroups() {
-    for (const group of this.#groups.values()) {
-      group.latest = false;
-      group.rev++;
-    }
     this.#groups.clear();
   }
 

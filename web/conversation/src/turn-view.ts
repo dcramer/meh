@@ -1,12 +1,13 @@
-import { el, patch, setIcon } from "./dom.ts";
+import { el, icon, inUse, patch, setIcon } from "./dom.ts";
 import { GalleryView } from "./gallery.ts";
 import { CardView, type ItemView, LineView, PlanView, type ViewContext, drawParts } from "./item-view.ts";
-import { type Item, type Turn, parts } from "./items.ts";
+import { type Item, type ItemOf, type Stretch, type Turn, isRunning, lead, runningNow, stretches } from "./items.ts";
 import { drawSaid } from "./markdown-view.ts";
 import { MessageView } from "./message-view.ts";
 import { arrive } from "./motion.ts";
 import { QuestionView } from "./question.ts";
 import { StepsView } from "./step-view.ts";
+import { spent } from "./time.ts";
 import * as words from "./words.ts";
 
 type Drawn = { view: ItemView; rev: number };
@@ -17,8 +18,10 @@ export class TurnView {
   nodes: HTMLElement[] = [];
   #context: ViewContext;
   #items = new Map<string, Drawn>();
-  #line: WorkLine | null = null;
-  #latest: HTMLElement | null = null;
+  #folds = new Map<string, Fold>();
+  #going = new Set<string>();
+  #now: NowLine | null = null;
+  #made: HTMLElement | null = null;
   #rev = -1;
   #fresh: ItemView[] = [];
 
@@ -26,10 +29,6 @@ export class TurnView {
     this.turn = turn;
     this.#context = context;
     this.el = el("section", { class: "turn", key: turn.key });
-  }
-
-  get #key() {
-    return `work ${this.turn.key}`;
   }
 
   get question(): QuestionView | null {
@@ -48,12 +47,8 @@ export class TurnView {
   }
 
   tick(now: number) {
-    this.#line?.tick(now);
+    this.#now?.tick(now);
     for (const { view } of this.#items.values()) view.tick?.(now);
-  }
-
-  setMood() {
-    this.#line?.tick(Date.now());
   }
 
   rename() {
@@ -67,27 +62,46 @@ export class TurnView {
     this.#fresh = [];
   }
 
-  #toggle() {
+  #toggle(fold: Fold, key: string) {
     const { opened, keep } = this.#context;
-    keep(this.#line!.el, () => {
-      if (!opened.delete(this.#key)) opened.add(this.#key);
+    keep(fold.el, () => {
+      if (!opened.delete(key)) opened.add(key);
       this.#draw(false);
-    }, this.turn.workingSince !== null);
+    });
   }
 
   #draw(news: boolean) {
     const { turn } = this;
-    const { above, subthreads, work } = parts(turn);
-    const open = work.length > 0 && this.#context.opened.has(this.#key);
-    const nodes = above.map((item) => this.#item(item, news));
-    if (turn.begun) {
-      this.#line ??= new WorkLine(this.#context, () => this.#toggle());
-      this.#line.show(turn, work.length > 0, open);
-      nodes.push(this.#line.el);
-      if (!open && turn.workingSince !== null) nodes.push(this.#drawLatest());
-      for (const item of open ? work : subthreads) nodes.push(this.#item(item, news));
+    const { opened, reading } = this.#context;
+    const nodes = lead(turn).map((item) => this.#item(item, news));
+    const all = stretches(turn);
+    const isOver = !!all.length && all.every((stretch) => stretch.settled);
+    const folds = new Set<string>();
+    for (const stretch of all) {
+      const key = `work ${stretch.key}`;
+      if (!stretch.settled) this.#going.add(key);
+      else if (this.#going.delete(key) && (reading(this.el) || inUse(this.el))) opened.add(key);
+      const open = !stretch.settled || opened.has(key);
+      if (stretch.settled && (stretch.work.size || turn.quiet)) {
+        nodes.push(this.#fold(key, stretch, open));
+        folds.add(key);
+      }
+      for (const item of stretch.items) {
+        if (!open && stretch.work.has(item)) continue;
+        if (isOver && item === lastWord(turn, all)) nodes.push(...this.#drawMade(news));
+        const node = this.#item(item, news);
+        node.classList.toggle("past", stretch.work.has(item));
+        nodes.push(node);
+      }
     }
-    this.nodes = nodes.filter((node) => node !== this.#line?.el && node !== this.#latest);
+    if (isOver && !lastWord(turn, all)) nodes.push(...this.#drawMade(news));
+    const isHeld = turn.state === "paused" && turn.items.some((item) => item.is === "pause" && !item.over);
+    if (turn.begun && !isOver && !isHeld) {
+      this.#now ??= new NowLine(this.#context, () => this.#openRunning());
+      this.#now.show(turn);
+      nodes.push(this.#now.el);
+    }
+    this.nodes = nodes.filter((node) => node !== this.#now?.el);
 
     const keep = new Set(nodes);
     for (const [key, { view }] of this.#items) {
@@ -96,7 +110,12 @@ export class TurnView {
       view.el.remove();
       this.#items.delete(key);
     }
-    if (this.#latest && !keep.has(this.#latest)) this.#latest.remove();
+    for (const [key, fold] of this.#folds) {
+      if (folds.has(key)) continue;
+      fold.el.remove();
+      this.#folds.delete(key);
+    }
+    for (const node of [this.#now?.el, this.#made]) if (node && !keep.has(node)) node.remove();
     let at = this.el.firstElementChild;
     for (const node of nodes) {
       if (node === at) at = at.nextElementSibling;
@@ -104,11 +123,44 @@ export class TurnView {
     }
   }
 
-  #drawLatest(): HTMLElement {
-    this.#latest ??= el("div", { class: "entry line latest-said" }, el("span", { class: "mark" }), el("div"));
-    const said = words.latest(this.turn);
-    if (said) patch(this.#latest.lastElementChild!, drawParts(said, this.#context.send));
-    return this.#latest;
+  #fold(key: string, stretch: Stretch, open: boolean): HTMLElement {
+    let fold = this.#folds.get(key);
+    if (!fold) {
+      const made: Fold = new Fold(this.#context, () => this.#toggle(made, key));
+      this.#folds.set(key, (fold = made));
+    }
+    fold.show(this.turn.quiet ? words.nothingForYou(this.turn) : words.worked(stretch), stretch.work.size > 0, open);
+    return fold.el;
+  }
+
+  #openRunning() {
+    const group = runningNow(this.turn);
+    if (!group) return;
+    const { opened, keep } = this.#context;
+    keep(this.#now!.el, () => {
+      opened.add(`steps ${group.key}`);
+      const running = group.steps.filter(isRunning);
+      if (running.length === 1) opened.add(`step ${running[0]!.id}`);
+      this.#items.get(group.key)?.view.update(group, this.turn);
+      this.#now!.show(this.turn);
+    }, true);
+  }
+
+  #drawMade(news: boolean): HTMLElement[] {
+    const { turn } = this;
+    const { send } = this.#context;
+    const all = turn.quiet ? [] : words.made(turn);
+    if (!all.length) return [];
+    const open = ({ opens }: words.Made) => {
+      if (opens === "changes") send({ call: "openPanel", name: "changes", detail: "" });
+      else if (opens === "pr") send({ call: "openLink", url: turn.pr!.url });
+      else for (const item of turn.items) if (item.is === "subthread") send({ call: "openPanel", name: "thread", detail: item.thread });
+    };
+    if (!this.#made?.isConnected) this.#made = el("div", { class: `entry made${news ? " arrives" : ""}` });
+    this.#made!.replaceChildren(...all.map((one) =>
+      el("button", { title: one.about, onclick: () => open(one) }, el("span", {}, ...drawParts(one.said, send)), one.verb && el("span", { class: "verb" }, one.verb)),
+    ));
+    return [this.#made!];
   }
 
   #item(item: Item, news: boolean): HTMLElement {
@@ -121,7 +173,7 @@ export class TurnView {
     const view = this.#create(item);
     this.#items.set(item.key, { view, rev: item.rev });
     if (view.placed) this.#fresh.push(view);
-    if (news && (item.is === "question" || item.is === "reply" || (item === this.turn.answer && this.turn.state === "done"))) arrive(view.el);
+    if (news && (item.is === "question" || item.is === "reply")) arrive(view.el);
     return view.el;
   }
 
@@ -148,49 +200,67 @@ export class TurnView {
   }
 }
 
-class WorkLine {
+function lastWord(turn: Turn, all: Stretch[]): Item | null {
+  const last = all.at(-1)?.items.at(-1);
+  return last && (last === turn.end || (last.is === "question" && last.answer === "open")) ? last : null;
+}
+
+class Fold {
+  readonly el: HTMLElement;
+  #context: ViewContext;
+  #said = el("span");
+  #button: HTMLButtonElement;
+
+  constructor(context: ViewContext, toggle: () => void) {
+    this.#context = context;
+    this.#button = el("button", { class: "act", onclick: toggle }, this.#said, icon("opens"));
+    this.el = el("div", { class: "entry fold" }, this.#button);
+  }
+
+  show(said: string, canOpen: boolean, open: boolean) {
+    this.#button.disabled = !canOpen;
+    if (canOpen) this.#button.setAttribute("aria-expanded", String(open));
+    else this.#button.removeAttribute("aria-expanded");
+    this.el.classList.toggle("open", open);
+    patch(this.#said, drawSaid(said, this.#context.send));
+  }
+}
+
+class NowLine {
   readonly el: HTMLElement;
   #context: ViewContext;
   #mark = el("span", { class: "mark" });
   #said = el("span");
+  #time = el("span", { class: "took" });
   #button: HTMLButtonElement;
   #turn: Turn | null = null;
+  #steps: ItemOf<"steps">["steps"] = [];
 
-  constructor(context: ViewContext, toggle: () => void) {
+  constructor(context: ViewContext, open: () => void) {
     this.#context = context;
-    this.#button = el("button", { class: "link show-work", onclick: toggle });
-    this.el = el("div", { class: "entry line work" }, this.#mark, el("div", {}, this.#said, this.#button));
+    this.#button = el("button", { class: "act", onclick: open }, this.#said, this.#time, icon("opens"));
+    this.el = el("div", { class: "entry line now-line" }, this.#mark, this.#button);
   }
 
-  show(turn: Turn, canOpen: boolean, open: boolean) {
+  show(turn: Turn) {
     this.#turn = turn;
-    const done = turn.state === "done";
-    this.el.classList.toggle("going", !done);
-    this.el.classList.toggle("open", open);
-    this.#button.hidden = !canOpen;
-    this.#button.textContent = open ? "Hide work" : "Show work";
-    this.#button.setAttribute("aria-expanded", String(open));
-    setIcon(this.#mark, done ? null : turn.state === "paused" ? "paused" : turn.workingSince === null ? "wait" : "running");
-    if (!done) return this.tick(Date.now());
-    patch(this.#said, turn.quiet ? [el("span", {}, ...drawSaid(words.nothingForYou(turn), this.#context.send))] : words.facts(turn).map((fact) => this.#draw(fact, turn)));
-  }
-
-  #draw({ said, opens, about }: words.Fact, turn: Turn): HTMLElement {
-    const { send } = this.#context;
-    const shown = drawParts(said, send);
-    if (!opens) return el("span", {}, ...shown);
-    const open = () => {
-      if (opens === "changes") send({ call: "openPanel", name: "changes", detail: "" });
-      else if (opens === "pr") send({ call: "openLink", url: turn.pr!.url });
-      else for (const item of turn.items) if (item.is === "subthread") send({ call: "openPanel", name: "thread", detail: item.thread });
-    };
-    return el("button", { class: "link", ...(about && { title: about }), onclick: open }, ...shown);
+    const group = runningNow(turn);
+    this.#steps = group && !this.#context.opened.has(`steps ${group.key}`) ? group.steps.filter(isRunning) : [];
+    this.#button.disabled = !this.#steps.length;
+    setIcon(this.#mark, turn.state === "paused" ? "paused" : turn.workingSince === null ? "wait" : "running");
+    this.tick(Date.now());
   }
 
   tick(now: number) {
-    if (!this.#turn || this.#turn.state === "done") return;
-    const said = words.status(this.#turn, this.#context.mood, now);
-    if (this.#said.textContent !== said) patch(this.#said, [said]);
+    if (!this.#turn) return;
+    const { mood, send } = this.#context;
+    const [first] = this.#steps;
+    const isTold = !!first && !mood.trouble;
+    const began = isTold ? Math.min(...this.#steps.map((step) => step.began ?? now)) : now;
+    const time = now - began >= 1000 ? spent(now - began) : "";
+    if (this.#time.textContent !== time) this.#time.textContent = time;
+    const said = !isTold ? [words.status(this.#turn, mood, now)] : this.#steps.length === 1 ? words.stepLine(first) : words.stepsSentence(this.#steps, null);
+    patch(this.#said, drawParts(said, send));
   }
 }
 
@@ -201,6 +271,8 @@ export function guess(turn: Turn, width: number): number {
       if (block.type !== "text") return sum + 260;
       return sum + 24 * Math.ceil(block.text.length / across) + 14 * (block.text.split("\n").length - 1);
     }, 20) : item.is === "gallery" ? 240 : item.is === "card" ? 300 : item.is === "question" ? 220 : 40;
-  const { above, subthreads } = parts(turn);
-  return [...above, ...subthreads].reduce((sum, item) => sum + text(item), (turn.begun ? 40 : 0) + 24);
+  const all = stretches(turn);
+  const shown = [...lead(turn), ...all.flatMap(({ items, work }) => items.filter((item) => !work.has(item)))];
+  const folds = all.filter(({ work }) => work.size).length;
+  return shown.reduce((sum, item) => sum + text(item), 40 * folds + (turn.files.size || turn.pr ? 48 : 0) + 40);
 }

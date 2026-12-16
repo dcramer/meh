@@ -10,11 +10,11 @@ export type Item = { key: string; at: number; rev: number } & (
   | { is: "message"; from: "you" | "thread"; content: Placed[]; duringWork: boolean }
   | { is: "said"; content: Placed[]; live: boolean }
   | { is: "reply"; content: Placed[] }
-  | { is: "steps"; helper: string | null; steps: PlacedStep[]; latest: boolean }
+  | { is: "steps"; helper: string | null; steps: PlacedStep[] }
   | { is: "plan"; items: PlanItem[] }
   | { is: "gallery"; pictures: Picture[] }
   | { is: "card"; placed: Placed; by: Step | string }
-  | { is: "question"; id: Id; question: string; choices: string[]; pick: number | null; answer: Answer | "open" | "dropped" }
+  | { is: "question"; id: Id; question: string; choices: string[]; pick: number | null; answer: Answer | "open" | "dropped"; workedMs: number; steps: number }
   | { is: "subthread"; thread: Id; title: string; finished: boolean }
   | { is: "pause"; window: string; until: number; auto: boolean; signIn?: string; resumed: number | null; over: boolean }
   | { is: "pr"; pr: PullRequest; note: string; seq: number; canAct: boolean }
@@ -84,26 +84,53 @@ export function needsFix(pr: PullRequest): boolean {
   return open && (pr.checks === "failing" || pr.changes_requested);
 }
 
-export interface Parts {
-  above: Item[];
-  subthreads: Item[];
-  work: Item[];
+export interface Stretch {
+  key: string;
+  settled: boolean;
+  items: Item[];
+  work: Set<Item>;
+  workedMs: number;
+  steps: number;
 }
 
-export function parts(turn: Turn): Parts {
-  const { items, answer, end } = turn;
-  if (!turn.begun) return { above: items, subthreads: [], work: [] };
-  const isDone = turn.state === "done";
+export function lead({ items, begun, leadCount, quiet }: Turn): Item[] {
+  if (!begun) return items;
   const isNews = (item: Item) => item.is === "pr" || item.is === "quiet";
-  const lead = items.slice(0, turn.leadCount).filter((item) => !turn.quiet || !isNews(item));
-  const rest = items.slice(turn.leadCount);
-  const isAnswer = (item: Item) => isDone && !turn.quiet && item === answer;
-  const isShown = (item: Item) => isTalk(item) || isMade(item);
-  const above = isDone
-    ? [...lead, ...rest.filter((item) => isTalk(item) || isAnswer(item)), ...rest.filter(isMade), ...(end ? [end] : [])]
-    : [...lead, ...rest.filter(isShown)];
-  const shown = new Set(above);
-  const work = rest.filter((item) => !shown.has(item) && item !== end && !(turn.quiet && item === answer));
-  const subthreads = work.filter((item) => item.is === "subthread" && (!isDone || !item.finished));
-  return { above, subthreads, work };
+  return items.slice(0, leadCount).filter((item) => !quiet || !isNews(item));
+}
+
+export function stretches(turn: Turn): Stretch[] {
+  if (!turn.begun) return [];
+  const found: Stretch[] = [];
+  let items: Item[] = [];
+  let before = { workedMs: 0, steps: 0 };
+  const end = (settled: boolean, { workedMs, steps }: { workedMs: number; steps: number }) => {
+    const key = found.length ? `${turn.key} ${found.length + 1}` : turn.key;
+    const spent = { workedMs: workedMs - before.workedMs, steps: steps - before.steps };
+    found.push({ key, settled, ...(settled ? settle(turn, items) : { items, work: new Set() }), ...spent });
+    before = { workedMs, steps };
+    items = [];
+  };
+  for (const item of turn.items.slice(turn.leadCount)) {
+    items.push(item);
+    if (item.is === "question") end(true, item);
+  }
+  if (items.length || !found.length) end(turn.state === "done", turn);
+  return found;
+}
+
+function settle(turn: Turn, items: Item[]): Pick<Stretch, "items" | "work"> {
+  const isLast = (item: Item) => item.is === "question" || item === turn.end;
+  const answer = turn.quiet || items.some((item) => item.is === "reply") ? null : items.findLast((item) => item.is === "said");
+  const said = turn.quiet ? items.filter((item) => item !== turn.answer) : items;
+  const stays = (item: Item) => isTalk(item) || isMade(item) || isLast(item) || item === answer || (item.is === "subthread" && !item.finished);
+  return {
+    items: [...said.filter((item) => !isMade(item) && !isLast(item)), ...said.filter(isMade), ...said.filter(isLast)],
+    work: new Set(said.filter((item) => !stays(item))),
+  };
+}
+
+export function runningNow(turn: Turn): ItemOf<"steps"> | null {
+  if (turn.state !== "running") return null;
+  return turn.items.findLast((item): item is ItemOf<"steps"> => item.is === "steps" && !item.helper && item.steps.some(isRunning)) ?? null;
 }

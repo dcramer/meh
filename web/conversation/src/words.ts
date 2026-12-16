@@ -1,5 +1,5 @@
 import type { Names } from "./bridge.ts";
-import { type Answer, type ItemOf, type Picture, type PlacedStep, type Turn, elapsed, isRunning } from "./items.ts";
+import { type Answer, type ItemOf, type Picture, type PlacedStep, type Stretch, type Turn, elapsed, isRunning } from "./items.ts";
 import type { Action, ModelChoice, PlanItem, PullRequest, Step, Summary, Wait } from "./proto.ts";
 import { clockOn, count, duration, spent } from "./time.ts";
 
@@ -45,27 +45,29 @@ export function stepsSentence(steps: PlacedStep[], helper: string | null): Part[
   const settled = steps.filter((step) => !isRunning(step));
   if (helper && !steps.length) return ["A helper, ", { said: helper }, "."];
   const parts = listed([...clauses(settled, 1), ...clauses(running, 0)]);
-  parts.push(".", ...ending(steps));
+  const end = ending(steps).filter(Boolean);
+  if (end.length) parts.push(".", ...end);
   if (helper) parts.unshift("A helper, ", { said: helper }, ", ");
   return capitalised(parts);
 }
 
-export type Fact = { said: Part[]; opens?: "changes" | "pr" | "subthread"; about?: string };
+export function worked({ items, workedMs, steps }: Stretch): string {
+  const failed = items.flatMap((item) => (item.is === "steps" ? item.steps : [])).filter(isTrouble).length;
+  const time = workedMs < 1000 ? "less than 1s" : spent(workedMs);
+  return [`Worked for ${time}`, steps ? count(steps, "step") : "", failed ? `${failed} failed` : ""].filter(Boolean).join(", ");
+}
 
-export function facts(turn: Turn): Fact[] {
-  const time = elapsed(turn, 0);
-  const steps = turn.items.flatMap((item) => (item.is === "steps" ? item.steps : []));
+export type Made = { said: Part[]; opens: "changes" | "pr" | "subthread"; about: string; verb?: string };
+
+export function made(turn: Turn): Made[] {
   const subthreads = turn.items.filter((item) => item.is === "subthread");
-  const failed = steps.filter(isTrouble).length;
   const files = [...turn.files.entries()].filter(([, { added, removed }]) => added || removed);
   const { pr } = turn;
+  const name = pr && `${{ draft: "draft ", open: "", merged: "merged ", closed: "closed " }[pr.state]}#${pr.number}`;
   return [
-    { said: [time < 1000 ? "under 1s" : spent(time)] },
-    ...(files.length ? [{ said: [files.length === 1 ? file(files[0]![0]) : count(files.length, "file"), ...lines(files.map(([, change]) => change))], opens: "changes" as const, about: "Open everything that changed" }] : []),
-    ...(failed ? [{ said: [`${count(failed, "step")} failed`] }] : []),
-    ...(pr ? standing(pr).map((said) => ({ said: [said] })) : []),
-    ...(pr ? [{ said: [{ draft: "draft ", open: "", merged: "merged ", closed: "closed " }[pr.state] + `#${pr.number}`], opens: "pr" as const, about: pr.url }] : []),
-    ...(subthreads.length ? [{ said: [count(subthreads.length, "subthread")], ...(subthreads.length === 1 && { opens: "subthread" as const, about: subthreads[0]!.title }) }] : []),
+    ...(files.length ? [{ said: [files.length === 1 ? file(files[0]![0]) : count(files.length, "file"), ...lines(files.map(([, change]) => change))], opens: "changes" as const, about: "Open everything that changed", verb: "Open changes" }] : []),
+    ...(pr && name ? [{ said: [[initial(name), ...standing(pr)].join(", ")], opens: "pr" as const, about: pr.url }] : []),
+    ...(subthreads.length ? [{ said: [count(subthreads.length, "subthread")], opens: "subthread" as const, about: subthreads.map(({ title }) => title).join(", ") }] : []),
   ];
 }
 
@@ -82,47 +84,6 @@ export function nothingForYou(turn: Turn): string {
   if (since < 60_000) return `${said} Nothing needed you.`;
   const lower = /^[A-Z][a-z]/.test(said) ? said.charAt(0).toLowerCase() + said.slice(1) : said;
   return `${initial(duration(since))} later: ${lower} Nothing needed you.`;
-}
-
-export function latest(turn: Turn): Part[] | null {
-  const since = turn.items.slice(turn.items.findLastIndex((item) => item.is === "reply") + 1);
-  for (const item of since.toReversed()) {
-    if (item.is !== "said") continue;
-    const text = item.content.map(({ block }) => (block.type === "text" ? block.text : "")).join("\n\n");
-    const sentence = lastSentence(text, item.live);
-    if (sentence) return [{ said: sentence }];
-  }
-  const step = since.findLast((item) => item.is === "steps")?.steps.at(-1);
-  return step ? stepLine(step) : null;
-}
-
-export function lastSentence(text: string, live: boolean): string | null {
-  const paragraphs = prose(text);
-  if (live) {
-    const going = sentences(paragraphs.pop() ?? "");
-    if (!/\s$/.test(text)) going.pop();
-    if (going.length) return going.at(-1)!;
-  }
-  return sentences(paragraphs.findLast((said) => said.trim()) ?? "").at(-1) ?? null;
-}
-
-const sentences = (said: string): string[] =>
-  (said.match(/.+?(?:[.!?…]["'”’)*_`]*(?=\s|$)|$)/g) ?? []).map((one) => one.trim()).filter(Boolean);
-
-function prose(text: string): string[] {
-  const out = [""];
-  let code = false;
-  for (const line of text.split("\n")) {
-    const fence = /^\s*(?:```|~~~)/.test(line);
-    if (fence) code = !code;
-    if (fence || code || !line.trim() || /^\s*(?:\||[-*_]{3,}\s*$)/.test(line)) out.push("");
-    else {
-      const said = line.replace(/^\s*(?:#{1,6}\s+|>\s?|(?:[-*+]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s+)?)/, "");
-      if (said === line) out.push(`${out.pop()} ${line}`);
-      else out.push(said);
-    }
-  }
-  return out;
 }
 
 function clauses(steps: Step[], tense: 0 | 1): Part[][] {
@@ -318,16 +279,11 @@ export interface Mood {
 }
 
 export function status(turn: Turn, mood: Mood, now: number): string {
-  if (turn.state === "paused") {
-    const pause = turn.items.findLast((item) => item.is === "pause");
-    if (!pause || pause.over) return "Starting again.";
-    if (pause.signIn) return "Waiting for you to sign in.";
-    return pause.auto ? `Waiting for a limit until ${clockOn(pause.until, now)}.` : "Paused by a limit.";
-  }
-  const facts = [turn.steps ? count(turn.steps, "step") : "", turn.plan ? progress(turn.plan.items) : ""].filter(Boolean);
+  if (turn.state === "paused") return "Starting again.";
   const what = turn.workingSince === null ? "Waiting for your answer" : `Working for ${spent(elapsed(turn, now))}`;
+  const plan = turn.plan ? `, ${progress(turn.plan.items)}` : "";
   const more = mood.trouble || (mood.thinking ? "Thinking." : "");
-  return `${[what, ...facts].join(", ")}.${more ? ` ${more}` : ""}`;
+  return `${what}${plan}.${more ? ` ${more}` : ""}`;
 }
 
 export function progress(items: PlanItem[]): string {
@@ -363,17 +319,6 @@ export function stateLine(summary: Summary, times: { created: number | null; sta
   if (summary.failed && summary.pr?.state !== "merged") said.unshift("The last turn failed.");
   if (times.created !== null) said.push(`Started at ${clockOn(times.created, now)}.`);
   return said.join(" ");
-}
-
-export function took(steps: PlacedStep[]): number {
-  let total = 0;
-  let end = -Infinity;
-  for (const { began, took } of steps) {
-    if (began === null || took === null) continue;
-    total += Math.max(0, began + took - Math.max(began, end));
-    end = Math.max(end, began + took);
-  }
-  return total;
 }
 
 function capitalised(parts: Part[]): Part[] {

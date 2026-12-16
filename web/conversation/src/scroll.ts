@@ -37,6 +37,13 @@ export class Scroll {
     return this.#following;
   }
 
+  isReading(node: Element): boolean {
+    if (this.#following) return false;
+    const { top, bottom } = node.getBoundingClientRect();
+    const box = this.#box.getBoundingClientRect();
+    return bottom > box.top && top < box.bottom;
+  }
+
   settle() {
     if (this.#following && this.#viewSize() === this.#settledSize && this.#youWentUp()) this.#follow(false);
     if (this.#following) {

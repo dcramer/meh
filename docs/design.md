@@ -1509,9 +1509,13 @@ with numbers of their own.
   takes the place of `thread_wait`. A pull request's news comes from what mehd already asks GitHub
   once a minute.
 - **Checks** that don't show up within 90 seconds count as none.
-- **Replies** are the conversation. Where the overview has two sets of rules, for replies (RP) and for
-  the transcript (TR), replies decide what you see first, and the transcript is what **Show work**
-  opens. So a running turn's work is closed too (this replaces TR3 and TR4).
+- **Work shows in order, then folds.** While a turn runs, you see what the agent says and does as it
+  comes, and the last line is what it's doing now. When the turn ends, or the agent asks you something,
+  that folds into one line above the answer: "Worked for 4m 12s, 12 steps". If you've scrolled up into
+  it or selected some of it, it stays open. What changed, the pull request and subthreads are buttons
+  under the answer. This replaces the overview's rules for replies (RP) and the transcript (TR) where
+  they differ.
+- **Your messages are on the right,** so you can find them while you scroll.
 - **A turn with nothing for you** ends with the words “Nothing for you.”, which meh asks for when it
   wakes a thread. `mehd` then skips the notification, and the page shows its one line instead. A
   subthread isn't asked, because its last message goes to its parent.

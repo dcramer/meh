@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Names } from "../src/bridge.ts";
-import { type ItemOf, type Turn, needsFix } from "../src/items.ts";
+import { type ItemOf, type Turn, needsFix, stretches } from "../src/items.ts";
 import type { Block, EventKind, PullRequest, Step, Summary } from "../src/proto.ts";
 import { spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
-import { answered, facts, gallery, lastSentence, latest, madeBy, modelChanged, nothingForYou, paused, pullRequest, stateLine, status, stepLine, stepsSentence, testResult, waiting } from "../src/words.ts";
-import { MINUTE, finished, log, replied, said, started, step, turnsOf, words, you } from "./log-of.ts";
+import { answered, gallery, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, stateLine, status, stepLine, stepsSentence, testResult, waiting, worked } from "../src/words.ts";
+import { MINUTE, finished, log, said, started, step, turnsOf, words, you } from "./log-of.ts";
 
 const names: Names = {
   devices: { phone: "your phone" },
@@ -32,7 +32,7 @@ test("the sentence says what the steps did, in the order they started", () => {
       step("2", "search", "refresh_token"),
       step("3", "edit", "src/auth/refresh.rs", { files: [{ path: "src/auth/refresh.rs", added: 18, removed: 6 }] }),
     ),
-    "Read `refresh.rs`, searched for `refresh_token`, edited `refresh.rs` +18 −6.",
+    "Read `refresh.rs`, searched for `refresh_token`, edited `refresh.rs` +18 −6",
   );
 });
 
@@ -40,13 +40,13 @@ test("the same file read twice is one file, and edits to several add up", () => 
   const edit = (id: string, path: string) => step(id, "edit", path, { files: [{ path, added: 2, removed: 1 }] });
   assert.equal(
     sentence(step("1", "read", "a.rs"), step("2", "read", "a.rs"), edit("3", "a.rs"), edit("4", "b.rs"), edit("5", "a.rs")),
-    "Read `a.rs`, edited 2 files +6 −3.",
+    "Read `a.rs`, edited 2 files +6 −3",
   );
 });
 
 test("a command that is still going is in the present tense, until its turn ends", () => {
   const list: EventKind[] = [started, step("1", "read", "a"), step("2", "run", "cargo test", { status: "running" })];
-  assert.equal(sentence(...list), "Read `a`, running `cargo test`.");
+  assert.equal(sentence(...list), "Read `a`, running `cargo test`");
   assert.equal(sentence(...list, finished), "Read `a`, ran `cargo test`. 1 step didn't finish.");
   assert.equal(sentence(started, step("2", "run", "ls", { status: "running" }), finished), "Ran `ls`. It didn't finish.");
 });
@@ -64,20 +64,20 @@ test("a command's exit code is said as it is", () => {
 });
 
 test("a long or many-line command is cut to fit the sentence", () => {
-  assert.equal(sentence(step("1", "run", "cat <<E\nhello\nE")), "Ran `cat <<E…`.");
+  assert.equal(sentence(step("1", "run", "cat <<E\nhello\nE")), "Ran `cat <<E…`");
   assert.ok(sentence(step("1", "run", "x".repeat(500))).length < 100);
 });
 
 test("other tools are named for people, and a description isn't shown as code", () => {
-  assert.equal(sentence(step("1", "other", "bench-tools.refresh")), "Used Bench tools.");
-  assert.equal(sentence(step("1", "other", "Find refresh callers")), "Used “Find refresh callers”.");
-  assert.equal(sentence(step("1", "other", "")), "Used a tool.");
-  assert.equal(sentence(step("1", "other", "linear.get_issue"), step("2", "other", "linear.list_issues")), "Used Linear 2 times.");
+  assert.equal(sentence(step("1", "other", "bench-tools.refresh")), "Used Bench tools");
+  assert.equal(sentence(step("1", "other", "Find refresh callers")), "Used “Find refresh callers”");
+  assert.equal(sentence(step("1", "other", "")), "Used a tool");
+  assert.equal(sentence(step("1", "other", "linear.get_issue"), step("2", "other", "linear.list_issues")), "Used Linear 2 times");
 });
 
 test("a helper's steps are said to be its own", () => {
   const helper = "Find callers";
-  assert.equal(sentence(step("1", "read", "a", { helper }), step("3", "read", "c", { helper })), "A helper, Find callers, read 2 files.");
+  assert.equal(sentence(step("1", "read", "a", { helper }), step("3", "read", "c", { helper })), "A helper, Find callers, read 2 files");
 });
 
 test("a step's own line names files and tools the way people do", () => {
@@ -102,40 +102,40 @@ test("test results are read from what the runner printed", () => {
 const edit = (id: string, path: string) => step(id, "edit", path, { files: [{ path, added: 5, removed: 2 }] });
 const work = [you("a"), started, step("1", "read", "a"), step("2", "read", "b"), edit("3", "a"), edit("4", "b"), step("5", "run", "x"), step("6", "run", "y")];
 
-test("a turn that's going counts its time, its steps and its plan", () => {
+test("a turn that's going says for how long, and how far its plan is", () => {
   const plan: EventKind = { kind: "plan", items: [{ text: "a", status: "done" }, { text: "b", status: "doing" }] };
   const turn = turnsOf(...work).last!;
-  assert.equal(status(turn, calm, MINUTE + 48_000), "Working for 48s, 6 steps.");
+  assert.equal(status(turn, calm, MINUTE + 48_000), "Working for 48s.");
   assert.equal(status(turnsOf(you("a"), started, plan).last!, calm, 2 * MINUTE), "Working for 1m 00s, 1 of 2 done.");
-  assert.equal(status(turn, { ...calm, thinking: true }, 2 * MINUTE), "Working for 1m 00s, 6 steps. Thinking.");
-  assert.equal(status(turn, { ...calm, trouble: "Claude is overloaded. Trying again." }, 2 * MINUTE), "Working for 1m 00s, 6 steps. Claude is overloaded. Trying again.");
+  assert.equal(status(turn, { ...calm, thinking: true }, 2 * MINUTE), "Working for 1m 00s. Thinking.");
+  assert.equal(status(turn, { ...calm, trouble: "Claude is overloaded. Trying again." }, 2 * MINUTE), "Working for 1m 00s. Claude is overloaded. Trying again.");
 });
 
-test("a turn that waits for you or for a limit says that instead", () => {
+test("a turn that waits for you says that instead", () => {
   const asked: EventKind = { kind: "asked", id: "q", question: "Which?", choices: [], pick: null };
   assert.equal(status(turnsOf(you("a"), started, asked).last!, calm, 0), "Waiting for your answer.");
-  const pause: EventKind = { kind: "paused", window: "5-hour", until_ms: at(14, 30), auto_resume: true };
-  assert.equal(status(turnsOf(you("a"), started, pause).last!, calm, today), "Waiting for a limit until 14:30.");
 });
 
-const factsOf = (turn: Turn) => facts(turn).map(({ said }) => words(said));
+const workedOf = (turn: Turn) => stretches(turn).map(worked);
+const madeOf = (turn: Turn) => made(turn).map(({ said }) => words(said));
 
-test("a turn that took no time says so without counting it", () => {
+test("folded work says how long it took, how many steps, and how many failed", () => {
   const turns = new Turns();
   for (const event of log(you("a"), started, said("m"), finished)) turns.apply({ ...event, at_ms: 0 });
-  assert.deepEqual(factsOf(turns.last!), ["under 1s"]);
+  assert.deepEqual(workedOf(turns.last!), ["Worked for less than 1s"]);
+  assert.deepEqual(workedOf(turnsOf(...work, said("m"), finished).last!), ["Worked for 8m 00s, 6 steps"]);
+  assert.deepEqual(workedOf(turnsOf(you("a"), started, step("1", "run", "a", { status: "failed" }), said("m"), finished).last!), ["Worked for 3m 00s, 1 step, 1 failed"]);
 });
 
-test("the facts under a reply are how long it took, what changed, checks, the pull request and subthreads", () => {
-  assert.deepEqual(factsOf(turnsOf(you("a"), started, said("m"), finished).last!), ["2m 00s"]);
+test("under a reply is what changed, the pull request with its checks, and subthreads", () => {
+  assert.deepEqual(madeOf(turnsOf(you("a"), started, said("m"), finished).last!), []);
   const pr: PullRequest = { number: 91, url: "https://x.test/91", state: "draft", checks: "passing", changes_requested: false };
   const sub: EventKind = { kind: "subthread_started", thread: "t", title: "Write a test" };
   const all = turnsOf(...work, sub, { kind: "pr_changed", pr, note: "" }, said("m"), finished).last!;
-  assert.deepEqual(factsOf(all), ["10m 00s", "2 files +10 −4", "checks pass", "draft #91", "1 subthread"]);
-  assert.deepEqual(facts(all).map(({ opens }) => opens ?? null), [null, "changes", null, "pr", "subthread"]);
+  assert.deepEqual(madeOf(all), ["2 files +10 −4", "Draft #91, checks pass", "1 subthread"]);
+  assert.deepEqual(made(all).map(({ opens }) => opens), ["changes", "pr", "subthread"]);
   const merged = turnsOf(you("a"), started, edit("1", "src/a.rs"), { kind: "pr_changed", pr: { ...pr, state: "merged" }, note: "" }, said("m"), finished).last!;
-  assert.deepEqual(factsOf(merged), ["4m 00s", "`a.rs` +5 −2", "merged #91"]);
-  assert.deepEqual(factsOf(turnsOf(you("a"), started, step("1", "run", "a", { status: "failed" }), said("m"), finished).last!), ["3m 00s", "1 step failed"]);
+  assert.deepEqual(madeOf(merged), ["`a.rs` +5 −2", "Merged #91"]);
 });
 
 test("a turn with nothing for you says what woke it, and how long after the last one", () => {
@@ -145,30 +145,6 @@ test("a turn with nothing for you says what woke it, and how long after the last
   };
   assert.equal(woken(), "Checks on #91 passed. Nothing needed you.");
   assert.equal(woken(you("a"), started, said("m"), finished), "2 minutes later: checks on #91 passed. Nothing needed you.");
-});
-
-test("the latest sentence is the last one that's finished", () => {
-  const live = (text: string) => lastSentence(text, true);
-  assert.equal(live("The limiter uses"), null);
-  assert.equal(live("The limiter uses Redis."), null);
-  assert.equal(live("The limiter uses Redis. I'll"), "The limiter uses Redis.");
-  assert.equal(live("It's in v1.2 of a.rs now"), null);
-  assert.equal(live("First.\n\nSecond one\n\nThi"), "Second one");
-  assert.equal(live("Here it is.\n\n```ts\nconst a = 1. // no\n"), "Here it is.");
-  assert.equal(live("Two things.\n\n- One is done\n- Tw"), "One is done");
-  assert.equal(lastSentence("One. Two!", false), "Two!");
-  assert.equal(lastSentence("One.\n\n```\ncode\n```\n", false), "One.");
-  assert.equal(lastSentence("It wraps\nover lines. And ends", false), "And ends");
-  assert.equal(lastSentence("```\ncode\n```", false), null);
-});
-
-test("the line under the status is the latest thing it said, or else the step it's on", () => {
-  const line = (...kinds: EventKind[]) => words(latest(turnsOf(you("a"), started, ...kinds).last!) ?? []);
-  const run = step("1", "run", "npm test", { status: "running" });
-  assert.equal(line(), "");
-  assert.equal(line(run), "Running `npm test`");
-  assert.equal(line(said("m", "I'll run the tests. They're slow."), run), "They're slow.");
-  assert.equal(line(said("m", "Before."), replied("r"), run), "Running `npm test`");
 });
 
 test("what it waits for says until when", () => {

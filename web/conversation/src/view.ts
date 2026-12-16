@@ -1,4 +1,4 @@
-import { el } from "./dom.ts";
+import { el, inUse } from "./dom.ts";
 import type { ViewContext } from "./item-view.ts";
 import { arrive } from "./motion.ts";
 import type { QuestionCard } from "./question.ts";
@@ -191,12 +191,6 @@ export class Conversation {
   #measure() {
     for (const { view } of this.#shown) view.measure();
   }
-}
-
-export function inUse(node: Element): boolean {
-  if (node.contains(document.activeElement)) return true;
-  const selection = getSelection();
-  return !!selection && !selection.isCollapsed && selection.containsNode(node, true);
 }
 
 const away = (spot: { top: number; bottom: number }, top: number, bottom: number) => Math.max(spot.top - bottom, top - spot.bottom);

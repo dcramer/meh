@@ -1,5 +1,5 @@
 import { cut, drawValue } from "./cards.ts";
-import { el, patch, setIcon } from "./dom.ts";
+import { el, icon, patch } from "./dom.ts";
 import { type ItemView, type ViewContext, drawParts } from "./item-view.ts";
 import { type Item, type ItemOf, type PlacedStep, isRunning, standsAlone } from "./items.ts";
 import { codeBlock, diff } from "./markdown-view.ts";
@@ -13,9 +13,7 @@ export class StepsView implements ItemView {
   readonly el: HTMLElement;
   #context: ViewContext;
   #item: ItemOf<"steps">;
-  #mark = el("span", { class: "mark" });
   #said = el("span", { class: "said" });
-  #time = el("span", { class: "took" });
   #sentence: HTMLButtonElement;
   #list = el("ol", { class: "steps" });
   #rows = new Map<string, StepRow>();
@@ -23,8 +21,8 @@ export class StepsView implements ItemView {
   constructor(item: ItemOf<"steps">, context: ViewContext) {
     this.#context = context;
     this.#item = item;
-    this.#sentence = el("button", { class: "step-line", onclick: () => this.#toggle() }, this.#said, this.#time);
-    this.el = el("div", { class: "entry line", key: item.key }, this.#mark, el("div", {}, this.#sentence, this.#list));
+    this.#sentence = el("button", { class: "step-line", onclick: () => this.#toggle() }, this.#said, icon("opens"));
+    this.el = el("div", { class: "entry did", key: item.key }, this.#sentence, this.#list);
     this.update(item);
   }
 
@@ -52,22 +50,19 @@ export class StepsView implements ItemView {
   }
 
   #draw() {
-    const { steps, helper, latest } = this.#item;
+    const { steps, helper } = this.#item;
     const { opened, send } = this.#context;
     const all = opened.has(this.#key);
-    const now = latest ? (steps.findLast(isRunning) ?? steps.at(-1)) : undefined;
+    const past = all || helper ? steps : steps.filter((step) => !isRunning(step));
     const alone = steps.length === 1 && !helper;
-    const rows = steps.filter((step) => all || alone || step === now || isRunning(step) || opened.has(`step ${step.id}`));
+    const rows = steps.filter((step) => all || (alone && !isRunning(step)) || opened.has(`step ${step.id}`));
 
-    this.#sentence.hidden = alone || (!helper && steps.every((step) => step === now || isRunning(step)));
+    this.#sentence.hidden = alone || !past.length;
+    this.el.hidden = this.#sentence.hidden && !rows.length;
     if (!this.#sentence.hidden) {
-      const past = all ? steps : steps.filter((step) => step !== now && !isRunning(step));
       patch(this.#said, drawParts(words.stepsSentence(past, helper), send));
-      this.#time.textContent = shownTime(words.took(past));
       this.#sentence.setAttribute("aria-expanded", String(all));
     }
-    const trouble = steps.length === 1 && words.isTrouble(steps[0]!);
-    setIcon(this.#mark, trouble ? "failed" : steps.every((step) => step.action === "run") ? "run" : "steps");
     this.#place(rows);
   }
 
@@ -113,7 +108,7 @@ class StepRow {
         changed();
         if (this.#details) opens(this.#details);
       });
-    } }, this.#said, this.#time);
+    } }, this.#said, icon("opens"), this.#time);
     this.el = el("li", {}, this.#button);
   }
 

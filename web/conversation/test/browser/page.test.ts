@@ -65,7 +65,6 @@ test("a gap asks for what's missing and shows nothing past it until then", async
 
 test("text on its way shows a block at a time, and nothing already shown is drawn again", async () => {
   const { tab, scene } = await host.open("running");
-  await tab.run(`[...document.querySelectorAll("button")].find((b) => b.textContent === "Show work").click()`);
   const live = (append: string) => tab.run(`meh.live(${JSON.stringify({ live: "text", message: "live1", append })}); await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame);`);
   const last = "[...document.querySelectorAll('.turn:last-child .agent')].at(-1)";
   const shown = () => tab.run<string>(`return ${last}.querySelector(".md").innerText.trim()`);
@@ -114,7 +113,7 @@ test("the place you're reading stays put, and the bottom is followed", async () 
   assert.equal(await tab.run(atBottom), true);
 
   await tab.run("document.querySelector('.scroll').scrollTop -= 3000; await new Promise(requestAnimationFrame)");
-  await tab.run(`window.reading = document.elementFromPoint(500, 300).closest(".entry"); window.top0 = reading.getBoundingClientRect().top`);
+  await tab.run(`window.reading = [...document.querySelectorAll(".entry")].find((entry) => entry.getBoundingClientRect().bottom > 300); window.top0 = reading.getBoundingClientRect().top`);
   await say("while you read");
   await tab.run("[...document.querySelectorAll('.turn')].findLast((turn) => turn.getBoundingClientRect().bottom < 0).style.paddingBottom = '400px'");
   await sleep(200);
@@ -212,7 +211,7 @@ test("one block on its own fills the page, and an app knows it", async () => {
 
 test("it says why the agent is waiting, until something arrives", async () => {
   const { tab, scene } = await host.open("finished");
-  const words = "return document.querySelector('.turn:last-child .work')?.innerText ?? ''";
+  const words = "return document.querySelector('.turn:last-child .now-line')?.innerText ?? ''";
   const seq = scene.summary.seq;
   await append(tab, { seq: seq + 1, at_ms: Date.now(), kind: "turn_finished", outcome: "finished", usage: {} }, { ...scene.summary, seq: seq + 1, running: false });
   await append(tab, { seq: seq + 2, at_ms: Date.now(), kind: "turn_started" }, { ...scene.summary, seq: seq + 2, running: true, question: null });
@@ -296,7 +295,7 @@ test("switching threads leaves nothing of the last one", async () => {
 
 test("hostile markdown can't make an element, run a script or reach the network", async () => {
   const { tab } = await host.open("hostile", { height: 3000 });
-  await tab.run(`[...document.querySelectorAll("button")].find((b) => b.textContent === "Show work").click()`);
+  await tab.run("document.querySelector('.fold .act')?.click()");
   await sleep(600);
   const log = await tab.run<{ made: string[]; pictures: string[]; handlers: number; text: string }>(`
     const all = [...document.querySelectorAll("main *")];
@@ -368,7 +367,7 @@ test("a hostile app can't reach the page, the bridge or the network", async (t) 
 const MOVING = `document.getAnimations().map((a) => a.animationName).filter(Boolean)`;
 const NEWS = `${MOVING}.filter((name) => name !== "spin")`;
 
-test("only a new turn, a question, its answer and a reply move", async () => {
+test("only a new turn, a question, its answer, a reply and what a turn made move", async () => {
   const { tab, scene } = await host.open("arriving");
   assert.deepEqual(await tab.run(`return ${NEWS}`), [], "nothing moves because a thread opened");
   let seq = scene.events.length;

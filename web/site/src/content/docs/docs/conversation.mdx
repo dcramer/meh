@@ -10,20 +10,22 @@ import Thread from "../../../drawings/Thread.astro";
 The conversation is a thread's [log](/docs/threads/), drawn as a page. It has nothing of its own, so
 every app shows the same.
 
-<Thread name="finished" alt="A finished thread. Your message, the agent's reply, an app with a small chart, and a line with the time it took, the file it changed, its checks, a draft pull request, a subthread and Show work." />
+<Thread name="finished" alt="A finished thread. Your message on the right, a line that says how long the agent worked, its answer, an app with a small chart, and buttons for the file it changed, a draft pull request and a subthread." />
 
-You read what the agent tells you, what it asks and what it made. The line under a reply is from meh, not
-from the agent: how long it took, what changed, the pull request and its checks. **Show work** has the
-rest, in order: what the agent said on the way, and each command with its output.
+You read what the agent tells you, what it asks and what it made. What it did on the way is folded into
+one line above its answer, such as **Worked for 4m 12s, 12 steps**. Open that for the rest, in order: what
+the agent said, and each command with its output. The buttons under an answer are from meh, not from the
+agent: what changed, the pull request with its checks, and subthreads.
 
 Point at a message to see when it was sent, and to copy it.
 
 ## While it works
 
-<Thread name="working" alt="A thread at work. The agent has replied once, and under that is a line that says it has worked for 2 minutes and 13 seconds, with what it's doing now, and a subthread that's running." />
+<Thread name="working" alt="A thread at work. What the agent said and did is in order, with a subthread that's running, and the last line is the command it's running now." />
 
-One line says how long it has worked, and the next has the last thing it said. Only those change until
-there's a reply. Text comes a finished piece at a time, so nothing you read is rewritten under you.
+You see what the agent says and does as it comes. The last line is what it's doing now, and a click opens
+the command. Text comes a finished piece at a time, so nothing you read is rewritten under you. When the
+turn ends, or the agent asks you something, the work folds. It stays open if you've scrolled up into it.
 
 You can keep writing. A message waits above the composer until the agent's next step, and you can change
 it or take it back until then. **Stop and send** doesn't wait.

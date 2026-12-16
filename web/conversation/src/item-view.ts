@@ -17,6 +17,7 @@ export interface ViewContext {
   readonly mood: words.Mood;
   opened: Set<string>;
   keep(node: Element, change: () => void, isGrowing?: boolean): void;
+  reading(node: Element): boolean;
   look(pictures: Picture[], at: number, from: HTMLElement): void;
 }
 
