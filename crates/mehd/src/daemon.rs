@@ -112,7 +112,7 @@ impl Daemon {
                     {
                         return;
                     }
-                    http::renew_chatgpts(hosting).await;
+                    http::renew_sign_ins(hosting).await;
                 });
                 tokio::spawn(updates.clone().look());
                 tokio::spawn(async move {
@@ -169,7 +169,10 @@ impl Daemon {
                 });
             }
             _ => {
-                return Err("this computer isn't set up yet. Run: meh setup gateway, or meh setup join".into());
+                return Err(
+                    "this computer isn't set up yet. Run: meh setup gateway, or meh setup join"
+                        .into(),
+                );
             }
         }
         tokio::spawn(desk.clone().watch_prs());

@@ -1,0 +1,708 @@
+use crate::{now_ms, proxy::same_place_only};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, WWW_AUTHENTICATE};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeMap, time::Duration};
+use url::{Host, Url};
+
+const MARGIN_MS: u64 = 20 * 60 * 1000;
+const LARGEST: usize = 256 * 1024;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("couldn't reach {0}. Try again")]
+    Unreachable(String),
+    #[error("it wants you to sign in again")]
+    Over,
+    #[error("{0}")]
+    Refused(String),
+}
+
+type Result<T> = std::result::Result<T, Error>;
+
+fn refused(why: impl Into<String>) -> Error {
+    Error::Refused(why.into())
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Session {
+    pub server: String,
+    pub who: Option<String>,
+    client: ClientAt,
+    tokens: Option<Tokens>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct ClientAt {
+    id: String,
+    secret: Option<String>,
+    sends_secret_in_body: bool,
+    token_endpoint: String,
+    revocation_endpoint: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Tokens {
+    access: String,
+    refresh: Option<String>,
+    ends_ms: Option<u64>,
+}
+
+impl Session {
+    pub fn read(kept: &str) -> Option<Self> {
+        serde_json::from_str(kept).ok()
+    }
+
+    pub fn kept(&self) -> String {
+        serde_json::to_string(self).expect("a session is always valid JSON")
+    }
+
+    pub fn access(&self) -> Option<&str> {
+        let tokens = self.tokens.as_ref()?;
+        let lasts = tokens.ends_ms.is_none_or(|ends| ends > now_ms());
+        lasts.then_some(&*tokens.access)
+    }
+
+    pub fn is_over(&self) -> bool {
+        self.access().is_none()
+    }
+
+    pub fn needs_renewing(&self) -> bool {
+        let tokens = self.tokens.as_ref();
+        tokens.is_some_and(|tokens| {
+            tokens.refresh.is_some()
+                && tokens
+                    .ends_ms
+                    .is_some_and(|ends| ends < now_ms() + MARGIN_MS)
+        })
+    }
+
+    pub fn end(&mut self) {
+        self.tokens = None;
+    }
+}
+
+pub struct Attempt {
+    server: String,
+    issuer: String,
+    state: String,
+    verifier: String,
+    redirect: String,
+    client: ClientAt,
+}
+
+#[derive(Deserialize)]
+struct Resource {
+    resource: Option<String>,
+    #[serde(default)]
+    authorization_servers: Vec<String>,
+    #[serde(default)]
+    scopes_supported: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Issuer {
+    issuer: String,
+    authorization_endpoint: String,
+    token_endpoint: String,
+    registration_endpoint: Option<String>,
+    revocation_endpoint: Option<String>,
+    #[serde(default)]
+    code_challenge_methods_supported: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Registered {
+    client_id: String,
+    client_secret: Option<String>,
+    token_endpoint_auth_method: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Granted {
+    access_token: String,
+    refresh_token: Option<String>,
+    expires_in: Option<u64>,
+    id_token: Option<String>,
+}
+
+pub struct SignIns {
+    http: reqwest::Client,
+}
+
+impl Default for SignIns {
+    fn default() -> Self {
+        let http = meh_link::tls::internet()
+            .timeout(Duration::from_secs(30))
+            .redirect(same_place_only());
+        Self {
+            http: http.build().expect("the client's settings are fixed"),
+        }
+    }
+}
+
+impl SignIns {
+    pub async fn begin(&self, server: &str, redirect: String) -> Result<(String, Attempt)> {
+        if !comes_back_to_this_device(&redirect) {
+            return Err(refused("that isn't an address sign-in can come back to"));
+        }
+        let at = safe(server)?;
+        let challenge = self.challenge(&at).await?;
+        let resource = self.resource(&at, &challenge).await?;
+        let issuer = resource
+            .as_ref()
+            .and_then(|resource| resource.authorization_servers.first().cloned())
+            .unwrap_or_else(|| at.origin().ascii_serialization());
+        let found = self.issuer(&issuer).await?;
+        let scope = part(&challenge, "scope").or_else(|| {
+            let scopes = resource.map(|resource| resource.scopes_supported);
+            scopes
+                .filter(|scopes| !scopes.is_empty())
+                .map(|scopes| scopes.join(" "))
+        });
+        let client = self
+            .register(&at, &found, &redirect, scope.as_deref())
+            .await?;
+        let attempt = Attempt {
+            server: server.to_owned(),
+            issuer: found.issuer,
+            state: random(),
+            verifier: random(),
+            redirect,
+            client,
+        };
+        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(&attempt.verifier));
+        let mut url = safe(&found.authorization_endpoint)?;
+        url.query_pairs_mut()
+            .append_pair("response_type", "code")
+            .append_pair("client_id", &attempt.client.id)
+            .append_pair("redirect_uri", &attempt.redirect)
+            .append_pair("state", &attempt.state)
+            .append_pair("code_challenge", &challenge)
+            .append_pair("code_challenge_method", "S256")
+            .append_pair("resource", server)
+            .extend_pairs(scope.as_deref().map(|scope| ("scope", scope)));
+        Ok((url.into(), attempt))
+    }
+
+    pub async fn finish(&self, attempt: Attempt, back: &str) -> Result<Session> {
+        let back = Url::parse(back)
+            .map_err(|_| refused("that isn't the address you were sent back to. Copy all of it"))?;
+        let said: BTreeMap<_, _> = back.query_pairs().collect();
+        let get = |name: &str| said.get(name).map(AsRef::<str>::as_ref);
+        if get("state") != Some(&attempt.state) {
+            return Err(refused(
+                "that answer belongs to another sign-in. Start again",
+            ));
+        }
+        if get("iss").is_some_and(|iss| !is_same(iss, &attempt.issuer)) {
+            return Err(refused("that answer came from somewhere else. Start again"));
+        }
+        match get("error") {
+            Some("access_denied") => return Err(refused("you said no to its question")),
+            Some(_) => return Err(refused("it couldn't sign you in. Start again")),
+            None => {}
+        }
+        let code = get("code").ok_or_else(|| refused("its answer had no code in it"))?;
+        let granted = self
+            .exchange(
+                &attempt.client,
+                &[
+                    ("grant_type", "authorization_code"),
+                    ("code", code),
+                    ("redirect_uri", &attempt.redirect),
+                    ("code_verifier", &attempt.verifier),
+                    ("resource", &attempt.server),
+                ],
+            )
+            .await
+            .map_err(|error| match error {
+                Error::Over => refused("that sign-in took too long. Start again"),
+                error => error,
+            })?;
+        Ok(Session {
+            who: granted.id_token.as_deref().and_then(email),
+            server: attempt.server,
+            client: attempt.client,
+            tokens: Some(tokens(granted, None)),
+        })
+    }
+
+    pub async fn renew(&self, session: &mut Session) -> Result<()> {
+        let old = session.tokens.clone().and_then(|tokens| tokens.refresh);
+        let old = old.ok_or(Error::Over)?;
+        let granted = self
+            .exchange(
+                &session.client,
+                &[
+                    ("grant_type", "refresh_token"),
+                    ("refresh_token", &old),
+                    ("resource", &session.server),
+                ],
+            )
+            .await?;
+        session.tokens = Some(tokens(granted, Some(old)));
+        Ok(())
+    }
+
+    pub async fn revoke(&self, session: &Session) -> Result<()> {
+        let (Some(tokens), Some(at)) = (&session.tokens, &session.client.revocation_endpoint)
+        else {
+            return Ok(());
+        };
+        let (token, kind) = match &tokens.refresh {
+            Some(refresh) => (refresh, "refresh_token"),
+            None => (&tokens.access, "access_token"),
+        };
+        let fields = [("token", &**token), ("token_type_hint", kind)];
+        self.post(&session.client, at, &fields).await.map(drop)
+    }
+
+    async fn challenge(&self, server: &Url) -> Result<String> {
+        let hello = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "meh", "version": env!("CARGO_PKG_VERSION")},
+        }});
+        let asking = self
+            .http
+            .post(server.clone())
+            .header(CONTENT_TYPE, "application/json")
+            .header(ACCEPT, "application/json, text/event-stream")
+            .body(hello.to_string());
+        let reply = asking.send().await.map_err(|_| unreachable(server))?;
+        if reply.status().is_success() {
+            return Err(refused(
+                "it lets everybody in, so there's nothing to sign in to",
+            ));
+        }
+        let header = reply.headers().get(WWW_AUTHENTICATE);
+        let header = header.and_then(|header| header.to_str().ok());
+        Ok(header.unwrap_or_default().to_owned())
+    }
+
+    async fn resource(&self, server: &Url, challenge: &str) -> Result<Option<Resource>> {
+        let named = part(challenge, "resource_metadata").and_then(|url| safe(&url).ok());
+        let usual = well_known(server, "oauth-protected-resource");
+        for at in named.into_iter().chain(usual) {
+            let Some(found) = self.get::<Resource>(&at).await? else {
+                continue;
+            };
+            let is_its = found.resource.as_deref().is_none_or(|resource| {
+                Url::parse(resource).is_ok_and(|url| url.origin() == server.origin())
+            });
+            if !is_its {
+                return Err(refused("its sign-in is for another server"));
+            }
+            return Ok(Some(found));
+        }
+        Ok(None)
+    }
+
+    async fn issuer(&self, issuer: &str) -> Result<Issuer> {
+        let at = safe(issuer)?;
+        let mut places = well_known(&at, "oauth-authorization-server");
+        places.extend(well_known(&at, "openid-configuration"));
+        let path = at.path().trim_end_matches('/');
+        places.extend(
+            at.join(&format!("{path}/.well-known/openid-configuration"))
+                .ok(),
+        );
+        for place in places {
+            let Some(found) = self.get::<Issuer>(&place).await? else {
+                continue;
+            };
+            if !is_same(&found.issuer, issuer) {
+                continue;
+            }
+            let methods = &found.code_challenge_methods_supported;
+            if !methods.iter().any(|method| method == "S256") {
+                return Err(refused(
+                    "its sign-in is too old to be safe. Use a key instead",
+                ));
+            }
+            return Ok(found);
+        }
+        Err(refused("it doesn't say how to sign in. Use a key instead"))
+    }
+
+    async fn register(
+        &self,
+        server: &Url,
+        issuer: &Issuer,
+        redirect: &str,
+        scope: Option<&str>,
+    ) -> Result<ClientAt> {
+        let Some(at) = &issuer.registration_endpoint else {
+            return Err(refused(
+                "it only lets in apps that it knows, and meh isn't one. Use a key instead",
+            ));
+        };
+        let mut who = json!({
+            "client_name": "meh",
+            "client_uri": "https://meh.tools",
+            "redirect_uris": [redirect],
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "token_endpoint_auth_method": "none",
+        });
+        if let Some(scope) = scope {
+            who["scope"] = scope.into();
+        }
+        let post = self.http.post(safe(at)?);
+        let post = post.header(CONTENT_TYPE, "application/json");
+        let reply = post.body(who.to_string()).send().await;
+        let reply = reply.map_err(|_| unreachable(server))?;
+        if !reply.status().is_success() {
+            return Err(refused("it doesn't let meh sign in. Use a key instead"));
+        }
+        let client: Registered = read(reply).await.ok_or_else(|| unreachable(server))?;
+        let method = client.token_endpoint_auth_method.as_deref();
+        Ok(ClientAt {
+            id: client.client_id,
+            secret: client.client_secret.filter(|_| method != Some("none")),
+            sends_secret_in_body: method == Some("client_secret_post"),
+            token_endpoint: safe(&issuer.token_endpoint)?.into(),
+            revocation_endpoint: issuer.revocation_endpoint.clone(),
+        })
+    }
+
+    async fn get<T: DeserializeOwned>(&self, at: &Url) -> Result<Option<T>> {
+        let asking = self.http.get(at.clone()).header(ACCEPT, "application/json");
+        let reply = asking.send().await.map_err(|_| unreachable(at))?;
+        if reply.status().is_server_error() {
+            return Err(unreachable(at));
+        }
+        if !reply.status().is_success() {
+            return Ok(None);
+        }
+        Ok(read(reply).await)
+    }
+
+    async fn post(
+        &self,
+        client: &ClientAt,
+        at: &str,
+        fields: &[(&str, &str)],
+    ) -> Result<reqwest::Response> {
+        let at = safe(at)?;
+        let mut post = self.http.post(at.clone());
+        let mut fields = fields.to_vec();
+        fields.push(("client_id", &client.id));
+        match &client.secret {
+            Some(secret) if client.sends_secret_in_body => {
+                fields.push(("client_secret", secret));
+            }
+            Some(secret) => {
+                let quote = |text: &str| -> String {
+                    url::form_urlencoded::byte_serialize(text.as_bytes()).collect()
+                };
+                let both = format!("{}:{}", quote(&client.id), quote(secret));
+                post = post.header(AUTHORIZATION, format!("Basic {}", STANDARD.encode(both)));
+            }
+            None => {}
+        }
+        post.header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(ACCEPT, "application/json")
+            .body(form(&fields))
+            .send()
+            .await
+            .map_err(|_| unreachable(&at))
+    }
+
+    async fn exchange(&self, client: &ClientAt, fields: &[(&str, &str)]) -> Result<Granted> {
+        let away = || Error::Unreachable(client.token_endpoint.clone());
+        let reply = self.post(client, &client.token_endpoint, fields).await?;
+        let status = reply.status();
+        if status.is_success() {
+            return read(reply).await.ok_or_else(away);
+        }
+        let said: Value = read(reply).await.unwrap_or_default();
+        match said["error"].as_str().unwrap_or_default() {
+            "invalid_grant" | "invalid_client" | "unauthorized_client" => Err(Error::Over),
+            _ if status.is_server_error() || matches!(status.as_u16(), 408 | 429) => Err(away()),
+            code => {
+                tracing::error!(
+                    "error.type" = code,
+                    "http.response.status_code" = status.as_u16(),
+                    "a connector refused a sign-in"
+                );
+                Err(refused("it refused that sign-in. Start again"))
+            }
+        }
+    }
+}
+
+async fn read<T: DeserializeOwned>(mut reply: reqwest::Response) -> Option<T> {
+    let mut bytes = vec![];
+    while let Some(chunk) = reply.chunk().await.ok()? {
+        bytes.extend_from_slice(&chunk);
+        if bytes.len() > LARGEST {
+            return None;
+        }
+    }
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn form(fields: &[(&str, &str)]) -> String {
+    let mut all = url::form_urlencoded::Serializer::new(String::new());
+    all.extend_pairs(fields).finish()
+}
+
+fn random() -> String {
+    URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
+}
+
+fn unreachable(at: &Url) -> Error {
+    Error::Unreachable(at.host_str().unwrap_or("it").to_owned())
+}
+
+fn is_same(one: &str, other: &str) -> bool {
+    one.trim_end_matches('/') == other.trim_end_matches('/')
+}
+
+fn is_loopback(url: &Url) -> bool {
+    match url.host() {
+        Some(Host::Domain(name)) => name == "localhost",
+        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
+fn safe(url: &str) -> Result<Url> {
+    let url = Url::parse(url).map_err(|_| refused(format!("{url} isn't an address")))?;
+    let is_private = url.scheme() == "https" || url.scheme() == "http" && is_loopback(&url);
+    if is_private {
+        Ok(url)
+    } else {
+        Err(refused(format!(
+            "{url} isn't encrypted, so meh won't sign in there"
+        )))
+    }
+}
+
+fn comes_back_to_this_device(redirect: &str) -> bool {
+    let port = redirect.strip_prefix("http://127.0.0.1:");
+    let port = port.and_then(|rest| rest.strip_suffix("/auth/callback"));
+    port.is_some_and(|port| port.parse::<u16>().is_ok_and(|port| port > 0))
+}
+
+fn well_known(at: &Url, name: &str) -> Vec<Url> {
+    let path = at.path().trim_end_matches('/');
+    let with_path = format!("/.well-known/{name}{path}");
+    let without = format!("/.well-known/{name}");
+    let mut all = vec![with_path];
+    if !path.is_empty() {
+        all.push(without);
+    }
+    all.iter().filter_map(|path| at.join(path).ok()).collect()
+}
+
+fn part(challenge: &str, name: &str) -> Option<String> {
+    let start = challenge.find(&format!("{name}=\""))? + name.len() + 2;
+    let value = challenge[start..].split('"').next()?;
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
+fn email(id_token: &str) -> Option<String> {
+    let claims = URL_SAFE_NO_PAD.decode(id_token.split('.').nth(1)?).ok()?;
+    let claims: Value = serde_json::from_slice(&claims).ok()?;
+    claims["email"].as_str().map(str::to_owned)
+}
+
+fn tokens(granted: Granted, before: Option<String>) -> Tokens {
+    Tokens {
+        access: granted.access_token,
+        refresh: granted.refresh_token.or(before),
+        ends_ms: granted
+            .expires_in
+            .map(|seconds| now_ms().saturating_add(seconds.saturating_mul(1000))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{
+        Json, Router,
+        extract::State,
+        http::{HeaderMap, StatusCode},
+        response::IntoResponse,
+        routing::{get, post},
+    };
+    use std::sync::{Arc, Mutex};
+
+    type Asked = Arc<Mutex<Vec<BTreeMap<String, String>>>>;
+
+    #[derive(Clone)]
+    struct Server {
+        at: String,
+        asked: Asked,
+        resource: String,
+        pkce: Vec<String>,
+        registers: bool,
+    }
+
+    async fn mcp(State(server): State<Server>, headers: HeaderMap) -> impl IntoResponse {
+        if headers.contains_key(AUTHORIZATION) {
+            return (StatusCode::OK, [(WWW_AUTHENTICATE, String::new())]);
+        }
+        let metadata = format!("{}/its-metadata", server.at);
+        let challenge = format!("Bearer resource_metadata=\"{metadata}\", scope=\"read write\"");
+        (StatusCode::UNAUTHORIZED, [(WWW_AUTHENTICATE, challenge)])
+    }
+
+    async fn metadata(State(server): State<Server>) -> Json<Value> {
+        let issuer = format!("{}/login", server.at);
+        Json(json!({"resource": server.resource, "authorization_servers": [issuer]}))
+    }
+
+    async fn issuer(State(server): State<Server>) -> Json<Value> {
+        let at = &server.at;
+        let mut said = json!({
+            "issuer": format!("{at}/login"),
+            "authorization_endpoint": format!("{at}/authorize?from=meh"),
+            "token_endpoint": format!("{at}/token"),
+            "code_challenge_methods_supported": server.pkce,
+        });
+        if server.registers {
+            said["registration_endpoint"] = format!("{at}/register").into();
+        }
+        Json(said)
+    }
+
+    async fn register(Json(who): Json<Value>) -> (StatusCode, Json<Value>) {
+        assert_eq!(who["scope"], "read write");
+        let client = json!({"client_id": "meh-1", "client_secret": "s3cret",
+            "token_endpoint_auth_method": "client_secret_basic"});
+        (StatusCode::CREATED, Json(client))
+    }
+
+    async fn token(
+        State(server): State<Server>,
+        headers: HeaderMap,
+        asked: String,
+    ) -> (StatusCode, Json<Value>) {
+        let asked = url::form_urlencoded::parse(asked.as_bytes());
+        let asked: BTreeMap<_, _> = asked.into_owned().collect();
+        let basic = format!("Basic {}", STANDARD.encode("meh-1:s3cret"));
+        assert_eq!(headers[AUTHORIZATION], basic.as_str());
+        let renews = asked["grant_type"] == "refresh_token";
+        server.asked.lock().unwrap().push(asked.clone());
+        if renews && asked["refresh_token"] != "refresh-1" {
+            let over = json!({"error": "invalid_grant"});
+            return (StatusCode::BAD_REQUEST, Json(over));
+        }
+        let claims = URL_SAFE_NO_PAD.encode(json!({"email": "dana@acme.dev"}).to_string());
+        let granted = if renews {
+            json!({"access_token": "access-2", "refresh_token": "refresh-2", "expires_in": 60})
+        } else {
+            json!({"access_token": "access-1", "refresh_token": "refresh-1", "expires_in": 60,
+                "id_token": format!("x.{claims}.x")})
+        };
+        (StatusCode::OK, Json(granted))
+    }
+
+    async fn serve(change: impl FnOnce(&mut Server)) -> Server {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}", listener.local_addr().unwrap());
+        let mut server = Server {
+            resource: format!("{at}/mcp"),
+            at,
+            asked: Asked::default(),
+            pkce: vec!["S256".into()],
+            registers: true,
+        };
+        change(&mut server);
+        let router = Router::new()
+            .route("/mcp", post(mcp))
+            .route("/its-metadata", get(metadata))
+            .route("/.well-known/oauth-authorization-server/login", get(issuer))
+            .route("/register", post(register))
+            .route("/token", post(token))
+            .with_state(server.clone());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        server
+    }
+
+    const REDIRECT: &str = "http://127.0.0.1:5000/auth/callback";
+
+    #[tokio::test]
+    async fn signing_in_and_staying_signed_in() {
+        let server = serve(|_| {}).await;
+        let sign_ins = SignIns::default();
+        let address = format!("{}/mcp", server.at);
+        let (url, attempt) = sign_ins.begin(&address, REDIRECT.into()).await.unwrap();
+        let url = Url::parse(&url).unwrap();
+        let asks: BTreeMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(asks["from"], "meh");
+        assert_eq!(asks["resource"], address);
+        assert_eq!(asks["scope"], "read write");
+        assert_eq!(asks["client_id"], "meh-1");
+
+        let back = format!("{REDIRECT}?code=c0de&state={}", asks["state"]);
+        let mut session = sign_ins.finish(attempt, &back).await.unwrap();
+        assert_eq!(session.who.as_deref(), Some("dana@acme.dev"));
+        assert_eq!(session.access(), Some("access-1"));
+        let verifier = server.asked.lock().unwrap()[0]["code_verifier"].clone();
+        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier));
+        assert_eq!(asks["code_challenge"], challenge);
+
+        assert!(session.needs_renewing());
+        sign_ins.renew(&mut session).await.unwrap();
+        assert_eq!(session.access(), Some("access-2"));
+        let mut again = Session::read(&session.kept()).unwrap();
+        let over = sign_ins.renew(&mut again).await;
+        assert!(matches!(over, Err(Error::Over)));
+        again.end();
+        assert!(again.is_over() && !again.needs_renewing());
+    }
+
+    #[tokio::test]
+    async fn an_answer_from_elsewhere_is_refused() {
+        let server = serve(|_| {}).await;
+        let sign_ins = SignIns::default();
+        let address = format!("{}/mcp", server.at);
+        for wrong in ["code=c&state=other", "code=c"] {
+            let (_, attempt) = sign_ins.begin(&address, REDIRECT.into()).await.unwrap();
+            let back = format!("{REDIRECT}?{wrong}");
+            assert!(sign_ins.finish(attempt, &back).await.is_err(), "{wrong}");
+        }
+        let (_, attempt) = sign_ins.begin(&address, REDIRECT.into()).await.unwrap();
+        let state = attempt.state.clone();
+        let back = format!("{REDIRECT}?code=c&state={state}&iss=https://evil.example");
+        assert!(sign_ins.finish(attempt, &back).await.is_err());
+        assert!(server.asked.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_server_that_isnt_safe_to_sign_in_to_is_refused() {
+        let sign_ins = SignIns::default();
+        let begin = async |address: String, redirect: &str| {
+            let begun = sign_ins.begin(&address, redirect.into()).await;
+            begun.map(drop).map_err(|error| error.to_string())
+        };
+        let elsewhere = serve(|server| server.resource = "https://other.example/mcp".into()).await;
+        let refused = begin(format!("{}/mcp", elsewhere.at), REDIRECT).await;
+        assert_eq!(refused.unwrap_err(), "its sign-in is for another server");
+
+        let old = serve(|server| server.pkce.clear()).await;
+        let refused = begin(format!("{}/mcp", old.at), REDIRECT).await;
+        assert!(refused.unwrap_err().contains("too old to be safe"));
+
+        let closed = serve(|server| server.registers = false).await;
+        let refused = begin(format!("{}/mcp", closed.at), REDIRECT).await;
+        assert!(refused.unwrap_err().contains("Use a key instead"));
+
+        let fine = serve(|_| {}).await;
+        let refused = begin(format!("{}/mcp", fine.at), "https://evil.example/").await;
+        assert!(refused.is_err());
+        let refused = begin("http://mcp.example/mcp".into(), REDIRECT).await;
+        assert!(refused.unwrap_err().contains("isn't encrypted"));
+    }
+}

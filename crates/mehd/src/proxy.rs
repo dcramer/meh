@@ -6,11 +6,12 @@
 //! answers what the app asks for (IA4).
 
 use crate::{
+    connectors::{Learned, Serving, Source},
     desk::Desk,
     processes::{self, Environment},
     rpc::{self, Incoming, Peer},
 };
-use meh_link::shared::McpServer;
+use meh_link::{api::ConnectorUse, shared::McpServer};
 use meh_proto::{
     content::{Block, Data},
     event::EventKind,
@@ -68,32 +69,40 @@ impl From<Refusal> for String {
     }
 }
 
-/// What's needed to start one server for one thread.
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 pub struct Setup {
-    pub server: McpServer,
+    pub serving: Serving,
     pub secrets: BTreeMap<String, String>,
+    pub token: Option<String>,
     pub folder: PathBuf,
     pub port: Option<u16>,
 }
 
-/// One server in one thread.
-#[derive(Default)]
-struct Slot {
-    running: Option<(Setup, Arc<Server>)>,
-    /// Why it didn't start, if you've been told. Agents try several times.
-    said: Option<String>,
+impl Setup {
+    fn slot(&self, thread: ThreadId) -> SlotKey {
+        let its = (!self.serving.is_remote()).then_some(thread);
+        (its, self.serving.source, self.serving.name.clone())
+    }
+
+    fn still_fits(&self, new: &Self) -> bool {
+        let same_place =
+            self.serving.is_remote() || (&self.folder, self.port) == (&new.folder, new.port);
+        same_place && self.serving == new.serving && self.secrets == new.secrets
+    }
 }
 
-/// One server for one thread. Locked for as long as it's starting.
-type Shared = Arc<tokio::sync::Mutex<Slot>>;
+type SlotKey = (Option<ThreadId>, Source, String);
+
+type Shared = Arc<tokio::sync::Mutex<Option<(Setup, Arc<Server>)>>>;
 
 #[derive(Default)]
 pub struct Proxy {
-    slots: Mutex<HashMap<(ThreadId, String), Shared>>,
+    slots: Mutex<HashMap<SlotKey, Shared>>,
+    said: Mutex<HashMap<(ThreadId, String), String>>,
 }
 
 struct Server {
+    serving: Serving,
     link: Link,
     /// What it said about itself.
     hello: Value,
@@ -137,42 +146,103 @@ impl Proxy {
         thread: ThreadId,
         name: &str,
     ) -> Result<Arc<Server>, String> {
-        let setup = desk.mcp_server(thread, name)?;
-        let slot = self
-            .slots
-            .lock()
-            .unwrap()
-            .entry((thread, name.to_owned()))
-            .or_default()
-            .clone();
-        let mut slot = slot.lock().await;
-        if let Some((was, server)) = slot.running.as_ref()
-            && *was == setup
-            && !server.link.is_closed()
-        {
-            return Ok(server.clone());
-        }
-        // The old one goes first, or both could want the same port.
-        slot.running = None;
-        match Server::start(thread, name, &setup).await {
+        let started = match desk.mcp_server(thread, name) {
+            Ok(setup) => self.start(desk, thread, setup).await,
+            Err(error) => Err(error),
+        };
+        let told = (thread, name.to_owned());
+        match started {
             Ok(server) => {
-                let server = Arc::new(server);
-                *slot = Slot {
-                    running: Some((setup, server.clone())),
-                    said: None,
-                };
+                self.said.lock().unwrap().remove(&told);
                 Ok(server)
             }
             Err(error) => {
                 let error = format!("{name} didn't start: {error}");
-                if slot.said.as_ref() != Some(&error) {
+                let before = self.said.lock().unwrap().insert(told, error.clone());
+                if before.as_ref() != Some(&error) {
                     let text = format!("{error}.");
                     let _ = desk.worker().record(thread, EventKind::Note { text }).await;
-                    slot.said = Some(error.clone());
                 }
                 Err(error)
             }
         }
+    }
+
+    async fn start(
+        &self,
+        desk: &Desk,
+        thread: ThreadId,
+        setup: Setup,
+    ) -> Result<Arc<Server>, String> {
+        let key = setup.slot(thread);
+        let slot = self.slots.lock().unwrap().entry(key).or_default().clone();
+        let mut slot = slot.lock().await;
+        if let Some((was, server)) = slot.as_ref()
+            && was.still_fits(&setup)
+            && !server.link.is_closed()
+        {
+            server.link.use_token(setup.token);
+            return Ok(server.clone());
+        }
+        *slot = None;
+        let server = Server::start(thread, &setup).await.inspect_err(|error| {
+            desk.connectors().failed(setup.serving.source, error);
+            desk.tell_connectors();
+        })?;
+        let server = Arc::new(server);
+        *slot = Some((setup, server.clone()));
+        Ok(server)
+    }
+
+    fn running(&self, setup: &Setup, thread: ThreadId) -> Option<Arc<Server>> {
+        let slot = self.slots.lock().unwrap().get(&setup.slot(thread))?.clone();
+        let slot = slot.try_lock().ok()?;
+        let (was, server) = slot.as_ref()?;
+        (was.still_fits(setup) && !server.link.is_closed()).then(|| server.clone())
+    }
+
+    fn known(&self, desk: &Desk, thread: ThreadId, name: &str) -> Option<Learned> {
+        let setup = desk.mcp_server(thread, name).ok()?;
+        let learned = desk.connectors().learned(&setup.serving)?;
+        let changed = self
+            .running(&setup, thread)
+            .is_some_and(|server| server.link.tools_changed());
+        (!changed).then_some(learned)
+    }
+
+    async fn learned(&self, desk: &Desk, thread: ThreadId, name: &str) -> Result<Learned, String> {
+        let known = self.known(desk, thread, name);
+        if let Some(known) = known.as_ref().filter(|known| !known.is_old()) {
+            return Ok(known.clone());
+        }
+        let looking = async {
+            let server = self.server(desk, thread, name).await?;
+            server.learn(desk).await
+        };
+        looking.await.or_else(|error| known.ok_or(error))
+    }
+
+    pub async fn look(&self, desk: &Desk, setup: &Setup) -> Result<ConnectorUse, String> {
+        let source = setup.serving.source;
+        let looking = async {
+            let server = Server::start(crate::desk::new_thread(), setup).await?;
+            server.learn(desk).await
+        };
+        let learned = looking
+            .await
+            .inspect_err(|error| desk.connectors().failed(source, error))?;
+        Ok(learned.into())
+    }
+
+    pub fn forget(&self, thread: ThreadId) {
+        self.slots
+            .lock()
+            .unwrap()
+            .retain(|(its, ..), _| *its != Some(thread));
+        self.said
+            .lock()
+            .unwrap()
+            .retain(|(its, _), _| *its != thread);
     }
 
     /// Ask one something. One that forgot who we are, because it was restarted, didn't
@@ -206,12 +276,11 @@ impl Proxy {
         method: &str,
         params: Value,
     ) -> Answer {
-        let server = self.server(desk, thread, name).await?;
         match method {
-            "initialize" => Ok(server.hello.clone()),
+            "initialize" => Ok(self.learned(desk, thread, name).await?.hello),
             "ping" => Ok(json!({})),
             "tools/list" => {
-                let tools = server.tools().await?;
+                let tools = self.learned(desk, thread, name).await?.tools;
                 let tools: Vec<_> = tools
                     .into_iter()
                     .filter(|tool| is_for(tool, "model"))
@@ -219,7 +288,10 @@ impl Proxy {
                 Ok(json!({"tools": tools}))
             }
             "tools/call" => {
-                let tool = server.tool(&params, "model").await?;
+                let server = self.server(desk, thread, name).await?;
+                let tool = server.tool(desk, &params, "model").await?;
+                desk.connectors().count(server.serving.source);
+                desk.tell_connectors();
                 let mut result = self
                     .request(desk, thread, name, method, params.clone())
                     .await?;
@@ -281,7 +353,7 @@ impl Proxy {
         match method {
             "tools/call" => {
                 let server = self.server(desk, thread, &name).await?;
-                server.tool(&params, "app").await?;
+                server.tool(desk, &params, "app").await?;
                 Ok(self.request(desk, thread, &name, method, params).await?)
             }
             "resources/read" => Ok(self.request(desk, thread, &name, method, params).await?),
@@ -407,25 +479,24 @@ fn read_page(reply: &Value) -> Result<Page, String> {
 }
 
 impl Server {
-    async fn start(thread: ThreadId, name: &str, setup: &Setup) -> Result<Self, String> {
+    async fn start(thread: ThreadId, setup: &Setup) -> Result<Self, String> {
         let starting = async {
-            match &setup.server {
+            let link = match &setup.serving.server {
                 McpServer::Command { command, args, .. } => {
                     let mut environment = processes::environment(thread, setup.port);
                     environment.extend(setup.secrets.clone());
-                    Self::greet(run(name, command, args, setup, &environment)?).await
+                    run(&setup.serving.name, command, args, setup, &environment)?
                 }
-                McpServer::Http { url, .. } => {
-                    Self::greet(Link::Web(Web::new(url, &setup.secrets)?)).await
-                }
-            }
+                McpServer::Http { url, .. } => Link::Web(Web::new(url, setup)?),
+            };
+            Self::greet(setup.serving.clone(), link).await
         };
         tokio::time::timeout(STARTING, starting)
             .await
             .unwrap_or_else(|_| Err("it took too long".to_owned()))
     }
 
-    async fn greet(link: Link) -> Result<Self, String> {
+    async fn greet(serving: Serving, link: Link) -> Result<Self, String> {
         let hello = json!({
             "protocolVersion": PROTOCOL,
             "capabilities": {"extensions": {APPS: {"mimeTypes": [PAGE]}}},
@@ -443,6 +514,7 @@ impl Server {
             }
         }
         Ok(Self {
+            serving,
             link,
             hello,
             tools: Mutex::default(),
@@ -450,14 +522,15 @@ impl Server {
         })
     }
 
-    async fn tools(&self) -> Result<Vec<Value>, String> {
-        if let Some(tools) = self
-            .tools
-            .lock()
-            .unwrap()
-            .clone()
-            .filter(|_| !self.link.tools_changed())
-        {
+    async fn learn(&self, desk: &Desk) -> Result<Learned, String> {
+        let tools = self.tools(desk).await?;
+        Ok(desk.connectors().learn(&self.serving, &self.hello, &tools))
+    }
+
+    async fn tools(&self, desk: &Desk) -> Result<Vec<Value>, String> {
+        let changed = self.link.saw_tools_change();
+        let known = self.tools.lock().unwrap().clone().filter(|_| !changed);
+        if let Some(tools) = known {
             return Ok(tools);
         }
         let (mut tools, mut cursor) = (vec![], Value::Null);
@@ -478,11 +551,13 @@ impl Server {
             }
         }
         *self.tools.lock().unwrap() = Some(tools.clone());
+        desk.connectors().learn(&self.serving, &self.hello, &tools);
+        desk.tell_connectors();
         Ok(tools)
     }
 
-    async fn tool(&self, params: &Value, whom: &str) -> Result<Value, String> {
-        let tools = self.tools().await?;
+    async fn tool(&self, desk: &Desk, params: &Value, whom: &str) -> Result<Value, String> {
+        let tools = self.tools(desk).await?;
         let found = tools
             .into_iter()
             .find(|tool| tool["name"] == params["name"] && is_for(tool, whom));
@@ -599,9 +674,22 @@ impl Link {
         matches!(self, Self::Web(web) if web.lost.load(Ordering::Relaxed))
     }
 
-    fn tools_changed(&self) -> bool {
+    fn use_token(&self, token: Option<String>) {
+        if let Self::Web(web) = self {
+            *web.token.lock().unwrap() = token;
+        }
+    }
+
+    fn saw_tools_change(&self) -> bool {
         match self {
             Self::Program { peer, .. } => peer.news().swap(false, Ordering::Relaxed),
+            Self::Web(_) => false,
+        }
+    }
+
+    fn tools_changed(&self) -> bool {
+        match self {
+            Self::Program { peer, .. } => peer.news().load(Ordering::Relaxed),
             Self::Web(_) => false,
         }
     }
@@ -611,6 +699,8 @@ impl Link {
 struct Web {
     http: reqwest::Client,
     url: String,
+    settings: &'static str,
+    token: Mutex<Option<String>>,
     session: Mutex<Option<HeaderValue>>,
     protocol: Mutex<Option<String>>,
     next: AtomicU64,
@@ -618,10 +708,24 @@ struct Web {
     lost: AtomicBool,
 }
 
+pub fn same_place_only() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        let same = attempt
+            .previous()
+            .first()
+            .is_some_and(|from| from.origin() == attempt.url().origin());
+        if same && attempt.previous().len() < 5 {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    })
+}
+
 impl Web {
-    fn new(url: &str, secrets: &BTreeMap<String, String>) -> Result<Self, String> {
+    fn new(url: &str, setup: &Setup) -> Result<Self, String> {
         let mut headers = HeaderMap::new();
-        for (name, value) in secrets {
+        for (name, value) in &setup.secrets {
             let name = HeaderName::try_from(name)
                 .map_err(|_| format!("{name} can't be a header's name"))?;
             let mut value = HeaderValue::try_from(value)
@@ -629,25 +733,15 @@ impl Web {
             value.set_sensitive(true);
             headers.insert(name, value);
         }
-        // Following one elsewhere would hand the secrets to whoever is there.
-        let stay = reqwest::redirect::Policy::custom(|attempt| {
-            let same = attempt
-                .previous()
-                .first()
-                .is_some_and(|from| from.origin() == attempt.url().origin());
-            if same && attempt.previous().len() < 5 {
-                attempt.follow()
-            } else {
-                attempt.stop()
-            }
-        });
         let http = meh_link::tls::internet()
             .default_headers(headers)
-            .redirect(stay)
+            .redirect(same_place_only())
             .build();
         Ok(Self {
             http: http.map_err(|error| error.to_string())?,
             url: url.to_owned(),
+            settings: setup.serving.settings(),
+            token: Mutex::new(setup.token.clone()),
             session: Mutex::default(),
             protocol: Mutex::default(),
             next: AtomicU64::new(1),
@@ -662,6 +756,9 @@ impl Web {
             .header(CONTENT_TYPE, "application/json")
             .header(ACCEPT, "application/json, text/event-stream")
             .body(message.to_string());
+        if let Some(token) = self.token.lock().unwrap().as_ref() {
+            request = request.bearer_auth(token);
+        }
         if let Some(session) = self.session.lock().unwrap().clone() {
             request = request.header("Mcp-Session-Id", session);
         }
@@ -685,10 +782,14 @@ impl Web {
         })?;
         match response.status().as_u16() {
             200..300 => Ok(response),
-            401 | 403 => Err(
-                "it says you aren't allowed in. Set its secret in the project's settings"
-                    .to_owned(),
-            ),
+            401 | 403 if self.token.lock().unwrap().is_some() => Err(format!(
+                "it says you aren't allowed in. Sign in again in {}",
+                self.settings
+            )),
+            401 | 403 => Err(format!(
+                "it says you aren't allowed in. Set its secret in {}",
+                self.settings
+            )),
             404 if self.session.lock().unwrap().is_some() => {
                 self.lost.store(true, Ordering::Relaxed);
                 Err("it forgot this session. Try again".to_owned())

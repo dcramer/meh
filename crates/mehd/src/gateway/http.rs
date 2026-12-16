@@ -17,16 +17,16 @@ use axum::{
 };
 use meh_link::{
     api::{
-        BlobReply, ChatGptStarted, FinishChatGpt, Linked, MoveGateway, Moved, News, PairFinish,
-        PairStart, Problem, Report, SetSecret, SignIn, StartChatGpt, StartThread, ThreadCommand,
-        WantCode, WorkerCommand,
+        BlobReply, ChatGptStarted, FinishChatGpt, FinishSignIn, Linked, MoveGateway, Moved, News,
+        PairFinish, PairStart, Problem, Report, SetSecret, SignIn, SignInStarted, StartChatGpt,
+        StartSignIn, StartThread, TakeSecrets, ThreadCommand, WantCode, WorkerCommand,
     },
     pairing::PairError,
     shared::{Refused, Signed},
 };
 use meh_proto::{
     event::Event,
-    id::{BlobId, DeviceId, ProjectId, ThreadId},
+    id::{BlobId, ConnectorId, DeviceId, ProjectId, ThreadId},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -68,7 +68,7 @@ impl IntoResponse for GatewayError {
             Self::NoThread => StatusCode::NOT_FOUND,
             Self::Offline(_) | Self::Moving(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Moved(_) => StatusCode::MISDIRECTED_REQUEST,
-            Self::Worker(_) | Self::ChatGpt(_) => StatusCode::CONFLICT,
+            Self::Worker(_) | Self::ChatGpt(_) | Self::SignIn(_) => StatusCode::CONFLICT,
             Self::Store(_) | Self::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
         let error = self.to_string();
@@ -120,6 +120,17 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/threads/{thread}/blobs/{blob}", get(blob))
         .route("/v1/workers/{worker}", post(worker))
         .route("/v1/projects/{project}/secrets", post(set_secret))
+        .route(
+            "/v1/connectors/{connector}/secrets",
+            post(set_connector_secret),
+        )
+        .route("/v1/connectors/{connector}/import", post(take_secrets))
+        .route("/v1/connectors/{connector}/sign-in", post(begin_sign_in))
+        .route(
+            "/v1/connectors/{connector}/sign-in/finish",
+            post(finish_sign_in),
+        )
+        .route("/v1/connectors/{connector}/look", post(look_at_connector))
         .route("/v1/gateway", post(move_gateway))
         .route("/v1/chatgpt", post(begin_chatgpt))
         .route("/v1/chatgpt/finish", post(finish_chatgpt))
@@ -287,6 +298,56 @@ async fn set_secret(
     gateway
         .set_secret(device, project, &secret.name, &secret.value)
         .map(Json)
+}
+
+async fn set_connector_secret(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path(connector): Path<ConnectorId>,
+    Json(secret): Json<SetSecret>,
+) -> Result<Json<()>> {
+    gateway
+        .set_connector_secret(device, connector, &secret.name, &secret.value)
+        .map(Json)
+}
+
+async fn take_secrets(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path(connector): Path<ConnectorId>,
+    Json(take): Json<TakeSecrets>,
+) -> Result<Json<()>> {
+    let taken = gateway.take_secrets(device, connector, take).await;
+    taken.map(Json)
+}
+
+async fn begin_sign_in(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path(connector): Path<ConnectorId>,
+    Json(start): Json<StartSignIn>,
+) -> Result<Json<SignInStarted>> {
+    let begun = gateway.begin_sign_in(device, connector, start).await;
+    begun.map(Json)
+}
+
+async fn finish_sign_in(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path(connector): Path<ConnectorId>,
+    Json(finish): Json<FinishSignIn>,
+) -> Result<Json<()>> {
+    let finished = gateway.finish_sign_in(device, connector, finish).await;
+    finished.map(Json)
+}
+
+async fn look_at_connector(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path(connector): Path<ConnectorId>,
+) -> Result<Json<Value>> {
+    let looked = gateway.look_at_connector(device, connector).await;
+    looked.map(Json)
 }
 
 async fn begin_chatgpt(
@@ -614,10 +675,10 @@ pub async fn drop_silent(gateway: Gateway) {
     }
 }
 
-/// Tokens for ChatGPT last an hour.
-pub async fn renew_chatgpts(gateway: Gateway) {
+pub async fn renew_sign_ins(gateway: Gateway) {
     loop {
         gateway.renew_chatgpts().await;
+        gateway.renew_sign_ins().await;
         tokio::time::sleep(Duration::from_secs(60)).await;
     }
 }

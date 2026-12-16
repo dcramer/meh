@@ -4,7 +4,9 @@
 //! lock that's never held while waiting for anything.
 
 mod chatgpt;
+mod connectors;
 pub mod http;
+mod sign_in;
 mod store;
 
 pub use store::{Audited, StoreError};
@@ -31,7 +33,7 @@ use meh_link::{
 };
 use meh_proto::{
     event::{Archived, Event},
-    id::{BlobId, DeviceId, ProfileId, ProjectId, ThreadId},
+    id::{BlobId, ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     profile::Account,
     quota::Reading,
 };
@@ -76,6 +78,8 @@ pub enum GatewayError {
     Worker(String),
     #[error(transparent)]
     ChatGpt(#[from] chatgpt::Error),
+    #[error(transparent)]
+    SignIn(#[from] sign_in::Error),
     #[error("the gateway couldn't save that: {0}")]
     Store(#[from] StoreError),
     #[error("the gateway's key or certificate: {0}")]
@@ -98,6 +102,7 @@ struct Inner {
     /// The one in this program, which starts again when the gateway moves.
     worker: OnceLock<Worker>,
     openai: chatgpt::OpenAi,
+    sign_ins: sign_in::SignIns,
     /// Held while a ChatGPT sign-in changes. Renewing one twice at once would end it.
     renewing: tokio::sync::Mutex<()>,
     /// With the one device it's for, if it isn't for all of them.
@@ -126,6 +131,7 @@ struct Core {
     new_secrets: BTreeMap<String, String>,
     /// Sign-ins to ChatGPT that are open in a browser, by whose it is.
     chatgpts: HashMap<DeviceId, chatgpt::Attempt>,
+    signing_in: HashMap<(DeviceId, ConnectorId), sign_in::Attempt>,
     moving: Moving,
     next: u64,
 }
@@ -230,13 +236,15 @@ impl Core {
             .filter(|(id, _)| place::can_have(index, worker, **id).is_ok())
             .flat_map(|(id, project)| project_secrets(*id, project));
         let held = |name: String| {
-            let mut kept = self.secrets.get(&name)?;
+            let mut kept = self.secret_to_lend(&name)?;
             if is_chatgpt(&name) {
                 kept = Session::read(&kept)?.access()?.to_owned();
             }
             Some((name, kept))
         };
-        Lent(keys.chain(servers).filter_map(held).collect())
+        let connectors = self.connectors_for(worker);
+        let all = keys.chain(servers).chain(connectors);
+        Lent(all.filter_map(held).collect())
     }
 }
 
@@ -278,6 +286,7 @@ impl Gateway {
             threads: store.threads()?,
             workers,
             quotas: store.quotas()?,
+            sign_ins: BTreeMap::new(),
         };
         let core = Core {
             shared,
@@ -296,6 +305,7 @@ impl Gateway {
             secrets: Secrets::open(&dir.join("secrets.json"))?,
             new_secrets: BTreeMap::new(),
             chatgpts: HashMap::new(),
+            signing_in: HashMap::new(),
             moving: Moving::No,
             next: 0,
         };
@@ -310,6 +320,7 @@ impl Gateway {
             core: Mutex::new(core),
             worker: OnceLock::new(),
             openai: chatgpt::OpenAi::new(openai),
+            sign_ins: sign_in::SignIns::default(),
             renewing: Default::default(),
             news,
         })))
@@ -696,6 +707,7 @@ impl Gateway {
     /// Keep the secrets that are used now, and give each worker those it has a use for.
     fn settle(&self, core: &mut Core) -> Result<()> {
         let before = core.secrets.chatgpts();
+        let sign_ins = core.secrets.sign_ins();
         let settled = core
             .secrets
             .settle(&core.index.state, &mut core.new_secrets);
@@ -707,6 +719,14 @@ impl Gateway {
                 self.revoke(session);
             }
         }
+        for (name, kept) in sign_ins {
+            if core.secrets.get(&name).is_none()
+                && let Some(session) = sign_in::Session::read(&kept)
+            {
+                self.end_sign_in(session);
+            }
+        }
+        self.show_sign_ins(core);
         Ok(settled?)
     }
 

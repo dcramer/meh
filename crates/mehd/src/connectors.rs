@@ -1,0 +1,235 @@
+use crate::{desk::log_error, now_ms, proxy::plain_name, worker::Worker};
+use meh_link::{
+    api::ConnectorUse,
+    shared::{Connector, McpServer, State},
+};
+use meh_proto::id::{ConnectorId, ProjectId};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Mutex,
+};
+
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+const DAYS_COUNTED: u64 = 7;
+const BYTES_IN_A_TOKEN: usize = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Source {
+    Project(ProjectId),
+    Connector(ConnectorId),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Serving {
+    pub name: String,
+    pub source: Source,
+    pub server: McpServer,
+}
+
+pub fn serving(state: &State, project: ProjectId) -> Vec<Serving> {
+    let Some(its) = state.projects.get(&project) else {
+        return vec![];
+    };
+    let connectors = its.connectors.iter();
+    let connectors =
+        connectors.filter_map(|id| Some(Serving::connector(*id, state.connectors.get(id)?)));
+    let own = its.servers.iter().map(|(name, server)| Serving {
+        name: plain_name(name),
+        source: Source::Project(project),
+        server: server.clone(),
+    });
+    let mut taken = BTreeSet::new();
+    connectors
+        .chain(own)
+        .filter(|serving| taken.insert(serving.name.clone()))
+        .collect()
+}
+
+impl Serving {
+    pub fn connector(id: ConnectorId, connector: &Connector) -> Self {
+        Self {
+            name: plain_name(&connector.name),
+            source: Source::Connector(id),
+            server: connector.server.clone(),
+        }
+    }
+
+    pub fn is_remote(&self) -> bool {
+        matches!(self.server, McpServer::Http { .. })
+    }
+
+    pub fn signs_in(&self) -> bool {
+        matches!(self.server, McpServer::Http { sign_in: true, .. })
+    }
+
+    pub fn settings(&self) -> &'static str {
+        match self.source {
+            Source::Project(_) => "the project's settings",
+            Source::Connector(_) => "Settings, under Connectors",
+        }
+    }
+
+    fn key(&self) -> String {
+        let source = match self.source {
+            Source::Project(id) => format!("project/{id}/{}", self.name),
+            Source::Connector(id) => format!("connector/{id}"),
+        };
+        let server = serde_json::to_vec(&self.server).unwrap_or_default();
+        let hash = Sha256::digest(server);
+        let hash: String = hash[..8].iter().map(|byte| format!("{byte:02x}")).collect();
+        format!("{source}/{hash}")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Learned {
+    pub hello: Value,
+    pub tools: Vec<Value>,
+    looked_ms: u64,
+}
+
+impl Learned {
+    pub fn is_old(&self) -> bool {
+        now_ms().saturating_sub(self.looked_ms) > DAY_MS
+    }
+
+    fn tokens(&self) -> u64 {
+        let definitions = self.tools.iter().map(|tool| tool.to_string().len());
+        (definitions.sum::<usize>() / BYTES_IN_A_TOKEN) as u64
+    }
+
+    fn names(&self) -> Vec<String> {
+        let names = self.tools.iter().filter_map(|tool| tool["name"].as_str());
+        names.map(str::to_owned).collect()
+    }
+}
+
+impl From<Learned> for ConnectorUse {
+    fn from(learned: Learned) -> Self {
+        Self {
+            tools: learned.names(),
+            tokens: learned.tokens(),
+            looked_ms: learned.looked_ms,
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Kept {
+    learned: BTreeMap<String, Learned>,
+    calls: BTreeMap<ConnectorId, BTreeMap<u64, u64>>,
+    #[serde(skip)]
+    problems: BTreeMap<ConnectorId, String>,
+}
+
+impl Kept {
+    fn calls_this_week(&self, id: ConnectorId) -> u64 {
+        let days = self.calls.get(&id).into_iter().flatten();
+        days.filter(|(day, _)| is_this_week(**day))
+            .map(|(_, calls)| calls)
+            .sum()
+    }
+}
+
+fn is_this_week(day: u64) -> bool {
+    day + DAYS_COUNTED > now_ms() / DAY_MS
+}
+
+pub struct Connectors {
+    worker: Worker,
+    kept: Mutex<Kept>,
+}
+
+impl Connectors {
+    pub fn new(worker: Worker) -> Self {
+        let kept = log_error("couldn't read what connectors can do", worker.setting(KEPT));
+        Self {
+            worker,
+            kept: Mutex::new(kept.unwrap_or_default()),
+        }
+    }
+
+    pub fn learned(&self, serving: &Serving) -> Option<Learned> {
+        let kept = self.kept.lock().unwrap();
+        kept.learned.get(&serving.key()).cloned()
+    }
+
+    pub fn learn(&self, serving: &Serving, hello: &Value, tools: &[Value]) -> Learned {
+        let mut kept = self.kept.lock().unwrap();
+        if let Source::Connector(id) = serving.source {
+            kept.problems.remove(&id);
+        }
+        let learned = Learned {
+            hello: hello.clone(),
+            tools: tools.to_vec(),
+            looked_ms: now_ms(),
+        };
+        kept.learned.insert(serving.key(), learned.clone());
+        self.save(&kept);
+        learned
+    }
+
+    pub fn failed(&self, source: Source, why: &str) {
+        if let Source::Connector(id) = source {
+            let mut kept = self.kept.lock().unwrap();
+            kept.problems.insert(id, why.to_owned());
+        }
+    }
+
+    pub fn count(&self, source: Source) {
+        let Source::Connector(id) = source else {
+            return;
+        };
+        let today = now_ms() / DAY_MS;
+        let mut kept = self.kept.lock().unwrap();
+        let days = kept.calls.entry(id).or_default();
+        *days.entry(today).or_default() += 1;
+        days.retain(|day, _| is_this_week(*day));
+        self.save(&kept);
+    }
+
+    pub fn keep_only(&self, there: &[Serving]) {
+        let keys: BTreeSet<_> = there.iter().map(Serving::key).collect();
+        let mut kept = self.kept.lock().unwrap();
+        let ids: BTreeSet<_> = there.iter().map(|serving| serving.source).collect();
+        let is_there = |id: &ConnectorId| ids.contains(&Source::Connector(*id));
+        let before = (kept.learned.len(), kept.calls.len());
+        kept.learned.retain(|key, _| keys.contains(key));
+        kept.calls.retain(|id, _| is_there(id));
+        kept.problems.retain(|id, _| is_there(id));
+        if (kept.learned.len(), kept.calls.len()) != before {
+            self.save(&kept);
+        }
+    }
+
+    pub fn used(&self, there: &[Serving]) -> BTreeMap<ConnectorId, ConnectorUse> {
+        let kept = self.kept.lock().unwrap();
+        let one = |serving: &Serving| {
+            let Source::Connector(id) = serving.source else {
+                return None;
+            };
+            let learned = kept.learned.get(&serving.key());
+            let used = ConnectorUse {
+                tools: learned.map(Learned::names).unwrap_or_default(),
+                tokens: learned.map(Learned::tokens).unwrap_or_default(),
+                looked_ms: learned.map(|it| it.looked_ms).unwrap_or_default(),
+                calls_this_week: kept.calls_this_week(id),
+                problem: kept.problems.get(&id).cloned(),
+            };
+            (used != ConnectorUse::default()).then_some((id, used))
+        };
+        there.iter().filter_map(one).collect()
+    }
+
+    fn save(&self, kept: &Kept) {
+        let saved = self.worker.set_setting(KEPT, kept);
+        log_error("couldn't save what connectors can do", saved);
+    }
+}
+
+const KEPT: &str = "connectors";

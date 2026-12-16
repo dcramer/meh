@@ -223,6 +223,40 @@ pub async fn initialize(peer: &Peer, api_key: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+async fn own_servers(peer: &Peer, folder: &Path) -> Result<Vec<String>> {
+    let read = json!({"cwd": folder, "includeLayers": false});
+    let reply = peer.request("config/read", read).await?;
+    let servers = reply["config"]["mcp_servers"].as_object();
+    Ok(servers.into_iter().flat_map(Map::keys).cloned().collect())
+}
+
+const ALSO_CALLED_THAT: &str = "_meh";
+
+fn instead_of(theirs: &[String], mut config: Value) -> Value {
+    let ours = config["mcp_servers"].as_object_mut().map(std::mem::take);
+    let mut servers = Map::new();
+    for (name, server) in ours.unwrap_or_default() {
+        let is_taken = theirs.contains(&name);
+        let name = if is_taken {
+            name + ALSO_CALLED_THAT
+        } else {
+            name
+        };
+        servers.insert(name, server);
+    }
+    let off = theirs
+        .iter()
+        .map(|name| (name.clone(), json!({"enabled": false})));
+    servers.extend(off);
+    config["mcp_servers"] = servers.into();
+    config
+}
+
+pub fn server_name(as_codex_knows_it: &str) -> &str {
+    let name = as_codex_knows_it.strip_suffix(ALSO_CALLED_THAT);
+    name.unwrap_or(as_codex_knows_it)
+}
+
 /// `None` when nobody is signed in.
 pub async fn account(peer: &Peer) -> Result<Option<Account>> {
     let reply = peer.request("account/read", json!({})).await?;
@@ -288,8 +322,11 @@ pub async fn ask_once(
     // Left out, it would be the one in your own config, which the account may not have.
     let listed = models(peer).await?;
     let model = listed.iter().find(|m| m.is_default).or(listed.first());
-    let params = json!({"cwd": std::env::temp_dir(), "ephemeral": true, "baseInstructions": system,
-        "model": model.map(|model| &model.id), "approvalPolicy": "never", "sandbox": "read-only"});
+    let folder = std::env::temp_dir();
+    let theirs = own_servers(peer, &folder).await?;
+    let params = json!({"cwd": folder, "ephemeral": true, "baseInstructions": system,
+        "model": model.map(|model| &model.id), "approvalPolicy": "never", "sandbox": "read-only",
+        "config": instead_of(&theirs, json!({}))});
     let reply = peer.request("thread/start", params).await?;
     let thread = reply["thread"]["id"]
         .as_str()
@@ -332,6 +369,7 @@ impl Session {
     ) -> Result<(Self, mpsc::UnboundedReceiver<Output>)> {
         let (peer, incoming) = rpc::connect(reader, writer);
         initialize(&peer, options.api_key.as_deref()).await?;
+        let theirs = own_servers(&peer, &options.folder).await?;
 
         let mut params = json!({
             "cwd": options.folder,
@@ -339,7 +377,7 @@ impl Session {
             "approvalPolicy": "never",
             "sandbox": "danger-full-access",
             "developerInstructions": options.instructions,
-            "config": options.config,
+            "config": instead_of(&theirs, options.config),
         });
         let method = match options.resume {
             Some(id) => {
@@ -732,6 +770,8 @@ mod tests {
         let serve = async {
             fake.serve("initialize", json!({})).await;
             assert_eq!(fake.next().await["method"], "initialized");
+            let theirs = json!({"config": {"mcp_servers": {"docs": {"url": "https://docs.dev"}}}});
+            fake.serve("config/read", theirs).await;
             let method = if resume.is_some() {
                 // The Codex from before is still letting go.
                 let first = fake.next().await;
@@ -925,5 +965,21 @@ mod tests {
             "{models:?}"
         );
         assert!(models.iter().all(|m| !m.efforts.is_empty()));
+    }
+
+    #[test]
+    fn a_thread_has_mehs_servers_and_none_of_codexs_own() {
+        let theirs = ["docs".to_owned(), "github".to_owned()];
+        let ours = json!({"mcp_servers": {"meh": {"command": "meh"}, "docs": {"command": "meh"}}});
+        let expected = json!({"mcp_servers": {
+            "meh": {"command": "meh"},
+            "docs_meh": {"command": "meh"},
+            "docs": {"enabled": false},
+            "github": {"enabled": false},
+        }});
+        assert_eq!(instead_of(&theirs, ours), expected);
+        assert_eq!(instead_of(&[], json!({})), json!({"mcp_servers": {}}));
+        assert_eq!(server_name("docs_meh"), "docs");
+        assert_eq!(server_name("meh"), "meh");
     }
 }

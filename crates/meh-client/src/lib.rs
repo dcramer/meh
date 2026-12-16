@@ -49,6 +49,7 @@ pub fn apply(index: &mut Index, news: News) {
         News::ThreadGone { thread } => drop(index.threads.remove(&thread)),
         News::Worker { worker, info } => drop(index.workers.insert(worker, *info)),
         News::Quota { profile, readings } => drop(index.quotas.insert(profile, readings)),
+        News::SignIns { sign_ins } => index.sign_ins = sign_ins,
         // Neither is about the index: whoever listens acts on them.
         News::Alert { .. } | News::Moved { .. } => {}
     }

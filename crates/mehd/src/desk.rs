@@ -5,12 +5,18 @@
 
 use crate::{
     adapter::{Launcher, SignIn},
-    doctor, github, install, moving, now_ms,
+    connectors::{self, Connectors, Serving, Source},
+    doctor,
+    found_servers::{Found, Places},
+    github, install, moving, now_ms,
     panels::{self, preview},
     processes::Environment,
     proxy::{self, Proxy},
     reporting,
-    secrets::{chatgpt_name, is_chatgpt, key_name, key_of, secret_name, server_secrets},
+    secrets::{
+        chatgpt_name, connector_secret, connector_sign_in, is_chatgpt, key_name, key_of,
+        secret_name, server_secrets,
+    },
     tags,
     terminal::{Start, Terminals},
     tools,
@@ -26,11 +32,11 @@ use meh_link::{
     },
     pairing::Bytes,
     place,
-    shared::{self, McpServer, Profile, State},
+    shared::{self, Profile, State},
 };
 use meh_proto::{
     event::{Archived, EventKind, TurnEnd},
-    id::{DeviceId, ProfileId, ProjectId, ThreadId},
+    id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness, Model},
     quota::Reading,
     thread::Summary,
@@ -81,6 +87,7 @@ struct Inner {
     own: DeviceId,
     home: Home,
     proxy: Proxy,
+    connectors: Connectors,
     worker: Worker,
     launcher: Arc<dyn Launcher>,
     updates: Updates,
@@ -119,6 +126,30 @@ struct Held {
 }
 
 pub type Answer = Result<Value, String>;
+
+type Secrets = (BTreeMap<String, String>, Option<String>);
+
+fn secrets_for(serving: &Serving, lent: &Lent) -> Result<Secrets, String> {
+    let (name, settings) = (&serving.name, serving.settings());
+    let mut secrets = BTreeMap::new();
+    for (to, secret) in server_secrets(&serving.server) {
+        let kept = match serving.source {
+            Source::Project(id) => secret_name(id, &secret),
+            Source::Connector(id) => connector_secret(id, &secret),
+        };
+        let value = lent.0.get(&kept).cloned();
+        let missing = || format!("{secret} isn't set. Set it in {settings}");
+        secrets.insert(to, value.ok_or_else(missing)?);
+    }
+    let token = match serving.source {
+        Source::Connector(id) if serving.signs_in() => {
+            let token = lent.0.get(&connector_sign_in(id)).cloned();
+            Some(token.ok_or_else(|| format!("sign in to {name} in Settings, under Connectors"))?)
+        }
+        _ => None,
+    };
+    Ok((secrets, token))
+}
 
 pub fn say(error: impl std::fmt::Display) -> String {
     error.to_string()
@@ -174,6 +205,7 @@ impl Desk {
             own,
             home,
             proxy: Proxy::default(),
+            connectors: Connectors::new(worker.clone()),
             worker,
             launcher,
             updates: Updates::default(),
@@ -769,6 +801,8 @@ impl Desk {
             .filter_map(|(id, project)| Some((*id, project.remote.clone()?)))
             .collect();
         drop(held);
+        self.0.connectors.keep_only(&self.all_servers());
+        self.tell_connectors();
         if missing.is_empty() {
             return;
         }
@@ -853,9 +887,11 @@ impl Desk {
     /// Subthreads go along with their parent (R4).
     pub async fn archive(&self, thread: ThreadId, why: Archived) -> Result<(), WorkerError> {
         self.0.worker.archive(thread, why).await?;
+        self.0.proxy.forget(thread);
         for child in self.family(thread)? {
             if self.0.worker.summary(child)?.archived.is_none() {
                 self.0.worker.archive(child, Archived::WithParent).await?;
+                self.0.proxy.forget(child);
             }
         }
         Ok(())
@@ -897,6 +933,14 @@ impl Desk {
                 Ok(Value::Null)
             }
             WorkerCommand::FindAccounts => Ok(json!(self.look_for_accounts().await)),
+            WorkerCommand::FindServers => {
+                let found = self
+                    .found_servers()
+                    .await?
+                    .into_iter()
+                    .map(|found| found.is);
+                Ok(found.map(|is| json!(is)).collect())
+            }
             WorkerCommand::UseAgent { harness, on } => {
                 self.use_agent(harness, on);
                 if on {
@@ -1057,53 +1101,83 @@ impl Desk {
         &self.0.proxy
     }
 
-    fn servers(&self, thread: ThreadId) -> Vec<(String, ProjectId, McpServer)> {
+    pub fn connectors(&self) -> &Connectors {
+        &self.0.connectors
+    }
+
+    fn servers(&self, thread: ThreadId) -> Vec<Serving> {
         let Ok(project) = self.0.worker.project(thread) else {
             return vec![];
         };
-        let servers = self
-            .state()
-            .projects
-            .get(&project)
-            .map(|project| project.servers.clone());
-        let named = servers.unwrap_or_default().into_iter();
-        named
-            .map(|(name, server)| (proxy::plain_name(&name), project, server))
-            .collect()
+        connectors::serving(&self.state(), project)
+    }
+
+    fn all_servers(&self) -> Vec<Serving> {
+        let held = self.0.held.lock().unwrap();
+        let connectors = held.state.connectors.iter();
+        let connectors = connectors.map(|(id, connector)| Serving::connector(*id, connector));
+        let here = held.info.projects.iter();
+        let servers = here.flat_map(|project| connectors::serving(&held.state, *project));
+        let own = servers.filter(|serving| matches!(serving.source, Source::Project(_)));
+        connectors.chain(own).collect()
+    }
+
+    pub fn tell_connectors(&self) {
+        let used = self.0.connectors.used(&self.all_servers());
+        self.set_info(|info| info.connectors = used);
+    }
+
+    async fn found_servers(&self) -> Result<Vec<Found>, String> {
+        let places = {
+            let held = self.0.held.lock().unwrap();
+            let folders = held.places.iter().filter_map(|place| place.folder.clone());
+            Places::of_the_agents(&home_folder(), folders.collect(), &held.checkouts)
+        };
+        blocking(move || places.look()).await
+    }
+
+    async fn secrets_of_found(&self, id: &str) -> Answer {
+        let mut all = self.found_servers().await?.into_iter();
+        let found = all.find(|found| found.is.id == id);
+        Ok(json!(
+            found.ok_or("it isn't set up there any more")?.secrets
+        ))
+    }
+
+    async fn look_at_connector(&self, id: ConnectorId, lent: Lent) -> Answer {
+        let found = self.state().connectors.get(&id).cloned();
+        let connector = found.ok_or("that connector was removed")?;
+        let serving = Serving::connector(id, &connector);
+        let (secrets, token) = secrets_for(&serving, &lent)?;
+        let setup = proxy::Setup {
+            serving,
+            secrets,
+            token,
+            folder: home_folder(),
+            port: None,
+        };
+        let used = self.0.proxy.look(self, &setup).await?;
+        self.tell_connectors();
+        Ok(json!(used))
     }
 
     pub fn mcp_servers(&self, thread: ThreadId) -> Vec<String> {
         self.servers(thread)
             .into_iter()
-            .map(|(name, ..)| name)
+            .map(|serving| serving.name)
             .collect()
     }
 
-    /// One of the project's servers, with its secrets.
     pub fn mcp_server(&self, thread: ThreadId, name: &str) -> Result<proxy::Setup, String> {
-        let found = self
-            .servers(thread)
-            .into_iter()
-            .find(|(its, ..)| its == name);
-        let (_, project, server) =
-            found.ok_or_else(|| format!("this project has no server called {name}"))?;
-        let mut secrets = BTreeMap::new();
-        for (to, secret) in server_secrets(&server) {
-            let value = self
-                .0
-                .lent
-                .lock()
-                .unwrap()
-                .0
-                .get(&secret_name(project, &secret))
-                .cloned();
-            let missing = || format!("{secret} isn't set. Set it in the project's settings");
-            secrets.insert(to, value.ok_or_else(missing)?);
-        }
+        let mut servers = self.servers(thread).into_iter();
+        let found = servers.find(|serving| serving.name == name);
+        let serving = found.ok_or_else(|| format!("this project has no server called {name}"))?;
+        let (secrets, token) = secrets_for(&serving, &self.0.lent.lock().unwrap())?;
         let local = self.0.worker.local(thread).map_err(say)?;
         Ok(proxy::Setup {
-            server,
+            serving,
             secrets,
+            token,
             folder: local.worktree.path,
             port: local.port,
         })
@@ -1376,6 +1450,10 @@ impl Session {
                 Ok(Value::Null)
             }
             What::TryChatGpt { account, lent } => desk.try_chatgpt(account, lent).await,
+            What::SecretsOfFound { found } => desk.secrets_of_found(&found).await,
+            What::LookAtConnector { connector, lent } => {
+                desk.look_at_connector(connector, lent).await
+            }
             What::TakeOver {
                 to,
                 database,

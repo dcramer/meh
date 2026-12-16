@@ -2,7 +2,7 @@
 //! Only the agent is made up.
 
 use meh_link::{
-    api::{Index, Moved, NewCode, News, StartThread, ThreadCommand, ThreadNews},
+    api::{FoundServer, Index, Moved, NewCode, News, StartThread, ThreadCommand, ThreadNews},
     client::{self, Client, ClientError, Paired, Stream},
     keys::DeviceKey,
     pairing::{Bytes, DeviceKind, Introduction},
@@ -12,7 +12,7 @@ use meh_proto::{
     content::Block,
     event::{EventKind, ModelChoice, TurnEnd, Usage},
     hlc::Clock,
-    id::{DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
+    id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
     profile::{Account, Harness},
     thread::Mark,
 };
@@ -305,6 +305,7 @@ async fn until(news: &mut Stream<News>, index: &mut Index, wanted: impl Fn(&Inde
                 News::Thread { thread, listed } => drop(index.threads.insert(thread, *listed)),
                 News::ThreadGone { thread } => drop(index.threads.remove(&thread)),
                 News::Worker { worker, info } => drop(index.workers.insert(worker, *info)),
+                News::SignIns { sign_ins } => index.sign_ins = sign_ins,
                 News::Quota { .. } | News::Alert { .. } | News::Moved { .. } => {}
             }
         }
@@ -1537,4 +1538,303 @@ async fn chatgpt_is_signed_in_to_once_for_every_computer() {
     })
     .await;
     assert!(!std::fs::read_to_string(file).unwrap().contains("refresh-"));
+}
+
+mod tracker {
+    use axum::{
+        Json, Router,
+        extract::State,
+        http::{HeaderMap, StatusCode},
+        response::{IntoResponse, Response},
+        routing::{get, post},
+    };
+    use serde_json::{Value, json};
+    use std::{
+        collections::BTreeMap,
+        sync::{Arc, Mutex},
+    };
+
+    #[derive(Default)]
+    pub struct Seen {
+        pub greeted: usize,
+        pub calls: Vec<String>,
+        pub revoked: Vec<String>,
+        issued: usize,
+    }
+
+    #[derive(Clone)]
+    pub struct Tracker {
+        pub at: String,
+        pub seen: Arc<Mutex<Seen>>,
+    }
+
+    impl Tracker {
+        pub async fn start() -> Self {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let at = format!("http://{}", listener.local_addr().unwrap());
+            let seen = Arc::default();
+            let tracker = Self { at, seen };
+            let router = Router::new()
+                .route("/mcp", post(mcp))
+                .route("/.well-known/oauth-protected-resource/mcp", get(resource))
+                .route("/.well-known/oauth-authorization-server", get(issuer))
+                .route("/register", post(register))
+                .route("/token", post(token))
+                .route("/revoke", post(revoke))
+                .with_state(tracker.clone());
+            tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+            tracker
+        }
+    }
+
+    async fn mcp(
+        State(tracker): State<Tracker>,
+        headers: HeaderMap,
+        Json(asked): Json<Value>,
+    ) -> Response {
+        let token = headers.get("authorization").cloned();
+        let Some(token) = token else {
+            return StatusCode::UNAUTHORIZED.into_response();
+        };
+        let mut seen = tracker.seen.lock().unwrap();
+        let result = match asked["method"].as_str().unwrap() {
+            "initialize" => {
+                seen.greeted += 1;
+                json!({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "tracker", "version": "1"}})
+            }
+            "tools/list" => {
+                json!({"tools": [{"name": "find", "inputSchema": {"type": "object"}}]})
+            }
+            "tools/call" => {
+                seen.calls.push(token.to_str().unwrap().to_owned());
+                json!({"content": [{"type": "text", "text": "found"}]})
+            }
+            _ => return StatusCode::ACCEPTED.into_response(),
+        };
+        Json(json!({"jsonrpc": "2.0", "id": asked["id"], "result": result})).into_response()
+    }
+
+    async fn resource(State(tracker): State<Tracker>) -> Json<Value> {
+        let at = &tracker.at;
+        Json(json!({"resource": format!("{at}/mcp"), "authorization_servers": [at]}))
+    }
+
+    async fn issuer(State(tracker): State<Tracker>) -> Json<Value> {
+        let at = &tracker.at;
+        Json(json!({
+            "issuer": at,
+            "authorization_endpoint": format!("{at}/authorize"),
+            "token_endpoint": format!("{at}/token"),
+            "registration_endpoint": format!("{at}/register"),
+            "revocation_endpoint": format!("{at}/revoke"),
+            "code_challenge_methods_supported": ["S256"],
+        }))
+    }
+
+    async fn register() -> (StatusCode, Json<Value>) {
+        (StatusCode::CREATED, Json(json!({"client_id": "meh"})))
+    }
+
+    async fn token(State(tracker): State<Tracker>) -> Json<Value> {
+        let mut seen = tracker.seen.lock().unwrap();
+        seen.issued += 1;
+        let number = seen.issued;
+        let lasts = if number == 1 { 60 } else { 3600 };
+        Json(
+            json!({"access_token": format!("access-{number}"), "expires_in": lasts,
+            "refresh_token": format!("refresh-{number}"), "token_type": "Bearer"}),
+        )
+    }
+
+    async fn revoke(State(tracker): State<Tracker>, body: String) {
+        let fields = url::form_urlencoded::parse(body.as_bytes()).into_owned();
+        let fields: BTreeMap<_, _> = fields.collect();
+        let mut seen = tracker.seen.lock().unwrap();
+        seen.revoked.push(fields["token"].clone());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
+    let tracker = tracker::Tracker::start().await;
+    let remote = remote_in(Net::new().await).await;
+    let (mut news, mut index) = remote.ready().await;
+    let (gateway, app, desk) = (&remote.net.gateway, &remote.app, &remote.desk);
+    let id = ConnectorId::new(1);
+    let server = McpServer::Http {
+        url: format!("{}/mcp", tracker.at),
+        secrets: Default::default(),
+        sign_in: true,
+    };
+    let name = "Tracker".to_owned();
+    let turn = |on| Op::ProjectConnector {
+        id: remote.project,
+        connector: id,
+        on,
+    };
+    change(app, [Op::Connector { id, name, server }, turn(true)]).await;
+
+    let path = |what: &str| format!("/v1/connectors/{id}/{what}");
+    let start = json!({"redirect": "http://127.0.0.1:5000/auth/callback"});
+    let begun = app.post::<Value>(&path("sign-in"), &start).await.unwrap();
+    let url = url::Url::parse(begun["url"].as_str().unwrap()).unwrap();
+    let state = url.query_pairs().find(|(name, _)| name == "state");
+    let state = state.unwrap().1;
+    let back = format!("http://127.0.0.1:5000/auth/callback?code=c0de&state={state}");
+    let finish = json!({"back": back});
+    let finished = app.post::<()>(&path("sign-in/finish"), &finish).await;
+    finished.unwrap();
+    until(&mut news, &mut index, |index| {
+        index.sign_ins.get(&id).is_some_and(|its| !its.is_over)
+    })
+    .await;
+
+    let looked = app.post::<Value>(&path("look"), &json!({})).await.unwrap();
+    assert_eq!(looked["tools"], json!(["find"]));
+    assert!(looked["tokens"].as_u64().unwrap() > 0);
+
+    let threads = [remote.start("One").await, remote.start("Two").await];
+    soon(async {
+        while desk.mcp_server(threads[0], "Tracker").is_err() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    let ask = async |thread, method: &str| {
+        let params = json!({"name": "find", "arguments": {}});
+        let asked = desk.proxy().agent(desk, thread, "Tracker", method, params);
+        asked.await.unwrap()
+    };
+    let greeted = || tracker.seen.lock().unwrap().greeted;
+    for thread in threads {
+        assert_eq!(
+            ask(thread, "initialize").await["serverInfo"]["name"],
+            "tracker"
+        );
+        assert_eq!(ask(thread, "tools/list").await["tools"][0]["name"], "find");
+    }
+    assert_eq!(greeted(), 1, "only looking at it needed a connection");
+    for thread in threads {
+        ask(thread, "tools/call").await;
+    }
+    assert_eq!(greeted(), 2, "both threads use one connection");
+
+    gateway.renew_sign_ins().await;
+    soon(async {
+        while desk
+            .mcp_server(threads[0], "Tracker")
+            .unwrap()
+            .token
+            .as_deref()
+            != Some("access-2")
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    ask(threads[0], "tools/call").await;
+    let calls = tracker.seen.lock().unwrap().calls.clone();
+    assert_eq!(
+        calls,
+        ["Bearer access-1", "Bearer access-1", "Bearer access-2"]
+    );
+    assert_eq!(greeted(), 2, "a renewed sign-in keeps the connection");
+    until(&mut news, &mut index, |index| {
+        let used = index.workers.get(&remote.worker);
+        let used = used.and_then(|info| info.connectors.get(&id));
+        used.is_some_and(|used| used.calls_this_week == 3)
+    })
+    .await;
+
+    let written = Command::new("grep")
+        .args(["-rlaE", "access-[0-9]|refresh-[0-9]"])
+        .arg(remote.net.dir.join("gpu-01"))
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&written.stdout), "");
+
+    change(app, [turn(false)]).await;
+    soon(async {
+        while desk.mcp_server(threads[0], "Tracker").is_ok() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    change(app, [Op::ConnectorGone { id }]).await;
+    soon(async {
+        while tracker.seen.lock().unwrap().revoked.is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert_eq!(tracker.seen.lock().unwrap().revoked, ["refresh-2"]);
+    let kept = std::fs::read_to_string(remote.net.dir.join("atlas/secrets.json")).unwrap();
+    assert!(!kept.contains("refresh-"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_set_up_for_the_agents_is_imported_with_its_secrets() {
+    let remote = remote_in(Net::new().await).await;
+    let (mut news, mut index) = remote.ready().await;
+    let app = &remote.app;
+    let settings = json!({"mcpServers": {"notes-in-a-test": {
+        "command": "notes", "args": ["--quiet"], "env": {"TOKEN": "imported-hush"},
+    }}});
+    let file = remote.net.dir.join("repo/.mcp.json");
+    std::fs::write(file, settings.to_string()).unwrap();
+
+    let path = format!("/v1/workers/{}", remote.worker);
+    let ask = json!({"do": "find_servers"});
+    let found = app.post::<Vec<FoundServer>>(&path, &ask).await.unwrap();
+    let mut found = found.into_iter();
+    let found = found.find(|its| its.name == "notes-in-a-test").unwrap();
+    assert_eq!(found.from, ".mcp.json");
+    assert_eq!(found.project, Some(remote.project));
+    let sent = serde_json::to_string(&found).unwrap();
+    assert!(!sent.contains("hush"), "an app never gets it");
+
+    let id = ConnectorId::new(1);
+    let take = json!({"worker": remote.worker, "found": found.id});
+    let import = format!("/v1/connectors/{id}/import");
+    app.post::<()>(&import, &take).await.unwrap();
+    let kept = || {
+        let file = remote.net.dir.join("atlas/secrets.json");
+        std::fs::read_to_string(file).is_ok_and(|kept| kept.contains("imported-hush"))
+    };
+    assert!(!kept(), "no connector uses it yet");
+    let connector = Op::Connector {
+        id,
+        name: found.name,
+        server: found.server,
+    };
+    let on = Op::ProjectConnector {
+        id: remote.project,
+        connector: id,
+        on: true,
+    };
+    change(app, [connector, on]).await;
+    until(&mut news, &mut index, |index| {
+        index.state.connectors.contains_key(&id)
+    })
+    .await;
+    assert!(kept());
+    let thread = remote.start("Hello").await;
+    soon(async {
+        while remote.desk.mcp_server(thread, "notes-in-a-test").is_err() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    let setup = remote.desk.mcp_server(thread, "notes-in-a-test").unwrap();
+    assert_eq!(setup.secrets["TOKEN"], "imported-hush");
+
+    let take = json!({"worker": remote.worker, "found": "no such one"});
+    let refused = app.post::<()>(&import, &take).await.unwrap_err();
+    assert!(
+        refused.to_string().contains("isn't set up there"),
+        "{refused}"
+    );
+    change(app, [Op::ConnectorGone { id }]).await;
+    assert!(!kept());
 }

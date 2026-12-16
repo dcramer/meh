@@ -1,13 +1,16 @@
 use crate::{
     keys::PublicKey,
     pairing::{Bytes, Introduction, Welcome},
-    shared::{State, Where},
+    shared::{McpServer, State, Where},
 };
 use meh_proto::{
     content::Block,
     event::{Event, Live, ModelChoice},
     hlc::Stamp,
-    id::{BlobId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
+    id::{
+        BlobId, ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId,
+        WaitId,
+    },
     profile::{Account, Harness, Model},
     quota::Reading,
     thread::Summary,
@@ -106,6 +109,8 @@ pub struct Index {
     pub threads: Threads,
     pub workers: BTreeMap<DeviceId, WorkerInfo>,
     pub quotas: BTreeMap<ProfileId, Vec<Reading>>,
+    #[serde(default)]
+    pub sign_ins: BTreeMap<ConnectorId, ConnectorSignIn>,
 }
 
 pub type Threads = BTreeMap<ThreadId, Listed>;
@@ -153,6 +158,24 @@ pub struct WorkerInfo {
     pub update: Option<NewVersion>,
     #[serde(default)]
     pub branches: BTreeMap<ThreadId, String>,
+    pub connectors: BTreeMap<ConnectorId, ConnectorUse>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectorSignIn {
+    pub who: Option<String>,
+    pub is_over: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectorUse {
+    pub tools: Vec<String>,
+    pub tokens: u64,
+    pub looked_ms: u64,
+    pub calls_this_week: u64,
+    pub problem: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -188,6 +211,9 @@ pub enum News {
     Quota {
         profile: ProfileId,
         readings: Vec<Reading>,
+    },
+    SignIns {
+        sign_ins: BTreeMap<ConnectorId, ConnectorSignIn>,
     },
     Alert {
         thread: ThreadId,
@@ -293,6 +319,7 @@ pub enum WorkerCommand {
         path: String,
     },
     FindAccounts,
+    FindServers,
     UseAgent {
         harness: Harness,
         on: bool,
@@ -398,6 +425,7 @@ impl WorkerCommand {
             }
             | Self::FindRepositories
             | Self::FindAccounts
+            | Self::FindServers
             | Self::Models { .. }
             | Self::WhoOnGitHub
             | Self::DebugReport
@@ -412,6 +440,16 @@ pub struct FoundAccount {
     pub harness: Harness,
     pub account: meh_proto::profile::Account,
     pub models: Vec<Model>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundServer {
+    pub id: String,
+    pub name: String,
+    pub server: McpServer,
+    pub from: String,
+    #[serde(default)]
+    pub project: Option<ProjectId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -458,6 +496,13 @@ pub enum What {
     TryChatGpt {
         account: Account,
         lent: Lent,
+    },
+    LookAtConnector {
+        connector: ConnectorId,
+        lent: Lent,
+    },
+    SecretsOfFound {
+        found: String,
     },
     TakeOver {
         to: Box<Moved>,
@@ -614,6 +659,27 @@ pub struct Reports {
 pub struct SetSecret {
     pub name: String,
     pub value: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct TakeSecrets {
+    pub worker: DeviceId,
+    pub found: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct StartSignIn {
+    pub redirect: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct FinishSignIn {
+    pub back: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SignInStarted {
+    pub url: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

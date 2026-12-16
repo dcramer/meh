@@ -125,6 +125,7 @@ function open(params) {
       resume: params.resume ?? undefined,
       sessionId: params.session ?? undefined,
       settingSources: ['user', 'project', 'local'],
+      strictMcpConfig: true,
       systemPrompt: {
         type: 'preset',
         preset: 'claude_code',
@@ -237,6 +238,7 @@ const methods = {
         tools: [],
         mcpServers: {},
         settingSources: [],
+        strictMcpConfig: true,
         maxTurns: 1,
         persistSession: false,
         stderr: (text) => process.stderr.write(text),

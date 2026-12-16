@@ -1,9 +1,9 @@
 //! API keys, MCP servers' secrets, and sign-ins to ChatGPT. The gateway keeps them and
 //! lends each worker what it has a use for. Apps never get them back.
 
-use meh_link::shared::{McpServer, Profile, Project, State};
+use meh_link::shared::{Connector, McpServer, Profile, Project, State};
 use meh_proto::{
-    id::ProjectId,
+    id::{ConnectorId, ProjectId},
     profile::{Account, Harness},
 };
 use std::{
@@ -64,6 +64,32 @@ pub fn project_secrets(id: ProjectId, project: &Project) -> impl Iterator<Item =
     all.map(move |(_, secret)| secret_name(id, &secret))
 }
 
+pub fn connector_secret(id: ConnectorId, name: &str) -> String {
+    format!("connector/{id}/{name}")
+}
+
+pub fn connector_sign_in(id: ConnectorId) -> String {
+    format!("sign-in/{id}")
+}
+
+pub fn is_sign_in(name: &str) -> bool {
+    name.starts_with("sign-in/")
+}
+
+pub fn signs_in(connector: &Connector) -> bool {
+    matches!(connector.server, McpServer::Http { sign_in: true, .. })
+}
+
+pub fn connector_secrets(
+    id: ConnectorId,
+    connector: &Connector,
+) -> impl Iterator<Item = String> + use<> {
+    let all = server_secrets(&connector.server).into_values();
+    let sign_in = signs_in(connector).then(|| connector_sign_in(id));
+    all.map(move |secret| connector_secret(id, &secret))
+        .chain(sign_in)
+}
+
 pub struct Secrets {
     path: PathBuf,
     held: Mutex<BTreeMap<String, String>>,
@@ -92,8 +118,16 @@ impl Secrets {
     }
 
     pub fn chatgpts(&self) -> Vec<(String, String)> {
+        self.called(is_chatgpt)
+    }
+
+    pub fn sign_ins(&self) -> Vec<(String, String)> {
+        self.called(is_sign_in)
+    }
+
+    fn called(&self, is_it: fn(&str) -> bool) -> Vec<(String, String)> {
         let held = self.held.lock().unwrap();
-        let its = held.iter().filter(|(name, _)| is_chatgpt(name));
+        let its = held.iter().filter(|(name, _)| is_it(name));
         its.map(|(name, kept)| (name.clone(), kept.clone()))
             .collect()
     }
@@ -104,7 +138,9 @@ impl Secrets {
         let keys = state.profiles.values().filter_map(key_of);
         let servers = state.projects.iter();
         let servers = servers.flat_map(|(id, project)| project_secrets(*id, project));
-        let used: BTreeSet<String> = keys.chain(servers).collect();
+        let connectors = state.connectors.iter();
+        let connectors = connectors.flat_map(|(id, connector)| connector_secrets(*id, connector));
+        let used: BTreeSet<String> = keys.chain(servers).chain(connectors).collect();
         let unused = |name: &String| !used.contains(name);
         let held: Vec<_> = self.held.lock().unwrap().keys().cloned().collect();
         for name in held.into_iter().filter(unused) {

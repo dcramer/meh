@@ -200,6 +200,11 @@ that may use it.
 | --- | --- |
 | `POST /v1/workers/{worker}` with `set_key` | Tries an API key on that computer, and keeps it if it works |
 | `POST /v1/projects/{project}/secrets` `{"name", "value"}` | Sets a secret for one of the project's MCP servers. An empty value forgets it |
+| `POST /v1/connectors/{connector}/secrets` `{"name", "value"}` | The same for one of your [connectors](/docs/mcp/) |
+| `POST /v1/connectors/{connector}/sign-in` `{"redirect"}` | Starts signing in to one, and answers with the page to open. `redirect` is an address on this device |
+| `POST /v1/connectors/{connector}/sign-in/finish` `{"back"}` | Ends it, with the address the browser came back to |
+| `POST /v1/connectors/{connector}/look` | Connects to it once, on one of your computers, and lists its tools |
+| `POST /v1/connectors/{connector}/import` `{"worker", "found"}` | Takes the secrets of a server that's set up for the agents on a computer. Only the gateway gets them |
 | `POST /v1/chatgpt` | Starts “Sign in with ChatGPT” for a Codex profile |
 | `POST /v1/chatgpt/finish` | Ends it, with what the browser came back with |
 

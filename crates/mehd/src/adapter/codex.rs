@@ -3,7 +3,7 @@
 //! [`Translator`] is the whole mapping from Codex's notifications to meh's
 //! events, with no I/O, so it can be tested on recorded messages.
 
-use super::{Capabilities, Output};
+use super::{Capabilities, Output, codex_session};
 use meh_proto::{
     content::Block,
     event::{
@@ -27,6 +27,11 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     quotas: true,
     inline_apps: true,
 };
+
+fn server_name(call: &Value) -> &str {
+    let name = call["server"].as_str().unwrap_or_default();
+    codex_session::server_name(name)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Tokens {
@@ -304,7 +309,7 @@ impl Translator {
                 (StepKind::Edit, paths.join(", "), files, vec![])
             }
             // What meh's own tools do is logged by meh.
-            Some("mcpToolCall") if item["server"] == "meh" => return vec![],
+            Some("mcpToolCall") if server_name(item) == "meh" => return vec![],
             Some("mcpToolCall") => {
                 let name = |key: &str| item[key].as_str().unwrap_or_default();
                 let mut result: Vec<_> = item["result"]["content"]
@@ -316,7 +321,7 @@ impl Translator {
                 result.extend(item["error"]["message"].as_str().map(Block::text));
                 (
                     StepKind::Other,
-                    format!("{}.{}", name("server"), name("tool")),
+                    format!("{}.{}", server_name(item), name("tool")),
                     vec![],
                     result,
                 )

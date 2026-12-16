@@ -1,12 +1,14 @@
 pub mod adapter;
 pub mod cli;
 pub mod config;
+pub mod connectors;
 pub mod daemon;
 pub mod desk;
 pub mod doctor;
 pub mod door;
 pub mod elsewhere;
 pub mod follow;
+pub mod found_servers;
 pub mod gateway;
 pub mod github;
 pub mod install;
