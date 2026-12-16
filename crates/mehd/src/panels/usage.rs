@@ -1,5 +1,3 @@
-//! What a thread has used (US1, US2, US4).
-
 use super::{Context, Panel, say, show};
 use crate::adapter::Reply;
 use meh_link::api::family;
@@ -26,7 +24,6 @@ impl Panel for Usage {
     }
 }
 
-/// `412k`, `1.39M`.
 fn short(tokens: u64) -> String {
     match tokens {
         0..1_000 => tokens.to_string(),
@@ -109,7 +106,6 @@ async fn view(context: &Context<'_>) -> Result<View, String> {
     }
     if let (Some(micros), Some(profile)) = (used.cost_micros, profile) {
         let dollars = micros as f64 / 1e6;
-        // Money only where it's real (US2).
         let text = match profile.account {
             Account::ApiKey { .. } => format!("${dollars:.2}, billed to this API key."),
             Account::Subscription { .. } | Account::ChatGpt { .. } => format!(

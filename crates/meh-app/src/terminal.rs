@@ -1,6 +1,3 @@
-//! A terminal on another computer. The bytes come from there; the screen they make is
-//! worked out here. Every app shows the same one, sized to whoever typed last (GW7).
-
 use crate::look::{Look, MONO, look};
 use alacritty_terminal::{
     event::{Event as TermEvent, EventListener},
@@ -41,7 +38,6 @@ impl Dimensions for Dims {
     }
 }
 
-/// What the program asked the terminal itself, such as where the cursor is.
 #[derive(Clone, Default)]
 struct Asked(Rc<RefCell<Vec<String>>>);
 
@@ -60,7 +56,6 @@ pub struct Terminal {
     term: Term<Asked>,
     parser: Processor,
     asked: Asked,
-    /// How many bytes have been shown. Earlier ones are repeats.
     at: u64,
     dims: Dims,
     sent: Option<Dims>,
@@ -128,11 +123,9 @@ impl Terminal {
             return cx.notify();
         }
         let end = chunk.at + chunk.bytes.0.len() as u64;
-        // The stream was opened before the replay, so the two overlap.
         let skip = self.at.saturating_sub(chunk.at).min(end - chunk.at) as usize;
         self.parser.advance(&mut self.term, &chunk.bytes.0[skip..]);
         self.at = self.at.max(end);
-        // Old questions were answered long ago, and only one app should answer new ones.
         let answers = self.asked.0.take();
         if live && window_focused {
             answers
@@ -153,7 +146,6 @@ impl Terminal {
             terminal: self.id.clone(),
             action,
         };
-        // If it doesn't arrive, nothing shows, which is what a terminal does.
         let asked = self
             .link
             .ask_worker::<serde_json::Value>(self.worker, command);
@@ -164,7 +156,6 @@ impl Terminal {
         self.act(TerminalAction::Close);
     }
 
-    /// Type a line, for a program that's waiting for one.
     pub fn enter(&self, line: &str) {
         self.write(format!("{line}\r").into_bytes());
     }
@@ -172,7 +163,6 @@ impl Terminal {
     fn typed(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
         self.term.scroll_display(Scroll::Bottom);
         self.term.selection = None;
-        // Whoever types decides the size.
         self.tell_size();
         self.write(bytes);
         cx.notify();
@@ -260,7 +250,6 @@ impl Terminal {
         }
         let mode = *self.term.mode();
         if mode.contains(TermMode::ALT_SCREEN) {
-            // Full-screen programs have no history here, so the wheel is the arrow keys.
             let key: &[u8] = match (lines > 0, mode.contains(TermMode::APP_CURSOR)) {
                 (true, true) => b"\x1bOA",
                 (true, false) => b"\x1b[A",
@@ -275,7 +264,6 @@ impl Terminal {
         cx.notify();
     }
 
-    /// Each row's text, and what it looks like.
     fn rows(&self, look: &Look) -> Vec<(SharedString, Vec<TextRun>)> {
         let content = self.term.renderable_content();
         let selection = content.selection;
@@ -286,7 +274,6 @@ impl Terminal {
             else {
                 continue;
             };
-            // The second half of a wide character has no text of its own.
             if item
                 .cell
                 .flags
@@ -323,7 +310,6 @@ impl Terminal {
             .collect()
     }
 
-    /// What's on screen, with lines that were only wrapped in one piece.
     pub fn text_shown(&self) -> String {
         let mut text = String::new();
         for item in self.term.renderable_content().display_iter {
@@ -380,14 +366,12 @@ async fn follow(
 fn paste(text: &str, bracketed: bool) -> Vec<u8> {
     let text = text.replace("\r\n", "\r").replace('\n', "\r");
     if bracketed {
-        // What's pasted mustn't be able to end the paste early.
         format!("\x1b[200~{}\x1b[201~", text.replace('\x1b', "")).into_bytes()
     } else {
         text.into_bytes()
     }
 }
 
-/// What a key sends. None for ones that are meh's, not the terminal's.
 fn encode(keystroke: &Keystroke, mode: TermMode) -> Option<Vec<u8>> {
     let Modifiers {
         control,
@@ -453,7 +437,6 @@ fn encode(keystroke: &Keystroke, mode: TermMode) -> Option<Vec<u8>> {
         });
     }
     if control {
-        // meh's own shortcuts are taken before this, by the window.
         let key = keystroke
             .key
             .bytes()
@@ -530,14 +513,12 @@ fn colour(colour: Color, look: &Look) -> Rgba {
         Color::Named(named) => match named as usize {
             at @ 0..=15 => indexed(at as u8, look),
             257 => look.deep,
-            // Dim ones, by the colour they're a dimmer version of.
             at @ 259..=266 => indexed((at - 259) as u8, look),
             _ => look.text,
         },
     }
 }
 
-/// The first 16 are ours, so they read on both backgrounds. The rest are fixed.
 fn indexed(at: u8, look: &Look) -> Rgba {
     const DARK: [u32; 16] = [
         0x2e3035, 0xef7b62, 0x7fc08a, 0xe0b054, 0x7fb2ee, 0xc79be0, 0x7cc4dc, 0xcfcdc8, 0x85837e,
@@ -662,7 +643,6 @@ impl Render for Terminal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // GPUI has one of its own.
     use std::prelude::v1::test;
 
     fn sends(key: &'static str, mode: TermMode) -> Option<String> {

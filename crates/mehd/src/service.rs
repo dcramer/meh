@@ -1,5 +1,3 @@
-//! Keeps mehd running in the background, as you and never as root (ON3).
-
 use crate::desk::{Home, home_folder};
 use std::{
     fs, io,
@@ -10,15 +8,10 @@ use std::{
 
 pub const LABEL: &str = "tools.meh.mehd";
 
-/// What to tell the person after starting it.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Started {
     Service,
-    /// It stops when the person logs out, until they run this.
-    UntilLogout {
-        command: String,
-    },
-    /// No service manager here, so it won't come back by itself.
+    UntilLogout { command: String },
     ByItself,
 }
 
@@ -33,7 +26,6 @@ fn manager() -> Manager {
     if cfg!(target_os = "macos") {
         return Manager::Launchd;
     }
-    // Installed isn't enough: containers and older WSL have it without running it.
     let running = ok(Command::new("systemctl").args(["--user", "show-environment"]));
     if running {
         Manager::Systemd
@@ -81,7 +73,6 @@ pub fn log_file(home: &Home) -> PathBuf {
 }
 
 fn unit(program: &Path, home: &Home) -> String {
-    // systemd treats % and \ specially, even inside quotes.
     let quote = |path: &Path| {
         let path = path.display().to_string();
         path.replace('\\', r"\\")
@@ -142,7 +133,6 @@ pub fn program() -> io::Result<PathBuf> {
     Err(io::Error::new(io::ErrorKind::NotFound, text))
 }
 
-/// Install and start it, or restart it with the program that's there now.
 pub fn start(program: &Path, home: &Home) -> io::Result<Started> {
     fs::create_dir_all(&home.0)?;
     let manager = manager();
@@ -171,8 +161,6 @@ pub fn start(program: &Path, home: &Home) -> io::Result<Started> {
             systemctl(&["daemon-reload"])?;
             systemctl(&["enable", "mehd.service"])?;
             systemctl(&["restart", "mehd.service"])?;
-            // Many systems let you do this for yourself. The others need sudo, which
-            // is for the person to decide.
             if ok(Command::new("loginctl").arg("enable-linger")) {
                 return Ok(Started::Service);
             }
@@ -187,7 +175,6 @@ pub fn start(program: &Path, home: &Home) -> io::Result<Started> {
                 .create(true)
                 .append(true)
                 .open(log_file(home))?;
-            // A group of its own, so closing this terminal doesn't take it along.
             Command::new(program)
                 .env("MEH_HOME", &home.0)
                 .stdin(Stdio::null())
@@ -200,7 +187,6 @@ pub fn start(program: &Path, home: &Home) -> io::Result<Started> {
     }
 }
 
-/// Stop it and don't start it again.
 pub fn remove(home: &Home) -> io::Result<()> {
     let manager = manager();
     match manager {
@@ -237,7 +223,6 @@ fn user_id() -> io::Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-/// Agents could do anything as root, and Claude Code refuses to run as it.
 pub fn not_as_root() -> io::Result<()> {
     if user_id()? == "0" {
         return Err(io::Error::other(
@@ -247,14 +232,11 @@ pub fn not_as_root() -> io::Result<()> {
     Ok(())
 }
 
-/// Stop one that was started without a service manager, and wait until it's gone.
 fn stop_loose(home: &Home) {
     let Ok(pid) = fs::read_to_string(home.0.join("run/mehd.pid")) else {
         return;
     };
     let pid = pid.trim();
-    // A number left from before a restart may belong to something else by now. The
-    // socket only answers if mehd is really there.
     let socket = home.0.join("run/mehd.sock");
     let answers = || std::os::unix::net::UnixStream::connect(&socket).is_ok();
     if !answers() || pid.parse::<u32>().is_err() {

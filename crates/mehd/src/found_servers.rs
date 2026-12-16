@@ -92,7 +92,8 @@ fn add(
     project: Option<ProjectId>,
     read: fn(&Value) -> Option<Read>,
 ) {
-    for (name, entry) in servers.as_object().into_iter().flatten() {
+    let named: BTreeMap<_, _> = servers.as_object().into_iter().flatten().collect();
+    for (name, entry) in named {
         let Some((server, secrets)) = read(entry).filter(|(server, _)| !is_meh(server)) else {
             continue;
         };

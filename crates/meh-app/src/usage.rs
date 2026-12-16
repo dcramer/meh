@@ -1,6 +1,3 @@
-//! What's been used, by profile, day, project and thread (US3). Each computer keeps its
-//! own numbers, so they're asked for when you look.
-
 use crate::{
     look::look,
     names::Named as _,
@@ -93,7 +90,6 @@ impl Shell {
                             .into_any_element(),
                     })
                     .child(ui::quiet(window.note.clone(), cx).text_size(px(12.)))
-                    // Fewer than this say nothing about a trend.
                     .when(window.used.len() >= 8, |part| {
                         let note = format!("How much was used, over {DAYS} days.");
                         part.child(spark(&window.used, cx))
@@ -245,7 +241,6 @@ impl Shell {
     }
 }
 
-/// How full the window was over time, from 0 to 100.
 fn spark(used: &[f64], cx: &App) -> AnyElement {
     let look = look(cx);
     let step = used.len().div_ceil(80);
@@ -266,8 +261,6 @@ fn spark(used: &[f64], cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A page of settings or numbers: one column that scrolls. Each `name` keeps its own
-/// place, so a new page starts at the top.
 pub fn page(name: impl Into<SharedString>, content: Vec<AnyElement>) -> AnyElement {
     let name = name.into();
     div()

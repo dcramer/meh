@@ -1,6 +1,3 @@
-//! First run, adding a computer, and turning what's found there into profiles and
-//! projects.
-
 use crate::now_ms;
 use meh_link::{
     api::{FoundAccount, FoundRepository},
@@ -18,18 +15,15 @@ use std::path::{Path, PathBuf};
 
 const INSTALL: &str = "curl -fsSL https://meh.tools/install | sh -s --";
 
-/// For the computer that will be the gateway.
 pub fn gateway_command(code: &Code) -> String {
     format!("{INSTALL} --gateway --code {}", code.reveal())
 }
 
-/// For a computer that will join it.
 pub fn join_command(address: &str, code: &str) -> String {
     let address = address.strip_suffix(":7433").unwrap_or(address);
     format!("{INSTALL} --join {address} --code {code}")
 }
 
-/// Pair this app with the gateway at the link its installer printed.
 pub async fn pair(
     link: &str,
     code: &Code,
@@ -47,7 +41,6 @@ pub async fn pair(
     Ok(paired.0)
 }
 
-/// The port in a link.
 pub fn port_of(link: &str) -> u16 {
     let address = client::read_address(link);
     let port = address
@@ -56,7 +49,6 @@ pub fn port_of(link: &str) -> u16 {
     port.unwrap_or(meh_link::api::DEFAULT_PORT)
 }
 
-/// This computer's name, for the Devices page.
 pub fn own_name() -> String {
     let named = ["/etc/hostname", "/proc/sys/kernel/hostname"]
         .iter()
@@ -89,20 +81,15 @@ pub enum LocalError {
     },
     #[error("couldn't put mehd in {at}: {error}")]
     Install { at: String, error: std::io::Error },
-    /// mehd's own words.
     #[error("{0}")]
     Said(String),
 }
 
-/// A `mehd` that came with this app. An app you download has one next to it, under the
-/// name it has in a release.
 pub(crate) fn brought(name: &str) -> Option<PathBuf> {
     let beside = std::env::current_exe().ok()?.with_file_name(name);
     (!name.is_empty() && beside.is_file()).then_some(beside)
 }
 
-/// Where this computer's `mehd` is: one you built, next to this app, or an installed one.
-/// Installs the one that came with the app if there's none, or an older one.
 fn find_mehd() -> Result<PathBuf, LocalError> {
     let named = std::env::var_os("MEHD").map(PathBuf::from);
     let built = named.or_else(|| brought("mehd"));
@@ -136,7 +123,6 @@ fn find_mehd() -> Result<PathBuf, LocalError> {
     }
 }
 
-/// `None`, which is less than any, if it isn't there or doesn't run.
 fn version_of(mehd: &Path) -> Option<Vec<u32>> {
     let output = run(mehd, &["--version"]).ok()?;
     let said = String::from_utf8(output.stdout).ok()?;
@@ -144,14 +130,11 @@ fn version_of(mehd: &Path) -> Option<Vec<u32>> {
     version.map(|part| part.parse().ok()).collect()
 }
 
-/// Its own copy, outside the app. The service runs it from there, wherever you move the
-/// app, and it can update itself.
 fn install(brought: &Path, installed: &Path) -> std::io::Result<()> {
     let folder = installed.parent().unwrap_or(installed);
     std::fs::create_dir_all(folder)?;
     let new = installed.with_extension("new");
     std::fs::copy(brought, &new)?;
-    // A rename, because a program that's running can't be written to.
     std::fs::rename(&new, installed)?;
     #[cfg(unix)]
     {
@@ -162,7 +145,6 @@ fn install(brought: &Path, installed: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Where to reach that gateway if it's on this computer, going by what mehd keeps here.
 pub fn address_here(gateway: DeviceId) -> Option<String> {
     let home = std::env::var_os("MEH_HOME")
         .map(PathBuf::from)
@@ -177,7 +159,6 @@ fn read_address_here(config: &[u8], gateway: DeviceId) -> Option<String> {
     Some(format!("127.0.0.1:{port}"))
 }
 
-/// Start this computer's mehd again, set up as it was.
 pub fn start_here() -> Result<(), LocalError> {
     let mehd = find_mehd()?;
     let output = run(&mehd, &["start"])?;
@@ -188,8 +169,6 @@ pub fn start_here() -> Result<(), LocalError> {
     }
 }
 
-/// Make this computer the gateway. Answers with its link. On Windows that's one of its
-/// WSL systems instead: [`crate::wsl`].
 pub fn set_up_here(code: &Code) -> Result<String, LocalError> {
     let mehd = find_mehd()?;
     run_gateway(&mehd, code)
@@ -200,7 +179,6 @@ fn run_gateway(mehd: &Path, code: &Code) -> Result<String, LocalError> {
     link_in(&String::from_utf8_lossy(&output.stdout)).ok_or_else(|| complaint(&output))
 }
 
-/// The link in what mehd says.
 pub(crate) fn link_in(said: &str) -> Option<String> {
     said.split_whitespace()
         .find(|word| word.starts_with("https://"))
@@ -228,7 +206,6 @@ pub(crate) fn complaint(output: &std::process::Output) -> LocalError {
     })
 }
 
-/// "Claude", or "Claude (client.co)" once there's a second one (M5).
 pub fn name_for(harness: Harness, account: &Account, state: &State) -> String {
     let agent = crate::words::agent(harness);
     let taken = |name: &str| state.profiles.values().any(|profile| profile.name == name);
@@ -246,7 +223,6 @@ pub fn name_for(harness: Harness, account: &Account, state: &State) -> String {
                 .rsplit_once('@')
                 .map_or(email.as_str(), |(_, domain)| domain);
             let named = format!("{agent} ({domain})");
-            // Two people at one place, or one person's two addresses at Gmail.
             if taken(&named) {
                 email.clone()
             } else {
@@ -264,7 +240,6 @@ pub fn name_for(harness: Harness, account: &Account, state: &State) -> String {
     format!("{agent} ({about})")
 }
 
-/// The profile for an account, made if there isn't one yet.
 pub fn profile_for(found: &FoundAccount, state: &State) -> (ProfileId, Vec<Op>) {
     let same = state.profiles.iter().find(|(_, profile)| {
         profile.harness == found.harness && profile.account.is(&found.account)
@@ -297,14 +272,12 @@ pub fn profile_for(found: &FoundAccount, state: &State) -> (ProfileId, Vec<Op>) 
     (id, ops)
 }
 
-/// Profiles for every account found on a computer that doesn't have one (PF3).
 pub fn profiles_for(found: &[FoundAccount], state: &State) -> Vec<Op> {
     let mut state = state.clone();
     let mut ops = vec![];
     for account in found {
         let (id, new) = profile_for(account, &state);
         for op in &new {
-            // So the next one's name takes this one into account.
             if let Op::ProfileName { name, .. } = op {
                 let (harness, account) = (account.harness, account.account.clone());
                 let profile = meh_link::shared::Profile {
@@ -322,7 +295,6 @@ pub fn profiles_for(found: &[FoundAccount], state: &State) -> Vec<Op> {
     ops
 }
 
-/// The project for a repository, made if it isn't one yet (GW28).
 pub fn project_for(name: &str, remote: Option<&str>, state: &State) -> (ProjectId, Vec<Op>) {
     let same = remote.and_then(|remote| {
         let its = |other: &Option<String>| {
@@ -349,8 +321,6 @@ pub fn project_for(name: &str, remote: Option<&str>, state: &State) -> (ProjectI
             remote: Some(remote.to_owned()),
         });
     }
-    // The first profile of each agent. Others opt in, so accounts for one client's work
-    // don't turn up in another's (NT4).
     let mut firsts: Vec<(Harness, ProfileId)> = vec![];
     for (&profile, shared) in &state.profiles {
         if !firsts.iter().any(|(harness, _)| *harness == shared.harness) {
@@ -371,7 +341,6 @@ pub fn project_for(name: &str, remote: Option<&str>, state: &State) -> (ProjectI
     (id, ops)
 }
 
-/// `acme/api`, `github.com/acme/api` and full URLs all work.
 pub fn read_repository(typed: &str) -> Option<(String, String)> {
     let typed = typed.trim().trim_end_matches('/');
     let bare = typed.trim_end_matches(".git");
@@ -398,7 +367,6 @@ pub fn read_repository(typed: &str) -> Option<(String, String)> {
     Some((name, remote))
 }
 
-/// Repositories that aren't projects yet, narrowed by what's typed.
 pub fn addable<'a>(
     found: &'a [FoundRepository],
     state: &State,
@@ -542,7 +510,6 @@ mod tests {
             .filter(|op| matches!(op, Op::ProjectAllows { .. }))
             .collect();
         assert_eq!(allowed.len(), 1);
-        // Two made in the same millisecond sort either way, so only check it's a real one.
         assert!(state.profiles.contains_key(&first));
         let project = meh_link::shared::Project {
             remote: Some("https://github.com/acme/api".into()),

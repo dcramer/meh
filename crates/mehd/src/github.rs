@@ -1,8 +1,3 @@
-//! Pull requests, through this computer's own `gh` sign-in (T10).
-//!
-//! One question per repository covers every open pull request in it, however many
-//! threads or windows are looking (G2).
-
 use meh_proto::{
     event::PrState,
     pr::{Check, CheckState, Comment, Mergeable, PrDetail, Review, Verdict},
@@ -25,8 +20,6 @@ pub enum GitHubError {
 
 type Result<T> = std::result::Result<T, GitHubError>;
 
-/// For git: where it has no sign-in to GitHub of its own, use the one `gh` has. That way,
-/// signing in to GitHub once on a computer is enough, and its git settings stay as they are.
 pub const SIGN_IN: [&str; 2] = [
     "-c",
     "credential.https://github.com.helper=!gh auth git-credential",
@@ -56,7 +49,6 @@ async fn run(folder: &Path, program: &str, args: &[&str]) -> Result<String> {
         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
     }
     let error = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-    // gh has an exit code of its own for this.
     if program == "gh" && output.status.code() == Some(4) {
         return Err(GitHubError::SignedOut);
     }
@@ -76,13 +68,11 @@ pub async fn signed_in() -> Result<()> {
     .map(drop)
 }
 
-/// The account `gh` uses here, by name.
 pub async fn who() -> Result<String> {
     let name = gh(Path::new("/"), &["api", "user", "--jq", ".login"]).await?;
     Ok(name.trim().to_owned())
 }
 
-/// Push the branch and open a pull request. Returns its number.
 pub async fn open(
     folder: &Path,
     branch: &str,
@@ -98,7 +88,6 @@ pub async fn open(
         args.push("--draft");
     }
     let output = gh(folder, &args).await?;
-    // The last line is its address, after anything gh wanted to mention.
     let url = output
         .lines()
         .rev()
@@ -133,11 +122,8 @@ const CHECKS: &str = "nodes {
         ... on StatusContext { context state targetUrl }
     } pageInfo { hasNextPage endCursor }";
 
-/// The most GitHub gives at once is 100 checks, and big projects have hundreds. More pages
-/// than this would be a mistake.
 const PAGES: usize = 20;
 
-/// The last commit's checks, from `after` on.
 fn checks(after: Option<&str>) -> String {
     let after = after.map_or_else(String::new, |after| format!(", after: {}", json!(after)));
     format!(
@@ -150,7 +136,6 @@ fn contexts(pr: &Value) -> &Value {
     &pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]
 }
 
-/// Every one of these pull requests, in one question. Checks can take a few more.
 pub async fn read(folder: &Path, numbers: &[u64]) -> Result<Vec<PrDetail>> {
     let fields = format!("{FIELDS} {}", checks(None));
     let all = numbers.iter().map(|number| (*number, fields.clone()));
@@ -180,7 +165,6 @@ pub async fn read(folder: &Path, numbers: &[u64]) -> Result<Vec<PrDetail>> {
     Ok(read.collect())
 }
 
-/// Some fields of each of these pull requests.
 async fn ask(
     folder: &Path,
     each: impl Iterator<Item = (u64, String)>,
@@ -193,7 +177,6 @@ async fn ask(
     let query = format!(
         "query=query($owner: String!, $repo: String!) {{ repository(owner: $owner, name: $repo) {{ {each} }} }}"
     );
-    // gh fills these in from the repository it's run in.
     let args = [
         "api",
         "graphql",
@@ -225,7 +208,6 @@ fn text(value: &Value) -> String {
 }
 
 fn author(value: &Value) -> String {
-    // Deleted accounts have no author at all.
     value["author"]["login"]
         .as_str()
         .unwrap_or("ghost")
@@ -296,15 +278,12 @@ fn parse(pr: &Value, checks: &[Value]) -> Option<PrDetail> {
     })
 }
 
-/// GitHub lists a check again each time it runs, and only the last one counts. A failure
-/// that was fixed by running it again isn't one any more.
 fn newest<'a>(checks: impl Iterator<Item = &'a Value>) -> Vec<&'a Value> {
     let which = |check: &Value| {
         let run = &check["checkSuite"]["workflowRun"];
         let name = [&check["name"], &check["context"]].map(text);
         (name, text(&run["workflow"]["name"]), text(&run["event"]))
     };
-    // One that hasn't started is the newest there is.
     let when = |check: &Value| {
         let started = check["startedAt"].as_str().map(str::to_owned);
         (started.is_none() && check["status"] != "COMPLETED", started)
@@ -369,7 +348,6 @@ pub async fn comment(folder: &Path, number: u64, body: &str) -> Result<()> {
     .map(drop)
 }
 
-/// How this repository merges, and what that's called on the button (FN1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MergeMethod {
     Merge,
@@ -408,7 +386,6 @@ pub async fn merge(folder: &Path, number: u64, method: MergeMethod) -> Result<()
         .map(drop)
 }
 
-/// The branch pull requests go into.
 pub fn default_branch(folder: &Path) -> Option<String> {
     let output = std::process::Command::new("git")
         .args(["rev-parse", "--abbrev-ref", "origin/HEAD"])
@@ -497,14 +474,12 @@ mod tests {
             Some("2026-12-15T10:05:00Z"),
         );
         let title = |state| vec![("title".to_owned(), state)];
-        // In whatever order they come.
         for both in [[&failed, &passed], [&passed, &failed]] {
             let both = both.map(Clone::clone);
             assert_eq!(states(&both), title(CheckState::Passed));
         }
         let again = run("title", "Lint", None, None);
         assert_eq!(states(&[failed.clone(), again]), title(CheckState::Running));
-        // Another workflow's check of that name is another check.
         let other = run(
             "title",
             "Docs",

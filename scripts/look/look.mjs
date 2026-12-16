@@ -1,9 +1,3 @@
-// Opens a throwaway meh on a display nobody sees, uses it, and takes pictures of it.
-// ./dev look says how.
-//
-// It runs in a process and network space of its own, in a home folder of its own. So it
-// can't reach your own meh or any real service, and stopping it stops all it started.
-
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -40,7 +34,6 @@ says quick, fail, long, huge or slow.`;
 const here = import.meta.dirname;
 const repo = resolve(here, '../..');
 const pictures = join(repo, 'target/look');
-// Short, because a socket's path has to be.
 const base = join(tmpdir(), `meh-look-${createHash('sha256').update(repo).digest('hex').slice(0, 8)}`);
 const socket = join(base, 'look.sock');
 const home = join(base, 'home');
@@ -52,15 +45,12 @@ const fail = (words) => {
 };
 const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
 
-/** All of what the other end says. It can still be answered after that. */
 async function heard(client) {
   let all = '';
   client.setEncoding('utf8').on('data', (part) => (all += part));
   await new Promise((done) => client.once('end', done).once('close', done));
   return all;
 }
-
-// --- Setting the scene -------------------------------------------------------
 
 function put(file, content, mode) {
   fs.mkdirSync(dirname(file), { recursive: true });
@@ -74,12 +64,9 @@ function furnish({ agents, look, size: [width, height] }) {
   program('node_modules/@anthropic-ai/claude/claude', 'claude.mjs');
   program('node_modules/@openai/codex/vendor/here/bin/codex', 'codex.mjs');
   put(join(base, 'agents/claude.mjs'), `import ${JSON.stringify(join(here, 'claude.mjs'))};\n`);
-  // meh looks for these to see who's signed in, and only the real agents read them.
   if (agents.includes('claude')) put(join(home, '.claude/.credentials.json'), '{}');
   if (agents.includes('codex')) put(join(home, '.codex/auth.json'), '{}');
-  // So it never finds the service manager that runs your own mehd.
   put(join(base, 'bin/systemctl'), '#!/bin/sh\nexit 1\n', 0o755);
-  // GPUI adds 2 to where it's asked to put a window.
   put(join(home, '.meh/app/app.json'), JSON.stringify({ look, window: { bounds: [-2, 0, width, height] } }));
   put(join(home, '.gitconfig'), '[user]\n\tname = You\n\temail = you@example.com\n[init]\n\tdefaultBranch = main\n');
   put(join(home, 'code/calc/calc.py'), 'def add(a, b):\n    return a - b\n');
@@ -95,7 +82,6 @@ function furnish({ agents, look, size: [width, height] }) {
   fs.mkdirSync(join(base, 'run'), { mode: 0o700 });
 }
 
-/** Nothing of yours gets in: no keys, no display, no session to talk to. */
 const environment = (display) => ({
   PATH: [join(base, 'bin'), dirname(process.execPath), process.env.PATH].join(delimiter),
   HOME: home,
@@ -106,28 +92,21 @@ const environment = (display) => ({
   MEH_AGENTS: join(base, 'agents'),
   MEH_NODE: process.execPath,
   MEH_LOOK: names,
-  // WebKit draws nothing on a display without a graphics card, unless it's told.
   WEBKIT_DISABLE_COMPOSITING_MODE: '1',
   ...(display && { DISPLAY: display }),
 });
 
-/** What X calls the keys whose names you'd get wrong. */
 const KEYS = {
   enter: 'Return', esc: 'Escape', tab: 'Tab', space: 'space', backspace: 'BackSpace', delete: 'Delete',
   up: 'Up', down: 'Down', left: 'Left', right: 'Right', home: 'Home', end: 'End', pageup: 'Prior', pagedown: 'Next',
   ',': 'comma', '.': 'period', '/': 'slash',
 };
 
-// --- Inside: the display, the app, and who uses it ---------------------------
-
 async function inside({ app, mehd, size }) {
   spawnSync('ip', ['link', 'set', 'lo', 'up']);
-  // Pictures get shown to people, so this computer's name stays out of them.
   spawnSync('hostname', ['atlas']);
   fs.writeFileSync(join(base, 'hostname'), 'atlas\n');
   spawnSync('mount', ['--bind', join(base, 'hostname'), '/etc/hostname']);
-  // So this display's number can't be another's. In WSL that folder is read-only, and X
-  // makes do without it.
   if (fs.existsSync('/tmp/.X11-unix')) spawnSync('mount', ['-t', 'tmpfs', 'none', '/tmp/.X11-unix']);
   const display = ':97';
   const [width, height] = size;
@@ -144,7 +123,6 @@ async function inside({ app, mehd, size }) {
   const open = () => {
     fs.rmSync(names, { force: true });
     const env = { ...environment(display), MEHD: mehd };
-    // In here we look like root, which mehd won't run as.
     const user = ['--map-user', '1000', '--map-group', '1000', app];
     running = spawn('unshare', user, { cwd: home, env, stdio: ['ignore', log('app'), log('app')] });
   };
@@ -152,7 +130,6 @@ async function inside({ app, mehd, size }) {
 
   const mouse = (...args) => {
     const { status, stderr } = spawnSync('xdotool', args, { env: environment(display), encoding: 'utf8' });
-    // It only mumbles about a key it doesn't know.
     if (status !== 0 || stderr) throw new Error(`xdotool ${args.join(' ')}: ${stderr}`);
   };
   const spots = () => {
@@ -163,7 +140,6 @@ async function inside({ app, mehd, size }) {
   };
   const middle = ({ at: [x, y, width, height] }) => [x + width / 2, y + height / 2].map(Math.round);
 
-  /** Where something is, once it's there and has stopped moving. */
   async function find(name) {
     if (/^\d+,\d+$/.test(name)) return name.split(',');
     let last;
@@ -179,7 +155,6 @@ async function inside({ app, mehd, size }) {
     throw new Error(`nothing is called ${name}. There's: ${listed(spots())}`);
   }
 
-  /** Until what the last step did has been drawn. Some things never stop, like a spinner. */
   async function settle() {
     let last;
     for (let tries = 0; tries < 10; tries++) {
@@ -198,7 +173,6 @@ async function inside({ app, mehd, size }) {
       const [from, to] = names.split('>');
       const [start, end] = [await find(from), await find(to)];
       mouse('mousemove', ...start, 'mousedown', '1');
-      // In steps, the way a hand does it.
       for (let part = 1; part <= 10; part++) {
         const between = start.map((side, at) => Math.round(+side + ((end[at] - side) * part) / 10));
         mouse('mousemove', ...between, 'sleep', '0.03');
@@ -265,7 +239,6 @@ async function inside({ app, mehd, size }) {
   }).listen(socket);
 }
 
-/** The ones called that, or else starting with it, or else with it somewhere inside. */
 export function pick(spots, wanted) {
   const [, name, which] = wanted.toLowerCase().match(/^(.*?)(?:#(\d+))?$/s);
   const ways = [(it) => it === name, (it) => it.startsWith(name), (it) => it.includes(name)];
@@ -275,7 +248,6 @@ export function pick(spots, wanted) {
 
 const listed = (spots, between = ' | ') => spots.map((spot) => spot.name).filter(Boolean).join(between);
 
-/** Xvfb keeps its screen in a file, in X's own format: a header, colors, then rows. */
 function shown(screen) {
   const [size, width, height, stride, colors] = [0, 4, 5, 12, 19].map((at) => screen.readUInt32BE(at * 4));
   const start = size + colors * 12;
@@ -291,9 +263,6 @@ function shown(screen) {
   return png(width, height, rows);
 }
 
-// --- Outside: what ./dev look calls ------------------------------------------
-
-/** What it said, or nothing if no throwaway meh is open. */
 const ask = (message) =>
   new Promise((done) => {
     const client = createConnection({ path: socket, allowHalfOpen: true });
@@ -316,7 +285,6 @@ async function stop() {
   fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 
-/** The way through first setup, for when that isn't what you're looking at. */
 const SETUP = ['click:Continue', 'wait:Codex', 'click:Continue', 'click:Add calc', 'wait:Message'];
 
 async function start([app, mehd, ...options]) {

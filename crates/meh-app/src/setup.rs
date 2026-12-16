@@ -1,6 +1,3 @@
-//! Everything that adds something: the first run, a computer, a project. One step at a
-//! time, each with one thing to do, and back to where you were at the end.
-
 use crate::{
     handoff::{Handoff, Site},
     hub::{Hub, Status},
@@ -35,23 +32,18 @@ use meh_proto::{
 };
 use std::collections::BTreeSet;
 
-/// Where agents will run.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pick {
     Here,
-    /// A WSL system on this PC, by name.
     Wsl(String),
     Another,
 }
 
 pub enum Step {
     Choose(Pick),
-    /// A command to run on the computer that will be the gateway, and a place for the
-    /// link it prints.
     Command {
         code: Code,
     },
-    /// Another app is already paired with a gateway.
     Existing,
     SettingUp(Agents),
     Project {
@@ -76,18 +68,14 @@ pub enum Step {
     },
 }
 
-/// Which agents a new computer has, and who's signed in to them.
 #[derive(Default)]
 pub struct Agents {
     found: Option<Vec<FoundAccount>>,
-    /// The agents that were there when it was last asked who's signed in.
     asked: Option<Vec<String>>,
-    /// Profiles made for what was found, which go again if you don't want that agent.
     made: Vec<(ProfileId, Harness)>,
 }
 
 impl Agents {
-    /// Whether to ask who's signed in, because there are other agents now.
     fn asks(&mut self, info: Option<&WorkerInfo>) -> bool {
         let Some(info) = info.filter(|info| info.online) else {
             return false;
@@ -103,11 +91,8 @@ impl Agents {
 
 pub struct Setup {
     pub step: Step,
-    /// There's nothing behind it to go back to.
     first: bool,
-    /// Part of the first run even once it's paired.
     running_first: bool,
-    /// The WSL systems on this PC. `None` while it's still looking.
     systems: Option<Vec<wsl::System>>,
     pub field: Entity<InputState>,
     pub second: Entity<InputState>,
@@ -115,13 +100,10 @@ pub struct Setup {
     pub trouble: Option<String>,
 }
 
-/// What the window should do now that something changed elsewhere.
 pub enum Moved {
     No,
-    /// There's nothing left to set up.
     Done,
     AskAccounts(DeviceId),
-    /// The agent you're adding a profile for is installed.
     Installed,
     AskRepositories(DeviceId),
     Joined(DeviceId),
@@ -137,7 +119,6 @@ fn new_field(
     field
 }
 
-/// Enter goes on to the next step.
 pub fn listen(field: &Entity<InputState>, window: &mut Window, cx: &mut Context<Shell>) {
     cx.subscribe_in(field, window, |shell, _, event, window, cx| match event {
         InputEvent::PressEnter { .. } => shell.setup_next(window, cx),
@@ -156,7 +137,6 @@ pub fn listen(field: &Entity<InputState>, window: &mut Window, cx: &mut Context<
 }
 
 impl Setup {
-    /// Back to a gateway this app was removed from, or whose key changed.
     pub fn again(window: &mut Window, cx: &mut Context<Shell>) -> Self {
         let setup = Self {
             step: Step::Existing,
@@ -184,7 +164,6 @@ impl Setup {
         }
     }
 
-    /// The same box, asking for something else.
     fn start_typing(&self, like: &'static str, window: &mut Window, cx: &mut Context<Shell>) {
         self.field.update(cx, |field, cx| {
             field.set_placeholder(like, window, cx);
@@ -194,7 +173,6 @@ impl Setup {
     }
 
     pub fn first(window: &mut Window, cx: &mut Context<Shell>) -> Self {
-        // mehd doesn't run on Windows, so there it's in WSL or on another computer (A2).
         let pick = if cfg!(windows) {
             Pick::Another
         } else {
@@ -216,7 +194,6 @@ impl Setup {
         }
     }
 
-    /// What's chosen until you say otherwise.
     fn usual(&self) -> Pick {
         let system = self.systems.iter().flatten().next();
         match system {
@@ -226,7 +203,6 @@ impl Setup {
         }
     }
 
-    /// For the top bar.
     pub fn title(&self) -> &'static str {
         match self.step {
             _ if self.running_first => "Set up",
@@ -238,7 +214,6 @@ impl Setup {
         }
     }
 
-    /// The computer it's happening on, once there's one.
     pub fn worker(&self) -> Option<DeviceId> {
         match &self.step {
             Step::Profile(adding) => adding.signing_in_on(),
@@ -247,7 +222,6 @@ impl Setup {
         }
     }
 
-    /// Whether you can leave it here.
     pub fn closable(&self) -> bool {
         let over = matches!(self.step, Step::SettingUp(_) | Step::Joined { .. });
         !self.first && !over && !self.running_first
@@ -261,7 +235,6 @@ impl Setup {
         let hub = hub.read(cx);
         let info = |id: &DeviceId| hub.index.workers.get(id);
         match &mut self.step {
-            // Another app has done all this.
             Step::SettingUp(Agents { asked: None, .. })
                 if hub.status == Status::Online && !hub.index.state.projects.is_empty() =>
             {
@@ -336,8 +309,6 @@ impl Shell {
         }
     }
 
-    /// Have an agent on this computer, or don't. Without it, what was found there for it
-    /// has no use either.
     fn use_agent(&mut self, worker: DeviceId, harness: Harness, on: bool, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
         let asked = link.ask_worker::<()>(worker, WorkerCommand::UseAgent { harness, on });
@@ -349,7 +320,6 @@ impl Shell {
             if let Some(found) = &mut agents.found {
                 found.retain(|account| account.harness != harness);
             }
-            // So that it asks again if you change your mind.
             agents.asked = Some(vec![]);
             let gone: Vec<_> = gone
                 .into_iter()
@@ -362,7 +332,6 @@ impl Shell {
         cx.notify();
     }
 
-    /// Every account found signed in gets a profile, named for you.
     fn find_accounts(&mut self, worker: DeviceId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
         let there = self.new_agents().and_then(|agents| agents.asked.clone());
@@ -375,7 +344,6 @@ impl Shell {
             });
             let agents = shell.new_agents();
             if agents.as_ref().is_some_and(|agents| agents.asked != there) {
-                // There are other agents by now, so another answer is coming.
                 return;
             }
             let known = agents.and_then(|agents| agents.found.replace(accounts.clone()));
@@ -477,7 +445,6 @@ impl Shell {
     }
 
     pub fn close_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Or it would wait on that computer for a code that never comes.
         if let Some(handoff) = self.handoff() {
             handoff.close(cx);
         }
@@ -489,7 +456,6 @@ impl Shell {
         cx.notify();
     }
 
-    /// The step's main button, and Enter.
     pub fn setup_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(setup) = &mut self.setup else { return };
         if setup.waiting {
@@ -547,7 +513,6 @@ impl Shell {
             Step::Joined { worker, .. } => {
                 let worker = *worker;
                 self.close_setup(window, cx);
-                // Back where you were, with the new computer chosen.
                 if matches!(self.at, At::New(_)) {
                     self.composer.start.on = Some(Where::Computer { id: worker });
                     self.ask_for_models(window, cx);
@@ -576,7 +541,6 @@ impl Shell {
         cx.notify();
     }
 
-    /// On this computer, or in a WSL system on it.
     fn set_up_here(&mut self, system: Option<String>, cx: &mut Context<Self>) {
         let code = Code::generate();
         if let Some(setup) = &mut self.setup {
@@ -610,7 +574,6 @@ impl Shell {
         self.pair_in(None, address, code, cx);
     }
 
-    /// Pair with the gateway at `address`, which is in this WSL system if there's one.
     fn pair_in(
         &mut self,
         system: Option<String>,
@@ -632,7 +595,6 @@ impl Shell {
         }
         let runtime = self.hub.read(cx).runtime();
         let port = setup::port_of(&address);
-        // WSL's localhost first: its other address is a new one each time it starts.
         let local = system.as_ref().map(|_| format!("127.0.0.1:{port}"));
         let pairing = runtime.spawn(async move {
             let pair = |address: String| {
@@ -756,7 +718,6 @@ impl Shell {
         }
         let found = found.as_deref().unwrap_or_default();
         let listed = setup::addable(found, state, &typed);
-        // With one left after filtering, Enter means that one.
         let one = match chosen {
             Some(path) => listed.iter().find(|repository| repository.path == *path),
             None if listed.len() == 1 => listed.first(),
@@ -820,8 +781,6 @@ impl Shell {
         if let Some(setup) = &mut self.setup {
             setup.waiting = true;
         }
-        // The folder first: with a bad one, there should be no project left behind.
-        // The worker keeps it for a project it hasn't heard of yet.
         let done = {
             let link = link.clone();
             async move {
@@ -927,8 +886,6 @@ impl Shell {
             .items_center()
             .px(px(24.))
             .pb(px(44.))
-            // A fifth of the way down, so a title keeps its place from step to step. A step
-            // that needs the room moves up, and only then scrolls.
             .child(
                 div()
                     .flex_grow(1.)
@@ -969,7 +926,6 @@ impl Shell {
             .into_any_element()
     }
 
-    /// What a step ends with: a few words, a way out, and what comes next.
     pub fn foot(
         &self,
         words: Option<AnyElement>,
@@ -1188,7 +1144,6 @@ impl Shell {
                 .into_any_element(),
             field("Paste the link here", &setup.field, cx),
         ];
-        // Typed by hand, or from an older version.
         if lacks_code {
             content.push(field("And the code that goes with it", &setup.second, cx));
         }
@@ -1209,7 +1164,6 @@ impl Shell {
             return vec![];
         };
         let name = hub.gateway_name();
-        // The one that means something to other computers, if there is one.
         let known = &gateway.addresses;
         let address = known.iter().find(|known| !known.starts_with("127."));
         let address = address.or(known.first()).cloned().unwrap_or_default();
@@ -1225,7 +1179,6 @@ impl Shell {
             agents.found.as_ref().is_some_and(Vec::is_empty) && hub.index.state.profiles.is_empty();
         lines.extend(self.agent_lines(gateway.gateway, &info, agents, false, cx));
         let ready = agents.found.is_some() && compose::has_its_agents(&info);
-        // Nothing can run without an account, so it's worth asking now. It can wait.
         let buttons = if ready && nobody {
             let worker = gateway.gateway;
             vec![
@@ -1263,8 +1216,6 @@ impl Shell {
         ]
     }
 
-    /// Which agents are there and who's signed in, as it becomes known. You can leave one
-    /// out, or add one that nobody has signed in to.
     fn agent_lines(
         &self,
         worker: DeviceId,
@@ -1337,7 +1288,6 @@ impl Shell {
         }
         let index = &self.hub.read(cx).index;
         let its = |profile: &&Profile| profile.harness == harness;
-        // What the gateway keeps needs nothing from this computer.
         let lent = index.state.profiles.iter().find(|(id, profile)| {
             let is_lent = profile.account.is_shared() && compose::is_signed_in(index, worker, **id);
             joined && its(profile) && is_lent
@@ -1549,7 +1499,6 @@ impl Shell {
         };
         let gateway = self.hub.read(cx).gateway_name();
         let command = code.as_ref().map(|code| {
-            // Through SSH, the gateway is at the other end of a port on that computer.
             let address = if ssh.is_some() {
                 "127.0.0.1".into()
             } else {
@@ -1687,7 +1636,6 @@ impl Shell {
             .p(px(12.))
             .rounded(px(8.))
             .bg(look.deep)
-            // Word by word, because it would break "--code" in the middle.
             .child(
                 div()
                     .flex()
@@ -1714,7 +1662,6 @@ fn connect(waiting: bool) -> &'static str {
     if waiting { "Connecting" } else { "Connect" }
 }
 
-/// A sign-in's terminal.
 pub fn terminal_box(terminal: Entity<Terminal>) -> AnyElement {
     div()
         .w_full()
@@ -1743,7 +1690,6 @@ pub fn field(name: &'static str, state: &Entity<InputState>, cx: &App) -> AnyEle
         .into_any_element()
 }
 
-/// One of a few answers, with what it means.
 pub fn option(
     id: impl Into<ElementId>,
     title: &str,
@@ -1770,7 +1716,6 @@ pub fn option(
         .when(on, |row| row.bg(look.raise))
 }
 
-/// One of a few things to have or not, with what it means.
 fn tick_row(id: &'static str, title: &str, detail: &str, on: bool, cx: &App) -> Stateful<Div> {
     let tick = ui::tick_box((ElementId::from(id), "box"), on, cx).mt(px(3.));
     answer(id, tick, title, detail, cx).role(Role::CheckBox)
@@ -1816,12 +1761,10 @@ fn answer(
         )
 }
 
-/// Whether this is Enter on an answer that's already chosen, which means "go on".
 pub fn again(on: bool, event: &ClickEvent) -> bool {
     on && matches!(event, ClickEvent::Keyboard(_))
 }
 
-/// What's becoming known, a line at a time. A line that changes stays where it is.
 fn in_turn(lines: Vec<AnyElement>, cx: &App) -> impl Iterator<Item = AnyElement> {
     let turn = |(at, line)| motion::arrive_in_turn(div().child(line), ("line", at), at, cx);
     lines.into_iter().enumerate().map(turn)

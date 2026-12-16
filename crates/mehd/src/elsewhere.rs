@@ -1,9 +1,3 @@
-//! Threads on other computers: how a thread here starts them, reads them, hears
-//! from them and gets their commits (WR7).
-//!
-//! Everything goes through the gateway this computer is linked to. Without one,
-//! threads here still work with each other.
-
 use crate::{
     desk::{Answer, Desk, blocking, log_error, say},
     follow::awaits,
@@ -19,12 +13,10 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::sync::oneshot;
 
-/// Subthreads that finished while their parent's computer was away.
 const UNTOLD: &str = "untold";
 const MOST_UNTOLD: usize = 100;
 
 impl Desk {
-    /// Ask the gateway something, and wait for the answer.
     pub async fn ask(&self, what: Ask) -> Answer {
         let nobody = "meh can't reach other computers right now";
         let gateway = self.gateway().ok_or(nobody)?;
@@ -49,13 +41,11 @@ impl Desk {
         serde_json::from_value(self.ask(what).await?).map_err(say)
     }
 
-    /// Every thread in a project. Only this computer's if there's no gateway.
     pub async fn project_threads(&self, project: ProjectId) -> Result<Threads, String> {
         let mut all: Threads = self
             .ask_for(Ask::Threads { project })
             .await
             .unwrap_or_default();
-        // What's known here is newer.
         all.retain(|_, listed| listed.worker != self.own());
         let here = self
             .worker()
@@ -77,7 +67,6 @@ impl Desk {
         Ok(all)
     }
 
-    /// A thread's own computer, by the name people know.
     pub fn computer(&self, listed: &Listed) -> String {
         let state = self.state();
         state
@@ -86,14 +75,11 @@ impl Desk {
             .map_or_else(|| "another computer".to_owned(), |d| d.name.clone())
     }
 
-    /// What a thread here has committed.
     pub async fn commits(&self, thread: ThreadId) -> Result<Commits, String> {
         let tree = self.worker().local(thread).map_err(say)?.worktree;
         blocking(move || worktree::pack(&tree)).await?.map_err(say)
     }
 
-    /// Make another computer's thread's commits a branch in this thread's repository,
-    /// and say what it's called.
     pub async fn bring(
         &self,
         here: ThreadId,
@@ -115,13 +101,10 @@ impl Desk {
         Ok(name)
     }
 
-    /// Tell a parent on another computer. If it can't be reached, [`Desk::tell_untold`]
-    /// tries again.
     pub async fn tell_elsewhere(&self, finished: Finished) -> Result<(), WorkerError> {
         {
             let _one_at_a_time = self.untold().await;
             let mut untold: Vec<Finished> = self.worker().setting(UNTOLD)?;
-            // Only the latest matters.
             untold.retain(|other| other.thread != finished.thread);
             untold.push(finished);
             let extra = untold.len().saturating_sub(MOST_UNTOLD);
@@ -139,7 +122,6 @@ impl Desk {
         }
         let mut left = vec![];
         for finished in untold {
-            // Answers even if the parent is gone, since then there's nobody to tell.
             if self
                 .ask(Ask::Finished {
                     finished: finished.clone(),
@@ -153,7 +135,6 @@ impl Desk {
         self.worker().set_setting(UNTOLD, &left)
     }
 
-    /// A subthread on another computer finished a turn.
     pub async fn child_finished(&self, finished: Finished) -> Answer {
         let Finished {
             thread,
@@ -180,7 +161,6 @@ impl Desk {
         Ok(Value::Null)
     }
 
-    /// Whether anything under a thread is running, on any computer (R5).
     pub async fn has_busy_family(&self, thread: ThreadId) -> bool {
         let Ok(project) = self.worker().project(thread) else {
             return false;

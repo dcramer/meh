@@ -1,6 +1,3 @@
-//! What Codex needs to run on a ChatGPT plan that the gateway is signed in to.
-//! <https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server>
-
 use super::{Plan, SignIn};
 use serde_json::{Value, json};
 use std::{
@@ -11,8 +8,6 @@ use tokio::process::Command;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Settings for Codex. It asks for a new token by itself, instead of being started again with
-/// one. Codex notes the provider's name in each thread, and needs it unchanged to resume.
 pub fn settings(plan: &Plan, models: Option<&Path>) -> Vec<String> {
     let api = json!(plan.api);
     let (command, args) = (json!(plan.token.first()), json!(plan.token.get(1..)));
@@ -33,13 +28,10 @@ pub fn settings(plan: &Plan, models: Option<&Path>) -> Vec<String> {
     .collect()
 }
 
-/// One for each version of Codex, because what's in it can change.
 pub fn models_file(home: &Path, version: &str) -> PathBuf {
     home.join(format!("models-{version}.json"))
 }
 
-/// Write down which models the plan has, for Codex to go by. Its own list has it use tool
-/// search, and OpenAI refuses that on this connection.
 pub async fn prepare(
     codex: &Path,
     version: &str,
@@ -58,7 +50,6 @@ pub async fn prepare(
     let mut listed = match list(plan, version).await {
         Ok(listed) => listed,
         Err(error) if checking => return Err(error),
-        // Better than a thread that won't start.
         Err(_) if age.is_some() => return Ok(()),
         Err(_) => json!(null),
     };
@@ -83,14 +74,12 @@ pub async fn prepare(
     for model in listed["models"].as_array_mut().into_iter().flatten() {
         model["supports_search_tool"] = json!(false);
     }
-    // Whole, or not at all: another thread may be starting.
     let partial = file.with_extension(format!("{:x}", rand::random::<u32>()));
     std::fs::write(&partial, listed.to_string())
         .and_then(|()| std::fs::rename(&partial, &file))
         .map_err(|e| format!("couldn't save the plan's models: {e}"))
 }
 
-/// Codex asks the same way.
 async fn list(plan: &Plan, version: &str) -> Result<Value, String> {
     let [program, args @ ..] = &plan.token[..] else {
         return Err("this computer has no ChatGPT sign-in".to_owned());
@@ -107,7 +96,6 @@ async fn list(plan: &Plan, version: &str) -> Result<Value, String> {
     let asked = http
         .get(format!("{}/models?client_version={version}", plan.api))
         .bearer_auth(String::from_utf8_lossy(&token.stdout).trim());
-    // The error could name the address, but never the token.
     let reply = asked.send().await;
     let reply = reply.map_err(|_| "couldn't reach OpenAI to see your plan's models".to_owned())?;
     let status = reply.status();

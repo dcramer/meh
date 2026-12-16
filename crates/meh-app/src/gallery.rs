@@ -1,6 +1,3 @@
-//! Every way things move and every small thing meh says, on one page: `meh-app --gallery`.
-//! It needs no gateway. Only in debug builds, because it's for making meh.
-
 use crate::{
     look::{self, look},
     motion::{self, News, Pace},
@@ -31,7 +28,6 @@ const ROWS: [&str; 5] = [
 ];
 
 struct Gallery {
-    /// Something new to arrive has a new ID.
     round: usize,
     slow: bool,
     less: bool,
@@ -39,7 +35,6 @@ struct Gallery {
     level: f32,
     mark: usize,
     leaving: bool,
-    /// Which of the rows, the last one first.
     pinned: Vec<usize>,
     news: News,
     places: Places,

@@ -1,5 +1,3 @@
-//! Times, amounts and names, the way people say them.
-
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use meh_link::shared::Profile;
 use meh_proto::{
@@ -18,12 +16,10 @@ pub fn local(ms: u64) -> ZonedDateTime {
     at.to_zoned_datetime(TimeZone::system())
 }
 
-/// "14:30"
 pub fn clock(ms: u64) -> String {
     local(ms).strftime("%H:%M").to_string()
 }
 
-/// "14:30" today, "tomorrow at 14:30", "Friday at 14:30", then "12 March".
 pub fn when(ms: u64, now: u64) -> String {
     let (at, today) = (local(ms), local(now));
     let days = (at.date() - today.date()).get_days();
@@ -36,7 +32,6 @@ pub fn when(ms: u64, now: u64) -> String {
     }
 }
 
-/// "3 minutes ago", "yesterday", "last week".
 pub fn ago(ms: u64, now: u64) -> String {
     let past = now.saturating_sub(ms);
     if past < MINUTE {
@@ -57,7 +52,6 @@ pub fn ago(ms: u64, now: u64) -> String {
     }
 }
 
-/// "1 thread", "3 threads".
 pub fn count(n: u64, thing: &str) -> String {
     let ending = match thing {
         _ if n == 1 => "",
@@ -67,7 +61,6 @@ pub fn count(n: u64, thing: &str) -> String {
     format!("{n} {thing}{ending}")
 }
 
-/// "3.2 GB"
 pub fn bytes(n: u64) -> String {
     let (mut size, mut unit) = (n as f64, "bytes");
     for next in ["KB", "MB", "GB", "TB"] {
@@ -83,7 +76,6 @@ pub fn bytes(n: u64) -> String {
     }
 }
 
-/// "412k", "1.39M"
 pub fn tokens(n: u64) -> String {
     match n {
         0..1_000 => n.to_string(),
@@ -92,7 +84,6 @@ pub fn tokens(n: u64) -> String {
     }
 }
 
-/// "$4.12", from millionths of a dollar.
 pub fn dollars(micros: u64) -> String {
     format!("${:.2}", micros as f64 / 1e6)
 }
@@ -104,7 +95,6 @@ pub fn agent(harness: Harness) -> &'static str {
     }
 }
 
-/// The two letters on an agent's tile.
 pub fn tile(harness: Harness) -> &'static str {
     match harness {
         Harness::ClaudeCode => "CC",
@@ -112,7 +102,6 @@ pub fn tile(harness: Harness) -> &'static str {
     }
 }
 
-/// "ChatGPT Pro, dana@acme.dev", "ChatGPT plan, dana@acme.dev", "API key ending in 4f2a".
 pub fn account(harness: Harness, account: &Account) -> String {
     match account {
         Account::Subscription { email, plan } => {
@@ -144,7 +133,6 @@ pub fn account(harness: Harness, account: &Account) -> String {
     }
 }
 
-/// Agents write plans as "pro" or "Claude Max".
 fn plan_name(plan: &str) -> String {
     let plan = plan
         .strip_prefix("Claude ")
@@ -156,13 +144,11 @@ fn plan_name(plan: &str) -> String {
     })
 }
 
-/// "Opus, high effort". `models` may not be known yet.
 pub fn choice(choice: &ModelChoice, models: &[Model]) -> String {
     let named = models.iter().find(|model| model.id == choice.model);
     let name = match named {
         Some(model) => model.name.clone(),
         None if choice.model.is_empty() || choice.model == "default" => "Default model".into(),
-        // Until its computer says what it's called. "haiku" is a name already.
         None if choice.model.chars().all(char::is_alphabetic) => plan_name(&choice.model),
         None => choice.model.clone(),
     };
@@ -179,39 +165,31 @@ pub fn effort_name(effort: &str) -> String {
     }
 }
 
-/// What a profile has left, for a picker (V11, NT4).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Room {
-    /// The tightest window.
     Left {
         percent: f64,
         window: String,
         as_of_ms: u64,
     },
-    /// Nothing left until then.
     Out {
         until_ms: u64,
     },
-    /// An API key.
     PerUse,
     Unknown,
 }
 
-/// Where a ChatGPT plan's limits are.
 pub const CHATGPT_USAGE: &str = "https://chatgpt.com/settings/usage";
 
 impl Room {
     pub fn of(profile: &Profile, readings: &[Reading], now: u64) -> Self {
         match profile.account {
             Account::ApiKey { .. } => return Self::PerUse,
-            // OpenAI doesn't say how much is left of one the gateway is signed in to.
             Account::ChatGpt { .. } | Account::Subscription { .. } => {}
         }
-        // Windows for one model only are shown beside that model instead (MS6).
         Self::tightest(readings.iter().filter(|r| is_general(r)), now)
     }
 
-    /// For one model, if its agent reports a window of its own for it.
     pub fn of_model(model: &Model, readings: &[Reading], now: u64) -> Self {
         let words = [model.id.to_lowercase(), model.name.to_lowercase()];
         let own = readings.iter().filter(|reading| {
@@ -243,7 +221,6 @@ impl Room {
         matches!(self, Self::Out { .. })
     }
 
-    /// Most room first, for sorting. Unknown is in the middle.
     pub fn rank(&self) -> f64 {
         match self {
             Self::Left { percent, .. } => *percent,
@@ -260,7 +237,6 @@ impl Room {
                 as_of_ms,
             } => {
                 let left = format!("{percent:.0}% of {window} left");
-                // Old numbers say how old they are (Q4).
                 if now.saturating_sub(*as_of_ms) < HOUR {
                     left
                 } else {
@@ -278,12 +254,10 @@ fn is_general(reading: &Reading) -> bool {
     matches!(reading.limit.as_str(), "" | "all" | "codex" | "claude")
 }
 
-/// Whether local midnight has passed between the two.
 pub fn same_day(a: u64, b: u64) -> bool {
     local(a).date() == local(b).date()
 }
 
-/// When this local day began.
 pub fn start_of_day(ms: u64) -> u64 {
     let start = local(ms)
         .start_of_day()
@@ -416,7 +390,6 @@ mod tests {
             model: "opus".into(),
             effort: Some("high".into()),
         };
-        // Until its real name is known.
         assert_eq!(choice(&high, &[]), "Opus, high effort");
         let exact = ModelChoice {
             model: "gpt-6-luna".into(),

@@ -1,5 +1,3 @@
-//! Which computer, which profile, which model. Each ends with a way to add one.
-
 use crate::{
     look::look,
     over::{Kind, Line, then},
@@ -167,7 +165,6 @@ impl Shell {
         lines
     }
 
-    /// What the search field says before you type.
     pub fn search_profiles(&self, cx: &App) -> String {
         let count = self.hub.read(cx).index.state.profiles.len() as u64;
         format!("Search {}", words::count(count, "profile"))
@@ -198,13 +195,11 @@ impl Shell {
             let room = Room::of_model(model, readings, now);
             let new = model.clone();
             lines.push(Line {
-                // Claude Code puts two facts in one, with a dot between them.
                 detail: model.description.replace(" · ", ". "),
                 right: room.say(now),
                 off: room.is_out(),
                 on: model.id == choice.model,
                 ..Line::new(model.name.clone(), move |shell, window, cx| {
-                    // Effort follows the model, and says so when it had to move (MS3).
                     let was = shell.choice(cx).and_then(|choice| choice.effort);
                     let effort = new.effort(was.as_deref());
                     if let (Some(was), Some(now)) = (&was, &effort)
@@ -225,7 +220,6 @@ impl Shell {
                         },
                         cx,
                     );
-                    // Stays open: effort is often next.
                     shell.show_list(Kind::Models, None, window, cx);
                 })
             });
@@ -282,7 +276,6 @@ impl Shell {
             if self.hub.read(cx).index.threads.get(&thread).is_some_and(|l| l.summary.running));
         Some(
             div()
-                // The models above can go on under it.
                 .border_t_1()
                 .border_color(look(cx).line)
                 .px(px(9.))
@@ -335,7 +328,6 @@ impl Shell {
                         },
                         cx,
                     );
-                    // Shown right away: the log has it a moment later.
                     self.hub.update(cx, |hub, _| {
                         if let Some(listed) = hub.index.threads.get_mut(&thread) {
                             listed.summary.choice = choice;

@@ -1,5 +1,3 @@
-//! What this computer is to meh: a gateway, a worker, or neither yet.
-
 use crate::{desk::Home, secrets::write_private};
 use meh_link::{
     api::DEFAULT_PORT,
@@ -24,7 +22,6 @@ pub struct Config {
     pub name: String,
     #[serde(default)]
     pub role: Role,
-    /// Where to report errors and traces. A service has no environment to say so in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sentry_dsn: Option<String>,
 }
@@ -35,25 +32,22 @@ pub enum Role {
     #[default]
     Undecided,
     Gateway {
-        /// Empty means the local network and Tailscale, wherever this computer is.
         #[serde(default)]
         listen: Vec<IpAddr>,
         port: u16,
-        /// What it was before, until the gateway it takes over from has stepped down.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<Before>,
-        /// The one it's handing over to, which may not have started.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<Box<Paired>>,
     },
     Worker {
         paired: Box<Paired>,
-        /// It was the gateway before, and tells devices that were away where to go.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hosted: Option<Hosted>,
     },
-    /// Told which gateway to join, but it hasn't worked yet.
-    Joining { address: String },
+    Joining {
+        address: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -112,12 +106,10 @@ impl Config {
 
     pub fn save(&self, home: &Home) -> io::Result<()> {
         std::fs::create_dir_all(&home.0)?;
-        // Conversations and worktrees are nobody else's business.
         std::fs::set_permissions(&home.0, std::fs::Permissions::from_mode(0o700))?;
         write_private(&home.0.join("meh.json"), &serde_json::to_vec_pretty(self)?)
     }
 
-    /// Which computer this one belongs to, if that's settled.
     pub fn belongs_to(&self) -> Option<&str> {
         match &self.role {
             Role::Gateway { .. } => Some("itself, as a gateway"),
@@ -146,8 +138,6 @@ impl Config {
         Ok(self.save(home)?)
     }
 
-    /// Join a gateway. Without a code this computer makes one up, gives it to
-    /// `show`, and keeps trying until somebody types it into an app (AD3).
     pub async fn join(
         &mut self,
         home: &Home,
@@ -162,7 +152,6 @@ impl Config {
         self.role = Role::Joining {
             address: address.clone(),
         };
-        // It may have been here before.
         self.device = DeviceId::new(crate::now_ms());
         self.save(home)?;
         let key = DeviceKey::renew(&home.0.join("device.key"))?;
@@ -181,7 +170,6 @@ impl Config {
                 loop {
                     match client::pair(&address, &code, true, introduction.clone()).await {
                         Ok(paired) => break paired,
-                        // Nobody has typed it in yet, or they made a typo.
                         Err(ClientError::Refused {
                             status: 403 | 410, ..
                         }) if Instant::now() < until => {
@@ -207,25 +195,19 @@ fn host_name() -> String {
     let output = Command::new("hostname").output().ok();
     let name = output.map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned());
     let name = name.filter(|name| !name.is_empty());
-    // `atlas.local` is just atlas to people.
     name.map_or_else(
         || "computer".to_owned(),
         |n| n.split('.').next().unwrap_or(&n).to_owned(),
     )
 }
 
-/// Where a gateway listens: the local network, Tailscale and this computer, but
-/// never a public address (T9).
 pub fn addresses(listen: &[IpAddr], port: u16) -> Vec<SocketAddr> {
     let mut found: Vec<IpAddr> = if listen.is_empty() {
-        // Connecting a UDP socket sends nothing. It only asks the system which of its
-        // addresses it would use to get there.
         let towards = |target: &str| {
             let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
             socket.connect(target).ok()?;
             Some(socket.local_addr().ok()?.ip())
         };
-        // The internet, for the local network's address, then Tailscale's own.
         ["1.1.1.1:80", "100.100.100.100:80"]
             .into_iter()
             .filter_map(towards)
@@ -251,7 +233,6 @@ fn is_private(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(v4) => {
             let [a, b, ..] = v4.octets();
-            // Tailscale uses the range set aside for carriers.
             v4.is_private()
                 || v4.is_loopback()
                 || v4.is_link_local()

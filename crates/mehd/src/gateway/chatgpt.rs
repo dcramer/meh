@@ -1,8 +1,3 @@
-//! Using your ChatGPT plan through OpenAI's "Sign in with ChatGPT" for open-source apps.
-//! You sign in once. The gateway keeps the sign-in and renews it, and workers are only
-//! ever lent the access token, which lasts an hour.
-//! <https://developers.openai.com/siwc/token-sharing-open-source>
-
 use crate::now_ms;
 use aws_lc_rs::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -13,19 +8,15 @@ use std::{collections::BTreeMap, time::Duration};
 
 const OPENAI: &str = "https://auth.openai.com";
 const RESOURCE: &str = "https://api.openai.com/v1";
-/// Stands for "no registration yet". OpenAI answers with one of our own.
 const NEW: &str = "dynamic_agent_client";
-/// Without this one, signing in says who you are and nothing more.
 const USE_PLAN: &str = "chatgpt.tokens.use.direct";
 const SCOPE: &str = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
-/// Renewed this long before it ends, so a worker that's briefly away still has a good one.
 const MARGIN_MS: u64 = 20 * 60 * 1000;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("couldn't reach OpenAI. Try again")]
     Unreachable,
-    /// The sign-in is over, and only you can start another.
     #[error("ChatGPT wants you to sign in again")]
     Over,
     #[error("{0}")]
@@ -38,14 +29,11 @@ fn refused(why: &str) -> Error {
     Error::Refused(why.to_owned())
 }
 
-/// One account's registration, and its tokens while you're signed in.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Session {
-    /// Issued by OpenAI for this account and workspace. Also what the account is known by.
     pub id: String,
     pub subject: String,
     pub email: Option<String>,
-    /// Says who's coming back, the next time you sign in.
     id_token: String,
     tokens: Option<Tokens>,
 }
@@ -66,7 +54,6 @@ impl Session {
         serde_json::to_string(self).expect("a session is always valid JSON")
     }
 
-    /// What workers are lent.
     pub fn access(&self) -> Option<&str> {
         let tokens = self.tokens.as_ref().filter(|t| t.ends_ms > now_ms())?;
         Some(&tokens.access)
@@ -88,7 +75,6 @@ impl Session {
     }
 }
 
-/// A sign-in that's open in a browser now.
 pub struct Attempt {
     state: String,
     nonce: String,
@@ -125,14 +111,12 @@ fn random() -> String {
     URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
 }
 
-/// As HTML forms and query strings write it.
 fn form(fields: &[(&str, &str)]) -> String {
     let mut all = url::form_urlencoded::Serializer::new(String::new());
     all.extend_pairs(fields).finish()
 }
 
 impl OpenAi {
-    /// Another address only in tests.
     pub fn address() -> String {
         std::env::var("MEH_OPENAI_AUTH").unwrap_or_else(|_| OPENAI.to_owned())
     }
@@ -177,14 +161,12 @@ impl OpenAi {
         serde_json::from_slice(&bytes).map_err(|_| Error::Unreachable)
     }
 
-    /// The page to open. `host` is this gateway's own ID for OpenAI, and says nothing else.
     pub async fn begin(
         &self,
         redirect: String,
         host: &str,
         again: Option<Session>,
     ) -> Result<(String, Attempt)> {
-        // Anywhere else, the answer would go to somebody else.
         let port = redirect.strip_prefix("http://127.0.0.1:");
         let port = port.and_then(|rest| rest.strip_suffix("/auth/callback"));
         if !port.is_some_and(|port| port.parse::<u16>().is_ok_and(|port| port > 0)) {
@@ -224,7 +206,6 @@ impl OpenAi {
         Ok((url, attempt))
     }
 
-    /// `back` is the address the browser was sent back to.
     pub async fn finish(&self, attempt: Attempt, back: &str) -> Result<Session> {
         let (_, query) = back.split_once('?').ok_or_else(|| {
             refused("that isn't the address ChatGPT sent you back to. Copy all of it")
@@ -291,7 +272,6 @@ impl OpenAi {
         })
     }
 
-    /// Each renewal replaces the refresh token too, so there must only be one at a time.
     pub async fn renew(&self, session: &mut Session) -> Result<()> {
         let old = session.tokens.clone().ok_or(Error::Over)?;
         let granted = self
@@ -309,7 +289,6 @@ impl OpenAi {
         Ok(())
     }
 
-    /// Tell OpenAI it's over. If that fails, you can still disconnect meh in ChatGPT.
     pub async fn revoke(&self, session: &Session) -> Result<()> {
         let Some(tokens) = &session.tokens else {
             return Ok(());
@@ -345,7 +324,6 @@ impl OpenAi {
         if status.is_success() {
             return serde_json::from_slice(&bytes).map_err(|_| Error::Unreachable);
         }
-        // Said in a few shapes. Only the code matters, and the rest stays out of logs.
         let said: Value = serde_json::from_slice(&bytes).unwrap_or_default();
         let code = [&said["error"], &said["error"]["code"], &said["code"]];
         let code = code.into_iter().find_map(Value::as_str).unwrap_or_default();
@@ -370,7 +348,6 @@ impl OpenAi {
         })
     }
 
-    /// The claims, if OpenAI signed them for this client and they haven't ended.
     async fn verify(&self, token: &str, client: &str) -> Result<Option<Value>> {
         let endpoints = self.endpoints().await?;
         let keys: Value = self.get(&endpoints.jwks_uri).await?;
@@ -381,7 +358,6 @@ impl OpenAi {
                 || audience
                     .as_array()
                     .is_some_and(|all| all.iter().any(|one| one == client));
-            // Clocks differ a little.
             let ends = claims["exp"].as_u64().unwrap_or_default() + 60;
             ours && claims["iss"] == endpoints.issuer.as_str() && ends > now_ms() / 1000
         }))
@@ -397,13 +373,11 @@ fn tokens(granted: Granted, before: Option<String>) -> Result<Tokens> {
     })
 }
 
-/// A JWT's claims, if one of these keys signed it.
 fn signed(token: &str, keys: &Value) -> Option<Value> {
     let (message, signature) = token.rsplit_once('.')?;
     let (header, claims) = message.split_once('.')?;
     let decode = |text: &str| URL_SAFE_NO_PAD.decode(text).ok();
     let header: Value = serde_json::from_slice(&decode(header)?).ok()?;
-    // Never let the token choose how it's checked.
     if header["alg"] != "RS256" {
         return None;
     }

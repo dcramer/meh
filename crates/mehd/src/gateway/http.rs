@@ -1,5 +1,3 @@
-//! The gateway over HTTPS: meh's public API, and the links workers hold open.
-
 use super::{Gateway, GatewayError};
 use crate::moving;
 use axum::{
@@ -48,9 +46,7 @@ use tracing::{Instrument, field::Empty};
 
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
 const HANDSHAKE: Duration = Duration::from_secs(10);
-/// Strangers can only send this much, which is plenty for pairing.
 const SMALL: usize = 16 * 1024;
-/// Attachments and blobs travel inside JSON.
 const LARGE: usize = 64 * 1024 * 1024;
 
 type Result<T> = std::result::Result<T, GatewayError>;
@@ -80,7 +76,6 @@ impl IntoResponse for GatewayError {
     }
 }
 
-/// The device behind a request, from its token.
 struct Caller(DeviceId);
 
 impl FromRequestParts<Gateway> for Caller {
@@ -144,7 +139,6 @@ pub fn router(gateway: Gateway) -> Router {
         .with_state(gateway)
 }
 
-/// A span for each request, carrying on the caller's trace.
 async fn traced(request: Request, next: Next) -> Response {
     let method = request.method().as_str();
     let route = request.extensions().get::<MatchedPath>();
@@ -172,7 +166,6 @@ async fn traced(request: Request, next: Next) -> Response {
     let response = next.run(request).instrument(span.clone()).await;
     let status = response.status();
     span.record("http.response.status_code", status.as_u16());
-    // Only what's wrong with the gateway. A bad request is the caller's failure.
     if status.is_server_error() {
         meh_telemetry::failed(&span, status.as_str());
     }
@@ -283,7 +276,6 @@ async fn move_gateway(
     Caller(device): Caller,
     Json(MoveGateway { to }): Json<MoveGateway>,
 ) -> Result<Json<Moved>> {
-    // On its own, because it mustn't stop halfway if the app goes away.
     let moving = tokio::spawn(moving::hand_over(gateway, device, to));
     let moved = moving.await.map_err(io::Error::other)?;
     moved.map(Json)
@@ -394,8 +386,6 @@ async fn blob(
     let blob: BlobReply =
         serde_json::from_value(reply).map_err(|e| GatewayError::Worker(e.to_string()))?;
     let mut headers = HeaderMap::new();
-    // A type that isn't valid in a header is just bytes. Never sniffed, because
-    // agents make these.
     let mime = blob
         .mime
         .parse()
@@ -405,15 +395,11 @@ async fn blob(
         header::X_CONTENT_TYPE_OPTIONS,
         header::HeaderValue::from_static("nosniff"),
     );
-    // A blob never changes.
     let forever = header::HeaderValue::from_static("private, max-age=31536000, immutable");
     headers.insert(header::CACHE_CONTROL, forever);
     Ok((headers, Body::from(blob.bytes.0)).into_response())
 }
 
-// Streams.
-
-/// A receiver as the stream axum wants.
 struct Received(mpsc::Receiver<Sent>);
 
 impl futures_core::Stream for Received {
@@ -459,7 +445,6 @@ async fn news(State(gateway): State<Gateway>, Caller(device): Caller) -> Respons
                         Ok((to, _)) if to.is_some_and(|to| to != device) => {}
                         Ok((_, news)) if out.send(sent(&news)).await.is_err() => return,
                         Ok(_) => {}
-                        // Too slow to keep up: start over with everything.
                         Err(broadcast::error::RecvError::Lagged(_)) => break,
                         Err(broadcast::error::RecvError::Closed) => return,
                     }
@@ -499,7 +484,6 @@ async fn events(
                 }
             }
             () = send => {}
-            // A quiet thread sends nothing that would show the app has left.
             () = out.closed() => {}
             _ = session.changed() => {}
         }
@@ -522,7 +506,6 @@ async fn terminal(
                 () = out.closed() => return,
                 _ = session.changed() => return,
             };
-            // After falling behind, the app reads the whole screen again.
             let Ok(bytes) = bytes else { return };
             if out.send(sent(&bytes)).await.is_err() {
                 return;
@@ -531,8 +514,6 @@ async fn terminal(
     });
     stream(received)
 }
-
-// Worker links.
 
 async fn orders(State(gateway): State<Gateway>, Caller(worker): Caller) -> Response {
     let (out, received) = mpsc::channel(64);
@@ -570,14 +551,11 @@ async fn orders(State(gateway): State<Gateway>, Caller(worker): Caller) -> Respo
     stream(received)
 }
 
-/// `false` tells the worker that its link was replaced, so it must connect again.
 async fn reports(
     State(gateway): State<Gateway>,
     Caller(worker): Caller,
     body: Body,
 ) -> Result<Json<bool>> {
-    // A report this version doesn't know is skipped, not fatal: workers update on
-    // their own (ON6).
     #[derive(Deserialize)]
     struct Loose {
         link: u64,
@@ -590,10 +568,6 @@ async fn reports(
     gateway.report(worker, link, reports).map(Json)
 }
 
-// TLS.
-
-/// Accepts connections and finishes their TLS handshake on the side, so one slow
-/// or hostile client can't hold up the rest.
 struct Encrypted {
     ready: mpsc::Receiver<(TlsStream<TcpStream>, SocketAddr)>,
     address: SocketAddr,
@@ -623,7 +597,6 @@ fn encrypt(listener: TcpListener, tls: TlsAcceptor) -> io::Result<Encrypted> {
             let (socket, from) = match listener.accept().await {
                 Ok(connection) => connection,
                 Err(error) => {
-                    // Out of file handles, say. Trying again at once would spin.
                     tracing::error!("exception.message" = %error, "couldn't accept a connection");
                     tokio::time::sleep(Duration::from_secs(1)).await;
                     continue;
@@ -642,7 +615,6 @@ fn encrypt(listener: TcpListener, tls: TlsAcceptor) -> io::Result<Encrypted> {
     Ok(Encrypted { ready, address })
 }
 
-/// Listen on exactly these addresses (T9). Returns once it's listening.
 pub async fn serve(gateway: Gateway, addresses: &[SocketAddr]) -> io::Result<Vec<SocketAddr>> {
     if let Some(open) = addresses
         .iter()
@@ -667,7 +639,6 @@ pub async fn serve(gateway: Gateway, addresses: &[SocketAddr]) -> io::Result<Vec
     Ok(listening)
 }
 
-/// Notice workers whose connection died without saying so.
 pub async fn drop_silent(gateway: Gateway) {
     loop {
         tokio::time::sleep(KEEP_ALIVE).await;

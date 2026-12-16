@@ -1,5 +1,3 @@
-//! The plain facts about a thread, including what it could reach (S2, S3).
-
 use super::{Context, Panel, say};
 use crate::adapter::Reply;
 use meh_proto::ui::{Button, Shown, View};

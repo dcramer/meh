@@ -1,5 +1,3 @@
-//! Starts the right agent for a profile, with that profile's sign-in.
-
 use super::{
     Command, Host, Inspected, Launch, Launcher, Plan, Reply, Running, SignIn,
     claude_session::Sidecar,
@@ -24,18 +22,12 @@ use std::{
 };
 use tokio::sync::mpsc;
 
-/// Where the agents themselves are. mehd installs them, at versions it was tested
-/// with (ON8).
 #[derive(Clone, Debug)]
 pub struct Programs {
     pub node: PathBuf,
-    /// Installed copies of `agents/` from this repository, each with its own agent. They can
-    /// be the same folder, with both.
     pub claude: PathBuf,
     pub codex: PathBuf,
-    /// Where a ChatGPT plan is used.
     pub openai: String,
-    /// Fetches one when it's first needed. Without it, they're there already.
     pub installer: Option<Arc<Installer>>,
 }
 
@@ -52,7 +44,6 @@ impl Programs {
         self.claude.join("claude.mjs")
     }
 
-    /// Claude Code itself, which comes inside the SDK's package.
     pub fn claude(&self) -> Option<PathBuf> {
         find(&self.claude, "@anthropic-ai", |package| {
             package.join("claude")
@@ -68,7 +59,6 @@ impl Programs {
 
     pub fn codex(&self) -> Option<PathBuf> {
         find(&self.codex, "@openai", |package| {
-            // One folder in there, named after this system.
             let vendor = std::fs::read_dir(package.join("vendor"))
                 .ok()
                 .into_iter()
@@ -87,8 +77,6 @@ impl Programs {
     }
 }
 
-/// npm only installs packages for this system, so whichever is there is right. Only a
-/// folder of your own still has the ones for musl, which `install` takes out.
 fn find(folder: &Path, scope: &str, program: impl Fn(PathBuf) -> PathBuf) -> Option<PathBuf> {
     let packages = std::fs::read_dir(folder.join("node_modules").join(scope)).ok()?;
     let packages = packages.flatten().map(|entry| entry.path());
@@ -96,8 +84,6 @@ fn find(folder: &Path, scope: &str, program: impl Fn(PathBuf) -> PathBuf) -> Opt
     packages.find_map(|path| Some(program(path)).filter(|path| path.is_file()))
 }
 
-/// Some models only find MCP tools by searching for them, so this says where to look. Told
-/// just to use "meh's tool", a small one sometimes decided it couldn't work here at all.
 const INSTRUCTIONS: &str = "You're working in meh, in a git worktree made for this thread. \
 Commit your work to its branch as you go, unless you're told not to. Nobody is watching live, \
 so carry on by yourself. Only when a decision is genuinely the person's to make, ask with the \
@@ -119,7 +105,6 @@ pub struct Agents {
     door: Arc<Door>,
     profiles: Mutex<HashMap<ProfileId, (Harness, SignIn)>>,
     sidecar: tokio::sync::Mutex<Option<Arc<Sidecar>>>,
-    /// What makes Codex run meh's hooks. The same for every thread.
     vouched: tokio::sync::OnceCell<Vec<String>>,
 }
 
@@ -135,7 +120,6 @@ impl Agents {
         }
     }
 
-    /// A Codex for one question, and not for a thread.
     async fn spare_codex(
         &self,
         sign_in: &SignIn,
@@ -151,7 +135,6 @@ impl Agents {
         Ok((Process::new(process), peer, incoming))
     }
 
-    /// What Codex needs for a ChatGPT plan. `checking` is for finding out whether it works.
     async fn plan_settings(&self, sign_in: &SignIn, checking: bool) -> Result<Vec<String>, String> {
         let (Some(of), Some(home)) = (&sign_in.plan, &sign_in.home) else {
             return Ok(vec![]);
@@ -215,7 +198,6 @@ impl Agents {
         }
     }
 
-    /// The shared sidecar, started when first needed and again if it died.
     async fn sidecar(&self) -> Result<Arc<Sidecar>, String> {
         let mut slot = self.sidecar.lock().await;
         if let Some(sidecar) = slot.as_ref().filter(|s| !s.is_closed()) {
@@ -293,7 +275,6 @@ fn pipes(
         .ok_or_else(|| "the agent has no pipes".to_owned())
 }
 
-/// Asks for the models, which costs nothing.
 async fn check_key(harness: Harness, key: &str) -> Result<(), String> {
     let http = meh_link::tls::internet()
         .timeout(Duration::from_secs(20))
@@ -317,10 +298,8 @@ async fn check_key(harness: Harness, key: &str) -> Result<(), String> {
     };
     match asked.send().await {
         Ok(reply) if reply.status() == 401 => Err(format!("{who} says that key doesn't work")),
-        // Some keys may run models but not list them.
         Ok(reply) if reply.status().is_success() || reply.status() == 403 => Ok(()),
         Ok(reply) => Err(format!("{who} couldn't check that key: {}", reply.status())),
-        // The error could name the address, but never the key.
         Err(_) => Err(format!("couldn't reach {who} to check that key")),
     }
 }
@@ -362,8 +341,6 @@ impl Launcher for Agents {
                 &["auth", "login"],
                 "CLAUDE_CONFIG_DIR",
             ),
-            // The usual way sends the browser back to this computer, which is no use
-            // from another one.
             Harness::Codex => (
                 self.programs.codex(),
                 &["login", "--device-auth"],
@@ -374,7 +351,6 @@ impl Launcher for Agents {
         let mut command = vec![program.display().to_string()];
         command.extend(args.iter().map(|arg| (*arg).to_owned()));
         let home = home.map(|home| (variable.to_owned(), home.display().to_string()));
-        // The app opens the page, in the browser of whoever is signing in.
         let browser = ("BROWSER".to_owned(), "true".to_owned());
         Ok((command, home.into_iter().chain([browser]).collect()))
     }

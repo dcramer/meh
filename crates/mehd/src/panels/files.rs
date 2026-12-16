@@ -1,5 +1,3 @@
-//! The thread's files, with the edited ones marked.
-
 use super::{Context, Panel, say, show};
 use crate::{adapter::Reply, worktree};
 use meh_proto::ui::{Icon, Row, Shown, View};
@@ -22,7 +20,6 @@ impl Panel for Files {
         "Files"
     }
 
-    /// The action is a path to open, and nothing means the top folder.
     fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown> {
         Box::pin(async move {
             let local = context.desk.worker().local(context.thread).map_err(say)?;
@@ -52,7 +49,6 @@ fn open(tree: &worktree::Worktree, path: &str) -> Result<View, String> {
         return Err("that's outside this thread's folder".to_owned());
     }
     let full = tree.path.join(relative);
-    // A link can point anywhere, so what counts is where it ends up.
     let real = full.canonicalize().map_err(say)?;
     if !real.starts_with(tree.path.canonicalize().map_err(say)?) {
         return Err("that's outside this thread's folder".to_owned());
@@ -90,7 +86,6 @@ fn open(tree: &worktree::Worktree, path: &str) -> Result<View, String> {
             )
         })
         .collect();
-    // Folders first.
     entries.sort();
     let up = relative.parent().map(|parent| Row {
         icon: Some(Icon::Folder),

@@ -1,7 +1,3 @@
-//! Linux inside Windows. mehd doesn't run on Windows itself (AD6), so on a PC the
-//! gateway is usually in one of its WSL systems. This finds them, sets one up, and
-//! starts it again later.
-
 use crate::setup::{LocalError, brought, complaint, link_in};
 use meh_link::{client, pairing::Code};
 use serde::{Deserialize, Serialize};
@@ -12,7 +8,6 @@ use std::{
 
 use meh_proto::id::DeviceId;
 
-/// The gateway is in this WSL system on this PC.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct InWsl {
     pub gateway: DeviceId,
@@ -21,27 +16,20 @@ pub struct InWsl {
 }
 
 impl InWsl {
-    /// Windows passes its own localhost on to WSL. WSL's other address is a new one
-    /// each time it starts.
     pub fn address(&self) -> String {
         format!("127.0.0.1:{}", self.port)
     }
 }
 
-/// What runs there. It's sent as input, so nothing has to be quoted for Windows.
 const SCRIPT: &str = include_str!("wsl.sh");
 
-/// One you could run agents in.
 #[derive(Clone, Debug, PartialEq)]
 pub struct System {
     pub name: String,
-    /// It's a gateway already.
     pub gateway: bool,
 }
 
-/// Your usual one first. Can take a few seconds when WSL isn't running.
 pub fn systems() -> Vec<System> {
-    // Asking one that's stopped would start it.
     let running = listed(&["--list", "--running", "--quiet"]);
     let known = listed(&["--list", "--quiet"]).into_iter();
     let looked_at = known.map(|name| System {
@@ -51,20 +39,17 @@ pub fn systems() -> Vec<System> {
     looked_at.collect()
 }
 
-/// Put the mehd that came with this app into that system, if it has none or an older one.
 fn bring(system: &str) -> Result<(), LocalError> {
     if std::env::var_os("MEHD").is_some() {
         return Ok(());
     }
     let wants = ask(system, "wants", env!("CARGO_PKG_VERSION"))?;
     let wants = String::from_utf8_lossy(&wants.stdout);
-    // Without one, as in a build of your own, the script downloads the latest release.
     let Some(brought) = brought(wants.trim()) else {
         return Ok(());
     };
     let size = brought.metadata().map_err(failed)?.len();
     let mut brought = std::fs::File::open(brought).map_err(failed)?;
-    // As input rather than by its Windows path, which not every system can open.
     let put = "cd && mkdir -p .local/bin && cat > .local/bin/mehd.new";
     let mut child = wsl(&["--distribution", system, "--exec", "/bin/sh", "-c", put])
         .stdin(Stdio::piped())
@@ -73,7 +58,6 @@ fn bring(system: &str) -> Result<(), LocalError> {
         .spawn()
         .map_err(failed)?;
     if let Some(mut input) = child.stdin.take() {
-        // If that breaks off, what it says is why.
         let _ = std::io::copy(&mut brought, &mut input);
     }
     let output = child.wait_with_output().map_err(failed)?;
@@ -100,12 +84,10 @@ fn listed(arguments: &[&str]) -> Vec<String> {
 }
 
 fn read_systems(listed: &[u8]) -> Vec<String> {
-    // Older versions of WSL answer in UTF-16, whatever they're asked for.
     let plain: Vec<u8> = listed.iter().copied().filter(|byte| *byte != 0).collect();
     let text = String::from_utf8_lossy(&plain);
     text.lines()
         .map(|line| line.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}'))
-        // These belong to other programs, and nobody works in them.
         .filter(|name| {
             let tools = ["docker-desktop", "rancher-desktop", "podman-"];
             !name.is_empty() && !tools.iter().any(|tool| name.starts_with(tool))
@@ -114,8 +96,6 @@ fn read_systems(listed: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// Make that system the gateway, or connect to the one it already is. Installs mehd there
-/// first if it has to. Answers with its link, and the code to pair with.
 pub fn set_up(system: &str, code: &Code) -> Result<(String, Code), LocalError> {
     bring(system)?;
     read_set_up(&ask(system, "up", code.reveal())?, code)
@@ -124,15 +104,10 @@ pub fn set_up(system: &str, code: &Code) -> Result<(String, Code), LocalError> {
 fn read_set_up(output: &Output, code: &Code) -> Result<(String, Code), LocalError> {
     let said = String::from_utf8_lossy(&output.stdout);
     let link = link_in(&said).ok_or_else(|| complaint(output))?;
-    // One that was running already makes up its own code.
     let own = client::read_invitation(&link).and_then(|(_, code)| code);
     Ok((link, own.unwrap_or_else(|| code.clone())))
 }
 
-/// Start that system's mehd if it isn't running, and keep WSL from stopping under it.
-/// Windows ends a WSL system once nothing on the Windows side is using it, even with
-/// services running in it. So this leaves something behind that uses it for as long as
-/// mehd runs, whether or not this app does.
 pub fn keep(system: &str) -> Result<(), LocalError> {
     bring(system)?;
     let mut child = inside(system, "keep", "-")?;
@@ -151,13 +126,11 @@ pub fn keep(system: &str) -> Result<(), LocalError> {
 
 fn ask(system: &str, action: &str, more: &str) -> Result<Output, LocalError> {
     let mut child = inside(system, action, more)?;
-    // Or it would wait for more of the script.
     drop(child.stdin.take());
     child.wait_with_output().map_err(failed)
 }
 
 fn inside(system: &str, action: &str, more: &str) -> Result<std::process::Child, LocalError> {
-    // For working on meh: a mehd you built, as that system names it.
     let mehd = std::env::var("MEHD").unwrap_or_else(|_| "-".into());
     let mut child = wsl(&["--distribution", system, "--exec", "/bin/sh", "-s", "--"])
         .args([action, &mehd, more])
@@ -167,7 +140,6 @@ fn inside(system: &str, action: &str, more: &str) -> Result<std::process::Child,
         .spawn()
         .map_err(failed)?;
     if let Some(input) = &mut child.stdin {
-        // If it didn't start, its own words say more than a broken pipe.
         let _ = input.write_all(SCRIPT.as_bytes());
     }
     Ok(child)
@@ -214,7 +186,6 @@ mod tests {
         std::env::temp_dir().join(name)
     }
 
-    /// The script, with a stand-in for mehd that says what it was asked.
     #[cfg(unix)]
     fn run(mehd: &str) -> Output {
         let folder = new_home();
@@ -227,7 +198,6 @@ mod tests {
 
     #[cfg(unix)]
     fn run_in(folder: &std::path::Path, action: &str, mehd: &str, more: &str) -> Output {
-        // Its login shell adds a folder to the PATH, and has something to say first.
         let shell = folder.join("shell");
         write_program(
             &shell,
@@ -248,7 +218,6 @@ mod tests {
         child.wait_with_output().unwrap()
     }
 
-    /// Only where no mehd runs, because a running one is never replaced.
     #[test]
     #[cfg(target_os = "linux")]
     fn the_apps_mehd_goes_where_there_is_none_or_an_older_one() {
@@ -268,7 +237,6 @@ mod tests {
             let size = new.metadata().unwrap().len() + missing;
             run_in(&home, "place", "-", &size.to_string())
         };
-        // Only part of it arrived.
         assert!(!place(1).status.success());
         assert!(!new.exists());
         assert!(place(0).status.success());

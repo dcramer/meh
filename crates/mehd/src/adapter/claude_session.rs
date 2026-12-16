@@ -1,8 +1,3 @@
-//! Runs Claude Code threads through the Node sidecar.
-//!
-//! One sidecar hosts every Claude thread on this worker, because it's the biggest
-//! memory cost meh adds.
-
 use super::{
     Agent, Capabilities, Host, Output, Reply, SignIn,
     claude::{CAPABILITIES, Translator},
@@ -32,7 +27,6 @@ type Routes = Arc<Mutex<HashMap<ThreadId, mpsc::UnboundedSender<Note>>>>;
 
 enum Note {
     Message(Value),
-    /// Everything before this has been passed on.
     Reached(oneshot::Sender<()>),
     Closed(Option<String>),
 }
@@ -44,8 +38,6 @@ pub struct Sidecar {
     _process: Option<Child>,
 }
 
-/// Claude only accepts UUIDs for sessions. Choosing it here means a thread can be
-/// resumed even if mehd stops before Claude says anything.
 fn new_session_id() -> String {
     let bits =
         rand::random::<u128>() & !(0xF000 << 64 | 0xC000 << 48) | 0x4000 << 64 | 0x8000 << 48;
@@ -101,7 +93,6 @@ impl Sidecar {
         self.peer.is_closed()
     }
 
-    /// Who is signed in, and which models they can use. Spends nothing.
     pub async fn inspect(
         &self,
         sign_in: &SignIn,
@@ -116,7 +107,6 @@ impl Sidecar {
         Ok((read_account(&reply["account"]), models.collect()))
     }
 
-    /// One short answer from a small model, outside any thread.
     pub async fn ask(
         &self,
         sign_in: &SignIn,
@@ -215,7 +205,6 @@ async fn route(
                 let mut reached = None;
                 let work = match method.as_str() {
                     "tool" => {
-                        // What Claude said first comes first in the conversation too.
                         if let Some(notes) = routes.lock().unwrap().get(&thread) {
                             let (tell, told) = oneshot::channel();
                             let _ = notes.send(Note::Reached(tell));
@@ -230,7 +219,6 @@ async fn route(
                         continue;
                     }
                 };
-                // A question can wait for hours, and other threads can't.
                 let peer = peer.clone();
                 tokio::spawn(async move {
                     if let Some(reached) = reached {
@@ -305,7 +293,6 @@ fn read_model(model: &Value) -> Option<Model> {
         efforts: efforts
             .filter_map(|e| e.as_str().map(str::to_owned))
             .collect(),
-        // Claude doesn't say, so meh leaves it to Claude rather than guess.
         default_effort: None,
     })
 }
@@ -360,7 +347,6 @@ impl Agent for Claude {
 
     fn send<'a>(&'a mut self, content: &'a [Block], choice: &'a ModelChoice) -> Reply<'a, ()> {
         Box::pin(async move {
-            // First, so the turn is under way before anything in it arrives.
             for output in self.translator.lock().unwrap().begin() {
                 let _ = self.outputs.send(output);
             }
@@ -399,8 +385,6 @@ impl Agent for Claude {
     }
 
     fn answer(&self, _: QuestionId, _: &str) -> Result<(), String> {
-        // Claude's own question tool is off. It asks through meh's, and those
-        // answers never come this way.
         Err("Claude isn't waiting for an answer".to_owned())
     }
 }
@@ -420,7 +404,6 @@ mod tests {
         }
     }
 
-    /// Tells the test when a tool is called.
     struct Told(mpsc::UnboundedSender<String>);
 
     impl Host for Told {

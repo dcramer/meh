@@ -1,9 +1,3 @@
-//! Runs the real agents, signed in as you. Costs about a cent at API prices.
-//!
-//!     cargo test -p mehd --test real -- --ignored --nocapture
-//!
-//! The `github` ones only read: public pull requests, with the sign-in `gh` has here.
-
 mod host;
 
 use host::Meh;
@@ -31,7 +25,6 @@ use std::{
     time::Duration,
 };
 
-/// A repository with a bug in it, and a place for worktrees.
 struct Bench {
     dir: PathBuf,
     profile: ProfileId,
@@ -110,7 +103,6 @@ impl Bench {
     }
 }
 
-/// Wait for the turn to end, and return what the agent said last.
 async fn turn(updates: &mut tokio::sync::broadcast::Receiver<Update>) -> String {
     let mut said = String::new();
     loop {
@@ -180,7 +172,6 @@ async fn fixes_a_bug_and_remembers_it_after_a_restart(bench: Bench) {
         }
         _ => None,
     });
-    // Codex also edits with commands such as sed, and then that's what it says.
     let by_command = |e: &Event| matches!(&e.kind, EventKind::Step(s) if s.kind == StepKind::Run && s.subject.contains("calc.py"));
     match edit {
         Some(edit) => assert_eq!(
@@ -277,7 +268,6 @@ async fn codex_tools() {
     uses_mehs_tools_and_heeds_its_hooks(on_codex().await).await;
 }
 
-/// Which models there are depends on the account, so this takes a small one if it can.
 async fn on_codex() -> Bench {
     let mut bench = Bench::new(Harness::Codex, "", Some("low")).await;
     let (worker, agents) = bench.start();
@@ -295,7 +285,6 @@ async fn on_codex() -> Bench {
     bench
 }
 
-/// What `gh` itself says about a pull request, to compare with.
 fn listed(state: &str) -> Vec<serde_json::Value> {
     let fields = "number,title,state,isDraft,headRefName,reviewDecision,statusCheckRollup";
     let output = Command::new("gh")
@@ -327,7 +316,6 @@ fn names(pr: &PrDetail) -> Vec<String> {
     names
 }
 
-/// As much of one as `gh` needs to know which repository it's in.
 fn checkout(repo: &str) -> PathBuf {
     let folder = std::env::temp_dir().join(format!("meh-real-{}", ThreadId::new(1)));
     std::fs::create_dir_all(&folder).unwrap();
@@ -346,7 +334,6 @@ async fn github() {
     assert!(!github::who().await.unwrap().is_empty());
     let folder = checkout("cli/cli");
     let mut all: Vec<_> = ["open", "merged", "closed"].map(listed).concat();
-    // To gh, a merged one is closed too.
     all.sort_by_key(|pr| pr["number"].as_u64());
     all.dedup_by_key(|pr| pr["number"].as_u64());
     let numbers: Vec<_> = all.iter().filter_map(|pr| pr["number"].as_u64()).collect();
@@ -374,7 +361,6 @@ async fn github() {
         assert_eq!(ours.branch, pr["headRefName"].as_str().unwrap());
         let wanted = pr["reviewDecision"] == "CHANGES_REQUESTED";
         assert_eq!(ours.changes_requested, wanted, "{number}");
-        // meh reads the first 100. Of those that ran again, both count the last run.
         let every = pr["statusCheckRollup"].as_array().map_or(0, Vec::len);
         if (1..100).contains(&every) {
             assert_eq!(names(ours), checks("cli/cli", number), "{number}");
@@ -386,7 +372,6 @@ async fn github() {
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
-/// GitHub gives a hundred at a time, and a failure can be among the others.
 #[tokio::test]
 #[ignore = "reads from GitHub"]
 async fn github_many_checks() {

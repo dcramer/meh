@@ -1,5 +1,3 @@
-//! Any thread, project or setting, by name (NV4).
-
 use crate::{
     over::Line,
     shell::{At, Shell},

@@ -1,8 +1,3 @@
-//! The gateway: who's allowed in, what's shared, and the way to every worker.
-//!
-//! Everything here is quick and in memory or SQLite, so it all sits behind one
-//! lock that's never held while waiting for anything.
-
 mod chatgpt;
 mod connectors;
 pub mod http;
@@ -49,9 +44,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 const TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
 const CHALLENGE_LIFE: Duration = Duration::from_secs(60);
-/// Workers report something at least every 15 seconds.
 const WORKER_SILENCE: Duration = Duration::from_secs(45);
-/// Cloning a big repository is the slowest thing a worker is asked to do.
 const ORDER_LIMIT: Duration = Duration::from_secs(15 * 60);
 const PAGE: usize = 200;
 
@@ -73,7 +66,6 @@ pub enum GatewayError {
     Pairing(#[from] PairError),
     #[error(transparent)]
     Refused(#[from] Refused),
-    /// A worker said no, in its own words.
     #[error("{0}")]
     Worker(String),
     #[error(transparent)]
@@ -94,18 +86,14 @@ pub struct Gateway(Arc<Inner>);
 struct Inner {
     own: DeviceId,
     key: DeviceKey,
-    /// Where it keeps everything.
     folder: PathBuf,
     name: String,
     certificate: GatewayCertificate,
     core: Mutex<Core>,
-    /// The one in this program, which starts again when the gateway moves.
     worker: OnceLock<Worker>,
     openai: chatgpt::OpenAi,
     sign_ins: sign_in::SignIns,
-    /// Held while a ChatGPT sign-in changes. Renewing one twice at once would end it.
     renewing: tokio::sync::Mutex<()>,
-    /// With the one device it's for, if it isn't for all of them.
     news: broadcast::Sender<(Option<DeviceId>, News)>,
 }
 
@@ -117,31 +105,23 @@ struct Core {
     attempts: HashMap<String, Attempt>,
     challenges: HashMap<Vec<u8>, Instant>,
     tokens: HashMap<String, (DeviceId, Instant)>,
-    /// Open streams watch these. Dropping one ends that device's streams at once.
     sessions: HashMap<DeviceId, watch::Sender<()>>,
     links: HashMap<DeviceId, Link>,
     watches: HashMap<ThreadId, Watched>,
     terminals: HashMap<String, broadcast::Sender<TerminalChunk>>,
     used: HashMap<DeviceId, Instant>,
-    /// Which computer each new thread was given, so that asking again after a lost
-    /// reply doesn't give it another.
     placed: HashMap<ThreadId, DeviceId>,
     secrets: Secrets,
-    /// Typed just now, for something the shared state doesn't have yet.
     new_secrets: BTreeMap<String, String>,
-    /// Sign-ins to ChatGPT that are open in a browser, by whose it is.
     chatgpts: HashMap<DeviceId, chatgpt::Attempt>,
     signing_in: HashMap<(DeviceId, ConnectorId), sign_in::Attempt>,
     moving: Moving,
     next: u64,
 }
 
-/// Whether this is still the gateway.
 enum Moving {
     No,
-    /// It's taking over from this one, and not there for anyone else yet.
     From(DeviceId),
-    /// Nothing may change until this computer has everything.
     To(String),
     Done(Box<Moved>),
 }
@@ -162,7 +142,6 @@ struct Watched {
 #[derive(Clone)]
 enum Wake {
     News(ThreadNews),
-    /// The worker is back, so anything may have been missed.
     Back,
 }
 
@@ -182,7 +161,6 @@ impl Core {
         device.map_or_else(|| "that computer".to_owned(), |d| d.name.clone())
     }
 
-    /// Send an order if the worker is there to get it. Never queued (GW5).
     fn send(
         &mut self,
         worker: DeviceId,
@@ -207,8 +185,6 @@ impl Core {
         Ok(wait)
     }
 
-    /// Give each worker the keys of profiles that may run there (WR9, WR10) and the
-    /// secrets of projects it can have, if that isn't what it was last given.
     fn lend(&mut self) {
         for worker in self.links.keys().copied().collect::<Vec<_>>() {
             let lent = self.has_a_use_for(worker);
@@ -249,12 +225,10 @@ impl Core {
 }
 
 impl Gateway {
-    /// Open the gateway's data in `dir`, making a new gateway the first time.
     pub fn open(dir: &Path, own: DeviceId, key: DeviceKey, name: &str) -> Result<Self> {
         Self::open_with(dir, own, key, name, chatgpt::OpenAi::address())
     }
 
-    /// `openai` is where signing in with ChatGPT happens.
     pub fn open_with(
         dir: &Path,
         own: DeviceId,
@@ -338,8 +312,6 @@ impl Gateway {
         &self.0.certificate
     }
 
-    // Making another computer the gateway. `moving.rs` says how it goes.
-
     pub fn key(&self) -> &DeviceKey {
         &self.0.key
     }
@@ -348,8 +320,6 @@ impl Gateway {
         &self.0.folder
     }
 
-    /// Whether `to` can be the gateway, as far as this one knows. Answers with what the
-    /// two are called.
     pub fn may_move(&self, device: DeviceId, to: DeviceId) -> Result<(String, String)> {
         let core = self.core();
         let refuse = |why: String| Err(GatewayError::Worker(why));
@@ -374,7 +344,6 @@ impl Gateway {
             .get(&to)
             .map(|info| info.release.parse::<Version>());
         if matches!(release, Some(Ok(release)) if release < Version::own()) {
-            // It might not understand what it's given.
             return refuse(format!(
                 "{name} runs an older meh than {own}. Update it first"
             ));
@@ -393,13 +362,11 @@ impl Gateway {
         Ok((own, name))
     }
 
-    /// Take no more changes, until [`Self::carry_on`].
     pub fn hold(&self, name: &str) -> Result<()> {
         self.changing()?.moving = Moving::To(name.to_owned());
         Ok(())
     }
 
-    /// Be there for nobody else, until [`Self::carry_on`].
     pub fn only(&self, before: DeviceId) {
         self.core().moving = Moving::From(before);
     }
@@ -408,7 +375,6 @@ impl Gateway {
         let _ = self.0.worker.set(worker);
     }
 
-    /// The one in this program.
     pub fn worker(&self) -> Option<&Worker> {
         self.0.worker.get()
     }
@@ -421,7 +387,6 @@ impl Gateway {
         self.0.renewing.lock().await
     }
 
-    /// Before the copy, so the new gateway's audit log has it too.
     pub fn note_move(&self, device: DeviceId, name: &str) {
         let what = format!("asked for {name} to be the gateway");
         self.audit(&mut self.core(), device, &what, false);
@@ -448,12 +413,10 @@ impl Gateway {
         self.order(worker, self.0.own, what).await.map(drop)
     }
 
-    /// From here on, send whoever asks to the new gateway.
     pub fn step_down(&self, to: Moved) {
         self.core().moving = Moving::Done(Box::new(to));
     }
 
-    /// Send everyone to the new gateway, now and whenever they turn up.
     pub fn point_to(&self, to: Moved) {
         let to = Box::new(to);
         let core = &mut self.core();
@@ -464,8 +427,6 @@ impl Gateway {
         self.tell(News::Moved { to });
     }
 
-    /// Whether it's there for `device`. Workers' links stay open while it's moving:
-    /// that's how it's handed over.
     fn admits(&self, device: DeviceId, link: bool) -> Result<()> {
         match &self.core().moving {
             Moving::From(before) if *before == device => Ok(()),
@@ -483,8 +444,6 @@ impl Gateway {
         }
     }
 
-    /// For changing what it keeps. Whatever was asked for before a move started can get
-    /// here after it, when it would only change what's left behind.
     fn changing(&self) -> Result<MutexGuard<'_, Core>> {
         let core = self.core();
         self.stays(&core.moving)?;
@@ -492,18 +451,13 @@ impl Gateway {
     }
 
     fn tell(&self, news: News) {
-        // No receivers just means no app is open.
         let _ = self.0.news.send((None, news));
     }
 
-    // Who's allowed in.
-
-    /// Accept this code from one new device, replacing any earlier code.
     pub fn offer(&self, code: Code) {
         self.core().offer = Some(Offer::new(code, now_ms()));
     }
 
-    /// Accept the code a new computer is showing (AD3).
     pub fn accept_code(&self, code: Code) {
         self.core().offer = Some(Offer::from_device(code, now_ms()));
     }
@@ -551,7 +505,6 @@ impl Gateway {
             .attempts
             .remove(&finish.attempt)
             .ok_or(PairError::Expired)?;
-        // Another device may have used the code since this one started.
         if core.offer.is_none() {
             return Err(PairError::Expired.into());
         }
@@ -626,7 +579,6 @@ impl Gateway {
         Ok(*device)
     }
 
-    /// Resolves when the device is removed.
     fn session(&self, device: DeviceId) -> watch::Receiver<()> {
         self.core()
             .sessions
@@ -635,13 +587,10 @@ impl Gateway {
             .subscribe()
     }
 
-    // What's shared.
-
     pub fn index(&self) -> Index {
         self.core().index.clone()
     }
 
-    /// Everything, then every change, with nothing missed in between.
     fn news(&self) -> (Index, broadcast::Receiver<(Option<DeviceId>, News)>) {
         let core = self.core();
         (core.index.clone(), self.0.news.subscribe())
@@ -665,7 +614,6 @@ impl Gateway {
         Ok(())
     }
 
-    /// Make a change as this gateway.
     pub fn set(&self, op: Op) -> Result<()> {
         let mut core = self.core();
         let signed = core.shared.sign(op, &self.0.key, now_ms());
@@ -704,7 +652,6 @@ impl Gateway {
         self.settle(core)
     }
 
-    /// Keep the secrets that are used now, and give each worker those it has a use for.
     fn settle(&self, core: &mut Core) -> Result<()> {
         let before = core.secrets.chatgpts();
         let sign_ins = core.secrets.sign_ins();
@@ -739,7 +686,6 @@ impl Gateway {
         });
     }
 
-    /// The page to open for signing in with ChatGPT.
     pub async fn begin_chatgpt(
         &self,
         device: DeviceId,
@@ -754,8 +700,6 @@ impl Gateway {
             let kept = profile.and_then(key_of).filter(|name| is_chatgpt(name));
             kept.and_then(|name| Session::read(&core.secrets.get(&name)?))
         };
-        // A stable name for this gateway that says nothing about it, made the way OpenAI
-        // suggests (RFC 9278).
         let host = self.0.key.public().thumbprint();
         let begun = self.0.openai.begin(start.redirect, &host, again).await?;
         let (url, attempt) = begun;
@@ -763,7 +707,6 @@ impl Gateway {
         Ok(ChatGptStarted { url })
     }
 
-    /// Keeps the sign-in once a profile uses it, which for a new one is a moment later.
     pub async fn finish_chatgpt(&self, device: DeviceId, finish: FinishChatGpt) -> Result<Value> {
         let attempt = self.core().chatgpts.remove(&device).ok_or_else(|| {
             chatgpt::Error::Refused("that sign-in isn't open any more. Start again".to_owned())
@@ -789,7 +732,6 @@ impl Gateway {
         self.order(finish.worker, device, what).await
     }
 
-    /// Act as if every ChatGPT sign-in ends soon, for tests that can't wait an hour.
     #[doc(hidden)]
     pub fn end_chatgpts_soon(&self) {
         let core = self.core();
@@ -801,10 +743,8 @@ impl Gateway {
         }
     }
 
-    /// Renew sign-ins to ChatGPT before they end, and lend out the new tokens.
     pub async fn renew_chatgpts(&self) {
         let _one = self.0.renewing.lock().await;
-        // The new gateway has them now.
         let Ok(kept) = self.changing().map(|core| core.secrets.chatgpts()) else {
             return;
         };
@@ -822,7 +762,6 @@ impl Gateway {
             }
             let mut core = self.core();
             if core.secrets.get(&name).is_none() {
-                // Its profile was removed meanwhile.
                 self.revoke(session);
                 continue;
             }
@@ -833,8 +772,6 @@ impl Gateway {
         }
     }
 
-    /// For one of a project's MCP servers. Kept here, and lent to the computers that can
-    /// run the project (GW29).
     pub fn set_secret(
         &self,
         device: DeviceId,
@@ -857,7 +794,6 @@ impl Gateway {
         self.settle(&mut core)
     }
 
-    /// Removing a device takes effect here at once (GW15).
     fn cut_off(&self, core: &mut Core, device: DeviceId) -> Result<()> {
         core.tokens.retain(|_, (holder, _)| *holder != device);
         core.sessions.remove(&device);
@@ -877,13 +813,11 @@ impl Gateway {
         Ok(())
     }
 
-    /// Note what an app did, and that somebody is using it.
     fn audit(&self, core: &mut Core, device: DeviceId, what: &str, ongoing: bool) {
         core.used.insert(device, Instant::now());
         self.note(core, device, what, ongoing);
     }
 
-    /// Note what a device did by itself.
     fn note(&self, core: &Core, device: DeviceId, what: &str, ongoing: bool) {
         if let Err(error) = core.store.audit(now_ms(), device, what, ongoing) {
             tracing::error!("exception.message" = %error, "couldn't write the audit log");
@@ -894,14 +828,10 @@ impl Gateway {
         Ok(self.core().store.audited(limit)?)
     }
 
-    // The way to workers.
-
-    /// A worker connected. Everything it's told comes out of the receiver.
     pub fn link(&self, worker: DeviceId) -> (u64, mpsc::UnboundedReceiver<Order>) {
         let mut core = self.core();
         let id = core.next();
         let (orders, received) = mpsc::unbounded_channel();
-        // Replacing an older link drops its pending replies, which fails them.
         let link = Link {
             id,
             orders,
@@ -943,7 +873,6 @@ impl Gateway {
         self.wake(&core, worker, &Wake::News(ThreadNews::Offline));
     }
 
-    /// Drop workers that went quiet without hanging up, such as a closed laptop.
     pub fn drop_silent(&self) {
         let silent = |link: &Link| link.heard.elapsed() > WORKER_SILENCE;
         let gone: Vec<_> = {
@@ -971,7 +900,6 @@ impl Gateway {
         }
     }
 
-    /// Take what a worker says. False if this link has been replaced.
     pub fn report(&self, worker: DeviceId, link: u64, reports: Vec<Report>) -> Result<bool> {
         let mut core = self.core();
         match core.links.get_mut(&worker) {
@@ -985,7 +913,6 @@ impl Gateway {
     }
 
     fn take(&self, core: &mut Core, worker: DeviceId, report: Report) -> Result<()> {
-        // A worker speaks only for its own threads.
         let owns = |core: &Core, thread: ThreadId| {
             core.index
                 .threads
@@ -1084,7 +1011,6 @@ impl Gateway {
             }
             Report::Ask { ask, what } => {
                 let gateway = self.clone();
-                // Most of these are for another computer to answer.
                 tokio::spawn(async move {
                     let result = gateway
                         .answer(worker, what)
@@ -1100,7 +1026,6 @@ impl Gateway {
                     let _ = watchers.send(chunk);
                 }
             }
-            // About a thread that belongs to another worker.
             _ => {}
         }
         Ok(())
@@ -1110,7 +1035,6 @@ impl Gateway {
         (info.online, info.gone_ms) = (true, None);
         core.store.put_worker(worker, &info)?;
         core.index.workers.insert(worker, info.clone());
-        // Its tags and projects decide what it's lent.
         core.lend();
         let unknown = |id: &_| {
             core.shared
@@ -1162,20 +1086,16 @@ impl Gateway {
         Ok(())
     }
 
-    /// Subthreads go along with their parent (R4). A worker sees to those on the same
-    /// computer; these are the others.
     fn archive_along(&self, core: &mut Core, among: impl Fn(ThreadId, &Listed) -> bool) {
         let threads = &core.index.threads;
         let due = threads.iter().filter_map(|(id, child)| {
             let above = child.summary.parent?;
             let parent = threads.get(&above)?;
-            // One you talked to since then was brought back on purpose.
             let before = child.summary.last_active_ms <= parent.summary.archived_at_ms?;
             let left = parent.worker != child.worker && child.summary.archived.is_none();
             (before && left && among(above, child)).then_some((child.worker, *id))
         });
         for (worker, thread) in due.collect::<Vec<_>>() {
-            // If it's offline, this happens when it's back.
             let _ = core.send(worker, None, What::ArchiveWithParent { thread });
         }
     }
@@ -1190,8 +1110,6 @@ impl Gateway {
         Ok(())
     }
 
-    /// One account has one quota, whichever worker heard about it (Q5). Agents only say
-    /// while they run, so it's kept for after a restart.
     fn quota(&self, core: &mut Core, profile: ProfileId, readings: Vec<Reading>) {
         let held = core.index.quotas.entry(profile).or_default();
         for new in readings {
@@ -1211,7 +1129,6 @@ impl Gateway {
         self.tell(News::Quota { profile, readings });
     }
 
-    /// Goes to the app used last, of those that are open (GW9).
     fn alert(&self, core: &Core, thread: ThreadId, why: Why, text: String) {
         let has_a_screen = |id: &DeviceId| {
             let device = core.index.state.devices.get(id);
@@ -1252,7 +1169,6 @@ impl Gateway {
         };
         match tokio::time::timeout(ORDER_LIMIT, wait).await {
             Ok(Ok(result)) => result.map_err(GatewayError::Worker),
-            // The link went away before it answered.
             Ok(Err(_)) => Err(GatewayError::Offline(name)),
             Err(_) => Err(GatewayError::Worker(format!(
                 "{name} took too long to answer"
@@ -1282,7 +1198,6 @@ impl Gateway {
         Ok(json!(id))
     }
 
-    /// Start a thread on a computer that fits, and say which.
     async fn begin(
         &self,
         device: Option<DeviceId>,
@@ -1312,14 +1227,12 @@ impl Gateway {
                 },
             )
             .await;
-        // It said no, so another one may be asked. One that went away may have started it.
         if let Err(GatewayError::Worker(_)) = &result {
             self.core().placed.remove(&id);
         }
         result.map(|_| worker)
     }
 
-    /// What a worker wants to know or have done, for the agents it runs.
     async fn answer(&self, worker: DeviceId, what: Ask) -> Result<Value> {
         match what {
             Ask::Computers { project } => {
@@ -1381,7 +1294,6 @@ impl Gateway {
             }
             Ask::Finished { finished } => match self.worker_of(finished.parent) {
                 Ok(worker) => self.order(worker, None, What::Finished { finished }).await,
-                // It was deleted, so nobody needs to hear.
                 Err(_) => Ok(Value::Null),
             },
         }
@@ -1413,7 +1325,6 @@ impl Gateway {
             ThreadCommand::Panel { panel, action } if !action.is_null() => {
                 &format!("used {panel} in")
             }
-            // Only looking. Apps do these by themselves, so they'd bury the rest.
             ThreadCommand::App { .. } => "used an inline app in",
             ThreadCommand::Panel { .. } | ThreadCommand::Panels | ThreadCommand::Fetch { .. } => "",
         };
@@ -1435,8 +1346,6 @@ impl Gateway {
                 ),
             );
         }
-        // Subthreads follow their parent (R4). When it comes back, so do the ones that
-        // went because of it.
         let below: Vec<_> = if matches!(command, ThreadCommand::Delete | ThreadCommand::Restore) {
             let threads = &self.core().index.threads;
             let below = family(threads, thread)
@@ -1479,7 +1388,6 @@ impl Gateway {
             .order(worker, device, What::Thread { thread, command })
             .await
         {
-            // It happens when that computer is back.
             Err(GatewayError::Offline(_)) if deleting => {
                 let mut core = self.core();
                 core.store.mark_deleted(thread, worker)?;
@@ -1516,7 +1424,6 @@ impl Gateway {
             _ => None,
         };
         let reply = self.order(worker, device, What::Worker { command }).await?;
-        // It works, or that computer would have refused it.
         if let Some((name, key)) = key {
             let mut core = self.changing()?;
             core.new_secrets.insert(name, key);
@@ -1546,7 +1453,6 @@ impl Gateway {
         serde_json::from_value(page).map_err(|e| GatewayError::Worker(e.to_string()))
     }
 
-    /// A terminal's output from now on.
     fn terminal(&self, terminal: &str) -> broadcast::Receiver<TerminalChunk> {
         let mut core = self.core();
         core.terminals
@@ -1556,8 +1462,6 @@ impl Gateway {
             .or_insert_with(|| broadcast::channel(256).0)
             .subscribe()
     }
-
-    // Following one thread.
 
     fn watch(&self, thread: ThreadId) -> Result<Watching> {
         let mut core = self.core();
@@ -1592,8 +1496,6 @@ impl Gateway {
         })
     }
 
-    /// Everything after event `last`, then whatever happens next. Ends when `out`
-    /// closes or the thread is gone.
     async fn follow(
         &self,
         device: DeviceId,
@@ -1601,7 +1503,6 @@ impl Gateway {
         mut last: u64,
         out: mpsc::Sender<ThreadNews>,
     ) -> Result<()> {
-        // Watch before reading, so nothing can happen in between unseen.
         let mut watching = self.watch(thread)?;
         loop {
             let state = match self.catch_up(device, thread, &mut last, &out).await {
@@ -1661,7 +1562,6 @@ impl Gateway {
     }
 }
 
-/// An app has a thread on screen. Dropping it tells the worker when nobody does.
 struct Watching {
     gateway: Gateway,
     thread: ThreadId,
@@ -1687,7 +1587,6 @@ impl Drop for Watching {
     }
 }
 
-/// Computers are named after themselves, and two can have the same idea.
 fn another_name(state: &State, device: &Introduction) -> Option<String> {
     let taken = |name: &str| {
         let mut others = state.devices.iter();

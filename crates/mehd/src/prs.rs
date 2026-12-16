@@ -1,5 +1,3 @@
-//! Follows each thread's pull request, and tells the thread what happens to it.
-
 use crate::{
     desk::{Desk, log_error},
     github::{self, GitHubError, MergeMethod},
@@ -13,7 +11,6 @@ use meh_proto::{
 use std::{collections::HashMap, path::PathBuf, time::Duration};
 
 const USUAL: Duration = Duration::from_secs(60);
-/// While checks run, somebody is probably waiting for them.
 const SOON: Duration = Duration::from_secs(20);
 
 fn key(thread: ThreadId) -> String {
@@ -25,7 +22,6 @@ fn say(error: impl std::fmt::Display) -> String {
 }
 
 impl Desk {
-    /// The last that was heard about a thread's pull request.
     pub fn known_pr(&self, thread: ThreadId) -> Option<PrDetail> {
         self.worker()
             .setting::<Option<PrDetail>>(&key(thread))
@@ -42,7 +38,6 @@ impl Desk {
     ) -> Result<PrDetail, String> {
         let summary = self.worker().summary(thread).map_err(say)?;
         let tree = self.worker().local(thread).map_err(say)?.worktree;
-        // At most one per thread (H1). Asking again means "push what I have now".
         if let Some(pr) = summary
             .pr
             .filter(|pr| matches!(pr.state, PrState::Draft | PrState::Open))
@@ -63,14 +58,12 @@ impl Desk {
         let Some(pr) = summary.pr else {
             return Ok(None);
         };
-        // Fresh enough already: the watcher asks once for everyone (G2).
         match self.known_pr(thread) {
             Some(known) => Ok(Some(known)),
             None => self.refresh_pr(thread, pr.number).await,
         }
     }
 
-    /// Ask GitHub now, after doing something that changes it.
     pub async fn refresh_pr(
         &self,
         thread: ThreadId,
@@ -100,11 +93,9 @@ impl Desk {
             self.worker().record(thread, kind).await?;
         }
         let (Some(old), false) = (old, news.is_empty()) else {
-            // The agent's own pull request opening isn't news to it.
             return Ok(());
         };
         let news = news.join(" ");
-        // Then it hears by itself, along with everything else it waited for.
         let waits = self.worker().summary(thread)?.waits;
         let checks = pr.checks_state() != old.checks_state();
         if waits.iter().any(|wait| match wait.what {
@@ -124,7 +115,6 @@ impl Desk {
         Ok(())
     }
 
-    /// Check on every open pull request, once per repository (G2).
     async fn check_prs(&self) -> Result<bool, WorkerError> {
         let mut waiting = false;
         let mut by_repo: HashMap<PathBuf, Vec<(ThreadId, u64)>> = HashMap::new();
@@ -143,12 +133,10 @@ impl Desk {
             by_repo.entry(repo).or_default().push((thread, pr.number));
         }
         for (repo, threads) in by_repo {
-            // A long list still has to fit in one question.
             for some in threads.chunks(20) {
                 let numbers: Vec<_> = some.iter().map(|(_, number)| *number).collect();
                 let found = match github::read(&repo, &numbers).await {
                     Ok(found) => found,
-                    // Said in the app, on the computer it's about.
                     Err(GitHubError::NoGh | GitHubError::SignedOut) => continue,
                     Err(error) => {
                         tracing::warn!("exception.message" = %error, "couldn't check a repository's pull requests");
@@ -176,7 +164,6 @@ impl Desk {
         }
     }
 
-    /// Merge the way this repository usually does (FN1).
     pub async fn merge_pr(&self, thread: ThreadId) -> Result<(), String> {
         let (folder, number) = self.pr_place(thread)?;
         let method = self.merge_method(thread).await?;
@@ -193,7 +180,6 @@ impl Desk {
     pub fn pr_place(&self, thread: ThreadId) -> Result<(PathBuf, u64), String> {
         let summary = self.worker().summary(thread).map_err(say)?;
         let number = summary.pr.ok_or("this thread has no pull request")?.number;
-        // The main checkout, because the thread's own folder may be gone.
         Ok((self.worker().local(thread).map_err(say)?.repo, number))
     }
 }

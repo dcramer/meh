@@ -1,8 +1,3 @@
-//! What the sidebar lists, and in what order (H3 to H5).
-//!
-//! Rows stay where they are while threads work. Only starting, pinning and archiving
-//! a thread move anything, so you never click a row that just jumped.
-
 use crate::{project_name, words};
 use meh_link::api::{Index, Listed};
 use meh_proto::{
@@ -13,7 +8,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Section {
-    /// `None` is the Pinned group.
     pub project: Option<ProjectId>,
     pub name: String,
     pub rows: Vec<Row>,
@@ -26,20 +20,15 @@ pub struct Row {
     pub title: String,
     pub mark: Mark,
     pub subthread: bool,
-    /// What's said at the end of the row, such as "#482" or "needs you".
     pub detail: String,
-    /// Subthreads that finished and aren't shown.
     pub folded: usize,
     pub unfolded: bool,
 }
 
-/// What this window has chosen to see.
 #[derive(Clone, Debug, Default)]
 pub struct Showing {
     pub open: Option<ThreadId>,
-    /// Threads whose finished subthreads are listed too.
     pub unfolded: BTreeSet<ThreadId>,
-    /// Projects whose archived threads are listed too.
     pub archived: BTreeSet<ProjectId>,
 }
 
@@ -48,7 +37,6 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
     let mut pinned = vec![];
     let mut by_project: BTreeMap<ProjectId, Vec<ThreadId>> = BTreeMap::new();
     let mut archived: BTreeMap<ProjectId, usize> = BTreeMap::new();
-    // Newest first.
     for (&top, _) in families.iter().rev() {
         let listed = &index.threads[&top];
         let summary = &listed.summary;
@@ -79,7 +67,6 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
             archived: 0,
         });
     }
-    // Every project, even an empty one, because that's where a new thread goes.
     for (&project, shared) in &index.state.projects {
         sections.push(Section {
             project: Some(project),
@@ -91,11 +78,9 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
     sections
 }
 
-/// Top-level threads, each with everything under it, however deep (H3).
 fn families(index: &Index) -> BTreeMap<ThreadId, Vec<ThreadId>> {
     let mut families: BTreeMap<ThreadId, Vec<ThreadId>> = BTreeMap::new();
     for (&thread, listed) in &index.threads {
-        // A thread whose parent was deleted stands on its own.
         let mut top = thread;
         let mut parent = listed.summary.parent;
         for _ in 0..16 {
@@ -152,7 +137,6 @@ fn row(index: &Index, thread: ThreadId, subthread: bool) -> Row {
     }
 }
 
-/// The one thing most worth saying about a thread (H4).
 fn detail(index: &Index, listed: &Listed) -> String {
     let summary = &listed.summary;
     if summary.question.is_some() {
@@ -189,7 +173,6 @@ pub fn is_online(index: &Index, listed: &Listed) -> bool {
         .is_some_and(|worker| worker.online)
 }
 
-/// Threads waiting for you, longest first (NV3).
 pub fn waiting(index: &Index) -> Vec<ThreadId> {
     let since = |summary: &Summary| {
         summary
@@ -205,7 +188,6 @@ pub fn waiting(index: &Index) -> Vec<ThreadId> {
     waiting.into_iter().map(|(_, id)| id).collect()
 }
 
-/// Everything ⌘K can go to that has this text in it, best first (NV4).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
     pub place: Place,
@@ -216,7 +198,6 @@ pub struct Found {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     Thread(ThreadId),
-    /// A new thread there.
     Project(ProjectId),
     NewThread,
     AddProject,
@@ -271,7 +252,6 @@ pub fn jump(index: &Index, typed: &str, now: u64) -> Vec<Found> {
             title: summary.title.clone(),
             detail,
         };
-        // Archived threads can still be found, after the rest.
         all.push((
             summary.last_active_ms / if summary.archived.is_some() { 1000 } else { 1 },
             found,
@@ -324,7 +304,6 @@ pub fn jump(index: &Index, typed: &str, now: u64) -> Vec<Found> {
         .collect()
 }
 
-/// Every word typed has to be somewhere. Starting a word counts for more.
 fn score(typed: &str, found: &Found) -> Option<u32> {
     let title = found.title.to_lowercase();
     let detail = found.detail.to_lowercase();

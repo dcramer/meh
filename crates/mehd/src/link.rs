@@ -1,6 +1,3 @@
-//! Keeps this worker connected to a gateway: one in this process, or one it dials
-//! (GW3). Workers never listen.
-
 use crate::{
     desk::{Desk, Session},
     gateway::Gateway,
@@ -14,16 +11,11 @@ use serde_json::Value;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
-/// Gateways drop a worker that says nothing for three of these.
 const HEARTBEAT: Duration = Duration::from_secs(15);
 const SLOWEST_RETRY: Duration = Duration::from_secs(30);
-/// A removed computer stays removed. This is for a gateway that was put back from a backup.
 const REMOVED_RETRY: Duration = Duration::from_secs(10 * 60);
 const BATCH: usize = 100;
 
-/// Wait for something to report, then take whatever else is ready. Empty after a
-/// quiet while, which tells the gateway this worker is still there. `None` when
-/// the session is over.
 async fn batch(reports: &mut mpsc::Receiver<Report>) -> Option<Vec<Report>> {
     let mut batch = vec![];
     match tokio::time::timeout(HEARTBEAT, reports.recv_many(&mut batch, BATCH)).await {
@@ -38,7 +30,6 @@ async fn follow_orders(session: &Session, mut orders: mpsc::UnboundedReceiver<Or
     }
 }
 
-/// Serve the gateway in this same process, for as long as it runs.
 pub async fn stay_here(gateway: Gateway, desk: Desk) {
     loop {
         let (link, orders) = gateway.link(gateway.id());
@@ -64,8 +55,6 @@ pub async fn stay_here(gateway: Gateway, desk: Desk) {
     }
 }
 
-/// Dial a gateway, and again whenever the link is lost, until another computer is the
-/// gateway. `found` is told where this one can be reached, when that changes.
 pub async fn stay_linked(
     client: Client,
     desk: Desk,
@@ -101,12 +90,10 @@ pub async fn stay_linked(
         if linked {
             wait = Duration::from_secs(1);
         }
-        // Said once, not every few seconds all night.
         if linked || error != last_error {
             tracing::warn!("exception.message" = %error, "lost the gateway, trying again");
             last_error = error;
         }
-        // Spread out, so a gateway coming back isn't hit by everyone at once.
         tokio::time::sleep(wait.mul_f32(rand::random_range(0.5..1.0))).await;
         wait = (wait * 2).min(SLOWEST_RETRY);
     }
@@ -156,7 +143,6 @@ async fn link(
                     }
                     session.take(order).await;
                 }
-                // From a newer gateway. Saying so beats leaving it waiting (ON6).
                 Err(_) => session.refuse(&order).await,
             }
         }

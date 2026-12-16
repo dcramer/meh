@@ -1,27 +1,15 @@
-//! The words meh doesn't strictly need: a greeting, or what it says when there's nothing
-//! to do. They all live here, so they stay in one voice.
-//!
-//! The voice is dry and brief. A line says something true, never cheers, never asks for
-//! attention, and never takes the place of what you need to know. The first line of each
-//! is the plain one. Which one you get changes with the day, not while you're looking.
-
 use crate::words::local;
 
-/// When there's something small to say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Moment {
-    /// Before you've written anything. Goes in front of what to do there.
     NewThread,
-    /// You looked for a thread that needs you, and none does.
     AllQuiet,
-    /// You looked for something by name.
     NothingFound,
 }
 
 impl Moment {
     pub const ALL: [Self; 3] = [Self::NewThread, Self::AllQuiet, Self::NothingFound];
 
-    /// Everything it can say at this hour.
     pub fn lines(self, hour: i8) -> &'static [&'static str] {
         match (self, hour) {
             (Self::NewThread, 5..=11) => &["Good morning.", "Morning."],
@@ -42,11 +30,9 @@ impl Moment {
     }
 }
 
-/// The same all day, so it doesn't change while you look at it.
 pub fn say(moment: Moment, now: u64) -> &'static str {
     let now = local(now);
     let lines = moment.lines(now.hour());
-    // The day of the year alone would always give the same one to moments with as many lines.
     let day = now.day_of_year().unsigned_abs() as usize + moment as usize;
     lines[day % lines.len()]
 }

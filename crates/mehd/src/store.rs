@@ -1,8 +1,3 @@
-//! A worker's threads: their numbered events and what they add up to (GW5).
-//!
-//! This is the only place a thread's state changes. An event and the summary it
-//! produces are written together, so a crash can't leave them disagreeing.
-
 use crate::{trial, worktree::Worktree};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_link::shared::Setup;
@@ -37,44 +32,28 @@ type Result<T> = std::result::Result<T, StoreError>;
 
 const SCHEMA: i64 = 1;
 
-/// What only this worker needs to know about a thread. Never sent to apps.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Local {
     pub repo: PathBuf,
     pub worktree: Worktree,
-    /// The agent's own ID for the conversation, once it has one.
     pub session: Option<String>,
-    /// The last message handed to the agent. Later ones are still queued, so the
-    /// queue is part of the log and survives a restart.
     pub delivered: u64,
-    /// What still has to run in the worktree before the agent starts.
     #[serde(default)]
     pub setup: Option<Setup>,
-    /// Given to the thread as `PORT`, so two dev servers don't collide.
     #[serde(default)]
     pub port: Option<u16>,
-    /// The folder was cleaned up. The branch still has everything (C3).
     #[serde(default)]
     pub removed: bool,
-    /// For the agent, with its next message (JS5).
     #[serde(default)]
     pub notes: Vec<String>,
-    /// The latest from each app in the conversation, for the agent, with its next
-    /// message (IA4).
     #[serde(default)]
     pub contexts: BTreeMap<String, String>,
-    /// How much of each limit this thread has used, by window, as far as the
-    /// readings around its turns can tell (US1).
     #[serde(default)]
     pub shares: BTreeMap<String, f64>,
-    /// Somebody named it, or a model did. Until then its title is a stand-in.
     #[serde(default)]
     pub titled: bool,
-    /// What starts its next turn when you haven't said anything: its limit reset, or
-    /// its pull request needs work.
     #[serde(default)]
     pub nudge: Option<String>,
-    /// How many times its pull request has woken it since you last spoke.
     #[serde(default)]
     pub wakes: u32,
 }
@@ -95,8 +74,6 @@ impl Store {
     fn prepare(db: Connection, path: Option<&Path>) -> Result<Self> {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.pragma_update(None, "journal_mode", "WAL")?;
-        // An event an app has seen must survive a power cut, or its number would
-        // be used again for something else.
         db.pragma_update(None, "synchronous", "FULL")?;
         db.pragma_update(None, "foreign_keys", true)?;
         match db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? {
@@ -135,7 +112,6 @@ impl Store {
         Ok(store)
     }
 
-    /// Everything used to be kept inside its event, however big.
     fn lift_old(&mut self, path: Option<&Path>) -> Result<()> {
         const DONE: &str = "lifted";
         if self.setting::<bool>(DONE)? {
@@ -163,7 +139,6 @@ impl Store {
                 params![thread, seq],
                 |row| row.get(0),
             )?;
-            // One from a newer mehd stays as it is.
             let (Ok(mut event), Ok(id)) = (serde_json::from_str::<Event>(&body), thread.parse())
             else {
                 continue;
@@ -181,7 +156,6 @@ impl Store {
         Ok(tx.commit()?)
     }
 
-    /// Create a thread. `kind` must be [`EventKind::Created`].
     pub fn create(
         &mut self,
         thread: ThreadId,
@@ -213,7 +187,6 @@ impl Store {
         Ok((event, summary))
     }
 
-    /// Add an event, giving it the thread's next number.
     pub fn append(
         &mut self,
         thread: ThreadId,
@@ -241,7 +214,6 @@ impl Store {
         Ok((event, summary))
     }
 
-    /// Everything after `after`, oldest first: how an app catches up (GW6).
     pub fn after(&self, thread: ThreadId, after: u64, limit: usize) -> Result<Vec<Event>> {
         if self.summary(thread)?.is_none() {
             return Err(StoreError::NoThread);
@@ -256,7 +228,6 @@ impl Store {
         rows.map(|body| Ok(serde_json::from_str(&body?)?)).collect()
     }
 
-    /// The last thing the agent said, or what it replied with if it did (RP2).
     pub fn last_message(&self, thread: ThreadId) -> Result<Option<String>> {
         let mut query = self.db.prepare_cached(
             "SELECT body FROM events
@@ -283,7 +254,6 @@ impl Store {
         Ok(Some(text.collect::<Vec<_>>().join("\n")))
     }
 
-    /// The last thing the agent asked.
     pub fn question(&self, thread: ThreadId) -> Result<Option<String>> {
         let mut query = self.db.prepare_cached(
             "SELECT body ->> '$.question' FROM events
@@ -295,7 +265,6 @@ impl Store {
             .optional()?)
     }
 
-    /// When each turn ended, and what it used (US1).
     pub fn turns(&self, thread: ThreadId) -> Result<Vec<(u64, Usage)>> {
         let mut query = self.db.prepare_cached(
             "SELECT body FROM events
@@ -316,7 +285,6 @@ impl Store {
         read_summary(&self.db, thread)
     }
 
-    /// Every thread on this worker.
     pub fn all(&self) -> Result<BTreeMap<ThreadId, (ProjectId, Summary)>> {
         let mut query = self
             .db
@@ -349,7 +317,6 @@ impl Store {
             .ok_or(StoreError::NoThread)
     }
 
-    /// Something this worker keeps to itself, such as where its checkouts are.
     pub fn setting<T: DeserializeOwned + Default>(&self, key: &str) -> Result<T> {
         let row = |row: &rusqlite::Row<'_>| row.get::<_, String>(0);
         let value = self
@@ -390,7 +357,6 @@ impl Store {
         Ok(())
     }
 
-    /// Put back what [`lift`] took out, for an agent. It gets everything at once.
     pub fn whole(&self, thread: ThreadId, content: &mut [Block]) -> Result<()> {
         for (_, data) in content.iter_mut().filter_map(data) {
             let Data::Blob { id, text, .. } = data else {
@@ -408,7 +374,6 @@ impl Store {
         Ok(())
     }
 
-    /// Asks for the thread too, so a token for one thread can't read another's.
     pub fn blob(&self, id: BlobId, thread: ThreadId) -> Result<Option<(String, Vec<u8>)>> {
         Ok(self
             .db
@@ -420,7 +385,6 @@ impl Store {
             .optional()?)
     }
 
-    /// Delete a thread and everything it holds.
     pub fn delete(&mut self, thread: ThreadId) -> Result<()> {
         match self
             .db
@@ -432,7 +396,6 @@ impl Store {
     }
 }
 
-/// What a block holds that can be big, and its type.
 fn data(block: &mut Block) -> Option<(&str, &mut Data)> {
     match block {
         Block::Image { mime, data, .. }
@@ -455,7 +418,6 @@ fn content(kind: &mut EventKind) -> &mut [Block] {
     }
 }
 
-/// How big each picture is, while its bytes are still here (TR12).
 fn measure(event: &mut Event) {
     for block in content(&mut event.kind) {
         if let Block::Image {
@@ -464,7 +426,6 @@ fn measure(event: &mut Event) {
             ..
         } = block
         {
-            // A photo can hold a preview of itself before its size, but not a bigger one.
             let start = base64.len().min(400 * 1024) / 4 * 4;
             let bytes = STANDARD.decode(base64.get(..start).unwrap_or_default());
             *size = bytes.ok().and_then(|bytes| Size::of_image(&bytes));
@@ -472,8 +433,6 @@ fn measure(event: &mut Event) {
     }
 }
 
-/// Store what's too big to send with the event as a blob. Apps ask for one when it's
-/// shown (TC5).
 fn lift(db: &Connection, thread: ThreadId, event: &mut Event) -> Result<()> {
     let content = content(&mut event.kind);
     for (mime, data) in content.iter_mut().filter_map(data) {
@@ -702,7 +661,6 @@ mod tests {
         let (event, _) = store.append(thread, 2, seen(&big)).unwrap();
         let blob = store.blob(lifted(&event), thread).unwrap();
         assert_eq!(blob, Some(("image/png".into(), big.to_vec())));
-        // An app that catches up gets what one that was there got.
         assert_eq!(
             store.after(thread, 1, 10).unwrap(),
             std::slice::from_ref(&event)
@@ -786,7 +744,6 @@ mod tests {
         let path = std::env::temp_dir().join(format!("meh-store-{:x}.db", rand::random::<u64>()));
         let mut store = Store::open(&path).unwrap();
         let (thread, _) = with_thread(&mut store);
-        // As it was kept before.
         let old = Event {
             seq: 2,
             at_ms: 2,
@@ -800,7 +757,6 @@ mod tests {
         let event = store.after(thread, 1, 10).unwrap().remove(0);
         assert!(store.blob(lifted(&event), thread).unwrap().is_some());
         drop(store);
-        // Once is enough.
         let store = Store::open(&path).unwrap();
         assert_eq!(store.after(thread, 1, 10).unwrap(), [event]);
         drop(store);

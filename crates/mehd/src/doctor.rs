@@ -1,5 +1,3 @@
-//! Looks for what's wrong, and says what to do about it (ON9).
-
 use crate::{
     adapter::agents::Programs,
     config::{Config, Role},
@@ -11,8 +9,6 @@ use serde_json::{Value, json};
 use std::{path::Path, process::Stdio, time::Duration};
 use tokio::process::Command;
 
-/// Whether something is fine, and a sentence about it. One that isn't says what to
-/// do.
 pub type Check = (bool, String);
 
 async fn version(program: &Path) -> Option<String> {
@@ -34,7 +30,6 @@ async fn version(program: &Path) -> Option<String> {
     output.status.success().then_some(said)
 }
 
-/// Worktrees and branches need a git from this decade.
 fn git_is_recent(version: &str) -> bool {
     let number = version.split_whitespace().nth(2).unwrap_or_default();
     let mut parts = number
@@ -43,7 +38,6 @@ fn git_is_recent(version: &str) -> bool {
     (parts.next(), parts.next()) >= (Some(2), Some(20))
 }
 
-/// `info` is what this computer's mehd says about itself, if it's running.
 async fn tools(programs: &Programs, info: Option<WorkerInfo>) -> Vec<Check> {
     let mut checks = vec![];
     match version(Path::new("git")).await {
@@ -74,7 +68,6 @@ async fn tools(programs: &Programs, info: Option<WorkerInfo>) -> Vec<Check> {
                 Some(why) => (false, why.clone()),
                 None => (true, format!("{name} is being installed")),
             },
-            // One you don't use isn't here, and that's fine.
             None => continue,
         };
         none = false;
@@ -86,8 +79,6 @@ async fn tools(programs: &Programs, info: Option<WorkerInfo>) -> Vec<Check> {
     }
     checks.push(match crate::github::signed_in().await {
         Ok(()) => (true, "GitHub is signed in".to_owned()),
-        // gh's own answer is several lines long, and mixes up being offline and
-        // being signed out.
         Err(_) => {
             let text = "GitHub isn't signed in here, or can't be reached. Pull requests need it. \
                         Run: gh auth login";
@@ -97,8 +88,6 @@ async fn tools(programs: &Programs, info: Option<WorkerInfo>) -> Vec<Check> {
     checks
 }
 
-/// What the app shows for this computer, besides its agents. GitHub isn't here: it's
-/// asked for when it's first needed.
 pub async fn problems() -> Vec<String> {
     let mut problems = vec![];
     let git = version(Path::new("git")).await;
@@ -188,14 +177,12 @@ pub async fn check(home: &Home) -> Vec<Check> {
                 .into(),
         )
     });
-    // They're installed when mehd first runs, so before that it's not a problem.
     if config.belongs_to().is_some() {
         checks.extend(tools(&install::programs(home), info).await);
     }
     checks
 }
 
-/// Everything useful for a bug report, with nothing secret in it.
 pub async fn report(home: &Home) -> String {
     let checks = check(home).await;
     let mut lines = vec![format!(
@@ -216,16 +203,13 @@ pub async fn report(home: &Home) -> String {
     redact(&lines.join("\n"))
 }
 
-/// Remove what looks like a secret, your address and your user name.
 pub fn redact(text: &str) -> String {
     let user = std::env::var("USER").unwrap_or_default();
     let hidden = |word: &str| {
         let plain = word.trim_matches(|c: char| !c.is_ascii_alphanumeric());
         let prefixes = ["sk-", "ghp_", "gho_", "github_pat_", "xoxb-", "AKIA", "eyJ"];
-        // Often behind something, as in `key=sk-…`.
         let mut parts = plain.split(['=', ':', ',', '"', '\'', '/']);
         let known = parts.any(|part| prefixes.iter().any(|prefix| part.starts_with(prefix)));
-        // Long, mixed and unbroken: a key, whatever kind it is.
         let long = plain.len() >= 32
             && plain
                 .bytes()
@@ -248,7 +232,6 @@ pub fn redact(text: &str) -> String {
     text.lines().map(line).collect::<Vec<_>>().join("\n")
 }
 
-/// For scripts, and for the app to show.
 pub fn as_json(checks: &[Check]) -> Value {
     checks
         .iter()

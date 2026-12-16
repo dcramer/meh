@@ -1,5 +1,3 @@
-//! Projects as labels, with their threads right under them (H3).
-
 use crate::{
     hub::Status,
     look::look,
@@ -21,7 +19,6 @@ use meh_proto::{
     thread::Mark,
 };
 
-/// A thread being dragged to the Pinned group, or out of it (H5).
 #[derive(Clone)]
 struct Dragged {
     thread: ThreadId,
@@ -43,7 +40,6 @@ impl Render for Dragged {
 }
 
 impl Shell {
-    /// Settings has its own list here, so there's one place to look for where you are.
     fn render_pages(&self, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let pages =
@@ -122,7 +118,6 @@ impl Shell {
             .first()
             .is_some_and(|section| section.project.is_none());
         let empty = hub.index.state.projects.is_empty() && hub.status == Status::Online;
-        // A new thread is a row of its project's, unless there's no project yet.
         let new = matches!(self.at, At::New(_)) && empty;
         let mut list = div()
             .id("threads")
@@ -132,7 +127,6 @@ impl Shell {
             .overflow_y_scrollbar()
             .px(px(8.))
             .pb(px(12.));
-        // Somewhere to drop the first one.
         if !has_pinned && cx.has_active_drag() {
             let drop = div().child(self.render_drop_to_pin(cx));
             list = list.child(self.places.label("drop", drop, cx));
@@ -254,7 +248,6 @@ impl Shell {
         div()
             .id(SharedString::from(format!("rows-{id}")))
             .child(self.places.label(format!("name-{id}"), name, cx))
-            // Not a thread yet, but it's where you are.
             .when(new, |rows| {
                 let row = div().child(
                     div()
@@ -318,7 +311,6 @@ impl Shell {
         let selected = self.at == At::Thread(thread);
         let group = SharedString::from(format!("row-{key}"));
         let title = SharedString::from(row.title.clone());
-        // One sentence for a screen reader: the mark is a picture.
         let state = match row.mark {
             Mark::NeedsYou => ", needs you",
             Mark::Running => ", running",
@@ -359,7 +351,6 @@ impl Shell {
             .pr(px(5.))
             .rounded(px(6.))
             .cursor_pointer()
-            // What's finished steps back. Subthreads do too: their thread says what matters.
             .text_color(if !selected && (row.subthread || row.mark == Mark::Done) {
                 look.quiet
             } else {
@@ -405,7 +396,6 @@ impl Shell {
                     .child(row.detail.clone()),
             )
             .child(
-                // The title fades out under it, where there's no detail to make room.
                 div()
                     .absolute()
                     .right_0()
@@ -431,7 +421,6 @@ impl Shell {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
-                    // The row would take the keyboard back from the menu.
                     window.prevent_default();
                     shell.show_thread_menu(thread, event.position, window, cx);
                 }),
@@ -442,7 +431,6 @@ impl Shell {
                 })
             });
         let row = div().child(line).children(folded);
-        // The same row in the Pinned group and out of it.
         self.places
             .row(thread.to_string(), row, look.rail, cx)
             .into_any_element()
@@ -494,7 +482,6 @@ impl Shell {
         self.tell(thread, ThreadCommand::Pin { pinned }, cx);
     }
 
-    /// Pin, Rename, Copy link, Open in new window, Archive and Delete (H6).
     pub fn show_thread_menu(
         &mut self,
         thread: ThreadId,
@@ -592,7 +579,6 @@ impl Shell {
         self.toast("Archived", Some(undo), cx);
     }
 
-    /// The project you're in, or were in last.
     pub fn current_project(&self, cx: &App) -> Option<ProjectId> {
         let hub = self.hub.read(cx);
         let here = match self.at {
@@ -607,7 +593,6 @@ impl Shell {
     }
 }
 
-/// One of the sidebar's own rows.
 fn line(
     id: &'static str,
     icon: &'static str,

@@ -1,6 +1,3 @@
-//! The desktop app. It draws, and leaves the thinking to `meh-client`.
-
-// Or Windows opens a terminal along with it. While working on meh that's where its log is.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod composer;
@@ -52,7 +49,6 @@ actions!(
     ]
 );
 
-/// Agents and tools write base64 with and without padding.
 pub fn decode(text: &str) -> Option<Vec<u8>> {
     let text: String = text
         .chars()
@@ -62,9 +58,7 @@ pub fn decode(text: &str) -> Option<Vec<u8>> {
 }
 
 fn bindings() -> Vec<KeyBinding> {
-    // Text fields have uses of their own for some of these, so they're bound there too.
     let mut all = vec![];
-    // ⌘ on a Mac, Ctrl everywhere else.
     macro_rules! bind {
         ($($key:literal => $action:expr),* $(,)?) => {$(
             let key = if cfg!(target_os = "macos") { concat!("cmd-", $key) } else { concat!("ctrl-", $key) };
@@ -141,7 +135,6 @@ fn menus() -> Vec<Menu> {
 fn start(cx: &mut App) -> anyhow::Result<()> {
     gpui_kit::init(cx);
     look::load_fonts(cx)?;
-    // For working on how meh looks and moves: docs/motion.md.
     #[cfg(debug_assertions)]
     {
         let asked = |flag: &str| std::env::args().any(|argument| argument == flag);
@@ -180,29 +173,20 @@ fn in_wsl() -> bool {
 }
 
 fn main() {
-    // SAFETY: nothing else is running yet.
     let environment = unsafe { meh_telemetry::Environment::take() };
-    // The conversation is a web view inside this window, which on Linux only X11 can
-    // do. Wayland desktops run it through XWayland.
     #[cfg(target_os = "linux")]
-    // SAFETY: nothing else reads or changes the environment yet.
     unsafe {
         std::env::remove_var("WAYLAND_DISPLAY");
         std::env::set_var("GDK_BACKEND", "x11");
-        // WebKit would draw on the PC's graphics card through WSL, whose driver fails
-        // now and then. After that the page never changes on screen again.
         if in_wsl() && std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_none() {
             std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
         }
     }
-    // Or the web view keeps its files next to the program, and they'd stay when it's removed.
     #[cfg(windows)]
-    // SAFETY: nothing else reads or changes the environment yet.
     if let Some(data) = std::env::var_os("LOCALAPPDATA") {
         let data = std::path::Path::new(&data).join("meh/web");
         unsafe { std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", data) };
     }
-    // Last, because it starts a thread, and the environment mustn't change after that.
     let telemetry = meh_telemetry::start("meh-app", &environment, None);
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)

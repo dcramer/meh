@@ -1,6 +1,3 @@
-// A pretend Claude, for looking at meh. It does the same few things each time and calls
-// nobody. It stands in for agents/claude.mjs, and for the claude program itself.
-
 import { createInterface } from 'node:readline';
 import { fix, kind, long, picture, sleep, title } from './pretend.mjs';
 
@@ -19,7 +16,6 @@ const request = (method, params) =>
   });
 
 const folders = new Map();
-/** What was said to a thread while it worked. */
 const heard = new Map();
 const stopped = new Set();
 let made = 0;
@@ -39,7 +35,6 @@ async function turn(thread, words) {
     message({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'thinking' } } });
     await wait(ms);
   };
-  /** Until then, or until it's stopped. */
   const wait = async (ms) => {
     for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) if (stopped.delete(thread)) throw 'stopped';
   };

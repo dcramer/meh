@@ -1,6 +1,3 @@
-//! What a new thread starts with, and what its pickers offer (NT2 to NT4, NT7, WR1 to
-//! WR11).
-
 use crate::words::Room;
 use meh_link::{
     api::{Index, WorkerInfo},
@@ -14,7 +11,6 @@ use meh_proto::{
 };
 use std::collections::BTreeSet;
 
-/// Where a new thread would run and as whom, before anything is chosen.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Start {
     pub on: Option<Where>,
@@ -34,7 +30,6 @@ impl Start {
         let profile = profile
             .or_else(|| allowed.iter().copied().find(ready))
             .or(allowed.first().copied());
-        // The computer you used last (WR5), unless it can't run this.
         let places = computers(index, project, last);
         let may = |place: &&Computer| {
             place.online
@@ -52,8 +47,6 @@ impl Start {
         }
     }
 
-    /// Fill in what wasn't known before, such as right after adding a project. Anything
-    /// chosen stays. Says whether that changed anything.
     pub fn complete(&mut self, index: &Index, project: ProjectId, last: Option<DeviceId>) -> bool {
         if self.on.is_some() && self.profile.is_some() {
             return false;
@@ -65,7 +58,6 @@ impl Start {
         *self != before
     }
 
-    /// The computer it would get now. If it would be refused, the one to sign in on.
     pub fn worker(&self, index: &Index, project: ProjectId) -> Option<DeviceId> {
         let on = self.on.as_ref()?;
         if let Where::Computer { id } = on {
@@ -78,7 +70,6 @@ impl Start {
     }
 }
 
-/// What the "where" chip says.
 pub fn where_name(index: &Index, on: &Where) -> String {
     match on {
         Where::Anywhere => "Anywhere".to_owned(),
@@ -87,7 +78,6 @@ pub fn where_name(index: &Index, on: &Where) -> String {
     }
 }
 
-/// The same, where there's room for more.
 pub fn where_words(index: &Index, on: &Where) -> String {
     match on {
         Where::Tag { tag } => format!("Anywhere tagged {tag}"),
@@ -103,7 +93,6 @@ fn name(index: &Index, id: DeviceId) -> String {
         .map_or_else(|| "A computer".to_owned(), |device| device.name.clone())
 }
 
-/// The profile's default model, or whatever its agent would use (MS2).
 pub fn choice(index: &Index, profile: ProfileId, models: &[Model]) -> ModelChoice {
     let set = index
         .state
@@ -131,7 +120,6 @@ pub struct Computer {
     pub last_used: bool,
 }
 
-/// Every computer, the likeliest for this project's threads first.
 pub fn computers(index: &Index, project: ProjectId, last: Option<DeviceId>) -> Vec<Computer> {
     let mut computers: Vec<_> = index
         .workers
@@ -150,7 +138,6 @@ pub fn computers(index: &Index, project: ProjectId, last: Option<DeviceId>) -> V
     computers
 }
 
-/// A "where" chip only helps when there's a choice (WR1).
 pub fn has_choice_of_computer(index: &Index, project: ProjectId) -> bool {
     let could = index
         .workers
@@ -159,17 +146,14 @@ pub fn has_choice_of_computer(index: &Index, project: ProjectId) -> bool {
     could.count() > 1
 }
 
-/// Something the "where" chip can be set to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Place {
     pub on: Where,
     pub name: String,
     pub about: String,
-    /// Why it can't be chosen, if it can't. It's still shown (WR11).
     pub refused: Option<String>,
 }
 
-/// Anywhere, then tags, then computers (WR1), for this profile.
 pub fn places(
     index: &Index,
     project: ProjectId,
@@ -212,8 +196,6 @@ pub fn places(
     let why = refused(&anywhere);
     let anywhere = place(anywhere, "Picks a free computer when you send".into(), why);
 
-    // Yours, and the automatic one people ask for. The rest would only fill the list,
-    // but a project can still have one as its default.
     let mut names: BTreeSet<_> = index
         .workers
         .keys()
@@ -255,7 +237,6 @@ pub fn places(
     [vec![anywhere], tags.collect(), one.collect()]
 }
 
-/// Every tag a computer has, yours and automatic.
 pub fn all_tags(index: &Index) -> BTreeSet<String> {
     index
         .workers
@@ -264,16 +245,12 @@ pub fn all_tags(index: &Index) -> BTreeSet<String> {
         .collect()
 }
 
-/// Whether an agent is on a computer.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Presence {
     Here,
     Coming,
-    /// It couldn't be installed. It keeps trying.
     Failed,
-    /// It isn't used there. It comes when you first add it.
     Absent,
-    /// The computer hasn't said yet.
     Unknown,
 }
 
@@ -294,7 +271,6 @@ pub fn presence(info: &WorkerInfo, harness: Harness) -> Presence {
     }
 }
 
-/// Whether every agent that's used there is ready.
 pub fn has_its_agents(info: &WorkerInfo) -> bool {
     match &info.installing {
         Some(coming) => coming.is_empty(),
@@ -302,7 +278,6 @@ pub fn has_its_agents(info: &WorkerInfo) -> bool {
     }
 }
 
-/// What sending will do that you might not expect, or why it won't work (NT7, WR4).
 pub fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String> {
     let on = start.on.as_ref()?;
     let project_name = crate::project_name(index, project);
@@ -359,11 +334,9 @@ pub struct Candidate {
     pub room: Room,
     pub signed_in: bool,
     pub is_default: bool,
-    /// Why it can't run where the thread would (WR11).
     pub refused: Option<String>,
 }
 
-/// Profiles allowed in a project, most room left first, and how many aren't (NT4).
 pub fn candidates(
     index: &Index,
     project: ProjectId,
@@ -770,7 +743,6 @@ mod tests {
         let problem = "Codex isn't installed yet: couldn't reach nodejs.org. It keeps trying";
         let failing = info(&[], Some(&["Codex"]), &["git isn't installed", problem]);
         assert_eq!(of(&failing), [Presence::Absent, Presence::Failed]);
-        // One that hasn't worked it out, or is from before it said.
         assert_eq!(
             of(&info(&[], None, &[])),
             [Presence::Unknown, Presence::Unknown]

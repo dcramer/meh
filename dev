@@ -1,5 +1,4 @@
 #!/bin/sh
-# Builds meh, opens it, tests it and packs it. On its own it says how.
 
 set -eu
 cd "$(dirname "$0")"
@@ -81,7 +80,6 @@ esac
 [ "$app" != linux ] || pkg-config --exists webkit2gtk-4.1 || fail 'run ./dev setup first'
 
 if [ "$command" = package ]; then
-  # Each carries the mehd it installs. The one for Linux runs on every Linux, and in WSL.
   case "$app-$(uname -m)" in
     windows-*) target=x86_64-unknown-linux-musl name=mehd-linux-x64 ;;
     linux-x86_64) target=x86_64-unknown-linux-musl name=mehd-linux-x64 ;;
@@ -109,7 +107,6 @@ if [ "$app" = windows ]; then
   exec scripts/windows.sh $only $release -- "$@"
 fi
 
-# Next to each other, so the app starts the mehd you just built.
 cargo build --locked $release -p mehd -p meh-app
 program=${CARGO_TARGET_DIR:-target}/$([ -n "$release" ] && echo release || echo debug)/meh-app
 if [ "$command" = build ]; then

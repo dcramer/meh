@@ -1,7 +1,3 @@
-//! Turns and the tools used in them, as OpenTelemetry's conventions for generative AI
-//! describe them. Everything here comes out of a thread's own events, so it's the same
-//! for every agent.
-
 use meh_proto::{
     content::Block,
     event::{EventKind, ModelChoice, Step, StepKind, StepStatus, TurnEnd, Usage},
@@ -15,14 +11,11 @@ use std::{
 };
 use tracing::{Span, field::Empty, info_span};
 
-/// Enough to see what went on. A whole build log would be more than Sentry takes.
 const LONGEST: usize = 16 * 1024;
 
-/// Follows one thread.
 #[derive(Default)]
 pub struct Traced {
     turn: Option<Turn>,
-    /// Whoever sent the message that the next turn is about.
     asked_by: Option<String>,
 }
 
@@ -37,25 +30,21 @@ struct Turn {
 }
 
 impl Traced {
-    /// A message came, as part of this trace.
     pub fn asked_by(&mut self, traceparent: Option<String>) {
         self.asked_by = traceparent.or(self.asked_by.take());
     }
 
-    /// The span of the turn that's running, or of none.
     pub fn span(&self) -> Span {
         self.turn
             .as_ref()
             .map_or_else(Span::none, |turn| turn.span.clone())
     }
 
-    /// Where the turn is in its trace, for what the agent asks of meh meanwhile.
     pub fn here(&self) -> Option<String> {
         let turn = self.turn.as_ref()?;
         turn.span.in_scope(meh_telemetry::here)
     }
 
-    /// A turn is about to start. Starting its agent is part of it.
     pub fn begin(
         &mut self,
         thread: ThreadId,
@@ -103,7 +92,6 @@ impl Traced {
         });
     }
 
-    /// Something happened in the thread.
     pub fn saw(&mut self, kind: &EventKind) {
         if let EventKind::TurnFinished { end, usage } = kind {
             if let Some(turn) = self.turn.take() {
@@ -132,7 +120,6 @@ impl Turn {
             StepKind::Other => "other",
         });
         let (span, began, name) = self.tools.remove(&step.id).unwrap_or_else(|| {
-            // Inside it, because Sentry's layer goes by what's entered and not by `parent:`.
             let span = self.span.in_scope(|| {
                 info_span!(
                     "execute_tool",
@@ -182,12 +169,10 @@ impl Turn {
     }
 
     fn finish(mut self, end: &TurnEnd, usage: &Usage) {
-        // What was still running was cut off with the turn.
         for (_, (span, began, name)) in std::mem::take(&mut self.tools) {
             self.finish_tool(&span, began.elapsed(), &name, Some("cancelled"));
         }
         let span = &self.span;
-        // The conventions count cached tokens as input too.
         let input = usage.input + usage.cache_read + usage.cache_write;
         for (field, tokens) in [
             ("gen_ai.usage.input_tokens", input),
@@ -212,7 +197,6 @@ impl Turn {
         }
         span.in_scope(|| {
             if let TurnEnd::Failed { error } = end {
-                // The agent's own words, which can be about anything.
                 let error = meh_telemetry::content().then_some(error.as_str());
                 tracing::warn!(
                     "exception.message" = error,
@@ -242,14 +226,11 @@ fn text(content: &[Block]) -> String {
     text
 }
 
-/// One message, in the shape the conventions give it.
 fn message(role: &str, text: &str) -> String {
     let parts = json!([{"type": "text", "content": text}]);
     json!([{"role": role, "parts": parts}]).to_string()
 }
 
-/// A request in the Model Context Protocol. `kind` is OpenTelemetry's: `server` for
-/// meh's own tools, `client` for a server meh passes it on to.
 pub fn mcp(kind: &'static str, method: &str, tool: Option<&str>, from: Option<&str>) -> Span {
     let name = format!("{method} {}", tool.unwrap_or_default());
     info_span!(
@@ -270,7 +251,6 @@ pub fn mcp(kind: &'static str, method: &str, tool: Option<&str>, from: Option<&s
     )
 }
 
-/// The tool a `tools/call` is about.
 pub fn tool_in<'a>(method: &str, params: &'a Value) -> Option<&'a str> {
     (method == "tools/call")
         .then(|| params["name"].as_str())
@@ -310,7 +290,6 @@ mod tests {
             traced.asked_by(Some(from.into()));
             traced.begin(ThreadId::new(1), Some(Harness::Codex), &choice, &asked);
             traced.saw(&step(StepStatus::Running));
-            // What the agent asks of meh meanwhile, which comes in from elsewhere.
             let here = traced.here();
             drop(mcp(
                 "server",
@@ -341,7 +320,6 @@ mod tests {
                 .unwrap_or_else(|| panic!("no {name} in {spans:#?}"))
         };
         let turn = named("invoke_agent Codex");
-        // Carries on where the app that sent the message started.
         assert_eq!(turn.trace.to_string(), "0af7651916cd43dd8448eb211c80319c");
         assert_eq!(turn.parent.unwrap().to_string(), "b7ad6b7169203331");
         for inside in ["execute_tool commandExecution", "tools/call ask_user"] {
@@ -351,7 +329,6 @@ mod tests {
         let data = &turn.data;
         assert_eq!(data["gen_ai.provider.name"], "openai");
         assert_eq!(data["gen_ai.request.model"], "gpt-6-luna");
-        // Input counts what came from the cache too, as the conventions have it.
         assert_eq!(data["gen_ai.usage.input_tokens"], 1000);
         assert_eq!(data["gen_ai.usage.cache_read.input_tokens"], 900);
     }

@@ -1,23 +1,20 @@
-//! The quiet notes above the sidebar: what was archived yesterday (R6), and threads
-//! meh would rather ask about (R5).
-
 use crate::words;
 use meh_link::api::{Index, ThreadCommand};
 use meh_proto::{event::Archived, id::ThreadId};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Note {
-    /// "Archived 4 merged threads yesterday."
     Archived {
         text: String,
         threads: Vec<ThreadId>,
         day: String,
     },
-    /// Changes, no pull request, and nothing new for a week.
-    Stale { text: String, thread: ThreadId },
+    Stale {
+        text: String,
+        thread: ThreadId,
+    },
 }
 
-/// The one to show now, if any. `seen` is the day whose note was already dismissed.
 pub fn current(index: &Index, seen: Option<&str>, now: u64) -> Option<Note> {
     archived(index, now)
         .filter(|(day, _)| seen != Some(day))
@@ -36,7 +33,6 @@ fn archived(index: &Index, now: u64) -> Option<(String, Note)> {
         let was_yesterday = summary
             .archived_at_ms
             .is_some_and(|at| (yesterday..today).contains(&at));
-        // Subthreads come back with their parent, so counting them would only confuse.
         let by_itself = matches!(
             summary.archived,
             Some(Archived::Merged | Archived::Closed | Archived::Empty)
@@ -74,7 +70,6 @@ fn stale(index: &Index) -> Option<Note> {
 }
 
 impl Note {
-    /// The buttons, each with what it does to which threads.
     pub fn choices(&self) -> Vec<(&'static str, Vec<(ThreadId, ThreadCommand)>)> {
         match self {
             Self::Archived { threads, .. } => {

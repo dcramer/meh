@@ -1,9 +1,3 @@
-//! Rows that change places: when a list's order changes, each row slides from where it was
-//! to where it is now. The one that was moved goes over the others.
-//!
-//! The layout is right at once. Only the drawing lags behind, clicks included, so what you
-//! see is always what you click.
-
 use crate::motion;
 use gpui_kit::*;
 use std::{
@@ -13,42 +7,32 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How long after a drop the gateway may take to agree.
 const DROP: Duration = Duration::from_secs(2);
 
-/// Where the rows of one list are. Call [`Places::next`] each time before drawing it, or
-/// before not drawing it: rows that weren't there the last time have nowhere to come from.
 #[derive(Clone, Default)]
 pub struct Places(Rc<RefCell<Kept>>);
 
 struct Kept {
-    /// When this frame began.
     now: Instant,
-    /// The order it was last drawn in, and the one it's being drawn in.
     before: Vec<Name>,
     order: Vec<Name>,
     compared: bool,
     rows: HashMap<SharedString, Place>,
-    /// Which row was let go, how far down the window, and when.
     dropped: Option<(SharedString, f32, Instant)>,
 }
 
 #[derive(Clone, PartialEq)]
 struct Name {
     key: SharedString,
-    /// Labels stay put if either they or a row could have been the one that moved.
     label: bool,
 }
 
 #[derive(Default)]
 struct Place {
-    /// Where the layout last had it, whatever has been scrolled.
     y: Option<f32>,
-    /// How far from there it started, and when.
     from: f32,
     moved: Option<Instant>,
     lifted: Option<Instant>,
-    /// When it joined a list that was already there.
     came: Option<Instant>,
 }
 
@@ -70,8 +54,6 @@ impl Places {
         self.0.borrow_mut().next(Instant::now());
     }
 
-    /// A row. Its key is what it's about, and lasts wherever in the list it goes. It hides
-    /// what it passes over, so it needs the colour behind the list.
     pub fn row(&self, key: impl Into<SharedString>, row: Div, behind: Rgba, cx: &App) -> Moving {
         let key = key.into();
         let row = self.join(&key, false, row, cx);
@@ -94,20 +76,17 @@ impl Places {
         self.moving(key, row.into_any_element(), lifted)
     }
 
-    /// Something between the rows that isn't one, and only makes room.
     pub fn label(&self, key: impl Into<SharedString>, label: Div, cx: &App) -> Moving {
         let key = key.into();
         let label = self.join(&key, true, label, cx);
         self.moving(key, label, Rc::default())
     }
 
-    /// It was dragged and let go here, so that's where it comes from.
     pub fn dropped(&self, key: impl Into<SharedString>, pointer: Point<Pixels>) {
         let mut kept = self.0.borrow_mut();
         kept.dropped = Some((key.into(), pointer.y.into(), Instant::now()));
     }
 
-    /// It's the same row to you, but about something else from now on.
     pub fn became(&self, key: &str, new: impl Into<SharedString>) {
         self.0.borrow_mut().became(key, new.into());
     }
@@ -150,7 +129,6 @@ impl Kept {
         }
     }
 
-    /// Whether it's only just joined the others.
     fn join(&mut self, key: &SharedString, label: bool, length: Duration) -> bool {
         self.order.push(Name {
             key: key.clone(),
@@ -164,8 +142,6 @@ impl Kept {
         is_going(place.came, self.now, length)
     }
 
-    /// How far from its place to draw it, and whether it goes over the others. `y` is where
-    /// the layout has it. A pointer in the middle of it would be `middle` further down.
     fn place(
         &mut self,
         key: &SharedString,
@@ -195,8 +171,6 @@ impl Kept {
         (lifted || moves).then(|| (place.left(now, length), lifted))
     }
 
-    /// Find the rows that were moved, once everything in the list is known: all but the most
-    /// that kept their order.
     fn compare(&mut self) {
         if std::mem::replace(&mut self.compared, true) || self.before == self.order {
             return;
@@ -227,12 +201,10 @@ fn is_going(since: Option<Instant>, now: Instant, length: Duration) -> bool {
     since.is_some_and(|since| now.duration_since(since) < length)
 }
 
-/// Which ones to take out so that the rest are in the order they were in before.
 fn moved(order: &[(usize, &Name)]) -> Vec<usize> {
     if order.is_sorted_by_key(|(before, _)| *before) {
         return vec![];
     }
-    // For each, the most that can stay up to it, and the one before it then.
     let mut best: Vec<(usize, Option<usize>)> = Vec::with_capacity(order.len());
     for (at, (before, name)) in order.iter().enumerate() {
         let last = (0..at)
@@ -250,7 +222,6 @@ fn moved(order: &[(usize, &Name)]) -> Vec<usize> {
     (0..order.len()).filter(|at| !stays.contains(at)).collect()
 }
 
-/// One row, drawn on its way.
 pub struct Moving {
     key: SharedString,
     child: Option<AnyElement>,
@@ -313,7 +284,6 @@ impl Element for Moving {
             window.with_element_offset(away, |window| child.prepaint(window, cx));
         } else if let Some(child) = self.child.take() {
             self.lifted.set(true);
-            // After the rest of the list, but still inside it.
             let inside = window.content_mask();
             window.defer_draw(child, scrolled + away, 0, Some(inside));
         }
@@ -338,12 +308,10 @@ impl Element for Moving {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // GPUI has one of its own.
     use std::prelude::v1::test;
 
     const LENGTH: Duration = Duration::from_millis(200);
 
-    /// A list of rows 10 high. Labels start with a capital.
     struct List {
         kept: Kept,
         start: Instant,
@@ -386,8 +354,6 @@ mod tests {
         assert_eq!(list.draw(211, ["c", "a", "b"]), [None; 3], "it's there");
     }
 
-    /// The label and the row swap, and the row is what you pinned. It goes over the label,
-    /// even where it doesn't move itself.
     #[test]
     fn a_label_is_never_the_one_that_moved() {
         let mut list = List::new();
@@ -414,7 +380,6 @@ mod tests {
         let [Some((a_back, _)), Some((b_back, _))] = list.draw(50, ["a", "b"]) else {
             panic!("they turned round");
         };
-        // Drawn in the same place as a moment before.
         assert!((a_back - (10. + a)).abs() < 0.01);
         assert!((b_back - (b - 10.)).abs() < 0.01);
     }

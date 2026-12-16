@@ -65,6 +65,8 @@ severity: error
 message: No code comments. Say it with names, types and tests, and put why in the commit.
 rule:
   kind: comment
+  not:
+    regex: '^# v\d'
 ---
 id: no-comments-astro
 language: html

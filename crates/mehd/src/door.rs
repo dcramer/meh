@@ -1,8 +1,3 @@
-//! How programs on this computer talk to mehd: a socket only its user can open.
-//!
-//! Anything in a thread carries that thread's own key, so what it asks for is
-//! always about that thread (GW18). Without a key it's the person, at a prompt.
-
 use crate::{
     adapter::{Host, Work},
     problem::{self, Problem},
@@ -26,7 +21,6 @@ use tokio::{
 
 pub const SOCKET: &str = "MEH_SOCKET";
 pub const KEY: &str = "MEH_KEY";
-/// Bigger than any picture an agent would show.
 const LARGEST: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -47,12 +41,10 @@ enum Reply {
 
 pub struct Door {
     socket: PathBuf,
-    /// meh itself, for agents that run it.
     pub program: PathBuf,
     keys: Mutex<HashMap<String, ThreadId>>,
 }
 
-/// What the person can ask for at a prompt.
 pub type Owner = Arc<dyn Fn(String, Value) -> Work<Result<Value, String>> + Send + Sync>;
 
 impl Door {
@@ -68,12 +60,10 @@ impl Door {
         &self.socket
     }
 
-    /// Holds `meh` and nothing else, so agents get this one whatever is installed.
     fn bin(&self) -> PathBuf {
         self.socket.with_file_name("bin")
     }
 
-    /// Keys last until mehd stops, and so do the agents that hold them.
     fn key(&self, thread: ThreadId) -> String {
         let mut keys = self.keys.lock().unwrap();
         if let Some((key, _)) = keys.iter().find(|(_, held)| **held == thread) {
@@ -99,7 +89,6 @@ impl Door {
     pub async fn open(self: Arc<Self>, host: Arc<dyn Host>, owner: Owner) -> io::Result<()> {
         if let Some(dir) = self.socket.parent() {
             std::fs::create_dir_all(dir)?;
-            // Closed to others first, so there's no moment when the socket isn't.
             std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
         }
         if BlockingStream::connect(&self.socket).is_ok() {
@@ -108,14 +97,12 @@ impl Door {
                 "meh is already running here",
             ));
         }
-        // Left by one that didn't stop cleanly.
         let _ = std::fs::remove_file(&self.socket);
         let meh = self.bin().join("meh");
         std::fs::create_dir_all(self.bin())?;
         let _ = std::fs::remove_file(&meh);
         std::os::unix::fs::symlink(&self.program, meh)?;
         let listener = UnixListener::bind(&self.socket).map_err(|error| match error.kind() {
-            // Systems allow about 100 characters.
             io::ErrorKind::InvalidInput => {
                 let said = format!(
                     "{} is too long a path. Set MEH_HOME to a shorter folder",
@@ -133,7 +120,6 @@ impl Door {
                         let (door, host, owner) = (self.clone(), host.clone(), owner.clone());
                         tokio::spawn(async move { door.serve(stream, host, owner).await });
                     }
-                    // Out of file handles. Trying again at once would only spin.
                     Err(_) => tokio::time::sleep(std::time::Duration::from_millis(200)).await,
                 }
             }
@@ -141,7 +127,6 @@ impl Door {
         Ok(())
     }
 
-    /// One question per connection.
     async fn serve(&self, stream: UnixStream, host: Arc<dyn Host>, owner: Owner) {
         let (reader, mut writer) = stream.into_split();
         let mut reader = BufReader::new(reader).take(LARGEST);
@@ -150,7 +135,6 @@ impl Door {
             return;
         }
         let work = self.answer(&line, host, owner);
-        // An answer can take hours. If whoever asked goes away, so does the work.
         let mut rest = String::new();
         let reply = tokio::select! {
             reply = work => reply,
@@ -195,7 +179,6 @@ impl Door {
                 let [name, method] = ["name", "method"]
                     .map(|key| params[key].as_str().unwrap_or_default().to_owned());
                 let asked = host.ask_server(thread, name, method, params["params"].take());
-                // The way MCP says it, so the relay can send it on as it is.
                 Reply::Ok(match asked.await {
                     Ok(result) => json!({"result": result}),
                     Err(Refusal { code, message }) => {
@@ -209,7 +192,6 @@ impl Door {
     }
 }
 
-/// The other side, for the `meh` command.
 pub fn ask(
     socket: &Path,
     key: Option<&str>,
@@ -283,7 +265,6 @@ mod tests {
         assert_ne!(environment[KEY], door.environment(two, None)[KEY]);
         let socket = door.socket().to_owned();
         let asked = tokio::task::spawn_blocking(move || {
-            // Saying it's another thread changes nothing.
             let params = json!({"name": "notify", "thread": two});
             (
                 ask(&socket, Some(&environment[KEY]), "call", params),

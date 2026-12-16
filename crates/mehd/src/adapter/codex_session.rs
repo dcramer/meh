@@ -1,9 +1,3 @@
-//! Runs one thread on `codex app-server`.
-//!
-//! Each meh thread gets its own app-server. It's a small process, and this way a
-//! crash takes down one thread, each has its own environment, and stopping a
-//! thread stops everything it started.
-
 use super::{
     Agent, Capabilities, Output, Reply, SignIn,
     codex::{CAPABILITIES, Translator},
@@ -54,20 +48,15 @@ type Result<T> = std::result::Result<T, SessionError>;
 const LET_GO: Duration = Duration::from_secs(20);
 
 pub struct Options {
-    /// The thread's worktree.
     pub folder: PathBuf,
-    /// Codex's ID for a thread it already has.
     pub resume: Option<String>,
     pub choice: ModelChoice,
     pub instructions: Option<String>,
-    /// Extra Codex config, such as meh's MCP server.
     pub config: Value,
     pub api_key: Option<String>,
-    /// It uses a ChatGPT plan that the gateway is signed in to.
     pub on_plan: bool,
 }
 
-/// Codex may ask several things in one request. meh asks them one at a time.
 struct Asking {
     request: Value,
     current: (QuestionId, String),
@@ -90,26 +79,20 @@ pub struct Session {
     outputs: mpsc::UnboundedSender<Output>,
 }
 
-/// How Codex reaches meh: as an MCP server, and as a hook around every tool call.
 pub struct Meh<'a> {
     pub program: &'a Path,
     pub environment: Environment,
-    /// The project's MCP servers, which mehd passes on.
     pub servers: Vec<String>,
 }
 
 impl Meh<'_> {
-    /// Config for one thread. Codex gives MCP servers a clean environment, so what
-    /// they need is spelled out.
     pub fn config(&self) -> Value {
         let one = |args: Vec<&str>| {
             json!({
                 "command": self.program,
                 "args": args,
                 "env": self.environment,
-                // ask_user waits for a person.
                 "tool_timeout_sec": 7 * 24 * 60 * 60,
-                // The first time, a server may have to be downloaded.
                 "startup_timeout_sec": 120,
             })
         };
@@ -123,7 +106,6 @@ impl Meh<'_> {
     }
 
     fn hooks(&self) -> Vec<String> {
-        // Codex runs hooks through a shell.
         let program = self.program.display().to_string().replace('\'', r"'\''");
         let command = json!(format!("'{program}' hook"));
         ["PreToolUse", "PostToolUse"]
@@ -139,10 +121,6 @@ impl Meh<'_> {
     }
 }
 
-/// Codex only runs hooks somebody has vouched for, by a hash only Codex can work
-/// out. So a first Codex is asked for the hashes, and the arguments returned here go
-/// to every later one. They vouch for meh's own hooks, passed on the command line,
-/// and for nothing else.
 pub async fn vouch(program: &Path, sign_in: &SignIn, meh: &Meh<'_>) -> Result<Vec<String>> {
     let here = std::env::temp_dir();
     let mut child = spawn(program, sign_in, &here, Some(meh), &[])?;
@@ -158,7 +136,6 @@ pub async fn vouch(program: &Path, sign_in: &SignIn, meh: &Meh<'_>) -> Result<Ve
     ])
 }
 
-/// Entries of a TOML table, whose strings are written the way JSON's are.
 fn trusted(listed: &Value) -> String {
     let entries = listed["data"].as_array().into_iter().flatten();
     let hooks = entries.flat_map(|entry| entry["hooks"].as_array().into_iter().flatten());
@@ -167,7 +144,6 @@ fn trusted(listed: &Value) -> String {
     state.collect::<Vec<_>>().join(",")
 }
 
-/// Start the process.
 pub fn spawn(
     program: &Path,
     sign_in: &SignIn,
@@ -181,8 +157,6 @@ pub fn spawn(
         .args(meh.map(Meh::hooks).unwrap_or_default())
         .args(more)
         .envs(meh.map(|meh| &meh.environment).into_iter().flatten())
-        // A key in the environment would quietly bill a thread that's meant to use a
-        // subscription, so only the profile's own key is used.
         .env_remove("OPENAI_API_KEY")
         .env_remove("CODEX_API_KEY")
         .current_dir(folder)
@@ -195,7 +169,6 @@ pub fn spawn(
         command.env("CODEX_HOME", home);
     }
     if sign_in.api_key.is_some() {
-        // Or Codex writes the key to that folder.
         command.args(["-c", "cli_auth_credentials_store=\"ephemeral\""]);
     }
     let mut child = command.spawn()?;
@@ -203,7 +176,6 @@ pub fn spawn(
     Ok(child)
 }
 
-/// Get ready to talk, signing in with the profile's own API key if it has one.
 pub async fn initialize(peer: &Peer, api_key: Option<&str>) -> Result<()> {
     let client = json!({"name": "meh", "title": "meh", "version": env!("CARGO_PKG_VERSION")});
     let capabilities = json!({"experimentalApi": true});
@@ -257,7 +229,6 @@ pub fn server_name(as_codex_knows_it: &str) -> &str {
     name.unwrap_or(as_codex_knows_it)
 }
 
-/// `None` when nobody is signed in.
 pub async fn account(peer: &Peer) -> Result<Option<Account>> {
     let reply = peer.request("account/read", json!({})).await?;
     let account = &reply["account"];
@@ -312,14 +283,12 @@ fn read_model(model: &Value) -> Option<Model> {
     })
 }
 
-/// One short answer, outside any thread and with nothing kept.
 pub async fn ask_once(
     peer: &Peer,
     mut incoming: mpsc::UnboundedReceiver<Incoming>,
     system: &str,
     prompt: &str,
 ) -> Result<String> {
-    // Left out, it would be the one in your own config, which the account may not have.
     let listed = models(peer).await?;
     let model = listed.iter().find(|m| m.is_default).or(listed.first());
     let folder = std::env::temp_dir();
@@ -360,8 +329,6 @@ pub async fn ask_once(
 }
 
 impl Session {
-    /// Start or resume a thread. What it produces comes out of the receiver,
-    /// which ends when Codex does.
     pub async fn start(
         reader: impl AsyncRead + Unpin + Send + 'static,
         writer: impl AsyncWrite + Unpin + Send + 'static,
@@ -386,8 +353,6 @@ impl Session {
             }
             None => "thread/start",
         };
-        // One Codex at a time has a thread. After meh restarts, the last one may need a
-        // moment to let go.
         let patience = Instant::now() + LET_GO;
         let reply = loop {
             match peer.request(method, params.clone()).await {
@@ -425,17 +390,14 @@ impl Session {
         Ok((session, receiver))
     }
 
-    /// Codex's ID for this thread, needed to resume it.
     pub fn id(&self) -> &str {
         &self.thread
     }
 
-    /// Applies from the next turn (MS4).
     pub fn choose(&mut self, choice: ModelChoice) {
         self.choice = choice;
     }
 
-    /// Start a turn.
     pub async fn send(&self, content: &[Block]) -> Result<()> {
         let params = json!({
             "threadId": self.thread,
@@ -448,14 +410,12 @@ impl Session {
             .as_str()
             .ok_or(SessionError::Unexpected("turn/start"))?;
         let mut state = self.state.lock().unwrap();
-        // A very short turn can be over before its own reply is read.
         if state.last_finished.as_deref() != Some(turn) {
             state.turn = Some(turn.to_owned());
         }
         Ok(())
     }
 
-    /// Add to the turn that's running.
     pub async fn steer(&self, content: &[Block]) -> Result<()> {
         let turn = self.running()?;
         let params =
@@ -501,11 +461,6 @@ impl Session {
     }
 }
 
-/// Codex's process. Dropping it stops Codex and everything it started, such as
-/// dev servers.
-///
-/// It's asked first. Codex may be saving a new sign-in token, and killing it then
-/// can sign the person out.
 pub struct Process(Option<Child>);
 
 const GRACE: std::time::Duration = std::time::Duration::from_secs(5);
@@ -522,7 +477,6 @@ impl Drop for Process {
             return;
         };
         let Some(pid) = child.id() else { return };
-        // It leads its own group, so this can't reach mehd.
         let signal = move |name: &str| {
             let group = format!("-{pid}");
             let _ = std::process::Command::new("kill")
@@ -531,8 +485,6 @@ impl Drop for Process {
                 .status();
         };
         signal("-TERM");
-        // Without a runtime mehd itself is on its way out, and dropping the child
-        // here ends it.
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move {
                 if tokio::time::timeout(GRACE, child.wait()).await.is_err() {
@@ -667,8 +619,6 @@ impl Pump {
         }
     }
 
-    /// Agents never wait for permission (S1). With approvals off Codex shouldn't
-    /// ask, but if it does, the answer is yes.
     fn request(&mut self, id: Value, method: &str, mut params: Value) {
         let reply = match method {
             "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
@@ -717,7 +667,6 @@ mod tests {
         duplex, split,
     };
 
-    /// Codex's side of the conversation, played by the test.
     struct Fake {
         lines: Lines<BufReader<ReadHalf<DuplexStream>>>,
         writer: WriteHalf<DuplexStream>,
@@ -735,7 +684,6 @@ mod tests {
                 .unwrap();
         }
 
-        /// Expect a request, reply to it, and return what was asked for.
         async fn serve(&mut self, method: &str, result: Value) -> Value {
             let mut request = self.next().await;
             assert_eq!(request["method"], method);
@@ -773,7 +721,6 @@ mod tests {
             let theirs = json!({"config": {"mcp_servers": {"docs": {"url": "https://docs.dev"}}}});
             fake.serve("config/read", theirs).await;
             let method = if resume.is_some() {
-                // The Codex from before is still letting go.
                 let first = fake.next().await;
                 let message = "thread main already has an active writer";
                 let error = json!({"code": -32600, "message": message});
@@ -941,7 +888,6 @@ mod tests {
         ));
     }
 
-    /// Runs the real Codex. Needs it installed and signed in; spends nothing.
     #[tokio::test]
     #[ignore = "needs Codex on this computer"]
     async fn real_codex_reports_its_account_and_models() {

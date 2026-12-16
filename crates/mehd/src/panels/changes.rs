@@ -1,5 +1,3 @@
-//! What the thread changed, and its pull request (FN1 to FN3).
-
 use super::{Context, Panel, say, show};
 use crate::{adapter::Reply, github, worktree};
 use meh_link::shared::Archiving;
@@ -65,7 +63,6 @@ impl Panel for Changes {
     }
 }
 
-/// Returns what was done, in the button's own words (V9).
 async fn perform(context: &Context<'_>, action: Action) -> Result<String, String> {
     let Context {
         desk,
@@ -82,7 +79,6 @@ async fn perform(context: &Context<'_>, action: Action) -> Result<String, String
     Ok(match action {
         Action::Diff { .. } => unreachable!("only looks"),
         Action::Open => {
-            // The agent knows what it did, so it writes the description.
             tell("Commit what's left, then open a pull request with meh's pr_open tool.".into())
                 .await?;
             "Asked for a pull request".to_owned()
@@ -132,7 +128,6 @@ async fn perform(context: &Context<'_>, action: Action) -> Result<String, String
                     check.url.as_deref().unwrap_or("no link")
                 )
             });
-            // The guidance arrives with the job, not in a prompt long before (JS4).
             tell(format!(
                 "These checks failed on #{}:\n{}\n\nFind out why and fix only what this pull \
                  request caused. Never skip or weaken a check.",
@@ -145,7 +140,6 @@ async fn perform(context: &Context<'_>, action: Action) -> Result<String, String
     })
 }
 
-/// Quoted and named, so the agent can tell a reviewer's words from yours (FN2).
 fn fix(comment: &Comment) -> String {
     let place = match (&comment.path, comment.line) {
         (Some(path), Some(line)) => format!(" on {path}, line {line}"),
@@ -218,7 +212,6 @@ async fn overview(context: &Context<'_>) -> Result<View, String> {
                 .projects
                 .get(&project)
                 .map(|project| project.archiving.clone());
-            // Those stay as they are.
             let stays = summary.pinned || summary.restored || summary.archived.is_some();
             let rules = rules.filter(|_| !stays);
             let never = Archiving {
@@ -269,7 +262,6 @@ fn archives(after_ms: Option<u64>, what: &str) -> String {
     format!(" Archives {after} after {what}.")
 }
 
-/// One sentence on where it stands (V8).
 fn standing(pr: &PrDetail, rules: &Archiving) -> String {
     match pr.state {
         PrState::Merged => return format!("Merged.{}", archives(rules.merged_after_ms, "merging")),
@@ -332,7 +324,6 @@ fn pull_request(pr: &PrDetail, merge: Option<&str>, rules: &Archiving) -> Vec<Vi
     buttons.push(Button::link("Open on GitHub", &pr.url));
     views.push(View::Buttons { buttons });
 
-    // Nothing's left to fix once it's merged or closed.
     let open = matches!(pr.state, PrState::Draft | PrState::Open);
     if !pr.checks.is_empty() {
         views.push(View::Heading {

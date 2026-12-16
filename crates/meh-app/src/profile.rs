@@ -1,7 +1,3 @@
-//! Adding a profile: which agent, how it signs in, and where it's allowed. The sign-in
-//! itself is the agent's own, in a terminal on the computer that will run it (M4). A ChatGPT
-//! plan can instead be signed in to once, in your browser, and kept by the gateway.
-
 use crate::{
     handoff::{Handoff, Site},
     hub::Hub,
@@ -33,42 +29,31 @@ use std::collections::BTreeSet;
 
 pub struct Adding {
     worker: DeviceId,
-    /// Where you started from, which is the one project it's allowed in unless you say
-    /// more (PF6).
     from: Option<ProjectId>,
     harness: Harness,
     how: How,
-    /// You picked one, so it stays when more turn up.
     picked: bool,
-    /// Signed in on that computer already, without a profile. Asked for as this opens.
     here: Vec<FoundAccount>,
-    /// An existing profile that only needs a sign-in on this computer.
     again: Option<ProfileId>,
     stage: Stage,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum How {
-    /// As it is, by its place in `here`.
     Here(usize),
-    /// ChatGPT's, for every computer.
     Plan,
-    /// The agent's own, on this computer.
     Subscription,
     Key,
 }
 
 enum Stage {
     Kind,
-    /// This computer is getting the agent.
     Installing,
     Key,
-    /// ChatGPT's page is open, or about to be.
     Browser {
         url: Option<String>,
         _waiting: Task<()>,
     },
-    /// The agent's own sign-in is running there.
     Handoff(Option<Handoff>),
     Checking,
     Where {
@@ -76,7 +61,6 @@ enum Stage {
         allowed: BTreeSet<ProjectId>,
         runs_on: Option<String>,
         choice: Option<ModelChoice>,
-        /// Unless you type another.
         name: String,
     },
 }
@@ -89,7 +73,6 @@ impl Adding {
         }
     }
 
-    /// Only while something is happening there.
     pub fn signing_in_on(&self) -> Option<DeviceId> {
         let busy = matches!(
             self.stage,
@@ -98,14 +81,12 @@ impl Adding {
         busy.then_some(self.worker)
     }
 
-    /// Whether the agent it was waiting for is there.
     pub fn has_its_agent(&self, hub: &Hub) -> bool {
         let info = hub.index.workers.get(&self.worker);
         matches!(self.stage, Stage::Installing)
             && info.is_some_and(|info| presence(info, self.harness) == Presence::Here)
     }
 
-    /// Once for every computer is the least work, and then what's there already.
     fn suggest(&mut self) {
         if self.picked {
             return;
@@ -136,7 +117,6 @@ impl Adding {
     }
 }
 
-/// Whether there's no profile for it yet.
 fn is_new(account: &FoundAccount, state: &State) -> bool {
     let known = |p: &Profile| p.harness == account.harness && p.account.is(&account.account);
     !state.profiles.values().any(known)
@@ -153,14 +133,11 @@ impl Shell {
         }
     }
 
-    /// From a picker or Settings. It signs in where the thread will run, so there's no
-    /// computer to pick.
     pub fn add_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let gateway = self.link(cx).map(|link| link.paired().gateway);
         let is_online =
             |id: &DeviceId, hub: &Hub| hub.index.workers.get(id).is_some_and(|info| info.online);
         let hub = self.hub.read(cx);
-        // For a new one, not for the profile that's chosen now (WR3).
         let here = match (self.at, &self.composer.start.on) {
             (At::New(project), Some(on)) => place::sign_in_at(&hub.index, Some(project), None, on),
             _ => self.worker(cx),
@@ -193,7 +170,6 @@ impl Shell {
             At::New(project) | At::Project(project) => Some(project),
             _ => None,
         };
-        // Most likely another account for the agent you use.
         let info = self.hub.read(cx).index.workers.get(&worker);
         let used = info.and_then(|info| {
             Harness::ALL
@@ -209,7 +185,6 @@ impl Shell {
         let Some(link) = self.link(cx) else { return };
         let asked = link.ask_worker::<Vec<FoundAccount>>(worker, WorkerCommand::FindAccounts);
         self.ask_either(asked, window, cx, move |shell, found, _, cx| {
-            // Not knowing only means there's one answer fewer to choose from.
             let mut found = found.unwrap_or_default();
             let state = &shell.hub.read(cx).index.state;
             found.retain(|account| is_new(account, state));
@@ -223,7 +198,6 @@ impl Shell {
         });
     }
 
-    /// Enter there presses the main button, unless something else has the keyboard.
     pub fn is_choosing_account(&self) -> bool {
         self.setup.as_ref().is_some_and(|setup| match &setup.step {
             Step::Profile(adding) => matches!(adding.stage, Stage::Kind),
@@ -231,7 +205,6 @@ impl Shell {
         })
     }
 
-    /// A profile that isn't signed in on this computer yet (PF2).
     pub fn sign_in_to(&mut self, profile: ProfileId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(worker) = self.worker(cx) else {
             return;
@@ -310,7 +283,6 @@ impl Shell {
         );
     }
 
-    /// It's only on computers that use it, and this one is about to.
     fn install_agent(&mut self, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
         let Some(adding) = self.adding() else { return };
@@ -321,7 +293,6 @@ impl Shell {
         cx.notify();
     }
 
-    /// Now it can say who's signed in to it, which may be all you need.
     pub fn agent_installed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
         let Some(adding) = self.adding() else { return };
@@ -358,8 +329,6 @@ impl Shell {
         cx.notify();
     }
 
-    /// ChatGPT's own page, in this device's browser. What comes of it goes to the gateway,
-    /// which is the only one that can use it.
     fn continue_with_chatgpt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
         let Some(adding) = self.adding() else { return };
@@ -438,7 +407,6 @@ impl Shell {
         cx.notify();
     }
 
-    /// The sign-in ended. Ask the agent who it is now.
     fn look_who(&mut self, complaint: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
         let Some(adding) = self.adding() else { return };
@@ -486,8 +454,6 @@ impl Shell {
     ) {
         let state = &self.hub.read(cx).index.state;
         let name = setup::name_for(account.harness, &account.account, state);
-        // A reserved computer runs only profiles limited to one of its tags, so without
-        // one this would be no use where it just signed in (WR10).
         let device = self.setup.as_ref().and_then(|setup| match &setup.step {
             Step::Profile(adding) => state.devices.get(&adding.worker),
             _ => None,
@@ -600,8 +566,6 @@ impl Shell {
                 if choice.is_some() {
                     ops.push(Op::ProfileChoice { id, choice });
                 }
-                // Projects with nobody listed allow everyone, so naming one there would
-                // shut the rest out.
                 let lists = |project: &ProjectId| {
                     state
                         .projects
@@ -630,8 +594,6 @@ impl Shell {
         cx.notify();
     }
 
-    /// Back in the composer, with it chosen for this thread. The project's default
-    /// doesn't change.
     fn use_profile(
         &mut self,
         id: Option<ProfileId>,
@@ -776,7 +738,6 @@ impl Shell {
                 )
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     if let Some(adding) = shell.adding() {
-                        // An account belongs to one agent, so that answer goes with it.
                         adding.picked &= !matches!(adding.how, How::Here(_));
                         adding.harness = harness;
                         adding.suggest();
@@ -959,7 +920,6 @@ impl Shell {
             .iter()
             .enumerate()
             .map(|(at, (&id, project))| {
-                // Nobody listed means everybody.
                 let open = project.allowed.is_empty();
                 let on = open || allowed.contains(&id);
                 let detail = if Some(id) == from {

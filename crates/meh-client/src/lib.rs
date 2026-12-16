@@ -1,7 +1,3 @@
-//! Everything an app knows and does, apart from drawing it: the connection to a
-//! gateway, what the sidebar shows, and how things are put into words. The desktop
-//! app draws this with GPUI. None of it needs a window, so all of it can be tested.
-
 pub mod chatgpt;
 pub mod compose;
 pub mod frames;
@@ -25,7 +21,6 @@ pub fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-/// Windows opens a terminal window for each program an app runs, unless it's told not to.
 pub fn without_window(command: &mut std::process::Command) {
     #[cfg(windows)]
     {
@@ -37,7 +32,6 @@ pub fn without_window(command: &mut std::process::Command) {
     let _ = command;
 }
 
-/// Bring what the app knows up to date.
 pub fn apply(index: &mut Index, news: News) {
     match news {
         News::All { index: all } => *index = *all,
@@ -50,12 +44,10 @@ pub fn apply(index: &mut Index, news: News) {
         News::Worker { worker, info } => drop(index.workers.insert(worker, *info)),
         News::Quota { profile, readings } => drop(index.quotas.insert(profile, readings)),
         News::SignIns { sign_ins } => index.sign_ins = sign_ins,
-        // Neither is about the index: whoever listens acts on them.
         News::Alert { .. } | News::Moved { .. } => {}
     }
 }
 
-/// A thread's name in the top bar: its project, then its title.
 pub fn path(index: &Index, thread: ThreadId) -> Option<(String, String)> {
     let listed = index.threads.get(&thread)?;
     Some((
@@ -72,7 +64,6 @@ pub fn project_name(index: &Index, project: ProjectId) -> String {
         .map_or_else(String::new, |p| p.name.clone())
 }
 
-/// Links that open a thread, for "Copy link".
 pub fn link_to(thread: ThreadId) -> String {
     format!("meh://thread/{thread}")
 }

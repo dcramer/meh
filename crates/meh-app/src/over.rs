@@ -1,5 +1,3 @@
-//! What can be over everything else: one list or one dialog at a time, and a toast.
-
 use crate::{
     look::look,
     motion,
@@ -24,7 +22,6 @@ pub fn then(run: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static
     Rc::new(run)
 }
 
-/// One line of a list.
 #[derive(Clone, Default)]
 pub struct Line {
     pub icon: Option<&'static str>,
@@ -33,14 +30,10 @@ pub struct Line {
     pub title: String,
     pub detail: String,
     pub right: String,
-    /// Greyed, such as a profile with no room. It may still say why it can't be used.
     pub off: bool,
     pub danger: bool,
-    /// Has a tick: it's what's chosen now.
     pub on: bool,
-    /// Words about the whole list, under it.
     pub note: bool,
-    /// Nothing to click, such as a heading.
     pub then: Option<Then>,
 }
 
@@ -56,11 +49,9 @@ impl Line {
         }
     }
 
-    /// Dimmed, with the reason. Choosing it only says so again (WR11).
     pub fn refused(self, why: String) -> Self {
         let said = format!("{why}.");
         let tell = then(move |shell, _, cx| shell.toast(said.clone(), None, cx));
-        // Its name is right there already.
         let after = why
             .strip_prefix(&format!("{} is ", self.title))
             .map(str::to_owned);
@@ -83,11 +74,7 @@ impl Line {
 
 #[derive(Clone)]
 pub enum Kind {
-    /// Where you clicked.
-    Menu {
-        at: Point<Pixels>,
-        lines: Vec<Line>,
-    },
+    Menu { at: Point<Pixels>, lines: Vec<Line> },
     Jump,
     Computers,
     Profiles,
@@ -96,7 +83,6 @@ pub enum Kind {
 
 pub struct List {
     pub kind: Kind,
-    /// Another one each time something opens, so each arrives.
     opened: usize,
     pub field: Option<Entity<InputState>>,
     pub chosen: usize,
@@ -162,7 +148,6 @@ impl Shell {
         self.show_list(Kind::Menu { at, lines }, None, window, cx);
     }
 
-    /// A field whose changes redraw whatever is open.
     pub fn new_field(
         &self,
         placeholder: impl Into<SharedString>,
@@ -205,7 +190,6 @@ impl Shell {
         self.opened
     }
 
-    /// Asks before something that can't be undone.
     pub fn confirm(
         &mut self,
         title: impl Into<String>,
@@ -372,13 +356,11 @@ impl Shell {
         let lines = self.lines(cx);
         let size = window.viewport_size();
         let (width, most) = match list.kind {
-            // Under what opened it when it fits there. Otherwise it moves up until it does.
             Kind::Menu { .. } => (ui::MENU, px(420.)),
             Kind::Jump => (px(560.), px(400.)),
             Kind::Computers | Kind::Profiles => (px(400.), px(420.)),
             Kind::Models => (px(360.), px(420.)),
         };
-        // A picker says two things about each of its answers. A menu has only words.
         let tall = matches!(list.kind, Kind::Computers | Kind::Profiles | Kind::Models);
         let rows = lines
             .iter()
@@ -392,7 +374,6 @@ impl Shell {
             .overflow_y_scroll()
             .track_scroll(&list.scroll)
             .children(rows);
-        // Always there when it goes on, or nothing would say so.
         let bar = Scrollbar::vertical(&list.scroll).mode(ScrollbarMode::Always);
         let rows = div()
             .relative()
@@ -466,7 +447,6 @@ impl Shell {
                 .px(px(9.))
                 .pt(px(8.))
                 .pb(px(4.));
-            // Whose models these are.
             return match line.harness {
                 Some(harness) => heading
                     .flex()
@@ -486,7 +466,6 @@ impl Shell {
         } else {
             look.text
         };
-        // All as wide, so the words under each other start at one edge.
         let lead = line
             .icon
             .map(|name| {
@@ -705,7 +684,6 @@ fn centred(top: Pixels, child: impl IntoElement) -> Div {
         .child(child)
 }
 
-/// The next line that does something, going round at the ends.
 fn next(lines: &[Line], from: Option<usize>, by: isize) -> Option<usize> {
     let count = lines.len() as isize;
     let start = from.map_or(if by > 0 { -1 } else { count }, |at| at as isize);
@@ -717,7 +695,6 @@ fn next(lines: &[Line], from: Option<usize>, by: isize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // GPUI has one of its own.
     use std::prelude::v1::test;
 
     #[test]

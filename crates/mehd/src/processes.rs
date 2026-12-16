@@ -1,9 +1,3 @@
-//! Finds and stops what a thread left running, such as a dev server (C2).
-//!
-//! Everything started in a thread carries its ID in the environment, and passes it
-//! on to whatever that starts. A process group wouldn't be enough: anything can
-//! leave one, and dev servers do.
-
 use meh_proto::id::ThreadId;
 use std::{
     collections::BTreeMap,
@@ -18,19 +12,16 @@ const DYING: Duration = Duration::from_secs(2);
 
 pub type Environment = BTreeMap<String, String>;
 
-/// What every process in a thread is given.
 pub fn environment(thread: ThreadId, port: Option<u16>) -> Environment {
     let mut vars = Environment::from([(MARK.to_owned(), thread.to_string())]);
     vars.extend(port.map(|port| ("PORT".to_owned(), port.to_string())));
     vars
 }
 
-/// Ask them to stop, then insist. Blocks for up to a few seconds.
 pub fn stop(thread: ThreadId) {
     stop_all(&[thread]);
 }
 
-/// The same for several threads at once, for when mehd itself is stopping.
 pub fn stop_all(threads: &[ThreadId]) {
     let started = Instant::now();
     let mut has_asked = false;
@@ -54,8 +45,6 @@ pub fn stop_all(threads: &[ThreadId]) {
     }
 }
 
-/// How much memory a thread's agent and everything it started are using. Claude
-/// threads share one sidecar, which isn't counted.
 pub fn memory(thread: ThreadId) -> u64 {
     let found = find(&[thread]);
     if found.is_empty() {
@@ -73,7 +62,6 @@ pub fn memory(thread: ThreadId) -> u64 {
         * 1024
 }
 
-/// [`stop`], without holding up other threads.
 pub async fn stop_soon(thread: ThreadId) {
     let _ = tokio::task::spawn_blocking(move || stop(thread)).await;
 }
@@ -92,7 +80,6 @@ fn find(threads: &[ThreadId]) -> Vec<String> {
         .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
         .filter(|name| name.bytes().all(|b| b.is_ascii_digit()) && *name != own)
         .filter(|pid| {
-            // Unreadable means it's another user's, so not ours to stop.
             let environment = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
             environment
                 .split(|&b| b == 0)
@@ -131,7 +118,6 @@ mod tests {
     fn stops_what_the_thread_started_and_nothing_else() {
         let start = |thread| {
             let mut command = Command::new("sh");
-            // Ignores the polite request, in a session of its own.
             command.args(["-c", "trap '' TERM; sleep 60 & wait; sleep 60"]);
             command.envs(environment(thread, Some(1))).spawn().unwrap()
         };
@@ -140,7 +126,6 @@ mod tests {
         while find(&[ours]).len() < 2 || find(&[other]).len() < 2 {
             sleep(Duration::from_millis(10));
         }
-        // Reaped here, or it would stay behind as a zombie.
         let reaper = std::thread::spawn(move || stubborn.wait());
         stop(ours);
         reaper.join().unwrap().unwrap();

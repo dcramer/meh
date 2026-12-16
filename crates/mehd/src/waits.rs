@@ -1,8 +1,3 @@
-//! What threads wait for between turns (WT1 to WT7).
-//!
-//! A wait is in the thread's log, so nothing here has to be remembered: after a restart,
-//! this looks at the threads and goes on.
-
 use crate::{
     desk::{Desk, log_error, say},
     now_ms,
@@ -22,12 +17,9 @@ use tokio::sync::broadcast::{Receiver, error::RecvError};
 
 const USUAL_MINUTES: f64 = 60.0;
 const MOST_MINUTES: f64 = 24.0 * 60.0;
-/// How often to look at a thread on another computer while something waits for it.
 const LOOK: Duration = Duration::from_secs(3);
-/// GitHub takes a while to say which checks a new commit has.
 const NO_CHECKS_MS: u64 = 90_000;
 
-/// What an agent asks to wait for.
 #[derive(Deserialize)]
 pub struct WaitFor {
     #[serde(rename = "for")]
@@ -46,16 +38,13 @@ enum What {
     Time,
 }
 
-/// What came of it: for the conversation, and for the agent.
 type Outcome = (String, String);
 type Found = BTreeMap<ThreadId, Listed>;
 
-/// Where a pull request's reviews and comments stood when the wait began.
 fn before(wait: WaitId) -> String {
     format!("wait/{wait}")
 }
 
-/// Every one finished, or one needs the person, which nothing here can wait out.
 fn settled(found: &Found) -> bool {
     let going = |summary: &Summary| {
         summary.due || matches!(summary.mark(), Mark::Running | Mark::Paused | Mark::Waiting)
@@ -87,7 +76,6 @@ fn over_checks(pr: &PrDetail, since_ms: u64, now_ms: u64) -> Option<String> {
         Checks::None if now_ms < since_ms + NO_CHECKS_MS => None,
         Checks::None => Some(format!("#{number} has no checks.")),
         Checks::Passing | Checks::Failing => {
-            // Put the way it's always said, as if nothing had run before.
             let mut old = pr.clone();
             old.checks.clear();
             Some(pr.news(Some(&old)).join(" "))
@@ -132,7 +120,6 @@ impl Desk {
             What::Checks | What::Review => {
                 let pr = self.worker().summary(thread).map_err(say)?.pr;
                 let number = pr.ok_or("this thread has no pull request")?.number;
-                // What was heard last may be from before the latest push.
                 let pr = self.refresh_pr(thread, number).await?;
                 let pr = pr.ok_or("GitHub can't find this thread's pull request")?;
                 if wait.what == What::Checks {
@@ -163,7 +150,6 @@ impl Desk {
         Ok(ends)
     }
 
-    /// How these threads are now, wherever they run.
     async fn look(&self, own: ThreadId, threads: &[ThreadId]) -> Result<Found, String> {
         let mut found = Found::new();
         for thread in threads {
@@ -187,19 +173,16 @@ impl Desk {
         lines.join("\n")
     }
 
-    /// What came of a wait, or `None` if it still goes on.
     async fn outcome(&self, thread: ThreadId, wait: &Wait, now: u64) -> Option<Outcome> {
         let same = |said: String| (said.clone(), said);
         match &wait.what {
             Awaited::Threads { threads } => {
                 let found = match self.look(thread, threads).await {
                     Ok(found) => found,
-                    // Deleted, so there's nothing left to wait for.
                     Err(error) if error == NO_THREAD => {
                         let what = capital(&wait.text);
                         return Some(same(format!("{what} can't be waited for: it was deleted.")));
                     }
-                    // Without a gateway for a while, what was known stands. It'll be back.
                     Err(_) => return None,
                 };
                 if !settled(&found) {
@@ -233,7 +216,6 @@ impl Desk {
         }
     }
 
-    /// End every wait that's over. Returns how long until the next look, if one is needed.
     async fn check_waits(&self) -> Result<Option<Duration>, WorkerError> {
         let mut next: Option<Duration> = None;
         for (thread, (_, summary)) in self.worker().all()? {
@@ -269,7 +251,6 @@ impl Desk {
                 }
                 let mut look = Duration::from_millis(wait.until_ms - now);
                 match &wait.what {
-                    // The others are heard of as it happens.
                     Awaited::Threads { threads }
                         if threads.iter().any(|t| self.worker().summary(*t).is_err()) =>
                     {
@@ -303,7 +284,6 @@ impl Desk {
     }
 }
 
-/// Wait for something a wait could be about. False once mehd stops.
 async fn changed(updates: &mut Receiver<Update>) -> bool {
     loop {
         match updates.recv().await {

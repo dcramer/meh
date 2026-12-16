@@ -1,6 +1,3 @@
-//! Making another computer the gateway, with real `mehd`s that start over as they do on
-//! real computers.
-
 use meh_link::{
     api::{Index, Moved, WorkerCommand},
     client::{self, Client, ClientError, Paired},
@@ -25,7 +22,6 @@ use std::{
 };
 use tokio::time::timeout;
 
-/// One computer: a folder of its own, and what runs there.
 struct Computer {
     home: PathBuf,
     running: Option<Child>,
@@ -94,7 +90,6 @@ impl Computer {
         kept.is_ok_and(|kept| kept.contains(secret))
     }
 
-    /// A code for one new device, once it's running.
     async fn code(&self) -> String {
         for _ in 0..100 {
             let output = self.command().arg("code").output().unwrap();
@@ -187,7 +182,6 @@ impl Net {
         app.post("/v1/changes", &[signed]).await
     }
 
-    /// Something to hand over: a project, and a secret only the gateway keeps.
     async fn with_secret(&mut self) -> ProjectId {
         let app = self.app.clone();
         let id = ProjectId::new(1);
@@ -221,7 +215,6 @@ fn now() -> u64 {
     now.unwrap().as_millis() as u64
 }
 
-/// Wait until every one of these is connected.
 async fn linked(app: &Client, computers: &[&Computer]) -> Index {
     let all = async {
         loop {
@@ -248,7 +241,6 @@ async fn another_computer_becomes_the_gateway() {
 
     let id = net.with_secret().await;
 
-    // An app looks for itself first.
     let gpu = net.gpu.device();
     let could = WorkerCommand::CouldHost;
     let there: Moved = old
@@ -256,7 +248,6 @@ async fn another_computer_becomes_the_gateway() {
         .await
         .unwrap();
     assert!(client::can_reach(&there.addresses).await);
-    // You call it something else than it calls itself.
     let name = "workshop".to_owned();
     net.change(&old, Op::DeviceName { id: gpu, name })
         .await
@@ -268,7 +259,6 @@ async fn another_computer_becomes_the_gateway() {
     let paired: Paired = old.paired().with(&moved);
     let new = Client::new(paired, net.key.clone()).unwrap();
 
-    // Everyone turns up there by themselves, the old gateway included.
     let index = linked(&new, &[&net.atlas, &net.gpu, &net.laptop]).await;
     assert_eq!(index.state.projects[&id].name, "notes");
     let hosts = |id| index.state.devices[&id].gateway.is_some();
@@ -286,16 +276,13 @@ async fn another_computer_becomes_the_gateway() {
     let atlas = net.atlas.device();
     assert!(index.state.devices[&atlas].gateway.is_none());
 
-    // The secret moved. It isn't left behind.
     assert!(net.gpu.keeps("hush"));
     assert!(!net.atlas.keeps("hush"));
 
-    // It works like any gateway: changes, and codes for new devices.
     let name = "notes-cli".to_owned();
     net.change(&new, Op::Project { id, name }).await.unwrap();
     assert_eq!(net.gpu.code().await.len(), 6);
 
-    // A device that was away finds the old one, which knows where to go.
     let away = Client::new(old.paired().clone(), net.key.clone()).unwrap();
     let told = away.get::<Index>("/v1/index").await.unwrap_err();
     let ClientError::Moved(to) = told else {
@@ -305,7 +292,6 @@ async fn another_computer_becomes_the_gateway() {
     let refused = net.move_to(gpu).await.unwrap_err();
     assert!(matches!(refused, ClientError::Moved(_)), "{refused}");
 
-    // On to a third one. The first gateway hears about that too.
     let laptop = net.laptop.device();
     let third: Moved = new
         .post("/v1/gateway", &json!({ "to": laptop }))
@@ -316,7 +302,6 @@ async fn another_computer_becomes_the_gateway() {
     let told = away.get::<Index>("/v1/index").await.unwrap_err();
     assert!(matches!(told, ClientError::Moved(to) if to.gateway == laptop));
 
-    // And back again.
     let back: Moved = new
         .post("/v1/gateway", &json!({ "to": atlas }))
         .await
@@ -340,7 +325,6 @@ async fn another_computer_becomes_the_gateway() {
     };
     timeout(Duration::from_secs(10), settled).await.unwrap();
 
-    // One that was away for all of it finds the gateway where it always was.
     let index: Index = away.get("/v1/index").await.unwrap();
     assert_eq!(index.state.projects[&id].name, "notes-cli");
     let audit: serde_json::Value = home.get("/v1/audit?limit=100").await.unwrap();
@@ -356,7 +340,6 @@ async fn when_it_goes_wrong_the_old_gateway_carries_on() {
     let mut net = Net::new().await;
     let app = net.app.clone();
 
-    // It has nowhere to put the gateway's data.
     let gpu = net.gpu.device();
     std::fs::create_dir_all(net.gpu.home.join("gateway.db/full")).unwrap();
     let refused = net.move_to(gpu).await.unwrap_err();
@@ -367,7 +350,6 @@ async fn when_it_goes_wrong_the_old_gateway_carries_on() {
     let (id, name) = (ProjectId::new(1), "notes".to_owned());
     net.change(&app, Op::Project { id, name }).await.unwrap();
 
-    // Nothing to move to.
     let own = net.move_to(net.atlas.device()).await.unwrap_err();
     assert!(own.to_string().contains("already"), "{own}");
     net.laptop.stop();
@@ -386,7 +368,6 @@ async fn when_it_goes_wrong_the_old_gateway_carries_on() {
     assert_eq!(offline.to_string(), "laptop is offline");
 }
 
-/// As if gpu had just been handed everything, and nothing after that had happened.
 fn handed_over(net: &mut Net, port: u16) -> Moved {
     net.atlas.stop();
     net.gpu.stop();
@@ -433,7 +414,6 @@ async fn a_move_the_old_gateway_gave_up_on_is_undone() {
     net.with_secret().await;
     let there = handed_over(&mut net, port);
 
-    // On its own it's nobody's gateway, however long the other one takes.
     net.gpu.run(&[]);
     let app = Client::new(net.app.paired().with(&there), net.key.clone()).unwrap();
     let refused = async {
@@ -482,7 +462,6 @@ async fn a_move_that_was_cut_off_is_finished() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_computer_that_cant_be_the_gateway_goes_back() {
     let mut net = Net::new().await;
-    // Something else took the port in the meantime.
     let (_taken, port) = free_port();
     net.with_secret().await;
     handed_over(&mut net, port);

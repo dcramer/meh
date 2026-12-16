@@ -1,6 +1,3 @@
-//! The side panel. Its tools run on the thread's computer and say what to show; this
-//! draws it (PX4). It opens when you ask, and never by itself (V6).
-
 use crate::{
     large::Large,
     look::{Look, look},
@@ -28,7 +25,6 @@ use serde_json::{Value, json};
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
 
 const NARROWEST: f32 = 300.;
-/// The least a conversation can be read in, next to an open panel.
 const READABLE: f32 = 320.;
 const USUAL: f32 = 440.;
 
@@ -38,26 +34,19 @@ pub struct Side {
     tabs: Vec<Tab>,
     view: Option<View>,
     trouble: Option<String>,
-    /// What was opened in the tool, such as one file's diff. Kept so it can be drawn
-    /// again when something changes.
     looking: Value,
-    /// The thread's last event this shows, and the one it was asked for at.
     seen: u64,
-    /// Whether the thread's computer could be asked, last time anyone looked.
     there: Option<bool>,
-    /// The next terminal comes back by itself, so it mustn't take the keyboard.
     quiet: bool,
     asking: Option<Task<()>>,
     waiting: bool,
     fields: BTreeMap<String, Entity<InputState>>,
     terminal: Option<Entity<Terminal>>,
     pub preview: Option<Preview>,
-    /// Over whichever tool is open.
     pub large: Option<Large>,
     scroll: ScrollHandle,
 }
 
-/// Used while the thread's computer hasn't said. The real list comes from there.
 const USUAL_TABS: [(&str, &str); 6] = [
     ("changes", "Changes"),
     ("terminal", "Terminal"),
@@ -87,7 +76,6 @@ impl Render for Dragging {
 }
 
 impl Side {
-    /// The panel's web views, and where each goes if it's on screen.
     pub fn webs(&self, cx: &App) -> Vec<(Rc<Web>, Rc<Cell<Option<Bounds<Pixels>>>>)> {
         let preview = self
             .preview
@@ -106,7 +94,6 @@ impl Side {
 }
 
 impl Shell {
-    /// You went to another thread, or somewhere without a panel.
     pub fn side_opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let thread = match self.at {
             At::Thread(thread) => Some(thread),
@@ -130,8 +117,6 @@ impl Shell {
         }
     }
 
-    /// What's open listens to something that's gone. Show it again once its computer is
-    /// there.
     pub fn side_lost(&mut self) {
         self.side.there = Some(false);
     }
@@ -154,7 +139,6 @@ impl Shell {
         });
     }
 
-    /// Something happened in the thread: what's open may be out of date.
     pub fn side_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(thread) = self.side.thread else {
             return;
@@ -179,7 +163,6 @@ impl Shell {
         if seq == self.side.seen || self.side.asking.is_some() {
             return;
         }
-        // At most every couple of seconds: an agent can do a lot at once.
         self.side.seen = seq;
         self.side.asking = Some(cx.spawn_in(window, async move |shell, cx| {
             cx.background_executor().timer(Duration::from_secs(2)).await;
@@ -199,7 +182,6 @@ impl Shell {
                     let looking = shell.side.looking.clone();
                     shell.show_tool(looking, window, cx);
                 }
-                // Something may have happened during the wait.
                 shell.side_changed(window, cx);
             });
         }));
@@ -231,13 +213,11 @@ impl Shell {
         }
     }
 
-    /// Look at something in the open tool.
     fn show_tool(&mut self, action: Value, window: &mut Window, cx: &mut Context<Self>) {
         self.side.looking = action.clone();
         self.run_tool(action, window, cx);
     }
 
-    /// Do something in the open tool, and show what it looks like after.
     fn run_tool(&mut self, action: Value, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(thread), Some(tool), Some(link)) =
             (self.side.thread, self.kept.panel.clone(), self.link(cx))
@@ -259,7 +239,6 @@ impl Shell {
                     shell.side.trouble = None;
                     shell.set_view(shown.view, window, cx);
                 }
-                // With something on screen, the reason belongs beside it.
                 Err(error) if shell.side.view.is_some() => shell.toast(sentence(&error), None, cx),
                 Err(error) => shell.side.trouble = Some(sentence(&error)),
             }
@@ -304,7 +283,6 @@ impl Shell {
         self.side.view = Some(view);
     }
 
-    /// The conversation points at a file, a subthread or an attachment.
     pub fn open_from_page(
         &mut self,
         name: &str,
@@ -420,14 +398,11 @@ impl Shell {
         vec![self.render_tool(name, window, cx), strip]
     }
 
-    /// What the conversation and an open panel share.
     fn room_beside(&self, window: &Window) -> f32 {
         let sidebar = if self.kept.sidebar_hidden { 0. } else { 252. };
         f32::from(window.viewport_size().width) - 42. - sidebar
     }
 
-    /// Whether the panel has the conversation's place too: because you asked for that,
-    /// or because there's no room for both.
     pub fn is_side_alone(&self, window: &Window) -> bool {
         match &self.side.large {
             Some(large) if large.wide => true,
@@ -443,7 +418,6 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let look = look(cx);
-        // Leaves the conversation room to breathe, whatever width was kept.
         let most = self.room_beside(window) * 0.62;
         let width = self
             .kept
@@ -454,7 +428,6 @@ impl Shell {
         let wide = self.is_side_alone(window);
         let name = large.map_or(name, |large| large.name.clone());
         let deep = large.is_none() && !self.side.looking.is_null();
-        // With no room for both, it fills the window whatever you'd choose.
         let buttons = large
             .filter(|large| large.wide || !wide)
             .map(|large| self.large_buttons(large, cx));
@@ -531,7 +504,6 @@ impl Shell {
                 .px(px(16.))
                 .pb(px(20.))
                 .child(self.render_view(&view, "v".into(), window, cx))
-                // The app's own page, which the panel's computer knows nothing about.
                 .when(self.kept.panel.as_deref() == Some("usage"), |body| {
                     body.child(
                         div()
@@ -579,7 +551,6 @@ impl Shell {
             .into_any_element()
     }
 
-    /// Where Back goes: the folder a file is in, or the tool's first view.
     fn looking_up(&self) -> Value {
         let path = self.side.looking.get("path").and_then(Value::as_str);
         let parent = path
@@ -613,7 +584,6 @@ impl Shell {
             .into_any_element()
     }
 
-    /// `key` is where this is in the view, so ids are steady from one drawing to the next.
     fn render_view(
         &mut self,
         view: &View,
@@ -720,7 +690,6 @@ impl Shell {
                 render_bars(label, values, [first, last], say, &self.holes, cx)
             }
             View::Meter { label, percent } => {
-                // Another thread's isn't this one's having moved.
                 render_meter(format!("{:?}.{key}", self.at), label, *percent, cx)
             }
             View::Nothing { title, text } => div()
@@ -732,7 +701,6 @@ impl Shell {
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(title.clone()))
                 .child(ui::quiet(text.clone(), cx).text_center())
                 .into_any_element(),
-            // These fill the panel, and are drawn by whoever asked.
             View::Terminal { .. } | View::Page { .. } => div().into_any_element(),
         }
     }
@@ -808,7 +776,6 @@ impl Shell {
             cx.stop_propagation();
             match (&does, &confirm) {
                 (Does::Link(url), _) => shell.open_link(url, window, cx),
-                // Once is enough.
                 (Does::Action(_), _) if shell.side.waiting => {}
                 (Does::Action(action), None) => shell.run_tool(action.clone(), window, cx),
                 (Does::Action(action), Some(question)) => {
@@ -917,14 +884,11 @@ impl Shell {
     }
 }
 
-/// Added is blue and removed is orange, with their signs, so it reads without telling
-/// red from green.
 fn render_diff(path: &str, text: &str, key: &str, look: &Look) -> AnyElement {
     let mut header = true;
     let lines: Vec<_> = text
         .lines()
         .filter_map(|line| {
-            // Git's own header says what the panel already does.
             if line.starts_with("@@") {
                 header = false;
             } else if header {
@@ -978,7 +942,6 @@ fn code_box(path: &str, key: &str, look: &Look) -> Stateful<Div> {
         )
 }
 
-/// Only the lines on screen are drawn, so a long file costs no more than a short one.
 fn line_list(key: &str, lines: Vec<(String, Option<Rgba>, Rgba)>) -> impl IntoElement {
     let count = lines.len();
     let lines = Rc::new(lines);
@@ -1008,8 +971,6 @@ fn line_list(key: &str, lines: Vec<(String, Option<Rgba>, Rgba)>) -> impl IntoEl
     .w_full()
 }
 
-/// One bar per turn or day, the latest brightest. No colour, which is for state (V1).
-/// `say` is what a bar stands for, while the mouse is on it.
 pub fn render_bars(
     label: &str,
     values: &[f64],
@@ -1028,7 +989,6 @@ pub fn render_bars(
     let bars = values.iter().enumerate().map(|(at, value)| {
         let share = (value / most).clamp(0., 1.) as f32;
         let colour = if at == latest { look.quiet } else { look.bar };
-        // All of the column answers to the mouse, however low its bar is.
         div()
             .id(("bar", at))
             .group("bar")
@@ -1047,7 +1007,6 @@ pub fn render_bars(
             )
     });
     div()
-        // Few bars stay narrow, and the dates stay under the first and last of them.
         .max_w(px(values.len() as f32 * 50.))
         .flex()
         .flex_col()
@@ -1071,7 +1030,6 @@ pub fn render_bars(
         .into_any_element()
 }
 
-/// The label has the number in it, so the ID is what says it's the same meter.
 pub fn render_meter(
     id: impl Into<SharedString>,
     label: &str,

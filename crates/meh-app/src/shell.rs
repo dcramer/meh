@@ -1,5 +1,3 @@
-//! A window: what's in it, how you get around, and what the conversation says.
-
 use crate::{
     Back, CloseWindow, Confirm, Dismiss, Down, Forward, Jump, NewThread, NextWaiting, OpenSettings,
     ToggleSidebar, Up,
@@ -37,10 +35,8 @@ use meh_proto::{
 use serde_json::{Value, json};
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
 
-/// How long after a key you count as having paused.
 const PAUSE: Duration = Duration::from_millis(200);
 
-/// What the main area shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum At {
     Nothing,
@@ -57,19 +53,15 @@ pub struct Shell {
     page_failed: Option<String>,
     pub holes: Holes,
     pub spots: Spots,
-    /// How wide the middle was drawn last.
     pub room: Rc<Cell<Pixels>>,
-    /// The pointer is outside what GPUI draws, such as over a web view.
     away: Rc<Cell<bool>>,
     pub at: At,
     back: Vec<At>,
     forward: Vec<At>,
     pub composer: Composer,
     pub over: Option<Over>,
-    /// How many menus, dialogs and toasts there have been.
     pub opened: usize,
     pub news: News,
-    /// Where the sidebar's rows are.
     pub places: Places,
     pub toast: Option<Toast>,
     pub side: Side,
@@ -80,14 +72,11 @@ pub struct Shell {
     pub kept: prefs::Window,
     pub focus: FocusHandle,
     pub list_focus: FocusHandle,
-    /// Where the conversation goes, and the row of chips that pickers open above.
     region: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub chips: Rc<Cell<Bounds<Pixels>>>,
-    /// Asked for from outside: open this once there's an index to find it in.
     wanted: Option<At>,
     _watching: Vec<Subscription>,
     _ticking: Task<()>,
-    /// Takes the keyboard back from the conversation, once you pause.
     taking_keys: Task<()>,
 }
 
@@ -98,7 +87,6 @@ impl Focusable for Shell {
 }
 
 impl Shell {
-    /// A new window. With nowhere to go, it opens where you left off (NV1).
     pub fn open(at: Option<At>, cx: &mut App) {
         let kept = hub(cx).read(cx).prefs.window.clone();
         let bounds = match kept.bounds {
@@ -155,8 +143,6 @@ impl Shell {
                     }
                 },
             ),
-            // What you pressed went away, as a file's row does when it opens. Without this,
-            // no shortcut works until you click something.
             cx.on_focus_lost(window, |shell, window, cx| {
                 let next = window
                     .focus_lost_restore_target(cx)
@@ -169,7 +155,6 @@ impl Shell {
                 }
             }),
         ];
-        // Only the window you started with is remembered.
         if at.is_none() {
             watching.push(cx.observe_window_bounds(window, |shell, window, cx| {
                 let WindowBounds::Windowed(at) = window.window_bounds() else {
@@ -195,7 +180,6 @@ impl Shell {
         };
         let paired = hub.read(cx).link.is_some();
         let last = hub.read(cx).prefs.thread.map(At::Thread);
-        // "Running for 3 minutes" and the reset times move on by themselves.
         let ticking = cx.spawn(async |shell, cx| {
             loop {
                 cx.background_executor()
@@ -256,7 +240,6 @@ impl Shell {
         self.hub.update(cx, |hub, cx| hub.tell(thread, command, cx));
     }
 
-    /// Wait for an answer without holding anything up. Failures show as they are.
     pub fn ask<T: Send + 'static>(
         &self,
         asked: Asked<T>,
@@ -292,7 +275,6 @@ impl Shell {
         .detach();
     }
 
-    /// How this window was left. Only the first window's is saved.
     pub fn keep(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut prefs::Window)) {
         change(&mut self.kept);
         let kept = self.kept.clone();
@@ -306,7 +288,6 @@ impl Shell {
         let known = match hub.status {
             Status::Refused(_) => false,
             Status::Online => true,
-            // Nothing to show until the gateway has been heard from once.
             Status::Connecting | Status::Offline(_) => !hub.index.state.devices.is_empty(),
         };
         if known && self.setup.is_none() && self.at == At::Nothing {
@@ -319,7 +300,6 @@ impl Shell {
                 None => self.new_thread(window, cx),
             }
         }
-        // Deleted, here or somewhere else.
         if let At::Thread(thread) = self.at
             && self.hub.read(cx).status == Status::Online
             && !self.hub.read(cx).index.threads.contains_key(&thread)
@@ -369,7 +349,6 @@ impl Shell {
             .collect();
         let names = json!({"devices": devices, "profiles": profiles, "models": models});
         let theme = if look(cx).dark { "dark" } else { "light" };
-        // The page finds out what the system asks for by itself.
         let less = self.hub.read(cx).prefs.motion == prefs::Motion::Less;
         let motion = if less { "less" } else { "system" };
         let pace = pace(cx);
@@ -387,7 +366,6 @@ impl Shell {
         if self.at == at {
             return self.focus_main(window, cx);
         }
-        // Nothing is anywhere until there's a gateway.
         if self.hub.read(cx).link.is_none() {
             return;
         }
@@ -398,7 +376,6 @@ impl Shell {
         self.arrive(at, window, cx);
     }
 
-    /// Back to the thread you came from.
     pub fn leave_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let hub = self.hub.read(cx);
         let there = self.back.iter().rev().copied().find(|at| match at {
@@ -418,7 +395,6 @@ impl Shell {
         } else {
             (&mut self.forward, &mut self.back)
         };
-        // Skipping what's been deleted since.
         let hub = self.hub.read(cx);
         let next = std::iter::from_fn(|| from.pop()).find(|at| match at {
             At::Thread(thread) => hub.index.threads.contains_key(thread),
@@ -433,7 +409,6 @@ impl Shell {
         }
     }
 
-    /// The gateway is another one now, and what's open still listens to the one before.
     fn reopen(&mut self, cx: &mut Context<Self>) {
         let At::Thread(thread) = self.at else { return };
         let place = self.hub.read(cx).prefs.places.get(&thread).cloned();
@@ -508,8 +483,6 @@ impl Shell {
         }
     }
 
-    /// To the list or the dialog that's open, or else where `focus_main` puts it. This
-    /// doesn't take the keyboard from the conversation.
     fn point_top(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let field = match &self.over {
             None => return self.point_main(window, cx),
@@ -522,7 +495,6 @@ impl Shell {
         }
     }
 
-    /// The conversation is a window of its own, so it has to give the keyboard back.
     pub fn let_go_of_page(&self, cx: &App) {
         if let Some(page) = &self.page {
             page.read(cx).web().let_go();
@@ -532,7 +504,6 @@ impl Shell {
 
     fn next_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let waiting = sidebar::waiting(&self.hub.read(cx).index);
-        // Round and round, if you're already on one.
         let here = waiting
             .iter()
             .position(|thread| self.at == At::Thread(*thread));
@@ -543,7 +514,6 @@ impl Shell {
         }
     }
 
-    /// The conversation did, or the large view's page.
     pub fn page_said(
         &mut self,
         page: &Entity<page::Page>,
@@ -620,7 +590,6 @@ impl Shell {
                     cx.notify();
                 }
             }
-            // Whatever it was over before would stay lit.
             Said::Entered => window.defer(cx, |window, cx| {
                 let gone = MouseMoveEvent {
                     position: point(px(-1.), px(-1.)),
@@ -650,8 +619,6 @@ impl Shell {
         }
     }
 
-    /// Typing while the conversation has the keyboard goes to the composer, or to what's
-    /// open over it. Shortcuts work as they do anywhere.
     fn key_from_page(
         &mut self,
         key: &str,
@@ -660,8 +627,6 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.point_top(window, cx);
-        // Keys that come straight here would overtake those still on their way through the
-        // page, so it keeps the keyboard until you pause.
         self.taking_keys = cx.spawn_in(window, async move |shell, cx| {
             cx.background_executor().timer(PAUSE).await;
             let _ = shell.update(cx, |shell, cx| shell.let_go_of_page(cx));
@@ -677,7 +642,6 @@ impl Shell {
             key: name,
             key_char: typed,
         };
-        // Focus moves with the next frame, and the key has to land after that.
         window.on_next_frame(move |window, cx| {
             window.dispatch_keystroke(keystroke, cx);
         });
@@ -688,7 +652,6 @@ impl Shell {
         if let Some(thread) = meh_client::read_link(url) {
             return self.go(At::Thread(thread), window, cx);
         }
-        // A page or a plugin wrote it. Nothing but these may start another program.
         if ["https://", "http://", "mailto:"]
             .iter()
             .any(|scheme| url.starts_with(scheme))
@@ -719,7 +682,6 @@ impl Shell {
         self.toast("Asked the agent to fix it", None, cx);
     }
 
-    /// The bytes behind a block, fetched if they're still on its computer.
     fn with_block(
         &mut self,
         at: page::BlockRef,
@@ -805,7 +767,6 @@ impl Shell {
         .detach();
     }
 
-    /// An inline app's own request, checked and answered by the worker (IA4).
     fn app_called(
         &mut self,
         page: Entity<page::Page>,
@@ -865,7 +826,6 @@ impl Shell {
             )),
             _ => None,
         };
-        // Where a sign-in or an install is happening.
         let there = setup
             .and_then(|setup| setup.worker())
             .map(|worker| hub.device_name(worker));
@@ -880,7 +840,6 @@ impl Shell {
             .pr(px(8.))
             .bg(look.rail)
             .text_size(px(13.5))
-            // Setting something up fills the window, and has its own way out.
             .when(self.setup.is_none(), |bar| {
                 bar.child(
                     ui::icon_button(
@@ -960,7 +919,6 @@ impl Shell {
                     .child(words)
                     .tooltip(ui::tip(why, &self.holes))
             }))
-            // Hidden, not missed (NV3).
             .when(waiting > 0 && hidden, |top| {
                 top.child(
                     ui::button(
@@ -1008,7 +966,6 @@ impl Shell {
             })
     }
 
-    /// The daily note, or a question about a thread that's been left (R5, R6).
     fn render_note(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let look = look(cx);
         let hub = self.hub.read(cx);
@@ -1109,7 +1066,6 @@ impl Shell {
 
     fn render_new(&self, project: ProjectId, cx: &mut Context<Self>) -> AnyElement {
         let name = meh_client::project_name(&self.hub.read(cx).index, project);
-        // Right above the composer, which stays where every thread has it.
         div()
             .size_full()
             .flex()
@@ -1188,7 +1144,6 @@ impl Shell {
     fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let refused = matches!(self.hub.read(cx).status, Status::Refused(_));
         let (content, composer) = match self.at {
-            // Nothing else works until that's sorted out.
             _ if refused => (self.render_nothing(cx), false),
             At::Thread(thread) => (self.render_thread(thread, cx), true),
             At::New(project) => (self.render_new(project, cx), true),
@@ -1260,7 +1215,6 @@ impl Render for Shell {
             let page = self.page.as_ref().map(|page| page.read(cx).web().clone());
             let side = self.side.webs(cx);
             move |_: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
-                // After everything has been laid out, tooltips included.
                 window.defer(cx, move |window, _| {
                     let holes = holes.0.borrow();
                     if let Some(page) = page {
@@ -1277,8 +1231,6 @@ impl Render for Shell {
             let page_at = self.region.clone();
             move |_: Bounds<Pixels>, (): (), window: &mut Window, _: &mut App| {
                 names::tell(window, page_at.get());
-                // GPUI takes a tooltip down when the pointer moves, and a web view is
-                // another window, so going straight into one would leave it there.
                 window.on_mouse_event({
                     let away = away.clone();
                     move |_: &MouseExitEvent, _, _, cx| {
@@ -1357,7 +1309,6 @@ pub fn heading(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-/// Errors are written to go in the middle of a sentence. This makes one of it.
 pub fn sentence(why: &str) -> String {
     let mut letters = why.trim_end_matches('.').chars();
     let end = if why.ends_with(['?', '!']) { "" } else { "." };
@@ -1366,7 +1317,6 @@ pub fn sentence(why: &str) -> String {
     })
 }
 
-/// Which agent it is, in words. "Claude needs you", not "Claude Code needs you".
 pub fn agent_name(harness: meh_proto::profile::Harness) -> &'static str {
     match harness {
         meh_proto::profile::Harness::ClaudeCode => "Claude",
@@ -1386,7 +1336,6 @@ impl Shell {
         }
     }
 
-    /// The thread or project whose computer matters here, by name.
     pub fn worker_name(&self, cx: &App) -> Option<String> {
         self.worker(cx)
             .map(|worker| self.hub.read(cx).device_name(worker))

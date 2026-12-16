@@ -1,8 +1,3 @@
-//! Claude Code, through the Agent SDK in `sidecar/claude`.
-//!
-//! [`Translator`] is the whole mapping from the SDK's messages to meh's events,
-//! with no I/O. `tests/data/claude.jsonl` is a recording of a real conversation.
-
 use super::{Capabilities, Output};
 use meh_proto::{
     content::{Block, Data},
@@ -32,18 +27,12 @@ pub struct Translator {
     folder: PathBuf,
     in_turn: bool,
     interrupting: bool,
-    /// The text being written: Claude's message ID, the block in it, and ours.
-    /// One message can hold several texts, so Claude's ID alone isn't enough.
     writing: Option<(u64, MessageId)>,
     steps: HashMap<String, Step>,
-    /// Its to-do list, by the IDs it gives what's on it.
     tasks: BTreeMap<u64, PlanItem>,
-    /// What it calls to change that list, until the answer says which one it was.
     planning: HashMap<String, Value>,
-    /// Claude reports running totals for the session, not for each turn.
     total: Usage,
     readings: BTreeMap<String, Reading>,
-    /// The window that refused the last request, and when it resets.
     full: Option<(String, u64)>,
 }
 
@@ -67,13 +56,10 @@ impl Translator {
         self.in_turn
     }
 
-    /// The turn that ends next was stopped on purpose, so it isn't a failure.
     pub fn interrupting(&mut self) {
         self.interrupting = self.in_turn;
     }
 
-    /// Claude doesn't say when a turn starts. It's when we send something, or when
-    /// Claude carries on by itself after a background task.
     pub fn begin(&mut self) -> Vec<Output> {
         if std::mem::replace(&mut self.in_turn, true) {
             return vec![];
@@ -125,7 +111,6 @@ impl Translator {
         }
     }
 
-    /// Take in what a finished call did to the to-do list, if it was about that.
     fn planned(&mut self, message: &Value) -> Option<()> {
         let blocks = message["message"]["content"].as_array()?;
         let mut found = None;
@@ -157,7 +142,6 @@ impl Translator {
         (!items.is_empty()).then_some(Output::Event(EventKind::Plan { items }))
     }
 
-    /// A call that only keeps the agent's to-do list. `None` if it's any other.
     fn planning_call(&mut self, block: &Value) -> Option<Option<Output>> {
         let input = &block["input"];
         match block["name"].as_str()? {
@@ -172,7 +156,6 @@ impl Translator {
                 self.tasks = (0..).zip(items).collect();
                 Some(self.plan())
             }
-            // Which one it is comes with the answer.
             "TaskCreate" => {
                 if self
                     .tasks
@@ -235,7 +218,6 @@ impl Translator {
 
     fn said(&mut self, block: &Value, helper: Option<&str>, now_ms: u64) -> Option<Output> {
         match block["type"].as_str()? {
-            // Only the thread's own agent talks in its conversation (H2).
             "text" if helper.is_none() => {
                 let text = block["text"]
                     .as_str()
@@ -251,7 +233,6 @@ impl Translator {
             }
             "tool_use" => {
                 if let Some(plan) = self.planning_call(block) {
-                    // A helper's own list is part of its work.
                     return plan.filter(|_| helper.is_none());
                 }
                 let step = self.step(block, helper)?;
@@ -274,8 +255,6 @@ impl Translator {
             "WebSearch" => (StepKind::Search, input("query").to_owned()),
             "WebFetch" => (StepKind::Read, input("url").to_owned()),
             "Task" | "Agent" => (StepKind::Other, input("description").to_owned()),
-            // How Claude finds its own tools, which is nobody else's business. What
-            // meh's tools do is logged by meh.
             "ToolSearch" => return None,
             _ if name.starts_with("mcp__meh__") => return None,
             _ => {
@@ -298,7 +277,6 @@ impl Translator {
     fn step_done(&mut self, block: &Value, detail: &Value) -> Option<Output> {
         let mut step = self.steps.remove(block["tool_use_id"].as_str()?)?;
         if self.interrupting && block["is_error"] == true {
-            // It didn't fail, you stopped it. Claude is told you rejected it.
             return None;
         }
         step.status = match block["is_error"].as_bool() {
@@ -333,8 +311,6 @@ impl Translator {
     }
 
     fn limits(&mut self, info: &Value, now_ms: u64) -> Vec<Output> {
-        // `unifiedWindows` isn't in the SDK's types, so it may go away. The one
-        // window that is documented comes second, as the fallback.
         for (name, window) in info["unifiedWindows"].as_object().into_iter().flatten() {
             self.read_window(name, window, now_ms);
         }
@@ -377,7 +353,6 @@ impl Translator {
 
         let full = self.full.take().filter(|(_, at)| *at > now_ms);
         let stopped = std::mem::take(&mut self.interrupting);
-        // An API error can arrive as a "success" whose text is the error.
         let failed = result["is_error"] == true || result["subtype"] != "success";
         let mut out = vec![];
         let end = match full {
@@ -414,7 +389,6 @@ fn plan_status(status: &Value) -> PlanStatus {
     }
 }
 
-/// Which limit a window belongs to, and its name in "71% of 5-hour left".
 fn window_name(name: &str) -> (String, String) {
     let (window, model) = match name.strip_prefix("seven_day") {
         Some(model) => ("week", model.trim_start_matches('_')),
@@ -466,7 +440,6 @@ fn since(total: Usage, before: Usage) -> Usage {
     }
 }
 
-/// Claude's own tools return images in the Messages API's shape, not MCP's.
 fn read_block(item: &Value) -> Option<Block> {
     let source = &item["source"];
     if item["type"] == "image" && source["type"] == "base64" {
@@ -567,7 +540,6 @@ mod tests {
                 "Finished 637 5571",
                 "start",
                 "say ok",
-                // Not 641 and 5913, which are Claude's running totals.
                 "Finished 4 342",
             ]
         );
@@ -658,7 +630,6 @@ mod tests {
         helper["parent_tool_use_id"] = json!("t0");
         assert_eq!(claude.message(&helper, NOW), []);
 
-        // Newer models keep it one task at a time.
         let mut claude = Translator::new("/work");
         for (id, subject) in [("1", "Read"), ("2", "Fix")] {
             let create = json!({"subject": subject, "description": "..."});

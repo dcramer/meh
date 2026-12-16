@@ -1,6 +1,3 @@
-//! One thing from the conversation with room to spare: a picture, a file, an app (IA8).
-//! It's the conversation's own page showing only that, so an app has the same walls.
-
 use crate::{
     page::{BlockRef, Page, PageEvent},
     shell::Shell,
@@ -15,7 +12,6 @@ pub struct Large {
     page: Entity<Page>,
     pub bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub name: String,
-    /// It has the whole window, instead of the side panel.
     pub wide: bool,
     _said: Subscription,
 }

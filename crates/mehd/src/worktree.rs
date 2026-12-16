@@ -1,5 +1,3 @@
-//! Every thread works in its own git worktree, on its own branch (W2).
-
 use meh_link::{api::Commits, pairing::Bytes};
 use meh_proto::event::FileChange;
 use std::{
@@ -22,15 +20,12 @@ type Result<T> = std::result::Result<T, GitError>;
 pub struct Worktree {
     pub path: PathBuf,
     pub branch: String,
-    /// The commit it started from. See `since` for what "changes" are measured against.
     pub base: String,
 }
 
-/// What would be lost if the folder were deleted now (C1).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Unsaved {
     pub uncommitted: bool,
-    /// Commits on the branch that no remote has.
     pub unpushed: u32,
 }
 
@@ -40,10 +35,7 @@ impl Unsaved {
     }
 }
 
-/// Branches brought from other computers are remote-tracking ones, all under this
-/// name, such as `computers/gpu-01/fix-it`.
 pub const COMPUTERS: &str = "computers";
-/// Commits travel in a message, which can only be so big.
 const MOST_PACKED: usize = 32 * 1024 * 1024;
 
 fn git<S: AsRef<OsStr>>(dir: &Path, args: impl IntoIterator<Item = S>) -> Result<String> {
@@ -61,7 +53,6 @@ fn git_bytes<S: AsRef<OsStr>>(dir: &Path, args: impl IntoIterator<Item = S>) -> 
         .arg("-C")
         .arg(dir)
         .args(args)
-        // A prompt would hang mehd, which has no terminal to answer it from.
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C")
         .output()?;
@@ -74,7 +65,6 @@ fn git_bytes<S: AsRef<OsStr>>(dir: &Path, args: impl IntoIterator<Item = S>) -> 
     Ok(out.stdout)
 }
 
-/// `Fix token refresh race!` becomes `fix-token-refresh-race`.
 pub fn slug(title: &str) -> String {
     let mut out = String::new();
     for c in title.chars() {
@@ -95,8 +85,6 @@ pub fn slug(title: &str) -> String {
     }
 }
 
-/// Make a worktree under `root`, branched from `from`: the project's default
-/// branch, or the parent's branch for a subthread (H2).
 pub fn create(repo: &Path, root: &Path, title: &str, from: &str) -> Result<Worktree> {
     let base = git(
         repo,
@@ -142,8 +130,6 @@ pub fn create(repo: &Path, root: &Path, title: &str, from: &str) -> Result<Workt
     unreachable!("the loop only ends by returning")
 }
 
-/// The branch everyone's work goes into, as new as this computer knows it. `None`
-/// without a remote.
 fn mainline(dir: &Path) -> Option<String> {
     let remote = git(dir, ["rev-parse", "--abbrev-ref", "origin/HEAD"]).ok()?;
     let local = remote.trim_start_matches("origin/").to_owned();
@@ -155,12 +141,9 @@ fn is_ancestor(dir: &Path, older: &str, newer: &str) -> bool {
     git(dir, ["merge-base", "--is-ancestor", older, newer]).is_ok()
 }
 
-/// The commit a thread's own work comes after. It moves when the branch takes in newer
-/// work from the main one, or everything done there would look like the thread's.
 fn since(tree: &Worktree) -> String {
     let joined = || {
         let main = mainline(&tree.path)?;
-        // Along main's own line, so a branch that was merged into it keeps its changes.
         let missing = format!("HEAD..{main}");
         let args = ["rev-list", "--first-parent", &missing];
         let missing = git(&tree.path, args).ok()?;
@@ -172,7 +155,6 @@ fn since(tree: &Worktree) -> String {
     };
     let started = &tree.base;
     match joined() {
-        // A subthread starts from its parent's work, which isn't on main yet.
         Some(joined)
             if is_ancestor(&tree.path, started, &joined)
                 || !is_ancestor(&tree.path, started, "HEAD") =>
@@ -183,9 +165,7 @@ fn since(tree: &Worktree) -> String {
     }
 }
 
-/// Every file the thread has changed, committed or not.
 pub fn changes(tree: &Worktree) -> Result<Vec<FileChange>> {
-    // Without quoting, so names with accents or spaces come out as they are.
     let numstat = git(
         &tree.path,
         [
@@ -201,7 +181,6 @@ pub fn changes(tree: &Worktree) -> Result<Vec<FileChange>> {
         .lines()
         .filter_map(|line| {
             let mut parts = line.splitn(3, '\t');
-            // Binary files say `-` for both.
             let mut count = || parts.next().map(|n| n.parse().unwrap_or(0));
             let (added, removed) = (count()?, count()?);
             Some(FileChange {
@@ -239,7 +218,6 @@ fn untracked(tree: &Worktree) -> Result<Vec<String>> {
         .collect())
 }
 
-/// One file's changes, as git prints them.
 pub fn diff(tree: &Worktree, path: &str) -> Result<String> {
     let since = since(tree);
     let known = git(&tree.path, ["ls-files", "--error-unmatch", "--", path]).is_ok()
@@ -250,7 +228,6 @@ pub fn diff(tree: &Worktree, path: &str) -> Result<String> {
             ["diff", "--no-color", "--no-ext-diff", &since, "--", path],
         );
     }
-    // Git has never heard of it, so compare it with nothing. That exits with 1.
     let output = Command::new("git")
         .arg("-C")
         .arg(&tree.path)
@@ -267,7 +244,6 @@ pub fn diff(tree: &Worktree, path: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// Whether the thread has committed anything.
 pub fn has_commits(tree: &Worktree) -> Result<bool> {
     Ok(git(&tree.path, ["rev-parse", "HEAD"])? != tree.base)
 }
@@ -275,7 +251,6 @@ pub fn has_commits(tree: &Worktree) -> Result<bool> {
 pub fn unsaved(tree: &Worktree) -> Result<Unsaved> {
     let uncommitted = !git(&tree.path, ["status", "--porcelain"])?.is_empty();
     let range = format!("{}..HEAD", tree.base);
-    // Being on another of your computers isn't being pushed.
     let but = format!("--exclude={COMPUTERS}/*");
     let count = git(
         &tree.path,
@@ -290,21 +265,14 @@ pub fn unsaved(tree: &Worktree) -> Result<Unsaved> {
     })
 }
 
-/// Delete the folder. Git itself refuses if it holds uncommitted work; callers
-/// check [`unsaved`] first, because the branch may hold unpushed commits.
-/// The commit is kept under a name of our own, so the folder can be made again even
-/// if someone deletes the branch (C3).
 pub fn remove(repo: &Path, tree: &Worktree) -> Result<()> {
     git(&tree.path, ["update-ref", &kept(tree), "HEAD"])?;
     let args: [&OsStr; 3] = ["worktree".as_ref(), "remove".as_ref(), tree.path.as_ref()];
     git(repo, args).map(drop)
 }
 
-/// Delete the folder whatever is in it, for when the whole thread is deleted. The
-/// branch still stays.
 pub fn discard(repo: &Path, tree: &Worktree) -> Result<()> {
     let path = tree.path.as_ref();
-    // Nothing will ask for it back. There's often none.
     let _ = git(repo, ["update-ref", "-d", &kept(tree)]);
     let args: [&OsStr; 4] = [
         "worktree".as_ref(),
@@ -323,9 +291,7 @@ fn kept(tree: &Worktree) -> String {
     format!("refs/meh/{}", tree.branch.trim_start_matches("meh/"))
 }
 
-/// Make a removed folder again, as it was.
 pub fn restore(repo: &Path, tree: &Worktree) -> Result<()> {
-    // Git remembers folders that vanished without it knowing.
     git(repo, ["worktree", "prune"])?;
     let branch = format!("refs/heads/{}", tree.branch);
     let path: &OsStr = tree.path.as_ref();
@@ -352,7 +318,6 @@ pub fn restore(repo: &Path, tree: &Worktree) -> Result<()> {
     git(repo, args).map(drop)
 }
 
-/// What a thread has committed, for another computer.
 pub fn pack(tree: &Worktree) -> Result<Commits> {
     let branch = tree.branch.clone();
     let own = format!("refs/heads/{branch}");
@@ -362,7 +327,6 @@ pub fn pack(tree: &Worktree) -> Result<Commits> {
     )?;
     let theirs = "--remotes=origin";
     let new = git(&tree.path, ["rev-list", "--count", &own, "--not", theirs])?;
-    // Git refuses to make an empty one.
     let bundle = if new == "0" {
         vec![]
     } else {
@@ -383,7 +347,6 @@ pub fn pack(tree: &Worktree) -> Result<Commits> {
     })
 }
 
-/// Take in another computer's commits, as a branch if it's given a name.
 pub fn receive(repo: &Path, commits: &Commits, name: Option<&str>) -> Result<()> {
     let Commits {
         branch,
@@ -395,7 +358,6 @@ pub fn receive(repo: &Path, commits: &Commits, name: Option<&str>) -> Result<()>
     }
     let known = || git(repo, ["cat-file", "-e", &format!("{commit}^{{commit}}")]).is_ok();
     if !known() {
-        // The bundle builds on what the project's own remote has.
         let _ = git(repo, ["fetch", "--quiet", "origin"]);
     }
     if !known() && !bundle.0.is_empty() {
@@ -441,13 +403,10 @@ pub fn clone(remote: &str, to: &Path) -> Result<()> {
     git(Path::new("."), args).map(drop)
 }
 
-/// The repository's own folder, for a path anywhere inside it.
 pub fn top(path: &Path) -> Result<PathBuf> {
     git(path, ["rev-parse", "--show-toplevel"]).map(PathBuf::from)
 }
 
-/// Every device sees this, so a password or token in it is left out. Computers sign
-/// in to GitHub for themselves.
 pub fn remote(repo: &Path) -> Option<String> {
     let remote = git(repo, ["remote", "get-url", "origin"]).ok()?;
     let Some((scheme @ ("https" | "http"), rest)) = remote.split_once("://") else {
@@ -458,10 +417,7 @@ pub fn remote(repo: &Path) -> Option<String> {
     Some(format!("{scheme}://{host}/{path}"))
 }
 
-/// Where a new thread starts: the default branch, as new as it can be had without
-/// losing commits that are only here.
 pub fn start_point(repo: &Path) -> Result<String> {
-    // Best effort. Being offline mustn't stop anyone from working.
     let slow = "http.lowSpeedTime=10";
     let _ = git(
         repo,
@@ -478,7 +434,6 @@ pub fn start_point(repo: &Path) -> Result<String> {
     mainline(repo).map_or_else(|| git(repo, ["rev-parse", "HEAD"]), Ok)
 }
 
-/// Copy files git doesn't carry, such as `.env`. Ones that aren't there are skipped.
 pub fn copy(repo: &Path, tree: &Worktree, files: &[String]) -> std::io::Result<()> {
     for file in files {
         let relative = Path::new(file);
@@ -523,7 +478,6 @@ mod tests {
                 git(&repo.repo(), ["config", key, value]).unwrap();
             }
             commit(&repo.repo(), "README.md");
-            // Absolute, because git resolves a relative one from each worktree.
             let remote = repo.dir.join("remote.git");
             git(
                 &repo.repo(),
@@ -596,7 +550,6 @@ mod tests {
         assert_eq!(diff(&merges, "theirs.txt").unwrap(), "");
         assert_eq!(paths(&under), ["under.txt"], "not its parent's");
 
-        // Merged, it still shows what it did.
         fs::remove_file(merges.path.join("new.txt")).unwrap();
         git(
             &main,
@@ -656,7 +609,6 @@ mod tests {
             git(&there, ["config", key, value]).unwrap();
         }
         let parent = here.thread("Parent");
-        // Nothing of its own yet, so there's nothing to carry.
         let nothing = pack(&parent).unwrap();
         assert!(nothing.bundle.0.is_empty());
         receive(&there, &nothing, None).unwrap();
@@ -822,10 +774,8 @@ mod tests {
         let repo = Repo::new();
         let head = |rev: &str| git(&repo.repo(), ["rev-parse", rev]).unwrap();
         git(&repo.repo(), ["remote", "set-head", "origin", "main"]).unwrap();
-        // Commits that are only here count too.
         commit(&repo.repo(), "local.txt");
         assert_eq!(head(&start_point(&repo.repo()).unwrap()), head("main"));
-        // Someone else pushes something newer.
         let other = repo.dir.join("other");
         clone(repo.dir.join("remote.git").to_str().unwrap(), &other).unwrap();
         for (key, value) in [("user.name", "Test"), ("user.email", "test@example.com")] {

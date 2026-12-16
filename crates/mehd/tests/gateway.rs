@@ -1,6 +1,3 @@
-//! A gateway, a worker on "another computer", and apps, over real TLS on loopback.
-//! Only the agent is made up.
-
 use meh_link::{
     api::{FoundServer, Index, Moved, NewCode, News, StartThread, ThreadCommand, ThreadNews},
     client::{self, Client, ClientError, Paired, Stream},
@@ -36,7 +33,6 @@ use std::{
 };
 use tokio::{sync::mpsc, task::JoinHandle, time::timeout};
 
-/// Repeats what it's told, one turn per message.
 struct Echo(mpsc::UnboundedSender<Output>);
 
 impl Agent for Echo {
@@ -113,7 +109,6 @@ impl Launcher for Echoes {
     }
 }
 
-/// The same, with agents that can be missing.
 #[derive(Default)]
 struct Stocked(Mutex<install::Agents>);
 
@@ -146,7 +141,6 @@ impl Launcher for Stocked {
     }
 }
 
-/// Only agents you use are on a computer, and it remembers which (ON8).
 #[tokio::test]
 async fn a_computer_has_only_the_agents_you_use() {
     let dir = std::env::temp_dir().join(format!("meh-agents-{}", ThreadId::new(1)));
@@ -182,7 +176,6 @@ async fn a_computer_has_only_the_agents_you_use() {
     };
     assert_eq!(found(desk.look_for_accounts().await), [Harness::ClaudeCode]);
 
-    // One that's there from before doesn't count, and nobody asks it anything.
     launcher.install(Harness::Codex).await.unwrap();
     desk.show_agents();
     assert_eq!(desk.info().agents, ["Claude Code"]);
@@ -258,7 +251,6 @@ impl Net {
         Desk::new(own, Home(home), worker, launcher).unwrap()
     }
 
-    /// The gateway's own computer, which runs threads too.
     fn own_desk(&self) -> Desk {
         let desk = self.desk(self.gateway.id(), "own");
         tokio::spawn(link::stay_here(self.gateway.clone(), desk.clone()));
@@ -295,7 +287,6 @@ async fn soon<T>(what: impl Future<Output = T>) -> T {
         .expect("took too long")
 }
 
-/// Read news until the index satisfies `wanted`.
 async fn until(news: &mut Stream<News>, index: &mut Index, wanted: impl Fn(&Index) -> bool) {
     soon(async {
         while !wanted(index) {
@@ -313,7 +304,6 @@ async fn until(news: &mut Stream<News>, index: &mut Index, wanted: impl Fn(&Inde
     .await;
 }
 
-/// The numbers and texts that arrive until the log has been quiet for a turn.
 async fn turn(events: &mut Stream<ThreadNews>, seen: &mut Vec<u64>) -> String {
     let mut said = String::new();
     soon(async {
@@ -348,7 +338,6 @@ struct Remote {
     profile: ProfileId,
 }
 
-/// An app and a second computer, with a project and a profile on it.
 async fn remote() -> Remote {
     remote_in(Net::new().await).await
 }
@@ -398,7 +387,6 @@ async fn remote_in(net: Net) -> Remote {
     }
 }
 
-/// Change something shared, as the app does.
 async fn change(app: &Client, ops: impl IntoIterator<Item = Op>) {
     let index: Index = app.get("/v1/index").await.unwrap();
     let newest = index.newest.unwrap();
@@ -453,7 +441,6 @@ impl Remote {
         };
         let id: ThreadId = self.app.post("/v1/threads", &start).await.unwrap();
         assert_eq!(id, start.id);
-        // An app that lost the reply asks again.
         assert_eq!(
             self.app
                 .post::<ThreadId>("/v1/threads", &start)
@@ -494,7 +481,6 @@ async fn a_thread_on_another_computer_from_start_to_catching_up() {
     .await;
     assert_eq!(index.threads[&thread].worker, remote.worker);
 
-    // The laptop sleeps, and more happens meanwhile.
     drop(events);
     remote.send(thread, "three").await.unwrap();
     let last = *seen.last().unwrap();
@@ -505,14 +491,12 @@ async fn a_thread_on_another_computer_from_start_to_catching_up() {
         .unwrap();
     assert_eq!(turn(&mut events, &mut seen).await, "three");
 
-    // The worker's network drops while this app is watching.
     remote.link.abort();
     let offline = |index: &Index| !index.workers[&remote.worker].online;
     until(&mut news, &mut index, offline).await;
     let refused = remote.send(thread, "lost").await.unwrap_err();
     assert_eq!(refused.to_string(), "gpu-01 is offline");
     assert!(index.threads.contains_key(&thread), "still listed");
-    // It carries on by itself, and nothing it did is missed once it's back.
     let content = vec![Block::text("four")];
     remote
         .desk
@@ -552,7 +536,6 @@ async fn a_removed_computer_is_cut_off_at_once() {
         !index.state.devices.contains_key(&remote.worker) && index.threads.is_empty()
     })
     .await;
-    // Its open stream ends, and its key no longer gets it a token.
     soon(async { while own.next().await.is_ok() {} }).await;
     let refused = remote.client.get::<Index>("/v1/index").await.unwrap_err();
     assert!(
@@ -583,7 +566,6 @@ async fn a_thread_is_only_open_while_an_app_shows_it() {
     open(true).await;
     while stream.next().await.unwrap() != ThreadNews::CaughtUp {}
     drop(stream);
-    // Nothing happens in it that would tell the gateway.
     open(false).await;
 }
 
@@ -611,7 +593,6 @@ async fn a_gateway_that_moves_is_found_again() {
         move |addresses| drop(tell.send(addresses)),
     ));
 
-    // It gets another address, and says so while the old one still works.
     let new = http::serve(net.gateway.clone(), &["127.0.0.1:0".parse().unwrap()])
         .await
         .unwrap()[0]
@@ -627,7 +608,6 @@ async fn a_gateway_that_moves_is_found_again() {
     assert_eq!(known, [net.address.clone(), new.clone()]);
     first.abort();
 
-    // The old one is gone by the next start.
     let nowhere = "127.0.0.1:1".to_owned();
     let addresses = vec![nowhere.clone(), new.clone()];
     let client = Client::new(
@@ -675,7 +655,6 @@ async fn computers_with_one_name_are_told_apart() {
         .map(|d| (d.kind, d.name.as_str()))
         .collect();
     names.sort_by_key(|(kind, name)| (*kind == DeviceKind::App, *name));
-    // An app has its computer's name, and says that it's an app.
     let expected = [
         (DeviceKind::Computer, "atlas"),
         (DeviceKind::Computer, "atlas 2"),
@@ -748,14 +727,12 @@ async fn strangers_get_nothing() {
     let again = client::pair(&net.address, &right, false, introduction("z")).await;
     assert!(again.is_err(), "a code works once");
 
-    // Knowing about a device isn't being it.
     let thief = Client::new(paired.clone(), DeviceKey::generate()).unwrap();
     let refused = thief.get::<Index>("/v1/index").await.unwrap_err();
     assert!(
         matches!(refused, ClientError::Refused { status: 403, .. }),
         "{refused}"
     );
-    // Another gateway at the same address.
     let other = Paired {
         certificate: Bytes(vec![0; 32]),
         ..paired
@@ -790,7 +767,6 @@ fn git(folder: &std::path::Path, line: &str) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
-/// Everything said to a thread's agent so far.
 fn told(desk: &Desk, thread: ThreadId) -> String {
     let events = desk.worker().after(thread, 0, 1000).unwrap();
     events
@@ -809,7 +785,6 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         remote.net.gateway.clone(),
     );
     tokio::spawn(there.clone().follow());
-    // Two clones of one remote, as two computers would have.
     let origin = remote.net.dir.join("origin.git");
     git(&remote.net.dir, "clone -q --bare repo origin.git");
     git(&remote.net.dir, "clone -q origin.git own-repo");
@@ -852,7 +827,6 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     let checkout = json!({"do": "checkout", "project": remote.project, "path": path});
     remote.app.post::<Value>(&own, &checkout).await.unwrap();
     soon(ready).await;
-    // Neither was told the remote, but a checkout has it.
     let origin = Some(origin.display().to_string());
     soon(async {
         while gateway.index().state.projects[&remote.project].remote != origin {
@@ -932,13 +906,11 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         "it starts from the parent's commits"
     );
 
-    // It may be over by the time it's asked, or come later as a message.
     tokio::spawn(here.clone().watch_waits());
     let waited = use_tool("wait", json!({"for": "threads", "threads": [child]}))
         .await
         .unwrap();
     let waited = if waited.contains("End your turn now") {
-        // Its agent repeats what it hears.
         let said = || here.worker().last_message(parent).unwrap().unwrap();
         soon(async {
             while !said().contains("You were waiting for \"Train it\".") {
@@ -956,7 +928,6 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         ),
         "{waited}"
     );
-    // It does some work, then finishes another turn while the parent is idle.
     std::fs::write(its.join("model"), "weights").unwrap();
     git(
         &its,
@@ -998,7 +969,6 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         "{list}"
     );
 
-    // A child goes along when its parent is archived, even if it was away then.
     remote.link.abort();
     soon(async {
         while gateway.index().workers[&remote.worker].online {
@@ -1032,7 +1002,6 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     })
     .await;
 
-    // And it comes back, and goes for good, with it.
     let path = format!("/v1/threads/{parent}");
     remote
         .app
@@ -1086,7 +1055,6 @@ async fn a_computer_refuses_profiles_that_may_not_run_there() {
         refused(Where::Anywhere).await,
         "Codex only runs on work computers"
     );
-    // Even if a gateway were to ask for it anyway.
     let own = Where::Computer { id: remote.worker };
     let settled = async {
         while remote.desk.state().profiles[&remote.profile]
@@ -1126,8 +1094,6 @@ async fn a_computer_refuses_profiles_that_may_not_run_there() {
     assert_eq!(refused(own).await, "gpu-01 is reserved for other profiles");
 }
 
-/// The gateway keeps a key for as long as its profile is there, and every computer that may
-/// run it can. None of them writes it down.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_key_typed_once_works_on_every_computer() {
     let remote = remote().await;
@@ -1168,7 +1134,6 @@ async fn a_key_typed_once_works_on_every_computer() {
     until(&mut news, &mut index, has(remote.worker)).await;
     assert!(kept("sk-good-4f2a"));
 
-    // This one joins later, and nobody signs in there.
     let own = remote.net.own_desk();
     until(&mut news, &mut index, has(own.own())).await;
 
@@ -1181,7 +1146,6 @@ async fn a_key_typed_once_works_on_every_computer() {
     limited(None);
     until(&mut news, &mut index, has(own.own())).await;
 
-    // The app asks for a secret as it adds the server, so it may come first.
     let secret = json!({"name": "TOKEN", "value": "hush"});
     let path = format!("/v1/projects/{}/secrets", remote.project);
     remote.app.post::<()>(&path, &secret).await.unwrap();
@@ -1196,7 +1160,6 @@ async fn a_key_typed_once_works_on_every_computer() {
         args: vec![],
         secrets: vec!["TOKEN".to_owned()],
     };
-    // An agent has this computer's shell, so a computer can't add one (AU4).
     let refused = gateway.set(docs(Some(server.clone()))).unwrap_err();
     assert!(refused.to_string().contains("app"), "{refused}");
     change(&remote.app, [docs(Some(server))]).await;
@@ -1224,7 +1187,6 @@ async fn a_key_typed_once_works_on_every_computer() {
     assert!(!kept("sk-good-4f2a") && !kept("hush"));
 }
 
-/// OpenAI's side of "Sign in with ChatGPT", as its docs describe it.
 mod openai {
     use aws_lc_rs::{
         rand::SystemRandom,
@@ -1246,14 +1208,12 @@ mod openai {
     pub struct OpenAi {
         pub at: String,
         key: Arc<KeyPair>,
-        /// Not one of those it publishes.
         strange: Arc<KeyPair>,
         pub how: Arc<Mutex<How>>,
     }
 
     #[derive(Default)]
     pub struct How {
-        /// What the browser's page was asked, for the exchange to check.
         pub asked: Fields,
         pub subject: String,
         pub forged: bool,
@@ -1294,7 +1254,6 @@ mod openai {
             openai
         }
 
-        /// What the browser would come back with, once the person said yes.
         pub fn approve(&self, url: &str) -> String {
             let (page, query) = url.split_once('?').unwrap();
             assert_eq!(page, format!("{}/authorize", self.at));
@@ -1318,7 +1277,6 @@ mod openai {
     }
 
     async fn keys(State(openai): State<OpenAi>) -> Json<Value> {
-        // PKCS #1: a sequence of the modulus, after a zero, and the exponent.
         let der = openai.key.public_key().as_ref();
         let n = URL_SAFE_NO_PAD.encode(&der[9..265]);
         Json(json!({"keys": [{"kty": "RSA", "kid": "k1", "n": n, "e": "AQAB"}]}))
@@ -1332,7 +1290,6 @@ mod openai {
             return no("invalid_client");
         }
         if sent["grant_type"] == "refresh_token" {
-            // Used once, and then replaced.
             if how.over || how.refresh.as_ref() != Some(&sent["refresh_token"]) {
                 return no("invalid_grant");
             }
@@ -1380,7 +1337,6 @@ mod openai {
         } else {
             "openid email chatgpt.tokens.use.direct"
         };
-        // The first ends soon, so it's due for renewal at once.
         let lasts = if number == 1 { 600 } else { 3600 };
         let id_token = format!("{message}.{}", URL_SAFE_NO_PAD.encode(signature));
         (
@@ -1399,7 +1355,6 @@ mod openai {
     }
 }
 
-/// You sign in once. Every computer can use it, and none of them can keep it.
 #[tokio::test(flavor = "multi_thread")]
 async fn chatgpt_is_signed_in_to_once_for_every_computer() {
     let openai = openai::OpenAi::start().await;
@@ -1501,7 +1456,6 @@ async fn chatgpt_is_signed_in_to_once_for_every_computer() {
         assert_eq!(String::from_utf8_lossy(&written.stdout), "", "{computer}");
     }
 
-    // Disconnected in ChatGPT's settings.
     let file = remote.net.dir.join("atlas/secrets.json");
     let kept = std::fs::read_to_string(&file).unwrap();
     assert!(kept.contains("refresh-2") && !kept.contains("refresh-1"));

@@ -1,8 +1,3 @@
-//! Does what gateways ask of this computer, and tells them what happens here.
-//!
-//! A gateway in the same process and one across the network use exactly this, so
-//! there's one way for things to work, not two (GW1).
-
 use crate::{
     adapter::{Launcher, SignIn},
     connectors::{self, Connectors, Serving, Source},
@@ -54,7 +49,6 @@ use std::{
 use tokio::sync::{Notify, broadcast, mpsc, oneshot};
 use tracing::{Instrument, Span, field::Empty};
 
-/// Everything mehd keeps, under `~/.meh`.
 #[derive(Clone, Debug)]
 pub struct Home(pub PathBuf);
 
@@ -70,11 +64,9 @@ impl Home {
     }
 }
 
-/// A settings folder an agent can be signed in from, and who was last found there.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Place {
     harness: Harness,
-    /// `None` for the agent's usual one.
     folder: Option<PathBuf>,
     account: Option<Account>,
     models: Vec<Model>,
@@ -91,22 +83,17 @@ struct Inner {
     worker: Worker,
     launcher: Arc<dyn Launcher>,
     updates: Updates,
-    /// Keys and secrets from the gateway, which keeps them.
     lent: Mutex<Lent>,
     held: Mutex<Held>,
     reports: broadcast::Sender<Report>,
     terminals: Terminals,
-    /// What each gateway's apps have on screen.
     watched: Mutex<Vec<Weak<Mutex<HashSet<ThreadId>>>>>,
-    /// Links to gateways, for asking them things.
     gateways: Mutex<Vec<mpsc::WeakSender<Report>>>,
     asked: Mutex<Asked>,
     untold: tokio::sync::Mutex<()>,
-    /// Which agents are used here may have changed.
     agents: Notify,
 }
 
-/// Questions the gateway hasn't answered yet.
 #[derive(Default)]
 struct Asked {
     last: u64,
@@ -118,10 +105,7 @@ struct Held {
     info: WorkerInfo,
     checkouts: BTreeMap<ProjectId, PathBuf>,
     places: Vec<Place>,
-    /// Agents that were used here once, or turned off. Any other is used if there's a
-    /// sign-in for it.
     chosen: BTreeMap<Harness, bool>,
-    /// What's wrong here besides the agents.
     trouble: Vec<String>,
 }
 
@@ -249,11 +233,9 @@ impl Desk {
     }
 
     pub fn report(&self, report: Report) {
-        // Nobody listening means no gateway is connected. They catch up later.
         let _ = self.0.reports.send(report);
     }
 
-    /// Whether any app has this thread open (R5).
     pub fn is_open(&self, thread: ThreadId) -> bool {
         let all = self.0.watched.lock().unwrap();
         all.iter()
@@ -261,7 +243,6 @@ impl Desk {
             .any(|set| set.lock().unwrap().contains(&thread))
     }
 
-    /// Whether a gateway is connected right now.
     pub fn is_linked(&self) -> bool {
         self.0
             .watched
@@ -271,7 +252,6 @@ impl Desk {
             .any(|session| session.strong_count() > 0)
     }
 
-    /// A gateway this computer is linked to right now.
     pub fn gateway(&self) -> Option<mpsc::Sender<Report>> {
         let gateways = self.0.gateways.lock().unwrap();
         gateways
@@ -280,7 +260,6 @@ impl Desk {
             .find(|gateway| !gateway.is_closed())
     }
 
-    /// Number a question, and say where its answer goes.
     pub fn expect(&self, reply: oneshot::Sender<Answer>) -> u64 {
         let mut asked = self.0.asked.lock().unwrap();
         asked.last += 1;
@@ -289,7 +268,6 @@ impl Desk {
         ask
     }
 
-    /// Pass on an answer, or give up on it.
     pub fn answered(&self, ask: u64, result: Option<Answer>) {
         let reply = self.0.asked.lock().unwrap().waiting.remove(&ask);
         if let (Some(reply), Some(result)) = (reply, result) {
@@ -309,8 +287,6 @@ impl Desk {
         })
     }
 
-    /// Serve one gateway's link. Reports come out of the receiver, starting with
-    /// everything as it is now.
     pub fn open(&self) -> (Session, mpsc::Receiver<Report>) {
         let (out, received) = mpsc::channel(256);
         let watched = Arc::<Mutex<HashSet<ThreadId>>>::default();
@@ -355,8 +331,6 @@ impl Desk {
             let reports = tokio::select! {
                 update = updates.recv() => match update {
                     Ok(update) => self.describe(update, watched),
-                    // Some were missed. Saying hello again makes the gateway catch
-                    // up on everything.
                     Err(broadcast::error::RecvError::Lagged(_)) => { say_hello = true; vec![] }
                     Err(broadcast::error::RecvError::Closed) => return Ok(()),
                 },
@@ -411,9 +385,6 @@ impl Desk {
         }
     }
 
-    // Projects.
-
-    /// Where a project is on this computer, cloning it if it isn't (NT7).
     async fn checkout(&self, project: ProjectId) -> Result<PathBuf, String> {
         let (known, name, remote) = {
             let held = self.0.held.lock().unwrap();
@@ -450,7 +421,6 @@ impl Desk {
         Ok(())
     }
 
-    /// WR9 and WR10. The gateway checks too, but it's this computer that's reserved.
     fn may_run(&self, profile: ProfileId) -> Result<(), String> {
         let held = self.0.held.lock().unwrap();
         let profile = held.state.profiles.get(&profile).ok_or("no such profile")?;
@@ -462,7 +432,6 @@ impl Desk {
         place::may_run(own, &held.info.tags, profile)
     }
 
-    /// `from` is where to branch from if the parent is on another computer.
     pub async fn start(
         &self,
         start: StartThread,
@@ -481,12 +450,10 @@ impl Desk {
         if let Some(harness) = self.0.launcher.harness(start.profile)
             && self.0.launcher.agents().is_some()
         {
-            // Its first turn waits for it, if it was turned off here.
             self.use_agent(harness, true);
         }
         let repo = self.checkout(start.project).await?;
         let at = repo.clone();
-        // From what the parent has committed so far (H2).
         let from = match (start.parent.map(|parent| self.0.worker.local(parent)), from) {
             (Some(Ok(parent)), _) => parent.worktree.branch,
             (Some(Err(_)), Some(commits)) => {
@@ -535,9 +502,6 @@ impl Desk {
         self.set_info(|info| info.branches = branches);
     }
 
-    // Accounts.
-
-    /// Ask every agent who's signed in. Slow, because it starts them.
     pub async fn look_for_accounts(&self) -> Vec<FoundAccount> {
         let mut places = {
             let held = self.0.held.lock().unwrap();
@@ -556,7 +520,6 @@ impl Desk {
             };
             match self.0.launcher.inspect(place.harness, &sign_in).await {
                 Ok((account, models)) => (place.account, place.models) = (account, models),
-                // Keep what was known: failing to ask isn't being signed out.
                 Err(error) => tracing::warn!(
                     "exception.message" = %error,
                     "gen_ai.agent.name" = place.harness.name(),
@@ -566,7 +529,6 @@ impl Desk {
         }
         let mut held = self.0.held.lock().unwrap();
         for place in &places {
-            // Asking took a while, and a sign-in may have added a folder meanwhile.
             let same =
                 |held: &&mut Place| held.harness == place.harness && held.folder == place.folder;
             if let Some(held) = held.places.iter_mut().find(same) {
@@ -579,8 +541,6 @@ impl Desk {
         );
         self.match_up(&mut held);
         let found = places.into_iter().filter_map(|place| {
-            // An API key already in the agent's own settings has no name to match a
-            // profile by. Adding it as a profile means typing it once.
             let account = place.account?;
             if matches!(account, Account::ApiKey { .. }) {
                 return None;
@@ -594,7 +554,6 @@ impl Desk {
         found.collect()
     }
 
-    /// The agents to have here: what you said, or else whichever has a sign-in.
     pub fn used_agents(&self) -> BTreeSet<Harness> {
         self.used(&self.0.held.lock().unwrap())
     }
@@ -602,7 +561,6 @@ impl Desk {
     fn used(&self, held: &Held) -> BTreeSet<Harness> {
         let signed_in = |of: Harness| {
             let place = |place: &Place| place.harness == of && place.account.is_some();
-            // What the gateway lends works here without anybody signing in.
             let lent = |profile: &Profile| {
                 profile.harness == of
                     && key_of(profile).is_some()
@@ -621,7 +579,6 @@ impl Desk {
         Harness::ALL.into_iter().filter(used).collect()
     }
 
-    /// From now on, have this agent here or don't.
     pub fn use_agent(&self, harness: Harness, on: bool) {
         let mut held = self.0.held.lock().unwrap();
         if held.chosen.insert(harness, on) != Some(on) {
@@ -632,7 +589,6 @@ impl Desk {
         self.0.agents.notify_one();
     }
 
-    /// Being signed out for a while is no reason to remove it, so using it once counts.
     pub fn used_agent(&self, harness: Harness) {
         let mut held = self.0.held.lock().unwrap();
         if held.chosen.contains_key(&harness) {
@@ -643,7 +599,6 @@ impl Desk {
         log_error("couldn't save which agents are used", saved);
     }
 
-    /// Returns once it's installed, which can take a minute the first time.
     async fn need_agent(&self, harness: Harness) -> Result<(), String> {
         self.use_agent(harness, true);
         self.0.launcher.install(harness).await
@@ -653,7 +608,6 @@ impl Desk {
         self.0.agents.notified().await;
     }
 
-    /// Whether a thread's agent is in the middle of something here.
     pub fn is_working(&self, harness: Harness) -> bool {
         let all = self.0.worker.all().unwrap_or_default();
         all.values().any(|(_, summary)| {
@@ -661,7 +615,6 @@ impl Desk {
         })
     }
 
-    /// Say again which agents are here, and what's wrong.
     pub fn show_agents(&self) {
         self.match_up(&mut self.0.held.lock().unwrap());
     }
@@ -676,7 +629,6 @@ impl Desk {
         self.match_up(&mut held);
     }
 
-    /// How a profile signs in here, or `None` if it isn't signed in (PF2, PF3).
     fn sign_in(&self, places: &[Place], profile: &Profile) -> Option<SignIn> {
         if let Some(name) = key_of(profile) {
             let lent = self.0.lent.lock().unwrap().0.get(&name)?.clone();
@@ -685,7 +637,6 @@ impl Desk {
             } else {
                 (Some(lent), None)
             };
-            // Its own folder, or the agent would prefer a subscription it finds.
             return Some(SignIn {
                 home: Some(self.0.home.accounts().join(name)),
                 api_key,
@@ -705,7 +656,6 @@ impl Desk {
         })
     }
 
-    /// Work out which shared projects and profiles this computer has, and say so.
     fn match_up(&self, held: &mut Held) {
         let mut profiles = BTreeSet::new();
         for (id, profile) in &held.state.profiles {
@@ -742,7 +692,6 @@ impl Desk {
                     .collect()
             };
             info.agents = names(&agents.installed);
-            // One that failed is still on its way.
             let coming = used.difference(&agents.installed).copied().collect();
             info.installing = Some(names(&coming));
             let failed = agents.failed.iter().filter(|(of, _)| used.contains(of));
@@ -768,7 +717,6 @@ impl Desk {
         self.0.agents.notify_one();
     }
 
-    /// Change what this computer says about itself.
     pub fn set_info(&self, change: impl FnOnce(&mut WorkerInfo)) {
         let mut held = self.0.held.lock().unwrap();
         let mut info = held.info.clone();
@@ -792,7 +740,6 @@ impl Desk {
         held.state = state;
         self.match_up(&mut held);
         self.0.agents.notify_one();
-        // A project added on another computer may already be checked out here.
         let missing: Vec<_> = held
             .state
             .projects
@@ -824,8 +771,6 @@ impl Desk {
         });
     }
 
-    // Orders.
-
     async fn thread(
         &self,
         thread: ThreadId,
@@ -852,7 +797,6 @@ impl Desk {
             ThreadCommand::Restore => worker.restore(thread).await,
             ThreadCommand::Keep => self.keep(thread),
             ThreadCommand::Delete => match worker.delete(thread).await {
-                // Already gone is what was asked for.
                 Err(_) if worker.summary(thread).is_err() => {
                     self.report(Report::ThreadGone { thread });
                     Ok(())
@@ -884,7 +828,6 @@ impl Desk {
         done.map(|()| Value::Null).map_err(say)
     }
 
-    /// Subthreads go along with their parent (R4).
     pub async fn archive(&self, thread: ThreadId, why: Archived) -> Result<(), WorkerError> {
         self.0.worker.archive(thread, why).await?;
         self.0.proxy.forget(thread);
@@ -897,7 +840,6 @@ impl Desk {
         Ok(())
     }
 
-    /// Everything under a thread, however deep.
     pub fn family(&self, thread: ThreadId) -> Result<Vec<ThreadId>, WorkerError> {
         let all = self.0.worker.all()?;
         let mut found = vec![thread];
@@ -944,7 +886,6 @@ impl Desk {
             WorkerCommand::UseAgent { harness, on } => {
                 self.use_agent(harness, on);
                 if on {
-                    // Now, and not after whatever else is being installed.
                     let desk = self.clone();
                     tokio::spawn(async move { desk.0.launcher.install(harness).await });
                 }
@@ -958,8 +899,6 @@ impl Desk {
                 let command = "gh auth login --hostname github.com --git-protocol https --web";
                 let command: Vec<_> = command.split(' ').map(str::to_owned).collect();
                 let folder = home_folder();
-                // It would ask things in the terminal, which nobody may be looking at. The
-                // browser is on another computer.
                 let quietly = ["GH_PROMPT_DISABLED", "GH_NO_UPDATE_NOTIFIER"];
                 let quietly = quietly.map(|name| (name.to_owned(), "1".to_owned()));
                 let start = Start {
@@ -1009,13 +948,11 @@ impl Desk {
         }))
     }
 
-    /// Codex's own list, which is all it can tell about a plan without using it.
     async fn try_chatgpt(&self, account: Account, lent: Lent) -> Answer {
         let Account::ChatGpt { id, .. } = &account else {
             return Err("that isn't a ChatGPT plan".to_owned());
         };
         let name = chatgpt_name(id);
-        // The next time the gateway lends, this goes unless a profile uses it by then.
         self.0.lent.lock().unwrap().0.extend(lent.0);
         let home = self.0.home.accounts().join(&name);
         std::fs::create_dir_all(&home).map_err(say)?;
@@ -1035,18 +972,15 @@ impl Desk {
     }
 
     pub fn chatgpt_token(&self, name: &str) -> Option<String> {
-        // Only these. An API key or a server's secret has no reason to be asked for.
         let lent = self.0.lent.lock().unwrap();
         is_chatgpt(name).then(|| lent.0.get(name).cloned())?
     }
 
-    /// Run the agent's own sign-in, which is the only thing that ever sees it (M4).
     async fn begin_sign_in(&self, harness: Harness) -> Result<String, String> {
         let agents = self.0.launcher.agents();
         let is_new = agents.is_some_and(|agents| !agents.installed.contains(&harness));
         self.need_agent(harness).await?;
         if is_new {
-            // It may be signed in already, which nobody could ask it until now.
             self.look_for_accounts().await;
         }
         let id = format!("sign-in-{}", now_ms());
@@ -1065,7 +999,6 @@ impl Desk {
         let folder = if signed_out {
             None
         } else {
-            // Its own folder, so the account already here stays signed in (PF4).
             let name = format!(
                 "{}-{}",
                 key_name(harness, "").trim_end_matches("-key-"),
@@ -1238,7 +1171,6 @@ impl Desk {
         Ok(report)
     }
 
-    /// Keep a reading now and then, to draw how a limit was used up (US3).
     fn remember(&self, profile: ProfileId, new: &[Reading]) -> Result<(), WorkerError> {
         const APART_MS: u64 = 15 * 60 * 1000;
         const KEPT_MS: u64 = 30 * 24 * 60 * 60 * 1000;
@@ -1259,7 +1191,6 @@ impl Desk {
         Ok(())
     }
 
-    /// What an agent calls one of its models, or the ID until it has said.
     pub fn model_name(&self, harness: Harness, id: &str) -> String {
         let held = self.0.held.lock().unwrap();
         let mut its = held.places.iter().filter(|place| place.harness == harness);
@@ -1303,8 +1234,6 @@ pub fn home_folder() -> PathBuf {
     std::env::home_dir().unwrap_or_default()
 }
 
-/// Git repositories in the home folder, a few levels down, skipping hidden folders
-/// and what's inside each repository.
 pub fn find_repositories(under: &Path) -> Vec<FoundRepository> {
     const DEPTH: usize = 4;
     const MOST: usize = 500;
@@ -1335,7 +1264,6 @@ pub fn find_repositories(under: &Path) -> Vec<FoundRepository> {
         for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
             let name = entry.file_name();
             let skip = name.as_encoded_bytes().starts_with(b".") || name == "node_modules";
-            // Not through links, which could go in circles.
             if !skip && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                 folders.push((entry.path(), depth + 1));
             }
@@ -1349,7 +1277,6 @@ pub fn find_repositories(under: &Path) -> Vec<FoundRepository> {
     found
 }
 
-/// Git writes these files when you commit, switch branches, fetch or stage.
 fn touched(repo: &Path) -> u64 {
     let changed = |name: &str| {
         std::fs::metadata(repo.join(".git").join(name))
@@ -1365,12 +1292,10 @@ fn touched(repo: &Path) -> u64 {
     since.map_or(0, |since| since.as_millis() as u64)
 }
 
-/// Whether an event is worth a notification (NY1, NY3).
 fn alert(kind: &EventKind, summary: &Summary) -> Option<(Why, String)> {
     let title = &summary.title;
     match kind {
         EventKind::Asked { question, .. } => Some((Why::NeedsYou, question.clone())),
-        // Its parent hears about these, so you don't have to.
         _ if summary.parent.is_some() => None,
         EventKind::TurnFinished {
             end: TurnEnd::Failed { error },
@@ -1384,7 +1309,6 @@ fn alert(kind: &EventKind, summary: &Summary) -> Option<(Why, String)> {
     }
 }
 
-/// One gateway's link.
 #[derive(Clone)]
 pub struct Session {
     desk: Desk,
@@ -1393,8 +1317,6 @@ pub struct Session {
 }
 
 impl Session {
-    /// Carry out an order and report the answer. Orders are begun in the order they
-    /// arrive, and slow ones don't hold up the rest.
     pub async fn take(&self, order: Order) {
         let id = order.id;
         let session = self.clone();
@@ -1409,9 +1331,6 @@ impl Session {
             }
             .instrument(span),
         );
-        // A thread's commands join its queue the first time they're polled, so doing
-        // that here, before taking the next order, is what keeps two messages in
-        // the order they were sent.
         let first = std::future::poll_fn(|context| Poll::Ready(work.as_mut().poll(context))).await;
         match first {
             Poll::Ready(result) => self.answer(id, result).await,
@@ -1422,7 +1341,6 @@ impl Session {
         }
     }
 
-    /// Answer an order this version can't read.
     pub async fn refuse(&self, order: &Value) {
         if let Some(id) = order["id"].as_u64() {
             self.answer(
@@ -1434,7 +1352,6 @@ impl Session {
     }
 
     async fn answer(&self, order: u64, result: Answer) {
-        // Closed means the link is gone, and the gateway has already given up on it.
         let _ = self.out.send(Report::Answer { order, result }).await;
     }
 
@@ -1462,7 +1379,6 @@ impl Session {
                 moving::take_over(desk, &to, &database, &secrets)?;
                 Ok(Value::Null)
             }
-            // Heard before it gets here, by whatever keeps the link.
             What::Moved { .. } => Ok(Value::Null),
             What::Start { start, from } => pin!(desk.start(*start, from, order.device)).await,
             What::Thread { thread, command } => desk.thread(thread, command, order.device).await,
@@ -1514,7 +1430,6 @@ impl Session {
     }
 }
 
-/// The span of carrying out an order, if somebody is tracing what led to it.
 fn asked(order: &Order) -> Span {
     if order.traceparent.is_none() {
         return Span::none();
@@ -1533,14 +1448,12 @@ fn asked(order: &Order) -> Span {
     )
 }
 
-/// For things that happen on their own, with nobody to tell but the log.
 pub fn log_error<T>(what: &str, result: Result<T, impl std::fmt::Display>) -> Option<T> {
     result
         .map_err(|error| tracing::error!("exception.message" = %error, "{what}"))
         .ok()
 }
 
-/// A new thread's ID, for threads started here.
 pub fn new_thread() -> ThreadId {
     ThreadId::new(now_ms())
 }

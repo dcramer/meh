@@ -1,5 +1,3 @@
-//! JSON-RPC over lines of JSON, which is how mehd talks to its agents.
-
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -11,11 +9,8 @@ use tokio::{
     sync::{mpsc, oneshot},
 };
 
-/// JSON-RPC's code for a problem that has none of its own.
 pub const INTERNAL: i64 = -32603;
 
-/// Put what an agent or an MCP server says on stderr in the log, under its name. Needs a
-/// runtime, and `stderr` to be piped.
 pub fn log_errors(name: &str, child: &mut Child) {
     let Some(stderr) = child.stderr.take() else {
         return;
@@ -24,8 +19,6 @@ pub fn log_errors(name: &str, child: &mut Child) {
     tokio::spawn(async move {
         let mut reader = BufReader::new(stderr);
         let mut line = vec![];
-        // Not `lines()`, which stops at the first thing that isn't UTF-8. The program
-        // would then be stuck as soon as the pipe is full.
         while matches!(reader.read_until(b'\n', &mut line).await, Ok(n) if n > 0) {
             let said = plain(&String::from_utf8_lossy(&line));
             if !said.is_empty() {
@@ -36,7 +29,6 @@ pub fn log_errors(name: &str, child: &mut Child) {
     });
 }
 
-/// Without the codes that colour it in a terminal.
 fn plain(line: &str) -> String {
     let mut parts = line.split("\x1b[");
     let mut text = parts.next().unwrap_or_default().to_owned();
@@ -51,7 +43,6 @@ fn plain(line: &str) -> String {
 pub enum RpcError {
     #[error("the agent stopped")]
     Closed,
-    /// The agent's own code and words.
     #[error("{1}")]
     Refused(i64, String),
 }
@@ -83,10 +74,6 @@ pub struct Peer {
     news: Arc<AtomicBool>,
 }
 
-/// Start talking. The receiver ends when the other side goes away.
-///
-/// It's unbounded on purpose: if a slow reader could hold up this queue, it would
-/// also hold up the reply that reader might be waiting for.
 pub fn connect(
     reader: impl AsyncRead + Unpin + Send + 'static,
     mut writer: impl AsyncWrite + Unpin + Send + 'static,
@@ -108,7 +95,6 @@ pub fn connect(
     tokio::spawn(async move {
         let mut lines = BufReader::new(reader).lines();
         while let Ok(Some(line)) = lines.next_line().await {
-            // Agents sometimes print warnings to stdout. Those aren't messages.
             if let Ok(message) = serde_json::from_str(&line) {
                 receive(message, &shared, &inbox);
             }
@@ -157,8 +143,6 @@ fn receive(mut message: Value, calls: &Mutex<Calls>, inbox: &mpsc::UnboundedSend
     });
 }
 
-/// JSON-RPC lets a call leave its parameters out, but not send null for them. MCP
-/// servers drop a call that does, without a word, and whoever asked waits forever.
 pub fn call(mut message: Value, params: Value) -> Value {
     if !params.is_null() {
         message["params"] = params;
@@ -187,7 +171,6 @@ impl Peer {
         self.send(call(json!({"method": method}), params))
     }
 
-    /// Whoever reads the incoming messages can leave a sign here that something changed.
     pub fn news(&self) -> Arc<AtomicBool> {
         self.news.clone()
     }
@@ -200,14 +183,12 @@ impl Peer {
         self.send(json!({"id": id, "result": result}))
     }
 
-    /// Say no to a request we don't handle, so the agent doesn't wait forever.
     pub fn refuse(&self, id: Value, method: &str) -> Result<(), RpcError> {
         let error = json!({"code": -32601, "message": format!("meh doesn't support {method}")});
         self.send(json!({"id": id, "error": error}))
     }
 
     fn send(&self, mut message: Value) -> Result<(), RpcError> {
-        // MCP servers insist on this. Codex and the sidecar don't mind it.
         message["jsonrpc"] = "2.0".into();
         self.out.send(message).map_err(|_| RpcError::Closed)
     }

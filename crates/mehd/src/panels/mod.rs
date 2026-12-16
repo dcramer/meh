@@ -1,8 +1,3 @@
-//! The side panel's tools (X1).
-//!
-//! They're built in, but only through [`Panel`]: a tool gets a thread and an action,
-//! and answers with a view. None of them has a way in that another wouldn't have.
-
 mod changes;
 mod files;
 mod info;
@@ -17,22 +12,18 @@ use meh_proto::{
 };
 use serde_json::Value;
 
-/// What a tool is asked, and where.
 pub struct Context<'a> {
     pub desk: &'a Desk,
     pub thread: ThreadId,
-    /// Whose app asks, so a message sent from here is from you.
     pub device: Option<DeviceId>,
 }
 
 pub trait Panel: Sync {
     fn id(&self) -> &'static str;
     fn name(&self) -> &'static str;
-    /// A small number on its icon (V6).
     fn badge(&self, _: &Context<'_>) -> Option<u32> {
         None
     }
-    /// Do something, then show what it looks like now. A null action only looks.
     fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown>;
 }
 
@@ -47,7 +38,6 @@ const ALL: [&dyn Panel; 6] = [
 
 pub async fn tabs(desk: &Desk, thread: ThreadId) -> Vec<Tab> {
     let desk = desk.clone();
-    // Badges run git.
     let tabs = tokio::task::spawn_blocking(move || {
         let tab = |panel: &&dyn Panel| Tab {
             id: panel.id().to_owned(),

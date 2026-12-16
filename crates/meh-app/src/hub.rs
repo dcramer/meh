@@ -1,6 +1,3 @@
-//! What every window shares: the link to a gateway, what's known through it, and what
-//! this app remembers.
-
 use crate::{look, motion, tunnel::Tunnels};
 use gpui_kit::*;
 use meh_client::{
@@ -25,16 +22,12 @@ pub enum Status {
     Connecting,
     Online,
     Offline(String),
-    /// Removed, or too old. Trying again won't help.
     Refused(String),
 }
 
 pub enum HubEvent {
-    /// Something didn't work, in words to show.
     Problem(String),
-    /// A notification was clicked.
     Open(ThreadId),
-    /// The gateway is another computer now, called this.
     Moved(String),
 }
 
@@ -48,13 +41,10 @@ pub struct Hub {
     pub index: Index,
     pub status: Status,
     pub tunnels: Tunnels,
-    /// The gateway is on this computer, and is being started.
     pub starting: bool,
-    /// Whether that's been tried, or wasn't needed.
     tried: bool,
     following: Option<Task<()>>,
     saving: Option<Task<()>>,
-    /// Threads with a notification up, taken down once they stop waiting (NY3).
     notified: BTreeSet<ThreadId>,
 }
 
@@ -114,15 +104,12 @@ impl Hub {
         self.network.handle()
     }
 
-    /// Why nothing can be sent just now.
     pub fn cut_off(&self) -> Option<String> {
         let name = self.gateway_name();
         (self.status != Status::Online)
             .then(|| format!("Can't reach {name}. Your message stays here until you send it."))
     }
 
-    /// Remember something. Written a moment later, so dragging an edge isn't a hundred
-    /// writes.
     pub fn remember(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Prefs)) {
         let was = self.prefs.clone();
         change(&mut self.prefs);
@@ -147,19 +134,16 @@ impl Hub {
         }
     }
 
-    /// Who to pair as.
     pub fn renew(&mut self) -> std::io::Result<(DeviceId, DeviceKey)> {
         (self.device, self.key) = self.folder.renew(&mut self.prefs)?;
         Ok((self.device, self.key.clone()))
     }
 
-    /// The WSL system the gateway is in, if this app set it up in one.
     fn in_wsl(&self, gateway: DeviceId) -> Option<&wsl::InWsl> {
         let wsl = self.prefs.wsl.as_ref();
         wsl.filter(|wsl| wsl.gateway == gateway)
     }
 
-    /// Use this gateway, from now on.
     pub fn pair(&mut self, paired: Paired, cx: &mut Context<Self>) {
         self.prefs.paired = Some(paired.clone());
         self.save(cx);
@@ -177,7 +161,6 @@ impl Hub {
 
     fn connect(&mut self, mut paired: Paired, cx: &mut Context<Self>) {
         self.status = Status::Connecting;
-        // Whatever network this computer is on, it can always reach itself.
         let in_wsl = self.in_wsl(paired.gateway).cloned();
         let here = in_wsl.as_ref().map(wsl::InWsl::address);
         if let Some(address) = here.or_else(|| setup::address_here(paired.gateway)) {
@@ -202,7 +185,6 @@ impl Hub {
         }));
         self.keep_tunnels();
         if let Some(wsl) = in_wsl {
-            // Not only when it can't be reached: WSL would stop once nobody uses it.
             self.tried = true;
             self.starting(cx, move || wsl::keep(&wsl.system));
         }
@@ -238,7 +220,6 @@ impl Hub {
         cx.notify();
     }
 
-    /// Gateways move: another network, another address.
     fn learn_addresses(&mut self, cx: &mut Context<Self>) {
         let learned = self
             .link
@@ -250,8 +231,6 @@ impl Hub {
         }
     }
 
-    /// Without a service to do it, a gateway on this computer isn't running after a
-    /// restart. Opening the app is asking for it. Only once: you may stop it yourself.
     fn start_here(&mut self, cx: &mut Context<Self>) {
         let gateway = self.link.as_ref().map(|link| link.paired().gateway);
         let here = gateway.and_then(setup::address_here).is_some();
@@ -261,7 +240,6 @@ impl Hub {
         self.starting(cx, setup::start_here);
     }
 
-    /// The gateway is being started, so not reaching it yet is no news.
     fn starting(
         &mut self,
         cx: &mut Context<Self>,
@@ -282,14 +260,12 @@ impl Hub {
         .detach();
     }
 
-    /// One notification per question, carrying the question (NY3).
     fn alert(&mut self, thread: ThreadId, why: Why, text: &str, cx: &mut Context<Self>) {
         let wanted = match why {
             Why::NeedsYou => self.prefs.notify.needs_you,
             Why::Failed => self.prefs.notify.failed,
             Why::Finished => self.prefs.notify.finished,
         };
-        // Not about what you're already looking at.
         let looking = cx.active_window().is_some() && self.prefs.thread == Some(thread);
         if !wanted || looking {
             return;
@@ -323,7 +299,6 @@ impl Hub {
         }
     }
 
-    /// Change something shared. It shows once the gateway has it, which is right away.
     pub fn change(&mut self, ops: Vec<Op>, cx: &mut Context<Self>) {
         if let Some(asked) = self.link.as_ref().map(|link| link.change(ops)) {
             self.report(asked, cx);
@@ -340,7 +315,6 @@ impl Hub {
         }
     }
 
-    /// Only what went wrong matters: the rest shows up in the index.
     pub fn report<T: Send + 'static>(&self, asked: Asked<T>, cx: &mut Context<Self>) {
         cx.spawn(async move |hub, cx| {
             if let Err(error) = asked.await {
@@ -355,7 +329,6 @@ impl Hub {
         look::apply(choice, cx);
     }
 
-    /// Change how much moves: your choice, or what the system asks for.
     pub fn set_motion(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Prefs)) {
         self.remember(cx, change);
         motion::apply(&self.prefs, cx);
@@ -369,12 +342,10 @@ impl Hub {
             .map_or_else(|| "a removed device".into(), |d| d.name.clone())
     }
 
-    /// The gateway's name. It's the one technical word people meet (P6).
     pub fn gateway_name(&self) -> String {
         let Some(paired) = self.link.as_ref().map(|link| link.paired()) else {
             return "your gateway".into();
         };
-        // It may have been renamed since.
         let device = self.index.state.devices.get(&paired.gateway);
         device.map_or_else(|| paired.gateway_name.clone(), |device| device.name.clone())
     }

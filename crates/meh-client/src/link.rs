@@ -1,6 +1,3 @@
-//! Holds the connection to the gateway. It runs on its own threads, so a slow
-//! network never holds up drawing.
-
 use crate::now_ms;
 use meh_link::{
     api::{
@@ -29,23 +26,16 @@ use tokio::{
     task::{AbortHandle, JoinHandle},
 };
 
-/// How long to wait before each try to connect again. The last one repeats.
 const WAITS: [u64; 5] = [0, 1, 2, 5, 10];
 
-/// What the connection has to say.
 #[derive(Debug)]
 pub enum Told {
     News(News),
-    /// Not reachable. Trying again by itself.
     Offline(String),
-    /// Trying again won't help: this device was removed, or the gateway isn't the one
-    /// it paired with.
     Refused(String),
-    /// Another computer is the gateway now. This is how to reach it.
     Moved(Box<Paired>),
 }
 
-/// Runs what talks to the network.
 pub struct Network(Runtime);
 
 impl Network {
@@ -72,7 +62,6 @@ pub struct Link {
 
 type Result<T> = std::result::Result<T, ClientError>;
 
-/// The answer to something asked. Any executor can wait for it.
 pub struct Asked<T>(JoinHandle<Result<T>>);
 
 impl<T> Future for Asked<T> {
@@ -88,7 +77,6 @@ impl<T> Future for Asked<T> {
     }
 }
 
-/// Stops when it's dropped.
 pub struct Following<T> {
     pub news: UnboundedReceiver<T>,
     task: AbortHandle,
@@ -103,7 +91,6 @@ impl<T> Drop for Following<T> {
 impl Link {
     pub fn new(paired: Paired, key: DeviceKey, runtime: Handle) -> Result<Self> {
         let clock = Arc::new(Mutex::new(Clock::new(paired.device)));
-        // Building the HTTP client needs a runtime around it.
         let _guard = runtime.enter();
         Ok(Self {
             client: Client::new(paired, key)?,
@@ -116,17 +103,14 @@ impl Link {
         self.client.paired()
     }
 
-    /// Where the gateway is, as far as this app knows.
     pub fn address(&self) -> Option<String> {
         self.client.addresses().into_iter().next()
     }
 
-    /// Answers with the gateway's addresses if it has a new one, to be kept.
     pub fn learn(&self, state: &State) -> Option<Vec<String>> {
         self.client.learn(state)
     }
 
-    /// For work that follows from a request, such as passing on its answer.
     pub fn spawn(&self, work: impl Future<Output = ()> + Send + 'static) {
         self.runtime.spawn(work);
     }
@@ -135,7 +119,6 @@ impl Link {
         self.paired().device
     }
 
-    /// Everything the gateway has to say, from now until it's dropped.
     pub fn follow(&self) -> Following<Told> {
         let link = self.clone();
         self.following(move |out| async move {
@@ -180,7 +163,6 @@ impl Link {
                         return ClientError::Lost;
                     }
                 }
-                // News this version can't read is skipped: the gateway may be newer.
                 Err(ClientError::Unreadable(_)) => {}
                 Err(error) => return error,
             }
@@ -193,8 +175,6 @@ impl Link {
         }
     }
 
-    /// One thread's events after `after`, in order and with none missing, for as long
-    /// as this is held.
     pub fn follow_thread(&self, thread: ThreadId, after: u64) -> Following<ThreadNews> {
         let link = self.clone();
         self.following(move |out| async move {
@@ -229,13 +209,11 @@ impl Link {
         })
     }
 
-    /// What a terminal has shown so far, then what it shows next. Ends when it closes.
     pub fn follow_terminal(&self, worker: DeviceId, terminal: String) -> Following<TerminalChunk> {
         let link = self.clone();
         self.following(move |out| async move {
             let mut seen = 0;
             loop {
-                // The stream first, so nothing falls between it and the replay.
                 let path = format!("/v1/terminals/{terminal}");
                 let Ok(mut stream) = link.client.stream::<TerminalChunk>(&path).await else {
                     return;
@@ -245,7 +223,6 @@ impl Link {
                     action: meh_link::api::TerminalAction::Read,
                 };
                 let Ok(so_far) = link.ask_worker_now::<TerminalChunk>(worker, &read).await else {
-                    // It has already closed.
                     let bytes = meh_link::pairing::Bytes(vec![]);
                     let _ = out.send(TerminalChunk { at: seen, bytes });
                     return;
@@ -277,8 +254,6 @@ impl Link {
         Following { news, task }
     }
 
-    // Asking for things.
-
     fn ask<T: Send + 'static>(
         &self,
         work: impl Future<Output = Result<T>> + Send + 'static,
@@ -300,7 +275,6 @@ impl Link {
         self.ask(async move { client.get(&path).await })
     }
 
-    /// Change what every device shares. Each change is signed by this device (GW11).
     pub fn change(&self, ops: Vec<Op>) -> Asked<()> {
         let signed: Vec<Signed> = {
             let mut clock = self.clock.lock().unwrap();
@@ -322,13 +296,11 @@ impl Link {
         self.get("/v1/index".into())
     }
 
-    /// Make another computer the gateway. When it's done, [`Told::Moved`] says so.
     pub fn move_gateway(&self, to: DeviceId, name: String) -> Asked<Moved> {
         let client = self.client.clone();
         self.ask(async move {
             let path = format!("/v1/workers/{to}");
             let there: Moved = client.post(&path, &WorkerCommand::CouldHost).await?;
-            // Or this app would lock itself out.
             if !can_reach(&there.addresses).await {
                 let at = there.addresses.join(" or ");
                 let message = format!("this app can't reach {name} at {at}, so nothing changed");
@@ -342,7 +314,6 @@ impl Link {
         self.post("/v1/codes".into(), WantCode::default())
     }
 
-    /// Let in a computer that made up its own code (AD3).
     pub fn accept_code(&self, code: String) -> Asked<()> {
         self.post("/v1/codes".into(), WantCode { code: Some(code) })
     }
@@ -407,13 +378,11 @@ impl Link {
         self.post(format!("/v1/workers/{worker}"), command)
     }
 
-    /// For one of a project's MCP servers. The gateway keeps it.
     pub fn set_secret(&self, project: ProjectId, name: String, value: String) -> Asked<()> {
         let path = format!("/v1/projects/{project}/secrets");
         self.post(path, SetSecret { name, value })
     }
 
-    /// The page to open for signing in with ChatGPT, which comes back to `redirect`.
     pub fn begin_chatgpt(
         &self,
         redirect: String,
@@ -427,7 +396,6 @@ impl Link {
         self.post("/v1/chatgpt/finish".into(), finish)
     }
 
-    /// Run something else there, such as waiting for a browser.
     pub fn run<T: Send + 'static>(
         &self,
         work: impl Future<Output = Result<T>> + Send + 'static,
@@ -450,7 +418,6 @@ impl Link {
     }
 }
 
-/// Send only what hasn't been sent. False once nobody is listening.
 fn pass_on(chunk: TerminalChunk, seen: &mut u64, out: &UnboundedSender<TerminalChunk>) -> bool {
     let end = chunk.at + chunk.bytes.0.len() as u64;
     if end <= *seen {

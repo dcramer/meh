@@ -1,9 +1,3 @@
-//! A web view inside the window: one for the conversation, and one for Preview.
-//!
-//! On Linux and Windows it's a window of its own, laid over what GPUI draws. So where a
-//! menu or a notice has to be seen on top of it, that part is cut out of it. Everything
-//! about that is in this file.
-
 use gpui_kit::*;
 use std::{cell::RefCell, mem::ManuallyDrop, rc::Rc};
 use wry::{
@@ -11,7 +5,6 @@ use wry::{
     dpi::{PhysicalPosition, PhysicalSize},
 };
 
-/// Where it is, and what's left out of it. Physical pixels.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Shape {
     visible: bool,
@@ -29,7 +22,6 @@ pub struct Web {
 
 impl Web {
     pub fn new(window: &Window, builder: WebViewBuilder<'_>) -> anyhow::Result<Rc<Self>> {
-        // It's placed when it's first drawn.
         let nowhere = Rect {
             position: PhysicalPosition::new(0, 0).into(),
             size: PhysicalSize::new(1, 1).into(),
@@ -62,12 +54,10 @@ impl Web {
         let _ = self.view.reload();
     }
 
-    /// Give the keyboard back to GPUI, which can't take it from another window.
     pub fn let_go(&self) {
         self.cutter.let_go(&self.view);
     }
 
-    /// Call with every frame. Does nothing unless something moved.
     pub fn place(&self, bounds: Option<Bounds<Pixels>>, over: &[Bounds<Pixels>], scale: f32) {
         let physical = |value: Pixels| (f32::from(value) * scale).round() as i32;
         let shape = match bounds {
@@ -120,7 +110,6 @@ impl Web {
 
 impl Drop for Web {
     fn drop(&mut self) {
-        // SAFETY: nothing uses it after this.
         cutter::take_down(|| unsafe { ManuallyDrop::drop(&mut self.view) });
     }
 }
@@ -142,20 +131,16 @@ mod cutter {
         rust_connection::RustConnection,
     };
 
-    /// Shapes the web view's own X window. X then draws GPUI's window through the holes,
-    /// and gives it the clicks there.
     pub struct Cutter {
         x: RustConnection,
         parent: u32,
         child: u32,
     }
 
-    /// GPUI names its window the XCB way and wry wants the Xlib way. It's one number.
     struct Xlib(XlibWindowHandle);
 
     impl HasWindowHandle for Xlib {
         fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-            // SAFETY: the web view belongs to a view in this window, so it goes first.
             Ok(unsafe { WindowHandle::borrow_raw(self.0.into()) })
         }
     }
@@ -173,13 +158,10 @@ mod cutter {
         let children = |x: &RustConnection| anyhow::Ok(x.query_tree(parent)?.reply()?.children);
         let before = children(&x)?;
         let view = builder.build_as_child(&Xlib(XlibWindowHandle::new(parent.into())))?;
-        // wry doesn't say which window it made. Asking through its own connection
-        // means its request has arrived.
         gtk::gdk::Display::default().inspect(gtk::gdk::Display::sync);
         let child = children(&x)?.into_iter().find(|id| !before.contains(id));
         let child = child.ok_or_else(|| anyhow::anyhow!("the web view has no window"))?;
         listen(&view.webview(), false);
-        // Keys are for it once you've clicked in it, until something else is clicked.
         view.webview().connect_button_press_event(|view, _| {
             listen(view, true);
             gtk::glib::Propagation::Proceed
@@ -187,12 +169,9 @@ mod cutter {
         Ok((view, Cutter { x, parent, child }))
     }
 
-    /// Its X window goes with the window it's in, or wry destroys it, and GTK finds out
-    /// only afterwards. To GTK that's an error that ends the program.
     pub fn take_down(drop: impl FnOnce()) {
         gtk::gdk::error_trap_push();
         drop();
-        // wry only asks GTK to close its side, which happens on GTK's next turns.
         for _ in 0..50 {
             if !gtk::events_pending() {
                 break;
@@ -203,7 +182,6 @@ mod cutter {
         gtk::gdk::error_trap_pop_ignored();
     }
 
-    /// GTK only scales by whole numbers and GPUI by any, so the page is zoomed to match.
     pub fn zoom(scale: f32) -> f64 {
         let whole = gtk::gdk::Display::default()
             .and_then(|d| d.monitor(0))
@@ -214,13 +192,8 @@ mod cutter {
         f64::from(scale) / f64::from(whole.max(1))
     }
 
-    /// X gives keys to the window under the pointer, if it's inside the one that has the
-    /// keyboard. So with the pointer resting on the conversation, what you type in the
-    /// composer would go to the page. It doesn't while the page isn't asking for keys.
     fn listen(view: &impl IsA<gtk::Widget>, wanted: bool) {
         let keys = gtk::gdk::EventMask::KEY_PRESS_MASK | gtk::gdk::EventMask::KEY_RELEASE_MASK;
-        // This is WebKit's own window. The one around it asks for nothing, and has to stay
-        // that way: GDK doesn't tell X when a window goes back to that.
         if let Some(window) = view.window() {
             let mut events = window.events();
             events.set(keys, wanted);
@@ -229,13 +202,10 @@ mod cutter {
     }
 
     impl Cutter {
-        /// wry's own way gives the keyboard to a window of GTK's. This gives it to GPUI's,
-        /// and only if the web view has it: it could be another program's by now.
         pub fn let_go(&self, view: &WebView) {
             listen(&view.webview(), false);
             let back = || -> anyhow::Result<()> {
                 let mut has = self.x.get_input_focus()?.reply()?.focus;
-                // The page's own window is somewhere inside.
                 while has != self.child {
                     if has <= 1 || has == self.parent {
                         return Ok(());
@@ -251,10 +221,7 @@ mod cutter {
             }
         }
 
-        /// Hiding is cutting all of it away. GTK never finds out: once told to hide, it
-        /// stops drawing this window for good.
         pub fn show(&self, view: &WebView, visible: bool, holes: &[(i32, i32, u32, u32)]) {
-            // Larger than any window, so resizing doesn't have to shape it again.
             let all = Rectangle {
                 x: 0,
                 y: 0,
@@ -281,9 +248,7 @@ mod cutter {
                             .shape_rectangles(SO::SUBTRACT, kind, order, child, 0, 0, &holes)?;
                     }
                 }
-                // An answer means it's been done.
                 self.x.get_input_focus()?.reply()?;
-                // X says what's uncovered, but WebKit can miss that while a page loads.
                 view.webview().queue_draw();
                 Ok(())
             };
@@ -294,7 +259,6 @@ mod cutter {
     }
 }
 
-/// Windows cuts a window to a region, and shows what's behind it through the rest.
 #[cfg(windows)]
 mod cutter {
     use super::*;
@@ -326,12 +290,8 @@ mod cutter {
         }
 
         pub fn show(&self, view: &WebView, visible: bool, holes: &[(i32, i32, u32, u32)]) {
-            // Before it's shown, so a menu that's already open is never covered.
-            // SAFETY: these are plain calls about a window that exists as long as `view`.
-            // Windows owns the region once it's set, and the others are deleted here.
             unsafe {
                 let region = (!holes.is_empty()).then(|| {
-                    // Larger than any window, so resizing doesn't have to cut it again.
                     let all = CreateRectRgn(0, 0, 32767, 32767);
                     for &(x, y, width, height) in holes {
                         let (right, bottom) = (x + width as i32, y + height as i32);
@@ -351,7 +311,6 @@ mod cutter {
     }
 }
 
-/// On a Mac the web view steps aside while something is over it.
 #[cfg(not(any(target_os = "linux", windows)))]
 mod cutter {
     use super::*;
@@ -384,8 +343,6 @@ mod cutter {
     }
 }
 
-/// WebKit runs on GTK's event loop and GPUI has its own, so GTK gets a turn now and
-/// then: often while something is happening, rarely when it isn't.
 #[cfg(target_os = "linux")]
 pub fn start(cx: &App) -> anyhow::Result<()> {
     use std::time::{Duration, Instant};
@@ -401,7 +358,6 @@ pub fn start(cx: &App) -> anyhow::Result<()> {
                 IDLE
             };
             cx.background_executor().timer(wait).await;
-            // Not forever, or a busy page would hold up the rest of the app.
             let until = Instant::now() + Duration::from_millis(8);
             while gtk::events_pending() && Instant::now() < until {
                 gtk::main_iteration_do(false);

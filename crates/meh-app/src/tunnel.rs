@@ -1,7 +1,3 @@
-//! Carries a computer's link to the gateway over SSH, for one that can't reach it
-//! itself (GW22, AD2). Uses your own `ssh`, so your keys and hosts work as they do in a
-//! terminal.
-
 use meh_client::link::Link;
 use meh_link::api::DEFAULT_PORT;
 use std::{collections::BTreeMap, process::Stdio, time::Duration};
@@ -9,7 +5,6 @@ use tokio::{process::Command, runtime::Handle, task::JoinHandle};
 
 pub struct Tunnels {
     runtime: Handle,
-    /// With the address each one leads to.
     open: BTreeMap<String, (String, JoinHandle<()>)>,
 }
 
@@ -27,7 +22,6 @@ impl Tunnels {
         }
     }
 
-    /// Keep exactly these open.
     pub fn keep(&mut self, hosts: &[String], link: Option<&Link>) {
         let Some(gateway) = link.and_then(Link::address) else {
             return;
@@ -48,14 +42,10 @@ impl Tunnels {
     }
 }
 
-/// A host can't be read as one of ssh's options.
 pub fn is_host(host: &str) -> bool {
     !host.is_empty() && !host.starts_with('-') && !host.contains(char::is_whitespace)
 }
 
-/// Run there for as long as the link is up. Its input ends when this app does, even in a
-/// crash. Then it ends the SSH session it's in: ssh by itself would stay behind for as long
-/// as the computer uses the link, and keep the port.
 const HOLD: &str = "exec sh -c 'cat > /dev/null; kill $PPID'";
 
 fn arguments(host: &str, gateway: &str) -> Vec<String> {
@@ -78,7 +68,6 @@ fn arguments(host: &str, gateway: &str) -> Vec<String> {
     .into()
 }
 
-/// Until it's dropped. SSH comes back by itself after a network change or a sleep.
 async fn carry(host: String, gateway: String) {
     let mut wait = Duration::from_secs(2);
     loop {
@@ -92,7 +81,6 @@ async fn carry(host: String, gateway: String) {
             .kill_on_drop(true);
         let run = async {
             let mut ssh = ssh.spawn()?;
-            // Waiting would close it.
             let _open = ssh.stdin.take();
             ssh.wait().await
         };
@@ -111,7 +99,6 @@ async fn carry(host: String, gateway: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // GPUI has one of its own.
     use std::prelude::v1::test;
 
     #[test]

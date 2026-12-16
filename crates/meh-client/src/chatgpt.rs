@@ -1,6 +1,3 @@
-//! Where ChatGPT sends the browser back to after you sign in. It's on this device, because
-//! the browser is. The gateway does the rest, and this never sees a token.
-
 use std::io;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -28,12 +25,9 @@ impl Door {
         format!("{}{PATH}", self.address)
     }
 
-    /// The whole address the browser came back to. Browsers ask for other things too, such
-    /// as an icon, and those don't count.
     pub async fn wait(self) -> io::Result<String> {
         loop {
             let (stream, _) = self.listener.accept().await?;
-            // One that says nothing would hold up the real one.
             let limit = std::time::Duration::from_secs(5);
             if let Ok(Ok(Some(target))) = tokio::time::timeout(limit, answer(stream)).await {
                 return Ok(format!("{}{target}", self.address));

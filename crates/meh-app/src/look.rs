@@ -1,25 +1,17 @@
-//! Colours, type and the two sizes of corner. Dark and light are both chosen, not
-//! flipped, and match the conversation page's.
-
 use gpui_kit::{component::Theme, *};
 use meh_client::prefs;
 
 #[derive(Clone, Copy)]
 pub struct Look {
     pub dark: bool,
-    /// Behind everything.
     pub ink: Rgba,
-    /// The sidebar and the panel's edge.
     pub rail: Rgba,
-    /// A chosen row or a button on the rail, which `raise` can be too close to.
     pub pick: Rgba,
     pub raise: Rgba,
     pub raise_2: Rgba,
     pub raise_3: Rgba,
-    /// A menu, a picker or a dialog, which can be over anything.
     pub pop: Rgba,
     pub tile: Rgba,
-    /// In a chart.
     pub bar: Rgba,
     pub line: Rgba,
     pub deep: Rgba,
@@ -105,7 +97,6 @@ const fn hex(value: u32) -> Rgba {
     }
 }
 
-/// Partway from one colour to another.
 pub fn mix(from: Rgba, to: Rgba, at: f32) -> Rgba {
     let between = |from: f32, to: f32| from + (to - from) * at.clamp(0., 1.);
     Rgba {
@@ -120,7 +111,6 @@ pub fn look(cx: &App) -> Look {
     *cx.global::<Look>()
 }
 
-/// Fonts travel with the app, so it reads the same everywhere.
 pub fn load_fonts(cx: &App) -> anyhow::Result<()> {
     let fonts: [&'static [u8]; 6] = [
         include_bytes!("../fonts/AtkinsonHyperlegibleNext-Regular.ttf"),
@@ -147,7 +137,6 @@ pub fn apply(choice: prefs::Look, cx: &mut App) {
     };
     let look = if dark { DARK } else { LIGHT };
     cx.set_global(look);
-    // The text fields come from the component library, which has colours of its own.
     let mode = if dark {
         component::ThemeMode::Dark
     } else {
@@ -157,7 +146,6 @@ pub fn apply(choice: prefs::Look, cx: &mut App) {
     Theme::update(cx, |theme| {
         theme.font_family = SANS.into();
         theme.mono_font_family = MONO.into();
-        // Fields are drawn at 7/8 of this.
         theme.font_size = px(15.5);
         theme.radius = px(6.);
         theme.radius_lg = px(10.);

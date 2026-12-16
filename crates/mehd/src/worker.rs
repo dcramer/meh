@@ -1,8 +1,3 @@
-//! Runs this computer's threads.
-//!
-//! Each thread is one task that handles one thing at a time, so two apps acting
-//! on it at once are put in order here and nowhere else (GW5).
-
 use crate::{
     adapter::{Agent, Launch, Launcher, Output},
     now_ms, processes,
@@ -65,12 +60,9 @@ pub enum WorkerError {
 
 type Result<T> = std::result::Result<T, WorkerError>;
 
-/// Turns in a row that can start without you: when a wait is over, or its pull request
-/// needs work (WT6).
 const MOST_WAKES: u32 = 3;
 const MOST_WAITS: usize = 8;
 
-/// Something for apps, sent as it happens.
 #[derive(Clone, Debug)]
 pub enum Update {
     Event {
@@ -99,9 +91,7 @@ pub struct NewThread {
     pub profile: ProfileId,
     pub choice: ModelChoice,
     pub repo: PathBuf,
-    /// Where new worktrees go.
     pub root: PathBuf,
-    /// Branch to start from: the default one, or a parent's.
     pub from: String,
     pub parent: Option<ThreadId>,
     pub content: Vec<Block>,
@@ -109,11 +99,9 @@ pub struct NewThread {
     pub setup: Setup,
 }
 
-/// What becomes of an archived thread's folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cleanup {
     Removed,
-    /// Something in it exists nowhere else (C1).
     Kept,
 }
 
@@ -121,7 +109,6 @@ enum Command {
     Send {
         content: Vec<Block>,
         device: Option<DeviceId>,
-        /// The trace it's part of.
         traceparent: Option<String>,
     },
     Edit {
@@ -129,7 +116,6 @@ enum Command {
         content: Vec<Block>,
     },
     Remove(MessageId),
-    /// One of its tool calls finished, so it can take in something new.
     ToolDone,
     Interrupt,
     Answer {
@@ -139,7 +125,6 @@ enum Command {
     },
     Choose(ModelChoice),
     Rename(String),
-    /// Ignored if somebody named it meanwhile.
     Suggest(String),
     Wake(String),
     Wait(Wait),
@@ -168,25 +153,19 @@ enum Command {
     Quit,
 }
 
-/// How something a thread waited for turned out.
 pub struct Over {
     pub id: WaitId,
     pub end: WaitEnd,
-    /// For the conversation, as a sentence.
     pub note: String,
-    /// For the agent, which may want more than that.
     pub detail: String,
 }
 
-/// What you've said that the agent hasn't seen, as one message.
 struct Queued {
     content: Vec<Block>,
-    /// The ones shown as waiting.
     waiting: Vec<MessageId>,
     last: u64,
 }
 
-/// An error of meh's own, which starts small so that it fits after other words.
 fn sentence(error: &str) -> String {
     let mut letters = error.chars();
     let first = letters.next().map(|first| first.to_ascii_uppercase());
@@ -194,7 +173,6 @@ fn sentence(error: &str) -> String {
     first.into_iter().chain(letters).chain(end).collect()
 }
 
-/// How a turn ends when mehd goes away under it.
 fn cut_off() -> TurnEnd {
     TurnEnd::Failed {
         error: "meh stopped while this was running.".to_owned(),
@@ -205,16 +183,12 @@ type Ask = (Command, oneshot::Sender<Result<()>>);
 
 struct Shared {
     store: Mutex<Store>,
-    /// How many turns can run at once. The rest wait, in order.
     slots: Arc<Semaphore>,
     most: u32,
-    /// How many threads are waiting for one.
     line: Arc<AtomicU32>,
-    /// What people call this computer.
     name: Mutex<String>,
     launcher: Arc<dyn Launcher>,
     updates: broadcast::Sender<Update>,
-    /// Where each running turn is in its trace.
     traces: Mutex<HashMap<ThreadId, String>>,
 }
 
@@ -234,7 +208,6 @@ pub struct Worker {
     threads: Arc<Mutex<HashMap<ThreadId, mpsc::UnboundedSender<Ask>>>>,
 }
 
-/// A first title from the first message, until the agent suggests a better one.
 pub fn first_title(content: &[Block]) -> String {
     const MAX: usize = 48;
     let text = content.iter().find_map(|block| match block {
@@ -244,7 +217,6 @@ pub fn first_title(content: &[Block]) -> String {
     let Some(line) = text else {
         return "New thread".to_owned();
     };
-    // Not at the dot in "index.html".
     let end = line
         .match_indices(['.', '?', '!'])
         .map(|(at, _)| at + 1)
@@ -266,8 +238,6 @@ impl Worker {
         Self::start_with(store, launcher, cores.clamp(4, 16))
     }
 
-    /// Take over the threads in `store`, including any that were cut off when
-    /// mehd last stopped, and run at most this many turns at once.
     pub fn start_with(store: Store, launcher: Arc<dyn Launcher>, most: usize) -> Result<Self> {
         let (updates, _) = broadcast::channel(1024);
         let threads = store.all()?;
@@ -304,8 +274,6 @@ impl Worker {
         *self.shared.name.lock().unwrap() = name;
     }
 
-    /// If no turn is running, keep any from starting until mehd starts again. What's
-    /// sent meanwhile is in the log, and goes to the agent then.
     pub fn hold_turns(&self) -> bool {
         self.shared
             .slots
@@ -314,13 +282,10 @@ impl Worker {
             .is_ok()
     }
 
-    /// After [`Self::hold_turns`], if mehd doesn't start again after all.
     pub fn let_turns(&self) {
         self.shared.slots.add_permits(self.shared.most as usize);
     }
 
-    /// End every turn, because mehd is going away. The next message carries on from
-    /// there, once it's back.
     pub async fn stop(&self) {
         let threads: Vec<_> = self.threads.lock().unwrap().values().cloned().collect();
         let mut stopping = vec![];
@@ -334,7 +299,6 @@ impl Worker {
         }
     }
 
-    /// Where a thread's turn is in its trace, for what its agent asks for meanwhile.
     pub fn traceparent(&self, thread: ThreadId) -> Option<String> {
         self.shared.traces.lock().unwrap().get(&thread).cloned()
     }
@@ -373,7 +337,6 @@ impl Worker {
         Ok(self.shared.store.lock().unwrap().last_message(thread)?)
     }
 
-    /// When each turn ended, and what it used.
     pub fn turns(&self, thread: ThreadId) -> Result<Vec<(u64, Usage)>> {
         Ok(self.shared.store.lock().unwrap().turns(thread)?)
     }
@@ -390,8 +353,6 @@ impl Worker {
         Ok(self.shared.store.lock().unwrap().set_setting(key, value)?)
     }
 
-    /// Asking again with the same ID changes nothing, so an app that lost the reply
-    /// can safely repeat itself.
     pub async fn create(&self, new: NewThread) -> Result<ThreadId> {
         if new.content.is_empty() {
             return Err(WorkerError::Empty);
@@ -441,7 +402,6 @@ impl Worker {
         Ok(thread)
     }
 
-    /// Accepted means it's in the log. It may still be waiting its turn.
     pub async fn send(
         &self,
         thread: ThreadId,
@@ -456,7 +416,6 @@ impl Worker {
         self.ask(thread, command).await
     }
 
-    /// Change a message the agent hasn't taken yet (TR13).
     pub async fn edit(
         &self,
         thread: ThreadId,
@@ -470,8 +429,6 @@ impl Worker {
         self.ask(thread, Command::Remove(message)).await
     }
 
-    /// Between two tool calls is when an agent takes in what you've said (TR14). By the
-    /// time this returns, it has it.
     pub async fn tool_done(&self, thread: ThreadId) -> Result<()> {
         self.ask(thread, Command::ToolDone).await
     }
@@ -506,25 +463,18 @@ impl Worker {
         self.ask(thread, Command::Rename(title)).await
     }
 
-    /// A title from a model, which gives way to one from a person.
     pub async fn suggest_title(&self, thread: ThreadId, title: String) -> Result<()> {
         self.ask(thread, Command::Suggest(title)).await
     }
 
-    /// Something happened that the thread should act on (JS4). After a few times
-    /// without you saying anything, it's only noted, so a check that can't be fixed
-    /// doesn't use up your limit.
     pub async fn wake(&self, thread: ThreadId, why: String) -> Result<()> {
         self.ask(thread, Command::Wake(why)).await
     }
 
-    /// Remember that a thread waits for something. The turn can end meanwhile, and another
-    /// starts when it's over (WT1).
     pub async fn wait(&self, thread: ThreadId, wait: Wait) -> Result<()> {
         self.ask(thread, Command::Wait(wait)).await
     }
 
-    /// Those that are over together arrive as one message (WT4).
     pub async fn waits_over(&self, thread: ThreadId, over: Vec<Over>) -> Result<()> {
         self.ask(thread, Command::WaitsOver(over)).await
     }
@@ -537,8 +487,6 @@ impl Worker {
         self.ask(thread, Command::DontResume).await
     }
 
-    /// Ask the person something. The answer comes as the thread's next message, however
-    /// long that takes (NY1).
     pub async fn ask_user(
         &self,
         thread: ThreadId,
@@ -554,18 +502,14 @@ impl Worker {
         self.ask(thread, ask).await
     }
 
-    /// Log something meh itself did or noticed.
     pub async fn record(&self, thread: ThreadId, kind: EventKind) -> Result<()> {
         self.ask(thread, Command::Record(kind)).await
     }
 
-    /// Tell the agent something with its next message (JS5).
     pub async fn note(&self, thread: ThreadId, text: String) -> Result<()> {
         self.ask(thread, Command::Note(text)).await
     }
 
-    /// What an app wants the agent to know with its next message. A newer one from the
-    /// same app takes its place.
     pub async fn set_context(&self, thread: ThreadId, from: String, text: String) -> Result<()> {
         self.ask(thread, Command::Context { from, text }).await
     }
@@ -582,14 +526,12 @@ impl Worker {
         self.ask(thread, Command::Restore).await
     }
 
-    /// Delete an archived thread's folder, if nothing would be lost (C1 to C3).
     pub async fn clean(&self, thread: ThreadId, cleanup: Option<String>) -> Result<Cleanup> {
         let (done, result) = oneshot::channel();
         self.ask(thread, Command::Clean { cleanup, done }).await?;
         result.await.map_err(|_| WorkerError::Gone)
     }
 
-    /// Delete the thread and its folder. Its branch stays in the repository.
     pub async fn delete(&self, thread: ThreadId) -> Result<()> {
         self.ask(thread, Command::Delete).await?;
         self.threads.lock().unwrap().remove(&thread);
@@ -646,17 +588,11 @@ struct Actor {
     summary: Summary,
     local: Local,
     agent: Option<(Box<dyn Agent>, mpsc::UnboundedReceiver<Output>)>,
-    /// The open question, if the agent asked in its own way and hears back that way too.
     native: Option<QuestionId>,
-    /// The open question's turn ended, so its answer starts another.
     outlived: bool,
-    /// The project's setup, while it runs.
     setup: Option<SettingUp>,
-    /// The last reading of each limit, by limit and window.
     readings: HashMap<(String, String), f64>,
-    /// Held while a turn runs.
     slot: Option<OwnedSemaphorePermit>,
-    /// Its place in the queue for one.
     waiting: Option<WaitingForSlot>,
     traced: Traced,
 }
@@ -680,12 +616,9 @@ impl Actor {
                         let _ = reply.send(Ok(()));
                         return;
                     }
-                    // The agent's own tools do these.
                     if matches!(command, Command::Ask { .. } | Command::Record(_)) {
                         self.catch_up().await;
                     }
-                    // The app hears back as soon as it's logged. Starting an agent
-                    // can take seconds.
                     let result = self.command(command).await;
                     let _ = reply.send(result);
                     self.deliver().await;
@@ -714,7 +647,6 @@ impl Actor {
         let seq = event.seq;
         self.summary = summary.clone();
         if event.kind == EventKind::TurnStarted {
-            // Usually it has begun already. Agents also start some by themselves.
             self.begin_trace(&[]);
             if self.slot.is_none() {
                 self.slot = self.shared.slots.clone().try_acquire_owned().ok();
@@ -763,7 +695,6 @@ impl Actor {
                     device,
                     queued,
                 })?;
-                // Another agent isn't you.
                 if device.is_some() {
                     self.local.wakes = 0;
                 }
@@ -810,8 +741,6 @@ impl Actor {
                     self.local.wakes = 0;
                     self.save();
                 }
-                // If the agent asks its next question at once, that waits in its
-                // outputs until this is logged.
                 self.log(EventKind::Answered {
                     id: question,
                     answer,
@@ -941,12 +870,10 @@ impl Actor {
         Ok(())
     }
 
-    /// Stop the agent and everything it started (C2).
     async fn stop(&mut self, end: TurnEnd) {
         if let Some((agent, _)) = self.agent.take()
             && self.summary.running
         {
-            // It's going away either way. This only lets it save its place.
             let _ = tokio::time::timeout(Duration::from_secs(5), agent.interrupt()).await;
         }
         self.setup = None;
@@ -984,8 +911,6 @@ impl Actor {
             let tree = tree.clone();
             async || blocking(move || worktree::unsaved(&tree)).await
         };
-        // A merged branch can be deleted on GitHub, which makes its commits look
-        // unpushed. They were merged, so they aren't lost.
         let merged = self
             .summary
             .pr
@@ -1003,7 +928,6 @@ impl Actor {
                 .map_err(WorkerError::Agent)?;
         }
         blocking(move || {
-            // Whatever was still running may have written something since.
             if !nothing_lost(worktree::unsaved(&tree)?) {
                 return Ok(Cleanup::Kept);
             }
@@ -1019,7 +943,6 @@ impl Actor {
         .map_err(Into::into)
     }
 
-    /// Bring back a folder that was cleaned up.
     async fn unpack(&mut self) -> Result<()> {
         if self.local.removed {
             let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
@@ -1030,8 +953,6 @@ impl Actor {
         Ok(())
     }
 
-    /// Start the project's setup if it hasn't run yet. Commands still work while it
-    /// does. True if there's something to wait for.
     fn begin_setup(&mut self) -> bool {
         if self.setup.is_some() {
             return true;
@@ -1072,7 +993,6 @@ impl Actor {
             self.record(setup_step(&script, status, error.clone()));
         }
         if let Some(error) = error {
-            // The agent can often fix it, or at least needs to know.
             self.local
                 .notes
                 .push(format!("The project's setup script failed:\n{error}"));
@@ -1092,15 +1012,11 @@ impl Actor {
         }
     }
 
-    /// Hand what's queued to the agent, if it's free.
     async fn deliver(&mut self) {
         self.hand_over(false).await;
     }
 
-    /// Hand what's queued to the agent. While it works, it only takes something in between
-    /// tool calls. Until then you can still change your mind about it.
     async fn hand_over(&mut self, between: bool) {
-        // Running without an agent means its setup has only just finished.
         let working = self.summary.running && self.agent.is_some();
         if self.summary.paused_until_ms.is_some() || (working && !between) {
             return;
@@ -1121,7 +1037,6 @@ impl Actor {
                 .as_ref()
                 .map_or_else(Vec::new, |queued| queued.content.clone());
             content.extend(self.local.nudge.as_deref().map(note));
-            // If it can't be steered right now, this goes in the next turn.
             if agent.capabilities().steer && agent.steer(&content).await.is_ok() {
                 self.local.nudge = None;
                 self.save();
@@ -1133,7 +1048,6 @@ impl Actor {
         let content = match (&queued, nudge) {
             (None, nudge) => nudge.iter().map(Block::text).collect(),
             (Some(queued), nudge) => {
-                // You said something before it could go. It still has to be heard.
                 self.local.notes.extend(nudge);
                 queued.content.clone()
             }
@@ -1142,7 +1056,6 @@ impl Actor {
         self.start_turn(&content, queued).await;
     }
 
-    /// Take a slot if there's one free, or get in line.
     fn has_slot(&mut self) -> bool {
         if self.slot.is_some() {
             return true;
@@ -1261,14 +1174,11 @@ impl Actor {
                         "gen_ai.conversation.id" = %self.thread,
                         "couldn't start an agent"
                     );
-                    // Counts as delivered, or it would fail again forever.
                     self.handed(queued.as_ref());
                     return self.fail(error);
                 }
             }
         }
-        // Set before sending: after a crash, a message sent twice could run
-        // something twice, while one left out is there in the log to send again.
         self.handed(queued.as_ref());
         let choice = self.summary.choice.clone();
         let content = self.with_notes(content, queued.is_none());
@@ -1280,8 +1190,6 @@ impl Actor {
         }
     }
 
-    /// What waited for the next message goes after yours. When meh itself has news, it
-    /// goes `first`, or what happened before would read as the latest.
     fn with_notes(&mut self, content: &[Block], first: bool) -> Vec<Block> {
         let mut content = content.to_vec();
         let mut notes = std::mem::take(&mut self.local.notes);
@@ -1305,8 +1213,6 @@ impl Actor {
         }
     }
 
-    /// Something happened that the agent should act on. `why` is for the agent and `note`
-    /// for the conversation.
     fn wake(&mut self, why: String, note: &str) {
         if self.summary.archived.is_some() {
             self.local.notes.push(why);
@@ -1343,8 +1249,6 @@ impl Actor {
         }
     }
 
-    /// Take in what the agent said before it used one of meh's tools. The two arrive
-    /// separately, and a question would land above the words that lead up to it.
     async fn catch_up(&mut self) {
         while let Some(output) = self
             .agent
@@ -1359,7 +1263,6 @@ impl Actor {
         match output {
             Some(Output::Event(kind)) => {
                 let ended = matches!(kind, EventKind::TurnFinished { .. });
-                // One a helper makes says nothing about what the agent itself is doing.
                 let done = matches!(&kind, EventKind::Step(step)
                     if step.status != StepStatus::Running && step.helper.is_none());
                 if let EventKind::Asked { id, .. } = &kind {
@@ -1389,7 +1292,6 @@ impl Actor {
                     .updates
                     .send(Update::Quota { profile, readings });
             }
-            // It stopped. The next message starts it again where it left off.
             None => {
                 self.agent = None;
                 self.native = None;
@@ -1406,14 +1308,11 @@ impl Actor {
         }
     }
 
-    /// Add what a limit moved by since this thread's last reading. Other threads on
-    /// the same account move it too, so it's an estimate and shown as one.
     fn share(&mut self, readings: &[Reading]) {
         for reading in readings {
             let key = (reading.limit.clone(), reading.window.clone());
             let before = self.readings.insert(key, reading.used_percent);
             let moved = before.map_or(0.0, |before| reading.used_percent - before);
-            // It goes down when the window resets.
             if moved > 0.0 {
                 *self.local.shares.entry(reading.window.clone()).or_default() += moved;
                 self.save();
@@ -1431,7 +1330,6 @@ impl Actor {
 
     async fn resume(&mut self) {
         self.record(EventKind::Resumed);
-        // Only if there's nothing else to go on with.
         if self.local.nudge.is_none() && matches!(self.queued(), Ok(None)) {
             let text = "Your usage limit has reset. Carry on where you left off.";
             self.nudge(text.to_owned());
@@ -1440,7 +1338,6 @@ impl Actor {
         self.deliver().await;
     }
 
-    /// Start a turn with this, after anything that's already waiting to.
     fn nudge(&mut self, text: String) {
         let before = self.local.nudge.take();
         let all: Vec<_> = before.into_iter().chain([text]).collect();
@@ -1448,12 +1345,10 @@ impl Actor {
     }
 }
 
-/// From meh, so it's never taken for the person speaking.
 fn note(text: &str) -> Block {
     Block::text(format!("<meh-note>\n{text}\n</meh-note>"))
 }
 
-/// A place among the threads waiting for a slot, until it's dropped.
 struct InLine {
     line: Arc<AtomicU32>,
     ahead: u32,
@@ -1516,8 +1411,6 @@ fn setup_step(script: &str, status: StepStatus, error: Option<String>) -> EventK
     })
 }
 
-/// Run one of the project's own scripts. The error holds the end of its output,
-/// which is where the reason usually is.
 async fn run_script(
     script: &str,
     folder: &Path,
@@ -1546,7 +1439,6 @@ async fn run_script(
     })
 }
 
-/// Picked once and kept, so the thread's dev server stays at the same address.
 fn free_port() -> Option<u16> {
     (0..50)
         .map(|_| rand::random_range(20_000..30_000))
@@ -1564,7 +1456,6 @@ mod tests {
     use meh_proto::{content::Data, profile::Harness, thread::Mark};
     use std::process::Command as Process;
 
-    /// What the agent was told, and a way to make it say things.
     #[derive(Default)]
     struct Script {
         heard: Vec<String>,
@@ -1596,7 +1487,6 @@ mod tests {
         fn hear(&self, verb: &str, content: &[Block]) {
             let text = content.iter().map(|b| match b {
                 Block::Text { text } => text.as_str(),
-                // What the real ones leave out, because they can't read it.
                 Block::Image {
                     data: Data::Blob { .. },
                     ..
@@ -1737,7 +1627,6 @@ mod tests {
                 .unwrap();
         }
 
-        /// Wait until the log says something, so tests never sleep and hope.
         async fn until(&mut self, mut wanted: impl FnMut(&EventKind) -> bool) -> Summary {
             loop {
                 let wait = tokio::time::timeout(Duration::from_secs(5), self.updates.recv());
@@ -1990,7 +1879,6 @@ mod tests {
         worker.edit(thread, ids[0], better).await.unwrap();
         worker.remove(thread, ids[1]).await.unwrap();
         assert!(worker.remove(thread, ids[1]).await.is_err());
-        // It's in the log, so a restart changes nothing.
         bench.restart();
         bench.started().await;
         let heard = bench.fake.heard();
@@ -2323,7 +2211,6 @@ mod tests {
                 content: vec![Block::text(format!("Reason {n}"))],
             });
         }
-        // Asked before the worker has taken in any of it.
         let ask = bench.worker.ask_user(thread, "Which?".into(), vec![], None);
         ask.await.unwrap();
         let mut said = 0;
@@ -2342,7 +2229,6 @@ mod tests {
         let thread = bench.thread("one").await;
         bench.started().await;
         let is_over = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });
-        // The second time, it asks again in place of the last one.
         for question in ["Which?", "Which one?"] {
             let choices = vec!["A".into()];
             let ask = bench

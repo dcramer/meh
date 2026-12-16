@@ -1,8 +1,3 @@
-//! Terminals, shared by every app that has them open (GW7).
-//!
-//! mehd keeps the raw output and each app draws it, so an app that opens a terminal
-//! late replays what's kept and ends up with the same screen.
-
 use crate::processes::Environment;
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::{
@@ -12,13 +7,10 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-/// Output kept for replay. A build log can be huge, and nobody scrolls that far.
 const KEPT: usize = 512 * 1024;
 
 struct Terminal {
     master: Box<dyn MasterPty + Send>,
-    /// Typing goes through a thread of its own, because writing blocks when the
-    /// program isn't reading.
     typing: std::sync::mpsc::Sender<Vec<u8>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
     kept: Arc<Mutex<Kept>>,
@@ -28,12 +20,9 @@ struct Terminal {
 #[derive(Default)]
 struct Kept {
     bytes: VecDeque<u8>,
-    /// How much has ever been written.
     end: u64,
 }
 
-/// Told which terminal, how much came before, and what's new. Nothing new means it
-/// closed.
 type Listener = Arc<dyn Fn(&str, u64, &[u8]) + Send + Sync>;
 
 pub struct Terminals {
@@ -42,7 +31,6 @@ pub struct Terminals {
 }
 
 pub struct Start<'a> {
-    /// Empty for the person's own shell.
     pub command: &'a [String],
     pub folder: &'a Path,
     pub environment: &'a Environment,
@@ -58,7 +46,6 @@ fn size((rows, cols): (u16, u16)) -> PtySize {
 }
 
 impl Terminals {
-    /// `listener` hears all output as it comes. It must not block for long.
     pub fn new(listener: impl Fn(&str, u64, &[u8]) + Send + Sync + 'static) -> Self {
         Self {
             open: Arc::default(),
@@ -70,7 +57,6 @@ impl Terminals {
         self.open.lock().unwrap().contains_key(id)
     }
 
-    /// Does nothing if it's already open.
     pub fn start(&self, id: &str, start: &Start<'_>) -> Result<(), String> {
         let mut open = self.open.lock().unwrap();
         if open.contains_key(id) {
@@ -94,7 +80,6 @@ impl Terminals {
             command.env(name, value);
         }
         let mut child = pair.slave.spawn_command(command).map_err(say)?;
-        // Held open, it would keep the terminal alive after the program ends.
         drop(pair.slave);
         let mut reader = pair.master.try_clone_reader().map_err(say)?;
         let mut writer = pair.master.take_writer().map_err(say)?;
@@ -154,8 +139,6 @@ impl Terminals {
         Ok(())
     }
 
-    /// What's kept, and where it ends. Output announced from before then is already
-    /// in it.
     pub fn replay(&self, id: &str) -> Option<(Vec<u8>, u64)> {
         let kept = self.open.lock().unwrap().get(id)?.kept.clone();
         let kept = kept.lock().unwrap();
@@ -227,7 +210,6 @@ mod tests {
         until(&mut seen, "24 80");
         assert!(seen.contains("hi there"));
         let (replay, end) = terminals.replay("t").unwrap();
-        // The line may have ended since.
         assert!(
             replay.starts_with(seen.as_bytes()),
             "the same for a late app"

@@ -1,8 +1,3 @@
-//! The conversation: one web view, reused as you switch threads (IA7).
-//!
-//! The page draws a thread from its events and says what you did in it. This file
-//! feeds it, serves what it asks for, and decides which of its messages to believe.
-
 use crate::web::Web;
 use gpui_kit::*;
 use meh_client::{
@@ -30,17 +25,14 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use wry::{RequestAsyncResponder, WebViewBuilder, http::Response};
 
 const PAGE: &str = include_str!("../assets/conversation.html");
-/// Threads kept in memory, so going back to one is instant.
 const KEPT: usize = 12;
 
-/// Which block of which event. Matches the page's `BlockRef`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlockRef {
     pub seq: u64,
     pub index: usize,
 }
 
-/// What the page says. Names match `bridge.ts`.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "call", rename_all = "camelCase")]
 pub enum Said {
@@ -86,14 +78,11 @@ pub enum Said {
         alt: bool,
         shift: bool,
     },
-    /// What the system asks for, which a web view knows on every system.
     System {
         #[serde(rename = "lessMotion")]
         less_motion: bool,
     },
-    /// Something in the page was clicked, which closes any menu over it.
     Pressed,
-    /// The mouse came in, which the window doesn't hear about.
     Entered,
     App {
         id: u64,
@@ -108,7 +97,6 @@ enum Posted {
     Said(ThreadId, Said),
 }
 
-/// What the web view's own threads may read: enough to serve blobs and frames.
 #[derive(Default)]
 struct Served {
     link: Option<Link>,
@@ -122,7 +110,6 @@ struct Kept {
     summary: Option<Summary>,
 }
 
-/// Why there's no conversation to show yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Waiting {
     No,
@@ -139,12 +126,10 @@ pub struct Page {
     summary: Option<Summary>,
     shown: bool,
     pub waiting: Waiting,
-    /// Where you were reading, for whenever the page has to load the thread.
     place: Option<Place>,
     kept: VecDeque<Kept>,
     following: Option<Task<()>>,
     setup: Value,
-    /// Showing only this, and no conversation.
     only: Option<(BlockRef, Block)>,
 }
 
@@ -171,7 +156,6 @@ impl Page {
             .with_asynchronous_custom_protocol("meh".into(), serve_page(served.clone()))
             .with_asynchronous_custom_protocol("meh-app".into(), serve_frame(served.clone()))
             .with_ipc_handler(listen(token.clone(), served.clone(), post))
-            // It never leaves its own page. Links come through the bridge.
             .with_navigation_handler(|url| is_own(&url))
             .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
             .with_download_started_handler(|_, _| false)
@@ -210,7 +194,6 @@ impl Page {
         self.lock().thread
     }
 
-    /// Whether there's something to look at, rather than a reason there isn't.
     pub fn is_shown(&self) -> bool {
         self.ready && self.shown
     }
@@ -229,7 +212,6 @@ impl Page {
         }
     }
 
-    /// Names, theme and so on. Sent again whenever they change.
     pub fn set_up(&mut self, theme: &str, motion: &str, pace: f32, names: Value) {
         let setup = json!({
             "token": self.token,
@@ -288,7 +270,6 @@ impl Page {
         cx.notify();
     }
 
-    /// Show one block and nothing else. For a page of its own, which stays that way.
     pub fn open_only(
         &mut self,
         link: &Link,
@@ -306,7 +287,6 @@ impl Page {
         self.load();
     }
 
-    /// Put the open thread away, but remember it for a while.
     pub fn close(&mut self) {
         self.following = None;
         self.shown = false;
@@ -363,7 +343,6 @@ impl Page {
             Some(summary) => summary.apply(&event),
             None => Summary::start(&event).map(|summary| self.summary = Some(summary)),
         };
-        // The stream has no gaps, so this can only be one that was already here.
         if applied.is_err() {
             return;
         }
@@ -388,7 +367,6 @@ impl Page {
                 }
                 cx.notify();
             }
-            // Late, from before you switched.
             Posted::Said(thread, _) if Some(thread) != self.thread() => {}
             Posted::Said(_, Said::NeedEvents { after }) => {
                 let missed: Vec<_> = self
@@ -411,17 +389,14 @@ impl Page {
         }
     }
 
-    /// Answer the open question in your own words. The page checks it isn't a key first.
     pub fn reply(&self, text: &str) {
         self.call("reply", &[&text]);
     }
 
-    /// Go to the end, and follow along from there.
     pub fn latest(&self) {
         self.call("latest", &[]);
     }
 
-    /// What the open question offers under this number (NY2).
     pub fn choice(&self, question: QuestionId, number: usize) -> Option<String> {
         self.lock()
             .events
@@ -456,7 +431,6 @@ impl Page {
     }
 }
 
-/// JSON to put in a script. JSON is JavaScript, so nothing else has to be escaped.
 mod erased {
     pub trait Json {
         fn json(&self) -> String;
@@ -468,7 +442,6 @@ mod erased {
         }
     }
 
-    /// Already JSON.
     pub struct Ready(pub String);
 
     impl serde::Serialize for Ready {
@@ -482,7 +455,6 @@ mod erased {
 
 async fn follow(mut following: Following<ThreadNews>, page: WeakEntity<Page>, cx: &mut AsyncApp) {
     while let Some(first) = following.news.recv().await {
-        // All that's here already, in one go: opening a long thread is thousands.
         let mut news = vec![first];
         while let Ok(more) = following.news.try_recv() {
             news.push(more);
@@ -501,7 +473,6 @@ async fn hear(posts: &mut UnboundedReceiver<Posted>, page: &WeakEntity<Page>, cx
     }
 }
 
-/// How wry names a scheme's origin. Windows and Android can't have schemes of their own.
 pub fn origin(scheme: &str, host: &str) -> String {
     if cfg!(any(windows, target_os = "android")) {
         format!("http://{scheme}.localhost")
@@ -517,7 +488,6 @@ fn is_own(url: &str) -> bool {
         || url == "about:blank"
 }
 
-/// On WebKit an app's frame can post here too. The token is what it can't know.
 fn listen(
     token: String,
     served: Arc<Mutex<Served>>,
@@ -599,7 +569,6 @@ fn serve_page(served: Arc<Mutex<Served>>) -> Serve {
         let asked = link.blob(thread, blob);
         link.spawn(async move {
             responder.respond(match asked.await {
-                // Never as a page: a blob may be anything an agent made.
                 Ok((mime, bytes)) => answer(
                     200,
                     &mime,
@@ -612,7 +581,6 @@ fn serve_page(served: Arc<Mutex<Served>>) -> Serve {
     })
 }
 
-/// `/<thread>/<seq>/<index>`: the HTML of that block, walled off (IA5).
 fn serve_frame(served: Arc<Mutex<Served>>) -> Serve {
     Box::new(move |_, request, responder| {
         let found = (|| {
@@ -654,7 +622,6 @@ fn serve_frame(served: Arc<Mutex<Served>>) -> Serve {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // GPUI has one of its own.
     use std::prelude::v1::test;
 
     fn heard(messages: &[Value]) -> Vec<Posted> {

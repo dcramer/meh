@@ -1,7 +1,3 @@
-//! Signing in on another site, for an agent or `gh` on one of your computers. It's their own
-//! sign-in, in a terminal there. This shows only what you need of it: a page in your browser,
-//! and a code that goes one way or the other.
-
 use crate::{
     look::look,
     setup::{Setup, Step, busy, field, terminal_box, text},
@@ -28,7 +24,6 @@ impl Site {
         }
     }
 
-    /// The page opens by itself, so it has to be one that's expected here.
     fn owns(self, link: &str) -> bool {
         let rest = link.strip_prefix("https://").unwrap_or_default();
         let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
@@ -39,11 +34,9 @@ impl Site {
         }
     }
 
-    /// The page, and the code to enter there if it wants one, once both are on screen.
     fn read(self, shown: &str) -> Option<(String, Option<String>)> {
         let page = find_link(shown).filter(|link| self.owns(link))?;
         match self {
-            // The link is long. This comes after all of it.
             Self::Claude => shown.contains("Paste code").then_some((page, None)),
             Self::ChatGpt | Self::GitHub => find_code(shown).map(|code| (page, Some(code))),
         }
@@ -53,7 +46,6 @@ impl Site {
 pub struct Handoff {
     terminal: Entity<Terminal>,
     site: Site,
-    /// Set once it has opened.
     page: Option<String>,
     code: Option<String>,
     sent: bool,
@@ -75,7 +67,6 @@ impl Shell {
         }
     }
 
-    /// `done` gets what the sign-in complained about, if it did.
     pub fn hand_off(
         &mut self,
         site: Site,
@@ -103,7 +94,6 @@ impl Shell {
             };
             let mut over = false;
             cx.observe_in(&terminal, window, move |shell, terminal, window, cx| {
-                // It closes by itself once it's done, or gives up.
                 if terminal.read(cx).closed {
                     if !std::mem::replace(&mut over, true) {
                         let complaint = find_complaint(&terminal.read(cx).text_shown());
@@ -158,7 +148,6 @@ impl Shell {
         cx.notify();
     }
 
-    /// What goes under the heading, and the way on.
     pub fn render_handoff(
         &self,
         handoff: Option<&Handoff>,
@@ -199,7 +188,6 @@ impl Shell {
                     }
                     cx.notify();
                 }));
-            // Its words line up with everything above.
             terminal = Some(div().ml(px(-3.)).child(button).into_any_element());
             if let Some(page) = handoff.page.clone().filter(|_| !handoff.sent) {
                 let again = ui::button("open-page", "Open it again", Weight::Plain, cx);
@@ -218,7 +206,6 @@ impl Shell {
     }
 }
 
-/// The first one, which may go on over several lines.
 fn find_link(text: &str) -> Option<String> {
     let start = text.find("https://")?;
     let mut link = String::new();
@@ -232,7 +219,6 @@ fn find_link(text: &str) -> Option<String> {
     Some(link)
 }
 
-/// "5C4E-1234", or five after the dash.
 fn find_code(text: &str) -> Option<String> {
     let is_code = |word: &&str| {
         let part = |part: &str| {
@@ -245,7 +231,6 @@ fn find_code(text: &str) -> Option<String> {
     text.split_whitespace().find(is_code).map(str::to_owned)
 }
 
-/// In the agents' own words.
 fn find_complaint(text: &str) -> Option<String> {
     let starts = [
         "Couldn't log in: ",

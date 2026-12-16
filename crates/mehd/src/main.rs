@@ -1,5 +1,3 @@
-//! One program: `mehd` runs in the background, `meh` is what people and agents type.
-
 use meh_telemetry::Environment;
 use mehd::{
     cli::{self, Begin, Run},
@@ -17,7 +15,6 @@ fn main() -> ExitCode {
         Begin::Service(asked) => asked,
         Begin::Done(code) => return code,
     };
-    // SAFETY: nothing else is running yet.
     let environment = unsafe { Environment::take() };
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -42,12 +39,10 @@ async fn run(
     run: Run,
     environment: Environment,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    // Asked for first, so stopping it while it starts works too.
     let (mut terminate, mut interrupt) = (
         signal(SignalKind::terminate())?,
         signal(SignalKind::interrupt())?,
     );
-    // Asked before anything replaces it, because after that Linux calls it deleted.
     let own = std::env::current_exe()?.canonicalize()?;
     service::not_as_root()?;
     let home = config::home();
@@ -114,7 +109,6 @@ async fn run(
     match next {
         Next::Update(ready) => {
             tracing::info!("starting again as {}", ready.version);
-            // This process turns into the new one, so nothing after this would be sent.
             drop(telemetry);
             Err(update::become_new(&ready, &home, &own, &environment).into())
         }

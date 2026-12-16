@@ -98,7 +98,7 @@ CONTROL
     hdiutil create -quiet -ov -volname meh -srcfolder "$work/disk" -format UDZO "$disk"
     if [ -n "${MAC_IDENTITY:-}" ]; then
       codesign --timestamp --sign "$MAC_IDENTITY" "$disk"
-      # shellcheck disable=SC2086 # More than one argument.
+      # shellcheck disable=SC2086
       xcrun notarytool submit "$disk" --wait ${MAC_NOTARY:?says how to sign in to Apple}
       xcrun stapler staple "$disk"
     fi

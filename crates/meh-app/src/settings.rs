@@ -1,6 +1,3 @@
-//! Settings: five pages, and one for each project. Everything saves as you change it.
-//! What's shared goes to the gateway; how this app looks stays here (GW27).
-
 use crate::{
     look::look,
     names::{self, Named as _},
@@ -38,17 +35,14 @@ use std::collections::{BTreeMap, BTreeSet};
 const HOUR: u64 = 60 * 60 * 1000;
 const DAY: u64 = 24 * HOUR;
 
-/// What the open page needs that isn't shared state. Gone when you leave it.
 #[derive(Default)]
 pub struct Fields {
     held: BTreeMap<String, Entity<InputState>>,
     all_profiles: bool,
     pub usage: Option<Vec<UsageReport>>,
-    /// The debug report so far, and how many computers have yet to answer.
     pub report: Option<(Vec<String>, usize)>,
     pub usage_waiting: usize,
     pub github: BTreeMap<DeviceId, Result<String, String>>,
-    /// To add another app with, and who was here before it.
     code: Option<(NewCode, BTreeSet<DeviceId>)>,
 }
 
@@ -59,7 +53,6 @@ impl Shell {
         match self.at {
             At::Usage => self.ask_usage(window, cx),
             At::Settings(Page::GitHub) => self.ask_github(window, cx),
-            // For what new threads start with, and to call it by its name.
             At::Settings(Page::Profiles) => {
                 let index = &self.hub.read(cx).index;
                 let ready = |&profile: &ProfileId| {
@@ -81,7 +74,6 @@ impl Shell {
         self.hub.update(cx, |hub, cx| hub.change(vec![op], cx));
     }
 
-    /// A field that saves when you leave it or press Enter.
     fn saved_field(
         &mut self,
         key: &str,
@@ -126,7 +118,6 @@ impl Shell {
                 cx.listener(move |shell, _, window, cx| shell.go(At::Settings(page), window, cx)),
             )
         });
-        // The sidebar lists them, unless it's hidden.
         let tabs = self.kept.sidebar_hidden.then(|| {
             div()
                 .flex()
@@ -290,7 +281,6 @@ impl Shell {
                 .choice
                 .as_ref()
                 .map(|choice| words::choice(choice, self.models_of(id)))
-                // Claude calls it "Default (recommended)", which isn't part of a sentence.
                 .map(|words| match words.split_once(", ") {
                     Some((name, rest)) if name.starts_with("Default") => {
                         format!("the default model, {rest}")
@@ -422,7 +412,6 @@ impl Shell {
                 cx.open_url(words::CHATGPT_USAGE)
             }));
         }
-        // Before the long lists, or you'd have to look for it.
         let kept = match profile.account {
             Account::ChatGpt { .. } => "Your gateway signs out of ChatGPT.",
             Account::ApiKey { .. } => "Your gateway deletes its copy of the key.",
@@ -457,7 +446,6 @@ impl Shell {
                 );
             })
         });
-        // Keeps work on work machines (WR9).
         lines.push(Line::default());
         lines.push(Line::heading("Runs on"));
         let limit = |tag: Option<String>, words: String| Line {
@@ -474,13 +462,11 @@ impl Shell {
         };
         lines.push(limit(None, "Any computer".into()));
         let mut tags = compose::all_tags(&self.hub.read(cx).index);
-        // Still what it's limited to, even if no computer has it now.
         tags.extend(profile.runs_on.clone());
         lines.extend(
             tags.into_iter()
                 .map(|tag| limit(Some(tag.clone()), format!("Only {tag} computers"))),
         );
-        // The default model for new threads (MS2).
         let models = self.models_of(id).to_vec();
         if !models.is_empty() {
             lines.push(Line::default());
@@ -784,7 +770,6 @@ impl Shell {
         content
     }
 
-    /// Where new threads start (WR5).
     fn render_runs_on(
         &self,
         id: ProjectId,
@@ -868,7 +853,6 @@ impl Shell {
             })
         };
         let mut lines = vec![line(None, "The one you used last".into())];
-        // Only what the picker would offer.
         let allowed = state
             .profiles
             .iter()
@@ -890,7 +874,6 @@ impl Shell {
         everyone: bool,
         cx: &mut Context<Self>,
     ) {
-        // Nobody listed means everybody. So the first one turned off lists the others.
         let ops: Vec<_> = if everyone {
             all.iter()
                 .filter(|other| **other != profile)
@@ -1061,7 +1044,6 @@ impl Shell {
         }
     }
 
-    /// A short note under a result, at the moment it matters (JS3).
     fn render_rules(
         &mut self,
         id: ProjectId,
@@ -1095,7 +1077,6 @@ impl Shell {
             shell.change(Op::ProjectRules { id, rules }, cx);
         };
         for (at, rule) in rules.iter().enumerate() {
-            // Named by what they say, so removing one doesn't shift the others' text.
             let key = format!("{}-{}", rule.when, rule.note);
             let when = self.saved_field(
                 &format!("when-{at}-{key}"),
@@ -1347,7 +1328,6 @@ impl Shell {
         self.show_menu(at, lines, window, cx);
     }
 
-    /// Kept by the gateway, and never read back.
     fn set_secret(
         &mut self,
         project: ProjectId,
@@ -1372,7 +1352,6 @@ impl Shell {
             window,
             cx,
         );
-        // Typed like a password.
         if let Some(crate::over::Over::Dialog(dialog)) = &self.over
             && let Some(field) = &dialog.field
         {
@@ -1414,7 +1393,6 @@ impl Shell {
                 if !place.is_empty() {
                     about.push(format!("{place}."));
                 }
-                // The only way it can be running there (WR8).
                 if info.tags.contains("windows") {
                     about.push("In WSL on a Windows PC.".into());
                 }
@@ -1599,7 +1577,6 @@ impl Shell {
         content
     }
 
-    /// From every computer that's online, onto the clipboard (ON9).
     fn copy_debug_report(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
         let index = &self.hub.read(cx).index;
@@ -1652,7 +1629,6 @@ impl Shell {
         cx.notify();
     }
 
-    /// A code works once, so it goes when somebody has used it.
     pub fn app_joined(&mut self, cx: &mut Context<Self>) {
         let Some((_, known)) = &self.fields.code else {
             return;
@@ -1668,7 +1644,6 @@ impl Shell {
         self.toast(text, None, cx);
     }
 
-    /// Its own, then yours, which can go again (WR2).
     fn render_tags(
         &self,
         at: usize,
@@ -1753,7 +1728,6 @@ impl Shell {
             .into_any_element()
     }
 
-    /// WR10. Says so if nothing could run there any more.
     fn reserve(&mut self, id: DeviceId, reserved: bool, cx: &mut Context<Self>) {
         let index = &self.hub.read(cx).index;
         let Some(name) = index
@@ -1792,7 +1766,6 @@ impl Shell {
         self.toast(format!("Moving your gateway to {name}…"), None, cx);
         let asked = link.move_gateway(to, name);
         self.ask_either(asked, window, cx, |shell, moved, _, cx| {
-            // The hub hears when it worked.
             if let Err(error) = moved {
                 shell.toast(sentence(&error), None, cx);
             }
@@ -1858,7 +1831,6 @@ impl Shell {
                 );
             }));
         }
-        // Everything goes through it, so it can't be cut off from here.
         if !is_gateway {
             let what = if own {
                 "This app forgets your threads and has to be set up again. The threads carry on."
@@ -1900,12 +1872,10 @@ impl Shell {
         }
     }
 
-    /// Nothing uses it any more. It comes back with the next profile for it.
     fn remove_agent(&mut self, harness: Harness, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
         self.hub.update(cx, |hub, cx| {
             for (worker, info) in &hub.index.workers {
-                // A mehd from before agents could be removed doesn't say what's coming.
                 let can = info.online && info.installing.is_some();
                 if can && compose::presence(info, harness) != Presence::Absent {
                     let off = WorkerCommand::UseAgent { harness, on: false };
@@ -1960,7 +1930,6 @@ impl Shell {
     }
 }
 
-/// "npx -y linear-mcp" or "https://mcp.linear.app/mcp", and a name for it.
 fn read_server(typed: &str) -> Option<(String, McpServer)> {
     let typed = typed.trim();
     if typed.starts_with("https://") || typed.starts_with("http://") {
@@ -1970,7 +1939,6 @@ fn read_server(typed: &str) -> Option<(String, McpServer)> {
             .split(['/', ':', '?'])
             .next()
             .filter(|host| !host.is_empty())?;
-        // "mcp.linear.app" is Linear's.
         let parts: Vec<_> = host
             .split('.')
             .filter(|part| !["mcp", "www", "api"].contains(part))
@@ -1993,7 +1961,6 @@ fn read_server(typed: &str) -> Option<(String, McpServer)> {
     }
     let words = split_words(typed)?;
     let (command, args) = words.split_first()?;
-    // The package says more than "npx" does.
     let program = command.rsplit(['/', '\\']).next()?.trim_end_matches(".exe");
     let runner = [
         "npx", "uvx", "node", "python", "python3", "bun", "bunx", "deno", "docker",
@@ -2010,7 +1977,6 @@ fn read_server(typed: &str) -> Option<(String, McpServer)> {
         .iter()
         .find_map(|end| last.strip_suffix(end))
         .unwrap_or(last);
-    // "@sentry/mcp-server" is Sentry's.
     let scope = parts.next().and_then(|scope| scope.strip_prefix('@'));
     let plain = ["mcp", "mcp-server", "server-mcp", "server"].contains(&last);
     let name = scope.filter(|_| plain).unwrap_or(last);
@@ -2025,7 +1991,6 @@ fn read_server(typed: &str) -> Option<(String, McpServer)> {
     ))
 }
 
-/// Like a shell would, with quotes. None if one is left open.
 fn split_words(text: &str) -> Option<Vec<String>> {
     let (mut words, mut word, mut quote, mut any) = (vec![], String::new(), None, false);
     for c in text.chars() {
@@ -2048,7 +2013,6 @@ fn split_words(text: &str) -> Option<Vec<String>> {
     quote.is_none().then_some(words)
 }
 
-/// "a", "a and b", "a, b and c".
 fn list(names: &[String]) -> String {
     match names {
         [] => String::new(),
@@ -2075,7 +2039,6 @@ fn section(name: &'static str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// What it is, its control beside it, and what that means under it.
 fn setting(
     name: impl Into<SharedString>,
     detail: impl Into<SharedString>,
@@ -2117,7 +2080,6 @@ fn setting(
         .into_any_element()
 }
 
-/// Something you can do here, under a heading of its own.
 fn offer(
     name: &'static str,
     detail: &'static str,
@@ -2131,7 +2093,6 @@ fn offer(
     ]
 }
 
-/// One of a list: a computer, say, what's known about it, and a button.
 fn line(
     name: impl Into<SharedString>,
     detail: impl Into<SharedString>,
@@ -2167,7 +2128,6 @@ fn add(id: &'static str, words: &'static str, cx: &App) -> Stateful<Div> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // GPUI has one of its own.
     use std::prelude::v1::test;
 
     #[test]

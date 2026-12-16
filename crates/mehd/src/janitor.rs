@@ -1,5 +1,3 @@
-//! Archives threads that are finished with, and deletes folders nobody needs.
-
 use crate::{
     desk::{Desk, log_error},
     now_ms,
@@ -19,25 +17,17 @@ use std::{
 };
 
 const EVERY: Duration = Duration::from_secs(60);
-/// Time to change your mind before a folder goes, though it can come back anyway.
 const KEEP_FOLDER_MS: u64 = 24 * 60 * 60 * 1000;
-/// Folders on one computer before the oldest archived ones go early (C4).
 const MOST_FOLDERS: usize = 20;
-/// With work in it and no pull request, this long before meh asks (R5).
 const STALE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
-/// Measuring folders reads every file's size, so not often.
 const MEASURE: Duration = Duration::from_secs(60 * 60);
 
-/// Whether a thread should be archived now, and why. `empty` is only asked when it
-/// matters, because it runs git.
 fn due(
     summary: &Summary,
     rules: &Archiving,
     now_ms: u64,
     empty: impl FnOnce() -> bool,
 ) -> Option<Archived> {
-    // Never one that's running, waiting, paused or pinned (R5), or that you just brought
-    // back (R6). Subthreads go with their parent (R4).
     let busy = matches!(
         summary.mark(),
         Mark::Running | Mark::NeedsYou | Mark::Paused
@@ -56,7 +46,6 @@ fn due(
     }
 }
 
-/// Whether to ask about it. `kept_ms` is when you last said to keep it.
 fn stale(summary: &Summary, kept_ms: u64, now_ms: u64) -> bool {
     let quiet = matches!(summary.mark(), Mark::Idle | Mark::Failed);
     let since = summary.last_active_ms.max(kept_ms);
@@ -76,7 +65,6 @@ impl Desk {
     pub async fn tidy(self) {
         let (started, mut measured) = (Instant::now(), None::<Instant>);
         loop {
-            // Right after a start, apps haven't said yet which threads they have open (R5).
             if started.elapsed() >= EVERY {
                 log_error(
                     "couldn't archive finished threads",
@@ -124,7 +112,6 @@ impl Desk {
     async fn archive_finished(&self) -> Result<(), WorkerError> {
         let state = self.state();
         for (thread, (project, summary)) in self.worker().all()? {
-            // Without its project's settings there are no rules to go by.
             let Some(project) = state.projects.get(&project) else {
                 continue;
             };
@@ -168,14 +155,12 @@ impl Desk {
         archived.sort_unstable();
         for (at_ms, thread, project) in archived {
             if now_ms().saturating_sub(at_ms) < KEEP_FOLDER_MS && folders <= MOST_FOLDERS {
-                // Sorted by age, so the rest are newer still.
                 break;
             }
             let cleanup = state
                 .projects
                 .get(&project)
                 .and_then(|p| p.setup.cleanup.clone());
-            // One that can't be cleaned mustn't stop the others.
             let what = format!("couldn't clean up thread {thread}");
             if log_error(&what, self.worker().clean(thread, cleanup).await)
                 == Some(Cleanup::Removed)
@@ -187,7 +172,6 @@ impl Desk {
     }
 }
 
-/// Bytes under a folder. Links aren't followed, and what can't be read counts as none.
 fn size(folder: &Path) -> u64 {
     let mut total = 0;
     let mut folders = vec![folder.to_owned()];

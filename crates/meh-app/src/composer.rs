@@ -1,6 +1,3 @@
-//! Where you write. A new thread is only this (NT1), and what it will use is shown on
-//! it instead of asked (NT2).
-
 use crate::{
     look::look,
     names::{self, Named as _},
@@ -31,7 +28,6 @@ use meh_proto::{
 };
 use std::{collections::BTreeSet, path::PathBuf};
 
-/// More than this is a mistake, or belongs in the repository.
 const MOST_BYTES: u64 = 20 * 1024 * 1024;
 
 pub struct Attached {
@@ -44,10 +40,8 @@ pub struct Composer {
     pub field: Entity<TextareaState>,
     placeholder: String,
     attached: Vec<Attached>,
-    /// Where the next thread runs, and as whom. Fixed once it has started (NT3).
     pub start: Start,
     pub choice: Option<ModelChoice>,
-    /// Sent, but not in the index yet.
     pub starting: Option<ThreadId>,
     asked: BTreeSet<(DeviceId, ProfileId)>,
 }
@@ -64,7 +58,6 @@ impl Composer {
             window,
             |shell, field, event, window, cx| match event {
                 InputEvent::Change => shell.composer_changed(cx),
-                // The field only makes a new line of Shift+Enter by itself.
                 InputEvent::PressEnter {
                     secondary: true, ..
                 } => field.update(cx, |field, cx| field.insert("\n", window, cx)),
@@ -89,7 +82,6 @@ impl Composer {
     }
 }
 
-/// Drafts stay on this device (GW7). A new thread's belongs to its project.
 fn draft_key(at: At) -> Option<String> {
     match at {
         At::Thread(thread) => Some(thread.to_string()),
@@ -116,7 +108,6 @@ impl Shell {
         cx.notify();
     }
 
-    /// Show the draft for wherever you just went.
     pub fn fill_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.composer.attached.clear();
         self.composer.choice = None;
@@ -135,7 +126,6 @@ impl Shell {
         self.ask_for_models(window, cx);
     }
 
-    /// What typing here does now: it changes while you look, when a question comes.
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let index = &self.hub.read(cx).index;
         let agent = self
@@ -173,7 +163,6 @@ impl Shell {
         }
     }
 
-    /// The computer this thread runs on, or would.
     pub fn worker(&self, cx: &App) -> Option<DeviceId> {
         match self.at {
             At::Thread(thread) => self
@@ -242,7 +231,6 @@ impl Shell {
         });
     }
 
-    /// The agent owns the list, so it's asked, once per profile and computer (MS1).
     pub fn ask_for_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((worker, profile)) = self.worker(cx).zip(self.profile(cx)) {
             self.ask_for_models_of(profile, worker, window, cx);
@@ -272,7 +260,6 @@ impl Shell {
                 Ok(models) => {
                     shell.know_models(profile, models, cx);
                 }
-                // The picker can do without until the next try.
                 Err(_) => drop(shell.composer.asked.remove(&(worker, profile))),
             },
         );
@@ -301,7 +288,6 @@ impl Shell {
         let Some(listed) = hub.index.threads.get(&thread) else {
             return;
         };
-        // Never queued: it's refused, and your draft stays (GW5).
         if let Some(words) = hub.cut_off() {
             return self.toast(words, None, cx);
         }
@@ -313,14 +299,12 @@ impl Shell {
                 cx,
             );
         }
-        // An answer to what it asked. The page checks it isn't a password first (NY2).
         if listed.summary.question.is_some() && self.composer.attached.is_empty() {
             if let Some(page) = &self.page {
                 page.read(cx).reply(&text);
             }
             return self.clear_composer(window, cx);
         }
-        // The same when nobody is signed in, which only you can change.
         let (worker, profile) = (listed.worker, listed.summary.profile);
         if !compose::is_signed_in(&hub.index, worker, profile) {
             let Some(shared) = hub.index.state.profiles.get(&profile) else {
@@ -356,7 +340,6 @@ impl Shell {
         });
     }
 
-    /// A number picks a choice, as long as you haven't begun a reply of your own (NY2).
     fn choose_answer(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let At::Thread(thread) = self.at else { return };
         let empty =
@@ -402,7 +385,6 @@ impl Shell {
         let Some(profile) = self.composer.start.profile else {
             return self.add_profile(window, cx);
         };
-        // The gateway picks. Asking here first keeps your message in place (WR4).
         let worker = match place::pick(&self.hub.read(cx).index, project, profile, &on) {
             Ok(worker) => worker,
             Err(why) => return self.toast(sentence(&why.to_string()), None, cx),
@@ -467,7 +449,6 @@ impl Shell {
         self.composer_changed(cx);
     }
 
-    /// It wasn't sent, so it isn't lost.
     fn put_back(&mut self, at: At, text: String, window: &mut Window, cx: &mut Context<Self>) {
         if self.at == at && self.composer.field.read(cx).value().is_empty() {
             self.composer
@@ -546,7 +527,6 @@ impl Shell {
         .detach();
     }
 
-    /// The conversation's own margins, so everything above the composer starts at its edge.
     pub fn margin(&self) -> Pixels {
         if self.room.get() <= px(520.) {
             px(16.)
@@ -616,7 +596,6 @@ impl Shell {
                     shell.tell(thread, ThreadCommand::Interrupt, cx)
                 }))
         });
-        // The buttons matter more than being told about the shortcut.
         let room = self.chips.get().size.width >= px(560.);
         let hint = Some(format!("{} for a new line", shortcut("Enter")))
             .filter(|_| running.is_none() && room);
@@ -759,8 +738,6 @@ impl Shell {
         )
     }
 
-    /// Where it runs, whose account, and which model. The ones with an arrow can still
-    /// change.
     fn render_chips(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let look = look(cx);
         let hub = self.hub.read(cx);
@@ -787,7 +764,6 @@ impl Shell {
                 .child(div().min_w_0().truncate().child(words))
                 .into_any_element()
         };
-        // The computer's name is the first to go when there's little room.
         let narrow = self.room.get() <= px(520.);
         if started {
             let name = self.worker_name(cx);
@@ -835,7 +811,6 @@ impl Shell {
                 let words = name.unwrap_or_else(|| "Sign in to an agent".into());
                 chips.push(
                     ui::select("profile", tile, words, &self.spots, cx)
-                        // The model can do with less: its name starts with what matters.
                         .flex_shrink(0.2)
                         .min_w(px(48.))
                         .on_click(cx.listener(|shell, _, window, cx| {
@@ -900,7 +875,6 @@ fn read_file(path: &std::path::Path) -> Result<Attached, String> {
         .unwrap_or_default()
         .to_string_lossy()
         .to_lowercase();
-    // The kinds agents can look at. The rest go as files.
     let image = match ending.as_str() {
         "png" => Some(ImageFormat::Png),
         "jpg" | "jpeg" => Some(ImageFormat::Jpeg),

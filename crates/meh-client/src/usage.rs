@@ -1,5 +1,3 @@
-//! Adds up what every computer reported, for the Usage page (US3).
-
 use crate::{project_name, words};
 use meh_link::api::{Index, UsageReport};
 use meh_proto::{
@@ -13,10 +11,8 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Page {
     pub profiles: Vec<OfProfile>,
-    /// Tokens on each day, oldest first, with a label such as "Mon".
     pub days: Vec<(String, u64)>,
     pub projects: Vec<(String, u64)>,
-    /// The heaviest threads, by title.
     pub threads: Vec<(ThreadId, String, u64)>,
 }
 
@@ -24,10 +20,8 @@ pub struct Page {
 pub struct OfProfile {
     pub profile: ProfileId,
     pub name: String,
-    /// Uses a ChatGPT plan, which doesn't say what's left.
     pub on_chatgpt: bool,
     pub tokens: u64,
-    /// "$4.12", or "$4.12 at API prices, not billed" (US2).
     pub cost: Option<String>,
     pub windows: Vec<Window>,
 }
@@ -35,10 +29,8 @@ pub struct OfProfile {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Window {
     pub name: String,
-    /// What's left now, or `None` when it's not known (Q3).
     pub left: Option<f64>,
     pub note: String,
-    /// Percent used, over time.
     pub used: Vec<f64>,
 }
 
@@ -52,10 +44,8 @@ pub fn page(index: &Index, reports: &[UsageReport], days: u64, now: u64) -> Page
     let mut by_project: BTreeMap<String, u64> = BTreeMap::new();
     let mut by_thread: BTreeMap<ThreadId, u64> = BTreeMap::new();
     let mut by_day: BTreeMap<u64, u64> = BTreeMap::new();
-    // Every day has a bar, so a quiet one shows as quiet.
     let today = words::start_of_day(now);
     for back in 0..days {
-        // From noon, because clocks change at night.
         let noon = (today + words::DAY_MS / 2).saturating_sub(back * words::DAY_MS);
         by_day.insert(words::start_of_day(noon), 0);
     }

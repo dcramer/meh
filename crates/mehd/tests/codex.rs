@@ -1,8 +1,3 @@
-//! The real Codex, talking to a made-up model on this computer. It needs no
-//! sign-in and spends nothing, but it does need `npm ci` in `agents/`.
-//!
-//!     cargo test -p mehd --test codex -- --ignored
-
 mod host;
 
 use axum::{
@@ -40,17 +35,13 @@ use std::{
     time::Duration,
 };
 
-/// Says what it's told to, and remembers what it was sent.
 #[derive(Clone, Default)]
 struct Model {
     script: Arc<Mutex<VecDeque<Value>>>,
     asked: Arc<Mutex<Vec<Value>>>,
     keys: Arc<Mutex<Vec<String>>>,
-    /// What it accepts now.
     key: Arc<Mutex<String>>,
-    /// The plan is used up.
     out: Arc<Mutex<bool>>,
-    /// Codex's own list, as OpenAI gives it for a plan.
     models: Arc<Mutex<Value>>,
 }
 
@@ -111,7 +102,6 @@ async fn codex_uses_mehs_tools_and_heeds_its_hooks() {
     try_with(false).await;
 }
 
-/// With a token that runs out, borrowed from the gateway.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs `npm ci` in agents/"]
 async fn codex_works_on_a_chatgpt_plan() {
@@ -173,7 +163,6 @@ async fn try_with(plan: bool) {
 
     let meh = Arc::new(Meh::default());
     let door = Door::new(&dir.join("run"), env!("CARGO_BIN_EXE_mehd").into());
-    // What the gateway has lent this computer, which is what the model accepts.
     let lent = model.key.clone();
     let owner = Arc::new(move |method: String, params: Value| {
         let known = method == "token" && params["name"] == "codex-chatgpt-one";
@@ -308,7 +297,6 @@ async fn try_with(plan: bool) {
     );
     assert!(calls.iter().all(|(by, ..)| *by == thread));
     let log = worker.after(thread, 0, 100).unwrap();
-    // Logged once when it starts and again when it ends.
     let steps = log.iter().filter_map(|event| match &event.kind {
         EventKind::Step(step) => Some((step.subject.clone(), step.status)),
         _ => None,
@@ -320,7 +308,6 @@ async fn try_with(plan: bool) {
     );
     assert_eq!(ended.len(), 1, "meh's own tools show themselves: {ended:?}");
     worker.delete(thread).await.unwrap();
-    // Codex sends tools differently for each kind of model.
     let mut kinds = BTreeMap::new();
     for about in model.models.lock().unwrap()["models"].as_array().unwrap() {
         if about["visibility"] == "list" {
@@ -351,7 +338,6 @@ async fn try_with(plan: bool) {
         worker.delete(thread).await.unwrap();
     }
     if plan {
-        // Used up, which OpenAI says in its own way here.
         *model.out.lock().unwrap() = true;
         let thread = worker.create(new("gpt-5.5")).await.unwrap();
         let end = loop {
@@ -371,7 +357,6 @@ async fn try_with(plan: bool) {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// OpenAI refuses anything else that Codex can ask for on a ChatGPT plan.
 fn assert_allowed(asked: &[Value]) {
     for asked in asked {
         let input = asked["input"].as_array().unwrap().iter();

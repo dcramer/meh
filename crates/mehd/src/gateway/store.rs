@@ -1,6 +1,3 @@
-//! What a gateway keeps: the shared state's changes, the thread index and the
-//! audit log.
-
 use crate::trial;
 use meh_link::{
     api::{Listed, WorkerInfo},
@@ -27,7 +24,6 @@ pub enum StoreError {
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-/// Each brings the database one version further. Only ever add to the end.
 const STEPS: [&str; 2] = [
     "CREATE TABLE changes (
          slot TEXT PRIMARY KEY,
@@ -47,9 +43,7 @@ const STEPS: [&str; 2] = [
     "CREATE TABLE quotas (profile TEXT PRIMARY KEY, readings TEXT NOT NULL)
          STRICT, WITHOUT ROWID;",
 ];
-/// Typing for a while is one line in the audit log for each this long.
 const STRETCH_MS: i64 = 5 * 60 * 1000;
-/// The audit log's size cap (T12).
 const AUDIT_ROWS: i64 = 50_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -60,10 +54,7 @@ pub struct Audited {
 }
 
 pub struct Store {
-    /// For what can't be worked out again: a change that was accepted must survive
-    /// a power cut.
     durable: Connection,
-    /// For the index, which workers send again whenever they connect.
     fast: Connection,
 }
 
@@ -111,7 +102,6 @@ impl Store {
         })
     }
 
-    /// All of it, as a database file of its own.
     pub fn copy(&self, beside: &Path) -> Result<Vec<u8>> {
         let path = beside.join("gateway.copy");
         let unreadable = |error: std::io::Error| StoreError::Unreadable(error.to_string());
@@ -215,7 +205,6 @@ impl Store {
         .collect()
     }
 
-    /// Remember to delete a thread when its worker is back (GW8).
     pub fn mark_deleted(&self, thread: ThreadId, worker: DeviceId) -> Result<()> {
         self.durable.execute(
             "INSERT OR IGNORE INTO deletions (thread, worker) VALUES (?1, ?2)",
@@ -240,7 +229,6 @@ impl Store {
         Ok(())
     }
 
-    /// `ongoing` is for what comes in many small requests, such as typing.
     pub fn audit(&self, at_ms: u64, device: DeviceId, what: &str, ongoing: bool) -> Result<()> {
         let added = self.fast.execute(
             "INSERT INTO audit (at_ms, device, what) SELECT ?1, ?2, ?3 WHERE NOT EXISTS (
@@ -262,7 +250,6 @@ impl Store {
         Ok(())
     }
 
-    /// Newest first.
     pub fn audited(&self, limit: u32) -> Result<Vec<Audited>> {
         let sql = "SELECT at_ms, device, what FROM audit ORDER BY id DESC LIMIT ?1";
         let mut query = self.fast.prepare(sql)?;

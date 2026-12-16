@@ -1,6 +1,3 @@
-//! The few parts everything is made of. Type and background do the work: a border
-//! means a menu, a dialog, or a field you're typing in (V2, V3).
-
 use crate::{
     look::{Look, MONO, look, mix},
     motion::{self, News},
@@ -16,13 +13,10 @@ use std::{
     time::Duration,
 };
 
-/// Where something is drawn over a web view, this frame (see [`crate::web`]), and
-/// whether a list or a dialog is open, which nothing else goes on top of.
 #[derive(Clone, Default)]
 pub struct Holes(pub Rc<RefCell<Vec<Bounds<Pixels>>>>, pub Rc<Cell<bool>>);
 
 impl Holes {
-    /// Put this in anything that can be over a web view.
     pub fn record(&self) -> impl IntoElement + use<> {
         let holes = self.0.clone();
         canvas(
@@ -30,16 +24,13 @@ impl Holes {
             |_, (), _, _| {},
         )
         .absolute()
-        // Out over the border, which an element's own children stay inside of.
         .inset(px(-1.))
     }
 }
 
-/// Where the buttons that open a menu were drawn, so it opens right under them.
 #[derive(Clone, Default)]
 pub struct Spots(Rc<RefCell<HashMap<ElementId, Bounds<Pixels>>>>);
 
-/// How wide a menu is.
 pub const MENU: Pixels = px(236.);
 
 impl Spots {
@@ -64,7 +55,6 @@ impl Spots {
         point(bounds.left(), bounds.bottom() + px(4.))
     }
 
-    /// For a menu, whose button is at the right end of what it's about.
     pub fn menu(&self, id: impl Into<ElementId>) -> Point<Pixels> {
         let bounds = self.of(id);
         point(bounds.right() - MENU, bounds.bottom() + px(4.))
@@ -83,8 +73,6 @@ pub fn icon(name: &'static str) -> Svg {
         .flex_none()
 }
 
-/// The same mark everywhere, told apart by shape as well as colour (V7). Idle threads
-/// have none.
 pub fn mark(mark: Mark, id: impl Into<ElementId>, look: &Look) -> AnyElement {
     let small = |name, colour: Rgba| {
         icon(name)
@@ -115,8 +103,6 @@ pub fn mark(mark: Mark, id: impl Into<ElementId>, look: &Look) -> AnyElement {
     }
 }
 
-/// The mark of something you're watching. It moves once when it changes: a ring goes out
-/// from the one that needs you, and the others grow into place.
 pub fn live_mark(
     mark: Mark,
     id: impl Into<SharedString>,
@@ -146,7 +132,6 @@ pub fn live_mark(
     }
 }
 
-/// Stands for the agent, until its own icon can.
 pub fn tile(harness: Harness, look: &Look) -> Div {
     div()
         .flex()
@@ -162,10 +147,7 @@ pub fn tile(harness: Harness, look: &Look) -> Div {
         .child(meh_client::words::tile(harness))
 }
 
-/// Shows where the keyboard is.
 pub trait Ring: StatefulInteractiveElement + Styled + Sized {
-    /// The edge is always there, see-through until it's needed, so nothing moves when it
-    /// shows. It takes a pixel on each side.
     fn ring(self, color: impl Into<Hsla>) -> Self {
         let color = color.into();
         self.border_1()
@@ -176,14 +158,12 @@ pub trait Ring: StatefulInteractiveElement + Styled + Sized {
 
 impl Ring for Stateful<Div> {}
 
-/// What you're pressing gives a little.
 const PRESSED: f32 = 0.7;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Weight {
     Main,
     Plain,
-    /// Words that can be clicked, in a row of others.
     Quiet,
 }
 
@@ -231,7 +211,6 @@ pub fn button(
     }
 }
 
-/// Something with a few answers: what's chosen, and an arrow.
 pub fn select(
     id: impl Into<ElementId>,
     lead: Option<AnyElement>,
@@ -269,7 +248,6 @@ pub fn select(
         .child(spots.record(id))
 }
 
-/// The same, as wide as the text fields around it, and drawn like them.
 pub fn wide_select(
     id: impl Into<ElementId>,
     words: impl Into<SharedString>,
@@ -302,7 +280,6 @@ pub fn checkbox(
         .focus_visible(|style| style.border_color(look.focus))
 }
 
-/// Only what a checkbox looks like, for a row that is one as a whole.
 pub fn tick_box(id: impl Into<ElementId>, on: bool, cx: &App) -> Stateful<Div> {
     let look = look(cx);
     let id = id.into();
@@ -360,7 +337,6 @@ pub fn icon_button(
         .child(icon(name).text_color(look.quiet))
 }
 
-/// The button that opens a menu. Its place is recorded under its own ID.
 pub fn more(id: impl Into<ElementId>, spots: &Spots, holes: &Holes, cx: &App) -> Stateful<Div> {
     let id = id.into();
     icon_button(id.clone(), "ellipsis", "More", holes, cx)
@@ -382,7 +358,6 @@ pub fn tip(
     }
 }
 
-/// What a button without words does.
 struct Tip {
     text: SharedString,
     holes: Holes,
@@ -408,8 +383,6 @@ impl Render for Tip {
     }
 }
 
-/// Puts a popup on screen. The room for it over a web view is cut once and stays put,
-/// because each time that moves, the page has to draw itself again.
 pub fn float(
     popup: impl Styled + IntoElement + 'static,
     opened: impl Into<ElementId>,
@@ -420,7 +393,6 @@ pub fn float(
     div().relative().child(holes.record()).child(popup)
 }
 
-/// A menu, a picker or a dialog: over everything, with an edge. [`float`] shows it.
 pub fn popup(cx: &App) -> Div {
     let look = look(cx);
     div()
@@ -437,7 +409,6 @@ pub fn popup(cx: &App) -> Div {
         .p(px(5.))
 }
 
-/// A line in a menu.
 pub fn item(id: impl Into<ElementId>, chosen: bool, cx: &App) -> Stateful<Div> {
     let look = look(cx);
     div()
@@ -468,7 +439,6 @@ pub fn quiet(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
-/// The heading of a group in a list or a page.
 pub fn label(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .text_color(look(cx).quiet)
@@ -477,7 +447,6 @@ pub fn label(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
-/// One word about a computer. Yours are lighter than the ones it gives itself.
 pub fn tag(word: impl Into<SharedString>, own: bool, cx: &App) -> Div {
     let look = look(cx);
     div()
@@ -530,7 +499,6 @@ pub fn switch(
         ))
 }
 
-/// A few choices side by side.
 pub fn choice(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -560,7 +528,6 @@ pub fn choice(
         .child(label)
 }
 
-/// "⌘K" here, "Ctrl+K" elsewhere.
 pub fn shortcut(key: &str) -> String {
     if cfg!(target_os = "macos") {
         format!("⌘{key}")

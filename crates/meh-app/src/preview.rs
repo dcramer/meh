@@ -1,6 +1,3 @@
-//! A page from the thread's dev server, brought through the gateway, so nothing on that
-//! computer has to be reachable from here (GW4). Other addresses open as they are.
-
 use crate::{
     look::look,
     page::origin,
@@ -24,8 +21,6 @@ use wry::{RequestAsyncResponder, WebViewBuilder, http::Response};
 
 const SCHEME: &str = "meh-preview";
 
-/// Which thread's computer to ask. Behind a lock because the web view's own threads
-/// read it.
 type Source = Arc<Mutex<Option<(Link, ThreadId)>>>;
 
 pub struct Preview {
@@ -33,7 +28,6 @@ pub struct Preview {
     source: Source,
     pub bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     field: Entity<InputState>,
-    /// As you'd write it: "http://localhost:5173/".
     url: Option<String>,
 }
 
@@ -45,8 +39,6 @@ impl Preview {
             .with_background_color((0xff, 0xff, 0xff, 0xff))
             .with_devtools(true)
             .with_asynchronous_custom_protocol(SCHEME.into(), serve(source.clone()))
-            // Pages can only go where a browser could: never to the conversation's own
-            // schemes, or to files.
             .with_navigation_handler(|url| is_page(&url))
             .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
             .with_url("about:blank");
@@ -178,7 +170,6 @@ impl Preview {
     }
 }
 
-/// What people type: "5173", "localhost:5173/a", "example.com".
 fn read_url(typed: &str) -> Option<String> {
     let typed = typed.trim();
     if typed.is_empty() {
@@ -202,8 +193,6 @@ fn read_url(typed: &str) -> Option<String> {
     ))
 }
 
-/// A page on that computer becomes one of ours. The port is the host, so its own links,
-/// such as `/style.css`, come back here too.
 fn inside(url: &str) -> String {
     let local = [
         "http://localhost",
@@ -258,7 +247,6 @@ fn serve(
         let host_is_port = uri.host().and_then(|host| host.parse::<u16>().ok());
         let (port, path) = match host_is_port {
             Some(port) => (Some(port), whole.to_owned()),
-            // Windows: the port is the first part of the path.
             None => {
                 let (port, rest) = whole
                     .trim_start_matches('/')
@@ -311,7 +299,6 @@ fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
-    // GPUI has one of its own.
     use std::prelude::v1::test;
 
     #[test]

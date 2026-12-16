@@ -1,11 +1,8 @@
-//! What an agent under test sees of meh.
-
 use meh_proto::id::ThreadId;
 use mehd::adapter::{Host, Work};
 use serde_json::{Value, json};
 use std::sync::Mutex;
 
-/// Refuses pushes, comments on everything else, and remembers calls.
 #[derive(Default)]
 pub struct Meh(pub Mutex<Vec<(ThreadId, String, Value)>>);
 

@@ -1,10 +1,3 @@
-//! Stands between a thread's agent and the project's MCP servers (GW29).
-//!
-//! The servers run next to the agent, and mehd is what they talk to. That's how a tool
-//! can come with an app: mehd says it can show them (IA1), keeps the tools only an app
-//! may use away from the agent (IA2), puts the app's page in the conversation (IA3), and
-//! answers what the app asks for (IA4).
-
 use crate::{
     connectors::{Learned, Serving, Source},
     desk::Desk,
@@ -34,14 +27,11 @@ use tokio::process::{Child, Command};
 const PROTOCOL: &str = "2025-06-18";
 const APPS: &str = "io.modelcontextprotocol/ui";
 const PAGE: &str = "text/html;profile=mcp-app";
-/// `npx` may have to download it first.
 const STARTING: Duration = Duration::from_secs(120);
 const LARGEST_PAGE: usize = 8 * 1024 * 1024;
 
 type Answer = Result<Value, Refusal>;
 
-/// A server's no, with its code. Agents act on those: "no such method" means try the
-/// older way, and anything else can leave one waiting for minutes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Refusal {
     pub code: i64,
@@ -104,7 +94,6 @@ pub struct Proxy {
 struct Server {
     serving: Serving,
     link: Link,
-    /// What it said about itself.
     hello: Value,
     tools: Mutex<Option<Vec<Value>>>,
     pages: tokio::sync::Mutex<HashMap<String, Page>>,
@@ -121,7 +110,6 @@ struct Page {
     domains: Vec<String>,
 }
 
-/// Agents put a server's name in front of its tools' names, which only take these.
 pub fn plain_name(name: &str) -> String {
     let plain = |c: char| {
         if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
@@ -131,7 +119,6 @@ pub fn plain_name(name: &str) -> String {
         }
     };
     let name: String = name.chars().map(plain).collect();
-    // meh's own tools are there under this name.
     if name == "meh" {
         "meh-server".into()
     } else {
@@ -245,8 +232,6 @@ impl Proxy {
             .retain(|(its, _), _| *its != thread);
     }
 
-    /// Ask one something. One that forgot who we are, because it was restarted, didn't
-    /// do what we asked, so it's safe to ask again.
     async fn request(
         &self,
         desk: &Desk,
@@ -267,7 +252,6 @@ impl Proxy {
             .await
     }
 
-    /// Anything the agent asks a server.
     pub async fn agent(
         &self,
         desk: &Desk,
@@ -298,7 +282,6 @@ impl Proxy {
                 let page = page_of(&tool).filter(|_| result["isError"] != true);
                 if let Some(uri) = page {
                     match show(desk, thread, name, &server, uri, &params, &result).await {
-                        // What was only for the app is no use to the agent.
                         Ok(())
                             if result["content"]
                                 .as_array()
@@ -321,8 +304,6 @@ impl Proxy {
         }
     }
 
-    /// Anything an app in the conversation asks. Which server it belongs to comes from
-    /// the log, and never from the app.
     pub async fn app(
         &self,
         desk: &Desk,
@@ -388,7 +369,6 @@ impl Proxy {
     }
 }
 
-/// Put a tool's app in the conversation, with what it needs to draw.
 async fn show(
     desk: &Desk,
     thread: ThreadId,
@@ -428,7 +408,6 @@ fn texts(content: &Value) -> String {
         .to_owned()
 }
 
-/// Whether a tool is for the agent ("model") or for apps ("app"). Both, unless it says.
 fn is_for(tool: &Value, whom: &str) -> bool {
     match tool["_meta"]["ui"]["visibility"].as_array() {
         Some(all) => all.iter().any(|one| one == whom),
@@ -437,7 +416,6 @@ fn is_for(tool: &Value, whom: &str) -> bool {
 }
 
 fn page_of(tool: &Value) -> Option<&str> {
-    // The second is how it was written before the specification settled.
     let uri = tool["_meta"]["ui"]["resourceUri"]
         .as_str()
         .or(tool["_meta"]["ui/resourceUri"].as_str());
@@ -507,7 +485,6 @@ impl Server {
             *web.protocol.lock().unwrap() = hello["protocolVersion"].as_str().map(str::to_owned);
         }
         link.notify("notifications/initialized").await?;
-        // The agent only ever asks. It would wait for news that can't reach it.
         for part in ["tools", "resources", "prompts"] {
             if hello["capabilities"][part].is_object() {
                 hello["capabilities"][part] = json!({});
@@ -534,7 +511,6 @@ impl Server {
             return Ok(tools);
         }
         let (mut tools, mut cursor) = (vec![], Value::Null);
-        // A server that never stops saying there's more shouldn't hang the agent.
         for _ in 0..100 {
             let params = if cursor.is_null() {
                 json!({})
@@ -695,7 +671,6 @@ impl Link {
     }
 }
 
-/// A server somewhere else, over MCP's streamable HTTP.
 struct Web {
     http: reqwest::Client,
     url: String,
@@ -704,7 +679,6 @@ struct Web {
     session: Mutex<Option<HeaderValue>>,
     protocol: Mutex<Option<String>>,
     next: AtomicU64,
-    /// It forgot this session, so the next request needs a new one.
     lost: AtomicBool,
 }
 
@@ -773,7 +747,6 @@ impl Web {
             if error.is_connect() {
                 return format!("couldn't reach {host}");
             }
-            // The first ones only say that something went wrong.
             let mut why: &dyn std::error::Error = &error;
             while let Some(deeper) = why.source() {
                 why = deeper;
@@ -852,7 +825,6 @@ fn answer(mut reply: Value, id: u64) -> Option<Answer> {
     Some(Ok(reply["result"].take()))
 }
 
-/// Server-sent events, as they come in.
 #[derive(Default)]
 struct Events {
     rest: Vec<u8>,

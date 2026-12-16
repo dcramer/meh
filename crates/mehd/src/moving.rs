@@ -1,21 +1,3 @@
-//! Making another computer the gateway.
-//!
-//! The one there is now decides, alone, and says so in its `meh.json`. Until it has, it's
-//! still the gateway, and a failure on the way leaves things as they were:
-//!
-//! 1. The new one finds a port, and both check that it can be reached.
-//! 2. Nothing may change any more, and no turn can start on either. The old one hands
-//!    over what it keeps.
-//! 3. The new one starts as a gateway, for the old one only. It asks that one which of
-//!    the two it is, and waits for the answer for as long as it takes.
-//! 4. The old one signs in to it as any computer would. If that works it steps down and
-//!    tells everyone. If it doesn't, it carries on, and the new one hears that and goes
-//!    back to being a worker.
-//!
-//! Neither takes silence for an answer, so whichever of them stops halfway, there's never
-//! two gateways or none. Devices that were away find the old one, which goes on pointing
-//! to the new one.
-
 use crate::{
     config::{self, Before, Config, Role},
     desk::{Desk, Home, log_error},
@@ -43,20 +25,15 @@ use tokio::{
     time::{Instant, timeout},
 };
 
-/// How long anyone has to see if they can reach the new gateway.
 const TRY_IT: Duration = Duration::from_secs(20);
-// Together less than the 40 seconds after which an app takes silence for a lost link.
 const ASK: Duration = Duration::from_secs(5);
 const HAND: Duration = Duration::from_secs(10);
 const START: Duration = Duration::from_secs(15);
-/// How long the old one points to the new one.
 const POINT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-/// Another gateway may be on this computer already, for somebody else.
 const PORTS: std::ops::Range<u16> = DEFAULT_PORT..DEFAULT_PORT + 10;
 
 static AGAIN: Notify = Notify::const_new();
 
-/// The port a gateway here would use, kept while others see if they can reach it.
 static HELD: Mutex<Option<Held>> = Mutex::new(None);
 
 struct Held {
@@ -65,7 +42,6 @@ struct Held {
     _sockets: Vec<TcpListener>,
 }
 
-/// What this computer is to meh has changed, so mehd has to start over.
 pub async fn start_again() {
     AGAIN.notified().await;
 }
@@ -77,9 +53,6 @@ fn again_in(wait: Duration) {
     });
 }
 
-// The computer that takes over.
-
-/// Where this computer's gateway would be. Keeps the port for a while.
 pub fn could_host(home: &Home, own: DeviceId) -> Result<Moved, String> {
     let config = Config::load(home).map_err(say)?;
     let key = DeviceKey::load_or_create(&home.0.join("device.key")).map_err(say)?;
@@ -91,8 +64,6 @@ pub fn could_host(home: &Home, own: DeviceId) -> Result<Moved, String> {
         addresses: reachable(addresses),
         certificate: Bytes(certificate.fingerprint().to_vec()),
     };
-    // It was the gateway before, and still listens there for devices that were away.
-    // Those won't notice that it was ever another one.
     if let Role::Worker {
         hosted: Some(hosted),
         ..
@@ -101,7 +72,6 @@ pub fn could_host(home: &Home, own: DeviceId) -> Result<Moved, String> {
         let addresses = config::addresses(&hosted.listen, hosted.port);
         return Ok(there(&addresses, config.name));
     }
-    // The app asks, and then the gateway: they should hear the same.
     let mut held = HELD.lock().unwrap();
     let ports = held.take().map_or(PORTS, |held| held.port..held.port + 1);
     let mut last = None;
@@ -129,7 +99,6 @@ pub fn could_host(home: &Home, own: DeviceId) -> Result<Moved, String> {
     Err(format!("couldn't listen on a port there: {why}"))
 }
 
-/// Without this computer's address for itself, unless there's no other.
 pub fn reachable(addresses: &[SocketAddr]) -> Vec<String> {
     let outside = addresses.iter().filter(|a| !a.ip().is_loopback());
     let outside: Vec<_> = outside.map(ToString::to_string).collect();
@@ -139,7 +108,6 @@ pub fn reachable(addresses: &[SocketAddr]) -> Vec<String> {
     outside
 }
 
-/// Keep what the gateway hands over, and start again as the gateway.
 pub fn take_over(desk: &Desk, to: &Moved, database: &Bytes, secrets: &Lent) -> Result<(), String> {
     let home = desk.home();
     let mut config = Config::load(home).map_err(say)?;
@@ -163,7 +131,6 @@ pub fn take_over(desk: &Desk, to: &Moved, database: &Bytes, secrets: &Lent) -> R
         to: None,
     };
     let keep = || {
-        // Another database's journal would ruin this one.
         remove(&home.0.join("gateway.db-wal"));
         remove(&home.0.join("gateway.db-shm"));
         write_private(&home.0.join("gateway.db"), &database.0)?;
@@ -180,8 +147,6 @@ pub fn take_over(desk: &Desk, to: &Moved, database: &Bytes, secrets: &Lent) -> R
     Ok(())
 }
 
-/// Ask the gateway before this one which of the two it is. It may be busy deciding, or
-/// off, so this can take a while.
 async fn is_it_me(before: &Paired, own: DeviceId, key: &DeviceKey) -> bool {
     let mut wait = Duration::from_millis(200);
     loop {
@@ -196,7 +161,6 @@ async fn is_it_me(before: &Paired, own: DeviceId, key: &DeviceKey) -> bool {
         match answer {
             Ok(()) | Err(ClientError::Refused { status: 403, .. }) => return false,
             Err(ClientError::Moved(to)) => return to.gateway == own,
-            // It's deciding.
             Err(ClientError::Refused { .. }) => wait = Duration::from_millis(200),
             Err(_) => wait = (wait * 2).min(Duration::from_secs(10)),
         }
@@ -204,7 +168,6 @@ async fn is_it_me(before: &Paired, own: DeviceId, key: &DeviceKey) -> bool {
     }
 }
 
-/// For a gateway that's taking over: find out whether it is one. Answers with that.
 pub async fn settle_in(gateway: &Gateway, home: &Home, before: &Before) -> bool {
     if !is_it_me(&before.paired, gateway.id(), gateway.key()).await {
         tracing::warn!("the gateway before this one carries on instead");
@@ -230,8 +193,6 @@ pub async fn settle_in(gateway: &Gateway, home: &Home, before: &Before) -> bool 
     true
 }
 
-/// It couldn't even start as a gateway. Answers with whether it's a worker again, and can
-/// start as that.
 pub async fn give_up(home: &Home) -> bool {
     let config = Config::load(home).ok();
     let Some((
@@ -264,9 +225,6 @@ fn go_back(home: &Home, before: &Before) -> bool {
     saved
 }
 
-// The computer that hands over.
-
-/// Make `to` the gateway. By the time this answers, it is.
 pub async fn hand_over(
     gateway: Gateway,
     device: DeviceId,
@@ -278,7 +236,6 @@ pub async fn hand_over(
     let found = timeout(ASK, gateway.ask_worker(device, to, command)).await;
     let found = found.unwrap_or_else(|_| Err(GatewayError::Offline(name.clone())))?;
     let mut new: Moved = serde_json::from_value(found).map_err(|e| refuse(e.to_string()))?;
-    // It may not know what you call it.
     new.name.clone_from(&name);
     if new.gateway != to {
         return Err(refuse(format!("{name} didn't say who it is")));
@@ -290,7 +247,6 @@ pub async fn hand_over(
         )));
     }
     gateway.hold(&name)?;
-    // It starts again at the end, which would cut off a turn that starts meanwhile.
     let worker = gateway.worker();
     if worker.is_some_and(|worker| !worker.hold_turns()) {
         gateway.carry_on();
@@ -299,15 +255,12 @@ pub async fn hand_over(
         )));
     }
     let result = async {
-        // Nothing may renew a sign-in from here on: that would end the copy.
         let _renewing = gateway.renewing().await;
         gateway.note_move(device, &name);
         let (database, secrets) = gateway.all_it_keeps()?;
         let home = Home(gateway.folder().to_owned());
         let mut config = Config::load(&home)?;
         let paired = new.paired(gateway.id());
-        // Written down first. If this computer stops now, it looks for the new one when
-        // it's back.
         let Role::Gateway { to: heading, .. } = &mut config.role else {
             return Err(refuse(format!("{own} isn't set up as a gateway")));
         };
@@ -338,18 +291,14 @@ pub async fn hand_over(
         }
         return Err(error);
     }
-    // Told only once the new one is there for everybody, or they'd have to try twice.
     gateway.step_down(new.clone());
     let paired = new.paired(gateway.id());
     let _ = timeout(ASK, there_for_everybody(&paired, gateway.key())).await;
     gateway.point_to(new.clone());
-    // Long enough for everyone who's connected to hear it.
     again_in(Duration::from_secs(2));
     Ok(new)
 }
 
-/// This computer stopped while it was handing over. Finish that if the new gateway is
-/// there. Otherwise this one still is.
 pub async fn finish(home: &Home, key: &DeviceKey) -> io::Result<Config> {
     let config = Config::load(home)?;
     let Role::Gateway { to: Some(to), .. } = &config.role else {
@@ -384,7 +333,6 @@ fn step_down(home: &Home, paired: Paired) -> io::Result<()> {
         };
     }
     config.save(home)?;
-    // The new one keeps these now, and no longer gives them to this one for its disk.
     remove(&home.0.join("secrets.json"));
     Ok(())
 }
@@ -401,7 +349,6 @@ async fn answers(to: &Paired, key: &DeviceKey) -> bool {
     timeout(START, asks).await.is_ok()
 }
 
-/// Until the new gateway has heard that this one isn't it any more.
 async fn there_for_everybody(to: &Paired, key: &DeviceKey) {
     let Ok(client) = Client::new(to.clone(), key.clone()) else {
         return;
@@ -415,9 +362,6 @@ async fn there_for_everybody(to: &Paired, key: &DeviceKey) {
     }
 }
 
-// Everyone else.
-
-/// Belong to the new gateway from now on. Threads here don't notice.
 pub fn follow(home: &Home, now: &Paired, to: &Moved) -> Paired {
     let new = now.with(to);
     let saved = Config::load(home).and_then(|mut config| {
@@ -431,8 +375,6 @@ pub fn follow(home: &Home, now: &Paired, to: &Moved) -> Paired {
     new
 }
 
-/// Remove what only a gateway keeps. One that points to the new gateway still has to know
-/// its devices.
 pub fn forget(home: &Home, points: bool) {
     remove(&home.0.join("secrets.json"));
     if !points {
@@ -466,7 +408,6 @@ mod tests {
             gateway: DeviceId::new(1),
             gateway_key: DeviceKey::generate().public(),
             gateway_name: name.into(),
-            // Nobody listens there.
             addresses: vec!["127.0.0.1:1".into()],
             certificate: Bytes(vec![0; 32]),
         }
@@ -504,7 +445,6 @@ mod tests {
         let gateway = Gateway::open(&home.0, config.device, key, "gpu").unwrap();
         std::fs::write(home.0.join("secrets.json"), "{}").unwrap();
         let settling = settle_in(&gateway, &home, before.as_ref().unwrap());
-        // Silence isn't an answer, however long it lasts.
         assert!(
             timeout(Duration::from_secs(60 * 60), settling)
                 .await

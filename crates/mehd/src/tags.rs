@@ -1,5 +1,3 @@
-//! What this computer is, as tags nobody has to add (WR2).
-
 use std::{collections::BTreeSet, path::Path, process::Command};
 
 pub fn automatic() -> BTreeSet<String> {
@@ -14,7 +12,6 @@ pub fn automatic() -> BTreeSet<String> {
     };
     let mut tags = vec![system, chip];
     if is_wsl() {
-        // There's no mehd for Windows itself, so this can't mean anything else (WR8).
         tags.push("windows");
     }
     if has_gpu() {
@@ -28,16 +25,11 @@ fn is_wsl() -> bool {
     kernel.to_lowercase().contains("microsoft")
 }
 
-/// One that programs can compute on: NVIDIA's, or AMD's with its compute driver.
-///
-/// A Mac's built-in one doesn't count. Otherwise every Mac would have the tag, and
-/// automatic tags can't be removed. Anyone who wants it there can add it.
 fn has_gpu() -> bool {
     let lists_one = |program: &str| {
         let output = Command::new(program).arg("-L").output();
         output.is_ok_and(|output| output.status.success() && output.stdout.starts_with(b"GPU "))
     };
-    // WSL keeps it off the PATH that services get.
     Path::new("/dev/kfd").exists()
         || lists_one("nvidia-smi")
         || lists_one("/usr/lib/wsl/lib/nvidia-smi")

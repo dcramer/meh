@@ -1,8 +1,3 @@
-//! Codex, through `codex app-server`.
-//!
-//! [`Translator`] is the whole mapping from Codex's notifications to meh's
-//! events, with no I/O, so it can be tested on recorded messages.
-
 use super::{Capabilities, Output, codex_session};
 use meh_proto::{
     content::Block,
@@ -60,19 +55,15 @@ impl Tokens {
 }
 
 pub struct Translator {
-    /// Codex's ID for our thread. Its helpers have IDs of their own.
     thread: String,
     folder: PathBuf,
     messages: HashMap<String, MessageId>,
-    /// Running total for the thread, and where it stood when the turn began.
     total: Option<Tokens>,
     turn_start: Option<Tokens>,
     readings: BTreeMap<(String, String), Reading>,
-    /// It uses a ChatGPT plan through the gateway, and then OpenAI says less.
     pub on_plan: bool,
 }
 
-/// Codex tries again and again, and then only says "429 Too Many Requests".
 const PLAN_USED_UP: &str = "OpenAI is refusing requests on your ChatGPT plan. Usually that means \
 the plan is used up, or a limit you set for meh is. You can see both at \
 https://chatgpt.com/settings/usage";
@@ -91,7 +82,6 @@ impl Translator {
     }
 
     pub fn notification(&mut self, method: &str, params: &Value, now_ms: u64) -> Vec<Output> {
-        // A helper's turn starting or ending says nothing about ours.
         let helper = params["threadId"]
             .as_str()
             .filter(|id| *id != self.thread)
@@ -104,8 +94,6 @@ impl Translator {
             ("thread/tokenUsage/updated", None) => {
                 let usage = &params["tokenUsage"];
                 let total = Tokens::read(&usage["total"]);
-                // After a resume the first total covers earlier turns too, so
-                // work back from the request that was just made.
                 self.turn_start
                     .get_or_insert(total.since(Tokens::read(&usage["last"])));
                 self.total = Some(total);
@@ -171,8 +159,6 @@ impl Translator {
         }
     }
 
-    /// Take in a rate-limit snapshot. Updates are sparse, so a window that's
-    /// missing from one keeps its last reading.
     pub fn limits(&mut self, snapshot: &Value, now_ms: u64) -> Vec<Output> {
         let limit = snapshot["limitId"].as_str().unwrap_or("codex").to_owned();
         for window in [&snapshot["primary"], &snapshot["secondary"]] {
@@ -208,7 +194,6 @@ impl Translator {
             _ => Tokens::default(),
         };
         let usage = Usage {
-            // Codex counts cached tokens as input; meh keeps them apart.
             input: used.input.saturating_sub(used.cached),
             output: used.output,
             cache_read: used.cached,
@@ -239,12 +224,9 @@ impl Translator {
                 }
             }
         };
-        // Pausing promises a time it will resume. Without one, it's a failure.
         let Some((window, until_ms)) = paused else {
             return vec![Output::Event(EventKind::TurnFinished { end, usage })];
         };
-        // The pause comes first, so there's no moment when the turn looks over and
-        // queued messages could be sent into a full window.
         vec![
             Output::Event(EventKind::Paused {
                 window,
@@ -258,7 +240,6 @@ impl Translator {
         ]
     }
 
-    /// The window that ran out. If several did, the one that takes longest.
     fn full_window(&self, now_ms: u64) -> Option<(String, u64)> {
         self.readings
             .values()
@@ -279,7 +260,6 @@ impl Translator {
         };
         let (kind, subject, files, result) = match item["type"].as_str() {
             Some("agentMessage") => {
-                // Only the thread's own agent talks in its conversation (H2).
                 let text = item["text"].as_str().unwrap_or_default();
                 if !completed || helper.is_some() || text.is_empty() {
                     return vec![];
@@ -308,7 +288,6 @@ impl Translator {
                 let paths: Vec<_> = files.iter().map(|f| f.path.as_str()).collect();
                 (StepKind::Edit, paths.join(", "), files, vec![])
             }
-            // What meh's own tools do is logged by meh.
             Some("mcpToolCall") if server_name(item) == "meh" => return vec![],
             Some("mcpToolCall") => {
                 let name = |key: &str| item[key].as_str().unwrap_or_default();
@@ -363,8 +342,6 @@ impl Translator {
         }))]
     }
 
-    /// Codex reads and searches by running commands, and says which is which.
-    /// A command that does more than one kind of thing is shown as itself.
     fn command(&self, item: &Value) -> (StepKind, String) {
         let actions = item["commandActions"]
             .as_array()
@@ -401,7 +378,6 @@ impl Translator {
         let diff = change["diff"].as_str().unwrap_or_default();
         let lines = diff.lines().count() as u32;
         let (added, removed) = match change["kind"]["type"].as_str()? {
-            // For these two Codex sends the file's text, not a diff.
             "add" => (lines, 0),
             "delete" => (0, lines),
             _ => count_changes(diff),
@@ -420,8 +396,6 @@ impl Translator {
     }
 }
 
-/// Count changed lines in a unified diff, leaving out its `---` and `+++` header
-/// but not lines that merely look like one.
 fn count_changes(diff: &str) -> (u32, u32) {
     let hunks = diff.lines().skip_while(|line| !line.starts_with("@@"));
     hunks.fold((0, 0), |(added, removed), line| {
@@ -433,7 +407,6 @@ fn count_changes(diff: &str) -> (u32, u32) {
     })
 }
 
-/// Codex runs `ls` as `/bin/zsh -lc ls`. People only care about the `ls`.
 fn unwrapped(command: &str) -> String {
     let words = shlex::split(command).unwrap_or_default();
     match words.as_slice() {
@@ -644,7 +617,6 @@ mod tests {
         let mut codex = codex();
         let main = json!({"threadId": "main"});
         codex.notification("turn/started", &main, NOW);
-        // 1000 of these tokens were spent before meh restarted.
         codex.notification(
             "thread/tokenUsage/updated",
             &tokens([1100, 40, 10], [100, 40, 10]),

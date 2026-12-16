@@ -1,13 +1,8 @@
-//! What an app hands its web view: the HTML for a frame, and the policy that keeps it
-//! walled off (IA5, T13).
-
 use meh_proto::{
     content::{Block, Data},
     event::{Event, EventKind},
 };
 
-/// The same policy as `frame-policy.ts` in the conversation page. It has to be a header
-/// on the frame's own response, so the host sends it.
 pub fn policy(domains: &[String]) -> String {
     let domains: Vec<_> = domains
         .iter()
@@ -41,7 +36,6 @@ pub fn policy(domains: &[String]) -> String {
     .join("; ")
 }
 
-/// A server writes these, so anything that isn't plainly a secure address is dropped.
 pub fn is_domain(domain: &str) -> bool {
     let lower = domain.to_ascii_lowercase();
     let Some(rest) = lower
@@ -67,7 +61,6 @@ pub fn is_domain(domain: &str) -> bool {
         })
 }
 
-/// The blocks the page counts by index.
 pub fn blocks(event: &Event) -> &[Block] {
     match &event.kind {
         EventKind::UserMessage { content, .. }
@@ -79,12 +72,10 @@ pub fn blocks(event: &Event) -> &[Block] {
 }
 
 pub fn block(events: &[Event], seq: u64, index: usize) -> Option<&Block> {
-    // Numbered from 1 with no gaps, but only once everything has arrived.
     let at = events.binary_search_by_key(&seq, |event| event.seq).ok()?;
     blocks(&events[at]).get(index)
 }
 
-/// The HTML a block runs, and where it may reach. Only apps and HTML have any.
 pub fn html(block: &Block) -> Option<(&Data, &[String])> {
     match block {
         Block::App { html, domains, .. } => Some((html, domains)),
@@ -95,7 +86,6 @@ pub fn html(block: &Block) -> Option<(&Data, &[String])> {
     }
 }
 
-/// What to call a block when it's all there is to look at. The page's own cards say the same.
 pub fn name(block: &Block) -> String {
     let last = |uri: &str| {
         let path = uri
@@ -129,7 +119,6 @@ pub fn name(block: &Block) -> String {
     }
 }
 
-/// "Loaves%20sold" as people write it. Anything that isn't text stays as it was.
 fn decode(text: &str) -> String {
     let mut bytes = vec![];
     let mut rest = text.as_bytes();
@@ -152,7 +141,6 @@ fn decode(text: &str) -> String {
     String::from_utf8(bytes).unwrap_or_else(|_| text.to_owned())
 }
 
-/// A name for a file saved from a block.
 pub fn file_name(block: &Block) -> String {
     let ending = |mime: &str| match mime.split(';').next().unwrap_or_default() {
         "image/png" => "png",

@@ -1,6 +1,3 @@
-//! What one thread's turn ending means elsewhere: its parent hears about it, and it
-//! gets a proper title.
-
 use crate::{
     desk::{Desk, log_error},
     worker::{Update, WorkerError},
@@ -14,7 +11,6 @@ use meh_proto::{
 };
 use tokio::sync::broadcast::error::RecvError;
 
-/// After this many turns without one, the first message stays the title.
 const TITLE_TRIES: usize = 3;
 
 impl Desk {
@@ -31,14 +27,12 @@ impl Desk {
                     let EventKind::TurnFinished { end, .. } = event.kind else {
                         continue;
                     };
-                    // Not done yet if it's you it's waiting for.
                     if let Some(parent) = summary.parent.filter(|_| summary.question.is_none()) {
                         let told = self.tell_parent(parent, thread, &summary.title, &end).await;
                         log_error("couldn't tell a thread its subthread finished", told);
                     }
                     if end == TurnEnd::Finished {
                         let desk = self.clone();
-                        // It asks a model, which takes a few seconds.
                         tokio::spawn(async move {
                             let titled = desk.write_title(thread).await;
                             log_error("couldn't write a title", titled);
@@ -64,12 +58,10 @@ impl Desk {
                 first_line(&said.unwrap_or_default()).unwrap_or_else(|| "Finished.".to_owned())
             }
             TurnEnd::Failed { error } => format!("Failed: {error}"),
-            // By you, or by the parent itself.
             TurnEnd::Interrupted => return Ok(()),
         };
         if self.worker().summary(parent).is_err() {
             let (desk, title) = (self.clone(), title.to_owned());
-            // Another computer can take a while to answer.
             tokio::spawn(async move {
                 let told = desk
                     .tell_elsewhere(Finished {
@@ -83,9 +75,6 @@ impl Desk {
             });
             return Ok(());
         }
-        // One that waits for it hears when the wait is over, and a running one can ask. Any
-        // other hears
-        // with your next message (JS5).
         let own = self.worker().summary(parent)?;
         if !own.running && !awaits(&own, thread) {
             self.worker()
@@ -100,8 +89,6 @@ impl Desk {
             .await
     }
 
-    /// From the first exchange, because the first message alone is often just a
-    /// question or a link (NT6).
     async fn write_title(&self, thread: ThreadId) -> Result<(), String> {
         let say = |error: WorkerError| error.to_string();
         let worker = self.worker();
@@ -120,7 +107,6 @@ impl Desk {
     }
 }
 
-/// Whether a thread hears about another one's end by waiting for it.
 pub fn awaits(summary: &Summary, other: ThreadId) -> bool {
     let its = |wait: &Wait| matches!(&wait.what, Awaited::Threads { threads } if threads.contains(&other));
     summary.waits.iter().any(its)
@@ -133,7 +119,6 @@ fn text(content: &[Block]) -> impl Iterator<Item = &str> {
     })
 }
 
-/// What was asked and what came of it, cut to what a title needs.
 fn exchange(events: &[Event]) -> String {
     const MOST: usize = 2000;
     let cut = |parts: Vec<&str>| parts.join("\n").chars().take(MOST).collect::<String>();
@@ -152,7 +137,6 @@ fn exchange(events: &[Event]) -> String {
     )
 }
 
-/// `None` if it isn't a title. Models sometimes answer the question instead.
 fn clean(title: &str) -> Option<String> {
     let line = title.lines().map(str::trim).find(|line| !line.is_empty())?;
     let line = line.trim_start_matches("Title:").trim();

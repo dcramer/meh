@@ -1,5 +1,3 @@
-//! mehd itself: opens everything, connects it up, and runs until it's stopped.
-
 use crate::{
     adapter::agents::Agents,
     config::{self, Config, Hosted, Role},
@@ -33,10 +31,8 @@ use tokio::task::JoinSet;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
-/// How often to notice that this computer moved to another network.
 const NETWORK: Duration = Duration::from_secs(20);
 const ACCOUNTS: Duration = Duration::from_secs(30 * 60);
-/// The first wait after installing the agents failed. Each one after is twice as long.
 const TRY_AGAIN: Duration = Duration::from_secs(10);
 
 pub struct Daemon {
@@ -47,7 +43,6 @@ pub struct Daemon {
 }
 
 impl Daemon {
-    /// Returns once it's ready to be connected to.
     pub async fn start(home: Home) -> Result<Self, Error> {
         std::fs::create_dir_all(&home.0)?;
         reporting::resume(&home);
@@ -76,11 +71,9 @@ impl Daemon {
             gateway.iter().for_each(|it| it.only(before.paired.gateway));
         }
         if let Role::Worker { hosted, .. } = &config.role {
-            // From a move that was cut off.
             moving::forget(&home, hosted.is_some());
         }
         let listening = Arc::<Mutex<BTreeSet<SocketAddr>>>::default();
-        // First, because it's what stops two from running at once.
         let owner = owner(
             config.clone(),
             desk.clone(),
@@ -106,7 +99,6 @@ impl Daemon {
                 tokio::spawn(http::drop_silent(gateway.clone()));
                 let (hosting, before, its_home) = (gateway.clone(), from.clone(), home.clone());
                 tokio::spawn(async move {
-                    // Until then the one before it may still need them as they are.
                     if let Some(before) = before
                         && !moving::settle_in(&hosting, &its_home, &before).await
                     {
@@ -125,7 +117,6 @@ impl Daemon {
                 });
             }
             (Role::Worker { paired, hosted }, _) => {
-                // It was the gateway, and tells devices that were away which one is now.
                 let opened = hosted.as_ref().map(|_| open()).transpose();
                 let old = log_error("couldn't point to the gateway", opened).flatten();
                 if let (Some(hosted), Some(old)) = (hosted, &old) {
@@ -197,7 +188,6 @@ impl Daemon {
         })
     }
 
-    /// Returns when there's a new version to start as, and no turn it would cut off.
     pub async fn updated(&self) -> Ready {
         self.updates.ready(&self.home, &self.desk).await
     }
@@ -206,7 +196,6 @@ impl Daemon {
         self.updates.prove(trial, &self.home).await
     }
 
-    /// Stop what threads are running. They pick up where they left off next time.
     pub async fn stop(self) {
         self.desk.worker().stop().await;
         let threads = self
@@ -219,7 +208,6 @@ impl Daemon {
     }
 }
 
-/// Have the agents that are used here, no others, and know who's signed in to them.
 async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
     let mut wait = TRY_AGAIN;
     let mut looked = None;
@@ -242,7 +230,6 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
         let mut keep = desk.used_agents();
         keep.extend(Harness::ALL.into_iter().filter(|of| desk.is_working(*of)));
         installer.keep_only(&keep).await;
-        // The list of agents changes far more often than who's signed in to them.
         let here = installer.now().installed;
         if looked
             .as_ref()
@@ -252,7 +239,6 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
             desk.set_trouble(doctor::problems().await);
             looked = Some((Instant::now(), here));
         }
-        // Usually it's the network, and nothing runs here until it works.
         let rest = if ready { ACCOUNTS } else { wait };
         wait = if ready {
             TRY_AGAIN
@@ -270,7 +256,6 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
     }
 }
 
-/// Listen where this computer's gateway was, for as long as `hosted` says.
 async fn point(gateway: Gateway, home: Home, hosted: Hosted) {
     let mut listening = BTreeSet::new();
     while now_ms() < hosted.until_ms {
@@ -293,8 +278,6 @@ async fn point(gateway: Gateway, home: Home, hosted: Hosted) {
     moving::forget(&home, false);
 }
 
-/// Start listening on addresses that are new, and tell apps where to find this
-/// gateway.
 async fn listen_on(
     gateway: &Gateway,
     addresses: &[SocketAddr],
@@ -309,7 +292,6 @@ async fn listen_on(
     for address in &new {
         match http::serve(gateway.clone(), &[*address]).await {
             Ok(_) => drop(listening.lock().unwrap().insert(*address)),
-            // One bad network mustn't take the others down.
             Err(error) if addresses.len() > 1 && !address.ip().is_loopback() => {
                 tracing::warn!("exception.message" = %error, "network.local.address" = %address.ip(), "couldn't listen on a network");
             }
@@ -337,7 +319,6 @@ async fn listen_on(
     Ok(())
 }
 
-/// What `meh` can ask when it's the person at a prompt, not an agent.
 fn owner(
     config: Config,
     desk: Desk,

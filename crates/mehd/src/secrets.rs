@@ -1,6 +1,3 @@
-//! API keys, MCP servers' secrets, and sign-ins to ChatGPT. The gateway keeps them and
-//! lends each worker what it has a use for. Apps never get them back.
-
 use meh_link::shared::{Connector, McpServer, Profile, Project, State};
 use meh_proto::{
     id::{ConnectorId, ProjectId},
@@ -16,7 +13,6 @@ use std::{
 
 const CHATGPT: &str = "codex-chatgpt-";
 
-/// Also the name of the key's own settings folder.
 pub fn key_name(harness: Harness, ends: &str) -> String {
     let harness = match harness {
         Harness::ClaudeCode => "claude",
@@ -26,7 +22,6 @@ pub fn key_name(harness: Harness, ends: &str) -> String {
     format!("{harness}-key-{ends}")
 }
 
-/// Where a ChatGPT sign-in is kept. A worker is lent its access token by the same name.
 pub fn chatgpt_name(id: &str) -> String {
     let safe = |c: &char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
     format!("{CHATGPT}{}", id.chars().filter(safe).collect::<String>())
@@ -40,7 +35,6 @@ pub fn secret_name(project: ProjectId, name: &str) -> String {
     format!("project/{project}/{name}")
 }
 
-/// `None` for a subscription that its agent signs in to, which only that agent ever has (M4).
 pub fn key_of(profile: &Profile) -> Option<String> {
     match &profile.account {
         Account::ApiKey { ends, .. } => Some(key_name(profile.harness, ends)),
@@ -49,7 +43,6 @@ pub fn key_of(profile: &Profile) -> Option<String> {
     }
 }
 
-/// Where each of a server's secrets goes, and what it's called.
 pub fn server_secrets(server: &McpServer) -> BTreeMap<String, String> {
     match server {
         McpServer::Command { secrets, .. } => {
@@ -132,8 +125,6 @@ impl Secrets {
             .collect()
     }
 
-    /// Keep those that a profile or a server uses, and forget the rest. `new` ones wait
-    /// until something does: a key is typed before its profile is made.
     pub fn settle(&self, state: &State, new: &mut BTreeMap<String, String>) -> io::Result<()> {
         let keys = state.profiles.values().filter_map(key_of);
         let servers = state.projects.iter();
@@ -154,7 +145,6 @@ impl Secrets {
         Ok(())
     }
 
-    /// An empty value removes it.
     pub fn set(&self, name: &str, value: &str) -> io::Result<()> {
         let mut held = self.held.lock().unwrap();
         let mut new = held.clone();
@@ -169,8 +159,6 @@ impl Secrets {
     }
 }
 
-/// Written beside the old file and swapped in, so a crash leaves one or the other,
-/// and never readable by anyone else.
 pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let new = path.with_extension("new");
     let _ = fs::remove_file(&new);

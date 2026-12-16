@@ -1,5 +1,3 @@
-//! Pages from the thread's dev server, brought through the gateway (GW4).
-
 use super::{Context, Panel, say, show};
 use crate::adapter::Reply;
 use meh_link::{
@@ -25,8 +23,6 @@ impl Panel for Preview {
         "Preview"
     }
 
-    /// Whatever the agent last showed, or this thread's own port if something is
-    /// listening on it.
     fn act<'a>(&'a self, context: Context<'a>, _: Value) -> Reply<'a, Shown> {
         Box::pin(async move {
             let worker = context.desk.worker();
@@ -58,7 +54,6 @@ impl Panel for Preview {
     }
 }
 
-/// Headers about one hop's connection, which mustn't be passed on.
 const HOP: [&str; 8] = [
     "connection",
     "content-length",
@@ -71,7 +66,6 @@ const HOP: [&str; 8] = [
 ];
 const LARGEST: usize = 32 * 1024 * 1024;
 
-/// Load something from a port on this computer, and only from this computer.
 pub async fn fetch(fetch: Fetch) -> Result<Fetched, String> {
     static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
     let http = HTTP.get_or_init(|| {
@@ -83,7 +77,6 @@ pub async fn fetch(fetch: Fetch) -> Result<Fetched, String> {
             .expect("these settings are valid")
     });
     let method: reqwest::Method = fetch.method.parse().map_err(say)?;
-    // The path can't change the host: what comes before it ends in a port.
     let path = fetch.path.trim_start_matches('/');
     let mut request = http.request(method, format!("http://localhost:{}/{path}", fetch.port));
     for (name, value) in &fetch.headers {
@@ -139,7 +132,6 @@ mod tests {
             ("accept".into(), "text/html".into()),
             ("Host".into(), "evil".into()),
         ];
-        // Would be another host if it were pasted straight after the port.
         let path = "@example.com/a?b=1".to_owned();
         let request = Fetch {
             port,
