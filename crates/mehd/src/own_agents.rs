@@ -3,15 +3,17 @@ use meh_link::release::Version;
 use meh_proto::profile::Harness;
 use std::{
     collections::HashMap,
+    io::ErrorKind,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{Output, Stdio},
     sync::Mutex,
     time::{Duration, SystemTime},
 };
 use tokio::process::Command;
 
 const PATIENCE: Duration = Duration::from_secs(20);
+const A_MOMENT: Duration = Duration::from_millis(20);
 
 const USUAL: [&str; 5] = [
     ".local/bin",
@@ -110,14 +112,26 @@ fn stamp(path: &Path) -> Option<Stamp> {
 }
 
 pub async fn version(program: &Path) -> Option<Version> {
-    let mut asked = Command::new(program);
-    asked
-        .arg("--version")
-        .stdin(Stdio::null())
-        .kill_on_drop(true);
-    let said = tokio::time::timeout(PATIENCE, asked.output()).await;
-    let said = said.ok()?.ok().filter(|said| said.status.success())?;
+    let asked = tokio::time::timeout(PATIENCE, ask_once_written(program));
+    let said = asked.await.ok()?.ok();
+    let said = said.filter(|said| said.status.success())?;
     agent_versions::read(&String::from_utf8_lossy(&said.stdout))
+}
+
+async fn ask_once_written(program: &Path) -> std::io::Result<Output> {
+    loop {
+        let mut asked = Command::new(program);
+        asked
+            .arg("--version")
+            .stdin(Stdio::null())
+            .kill_on_drop(true);
+        match asked.output().await {
+            Err(error) if error.kind() == ErrorKind::ExecutableFileBusy => {
+                tokio::time::sleep(A_MOMENT).await;
+            }
+            said => return said,
+        }
+    }
 }
 
 pub fn how_to_update(of: Harness, own: &Path) -> String {
@@ -168,6 +182,24 @@ pub mod tests {
         let found = own.find(Harness::ClaudeCode).await.unwrap();
         assert_eq!(found.version.to_string(), "2.1.348", "it updated itself");
         std::fs::remove_dir_all(all).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn one_thats_still_being_written_is_asked_once_it_is() {
+        let folder = std::env::temp_dir().join(format!("meh-own-{:x}", rand::random::<u64>()));
+        pretend(&folder, "codex", "echo codex-cli 0.178.0");
+        let program = folder.join("codex");
+        let writing = std::fs::OpenOptions::new().append(true).open(&program);
+        let refused = std::process::Command::new(&program).output().unwrap_err();
+        assert_eq!(refused.kind(), ErrorKind::ExecutableFileBusy);
+        let written = async {
+            tokio::time::sleep(A_MOMENT * 3).await;
+            drop(writing.unwrap());
+        };
+        let (found, ()) = tokio::join!(version(&program), written);
+        assert_eq!(found.unwrap().to_string(), "0.178.0");
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
