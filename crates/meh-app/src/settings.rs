@@ -646,42 +646,6 @@ impl Shell {
         self.render_project_connectors(id, &mut content, cx);
         self.render_servers(id, &project.servers, &mut content, cx);
 
-        content.push(section("Subthreads", cx));
-        let limits = project.limits;
-        for (words, now, deep, choices) in [
-            (
-                "At once, in one thread",
-                limits.subthreads,
-                false,
-                [2, 6, 12, 24],
-            ),
-            ("Levels deep", limits.depth, true, [1, 2, 3, 4]),
-        ] {
-            let button = ui::select(words, None, now.to_string(), &self.spots, cx).on_click(
-                cx.listener(move |shell, _, window, cx| {
-                    let lines = choices.map(|count: u32| Line {
-                        on: now == count,
-                        ..Line::new(count.to_string(), move |shell, _, cx| {
-                            let projects = &shell.hub.read(cx).index.state.projects;
-                            let mut limits = projects
-                                .get(&id)
-                                .map(|p| p.limits.clone())
-                                .unwrap_or_default();
-                            *(if deep {
-                                &mut limits.depth
-                            } else {
-                                &mut limits.subthreads
-                            }) = count;
-                            shell.change(Op::ProjectLimits { id, limits }, cx);
-                        })
-                    });
-                    let at = shell.spots.under(words);
-                    shell.show_menu(at, lines.into(), window, cx);
-                }),
-            );
-            content.push(setting(words, "", button, cx));
-        }
-
         let name = project.name;
         content.push(
             div()

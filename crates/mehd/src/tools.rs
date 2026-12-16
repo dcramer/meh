@@ -623,24 +623,28 @@ async fn nowhere(desk: &Desk, thread: ThreadId, on: &Where, wanted: &str, why: S
     })
 }
 
+const MOST_AT_ONCE: usize = 6;
+const DEEPEST: usize = 2;
+
 async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
     let worker = desk.worker();
     let own = worker.summary(parent).map_err(say)?;
     let id = worker.project(parent).map_err(say)?;
     let state = desk.state();
-    let project = state.projects.get(&id).ok_or("this project was removed")?;
+    if !state.projects.contains_key(&id) {
+        return Err("this project was removed".into());
+    }
     let all = desk.project_threads(id).await?;
     let going = all
         .values()
         .filter(|child| child.summary.parent == Some(parent))
         .filter(|child| child.summary.running || child.summary.due);
-    if going.count() >= project.limits.subthreads as usize {
-        let most = project.limits.subthreads;
-        let why = format!("you already have {most} threads running, the most this project allows");
+    if going.count() >= MOST_AT_ONCE {
+        let why = format!("you already have {MOST_AT_ONCE} threads running, the most there can be");
         return Err(Problem::refused(why).hint("wait, for one of them"));
     }
     let depth = std::iter::successors(own.parent, |id| all.get(id)?.summary.parent).count();
-    if depth >= project.limits.depth as usize {
+    if depth >= DEEPEST {
         let why = "this thread is nested too deep to start more. Do the work yourself";
         return Err(Problem::refused(why));
     }
