@@ -49,7 +49,9 @@ body {
 
 canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 header, main { position: relative; }
-header { font: 800 30px/1 var(--slab); letter-spacing: -0.03em; }
+header { display: flex; align-items: baseline; gap: 24px; font: 800 30px/1 var(--slab); letter-spacing: -0.03em; }
+header a { padding: 8px 0; color: var(--text); font: 600 18px/1 var(--sans); letter-spacing: 0; text-underline-offset: 4px; }
+header a:not(:hover) { text-decoration-color: transparent; }
 
 main {
   flex: 1;
@@ -116,6 +118,7 @@ button { border: 0; font: inherit; cursor: pointer; }
 /* The face goes on top, and src/main.js puts it there at the same width. */
 @media (max-width: 820px) {
   canvas { bottom: auto; height: min(130vw, 640px); }
+  header { justify-content: space-between; }
   main { justify-content: flex-start; padding: min(88vw, 520px) 0 4px; }
   p { max-width: 24em; }
   .systems { position: static; margin-top: 8px; }
