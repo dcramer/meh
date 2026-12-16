@@ -203,7 +203,7 @@ mod tests {
     fn servers_set_up_for_the_agents_are_found_with_their_secrets_apart() {
         let home = folder();
         let api = home.join("api");
-        let project = ProjectId::new(1);
+        let project = ProjectId::made_at(1);
         let mut settings = serde_json::json!({
             "mcpServers": {
                 "github": {"command": "npx", "args": ["-y", "github-mcp"], "env": {"TOKEN": "hush"}},

@@ -434,7 +434,7 @@ impl Shell {
             Ok(worker) => worker,
             Err(why) => return self.toast(sentence(&why.to_string()), None, cx),
         };
-        let id = ThreadId::new(meh_client::now_ms());
+        let id = ThreadId::made_at(meh_client::now_ms());
         let start = StartThread {
             id,
             on,

@@ -237,7 +237,7 @@ mod tests {
             .mode();
         assert_eq!(mode & 0o777, 0o600);
 
-        let (one, two) = (ThreadId::new(1), ThreadId::new(2));
+        let (one, two) = (ThreadId::made_at(1), ThreadId::made_at(2));
         let environment = door.environment(one, Some(4100));
         assert_ne!(environment[KEY], door.environment(two, None)[KEY]);
         let socket = door.socket().to_owned();

@@ -267,7 +267,7 @@ pub fn profile_for(found: &FoundAccount, state: &State) -> (ProfileId, Vec<Op>) 
     if let Some((id, _)) = same {
         return (*id, vec![]);
     }
-    let id = ProfileId::new(now_ms());
+    let id = ProfileId::made_at(now_ms());
     let mut ops = vec![
         Op::Profile {
             id,
@@ -330,7 +330,7 @@ pub fn project_for(name: &str, remote: Option<&str>, state: &State) -> (ProjectI
     if let Some((id, _)) = same {
         return (*id, vec![]);
     }
-    let id = ProjectId::new(now_ms());
+    let id = ProjectId::made_at(now_ms());
     let mut ops = vec![Op::Project {
         id,
         name: name.to_owned(),
@@ -419,7 +419,7 @@ mod tests {
 
     #[test]
     fn knows_this_computers_own_mehd_whatever_its_role() {
-        let device = DeviceId::new(7);
+        let device = DeviceId::made_at(7);
         let config = format!(r#"{{"device":"{device}","role":{{"role":"worker"}}}}"#);
         assert_eq!(read_worker_here(config.as_bytes()), Some(device));
         assert_eq!(read_worker_here(b"{}"), None);
@@ -427,7 +427,7 @@ mod tests {
 
     #[test]
     fn only_a_gateway_on_this_computer_is_here() {
-        let gateway = DeviceId::new(1);
+        let gateway = DeviceId::made_at(1);
         let config =
             |role: &str| format!(r#"{{"device":"{gateway}","name":"atlas","role":{role}}}"#);
         let hosting = config(r#"{"role":"gateway","listen":[],"port":7433}"#);
@@ -436,7 +436,7 @@ mod tests {
             Some("127.0.0.1:7433")
         );
         assert_eq!(
-            read_address_here(hosting.as_bytes(), DeviceId::new(2)),
+            read_address_here(hosting.as_bytes(), DeviceId::made_at(2)),
             None
         );
         assert_eq!(

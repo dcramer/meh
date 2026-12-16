@@ -245,7 +245,7 @@ mod tests {
         let content = vec![Block::Text {
             text: "Here".into(),
         }];
-        let id = MessageId::new(1);
+        let id = MessageId::made_at(1);
         for kind in [
             EventKind::MessageEdited {
                 id,

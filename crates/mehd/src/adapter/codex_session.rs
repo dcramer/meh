@@ -520,7 +520,7 @@ fn input(content: &[Block]) -> Vec<Value> {
 }
 
 fn ask(question: &Value, outputs: &mpsc::UnboundedSender<Output>) -> (QuestionId, String) {
-    let id = QuestionId::new(now_ms());
+    let id = QuestionId::made_at(now_ms());
     let choices: Vec<_> = question["options"]
         .as_array()
         .into_iter()

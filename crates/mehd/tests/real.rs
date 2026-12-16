@@ -37,7 +37,7 @@ struct Bench {
 
 impl Bench {
     async fn new(harness: Harness, model: &str, effort: Option<&str>) -> Self {
-        let dir = std::env::temp_dir().join(format!("meh-real-{}", ThreadId::new(1)));
+        let dir = std::env::temp_dir().join(format!("meh-real-{}", ThreadId::made_at(1)));
         for folder in ["repo", "trees"] {
             std::fs::create_dir_all(dir.join(folder)).unwrap();
         }
@@ -63,7 +63,7 @@ impl Bench {
         door.clone().open(meh.clone(), nobody).await.unwrap();
         Self {
             dir,
-            profile: ProfileId::new(1),
+            profile: ProfileId::made_at(1),
             harness,
             choice,
             meh,
@@ -85,10 +85,10 @@ impl Bench {
 
     fn thread(&self, say: &str) -> NewThread {
         NewThread {
-            id: ThreadId::new(1),
+            id: ThreadId::made_at(1),
             title: None,
             setup: Default::default(),
-            project: ProjectId::new(1),
+            project: ProjectId::made_at(1),
             profile: self.profile,
             choice: self.choice.clone(),
             repo: self.dir.join("repo"),
@@ -315,7 +315,7 @@ fn names(pr: &PrDetail) -> Vec<String> {
 }
 
 fn checkout(repo: &str) -> PathBuf {
-    let folder = std::env::temp_dir().join(format!("meh-real-{}", ThreadId::new(1)));
+    let folder = std::env::temp_dir().join(format!("meh-real-{}", ThreadId::made_at(1)));
     std::fs::create_dir_all(&folder).unwrap();
     let remote = format!("https://github.com/{repo}.git");
     for args in [&["init", "-q"][..], &["remote", "add", "origin", &remote]] {

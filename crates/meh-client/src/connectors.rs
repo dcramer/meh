@@ -207,7 +207,7 @@ mod tests {
     }
 
     fn with(server: McpServer) -> (Index, ConnectorId) {
-        let (mut index, id) = (Index::default(), ConnectorId::new(1));
+        let (mut index, id) = (Index::default(), ConnectorId::made_at(1));
         let name = "Linear".to_owned();
         let connector = Connector { name, server };
         index.state.connectors.insert(id, connector);
@@ -230,7 +230,7 @@ mod tests {
             connectors,
             ..WorkerInfo::default()
         };
-        index.workers.insert(DeviceId::new(1), info);
+        index.workers.insert(DeviceId::made_at(1), info);
     }
 
     #[test]
@@ -254,7 +254,7 @@ mod tests {
                 connectors: [id].into(),
                 ..Project::default()
             };
-            index.state.projects.insert(ProjectId::new(1), project);
+            index.state.projects.insert(ProjectId::made_at(1), project);
         }
         on_a_computer(&mut index, id, uses(&["find", "make"], 20, None));
         on_a_computer(&mut index, id, uses(&["find"], 21, None));
@@ -318,10 +318,10 @@ mod tests {
         };
         let all = [
             (
-                DeviceId::new(1),
+                DeviceId::made_at(1),
                 vec![found("linear", remote(false)), found("github", command)],
             ),
-            (DeviceId::new(2), vec![found("github", bare)]),
+            (DeviceId::made_at(2), vec![found("github", bare)]),
         ];
         let offered = to_import(&index, &all.into());
         let names: Vec<_> = offered.iter().map(|it| it.is.name.as_str()).collect();

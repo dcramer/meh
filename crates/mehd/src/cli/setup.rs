@@ -157,7 +157,7 @@ async fn join_as_script(address: &str, code: Option<Code>, name: &str, out: Out)
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700))?;
     let key = DeviceKey::renew(&folder.join("device.key"))?;
     let introduction = Introduction {
-        id: DeviceId::new(now_ms()),
+        id: DeviceId::made_at(now_ms()),
         key: key.public(),
         name: name.to_owned(),
         kind: DeviceKind::Script,

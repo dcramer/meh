@@ -336,7 +336,7 @@ mod tests {
     #[test]
     fn an_account_says_where_its_numbers_come_from() {
         let mut bench = Bench::new();
-        let id = ProfileId::new(1);
+        let id = ProfileId::made_at(1);
         let account = Account::Subscription {
             email: None,
             plan: None,

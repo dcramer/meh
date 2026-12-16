@@ -574,7 +574,7 @@ mod tests {
     const NOW: u64 = 1_797_300_000_000;
 
     fn add_computer(bench: &mut Bench, name: &str, info: WorkerInfo) -> DeviceId {
-        let id = DeviceId::new(100 + bench.index.workers.len() as u64);
+        let id = DeviceId::made_at(100 + bench.index.workers.len() as u64);
         let key = DeviceKey::generate().public();
         let device = Device {
             name: name.into(),
@@ -591,7 +591,7 @@ mod tests {
     }
 
     fn add_profile(bench: &mut Bench, n: u64, name: &str) -> ProfileId {
-        let id = ProfileId::new(n);
+        let id = ProfileId::made_at(n);
         let account = Account::Subscription {
             email: Some(format!("{name}@acme.dev")),
             plan: None,
@@ -730,7 +730,7 @@ mod tests {
     fn another_project_keeps_only_what_you_picked_and_it_allows() {
         let mut bench = Bench::new();
         bench.index.workers.clear();
-        let (first, second) = (bench.project, ProjectId::new(2));
+        let (first, second) = (bench.project, ProjectId::made_at(2));
         let info = |projects: &[ProjectId]| WorkerInfo {
             online: true,
             projects: projects.iter().copied().collect(),
@@ -777,7 +777,7 @@ mod tests {
     fn projects_you_worked_in_last_come_first() {
         let mut bench = Bench::new();
         let own = bench.index.state.projects[&bench.project].clone();
-        let (web, docs) = (ProjectId::new(2), ProjectId::new(3));
+        let (web, docs) = (ProjectId::made_at(2), ProjectId::made_at(3));
         for (id, name) in [(web, "web"), (docs, "docs")] {
             let project = meh_link::shared::Project {
                 name: name.into(),
@@ -1004,7 +1004,7 @@ mod tests {
                 sign_outs: sign_outs.into(),
                 ..WorkerInfo::default()
             };
-            let id = DeviceId::new(id);
+            let id = DeviceId::made_at(id);
             bench.index.workers.insert(id, info);
             last = Some(id);
         }
@@ -1016,7 +1016,7 @@ mod tests {
                 where_("A device", "x")
             ]
         );
-        assert_eq!(sign_outs(&bench.index, ProfileId::new(3)), []);
+        assert_eq!(sign_outs(&bench.index, ProfileId::made_at(3)), []);
         let there = sign_outs_on(&bench.index, last.unwrap());
         assert_eq!(
             there,
@@ -1026,7 +1026,7 @@ mod tests {
 
     #[test]
     fn a_new_model_on_an_old_agent_is_said_before_sending() {
-        let (mut bench, id) = (Bench::new(), DeviceId::new(1));
+        let (mut bench, id) = (Bench::new(), DeviceId::made_at(1));
         let mut has = |version: &str, is_own| {
             let about = AgentVersion {
                 version: version.into(),

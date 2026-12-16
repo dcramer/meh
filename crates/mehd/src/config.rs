@@ -88,7 +88,7 @@ impl Config {
                 )
             }),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let device = DeviceId::new(crate::now_ms());
+                let device = DeviceId::made_at(crate::now_ms());
                 let config = Self {
                     device,
                     name: host_name(),
@@ -149,7 +149,7 @@ impl Config {
         self.role = Role::Joining {
             address: address.clone(),
         };
-        self.device = DeviceId::new(crate::now_ms());
+        self.device = DeviceId::made_at(crate::now_ms());
         self.save(home)?;
         let key = DeviceKey::renew(&home.0.join("device.key"))?;
         let introduction = Introduction {

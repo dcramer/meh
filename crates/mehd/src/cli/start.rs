@@ -39,7 +39,7 @@ pub async fn run(reach: &Reach, asked: StartThread, out: Out) -> Result<()> {
     if prompt.trim().is_empty() {
         return Err(Problem::usage("say what the thread should do"));
     }
-    let id = ThreadId::new(now_ms());
+    let id = ThreadId::made_at(now_ms());
     let start = api::StartThread {
         id,
         on: Where::Computer { id: picked },

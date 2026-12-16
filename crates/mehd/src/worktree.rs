@@ -483,7 +483,7 @@ mod tests {
 
     impl Repo {
         fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("meh-git-{}", ThreadId::new(1)));
+            let dir = std::env::temp_dir().join(format!("meh-git-{}", ThreadId::made_at(1)));
             fs::create_dir_all(dir.join("repo")).unwrap();
             fs::create_dir_all(dir.join("trees")).unwrap();
             let repo = Self { dir };

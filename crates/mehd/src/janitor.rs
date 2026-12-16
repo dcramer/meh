@@ -209,7 +209,7 @@ mod tests {
 
     fn a_wait() -> Wait {
         Wait {
-            id: WaitId::new(1),
+            id: WaitId::made_at(1),
             what: Awaited::Checks,
             text: "checks".into(),
             until_ms: 1,
@@ -221,7 +221,7 @@ mod tests {
             model: "m".into(),
             effort: None,
         };
-        let (title, profile) = ("t".into(), ProfileId::new(1));
+        let (title, profile) = ("t".into(), ProfileId::made_at(1));
         let kind = EventKind::Created {
             title,
             profile,
@@ -292,12 +292,12 @@ mod tests {
     fn never_while_someone_might_still_want_it() {
         let busy: [fn(&mut Summary); 7] = [
             |s| s.running = true,
-            |s| s.question = Some(meh_proto::id::QuestionId::new(1)),
+            |s| s.question = Some(meh_proto::id::QuestionId::made_at(1)),
             |s| s.paused_until_ms = Some(1),
             |s| s.waits = vec![a_wait()],
             |s| s.pinned = true,
             |s| s.restored = true,
-            |s| s.parent = Some(ThreadId::new(1)),
+            |s| s.parent = Some(ThreadId::made_at(1)),
         ];
         for make_busy in busy {
             let mut summary = thread(None);

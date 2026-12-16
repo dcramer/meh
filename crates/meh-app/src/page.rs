@@ -688,7 +688,7 @@ mod tests {
     use std::prelude::v1::test;
 
     fn heard(messages: &[Value]) -> Vec<Posted> {
-        let thread = ThreadId::new(1);
+        let thread = ThreadId::made_at(1);
         let served = Arc::new(Mutex::new(Served {
             thread: Some(thread),
             ..Served::default()

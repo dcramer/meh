@@ -194,7 +194,7 @@ impl Translator {
         *self
             .messages
             .entry(item.to_owned())
-            .or_insert_with(|| MessageId::new(now_ms))
+            .or_insert_with(|| MessageId::made_at(now_ms))
     }
 
     fn turn_completed(&mut self, turn: &Value, now_ms: u64) -> Vec<Output> {

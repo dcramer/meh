@@ -294,7 +294,7 @@ mod tests {
     fn introduction() -> Introduction {
         let key = DeviceKey::generate().public();
         Introduction {
-            id: DeviceId::new(1),
+            id: DeviceId::made_at(1),
             key,
             name: "gpu-01".into(),
             kind: DeviceKind::Computer,
@@ -304,7 +304,7 @@ mod tests {
     fn welcome() -> Welcome {
         let key = DeviceKey::generate().public();
         Welcome {
-            gateway: DeviceId::new(1),
+            gateway: DeviceId::made_at(1),
             key,
             name: "atlas".into(),
             you_are: None,

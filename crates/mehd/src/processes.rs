@@ -121,7 +121,7 @@ mod tests {
             command.args(["-c", "trap '' TERM; sleep 60 & wait; sleep 60"]);
             command.envs(environment(thread, Some(1))).spawn().unwrap()
         };
-        let (ours, other) = (ThreadId::new(1), ThreadId::new(1));
+        let (ours, other) = (ThreadId::made_at(1), ThreadId::made_at(1));
         let (mut stubborn, mut untouched) = (start(ours), start(other));
         while find(&[ours]).len() < 2 || find(&[other]).len() < 2 {
             sleep(Duration::from_millis(10));

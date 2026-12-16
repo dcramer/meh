@@ -182,7 +182,7 @@ mod tests {
 
     #[cfg(unix)]
     fn new_home() -> std::path::PathBuf {
-        let name = format!("meh-wsl-{}", DeviceId::new(crate::now_ms()));
+        let name = format!("meh-wsl-{}", DeviceId::made_at(crate::now_ms()));
         std::env::temp_dir().join(name)
     }
 

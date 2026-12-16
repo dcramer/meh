@@ -37,7 +37,7 @@ macro_rules! ids {
         pub struct $name(u128);
 
         impl $name {
-            pub fn new(now_ms: u64) -> Self {
+            pub fn made_at(now_ms: u64) -> Self {
                 Self(generate(now_ms))
             }
 
@@ -98,7 +98,7 @@ mod tests {
 
     #[test]
     fn round_trips_through_text_and_keeps_its_time() {
-        let id = ThreadId::new(1_797_307_202_000);
+        let id = ThreadId::made_at(1_797_307_202_000);
         assert_eq!(id.to_string().len(), LEN);
         assert_eq!(id.to_string().parse(), Ok(id));
         assert_eq!(id.created_ms(), 1_797_307_202_000);
@@ -106,8 +106,8 @@ mod tests {
 
     #[test]
     fn text_order_is_time_order() {
-        let older = ThreadId::new(1_000);
-        let newer = ThreadId::new(2_000);
+        let older = ThreadId::made_at(1_000);
+        let newer = ThreadId::made_at(2_000);
         assert!(older < newer);
         assert!(older.to_string() < newer.to_string());
     }
@@ -126,7 +126,7 @@ mod tests {
 
     #[test]
     fn does_not_repeat() {
-        let ids: std::collections::HashSet<_> = (0..10_000).map(|_| ThreadId::new(1)).collect();
+        let ids: std::collections::HashSet<_> = (0..10_000).map(|_| ThreadId::made_at(1)).collect();
         assert_eq!(ids.len(), 10_000);
     }
 }

@@ -814,7 +814,7 @@ pub fn certificate(bytes: &Bytes) -> Option<Fingerprint> {
 mod tests {
     #[test]
     fn the_audit_log_names_what_changed() {
-        let (id, device) = (ProjectId::new(1), DeviceId::new(1));
+        let (id, device) = (ProjectId::made_at(1), DeviceId::made_at(1));
         let mut state = State::default();
         let add = Op::Project {
             id,
@@ -875,7 +875,7 @@ mod tests {
 
     impl Member {
         fn new() -> Self {
-            let id = DeviceId::new(NOW);
+            let id = DeviceId::made_at(NOW);
             Self {
                 id,
                 key: DeviceKey::generate(),
@@ -917,7 +917,7 @@ mod tests {
     #[test]
     fn the_newest_change_wins_whatever_order_they_arrive_in() {
         let (mut shared, mut gateway, mut app) = paired();
-        let id = ProjectId::new(NOW);
+        let id = ProjectId::made_at(NOW);
         let name = |name: &str| Op::Project {
             id,
             name: name.into(),
@@ -951,7 +951,7 @@ mod tests {
         let (mut shared, _, mut app) = paired();
         let mut stranger = Member::new();
         let op = |name: &str| Op::Project {
-            id: ProjectId::new(NOW),
+            id: ProjectId::made_at(NOW),
             name: name.into(),
         };
         let result = shared.accept(&stranger.sign(op("x"), NOW), NOW);
@@ -1014,7 +1014,7 @@ mod tests {
     #[test]
     fn projects_turn_connectors_on_and_forget_removed_ones() {
         let (mut shared, _, mut app) = paired();
-        let (project, id) = (ProjectId::new(NOW), ConnectorId::new(NOW));
+        let (project, id) = (ProjectId::made_at(NOW), ConnectorId::made_at(NOW));
         let mut set = |op| shared.accept(&app.sign(op, NOW), NOW).unwrap();
         set(Op::Project {
             id: project,
@@ -1102,7 +1102,7 @@ mod tests {
     fn a_clock_far_ahead_cannot_win_forever() {
         let (mut shared, _, mut app) = paired();
         let op = Op::Project {
-            id: ProjectId::new(NOW),
+            id: ProjectId::made_at(NOW),
             name: "x".into(),
         };
         let far = app.sign(op, NOW + 60 * 60 * 1000);
@@ -1113,9 +1113,9 @@ mod tests {
     fn a_projects_default_profile_is_allowed_until_the_profile_goes() {
         let (mut shared, mut gateway, _) = paired();
         let (id, work, other) = (
-            ProjectId::new(NOW),
-            ProfileId::new(NOW),
-            ProfileId::new(NOW),
+            ProjectId::made_at(NOW),
+            ProfileId::made_at(NOW),
+            ProfileId::made_at(NOW),
         );
         let account = Account::key("sk-1234");
         for op in [
@@ -1156,7 +1156,7 @@ mod tests {
     #[test]
     fn a_project_forgets_a_computer_that_was_removed_but_not_a_tag() {
         let (mut shared, mut gateway, app) = paired();
-        let id = ProjectId::new(NOW);
+        let id = ProjectId::made_at(NOW);
         let runs_on = |on| Op::ProjectRunsOn { id, on: Some(on) };
         let gone = Where::Computer { id: app.id };
         for op in [

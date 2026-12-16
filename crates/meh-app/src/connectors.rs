@@ -295,7 +295,7 @@ impl Shell {
         let Some(link) = self.link(cx) else { return };
         let index = &self.hub.read(cx).index;
         let name = connectors::free_name(index, &name);
-        let id = ConnectorId::new(meh_client::now_ms());
+        let id = ConnectorId::made_at(meh_client::now_ms());
         let mut projects = index.state.projects.keys().copied();
         let only = projects.next().filter(|_| projects.next().is_none());
         let on = project.or(only).map(|id_of_project| Op::ProjectConnector {

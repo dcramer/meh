@@ -88,7 +88,7 @@ impl Translator {
         };
         let said = self.said.get_or_insert_with(|| Said {
             by: by.map(str::to_owned),
-            id: MessageId::new(now_ms),
+            id: MessageId::made_at(now_ms),
             text: String::new(),
         });
         said.text.push_str(text);

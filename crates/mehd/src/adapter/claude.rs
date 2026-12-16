@@ -214,7 +214,7 @@ impl Translator {
         };
         let message = match self.writing {
             Some((at, id)) if at == index => id,
-            _ => MessageId::new(now_ms),
+            _ => MessageId::made_at(now_ms),
         };
         self.writing = Some((index, message));
         vec![Output::Live(Live::Text {
@@ -232,7 +232,7 @@ impl Translator {
                 let id = self
                     .writing
                     .take()
-                    .map_or_else(|| MessageId::new(now_ms), |(_, id)| id);
+                    .map_or_else(|| MessageId::made_at(now_ms), |(_, id)| id);
                 Some(Output::Event(EventKind::AgentMessage {
                     id,
                     content: vec![Block::text(text)],

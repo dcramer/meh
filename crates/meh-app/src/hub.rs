@@ -70,7 +70,7 @@ impl Hub {
         let key = folder.key()?;
         let device = *prefs
             .device
-            .get_or_insert_with(|| DeviceId::new(meh_client::now_ms()));
+            .get_or_insert_with(|| DeviceId::made_at(meh_client::now_ms()));
         folder.save(&prefs)?;
         prefs.diagnostics.apply();
         let network = Network::start()?;

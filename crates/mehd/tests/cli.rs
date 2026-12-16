@@ -237,7 +237,7 @@ impl Place {
         }
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
         let now = u64::try_from(now.as_millis()).unwrap();
-        let (project, profile) = (ProjectId::new(now), ProfileId::new(now));
+        let (project, profile) = (ProjectId::made_at(now), ProfileId::made_at(now));
         let ops = [
             Op::Project {
                 id: project,

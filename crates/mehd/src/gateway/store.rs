@@ -281,7 +281,7 @@ mod tests {
             .unwrap();
         drop(old);
 
-        let profile = ProfileId::new(1);
+        let profile = ProfileId::made_at(1);
         let reading = Reading {
             limit: "codex".into(),
             window: "5h".into(),
@@ -315,7 +315,7 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let (store, device) = (
             Store::open(&folder.join("gateway.db")).unwrap(),
-            DeviceId::new(1),
+            DeviceId::made_at(1),
         );
         let minute = 60_000;
         for at in [1, 2, 3, 7] {

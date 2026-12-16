@@ -135,7 +135,7 @@ async fn try_with(plan: bool) {
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await });
 
-    let dir = std::env::temp_dir().join(format!("meh-codex-{}", ThreadId::new(1)));
+    let dir = std::env::temp_dir().join(format!("meh-codex-{}", ThreadId::made_at(1)));
     let (repo, account) = (dir.join("repo"), dir.join("account"));
     for folder in [&repo, &account, &dir.join("trees")] {
         std::fs::create_dir_all(folder).unwrap();
@@ -176,7 +176,7 @@ async fn try_with(plan: bool) {
         meh.clone(),
         door,
     ));
-    let profile = ProfileId::new(1);
+    let profile = ProfileId::made_at(1);
     let sign_in = SignIn {
         home: Some(account.clone()),
         api_key: (!plan).then(|| "sk-made-up".into()),
@@ -198,10 +198,10 @@ async fn try_with(plan: bool) {
     ]);
     let mut updates = worker.updates();
     let new = |model: &str| NewThread {
-        id: ThreadId::new(1),
+        id: ThreadId::made_at(1),
         title: None,
         setup: Default::default(),
-        project: ProjectId::new(1),
+        project: ProjectId::made_at(1),
         profile,
         choice: ModelChoice {
             model: model.into(),

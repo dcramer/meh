@@ -264,7 +264,7 @@ mod tests {
                 at_ms: 1,
                 kind: EventKind::Created {
                     title: "New thread".into(),
-                    profile: ProfileId::new(1),
+                    profile: ProfileId::made_at(1),
                     choice: ModelChoice {
                         model: "opus".into(),
                         effort: None,
@@ -315,7 +315,7 @@ mod tests {
     #[test]
     fn a_question_turns_it_amber_until_answered() {
         let mut log = Log::new();
-        let id = QuestionId::new(1);
+        let id = QuestionId::made_at(1);
         assert_eq!(log.push(EventKind::TurnStarted), Mark::Running);
         let asked = EventKind::Asked {
             id,
@@ -328,10 +328,10 @@ mod tests {
         let answer = |id| EventKind::Answered {
             id,
             answer: "1".into(),
-            device: DeviceId::new(1),
+            device: DeviceId::made_at(1),
         };
         assert_eq!(
-            log.push(answer(QuestionId::new(2))),
+            log.push(answer(QuestionId::made_at(2))),
             Mark::NeedsYou,
             "a different question"
         );
@@ -345,7 +345,7 @@ mod tests {
             let mut log = Log::new();
             log.push(EventKind::TurnStarted);
             log.push(EventKind::Asked {
-                id: QuestionId::new(1),
+                id: QuestionId::made_at(1),
                 question: "?".into(),
                 choices: vec![],
                 pick: None,
@@ -353,7 +353,7 @@ mod tests {
             log
         };
         let message = EventKind::UserMessage {
-            id: MessageId::new(1),
+            id: MessageId::made_at(1),
             content: vec![],
             device: None,
             queued: false,
@@ -482,7 +482,7 @@ mod tests {
     fn a_wait_shows_between_turns_until_it_is_over() {
         let mut log = Log::new();
         let wait = |at| Wait {
-            id: WaitId::new(at),
+            id: WaitId::made_at(at),
             what: Awaited::Checks,
             text: "checks on #482".into(),
             until_ms: 99,

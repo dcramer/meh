@@ -171,7 +171,7 @@ pub mod tests {
     pub fn thread(ms: u64, branch: Option<&str>, title: &str) -> Named {
         let created = EventKind::Created {
             title: title.into(),
-            profile: ProfileId::new(1),
+            profile: ProfileId::made_at(1),
             choice: ModelChoice {
                 model: "m".into(),
                 effort: None,
@@ -184,13 +184,13 @@ pub mod tests {
             kind: created,
         };
         Named {
-            id: ThreadId::new(ms),
+            id: ThreadId::made_at(ms),
             branch: branch.map(str::to_owned),
             project: "api".into(),
             computer: "atlas".into(),
             listed: Listed {
-                worker: DeviceId::new(1),
-                project: ProjectId::new(1),
+                worker: DeviceId::made_at(1),
+                project: ProjectId::made_at(1),
                 summary: Summary::start(&event).unwrap(),
             },
         }

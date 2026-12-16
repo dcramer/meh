@@ -288,7 +288,7 @@ mod tests {
                 text: "Read the secret plan".into(),
             }];
             traced.asked_by(Some(from.into()));
-            traced.begin(ThreadId::new(1), Some(Harness::Codex), &choice, &asked);
+            traced.begin(ThreadId::made_at(1), Some(Harness::Codex), &choice, &asked);
             traced.saw(&step(StepStatus::Running));
             let here = traced.here();
             drop(mcp(

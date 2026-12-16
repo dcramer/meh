@@ -347,7 +347,7 @@ pub(crate) mod tests {
         Summary {
             seq: 1,
             title: title.into(),
-            profile: ProfileId::new(1),
+            profile: ProfileId::made_at(1),
             choice: ModelChoice {
                 model: "opus".into(),
                 effort: None,
@@ -381,7 +381,7 @@ pub(crate) mod tests {
 
     impl Bench {
         pub fn new() -> Self {
-            let (worker, project) = (DeviceId::new(1), ProjectId::new(1));
+            let (worker, project) = (DeviceId::made_at(1), ProjectId::made_at(1));
             let mut index = Index::default();
             index.workers.insert(
                 worker,
@@ -405,7 +405,7 @@ pub(crate) mod tests {
 
         pub fn thread(&mut self, title: &str, change: impl FnOnce(&mut Summary)) -> ThreadId {
             self.next += 1;
-            let id = ThreadId::new(self.next);
+            let id = ThreadId::made_at(self.next);
             let mut summary = summary(title);
             change(&mut summary);
             let listed = Listed {
@@ -454,7 +454,7 @@ pub(crate) mod tests {
     fn threads_are_listed_under_projects_with_the_one_thing_worth_saying() {
         let mut bench = Bench::new();
         bench.thread("Retry on 502s", |s| s.pr = Some(pr(479)));
-        bench.thread("Bump sqlx", |s| s.question = Some(QuestionId::new(1)));
+        bench.thread("Bump sqlx", |s| s.question = Some(QuestionId::made_at(1)));
         bench.thread("Old", |s| s.archived = Some(Archived::Merged));
         let top = bench.thread("Fix race", |s| s.pr = Some(pr(482)));
         bench.thread("Write test", |s| (s.parent, s.running) = (Some(top), true));
@@ -517,7 +517,7 @@ pub(crate) mod tests {
     #[test]
     fn a_thread_without_its_parent_still_shows() {
         let mut bench = Bench::new();
-        bench.thread("Orphan", |s| s.parent = Some(ThreadId::new(999)));
+        bench.thread("Orphan", |s| s.parent = Some(ThreadId::made_at(999)));
         assert_eq!(
             lines(&sections(&bench.index, &Showing::default())),
             ["api-server", "  Orphan"]
@@ -540,7 +540,7 @@ pub(crate) mod tests {
         let mut bench = Bench::new();
         let ask = |at| {
             move |s: &mut Summary| {
-                (s.question, s.waiting_since_ms) = (Some(QuestionId::new(1)), Some(at))
+                (s.question, s.waiting_since_ms) = (Some(QuestionId::made_at(1)), Some(at))
             }
         };
         let late = bench.thread("late", ask(20));

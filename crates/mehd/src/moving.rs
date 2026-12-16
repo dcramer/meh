@@ -405,7 +405,7 @@ mod tests {
     fn paired(device: DeviceId, name: &str) -> Paired {
         Paired {
             device,
-            gateway: DeviceId::new(1),
+            gateway: DeviceId::made_at(1),
             gateway_key: DeviceKey::generate().public(),
             gateway_name: name.into(),
             addresses: vec!["127.0.0.1:1".into()],
@@ -414,7 +414,7 @@ mod tests {
     }
 
     fn home() -> Home {
-        let folder = std::env::temp_dir().join(format!("meh-moving-{}", ThreadId::new(1)));
+        let folder = std::env::temp_dir().join(format!("meh-moving-{}", ThreadId::made_at(1)));
         Home(folder)
     }
 

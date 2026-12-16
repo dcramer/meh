@@ -102,7 +102,7 @@ impl Desk {
             return Err("minutes has to be more than 0".to_owned());
         }
         let minutes = minutes.min(MOST_MINUTES);
-        let id = WaitId::new(now);
+        let id = WaitId::made_at(now);
         let (what, text) = match wait.what {
             What::Threads => {
                 let ids = wait.threads;

@@ -60,7 +60,7 @@ impl Agent for Echo {
         for kind in [
             EventKind::TurnStarted,
             EventKind::AgentMessage {
-                id: MessageId::new(1),
+                id: MessageId::made_at(1),
                 content,
             },
             EventKind::TurnFinished {
@@ -156,14 +156,14 @@ impl Launcher for Stocked {
 
 #[tokio::test]
 async fn a_computer_has_only_the_agents_you_use() {
-    let dir = std::env::temp_dir().join(format!("meh-agents-{}", ThreadId::new(1)));
+    let dir = std::env::temp_dir().join(format!("meh-agents-{}", ThreadId::made_at(1)));
     std::fs::create_dir_all(&dir).unwrap();
     let launcher = Arc::new(Stocked::default());
     let open = || {
         let store = Store::open(&dir.join("threads.db")).unwrap();
         let worker = Worker::start(store, launcher.clone()).unwrap();
         Desk::new(
-            DeviceId::new(1),
+            DeviceId::made_at(1),
             Home(dir.clone()),
             worker,
             launcher.clone(),
@@ -226,9 +226,9 @@ impl Net {
     }
 
     async fn with_openai(openai: String) -> Self {
-        let dir = std::env::temp_dir().join(format!("meh-net-{}", ThreadId::new(1)));
+        let dir = std::env::temp_dir().join(format!("meh-net-{}", ThreadId::made_at(1)));
         std::fs::create_dir_all(dir.join("atlas")).unwrap();
-        let (own, key) = (DeviceId::new(1), DeviceKey::generate());
+        let (own, key) = (DeviceId::made_at(1), DeviceKey::generate());
         let gateway = Gateway::open_with(&dir.join("atlas"), own, key, "atlas", openai).unwrap();
         let listening = http::serve(gateway.clone(), &["127.0.0.1:0".parse().unwrap()])
             .await
@@ -244,7 +244,7 @@ impl Net {
         let code = self.gateway.new_code().code.parse().unwrap();
         let key = DeviceKey::generate();
         let introduction = Introduction {
-            id: DeviceId::new(1),
+            id: DeviceId::made_at(1),
             key: key.public(),
             name: name.into(),
             kind,
@@ -367,7 +367,7 @@ async fn remote_in(net: Net) -> Remote {
         |_| {},
     ));
 
-    let (project, profile) = (ProjectId::new(1), ProfileId::new(1));
+    let (project, profile) = (ProjectId::made_at(1), ProfileId::made_at(1));
     let account = Account::Subscription {
         email: Some("dana@acme.dev".into()),
         plan: None,
@@ -440,7 +440,7 @@ impl Remote {
 
     async fn start(&self, text: &str) -> ThreadId {
         let start = StartThread {
-            id: ThreadId::new(1),
+            id: ThreadId::made_at(1),
             on: Where::Computer { id: self.worker },
             project: self.project,
             profile: self.profile,
@@ -588,7 +588,7 @@ async fn a_gateway_that_moves_is_found_again() {
     let key = DeviceKey::generate();
     let code = net.gateway.new_code().code.parse().unwrap();
     let introduction = Introduction {
-        id: DeviceId::new(1),
+        id: DeviceId::made_at(1),
         key: key.public(),
         name: "gpu-01".into(),
         kind: DeviceKind::Computer,
@@ -731,7 +731,7 @@ async fn strangers_get_nothing() {
     let NewCode { code, .. } = net.gateway.new_code();
     let key = DeviceKey::generate();
     let introduction = |name: &str| Introduction {
-        id: DeviceId::new(1),
+        id: DeviceId::made_at(1),
         key: key.public(),
         name: name.into(),
         kind: DeviceKind::App,
@@ -868,7 +868,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         .unwrap();
 
     let start = StartThread {
-        id: ThreadId::new(1),
+        id: ThreadId::made_at(1),
         on: Where::Computer { id: here.own() },
         project: remote.project,
         profile: remote.profile,
@@ -1051,7 +1051,7 @@ async fn a_computer_refuses_profiles_that_may_not_run_there() {
     let (_, _) = remote.ready().await;
     let gateway = &remote.net.gateway;
     let start = |on: Where| StartThread {
-        id: ThreadId::new(1),
+        id: ThreadId::made_at(1),
         on,
         project: remote.project,
         profile: remote.profile,
@@ -1138,7 +1138,7 @@ async fn a_key_typed_once_works_on_every_computer() {
     assert!(!found.unwrap().to_string().contains("sk-good"));
     assert!(!kept("sk-good-4f2a"), "no profile uses it yet");
 
-    let id = ProfileId::new(1);
+    let id = ProfileId::made_at(1);
     let (harness, account) = (Harness::Codex, Account::key("sk-good-4f2a"));
     gateway
         .set(Op::Profile {
@@ -1217,7 +1217,7 @@ async fn a_removed_device_forgets_the_keys_it_was_lent() {
     let set_key = json!({"do": "set_key", "harness": "codex", "key": "sk-good-4f2a"});
     let order = format!("/v1/workers/{}", remote.worker);
     remote.app.post::<Value>(&order, &set_key).await.unwrap();
-    let id = ProfileId::new(1);
+    let id = ProfileId::made_at(1);
     let (harness, account) = (Harness::Codex, Account::key("sk-good-4f2a"));
     let profile = Op::Profile {
         id,
@@ -1465,7 +1465,7 @@ async fn chatgpt_is_signed_in_to_once_for_every_computer() {
     };
     assert_eq!(account, expected);
 
-    let (id, harness) = (ProfileId::new(1), Harness::Codex);
+    let (id, harness) = (ProfileId::made_at(1), Harness::Codex);
     let op = Op::Profile {
         id,
         harness,
@@ -1681,7 +1681,7 @@ async fn a_second_install_on_the_same_device_is_turned_away() {
     let code = remote.net.gateway.new_code().code.parse().unwrap();
     let join = async |machine: Option<String>, kind| {
         let introduction = Introduction {
-            id: DeviceId::new(1),
+            id: DeviceId::made_at(1),
             key: DeviceKey::generate().public(),
             name: "again".into(),
             kind,
@@ -1782,7 +1782,7 @@ async fn agent_platform_is_a_sign_in_of_the_device_it_was_tried_on() {
         FoundAccount {
             account, harness, ..
         },
-    ) = (ProfileId::new(9), found);
+    ) = (ProfileId::made_at(9), found);
     assert!(!account.is_shared());
     let profile = Op::Profile {
         id,
@@ -1804,7 +1804,7 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     let remote = remote_in(Net::new().await).await;
     let (mut news, mut index) = remote.ready().await;
     let (gateway, app, desk) = (&remote.net.gateway, &remote.app, &remote.desk);
-    let id = ConnectorId::new(1);
+    let id = ConnectorId::made_at(1);
     let server = McpServer::Http {
         url: format!("{}/mcp", tracker.at),
         secrets: Default::default(),
@@ -1960,7 +1960,7 @@ async fn a_server_set_up_for_the_agents_is_imported_with_its_secrets() {
     let sent = serde_json::to_string(&found).unwrap();
     assert!(!sent.contains("hush"), "an app never gets it");
 
-    let id = ConnectorId::new(1);
+    let id = ConnectorId::made_at(1);
     let take = json!({"worker": remote.worker, "found": found.id});
     let import = format!("/v1/connectors/{id}/import");
     app.post::<()>(&import, &take).await.unwrap();

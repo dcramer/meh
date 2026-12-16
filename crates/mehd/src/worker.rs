@@ -750,7 +750,7 @@ impl Actor {
                     self.log(EventKind::Resumed)?;
                     self.tries_again = true;
                 }
-                let id = MessageId::new(now_ms());
+                let id = MessageId::made_at(now_ms());
                 let queued = self.summary.running
                     || self.summary.paused_until_ms.is_some()
                     || self.summary.sign_in.is_some()
@@ -901,7 +901,7 @@ impl Actor {
                 if self.summary.question.is_some() && !self.outlived {
                     return Err(WorkerError::AlreadyAsking);
                 }
-                let id = QuestionId::new(now_ms());
+                let id = QuestionId::made_at(now_ms());
                 self.log(EventKind::Asked {
                     id,
                     question,
@@ -1743,7 +1743,7 @@ mod tests {
 
     impl Bench {
         fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("meh-worker-{}", ThreadId::new(1)));
+            let dir = std::env::temp_dir().join(format!("meh-worker-{}", ThreadId::made_at(1)));
             std::fs::create_dir_all(dir.join("repo")).unwrap();
             std::fs::create_dir_all(dir.join("trees")).unwrap();
             let git = "git init -q -b main && git -c user.name=T -c user.email=t@example.com \
@@ -1763,7 +1763,7 @@ mod tests {
                 worker,
                 updates,
                 setup: Setup::default(),
-                profile: ProfileId::new(1),
+                profile: ProfileId::made_at(1),
             }
         }
 
@@ -1775,10 +1775,10 @@ mod tests {
 
         async fn thread(&self, text: &str) -> ThreadId {
             let new = NewThread {
-                id: ThreadId::new(now_ms()),
+                id: ThreadId::made_at(now_ms()),
                 title: None,
                 setup: self.setup.clone(),
-                project: ProjectId::new(1),
+                project: ProjectId::made_at(1),
                 profile: self.profile,
                 choice: ModelChoice {
                     model: "m".into(),
@@ -2062,7 +2062,7 @@ mod tests {
 
     fn wait(text: &str) -> Wait {
         Wait {
-            id: WaitId::new(now_ms()),
+            id: WaitId::made_at(now_ms()),
             what: meh_proto::event::Awaited::Checks,
             text: text.to_owned(),
             until_ms: now_ms() + 60_000,
@@ -2202,7 +2202,9 @@ mod tests {
         assert_eq!(bench.fake.heard(), ["send one"], "news doesn't wake it");
 
         let profile = held.profile;
-        bench.worker.signed_in(BTreeSet::from([ProfileId::new(9)]));
+        bench
+            .worker
+            .signed_in(BTreeSet::from([ProfileId::made_at(9)]));
         bench.worker.signed_in(BTreeSet::from([profile]));
         bench.started().await;
         assert!(bench.fake.heard()[1].starts_with("send news"));
@@ -2313,7 +2315,7 @@ mod tests {
         assert_eq!(told.collect::<Vec<_>>(), [false, true]);
 
         let mut updates = bench.worker.updates();
-        let person = Some(DeviceId::new(1));
+        let person = Some(DeviceId::made_at(1));
         let again = vec![Block::text("again")];
         bench.worker.send(two, again, person).await.unwrap();
         bench.started().await;
@@ -2437,7 +2439,7 @@ mod tests {
         let mut bench = Bench::new();
         let thread = bench.thread("one").await;
         bench.started().await;
-        let (id, device) = (QuestionId::new(1), DeviceId::new(1));
+        let (id, device) = (QuestionId::made_at(1), DeviceId::made_at(1));
         let (question, choices) = ("Which?".to_owned(), vec![]);
         bench.fake.say(EventKind::Asked {
             id,
@@ -2508,7 +2510,7 @@ mod tests {
         assert_eq!(asked.mark(), Mark::NeedsYou);
         assert!(matches!(ask().await, Err(WorkerError::AlreadyAsking)));
         let question = asked.question.unwrap();
-        let device = DeviceId::new(1);
+        let device = DeviceId::made_at(1);
         let answer = || bench.worker.answer(thread, question, "A".into(), device);
         answer().await.unwrap();
         assert!(answer().await.is_err(), "only once");
@@ -2535,7 +2537,7 @@ mod tests {
         bench.started().await;
         for n in 0..30 {
             bench.fake.say(EventKind::AgentMessage {
-                id: MessageId::new(n),
+                id: MessageId::made_at(n),
                 content: vec![Block::text(format!("Reason {n}"))],
             });
         }
@@ -2568,7 +2570,7 @@ mod tests {
         }
         bench.restart();
         let question = bench.worker.summary(thread).unwrap().question.unwrap();
-        let device = DeviceId::new(1);
+        let device = DeviceId::made_at(1);
         let answer = |id| bench.worker.answer(thread, id, "A".into(), device);
         answer(question).await.unwrap();
         assert!(answer(question).await.is_err());
@@ -2626,7 +2628,7 @@ mod tests {
         bench.started().await;
         let is_over = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });
         let say = |text: &str| EventKind::AgentMessage {
-            id: MessageId::new(1),
+            id: MessageId::made_at(1),
             content: vec![Block::text(text)],
         };
         let nothing = |bench: &Bench| bench.worker.had_nothing_for_you(thread).unwrap();

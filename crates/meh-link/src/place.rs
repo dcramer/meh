@@ -326,7 +326,7 @@ mod tests {
 
     impl Bench {
         fn new() -> Self {
-            let project = ProjectId::new(1);
+            let project = ProjectId::made_at(1);
             let mut index = Index::default();
             let remote = Some("git@github.com:acme/api.git".to_owned());
             let shared = Project {
@@ -344,7 +344,7 @@ mod tests {
 
         fn computer(&mut self, name: &str, tags: &[&str]) -> DeviceId {
             self.next += 1;
-            let id = DeviceId::new(self.next);
+            let id = DeviceId::made_at(self.next);
             let key = DeviceKey::generate().public();
             let tags = tags.iter().map(|tag| (*tag).to_owned()).collect();
             let (kind, name) = (DeviceKind::Computer, name.to_owned());
@@ -374,7 +374,7 @@ mod tests {
             signed_in: &[DeviceId],
         ) -> ProfileId {
             self.next += 1;
-            let id = ProfileId::new(self.next);
+            let id = ProfileId::made_at(self.next);
             let (harness, account) = (Harness::Codex, Account::key("sk-1234"));
             let runs_on = runs_on.map(str::to_owned);
             let profile = Profile {
@@ -419,7 +419,9 @@ mod tests {
                 project: self.project,
                 summary,
             };
-            self.index.threads.insert(ThreadId::new(self.next), listed);
+            self.index
+                .threads
+                .insert(ThreadId::made_at(self.next), listed);
         }
 
         fn pick(&self, profile: ProfileId, on: &str) -> Result<DeviceId, String> {

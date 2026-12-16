@@ -290,9 +290,13 @@ mod tests {
     use super::*;
 
     fn every_kind() -> Vec<EventKind> {
-        let (device, profile, thread) = (DeviceId::new(1), ProfileId::new(1), ThreadId::new(1));
-        let (message, question) = (MessageId::new(1), QuestionId::new(1));
-        let wait = WaitId::new(1);
+        let (device, profile, thread) = (
+            DeviceId::made_at(1),
+            ProfileId::made_at(1),
+            ThreadId::made_at(1),
+        );
+        let (message, question) = (MessageId::made_at(1), QuestionId::made_at(1));
+        let wait = WaitId::made_at(1);
         let choice = ModelChoice {
             model: "opus".into(),
             effort: Some("high".into()),

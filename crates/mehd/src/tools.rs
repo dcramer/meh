@@ -206,7 +206,7 @@ impl Tools {
                     return Err(Problem::usage("a reply can't be empty"));
                 }
                 let kind = EventKind::Replied {
-                    id: MessageId::new(now_ms()),
+                    id: MessageId::made_at(now_ms()),
                     content: vec![Block::text(text)],
                 };
                 worker.record(thread, kind).await.map_err(say)?;

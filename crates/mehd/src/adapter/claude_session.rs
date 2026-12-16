@@ -439,7 +439,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_tool_waits_for_what_was_said_before_it() {
-        let thread = ThreadId::new(1);
+        let thread = ThreadId::made_at(1);
         let (notes, inbox) = mpsc::unbounded_channel();
         let routes = Routes::default();
         routes.lock().unwrap().insert(thread, notes);

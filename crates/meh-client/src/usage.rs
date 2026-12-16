@@ -184,7 +184,7 @@ mod tests {
     fn adds_up_every_computers_turns() {
         let mut bench = Bench::new();
         let (a, b) = (bench.thread("Big", |_| {}), bench.thread("Small", |_| {}));
-        let profile = ProfileId::new(1);
+        let profile = ProfileId::made_at(1);
         let account = Account::Subscription {
             email: None,
             plan: None,

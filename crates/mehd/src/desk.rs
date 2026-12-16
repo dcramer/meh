@@ -1634,5 +1634,5 @@ pub fn log_error<T>(what: &str, result: Result<T, impl std::fmt::Display>) -> Op
 }
 
 pub fn new_thread() -> ThreadId {
-    ThreadId::new(now_ms())
+    ThreadId::made_at(now_ms())
 }

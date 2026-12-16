@@ -30,7 +30,7 @@ struct Computer {
 
 impl Computer {
     fn new(name: &str) -> Self {
-        let home = std::env::temp_dir().join(format!("meh-moving-{}", ThreadId::new(1)));
+        let home = std::env::temp_dir().join(format!("meh-moving-{}", ThreadId::made_at(1)));
         std::fs::create_dir_all(&home).unwrap();
         let mut config = Config::load(&Home(home.clone())).unwrap();
         config.name = name.into();
@@ -149,7 +149,7 @@ impl Net {
         let (code, key) = (atlas.code().await, DeviceKey::generate());
         let address = format!("127.0.0.1:{port}");
         let introduction = Introduction {
-            id: DeviceId::new(1),
+            id: DeviceId::made_at(1),
             key: key.public(),
             name: "desktop".into(),
             kind: DeviceKind::App,
@@ -188,7 +188,7 @@ impl Net {
 
     async fn with_secret(&mut self) -> ProjectId {
         let app = self.app.clone();
-        let id = ProjectId::new(1);
+        let id = ProjectId::made_at(1);
         let name = "notes".to_owned();
         self.change(&app, Op::Project { id, name }).await.unwrap();
         let secret = json!({"name": "TOKEN", "value": "hush"});
@@ -351,7 +351,7 @@ async fn when_it_goes_wrong_the_old_gateway_carries_on() {
     linked(&app, &[&net.atlas, &net.gpu, &net.laptop]).await;
     let atlas = net.atlas.config().role;
     assert!(matches!(atlas, Role::Gateway { to: None, .. }), "{atlas:?}");
-    let (id, name) = (ProjectId::new(1), "notes".to_owned());
+    let (id, name) = (ProjectId::made_at(1), "notes".to_owned());
     net.change(&app, Op::Project { id, name }).await.unwrap();
 
     let own = net.move_to(net.atlas.device()).await.unwrap_err();

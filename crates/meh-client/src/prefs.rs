@@ -133,7 +133,7 @@ impl Folder {
         };
         prefs.join_drafts();
         if prefs.device.is_none() {
-            prefs.device = Some(DeviceId::new(crate::now_ms()));
+            prefs.device = Some(DeviceId::made_at(crate::now_ms()));
             self.save(&prefs)?;
         }
         Ok(prefs)
@@ -150,7 +150,7 @@ impl Folder {
     }
 
     pub fn renew(&self, prefs: &mut Prefs) -> io::Result<(DeviceId, DeviceKey)> {
-        let device = DeviceId::new(crate::now_ms());
+        let device = DeviceId::made_at(crate::now_ms());
         prefs.device = Some(device);
         self.save(prefs)?;
         Ok((device, DeviceKey::renew(&self.0.join("device.key"))?))
@@ -173,7 +173,7 @@ mod tests {
     use super::*;
 
     fn folder() -> Folder {
-        let name = format!("meh-prefs-{}", DeviceId::new(crate::now_ms()));
+        let name = format!("meh-prefs-{}", DeviceId::made_at(crate::now_ms()));
         Folder(std::env::temp_dir().join(name))
     }
 

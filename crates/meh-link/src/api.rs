@@ -782,7 +782,7 @@ mod tests {
 
     #[test]
     fn an_order_survives_json() {
-        let thread = ThreadId::new(1);
+        let thread = ThreadId::made_at(1);
         let what = [
             What::Read {
                 thread,
@@ -803,7 +803,7 @@ mod tests {
         for what in what {
             let order = Order {
                 id: 1,
-                device: Some(DeviceId::new(1)),
+                device: Some(DeviceId::made_at(1)),
                 traceparent: None,
                 what,
             };

@@ -445,7 +445,7 @@ fn lift(db: &Connection, thread: ThreadId, event: &mut Event) -> Result<()> {
             }
             _ => continue,
         };
-        let id = BlobId::new(event.at_ms);
+        let id = BlobId::made_at(event.at_ms);
         db.execute(
             "INSERT INTO blobs (id, thread, mime, bytes) VALUES (?1, ?2, ?3, ?4)",
             params![id.to_string(), thread.to_string(), mime, bytes],
@@ -511,7 +511,7 @@ mod tests {
     fn created() -> EventKind {
         EventKind::Created {
             title: "New thread".into(),
-            profile: ProfileId::new(1),
+            profile: ProfileId::made_at(1),
             choice: ModelChoice {
                 model: "opus".into(),
                 effort: None,
@@ -521,7 +521,7 @@ mod tests {
     }
 
     fn with_thread(store: &mut Store) -> (ThreadId, ProjectId) {
-        let (thread, project) = (ThreadId::new(1), ProjectId::new(1));
+        let (thread, project) = (ThreadId::made_at(1), ProjectId::made_at(1));
         let worktree = Worktree {
             path: "/w".into(),
             branch: "meh/x".into(),
@@ -570,7 +570,7 @@ mod tests {
         );
         assert!(store.after(thread, 6, 100).unwrap().is_empty());
         assert!(matches!(
-            store.after(ThreadId::new(2), 0, 1),
+            store.after(ThreadId::made_at(2), 0, 1),
             Err(StoreError::NoThread)
         ));
     }
@@ -592,7 +592,7 @@ mod tests {
 
     #[test]
     fn numbering_and_state_continue_after_a_restart() {
-        let dir = std::env::temp_dir().join(format!("meh-store-{}", ThreadId::new(1)));
+        let dir = std::env::temp_dir().join(format!("meh-store-{}", ThreadId::made_at(1)));
         std::fs::create_dir(&dir).unwrap();
         let path = dir.join("threads.db");
         let mut store = Store::open(&path).unwrap();
@@ -614,7 +614,7 @@ mod tests {
 
     #[test]
     fn two_connections_never_share_a_number() {
-        let dir = std::env::temp_dir().join(format!("meh-store-{}", ThreadId::new(1)));
+        let dir = std::env::temp_dir().join(format!("meh-store-{}", ThreadId::made_at(1)));
         std::fs::create_dir(&dir).unwrap();
         let path = dir.join("threads.db");
         let (thread, _) = with_thread(&mut Store::open(&path).unwrap());
@@ -637,7 +637,7 @@ mod tests {
 
     fn seen(picture: &[u8]) -> EventKind {
         EventKind::UserMessage {
-            id: MessageId::new(1),
+            id: MessageId::made_at(1),
             content: vec![
                 Block::Image {
                     mime: "image/png".into(),
@@ -717,7 +717,7 @@ mod tests {
             store.append(thread, at, kind).unwrap();
             store.last_message(thread).unwrap()
         };
-        let id = MessageId::new(1);
+        let id = MessageId::made_at(1);
         let say = |text: &str| EventKind::AgentMessage {
             id,
             content: vec![Block::text(text)],
@@ -737,7 +737,7 @@ mod tests {
         let mut store = Store::in_memory().unwrap();
         let (thread, _) = with_thread(&mut store);
         let said = EventKind::AgentMessage {
-            id: MessageId::new(1),
+            id: MessageId::made_at(1),
             content: vec![Block::text("Hi")],
         };
         store.append(thread, 2, EventKind::TurnStarted).unwrap();
@@ -804,7 +804,7 @@ mod tests {
         let (event, _) = store.append(thread, 2, seen(&[0; 20_000])).unwrap();
         let blob = lifted(&event);
         assert_eq!(
-            store.blob(blob, ThreadId::new(9)).unwrap(),
+            store.blob(blob, ThreadId::made_at(9)).unwrap(),
             None,
             "another thread's blob"
         );

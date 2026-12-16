@@ -81,7 +81,7 @@ mod tests {
     use super::*;
 
     fn clock() -> Clock {
-        Clock::new(DeviceId::new(1))
+        Clock::new(DeviceId::made_at(1))
     }
 
     #[test]
