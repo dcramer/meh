@@ -97,6 +97,7 @@ pub struct Dialog {
     opened: usize,
     pub title: String,
     pub text: String,
+    pub commands: Vec<(String, String)>,
     pub field: Option<Entity<InputState>>,
     pub button: String,
     pub then: Rc<dyn Fn(&mut Shell, String, &mut Window, &mut Context<Shell>)>,
@@ -203,12 +204,27 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.confirm_with(title, text, vec![], button, run, window, cx);
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    pub fn confirm_with(
+        &mut self,
+        title: impl Into<String>,
+        text: impl Into<String>,
+        commands: Vec<(String, String)>,
+        button: &str,
+        run: Then,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.let_go_of_page(cx);
         self.list_focus.focus(window, cx);
         self.over = Some(Over::Dialog(Dialog {
             opened: self.next_opened(),
             title: title.into(),
             text: text.into(),
+            commands,
             field: None,
             button: button.into(),
             then: Rc::new(move |shell, _, window, cx| run(shell, window, cx)),
@@ -235,6 +251,7 @@ impl Shell {
             opened: self.next_opened(),
             title: title.into(),
             text: String::new(),
+            commands: vec![],
             field: Some(field),
             button: button.into(),
             then: Rc::new(run),
@@ -641,6 +658,28 @@ impl Shell {
                         .text_color(look.quiet)
                         .line_height(relative(1.5))
                         .child(dialog.text.clone()),
+                )
+            })
+            .when(!dialog.commands.is_empty(), |popup| {
+                let commands = dialog.commands.iter().map(|(label, command)| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .gap(px(4.))
+                        .child(ui::quiet(label.clone(), cx).text_size(px(12.)))
+                        .child(self.command_box(command.clone(), cx))
+                });
+                popup.child(
+                    div()
+                        .id("commands")
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.))
+                        .pt(px(4.))
+                        .max_h(px(360.))
+                        .overflow_y_scroll()
+                        .children(commands),
                 )
             })
             .when_some(dialog.field.as_ref(), |popup, field| {

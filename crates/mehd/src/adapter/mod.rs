@@ -146,6 +146,9 @@ pub trait Launcher: Send + Sync {
     fn sign_in_words(&self, _: ProfileId, _device: &str) -> String {
         "Sign in again".to_owned()
     }
+    fn sign_out(&self, _: Harness, _home: Option<&Path>) -> Option<String> {
+        None
+    }
 }
 
 pub type Command = (Vec<String>, Environment);

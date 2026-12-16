@@ -41,7 +41,8 @@ itself. It remembers its gateway's certificate, and talks to no other.
 It's cut off at once, in the middle of whatever it was doing, and for good. To let it back in, pair it
 again. It then counts as a new device.
 
-A removed worker still has its threads, code and sign-ins on disk. If it was stolen, change those
-sign-ins too.
+The keys your gateway lent it are gone with it, because they're only kept in memory. A removed worker
+still has its threads, code and own sign-ins on disk. The app shows the commands that sign out there.
+If it was stolen, change those sign-ins too.
 
 <Source files={["crates/meh-link/src/pairing.rs", "crates/meh-link/src/tls.rs"]} />

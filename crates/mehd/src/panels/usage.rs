@@ -50,19 +50,7 @@ async fn view(context: &Context<'_>) -> Result<View, String> {
     }
     let state = desk.state();
     let profile = state.profiles.get(&summary.profile);
-    let name = profile.map_or("this profile", |profile| profile.name.as_str());
     let mut children = vec![];
-    for (window, percent) in worker.local(thread).map_err(say)?.shares {
-        let label = format!(
-            "About {}% of {name}'s {window} limit",
-            percent.round().max(1.0)
-        );
-        children.push(View::Meter { label, percent });
-    }
-    if !children.is_empty() {
-        let text = "Estimated from the limit before and after each turn.".to_owned();
-        children.push(View::Quiet { text });
-    }
     children.push(View::Text {
         text: format!(
             "{} in, {} out, {} read from cache.",

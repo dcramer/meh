@@ -81,6 +81,7 @@ pub async fn stay_linked(
                 message,
             }) => {
                 tracing::warn!("the gateway refused this device: {message}");
+                desk.forget_lent();
                 tokio::time::sleep(REMOVED_RETRY).await;
                 continue;
             }

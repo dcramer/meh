@@ -163,6 +163,7 @@ pub struct WorkerInfo {
     pub connectors: BTreeMap<ConnectorId, ConnectorUse>,
     pub machine: Option<String>,
     pub versions: BTreeMap<String, AgentVersion>,
+    pub sign_outs: BTreeMap<ProfileId, String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

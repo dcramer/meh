@@ -442,6 +442,44 @@ pub fn too_old(index: &Index, worker: DeviceId, harness: Harness, model: &Model)
     ))
 }
 
+pub fn sign_outs(index: &Index, profile: ProfileId) -> Vec<(String, String)> {
+    let mut by_command: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for (id, info) in &index.workers {
+        if let Some(command) = info.sign_outs.get(&profile) {
+            by_command
+                .entry(command)
+                .or_default()
+                .push(name(index, *id));
+        }
+    }
+    by_command
+        .into_iter()
+        .map(|(command, names)| (names.join(" and "), command.to_owned()))
+        .collect()
+}
+
+pub fn sign_outs_on(index: &Index, worker: DeviceId) -> Vec<(String, String)> {
+    let mut by_command: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let own = index.workers.get(&worker).into_iter();
+    for (id, command) in own.flat_map(|info| &info.sign_outs) {
+        if let Some(profile) = index.state.profiles.get(id) {
+            by_command.entry(command).or_default().push(&profile.name);
+        }
+    }
+    by_command
+        .into_iter()
+        .map(|(command, names)| (names.join(" and "), command.to_owned()))
+        .collect()
+}
+
+pub fn has_mehs_copy(index: &Index, harness: Harness) -> bool {
+    let mut all = index.workers.values();
+    all.any(|info| match info.versions.get(harness.name()) {
+        Some(version) => !version.is_own,
+        None => info.agents.iter().any(|name| name == harness.name()),
+    })
+}
+
 pub fn agents(info: &WorkerInfo) -> Option<String> {
     let versions = info.versions.iter().map(|(name, about)| {
         let whose = if about.is_own { "yours" } else { "meh's copy" };
@@ -946,6 +984,44 @@ mod tests {
         };
         bench.index.state.profiles.get_mut(&id).unwrap().choice = Some(own.clone());
         assert_eq!(choice(&bench.index, id, &[model("a", true)]), own);
+    }
+
+    #[test]
+    fn a_sign_in_thats_kept_on_devices_is_signed_out_there() {
+        let (mut bench, mut last) = (Bench::new(), None);
+        let work = add_profile(&mut bench, 1, "Work");
+        let other = add_profile(&mut bench, 2, "Home");
+        for (id, command) in [
+            (1, "claude auth logout"),
+            (2, "claude auth logout"),
+            (3, "x"),
+        ] {
+            let sign_outs = [
+                (work, command.to_owned()),
+                (other, "claude auth logout".into()),
+            ];
+            let info = WorkerInfo {
+                sign_outs: sign_outs.into(),
+                ..WorkerInfo::default()
+            };
+            let id = DeviceId::new(id);
+            bench.index.workers.insert(id, info);
+            last = Some(id);
+        }
+        let where_ = |names: &str, command: &str| (names.to_owned(), command.to_owned());
+        assert_eq!(
+            sign_outs(&bench.index, work),
+            [
+                where_("A device and A device", "claude auth logout"),
+                where_("A device", "x")
+            ]
+        );
+        assert_eq!(sign_outs(&bench.index, ProfileId::new(3)), []);
+        let there = sign_outs_on(&bench.index, last.unwrap());
+        assert_eq!(
+            there,
+            [where_("Home", "claude auth logout"), where_("Work", "x")]
+        );
     }
 
     #[test]

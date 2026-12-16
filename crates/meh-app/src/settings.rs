@@ -348,15 +348,25 @@ impl Shell {
                 cx.open_url(words::CHATGPT_USAGE)
             }));
         }
+        let index = &self.hub.read(cx).index;
+        let sign_outs = compose::sign_outs(index, id).into_iter();
+        let sign_outs: Vec<_> = sign_outs
+            .map(|(names, command)| (format!("On {names}"), command))
+            .collect();
         let kept = match profile.account {
             Account::ChatGpt { .. } => "Your gateway signs out of ChatGPT.",
             Account::ApiKey { .. } => "Your gateway deletes its copy of the key.",
-            Account::Subscription { .. } => "The account stays signed in on your devices.",
+            Account::Subscription { .. } if sign_outs.is_empty() => {
+                "The account stays signed in on your devices."
+            }
+            Account::Subscription { .. } => {
+                "You stay signed in on your devices. To sign out there too, run this first:"
+            }
         };
         let harness = profile.harness;
-        let mut all = self.hub.read(cx).index.state.profiles.iter();
+        let mut all = index.state.profiles.iter();
         let is_last = !all.any(|(other, its)| *other != id && its.harness == harness);
-        let agent = if is_last {
+        let agent = if is_last && compose::has_mehs_copy(index, harness) {
             format!(
                 " It's your last profile for {}, so meh removes its own copy of that too.",
                 harness.name()
@@ -367,9 +377,10 @@ impl Shell {
         lines.push(Line {
             danger: true,
             ..Line::new("Remove…", move |shell, window, cx| {
-                shell.confirm(
+                shell.confirm_with(
                     format!("Remove {remove}?"),
-                    format!("Threads that use it can't take new turns. {kept}{agent}"),
+                    format!("Threads that use it can't take new turns.{agent} {kept}"),
+                    sign_outs.clone(),
                     "Remove profile",
                     then(move |shell, _, cx| {
                         shell.change(Op::ProfileGone { id }, cx);
@@ -1833,15 +1844,21 @@ impl Shell {
             } else if device.kind == DeviceKind::App {
                 "It's cut off right away. You can add it again later.".to_owned()
             } else {
-                "It's cut off right away. Its threads stay on it, and you can add it again later."
+                "It's cut off right away, and forgets the keys your gateway lent it. You can add it again later. Its threads stay on it, and so do its own sign-ins. To sign out there, run these on it:"
                     .to_owned()
             };
+            let mut sign_outs = vec![];
+            if device.kind == DeviceKind::Computer {
+                sign_outs = compose::sign_outs_on(&hub.index, id);
+                sign_outs.push(("GitHub".to_owned(), GITHUB_SIGN_OUT.to_owned()));
+            }
             lines.push(Line {
                 danger: true,
                 ..Line::new("Remove…", move |shell, window, cx| {
-                    shell.confirm(
+                    shell.confirm_with(
                         format!("Remove {name}?"),
                         what.clone(),
+                        sign_outs.clone(),
                         "Remove device",
                         then(move |shell, _, cx| {
                             shell.change(Op::DeviceGone { id }, cx);
@@ -1905,7 +1922,8 @@ impl Shell {
                 _ if !info.online => "Offline".into(),
                 None => "Asking".into(),
                 Some(Ok(who)) => format!("Signed in as {who}"),
-                Some(Err(why)) => why.clone(),
+                Some(Err(why)) if why.contains("isn't signed in") => "Not signed in".into(),
+                Some(Err(why)) => meh_client::limits::capital(why),
             };
             let needs = info.online && matches!(known, Some(Err(_)));
             let button =
@@ -1921,9 +1939,15 @@ impl Shell {
                 }));
             content.push(line(hub.device_name(worker), words, button, cx));
         }
+        if self.fields.github.values().any(Result::is_ok) {
+            content.push(text("To sign out, run this on the device:", cx).into_any_element());
+            content.push(self.command_box(GITHUB_SIGN_OUT.to_owned(), cx));
+        }
         content
     }
 }
+
+const GITHUB_SIGN_OUT: &str = "gh auth logout --hostname github.com";
 
 fn after(ms: Option<u64>) -> String {
     match ms {

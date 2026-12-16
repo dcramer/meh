@@ -51,8 +51,6 @@ pub struct Local {
     #[serde(default)]
     pub contexts: BTreeMap<String, String>,
     #[serde(default)]
-    pub shares: BTreeMap<String, f64>,
-    #[serde(default)]
     pub titled: bool,
     #[serde(default)]
     pub nudge: Option<String>,

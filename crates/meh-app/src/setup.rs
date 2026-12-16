@@ -1689,15 +1689,23 @@ impl Shell {
                     .min_w_0()
                     .gap_x(px(7.5))
                     .line_height(relative(1.5))
-                    .children(command.split(' ').map(|word| mono(word.to_owned()))),
+                    .children(
+                        command
+                            .split(' ')
+                            .map(|word| mono(word.to_owned()).max_w_full()),
+                    ),
             )
             .child(
-                ui::button("copy-command", "Copy", Weight::Plain, cx).on_click(cx.listener(
-                    move |shell, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
-                        shell.toast("Copied", None, cx);
-                    },
-                )),
+                ui::button(
+                    SharedString::from(format!("copy {command}")),
+                    "Copy",
+                    Weight::Plain,
+                    cx,
+                )
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+                    shell.toast("Copied", None, cx);
+                })),
             )
             .into_any_element()
     }

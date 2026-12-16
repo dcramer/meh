@@ -89,7 +89,7 @@ impl OwnAgents {
     }
 }
 
-fn program_name(of: Harness) -> &'static str {
+pub fn program_name(of: Harness) -> &'static str {
     match of {
         Harness::ClaudeCode => "claude",
         Harness::Codex => "codex",

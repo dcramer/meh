@@ -719,9 +719,14 @@ impl Desk {
     }
 
     fn match_up(&self, held: &mut Held) {
-        let mut profiles = BTreeSet::new();
+        let (mut profiles, mut sign_outs) = (BTreeSet::new(), BTreeMap::new());
         for (id, profile) in &held.state.profiles {
             if let Some(sign_in) = self.sign_in(&held.places, profile) {
+                if key_of(profile).is_none() {
+                    let folder = sign_in.home.as_deref();
+                    let command = self.0.launcher.sign_out(profile.harness, folder);
+                    sign_outs.extend(command.map(|command| (*id, command)));
+                }
                 if let Some(folder) = &sign_in.home
                     && let Err(error) = std::fs::create_dir_all(folder)
                 {
@@ -746,6 +751,7 @@ impl Desk {
             projects,
             remotes,
             profiles,
+            sign_outs,
             ..held.info.clone()
         };
         if let Some(agents) = self.0.launcher.agents() {
@@ -782,6 +788,10 @@ impl Desk {
         if !back.is_empty() {
             self.0.worker.signed_in(back);
         }
+    }
+
+    pub fn forget_lent(&self) {
+        self.set_lent(Lent::default());
     }
 
     fn set_lent(&self, lent: Lent) {

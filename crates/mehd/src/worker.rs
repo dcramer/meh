@@ -608,7 +608,6 @@ impl Worker {
             agent: None,
             native: None,
             setup: None,
-            readings: HashMap::new(),
             slot: None,
             waiting: None,
             traced: Traced::default(),
@@ -637,7 +636,6 @@ struct Actor {
     native: Option<QuestionId>,
     outlived: bool,
     setup: Option<SettingUp>,
-    readings: HashMap<(String, String), f64>,
     slot: Option<OwnedSemaphorePermit>,
     waiting: Option<WaitingForSlot>,
     traced: Traced,
@@ -1393,7 +1391,6 @@ impl Actor {
                 });
             }
             Some(Output::Quota(readings)) => {
-                self.share(&readings);
                 let profile = self.summary.profile;
                 let _ = self
                     .shared
@@ -1420,18 +1417,6 @@ impl Actor {
                     });
                     self.fail("the agent stopped unexpectedly".to_owned());
                 }
-            }
-        }
-    }
-
-    fn share(&mut self, readings: &[Reading]) {
-        for reading in readings {
-            let key = (reading.limit.clone(), reading.window.clone());
-            let before = self.readings.insert(key, reading.used_percent);
-            let moved = before.map_or(0.0, |before| reading.used_percent - before);
-            if moved > 0.0 {
-                *self.local.shares.entry(reading.window.clone()).or_default() += moved;
-                self.save();
             }
         }
     }

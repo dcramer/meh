@@ -8,7 +8,7 @@ use crate::{
     agent_versions,
     door::Door,
     install::{self, Installer, Program},
-    own_agents::{Own, how_to_update},
+    own_agents::{Own, how_to_update, program_name},
     processes::Environment,
     rpc::{Incoming, Peer},
 };
@@ -432,16 +432,27 @@ impl Launcher for Agents {
     }
 
     fn sign_in(&self, harness: Harness, home: Option<&Path>) -> Result<Command, String> {
-        let (args, variable) = match harness {
-            Harness::ClaudeCode => (&["auth", "login"], "CLAUDE_CONFIG_DIR"),
-            Harness::Codex => (&["login", "--device-auth"], "CODEX_HOME"),
+        let args = match harness {
+            Harness::ClaudeCode => &["auth", "login"],
+            Harness::Codex => &["login", "--device-auth"],
         };
         let program = self.programs.ready(harness)?.path;
         let mut command = vec![program.display().to_string()];
         command.extend(args.iter().map(|arg| (*arg).to_owned()));
-        let home = home.map(|home| (variable.to_owned(), home.display().to_string()));
+        let variable = home_variable(harness).to_owned();
+        let home = home.map(|home| (variable, home.display().to_string()));
         let browser = ("BROWSER".to_owned(), "true".to_owned());
         Ok((command, home.into_iter().chain([browser]).collect()))
+    }
+
+    fn sign_out(&self, harness: Harness, home: Option<&Path>) -> Option<String> {
+        let program = self.programs.ready(harness).ok()?;
+        let own = program.is_own.then(|| Path::new(program_name(harness)));
+        Some(sign_out_command(
+            harness,
+            own.unwrap_or(&program.path),
+            home,
+        ))
     }
 
     fn agents(&self) -> Option<install::Agents> {
@@ -458,5 +469,60 @@ impl Launcher for Agents {
 
     fn check_key<'a>(&'a self, harness: Harness, key: &'a str) -> Reply<'a, ()> {
         Box::pin(check_key(harness, key))
+    }
+}
+
+fn home_variable(of: Harness) -> &'static str {
+    match of {
+        Harness::ClaudeCode => "CLAUDE_CONFIG_DIR",
+        Harness::Codex => "CODEX_HOME",
+    }
+}
+
+fn sign_out_command(of: Harness, program: &Path, home: Option<&Path>) -> String {
+    let home = home.map(|home| format!("{}={}", home_variable(of), for_a_shell(home)));
+    let args = match of {
+        Harness::ClaudeCode => "auth logout",
+        Harness::Codex => "logout",
+    };
+    let command = format!("{} {args}", for_a_shell(program));
+    home.into_iter()
+        .chain([command])
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn for_a_shell(path: &Path) -> String {
+    let path = path.display().to_string();
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || "/._-+@".contains(c);
+    if path.chars().all(is_plain) {
+        path
+    } else {
+        format!("'{}'", path.replace('\'', r"'\''"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signing_out_is_one_command_for_the_folder_it_was_made_in() {
+        let of = |harness, program: &str, home: Option<&str>| {
+            sign_out_command(harness, Path::new(program), home.map(Path::new))
+        };
+        assert_eq!(of(Harness::Codex, "codex", None), "codex logout");
+        assert_eq!(
+            of(
+                Harness::ClaudeCode,
+                "claude",
+                Some("/home/sam/.meh/accounts/claude-code-1")
+            ),
+            "CLAUDE_CONFIG_DIR=/home/sam/.meh/accounts/claude-code-1 claude auth logout"
+        );
+        assert_eq!(
+            of(Harness::Codex, "/Users/sam o'neil/codex", Some("/tmp/$a")),
+            r"CODEX_HOME='/tmp/$a' '/Users/sam o'\''neil/codex' logout"
+        );
     }
 }

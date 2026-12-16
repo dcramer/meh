@@ -1199,6 +1199,36 @@ async fn a_key_typed_once_works_on_every_computer() {
     assert!(!kept("sk-good-4f2a") && !kept("hush"));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_device_forgets_the_keys_it_was_lent() {
+    let remote = remote().await;
+    let (mut news, mut index) = remote.ready().await;
+    let gateway = &remote.net.gateway;
+    let set_key = json!({"do": "set_key", "harness": "codex", "key": "sk-good-4f2a"});
+    let order = format!("/v1/workers/{}", remote.worker);
+    remote.app.post::<Value>(&order, &set_key).await.unwrap();
+    let id = ProfileId::new(1);
+    let (harness, account) = (Harness::Codex, Account::key("sk-good-4f2a"));
+    let profile = Op::Profile {
+        id,
+        harness,
+        account,
+    };
+    gateway.set(profile).unwrap();
+    until(&mut news, &mut index, |index| {
+        index.workers[&remote.worker].profiles.contains(&id)
+    })
+    .await;
+
+    gateway.set(Op::DeviceGone { id: remote.worker }).unwrap();
+    soon(async {
+        while remote.desk.info().profiles.contains(&id) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+}
+
 mod openai {
     use aws_lc_rs::{
         rand::SystemRandom,

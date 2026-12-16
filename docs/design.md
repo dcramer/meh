@@ -1473,6 +1473,10 @@ with numbers of their own.
 - **The oldest agents that work,** Claude Code 2.1.219 and Codex 0.150.0, are the oldest that were
   tried: a turn with a tool, hooks and a connector. What a Claude model needs is from Claude Code's
   own docs. Codex doesn't say what its models need, so there it's only what meh needs.
+- **Limits belong to the profile,** so a thread's Usage tab no longer guesses its share of them (this
+  replaces US1's estimate).
+- **Settings come from people.** `meh` has no command for diagnostics or connectors, and the gateway
+  refuses such a change when it's signed with a device's own key. Only an agent at a shell would try.
 - **Claude Code before 2.1.326** can't be told about connectors over stdin, only on its command line,
   which every user of the computer can read. There, the thread's key goes in the environment instead.
 
