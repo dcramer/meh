@@ -4,8 +4,8 @@ Run coding agents, on your own computers, from one app. Claude Code and Codex, e
 thread in its own git worktree, on this computer or any other you've added.
 
 [meh.tools/docs](https://meh.tools/docs/) says how it works, part by part. The design is in
-[docs/design.md](docs/design.md), as it was before there was any code. [docs/v1.md](docs/v1.md)
-says what's built, what was seen working, and where the code differs from the notes.
+[docs/design.md](docs/design.md), as it was before there was any code, with
+[what changed](docs/design.md#what-changed-when-it-was-built) when it was built.
 
 ## What's here
 
@@ -116,13 +116,25 @@ It needs this once:
    gh variable set MEH_RELEASE_KEY --body "$(scripts/release.sh --public ~/key.pem)"
    ```
 
-2. A public repository, or nobody else can download from its releases.
+2. A public repository, or nobody else can download from its releases. OpenAI's terms for "Sign
+   in with ChatGPT" are for open-source apps, too.
 3. For macOS, an Apple developer certificate. Without one, people have to allow the app in
    System Settings before it opens. Set the secrets `MAC_CERTIFICATE` (a "Developer ID
    Application" `.p12`, in base64), `MAC_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_TEAM` and
    `APPLE_PASSWORD` (an app-specific one).
 
 Windows also warns about programs it doesn't know. Signing the installer isn't set up.
+
+Before the first release:
+
+- Try what nobody has seen working yet: the macOS app, mehd on macOS and on ARM, the Windows
+  installer, mehd as a systemd or launchd service, a profile with a valid API key, and a thread
+  that pauses at a real usage limit.
+- Put the licenses of what meh is built from in the downloads. Most ask for their notice to go along.
+- Decide if releases report crashes to a Sentry project. Now they report
+  [nowhere](docs/telemetry.md) unless you say where.
+- Find out if Anthropic's terms allow Claude subscriptions through the Agent SDK. API keys work
+  either way.
 
 What can be built where:
 

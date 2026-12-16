@@ -1,9 +1,10 @@
 # Meh design notes
 
 > The design meh was built from, as it stood on 14 December 2026, before there was any code. The
-> numbered rules, such as **GW5**, are what comments in the code and [v1.md](v1.md) refer to.
+> numbered rules, such as **GW5**, are what comments in the code refer to.
 >
-> This is a record, not a description. v1.md says where the program does something else. The
+> This is a record, not a description. [What changed when it was built](#what-changed-when-it-was-built)
+> says where the program does something else. The
 > [overview](https://claude.ai/artifact/CZegTt5Hr3facq1VAnPtXH) that came after is shorter and
 > has other numbers. The mocks and drawings aren't here.
 
@@ -1407,7 +1408,70 @@ Spikes first, then stages that are each usable on their own.
 - **F** **Later, in no fixed order.** Sandboxing, Pi, search, third-party plugins and the
   plugin ideas, a second gateway, handoff, a public gateway address.
 
-### Sources
+## What changed when it was built
+
+Stages A to D were built by 15 December 2026. This is where the program does something other than
+the notes above, on purpose or because it isn't built yet.
+
+### Sign-ins
+
+The notes keep every key and sign-in on the computer that runs the agent (M4, PF2, PF5, T10,
+GW27, GW29). Computers shouldn't have to be looked after one by one, so the gateway keeps what it
+may, and lends it out:
+
+| | Kept | Computers get |
+| --- | --- | --- |
+| API keys, MCP servers' secrets | On the gateway | A copy in memory, if they may run the profile or project |
+| Codex, with "Sign in with ChatGPT" | On the gateway, which renews it | A token that lasts an hour, in memory |
+| Codex, with its own sign-in | On each computer | |
+| Claude subscriptions | On each computer | |
+| GitHub | On each computer, by `gh` | |
+
+- Claude subscriptions stay on each computer because
+  [Anthropic's rules](https://code.claude.com/docs/en/legal-and-compliance) don't let other
+  programs store them or pass them on. meh runs Claude Code's own sign-in and never sees the result.
+- "Sign in with ChatGPT" is OpenAI's way in for
+  [open-source apps that run on your own computers](https://developers.openai.com/siwc/token-sharing-open-source.md).
+  It doesn't say how much of the plan is left. Codex's own sign-in does.
+
+### Other rules
+
+- **GW14:** device keys and the gateway's secrets are in files only you can read. The system
+  keychain isn't used yet.
+- **GW18:** a thread's token is a random key made by its worker, not one signed by a gateway.
+- **NT1:** Enter sends, and Ctrl+Enter (⌘Enter on a Mac) or Shift+Enter makes a new line.
+- **ON8:** mehd installs only the agents you use: the ones signed in on that computer, and the
+  ones you pick in setup or add a profile for. It removes one when its last profile goes.
+- Built-in panels use a plugin API in Rust. Plugins in WASM wait for stage F.
+- The terminal's screen is worked out in the app, with `alacritty_terminal`, not in mehd with
+  libghostty-vt.
+- Preview goes through the gateway, on an address of its own. Pages that use WebSockets, or that
+  call `http://localhost:…` directly, don't fully work in it.
+- Remote MCP servers that need OAuth aren't supported. A changed server list reaches an agent when
+  it next starts, and progress notices from servers aren't passed on.
+- "Clone from GitHub" takes a typed `owner/name` or address, and clones on first use.
+- An API key's organization isn't shown.
+- An app opened large is a second copy that starts from the logged result.
+
+### Where the notes don't say
+
+- The snapshot before a folder is removed (C3) is a hidden git ref, `refs/meh/<name>`.
+- Commits from a subthread on another computer travel through the gateway as a git bundle.
+- "Where" lists your own tags, `gpu` and the project's default, not every automatic tag. Macs get
+  no `gpu` tag.
+- Limits on profiles and computers don't affect threads that are already running.
+- A thread you bring back from the archive isn't archived again until something new happens in it.
+- Deleting or restoring a thread takes its subthreads along. Deleting keeps the git branch. A
+  subthread on a computer that's offline stays archived when its parent is restored.
+- Failed checks wake the agent. Other pull request news is only noted.
+- The audit log (T12) leaves out requests that only look, and shows a stretch of typing as one line.
+- A computer or app that was removed gets a new identity when it joins again, because removal is
+  final (GW12).
+- Claude threads on a subscription can open and publish claude.ai artifacts. Claude Code leaves
+  that off when another program runs it, and doesn't offer it with an API key.
+- mehd refuses to run as root.
+
+## Sources
 
 - [GPUI becomes a standalone framework](https://alphasignal.ai/news/zed-spins-off-gpui-0-3-0-as-a-standalone-open-source-rust-ui-framework)
 - [gpui-component](https://github.com/longbridge/gpui-component)
