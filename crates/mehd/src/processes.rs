@@ -14,6 +14,7 @@ use std::{
 
 const MARK: &str = "MEH_THREAD";
 const GRACE: Duration = Duration::from_secs(5);
+const DYING: Duration = Duration::from_secs(2);
 
 pub type Environment = BTreeMap<String, String>;
 
@@ -31,28 +32,24 @@ pub fn stop(thread: ThreadId) {
 
 /// The same for several threads at once, for when mehd itself is stopping.
 pub fn stop_all(threads: &[ThreadId]) {
-    let deadline = Instant::now() + GRACE;
-    let mut signal = "-TERM";
+    let started = Instant::now();
+    let mut has_asked = false;
     loop {
         let found = find(threads);
-        if found.is_empty() {
+        let waited = started.elapsed();
+        if found.is_empty() || waited >= GRACE + DYING {
             return;
         }
-        let insisting = Instant::now() >= deadline;
-        if insisting {
-            signal = "-KILL";
-        }
-        if !signal.is_empty() {
+        let insists = waited >= GRACE;
+        if insists || !has_asked {
+            let signal = if insists { "-KILL" } else { "-TERM" };
             let _ = Command::new("kill")
                 .arg(signal)
                 .arg("--")
                 .args(&found)
                 .output();
+            has_asked = true;
         }
-        if insisting {
-            return;
-        }
-        signal = "";
         sleep(Duration::from_millis(50));
     }
 }
