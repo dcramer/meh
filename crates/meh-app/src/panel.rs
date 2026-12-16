@@ -399,7 +399,11 @@ impl Shell {
     }
 
     fn room_beside(&self, window: &Window) -> f32 {
-        let sidebar = if self.kept.sidebar_hidden { 0. } else { 252. };
+        let sidebar = if self.kept.sidebar_hidden {
+            0.
+        } else {
+            crate::sidebar::WIDTH
+        };
         f32::from(window.viewport_size().width) - 42. - sidebar
     }
 

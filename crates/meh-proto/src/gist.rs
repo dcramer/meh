@@ -1,0 +1,221 @@
+use crate::{
+    content::Block,
+    event::{Step, StepKind},
+};
+
+const MOST: usize = 160;
+
+pub fn question(asked: &str) -> Option<String> {
+    let all = sentences(asked);
+    let asks = all.iter().rfind(|one| one.ends_with('?'));
+    asks.or(all.first()).map(|one| short(one))
+}
+
+pub fn said(content: &[Block]) -> Option<String> {
+    let text = |block: &Block| match block {
+        Block::Text { text } => sentences(text).pop(),
+        _ => None,
+    };
+    content.iter().rev().find_map(text).map(|one| short(&one))
+}
+
+pub fn error(text: &str) -> Option<String> {
+    let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+    Some(short(line))
+}
+
+pub fn step(step: &Step) -> Option<String> {
+    let subject = step
+        .subject
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())?;
+    let subject = subject.trim_end_matches(['\\', ' ']);
+    let doing = match step.kind {
+        StepKind::Read => "Reading",
+        StepKind::Search => "Searching for",
+        StepKind::Edit => "Editing",
+        StepKind::Run => "Running",
+        StepKind::Other => "Using",
+    };
+    Some(short(&format!("{doing} {subject}")))
+}
+
+fn short(text: &str) -> String {
+    if text.chars().count() <= MOST {
+        return text.to_owned();
+    }
+    let cut: String = text.chars().take(MOST).collect();
+    let words = cut
+        .rsplit_once(' ')
+        .map_or(cut.as_str(), |(words, _)| words);
+    format!("{words}…")
+}
+
+fn sentences(text: &str) -> Vec<String> {
+    paragraphs(text).iter().flat_map(|one| split(one)).collect()
+}
+
+fn paragraphs(text: &str) -> Vec<String> {
+    let mut all = vec![String::new()];
+    let mut in_code = false;
+    for line in text.lines().map(str::trim) {
+        let is_fence = line.starts_with("```") || line.starts_with("~~~");
+        in_code ^= is_fence;
+        let is_rule = line.len() > 2 && line.chars().all(|c| matches!(c, '-' | '*' | '_'));
+        if is_fence || in_code || line.is_empty() || line.starts_with('|') || is_rule {
+            all.push(String::new());
+            continue;
+        }
+        let said = unmarked(line);
+        if said.len() != line.len() {
+            all.push(String::new());
+        }
+        if let Some(last) = all.last_mut() {
+            if !last.is_empty() {
+                last.push(' ');
+            }
+            last.push_str(said);
+        }
+    }
+    all.iter().map(|one| plain(one)).collect()
+}
+
+fn unmarked(line: &str) -> &str {
+    let rest = line.trim_start_matches(['#', '>']);
+    if rest.len() != line.len() && rest.starts_with(' ') {
+        return rest.trim_start();
+    }
+    let number = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    let numbered = (number.len() != line.len())
+        .then(|| number.strip_prefix(". ").or(number.strip_prefix(") ")))
+        .flatten();
+    let bullet = ["- ", "* ", "+ "].iter().find_map(|b| line.strip_prefix(b));
+    numbered.or(bullet).unwrap_or(line).trim_start()
+}
+
+fn plain(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('[') {
+        let link = rest[at + 1..].split_once("](").and_then(|(name, after)| {
+            let (_, after) = after.split_once(')')?;
+            (!name.contains(['[', ']'])).then_some((name, after))
+        });
+        let Some((name, after)) = link else {
+            out.push_str(&rest[..=at]);
+            rest = &rest[at + 1..];
+            continue;
+        };
+        out.push_str(&rest[..at]);
+        out.push_str(name);
+        rest = after;
+    }
+    out.push_str(rest);
+    out.replace("**", "").replace('`', "").trim().to_owned()
+}
+
+fn split(paragraph: &str) -> Vec<String> {
+    let mut all = vec![];
+    let mut start = 0;
+    let mut letters = paragraph.char_indices().peekable();
+    while let Some((_, c)) = letters.next() {
+        if !matches!(c, '.' | '!' | '?' | '…') {
+            continue;
+        }
+        while letters
+            .next_if(|(_, c)| {
+                matches!(
+                    c,
+                    '.' | '!' | '?' | '"' | '\'' | '”' | '’' | ')' | '*' | '_'
+                )
+            })
+            .is_some()
+        {}
+        if let Some(&(at, next)) = letters.peek()
+            && next.is_whitespace()
+        {
+            all.push(&paragraph[start..at]);
+            start = at;
+        }
+    }
+    all.push(&paragraph[start..]);
+    all.into_iter()
+        .map(|one| one.trim().to_owned())
+        .filter(|one| !one.is_empty())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::event::StepStatus;
+
+    fn last(text: &str) -> Option<String> {
+        said(&[Block::Text { text: text.into() }])
+    }
+
+    #[test]
+    fn a_question_is_the_part_that_asks() {
+        let gist = |text| question(text).unwrap();
+        assert_eq!(
+            gist("11 queries in `billing` were never checked. How should I fix them?"),
+            "How should I fix them?"
+        );
+        assert_eq!(
+            gist("Which one?\n\n- Keep it. It works.\n- Drop it."),
+            "Which one?"
+        );
+        assert_eq!(
+            gist("Pick a color. Any will do."),
+            "Pick a color.",
+            "nothing in it asks"
+        );
+        assert_eq!(question("  \n"), None);
+    }
+
+    #[test]
+    fn what_was_said_is_its_last_sentence_without_the_markup() {
+        let gist = |text| last(text).unwrap();
+        assert_eq!(
+            gist("Ten are fine. **Fixing** `due.rs` now."),
+            "Fixing due.rs now."
+        );
+        assert_eq!(
+            gist("See [the log](https://a.b/c) and v0.9.1 of [x]."),
+            "See the log and v0.9.1 of [x]."
+        );
+        assert_eq!(
+            gist("It builds.\n\n```rust\nfn main() {}\n```\n"),
+            "It builds."
+        );
+        assert_eq!(gist("Done:\n1. One thing\n2. Another"), "Another");
+        assert_eq!(gist("One line\nwrapped here"), "One line wrapped here");
+        assert_eq!(last("| a | b |\n| - | - |\n"), None, "only a table");
+    }
+
+    #[test]
+    fn a_long_one_ends_at_a_word() {
+        let gist = last(&"wörd ".repeat(90)).unwrap();
+        assert!(gist.ends_with("wörd…") && gist.chars().count() <= MOST + 1);
+    }
+
+    #[test]
+    fn a_step_says_what_it_is_doing() {
+        let running = |subject: &str| Step {
+            id: "1".into(),
+            kind: StepKind::Run,
+            subject: subject.into(),
+            status: StepStatus::Running,
+            files: vec![],
+            result: vec![],
+            helper: None,
+            tool: None,
+        };
+        assert_eq!(
+            step(&running("cargo test \\\n  -p auth")).as_deref(),
+            Some("Running cargo test")
+        );
+        assert_eq!(step(&running("")), None);
+    }
+}

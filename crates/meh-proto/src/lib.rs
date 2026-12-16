@@ -1,5 +1,6 @@
 pub mod content;
 pub mod event;
+pub mod gist;
 pub mod hlc;
 pub mod id;
 pub mod pr;

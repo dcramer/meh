@@ -340,11 +340,14 @@ Product rules, in the order you meet them.
 - **H3** **Flat where it can be.** Project names are section labels. Threads sit directly under
   them, not indented. Subthreads indent one step with a guide line and collapse when they
   finish. Deeper levels are listed under their top-level thread rather than indenting further.
-- **H4** **Status lives on threads.** PR number, checks and the "needs you" dot show on the
-  thread row, never on the project.
-- **H5** **Pinned threads come first,** in a Pinned group above every project, with their
-  project named beside them. Pin from the row menu or by dragging. Pinned threads never archive
-  on their own (R5).
+- **H4** **What's going on comes first.** A Now group at the top holds every thread that needs
+  you, then failed ones, then running ones, from every project. Each has a line under its title:
+  the question, what went wrong, or the last thing the agent said. The rest stay under their
+  project, and a thread goes back there when it's quiet again. A subthread brings its family
+  along. Status shows on the thread row, never on the project.
+- **H5** **Pinned threads come next,** in a Pinned group above every project, with their
+  project named beside them. A pinned thread is in Now while something's going on, then goes
+  back. Pin from the row menu or by dragging. Pinned threads never archive on their own (R5).
 - **H6** **Row actions on hover.** A ⋯ button replaces the row's detail; the same menu opens on
   right-click: Pin, Rename, Copy link, Open in new window, Archive, and Delete, which asks
   first.

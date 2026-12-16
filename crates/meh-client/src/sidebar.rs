@@ -1,14 +1,31 @@
 use crate::{project_name, words};
 use meh_link::api::{Index, Listed};
 use meh_proto::{
+    event::Checks,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     thread::{Mark, Summary},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    Now,
+    Pinned,
+    Project(ProjectId),
+}
+
+impl Group {
+    pub fn project(self) -> Option<ProjectId> {
+        match self {
+            Self::Project(project) => Some(project),
+            Self::Now | Self::Pinned => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Section {
-    pub project: Option<ProjectId>,
+    pub group: Group,
     pub name: String,
     pub rows: Vec<Row>,
     pub archived: usize,
@@ -21,6 +38,7 @@ pub struct Row {
     pub mark: Mark,
     pub subthread: bool,
     pub detail: String,
+    pub news: Option<String>,
     pub folded: usize,
     pub unfolded: bool,
 }
@@ -34,10 +52,11 @@ pub struct Showing {
 
 pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
     let families = families(index);
+    let mut now = vec![];
     let mut pinned = vec![];
     let mut by_project: BTreeMap<ProjectId, Vec<ThreadId>> = BTreeMap::new();
     let mut archived: BTreeMap<ProjectId, usize> = BTreeMap::new();
-    for (&top, _) in families.iter().rev() {
+    for (&top, below) in families.iter().rev() {
         let listed = &index.threads[&top];
         let summary = &listed.summary;
         if summary.archived.is_some() {
@@ -46,36 +65,86 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
                 continue;
             }
         }
-        if summary.pinned && summary.archived.is_none() {
+        let urgency = below.iter().chain([&top]).filter_map(|id| {
+            let summary = &index.threads[id].summary;
+            urgency(summary).filter(|_| summary.archived.is_none())
+        });
+        if summary.archived.is_some() {
+            by_project.entry(listed.project).or_default().push(top);
+        } else if let Some(most) = urgency.min() {
+            now.push((most, top));
+        } else if summary.pinned {
             pinned.push(top);
         } else {
             by_project.entry(listed.project).or_default().push(top);
         }
     }
 
-    let rows = |tops: Vec<ThreadId>, name_project: bool| -> Vec<Row> {
-        let family = |top| family_rows(index, showing, top, &families[&top], name_project);
+    now.sort_by_key(|(urgency, _)| *urgency);
+    let now = now.into_iter().map(|(_, top)| top).collect();
+    let rows = |tops: Vec<ThreadId>, group: Group| -> Vec<Row> {
+        let family = |top| family_rows(index, showing, top, &families[&top], group);
         tops.into_iter().flat_map(family).collect()
     };
     let mut sections = vec![];
-    if !pinned.is_empty() {
-        let rows = rows(pinned, true);
-        sections.push(Section {
-            project: None,
-            name: "Pinned".into(),
-            rows,
-            archived: 0,
-        });
+    for (group, name, tops) in [(Group::Now, "Now", now), (Group::Pinned, "Pinned", pinned)] {
+        let rows = rows(tops, group);
+        if !rows.is_empty() {
+            sections.push(Section {
+                group,
+                name: name.into(),
+                rows,
+                archived: 0,
+            });
+        }
     }
     for (&project, shared) in &index.state.projects {
+        let group = Group::Project(project);
         sections.push(Section {
-            project: Some(project),
+            group,
             name: shared.name.clone(),
-            rows: rows(by_project.remove(&project).unwrap_or_default(), false),
+            rows: rows(by_project.remove(&project).unwrap_or_default(), group),
             archived: archived.get(&project).copied().unwrap_or(0),
         });
     }
     sections
+}
+
+fn urgency(summary: &Summary) -> Option<(u8, u64)> {
+    match summary.mark() {
+        Mark::NeedsYou => Some((0, summary.waiting_since_ms.unwrap_or_default())),
+        Mark::Failed => Some((1, 0)),
+        Mark::Running => Some((2, 0)),
+        Mark::Done | Mark::Paused | Mark::Waiting | Mark::Idle => None,
+    }
+}
+
+fn news(index: &Index, listed: &Listed) -> Option<String> {
+    let summary = &listed.summary;
+    let said = || summary.said.clone();
+    match summary.mark() {
+        Mark::NeedsYou if summary.question.is_some() => {
+            Some(said().unwrap_or_else(|| "Has a question for you".into()))
+        }
+        Mark::NeedsYou => summary.sign_in.clone(),
+        Mark::Failed if summary.failed => {
+            Some(said().unwrap_or_else(|| "The last turn failed".into()))
+        }
+        Mark::Failed => summary.pr.as_ref().map(|pr| {
+            let what = match (pr.checks == Checks::Failing, pr.changes_requested) {
+                (true, true) => "Checks failed and changes requested",
+                (true, false) => "Checks failed",
+                (false, _) => "Changes requested",
+            };
+            format!("{what} on #{}", pr.number)
+        }),
+        Mark::Running if !is_online(index, listed) => Some("Its device is offline".into()),
+        Mark::Running => {
+            let doing = said().or_else(|| summary.step.clone());
+            Some(doing.unwrap_or_else(|| "Working".into()))
+        }
+        Mark::Done | Mark::Paused | Mark::Waiting | Mark::Idle => None,
+    }
 }
 
 fn families(index: &Index) -> BTreeMap<ThreadId, Vec<ThreadId>> {
@@ -103,7 +172,7 @@ fn family_rows(
     showing: &Showing,
     top: ThreadId,
     below: &[ThreadId],
-    name_project: bool,
+    group: Group,
 ) -> Vec<Row> {
     let unfolded = showing.unfolded.contains(&top);
     let is_going = |id: &ThreadId| {
@@ -115,11 +184,22 @@ fn family_rows(
     let folded = below.len() - shown.len();
     let mut first = row(index, top, false);
     (first.folded, first.unfolded) = (folded, unfolded && !below.is_empty());
-    if name_project && first.detail.is_empty() {
+    let is_now = group == Group::Now;
+    let many_projects = index.state.projects.len() > 1;
+    if (is_now && many_projects) || (group == Group::Pinned && first.detail.is_empty()) {
         first.detail = project_name(index, index.threads[&top].project);
     }
+    if is_now {
+        first.news = news(index, &index.threads[&top]);
+    }
     let mut rows = vec![first];
-    rows.extend(shown.into_iter().map(|id| row(index, id, true)));
+    rows.extend(shown.into_iter().map(|id| {
+        let mut row = row(index, id, true);
+        if matches!(row.mark, Mark::NeedsYou | Mark::Failed) {
+            row.news = news(index, &index.threads[&id]);
+        }
+        row
+    }));
     rows
 }
 
@@ -132,6 +212,7 @@ fn row(index: &Index, thread: ThreadId, subthread: bool) -> Row {
         mark: summary.mark(),
         subthread,
         detail: detail(index, listed),
+        news: None,
         folded: 0,
         unfolded: false,
     }
@@ -346,7 +427,7 @@ pub(crate) mod tests {
     use super::*;
     use meh_link::{api::WorkerInfo, shared::Project};
     use meh_proto::{
-        event::{Archived, Checks, ModelChoice, PrState, PullRequest, Usage},
+        event::{Archived, ModelChoice, PrState, PullRequest, Usage},
         id::{DeviceId, ProfileId, QuestionId},
     };
 
@@ -376,6 +457,8 @@ pub(crate) mod tests {
             due: false,
             waits: vec![],
             sign_in: None,
+            said: None,
+            step: None,
         }
     }
 
@@ -441,6 +524,8 @@ pub(crate) mod tests {
                         .trim_end()
                         .to_owned(),
                 );
+                let news = row.news.as_ref();
+                lines.extend(news.map(|news| format!("{indent}  \"{news}\"")));
             }
         }
         lines
@@ -470,15 +555,17 @@ pub(crate) mod tests {
         assert_eq!(
             lines(&sections),
             [
-                "api-server (1 archived)",
+                "Now",
+                "  Bump sqlx",
+                "    \"Has a question for you\"",
                 "  Fix race #482",
                 "    Write test",
-                "  Bump sqlx",
-                "  Retry on 502s #479"
+                "api-server (1 archived)",
+                "  Retry on 502s #479",
             ],
         );
         assert_eq!(
-            sections[0].rows[0].folded, 1,
+            sections[0].rows[1].folded, 1,
             "a finished subthread is out of the way"
         );
     }
@@ -538,7 +625,88 @@ pub(crate) mod tests {
         bench.index.workers.get_mut(&bench.worker).unwrap().online = false;
         assert_eq!(
             lines(&sections(&bench.index, &Showing::default())),
-            ["api-server", "  Working offline"]
+            [
+                "Now",
+                "  Working offline",
+                "    \"Its device is offline\"",
+                "api-server"
+            ]
+        );
+    }
+
+    #[test]
+    fn now_is_what_needs_you_then_what_failed_then_what_runs() {
+        let mut bench = Bench::new();
+        let other = ProjectId::made_at(2);
+        let shared = Project {
+            name: "web-app".into(),
+            ..Project::default()
+        };
+        bench.index.state.projects.insert(other, shared);
+        let ask = |at, said: &'static str| {
+            move |s: &mut Summary| {
+                (s.question, s.waiting_since_ms) = (Some(QuestionId::made_at(1)), Some(at));
+                s.said = Some(said.into());
+            }
+        };
+        bench.thread("Early", ask(10, "Which one?"));
+        bench.thread("Late", ask(20, "Fix it?"));
+        bench.thread("Stepping", |s| {
+            (s.running, s.step) = (true, Some("Running cargo test".into()));
+        });
+        bench.thread("Talking", |s| {
+            (s.running, s.pinned) = (true, true);
+            (s.said, s.step) = (Some("Nearly there.".into()), Some("Editing a.rs".into()));
+        });
+        let red = bench.thread("Red", |s| {
+            let checks = Checks::Failing;
+            s.pr = Some(PullRequest { checks, ..pr(91) });
+        });
+        bench.index.threads.get_mut(&red).unwrap().project = other;
+        bench.thread("Quiet", |_| {});
+        bench.thread("Gone", |s| {
+            (s.failed, s.archived) = (true, Some(Archived::ByHand));
+        });
+        assert_eq!(
+            lines(&sections(&bench.index, &Showing::default())),
+            [
+                "Now",
+                "  Early api-server",
+                "    \"Which one?\"",
+                "  Late api-server",
+                "    \"Fix it?\"",
+                "  Red web-app",
+                "    \"Checks failed on #91\"",
+                "  Talking api-server",
+                "    \"Nearly there.\"",
+                "  Stepping api-server",
+                "    \"Running cargo test\"",
+                "api-server (1 archived)",
+                "  Quiet",
+                "web-app",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_subthread_that_needs_you_brings_its_family() {
+        let mut bench = Bench::new();
+        let top = bench.thread("Top", |_| {});
+        bench.thread("Other", |_| {});
+        bench.thread("Child", |s| {
+            (s.parent, s.question) = (Some(top), Some(QuestionId::made_at(1)));
+            s.said = Some("Merge it?".into());
+        });
+        assert_eq!(
+            lines(&sections(&bench.index, &Showing::default())),
+            [
+                "Now",
+                "  Top",
+                "    Child",
+                "      \"Merge it?\"",
+                "api-server",
+                "  Other"
+            ]
         );
     }
 

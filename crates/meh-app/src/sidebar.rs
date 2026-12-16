@@ -13,7 +13,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     compose, connectors,
-    sidebar::{self, Page, Row, Section},
+    sidebar::{self, Group, Page, Row, Section},
     words,
 };
 use meh_link::api::ThreadCommand;
@@ -21,6 +21,8 @@ use meh_proto::{
     id::{ProjectId, ThreadId},
     thread::Mark,
 };
+
+pub const WIDTH: f32 = 280.;
 
 #[derive(Clone)]
 struct Dragged {
@@ -90,7 +92,7 @@ impl Shell {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(252.))
+            .w(px(WIDTH))
             .h_full()
             .bg(look.rail)
             .text_size(px(13.))
@@ -133,8 +135,8 @@ impl Shell {
         };
         let sections = sidebar::sections(&hub.index, &self.showing);
         let has_pinned = sections
-            .first()
-            .is_some_and(|section| section.project.is_none());
+            .iter()
+            .any(|section| section.group == Group::Pinned);
         let empty = hub.index.state.projects.is_empty() && hub.status == Status::Online;
         let ready = matches!(hub.updates.standing, Standing::Ready(_));
         let new = matches!(self.at, At::New(_)) && empty;
@@ -146,11 +148,12 @@ impl Shell {
             .overflow_y_scrollbar()
             .px(px(8.))
             .pb(px(12.));
-        if !has_pinned && cx.has_active_drag() {
-            let drop = div().child(self.render_drop_to_pin(cx));
-            list = list.child(self.places.label("drop", drop, cx));
-        }
+        let mut pins = !has_pinned && cx.has_active_drag();
         for section in sections {
+            if section.group != Group::Now && std::mem::take(&mut pins) {
+                let drop = div().child(self.render_drop_to_pin(cx));
+                list = list.child(self.places.label("drop", drop, cx));
+            }
             list = list.child(self.render_section(section, cx));
         }
         if empty {
@@ -163,7 +166,7 @@ impl Shell {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(252.))
+            .w(px(WIDTH))
             .h_full()
             .bg(look.rail)
             .text_size(px(13.))
@@ -219,8 +222,13 @@ impl Shell {
 
     fn render_section(&self, section: Section, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = look(cx);
-        let project = section.project;
-        let id = project.map_or_else(|| "pinned".to_owned(), |id| id.to_string());
+        let shown_in = section.group;
+        let project = shown_in.project();
+        let id = match shown_in {
+            Group::Now => "now".to_owned(),
+            Group::Pinned => "pinned".to_owned(),
+            Group::Project(project) => project.to_string(),
+        };
         let holes = self.holes.clone();
         let group = SharedString::from(format!("section-{id}"));
         let name = div()
@@ -292,7 +300,7 @@ impl Shell {
                 section
                     .rows
                     .into_iter()
-                    .map(|row| self.render_row(row, project.is_none(), cx)),
+                    .map(|row| self.render_row(row, shown_in, cx)),
             )
             .when_some(project.filter(|_| archived > 0), |list, project| {
                 let shown = self.showing.archived.contains(&project);
@@ -324,16 +332,18 @@ impl Shell {
                 );
                 list.child(self.places.label(format!("archived-{id}"), line, cx))
             })
-            .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
-            .on_drop(cx.listener(move |shell, dragged: &Dragged, window, cx| {
-                shell.drop_row(dragged.thread, project.is_none(), window, cx)
-            }))
+            .when(shown_in != Group::Now, |rows| {
+                rows.drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
+                    .on_drop(cx.listener(move |shell, dragged: &Dragged, window, cx| {
+                        shell.drop_row(dragged.thread, project.is_none(), window, cx)
+                    }))
+            })
     }
 
-    fn render_row(&self, row: Row, pinned: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(&self, row: Row, shown_in: Group, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let thread = row.thread;
-        let key = format!("{}{thread}", if pinned { "pinned-" } else { "" });
+        let key = thread.to_string();
         let selected = self.at == At::Thread(thread);
         let group = SharedString::from(format!("row-{key}"));
         let title = SharedString::from(row.title.clone());
@@ -370,9 +380,12 @@ impl Shell {
             .group(group.clone())
             .relative()
             .flex()
-            .items_center()
             .gap(px(6.))
-            .h(if row.subthread { px(28.) } else { px(32.) })
+            .map(|line| match (&row.news, row.subthread) {
+                (Some(_), _) => line.items_start().pt(px(6.)).pb(px(7.)),
+                (None, true) => line.items_center().h(px(28.)),
+                (None, false) => line.items_center().h(px(32.)),
+            })
             .pl(if row.subthread { px(25.) } else { px(6.) })
             .pr(px(5.))
             .rounded(px(6.))
@@ -401,8 +414,10 @@ impl Shell {
             .child(
                 div()
                     .w(px(16.))
+                    .h(px(19.))
                     .flex_none()
                     .flex()
+                    .items_center()
                     .justify_center()
                     .child(ui::live_mark(
                         row.mark,
@@ -412,14 +427,38 @@ impl Shell {
                         cx,
                     )),
             )
-            .child(div().flex_1().min_w_0().truncate().child(title.clone()))
             .child(
                 div()
-                    .flex_none()
-                    .text_size(px(12.))
-                    .text_color(look.faint)
-                    .group_hover(group.clone(), |style| style.invisible())
-                    .child(row.detail.clone()),
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .h(px(19.))
+                            .child(div().flex_1().min_w_0().truncate().child(title.clone()))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .max_w(px(80.))
+                                    .truncate()
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::NORMAL)
+                                    .text_color(look.faint)
+                                    .group_hover(group.clone(), |style| style.invisible())
+                                    .child(row.detail.clone()),
+                            ),
+                    )
+                    .children(row.news.clone().map(|news| {
+                        div()
+                            .h(px(18.))
+                            .truncate()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(look.quiet)
+                            .child(news)
+                    })),
             )
             .child(
                 div()
@@ -451,7 +490,7 @@ impl Shell {
                     shell.show_thread_menu(thread, event.position, window, cx);
                 }),
             )
-            .when(!row.subthread, |line| {
+            .when(!row.subthread && shown_in != Group::Now, |line| {
                 line.on_drag(Dragged { thread, title }, |dragged, _, _, cx| {
                     cx.new(|_| dragged.clone())
                 })

@@ -1,7 +1,9 @@
 use crate::{
     event::{
-        Archived, Checks, Event, EventKind, ModelChoice, PrState, PullRequest, TurnEnd, Usage, Wait,
+        Archived, Checks, Event, EventKind, ModelChoice, PrState, PullRequest, StepStatus, TurnEnd,
+        Usage, Wait,
     },
+    gist,
     id::{ProfileId, QuestionId, ThreadId},
 };
 use serde::{Deserialize, Serialize};
@@ -48,6 +50,10 @@ pub struct Summary {
     pub waits: Vec<Wait>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -97,6 +103,8 @@ impl Summary {
             due: false,
             waits: vec![],
             sign_in: None,
+            said: None,
+            step: None,
         })
     }
 
@@ -120,9 +128,23 @@ impl Summary {
                 self.paused_until_ms = None;
                 self.restored = false;
                 self.signed_in();
+                if self.question.is_none() {
+                    self.hush();
+                }
             }
-            EventKind::Asked { id, .. } => {
+            EventKind::AgentMessage { content, .. } | EventKind::Replied { content, .. }
+                if self.question.is_none() =>
+            {
+                self.said = gist::said(content).or(self.said.take());
+            }
+            EventKind::Step(step)
+                if step.status == StepStatus::Running && step.helper.is_none() =>
+            {
+                self.step = gist::step(step);
+            }
+            EventKind::Asked { id, question, .. } => {
                 self.question = Some(*id);
+                self.said = gist::question(question);
                 self.waiting_since_ms = Some(event.at_ms);
             }
             EventKind::Answered { id, .. } if self.question == Some(*id) => self.stop_waiting(),
@@ -152,6 +174,12 @@ impl Summary {
                 if *end != TurnEnd::Finished {
                     self.stop_waiting();
                 }
+                self.step = None;
+                if let TurnEnd::Failed { error } = end {
+                    self.said = gist::error(error);
+                } else if self.question.is_none() {
+                    self.said = None;
+                }
                 self.add(usage);
             }
             EventKind::PrChanged { pr, .. } => {
@@ -164,6 +192,7 @@ impl Summary {
                 self.archived_at_ms = Some(event.at_ms);
                 self.sign_in = None;
                 self.stop_waiting();
+                self.hush();
                 self.waits.clear();
             }
             EventKind::Delivered { .. } | EventKind::MessageRemoved { .. } => self.due = false,
@@ -222,10 +251,17 @@ impl Summary {
     }
 
     fn stop_waiting(&mut self) {
-        self.question = None;
+        if self.question.take().is_some() {
+            self.said = None;
+        }
         if self.sign_in.is_none() {
             self.waiting_since_ms = None;
         }
+    }
+
+    fn hush(&mut self) {
+        self.said = None;
+        self.step = None;
     }
 
     fn signed_in(&mut self) {
@@ -251,7 +287,8 @@ impl Summary {
 mod tests {
     use super::*;
     use crate::{
-        event::{Awaited, WaitEnd},
+        content::Block,
+        event::{Awaited, Step, StepKind, WaitEnd},
         id::{DeviceId, MessageId, WaitId},
     };
 
@@ -476,6 +513,63 @@ mod tests {
                 got: 9
             })
         );
+    }
+
+    #[test]
+    fn it_carries_the_one_thing_worth_reading_from_afar() {
+        let mut log = Log::new();
+        let said = |text: &str| EventKind::AgentMessage {
+            id: MessageId::made_at(1),
+            content: vec![Block::Text { text: text.into() }],
+        };
+        let step = |status| {
+            EventKind::Step(Step {
+                id: "1".into(),
+                kind: StepKind::Run,
+                subject: "cargo test".into(),
+                status,
+                files: vec![],
+                result: vec![],
+                helper: None,
+                tool: None,
+            })
+        };
+        let id = QuestionId::made_at(1);
+        let asked = EventKind::Asked {
+            id,
+            question: "One is broken. Fix it?".into(),
+            choices: vec![],
+            pick: None,
+        };
+        let mut after = |kind| {
+            log.push(kind);
+            (log.0.said.clone(), log.0.step.clone())
+        };
+        let words = |said: &str| Some(said.to_owned());
+        let doing = words("Running cargo test");
+
+        after(EventKind::TurnStarted);
+        assert_eq!(after(step(StepStatus::Running)), (None, doing.clone()));
+        assert_eq!(after(step(StepStatus::Done)), (None, doing.clone()));
+        let now = after(said("Ten are fine. Checking the last."));
+        assert_eq!(now, (words("Checking the last."), doing));
+        assert_eq!(after(asked).0, words("Fix it?"));
+        assert_eq!(after(said("I asked you.")).0, words("Fix it?"));
+        let finished_asking = after(finished(TurnEnd::Finished));
+        assert_eq!(finished_asking, (words("Fix it?"), None));
+        after(EventKind::TurnStarted);
+        let answer = EventKind::Answered {
+            id,
+            answer: "Yes".into(),
+            device: DeviceId::made_at(1),
+        };
+        assert_eq!(after(answer), (None, None));
+        after(said("Fixed."));
+        assert_eq!(after(finished(TurnEnd::Finished)), (None, None));
+        let error = "Claude is overloaded.\nTry later.".into();
+        let failed = after(finished(TurnEnd::Failed { error }));
+        assert_eq!(failed.0, words("Claude is overloaded."));
+        assert_eq!(after(EventKind::TurnStarted), (None, None));
     }
 
     #[test]
