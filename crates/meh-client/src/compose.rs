@@ -446,6 +446,7 @@ mod tests {
             gateway: None,
             tags: Default::default(),
             reserved: false,
+            no_threads: false,
         };
         bench.index.state.devices.insert(id, device);
         bench.index.workers.insert(id, info);

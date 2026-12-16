@@ -75,6 +75,8 @@ pub enum DeviceKind {
     Computer,
     App,
     Phone,
+    /// Something you wrote for the API (AU5).
+    Script,
 }
 
 /// Who is joining.

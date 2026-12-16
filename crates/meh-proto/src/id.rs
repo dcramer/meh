@@ -91,6 +91,7 @@ ids! {
     DeviceId,
     ProjectId,
     ProfileId,
+    ConnectorId,
     ThreadId,
     MessageId,
     QuestionId,

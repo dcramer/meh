@@ -1987,6 +1987,7 @@ fn read_server(typed: &str) -> Option<(String, McpServer)> {
             McpServer::Http {
                 url: typed.into(),
                 secrets: BTreeMap::new(),
+                sign_in: false,
             },
         ));
     }

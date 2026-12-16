@@ -12,7 +12,7 @@ use crate::{
 use meh_proto::{
     event::ModelChoice,
     hlc::{Clock, Stamp, TooFarAhead},
-    id::{DeviceId, ProfileId, ProjectId},
+    id::{ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::{Account, Harness},
 };
 use serde::{Deserialize, Serialize};
@@ -50,6 +50,35 @@ pub enum Op {
         id: DeviceId,
         addresses: Vec<String>,
         certificate: Bytes,
+    },
+    /// Whether threads run here. A small gateway can be only that (GW1).
+    DeviceThreads {
+        id: DeviceId,
+        on: bool,
+    },
+
+    /// What meh reports about itself, from every app and computer (DG1).
+    Diagnostics {
+        diagnostics: Diagnostics,
+    },
+    /// Whether every computer updates itself (UP8).
+    AutomaticUpdates {
+        on: bool,
+    },
+
+    /// An MCP server, added once (CN1). Projects turn it on.
+    Connector {
+        id: ConnectorId,
+        name: String,
+        server: McpServer,
+    },
+    ConnectorGone {
+        id: ConnectorId,
+    },
+    ProjectConnector {
+        id: ProjectId,
+        connector: ConnectorId,
+        on: bool,
     },
 
     Project {
@@ -122,6 +151,29 @@ pub enum Op {
         id: ProfileId,
         tag: Option<String>,
     },
+}
+
+/// Whether meh reports crashes, errors and traces of itself, and to whom (DG1, DG6).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Diagnostics {
+    /// `None` until somebody has been asked. Nothing is sent before they say yes.
+    pub share: Option<bool>,
+    /// Your own Sentry. `None` is the one meh was built with.
+    pub dsn: Option<String>,
+    /// Everything, instead of only what's anonymous. Only ever to your own (DG5).
+    pub full: bool,
+}
+
+impl Diagnostics {
+    pub fn is_on(&self) -> bool {
+        self.share == Some(true)
+    }
+
+    /// Never to meh's own, whatever was saved.
+    pub fn is_full(&self) -> bool {
+        self.full && self.dsn.is_some()
+    }
 }
 
 /// Where a thread should run (WR1). One tag at a time, with no rules (WR6).
@@ -209,10 +261,25 @@ pub enum McpServer {
         /// Header name to the name of the secret that goes in it.
         #[serde(default)]
         secrets: BTreeMap<String, String>,
+        /// It's signed in to, with OAuth, instead of given a key (CN6).
+        #[serde(default)]
+        sign_in: bool,
     },
 }
 
 impl Op {
+    /// Decides what leaves your computers, or where to. Only somebody at an app may, so
+    /// an agent can't from its shell (AU4).
+    pub fn is_for_apps(&self) -> bool {
+        matches!(
+            self,
+            Self::Diagnostics { .. }
+                | Self::Connector { .. }
+                | Self::ProjectConnector { .. }
+                | Self::ProjectServer { .. }
+        )
+    }
+
     /// What it sets. Two changes with the same slot compete.
     pub fn slot(&self) -> String {
         match self {
@@ -222,6 +289,14 @@ impl Op {
             Self::DeviceTag { id, tag, .. } => format!("device/{id}/tag/{tag}"),
             Self::DeviceReserved { id, .. } => format!("device/{id}/reserved"),
             Self::Gateway { id, .. } => format!("device/{id}/gateway"),
+            Self::DeviceThreads { id, .. } => format!("device/{id}/threads"),
+            Self::Diagnostics { .. } => "diagnostics".to_owned(),
+            Self::AutomaticUpdates { .. } => "automatic-updates".to_owned(),
+            Self::Connector { id, .. } => format!("connector/{id}"),
+            Self::ConnectorGone { id } => format!("connector/{id}/gone"),
+            Self::ProjectConnector { id, connector, .. } => {
+                format!("project/{id}/connector/{connector}")
+            }
             Self::Project { id, .. } => format!("project/{id}"),
             Self::ProjectGone { id } => format!("project/{id}/gone"),
             Self::ProjectRemote { id, .. } => format!("project/{id}/remote"),
@@ -262,6 +337,12 @@ impl Op {
                 .get(id)
                 .map_or_else(|| id.to_string(), |it| it.name.clone())
         };
+        let connector = |id: &ConnectorId| {
+            state
+                .connectors
+                .get(id)
+                .map_or_else(|| id.to_string(), |it| it.name.clone())
+        };
         let place = |on: &Where| match on {
             Where::Anywhere => "anywhere".to_owned(),
             Where::Tag { tag } => format!("computers tagged {tag}"),
@@ -273,6 +354,7 @@ impl Op {
                     DeviceKind::Computer => "computer",
                     DeviceKind::App => "app",
                     DeviceKind::Phone => "phone",
+                    DeviceKind::Script => "script",
                 };
                 format!("paired the {kind} {}", device.name)
             }
@@ -291,6 +373,46 @@ impl Op {
                 format!("noted that {} isn't the gateway any more", device(id))
             }
             Self::Gateway { id, .. } => format!("set the gateway addresses of {}", device(id)),
+            Self::DeviceThreads { id, on: true } => format!("let threads run on {}", device(id)),
+            Self::DeviceThreads { id, on: false } => {
+                format!("stopped threads from running on {}", device(id))
+            }
+
+            Self::Diagnostics { diagnostics } => {
+                let to = match (diagnostics.is_on(), &diagnostics.dsn) {
+                    (false, _) => return "turned diagnostics off".to_owned(),
+                    (true, None) => "meh's Sentry",
+                    (true, Some(_)) => "your own Sentry",
+                };
+                let full = if diagnostics.is_full() {
+                    ", with full details"
+                } else {
+                    ""
+                };
+                format!("sent diagnostics to {to}{full}")
+            }
+            Self::AutomaticUpdates { on } => {
+                let did = if *on { "on" } else { "off" };
+                format!("turned automatic updates {did}")
+            }
+
+            Self::Connector { id, name, .. } => {
+                let did = if state.connectors.contains_key(id) {
+                    "changed"
+                } else {
+                    "added"
+                };
+                format!("{did} the connector {name}")
+            }
+            Self::ConnectorGone { id } => format!("removed the connector {}", connector(id)),
+            Self::ProjectConnector {
+                id,
+                connector: it,
+                on,
+            } => {
+                let did = if *on { "on" } else { "off" };
+                format!("turned {} {did} in {}", connector(it), project(id))
+            }
 
             Self::Project { id, name } if !state.projects.contains_key(id) => {
                 format!("added project {name}")
@@ -393,6 +515,9 @@ pub struct Device {
     pub tags: BTreeSet<String>,
     #[serde(default)]
     pub reserved: bool,
+    /// Threads don't run here (GW1).
+    #[serde(default)]
+    pub no_threads: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -411,9 +536,18 @@ pub struct Project {
     pub archiving: Archiving,
     pub limits: Limits,
     pub rules: Vec<Rule>,
+    /// From before connectors were shared. They still work.
     pub servers: BTreeMap<String, McpServer>,
     #[serde(default)]
+    pub connectors: BTreeSet<ConnectorId>,
+    #[serde(default)]
     pub runs_on: Option<Where>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Connector {
+    pub name: String,
+    pub server: McpServer,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -432,6 +566,13 @@ pub struct State {
     pub devices: BTreeMap<DeviceId, Device>,
     pub projects: BTreeMap<ProjectId, Project>,
     pub profiles: BTreeMap<ProfileId, Profile>,
+    #[serde(default)]
+    pub connectors: BTreeMap<ConnectorId, Connector>,
+    #[serde(default)]
+    pub diagnostics: Diagnostics,
+    /// Turned off. They're on unless somebody says otherwise.
+    #[serde(default)]
+    pub no_updates: bool,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -444,6 +585,8 @@ pub enum Refused {
     Unreadable,
     #[error("that device was removed. Pair it again to use it")]
     Removed,
+    #[error("only an app can change that. Open meh, then Settings")]
+    OnlyApps,
     #[error(transparent)]
     Clock(#[from] TooFarAhead),
 }
@@ -461,8 +604,11 @@ impl Shared {
     pub fn load(own: DeviceId, stored: Vec<Signed>) -> Result<Self, Refused> {
         let mut slots = BTreeMap::new();
         for signed in stored {
-            let change: Change =
-                serde_json::from_str(&signed.change).map_err(|_| Refused::Unreadable)?;
+            // From a newer version, before this one was put back. It stays stored, for
+            // when that version returns.
+            let Ok(change) = serde_json::from_str::<Change>(&signed.change) else {
+                continue;
+            };
             slots.insert(change.op.slot(), (change, signed));
         }
         let newest = slots.values().map(|(change, _)| change.stamp).max();
@@ -508,6 +654,10 @@ impl Shared {
         let change: Change =
             serde_json::from_str(&signed.change).map_err(|_| Refused::Unreadable)?;
         let author = change.stamp.device;
+        let is_computer = |device: &Device| device.kind == DeviceKind::Computer;
+        if change.op.is_for_apps() && self.state.devices.get(&author).is_some_and(is_computer) {
+            return Err(Refused::OnlyApps);
+        }
         let key = match (&change.op, self.state.devices.get(&author)) {
             (_, Some(device)) => device.key,
             // The very first device has nobody to vouch for it but itself.
@@ -562,6 +712,8 @@ impl Shared {
             project.profile = project.profile.filter(|id| profiles.contains(id));
             // The default is always allowed, or the picker couldn't show it.
             project.allowed.extend(project.profile);
+            let connectors = &state.connectors;
+            project.connectors.retain(|id| connectors.contains_key(id));
         }
         state
     }
@@ -586,7 +738,7 @@ fn apply(state: &mut State, op: Op) {
                     kind,
                 },
         } => {
-            let (tags, reserved) = (BTreeSet::new(), false);
+            let (tags, reserved, no_threads) = (BTreeSet::new(), false, false);
             state.devices.insert(
                 id,
                 Device {
@@ -596,6 +748,7 @@ fn apply(state: &mut State, op: Op) {
                     gateway: None,
                     tags,
                     reserved,
+                    no_threads,
                 },
             );
         }
@@ -618,6 +771,18 @@ fn apply(state: &mut State, op: Op) {
             });
             with!(devices, id, |it| it.gateway = gateway);
         }
+        Op::DeviceThreads { id, on } => with!(devices, id, |it| it.no_threads = !on),
+        Op::Diagnostics { diagnostics } => state.diagnostics = diagnostics,
+        Op::AutomaticUpdates { on } => state.no_updates = !on,
+        Op::Connector { id, name, server } => {
+            state.connectors.insert(id, Connector { name, server });
+        }
+        Op::ConnectorGone { id } => drop(state.connectors.remove(&id)),
+        Op::ProjectConnector { id, connector, on } => with!(projects, id, |it| {
+            if on {
+                it.connectors.insert(connector);
+            }
+        }),
         Op::Project { id, name } => {
             state.projects.insert(
                 id,
@@ -737,6 +902,7 @@ mod tests {
         let server = Some(McpServer::Http {
             url: "https://example.com?key=secret".into(),
             secrets: BTreeMap::new(),
+            sign_in: false,
         });
         assert_eq!(
             says(Op::ProjectServer {
@@ -857,6 +1023,85 @@ mod tests {
         let stamp = app.clock.tick(NOW);
         let forged = Signed::new(&Change { stamp, op: op("x") }, &stranger.key);
         assert_eq!(shared.accept(&forged, NOW), Err(Refused::BadSignature));
+    }
+
+    #[test]
+    fn a_computer_cant_change_what_leaves_your_computers() {
+        let (mut shared, mut gateway, mut app) = paired();
+        let mut computer = Member::new();
+        let device = Introduction {
+            kind: DeviceKind::Computer,
+            ..computer.introduction()
+        };
+        shared
+            .accept(&gateway.sign(Op::Device { device }, NOW), NOW)
+            .unwrap();
+        let diagnostics = Diagnostics {
+            share: Some(true),
+            dsn: Some("https://a@example.com/1".into()),
+            full: true,
+        };
+        let change = Op::Diagnostics { diagnostics };
+        assert_eq!(
+            shared.accept(&computer.sign(change.clone(), NOW), NOW),
+            Err(Refused::OnlyApps)
+        );
+        assert!(!shared.state().diagnostics.is_on(), "nobody said yes");
+        shared.accept(&app.sign(change, NOW), NOW).unwrap();
+        assert!(shared.state().diagnostics.is_full());
+        let updates = Op::AutomaticUpdates { on: false };
+        shared.accept(&computer.sign(updates, NOW), NOW).unwrap();
+        assert!(shared.state().no_updates, "that stays on your computers");
+    }
+
+    #[test]
+    fn full_details_never_go_to_mehs_own() {
+        let all = Diagnostics {
+            share: Some(true),
+            dsn: None,
+            full: true,
+        };
+        assert!(all.is_on() && !all.is_full());
+    }
+
+    #[test]
+    fn projects_turn_connectors_on_and_forget_removed_ones() {
+        let (mut shared, _, mut app) = paired();
+        let (project, id) = (ProjectId::new(NOW), ConnectorId::new(NOW));
+        let mut set = |op| shared.accept(&app.sign(op, NOW), NOW).unwrap();
+        set(Op::Project {
+            id: project,
+            name: "api".into(),
+        });
+        set(Op::Connector {
+            id,
+            name: "linear".into(),
+            server: McpServer::Http {
+                url: "https://mcp.linear.app/mcp".into(),
+                secrets: BTreeMap::new(),
+                sign_in: true,
+            },
+        });
+        set(Op::ProjectConnector {
+            id: project,
+            connector: id,
+            on: true,
+        });
+        assert_eq!(shared.state().projects[&project].connectors, [id].into());
+        let gone = app.sign(Op::ConnectorGone { id }, NOW);
+        shared.accept(&gone, NOW).unwrap();
+        assert!(shared.state().projects[&project].connectors.is_empty());
+    }
+
+    #[test]
+    fn a_change_from_a_newer_version_doesnt_stop_an_older_one() {
+        let (shared, _, mut app) = paired();
+        let mut stored: Vec<_> = shared.changes().map(|(_, it)| it.clone()).collect();
+        let mut newer = app.sign(Op::AutomaticUpdates { on: false }, NOW);
+        newer.change = newer.change.replace("automatic_updates", "from_the_future");
+        stored.push(newer);
+        let loaded = Shared::load(app.id, stored).unwrap();
+        assert_eq!(loaded.state(), shared.state());
     }
 
     #[test]

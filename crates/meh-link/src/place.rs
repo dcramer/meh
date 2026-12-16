@@ -58,6 +58,7 @@ pub fn may_run(
 ) -> Result<(), String> {
     let has = |tag: &String| automatic.contains(tag) || device.tags.contains(tag);
     match &profile.runs_on {
+        _ if device.no_threads => Err(format!("{} doesn't run threads", device.name)),
         Some(tag) if !has(tag) => Err(format!("{} only runs on {tag} computers", profile.name)),
         None if device.reserved => Err(format!("{} is reserved for other profiles", device.name)),
         _ => Ok(()),
@@ -120,7 +121,13 @@ pub fn matching(index: &Index, on: &Where) -> Vec<DeviceId> {
         .workers
         .keys()
         .copied()
-        .filter(|id| index.state.devices.contains_key(id) && fits(id))
+        // One that runs none is only ever chosen by name, to be told so (GW1).
+        .filter(|id| match index.state.devices.get(id) {
+            Some(device) => {
+                fits(id) && (!device.no_threads || matches!(on, Where::Computer { .. }))
+            }
+            None => false,
+        })
         .collect()
 }
 
@@ -375,6 +382,7 @@ mod tests {
                 gateway: None,
                 tags,
                 reserved: false,
+                no_threads: false,
             };
             self.index.state.devices.insert(id, device);
             let info = WorkerInfo {
@@ -453,6 +461,26 @@ mod tests {
 
     fn refused(reason: &str) -> Result<DeviceId, String> {
         Err(reason.to_owned())
+    }
+
+    #[test]
+    fn a_computer_that_runs_no_threads_is_never_picked() {
+        let mut bench = Bench::new();
+        let (small, big) = (bench.computer("small", &[]), bench.computer("tall", &[]));
+        let codex = bench.profile("Codex", None, &[small, big]);
+        assert_eq!(bench.pick(codex, "small"), Ok(small));
+        bench
+            .index
+            .state
+            .devices
+            .get_mut(&small)
+            .unwrap()
+            .no_threads = true;
+        assert_eq!(bench.pick(codex, "anywhere"), Ok(big));
+        assert_eq!(
+            bench.pick(codex, "small"),
+            refused("small doesn't run threads")
+        );
     }
 
     #[test]
