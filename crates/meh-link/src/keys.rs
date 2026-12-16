@@ -120,6 +120,15 @@ impl DeviceKey {
         }
     }
 
+    pub fn replace(&self, path: &Path) -> io::Result<()> {
+        let new = path.with_extension("new");
+        match fs::remove_file(&new) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => write_private(&new, self.0.as_bytes())?,
+        }
+        fs::rename(new, path)
+    }
+
     pub fn public(&self) -> PublicKey {
         PublicKey(self.0.verifying_key().to_bytes())
     }

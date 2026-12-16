@@ -23,7 +23,7 @@ const ROOM_FOR_A_FACE: Pixels = px(900.);
 const ROOM_TO_SPARE: Pixels = px(700.);
 const CORNER: Pixels = px(10.);
 
-fn own_name() -> &'static str {
+pub fn own_name() -> &'static str {
     if cfg!(target_os = "macos") {
         "Mac"
     } else if cfg!(windows) {
@@ -236,6 +236,12 @@ impl Shell {
             heading("Where should your agents run?").into_any_element(),
             group(rows).into_any_element(),
         ];
+        if let Some(gateway) = &setup.leaving {
+            let what = format!(
+                "Settings, API keys and sign-ins stay on {gateway}. Threads on your other devices come along once those devices join."
+            );
+            content.insert(1, text(what, cx).into_any_element());
+        }
         if let Some(on) = setup.shares {
             let switch = ui::switch("share", "Share diagnostics", on, cx)
                 .on_click(cx.listener(move |shell, _, _, cx| shell.share_from_the_start(!on, cx)));
@@ -265,6 +271,13 @@ impl Shell {
                     .child(switch)
                     .into_any_element(),
             );
+        }
+        if setup.leaving.is_some() {
+            let back = ui::button("stay", "Back", Weight::Plain, cx)
+                .when(waiting, |button| button.opacity(0.5))
+                .children(names::off(waiting))
+                .on_click(cx.listener(|shell, _, window, cx| shell.stay(window, cx)));
+            content.push(div().flex().child(back).into_any_element());
         }
         content
     }

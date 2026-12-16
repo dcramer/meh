@@ -26,6 +26,7 @@ use meh_client::{
 use meh_link::{
     api::{FoundAccount, FoundRepository, NewCode, WorkerCommand, WorkerInfo},
     client::{self, ClientError},
+    keys::DeviceKey,
     pairing::{Code, DeviceKind},
     shared::{Op, Profile, Where},
 };
@@ -111,6 +112,7 @@ pub struct Setup {
     pub waiting: bool,
     pub trouble: Option<String>,
     pub group: Option<String>,
+    pub leaving: Option<String>,
 }
 
 pub enum Moved {
@@ -155,10 +157,22 @@ impl Step {
 
 impl Setup {
     pub fn again(hub: &Entity<Hub>, window: &mut Window, cx: &mut Context<Shell>) -> Self {
-        let mut setup = Self::unpaired(hub, window, cx);
+        let mut setup = Self::another_gateway(hub, window, cx);
         setup.step = Step::another(true);
         setup.start_typing("https://…", window, cx);
         setup
+    }
+
+    pub fn another_gateway(
+        hub: &Entity<Hub>,
+        window: &mut Window,
+        cx: &mut Context<Shell>,
+    ) -> Self {
+        let leaving = Some(hub.read(cx).gateway_name());
+        Self {
+            leaving,
+            ..Self::unpaired(hub, window, cx)
+        }
     }
 
     fn new(
@@ -179,6 +193,7 @@ impl Setup {
             waiting: false,
             trouble: None,
             group: None,
+            leaving: None,
         }
     }
 
@@ -534,7 +549,16 @@ impl Shell {
         self.setup_shown(window, cx);
     }
 
-    fn setup_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn stay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.setup.as_ref().is_some_and(|setup| !setup.waiting) {
+            self.setup = None;
+            self.focus_main(window, cx);
+            self.hub.update(cx, |_, cx| cx.notify());
+        }
+        cx.notify();
+    }
+
+    pub fn setup_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.over = None;
         self.let_go_of_page(cx);
         if let Some(setup) = &mut self.setup {
@@ -764,12 +788,11 @@ impl Shell {
         if address.is_empty() {
             return self.setup_failed("That isn't a link. It starts with https://".into(), cx);
         }
-        let (device, key) = match self.hub.update(cx, |hub, _| hub.renew()) {
-            Ok(renewed) => renewed,
-            Err(error) => {
-                return self.setup_failed(format!("Couldn't make a new key: {error}"), cx);
-            }
-        };
+        let (device, key) = (
+            DeviceId::made_at(meh_client::now_ms()),
+            DeviceKey::generate(),
+        );
+        let new_key = key.clone();
         if let Some(setup) = &mut self.setup {
             setup.waiting = true;
         }
@@ -802,10 +825,14 @@ impl Shell {
                         system,
                         port,
                     });
-                    shell.hub.update(cx, |hub, cx| {
-                        hub.prefs.wsl = wsl;
-                        hub.pair(paired, cx);
-                    });
+                    let switched = shell
+                        .hub
+                        .update(cx, |hub, cx| hub.switch(paired, new_key, wsl, cx));
+                    if let Err(error) = switched {
+                        let error = format!("Couldn't save this app's key: {error}");
+                        return shell.setup_failed(error, cx);
+                    }
+                    shell.leave_everything(cx);
                     if let Some(setup) = &mut shell.setup {
                         setup.is_paired = true;
                     }

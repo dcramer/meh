@@ -134,11 +134,9 @@ impl Folder {
         DeviceKey::load_or_create(&self.0.join("device.key"))
     }
 
-    pub fn renew(&self, prefs: &mut Prefs) -> io::Result<(DeviceId, DeviceKey)> {
-        let device = DeviceId::made_at(crate::now_ms());
-        prefs.device = Some(device);
-        self.save(prefs)?;
-        Ok((device, DeviceKey::renew(&self.0.join("device.key"))?))
+    pub fn keep_key(&self, key: &DeviceKey) -> io::Result<()> {
+        std::fs::create_dir_all(&self.0)?;
+        key.replace(&self.0.join("device.key"))
     }
 }
 
@@ -176,6 +174,24 @@ mod tests {
             folder.key().unwrap().public(),
             folder.key().unwrap().public()
         );
+        std::fs::remove_dir_all(folder.0).unwrap();
+    }
+
+    #[test]
+    fn a_new_key_takes_the_place_of_the_one_before() {
+        let folder = folder();
+        let new = DeviceKey::generate();
+        folder.keep_key(&new).unwrap();
+        assert_eq!(folder.key().unwrap().public(), new.public());
+        let newer = DeviceKey::generate();
+        folder.keep_key(&newer).unwrap();
+        assert_eq!(folder.key().unwrap().public(), newer.public());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let file = std::fs::metadata(folder.0.join("device.key")).unwrap();
+            assert_eq!(file.permissions().mode() & 0o777, 0o600);
+        }
         std::fs::remove_dir_all(folder.0).unwrap();
     }
 

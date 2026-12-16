@@ -18,7 +18,7 @@ Run `meh doctor` on the device with the problem. It says what's wrong and what t
 | | Why | What to do |
 | --- | --- | --- |
 | **“atlas is offline”** | It's off, asleep, or can't reach the gateway | Wake it, then run `meh doctor` there |
-| **The app can't connect** | The gateway is off, or you're on another network | Turn on the gateway or your VPN |
+| **“Can't reach atlas”** | Your gateway is off, or you're on another network | Turn on the gateway or your VPN, and the app connects by itself. If the gateway is on the same device, choose **Start it**. If it's gone, see [Losing it](/docs/gateway/#losing-it) |
 | **Offline after each restart** | Nothing starts mehd there | `meh start` |
 | **A thread won't start** | No worker fits | The message says why. See [Where a thread runs](/docs/placement/) |
 | **“meh stopped while this was running”** | mehd or the device restarted | Send a message. The agent goes on where it left off |

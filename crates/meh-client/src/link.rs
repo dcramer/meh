@@ -90,6 +90,18 @@ impl<T> Drop for Following<T> {
     }
 }
 
+fn why_away(error: &ClientError) -> String {
+    match error {
+        ClientError::Unreachable { .. } | ClientError::Lost => {
+            "It may be off, asleep or on another network".into()
+        }
+        ClientError::WrongGateway { address } => {
+            format!("A different gateway answers at {address}")
+        }
+        other => other.to_string(),
+    }
+}
+
 impl Link {
     pub fn new(paired: Paired, key: DeviceKey, runtime: Handle) -> Result<Self> {
         let clock = Arc::new(Mutex::new(Clock::new(paired.device)));
@@ -133,9 +145,8 @@ impl Link {
                         status: 401 | 403,
                         message,
                     } => Told::Refused(message.clone()),
-                    ClientError::WrongGateway { .. } => Told::Refused(ended.to_string()),
                     ClientError::TooOld => Told::TooOld,
-                    _ => Told::Offline(ended.to_string()),
+                    _ => Told::Offline(why_away(&ended)),
                 };
                 let final_word = matches!(told, Told::Refused(_) | Told::TooOld | Told::Moved(_));
                 if out.send(told).is_err() || final_word {
@@ -473,6 +484,15 @@ fn pass_on(chunk: TerminalChunk, seen: &mut u64, out: &UnboundedSender<TerminalC
 mod tests {
     use super::*;
     use meh_link::pairing::Bytes;
+
+    #[test]
+    fn a_stranger_at_the_gateways_address_is_told_from_nobody() {
+        let address = || "192.168.1.24:7433".to_owned();
+        let nobody = why_away(&ClientError::Unreachable { address: address() });
+        assert_eq!(nobody, "It may be off, asleep or on another network");
+        let stranger = why_away(&ClientError::WrongGateway { address: address() });
+        assert_eq!(stranger, "A different gateway answers at 192.168.1.24:7433");
+    }
 
     #[test]
     fn a_terminal_shows_each_byte_once() {

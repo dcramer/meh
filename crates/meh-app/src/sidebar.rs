@@ -63,7 +63,7 @@ impl Shell {
         let look = look(cx);
         let pages =
             Page::ALL.into_iter().map(|page| {
-                let on = self.at.page() == Some(page);
+                let on = self.at.page() == Some(page) && !self.shows_trouble;
                 let waits = self.has_something_waiting(page, cx);
                 div()
                     .id(page.name())
@@ -122,10 +122,8 @@ impl Shell {
                     .children(pages),
             )
             .child(div().flex_1())
-            .children(
-                self.render_trouble(cx)
-                    .map(|trouble| div().px(px(8.)).child(trouble)),
-            )
+            .children(self.render_trouble_line(cx))
+            .child(div().h(px(8.)))
             .into_any_element()
     }
 
@@ -192,10 +190,7 @@ impl Shell {
                     ),
                 )
             }))
-            .children(
-                self.render_trouble(cx)
-                    .map(|trouble| div().px(px(8.)).py(px(4.)).child(trouble)),
-            )
+            .children(self.render_trouble_line(cx))
             .child(
                 div().px(px(8.)).pt(px(6.)).child(
                     line(
@@ -234,6 +229,13 @@ impl Shell {
                     .on_click(cx.listener(|shell, _, window, cx| shell.show_jump(window, cx))),
             )
             .child(self.render_sidebar_toggle(cx))
+    }
+
+    fn render_trouble_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let words = self.trouble(cx).filter(|_| self.at != At::Nothing)?;
+        let line = line("trouble", "unplug", words, "", self.shows_trouble, cx)
+            .on_click(cx.listener(|shell, _, window, cx| shell.show_trouble(window, cx)));
+        Some(div().px(px(8.)).pt(px(6.)).child(line).into_any_element())
     }
 
     fn render_drop_to_pin(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -312,7 +314,7 @@ impl Shell {
                 )
             });
         let archived = section.archived;
-        let new = project.is_some_and(|project| self.at == At::New(project));
+        let new = !self.shows_trouble && project.is_some_and(|it| self.at == At::New(it));
         div()
             .id(SharedString::from(format!("rows-{id}")))
             .child(self.places.label(format!("name-{id}"), name, cx))
@@ -378,7 +380,7 @@ impl Shell {
         let look = look(cx);
         let thread = row.thread;
         let key = thread.to_string();
-        let selected = self.at == At::Thread(thread);
+        let selected = self.at == At::Thread(thread) && !self.shows_trouble;
         let group = SharedString::from(format!("row-{key}"));
         let title = SharedString::from(row.title.clone());
         let state = match row.mark {
@@ -695,16 +697,16 @@ impl Shell {
 fn line(
     id: &'static str,
     icon: &'static str,
-    title: &'static str,
+    title: impl Into<SharedString>,
     right: &str,
     on: bool,
     cx: &App,
 ) -> Stateful<Div> {
-    let look = look(cx);
+    let (look, title) = (look(cx), title.into());
     div()
         .id(id)
         .role(Role::Button)
-        .named(title)
+        .named(title.clone())
         .tab_index(0)
         .flex()
         .items_center()

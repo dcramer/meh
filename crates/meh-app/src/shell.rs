@@ -3,6 +3,7 @@ use crate::{
     ToggleSidebar, Up,
     composer::Composer,
     decode,
+    first_run::own_name,
     hub::{Hub, HubEvent, Status, hub},
     look::{SLAB, look},
     motion::{News, pace},
@@ -99,6 +100,7 @@ pub struct Shell {
     pub chips: Rc<Cell<Bounds<Pixels>>>,
     pub past: Vec<UsageReport>,
     wanted: Option<At>,
+    pub shows_trouble: bool,
     _watching: Vec<Subscription>,
     _ticking: Task<()>,
     taking_keys: Task<()>,
@@ -248,6 +250,7 @@ impl Shell {
             chips: Rc::default(),
             past: vec![],
             wanted: at.or(last),
+            shows_trouble: false,
             _watching: watching,
             _ticking: ticking,
             taking_keys: Task::ready(()),
@@ -317,6 +320,9 @@ impl Shell {
 
     fn hub_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let hub = self.hub.read(cx);
+        if hub.status == Status::Online {
+            self.shows_trouble = false;
+        }
         let known = match hub.status {
             Status::Refused(_) | Status::TooOld => false,
             Status::Online => true,
@@ -399,6 +405,9 @@ impl Shell {
     }
 
     pub fn go(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.shows_trouble) {
+            cx.notify();
+        }
         if self.at == at {
             return self.focus_main(window, cx);
         }
@@ -455,6 +464,15 @@ impl Shell {
         self.arrive(At::Settings(to), window, cx);
     }
 
+    pub fn leave_everything(&mut self, cx: &mut Context<Self>) {
+        self.at = At::Nothing;
+        (self.back, self.forward) = (vec![], vec![]);
+        (self.wanted, self.shows_trouble) = (None, false);
+        if let Some(page) = &self.page {
+            page.update(cx, |page, _| page.close());
+        }
+    }
+
     pub fn is_covered(&self) -> bool {
         self.setup.as_ref().is_some_and(|setup| !setup.is_dialog())
     }
@@ -473,6 +491,7 @@ impl Shell {
 
     fn arrive(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
         self.at = at;
+        self.shows_trouble = false;
         self.over = None;
         let project = self.current_project(cx);
         self.hub.update(cx, |hub, cx| {
@@ -531,7 +550,9 @@ impl Shell {
             return list.update(cx, |list, cx| list.focus(window, cx));
         }
         match self.at {
-            At::Thread(_) | At::New(_) if self.setup.is_none() => self.composer.focus(window, cx),
+            At::Thread(_) | At::New(_) if self.setup.is_none() && !self.shows_trouble => {
+                self.composer.focus(window, cx)
+            }
             _ => self.focus.focus(window, cx),
         }
     }
@@ -874,27 +895,16 @@ impl Shell {
         );
     }
 
-    fn trouble(&self, cx: &App) -> Option<(String, String)> {
+    pub fn trouble(&self, cx: &App) -> Option<String> {
         let hub = self.hub.read(cx);
-        match &hub.status {
-            Status::Offline(why) => Some((
-                format!("Can't reach {}. Trying again.", hub.gateway_name()),
-                sentence(why),
-            )),
-            _ => None,
-        }
+        matches!(hub.status, Status::Offline(_))
+            .then(|| format!("Can't reach {}", hub.gateway_name()))
     }
 
-    pub fn render_trouble(&self, cx: &App) -> Option<AnyElement> {
-        let (words, why) = self.trouble(cx)?;
-        let line = div()
-            .id("trouble")
-            .px(px(8.))
-            .text_size(px(12.))
-            .text_color(look(cx).quiet)
-            .child(words)
-            .tooltip(ui::tip(why, &self.holes));
-        Some(line.into_any_element())
+    pub fn show_trouble(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shows_trouble = true;
+        self.focus_main(window, cx);
+        cx.notify();
     }
 
     pub fn render_sidebar_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -933,14 +943,17 @@ impl Shell {
                     .text_color(look.quiet)
                     .child(name)
             }))
-            .children(self.render_trouble(cx))
+            .children(
+                self.trouble(cx)
+                    .map(|words| div().text_size(px(12.)).text_color(look.quiet).child(words)),
+            )
     }
 
     fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let look = look(cx);
         let hidden = self.kept.sidebar_hidden;
         let thread = match self.at {
-            At::Thread(thread) => Some(thread),
+            At::Thread(thread) if !self.shows_trouble => Some(thread),
             _ => None,
         };
         if thread.is_none() && !hidden {
@@ -1035,7 +1048,13 @@ impl Shell {
                                 .child(state),
                         ),
                 )
-                .children(self.render_trouble(cx).filter(|_| hidden))
+                .children(self.trouble(cx).filter(|_| hidden).map(|words| {
+                    ui::button("trouble", words, Weight::Quiet, cx)
+                        .text_color(look.quiet)
+                        .on_click(
+                            cx.listener(|shell, _, window, cx| shell.show_trouble(window, cx)),
+                        )
+                }))
                 .children(waits)
                 .children(self.render_side_buttons(cx))
                 .into_any_element(),
@@ -1176,15 +1195,71 @@ impl Shell {
             .into_any_element()
     }
 
+    fn render_unreachable(&self, why: &str, cx: &mut Context<Self>) -> AnyElement {
+        let hub = self.hub.read(cx);
+        let own = own_name();
+        let words = match &hub.start_failed {
+            Some(error) => {
+                let error = error.strip_prefix("mehd didn't start: ").unwrap_or(error);
+                format!(
+                    "It didn't start on this {own}: {}.",
+                    error.trim_end_matches('.')
+                )
+            }
+            None if hub.hosted_here => {
+                format!("It's on this {own}, and may have stopped.")
+            }
+            None => format!("{} This app connects as soon as it's back.", sentence(why)),
+        };
+        let start =
+            hub.hosted_here.then(|| {
+                ui::button("start-gateway", "Start it", Weight::Main, cx).on_click(cx.listener(
+                    |shell, _, _, cx| shell.hub.update(cx, |hub, cx| hub.start_gateway(cx)),
+                ))
+            });
+        let another = ui::button("another-gateway", "Use another gateway", Weight::Plain, cx)
+            .on_click(cx.listener(|shell, _, window, cx| {
+                shell.setup = Some(Setup::another_gateway(&shell.hub, window, cx));
+                shell.setup_shown(window, cx);
+            }));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .px(px(24.))
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(400.))
+                    .flex()
+                    .flex_col()
+                    .child(heading(format!("Can't reach {}", hub.gateway_name())))
+                    .child(ui::quiet(words, cx).pt(px(6.)).line_height(relative(1.5)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(8.))
+                            .pt(px(18.))
+                            .children(start)
+                            .child(another),
+                    ),
+            )
+            .into_any_element()
+    }
+
     fn render_nothing(&self, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let hub = self.hub.read(cx);
+        if let Status::Offline(why) = &hub.status {
+            return self.render_unreachable(&why.clone(), cx);
+        }
         let words = match &hub.status {
             Status::Connecting if hub.starting => "Starting meh on this device.".into(),
             Status::Connecting => format!("Connecting to {}.", hub.gateway_name()),
-            Status::Offline(why) => {
-                format!("{} Trying again every few seconds.", sentence(why))
-            }
+            Status::Offline(_) => String::new(),
             Status::Refused(why) => format!("{} won't let this app in: {why}.", hub.gateway_name()),
             Status::TooOld => format!("{} needs a newer version of this app.", hub.gateway_name()),
             Status::Online => "Add a project to start a thread in it.".into(),
@@ -1214,10 +1289,8 @@ impl Shell {
                 here.child(
                     ui::button("set-up-again", "Connect again", Weight::Main, cx).on_click(
                         cx.listener(|shell, _, window, cx| {
-                            shell.hub.update(cx, |hub, cx| hub.unpair(cx));
-                            shell.at = At::Nothing;
                             shell.setup = Some(Setup::again(&shell.hub, window, cx));
-                            cx.notify();
+                            shell.setup_shown(window, cx);
                         }),
                     ),
                 )
@@ -1231,7 +1304,7 @@ impl Shell {
             Status::Refused(_) | Status::TooOld
         );
         let (content, composer) = match self.at {
-            _ if refused => (self.render_nothing(cx), false),
+            _ if refused || self.shows_trouble => (self.render_nothing(cx), false),
             At::Thread(thread) => (self.render_thread(thread, cx), true),
             At::New(project) => (self.render_new(project, cx), true),
             At::Licenses => (self.render_licenses(), false),

@@ -46,6 +46,8 @@ pub struct Hub {
     pub tunnels: Tunnels,
     pub updates: AppUpdates,
     pub starting: bool,
+    pub start_failed: Option<String>,
+    pub hosted_here: bool,
     tried: bool,
     here: Option<DeviceId>,
     answered: bool,
@@ -88,6 +90,8 @@ impl Hub {
             tunnels,
             updates,
             starting: false,
+            start_failed: None,
+            hosted_here: false,
             tried: false,
             here: None,
             answered: false,
@@ -146,9 +150,20 @@ impl Hub {
         }
     }
 
-    pub fn renew(&mut self) -> std::io::Result<(DeviceId, DeviceKey)> {
-        (self.device, self.key) = self.folder.renew(&mut self.prefs)?;
-        Ok((self.device, self.key.clone()))
+    pub fn switch(
+        &mut self,
+        paired: Paired,
+        key: DeviceKey,
+        wsl: Option<wsl::InWsl>,
+        cx: &mut Context<Self>,
+    ) -> std::io::Result<()> {
+        self.folder.keep_key(&key)?;
+        (self.device, self.key) = (paired.device, key);
+        self.prefs.device = Some(self.device);
+        (self.prefs.wsl, self.prefs.thread) = (wsl, None);
+        self.index = Index::default();
+        self.pair(paired, cx);
+        Ok(())
     }
 
     fn in_wsl(&self, gateway: DeviceId) -> Option<&wsl::InWsl> {
@@ -162,22 +177,15 @@ impl Hub {
         self.connect(paired, cx);
     }
 
-    pub fn unpair(&mut self, cx: &mut Context<Self>) {
-        (self.prefs.paired, self.prefs.wsl) = (None, None);
-        self.prefs.thread = None;
-        self.save(cx);
-        (self.link, self.following) = (None, None);
-        self.index = Index::default();
-        cx.notify();
-    }
-
     fn connect(&mut self, mut paired: Paired, cx: &mut Context<Self>) {
         self.status = Status::Connecting;
         self.here = setup::worker_here();
         self.answered = false;
         let in_wsl = self.in_wsl(paired.gateway).cloned();
         let here = in_wsl.as_ref().map(wsl::InWsl::address);
-        if let Some(address) = here.or_else(|| setup::address_here(paired.gateway)) {
+        let here = here.or_else(|| setup::address_here(paired.gateway));
+        (self.hosted_here, self.start_failed) = (here.is_some(), None);
+        if let Some(address) = here {
             paired.addresses.retain(|known| *known != address);
             paired.addresses.insert(0, address);
         }
@@ -198,11 +206,19 @@ impl Hub {
             }
         }));
         self.keep_tunnels();
-        if let Some(wsl) = in_wsl {
-            self.tried = true;
-            self.starting(cx, move || wsl::keep(&wsl.system));
+        if in_wsl.is_some() {
+            self.start_gateway(cx);
         }
         cx.notify();
+    }
+
+    pub fn start_gateway(&mut self, cx: &mut Context<Self>) {
+        self.tried = true;
+        let gateway = self.link.as_ref().map(|link| link.paired().gateway);
+        match gateway.and_then(|gateway| self.in_wsl(gateway)).cloned() {
+            Some(wsl) => self.starting(cx, move || wsl::keep(&wsl.system)),
+            None => self.starting(cx, setup::start_here),
+        }
     }
 
     pub fn keep_tunnels(&mut self) {
@@ -215,6 +231,7 @@ impl Hub {
             Told::News(news) => {
                 let settings = matches!(news, News::All { .. } | News::State { .. });
                 self.status = Status::Online;
+                self.start_failed = None;
                 self.tried = true;
                 meh_client::apply(&mut self.index, news);
                 if settings {
@@ -255,12 +272,9 @@ impl Hub {
     }
 
     fn start_here(&mut self, cx: &mut Context<Self>) {
-        let gateway = self.link.as_ref().map(|link| link.paired().gateway);
-        let here = gateway.and_then(setup::address_here).is_some();
-        if std::mem::replace(&mut self.tried, true) || !here {
-            return;
+        if !self.tried && self.hosted_here {
+            self.start_gateway(cx);
         }
-        self.starting(cx, setup::start_here);
     }
 
     fn starting(
@@ -268,13 +282,15 @@ impl Hub {
         cx: &mut Context<Self>,
         start: impl FnOnce() -> Result<(), setup::LocalError> + Send + 'static,
     ) {
-        (self.starting, self.status) = (true, Status::Connecting);
+        (self.starting, self.start_failed) = (true, None);
+        self.status = Status::Connecting;
         let started = cx.background_spawn(async move { start() });
         cx.spawn(async move |hub, cx| {
             let started = started.await;
             let _ = hub.update(cx, |hub, cx| {
                 hub.starting = false;
                 if let (Err(error), Status::Connecting) = (started, &hub.status) {
+                    hub.start_failed = Some(error.to_string());
                     hub.status = Status::Offline(error.to_string());
                 }
                 cx.notify();
