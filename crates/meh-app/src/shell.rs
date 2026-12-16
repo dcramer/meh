@@ -29,7 +29,7 @@ use meh_link::api::{ThreadCommand, UsageReport};
 use meh_proto::{
     content::{Block, Data},
     event::EventKind,
-    id::{ProfileId, ProjectId, ThreadId},
+    id::{ConnectorId, ProfileId, ProjectId, ThreadId},
     profile::Model,
 };
 use serde_json::{Value, json};
@@ -44,6 +44,7 @@ pub enum At {
     New(ProjectId),
     Settings(Page),
     Profile(ProfileId),
+    Connector(ConnectorId),
     Project(ProjectId),
     Credits,
     Licenses,
@@ -55,6 +56,7 @@ impl At {
             Self::Settings(page) => Some(page),
             Self::Profile(_) => Some(Page::Profiles),
             Self::Project(_) => Some(Page::Projects),
+            Self::Connector(_) => Some(Page::Connectors),
             Self::Credits | Self::Licenses => Some(Page::General),
             _ => None,
         }
@@ -434,6 +436,7 @@ impl Shell {
                 hub.index.state.projects.contains_key(project)
             }
             At::Profile(profile) => hub.index.state.profiles.contains_key(profile),
+            At::Connector(id) => hub.index.state.connectors.contains_key(id),
             _ => true,
         });
         if let Some(at) = next {
@@ -891,6 +894,14 @@ impl Shell {
                 let name = profile.map(|profile| profile.name.clone());
                 Some((
                     vec!["Settings".into(), "Profiles".into()],
+                    name.unwrap_or_default(),
+                ))
+            }
+            At::Connector(connector) => {
+                let connector = hub.index.state.connectors.get(&connector);
+                let name = connector.map(|connector| connector.name.clone());
+                Some((
+                    vec!["Settings".into(), "Connectors".into()],
                     name.unwrap_or_default(),
                 ))
             }

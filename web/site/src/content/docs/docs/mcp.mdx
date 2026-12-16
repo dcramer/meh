@@ -48,18 +48,18 @@ A server that doesn't offer a sign-in needs a key: **Add a key** in its menu.
 
 ## What each one costs
 
-An agent reads what each tool does, and that takes room in its context. Settings shows how much, and how
-often each connector was called this week. One that's big and never called may not be worth keeping.
+An agent reads what each tool does, and that takes room in its context. A connector's page shows how
+much, and how often it was called this week. One that's big and never called may not be worth keeping.
 
 A worker remembers each connector's tools for a day, so one that nobody calls doesn't even start.
-**Try it now** looks again.
+**Try it now** in its menu looks again.
 
 ## Agents only get what's here
 
 Agents have MCP servers in their own settings too. In a thread those are off, so it has the same tools
 on every device and with every agent. Antigravity is the exception: its threads also have the ones in
 `~/.gemini/config/mcp_config.json` and a project's `.agents/mcp_config.json`. **Found on your devices**
-lists them, and **Import** adds one here. It looks in:
+lists them, and **Import** adds one here. One from a project in a group goes in that group. It looks in:
 
 - Claude Code's settings, `~/.claude.json`
 - Codex's settings, `~/.codex/config.toml`

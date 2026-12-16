@@ -12,7 +12,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    compose,
+    compose, connectors,
     sidebar::{self, Page, Row, Section},
     words,
 };
@@ -46,7 +46,14 @@ impl Shell {
     fn has_something_waiting(&self, page: Page, cx: &App) -> bool {
         let index = &self.hub.read(cx).index;
         let mut profiles = index.state.profiles.keys();
-        page == Page::Profiles && profiles.any(|id| compose::needs_sign_in(index, *id))
+        match page {
+            Page::Profiles => profiles.any(|id| compose::needs_sign_in(index, *id)),
+            Page::Connectors => {
+                let mut connectors = connectors::rows(index).into_iter();
+                connectors.any(|connector| connector.wants_sign_in.is_some())
+            }
+            _ => false,
+        }
     }
 
     fn render_pages(&self, cx: &mut Context<Self>) -> AnyElement {

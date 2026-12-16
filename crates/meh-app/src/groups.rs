@@ -1,6 +1,8 @@
 use crate::{
+    look::look,
     over::Line,
     shell::{Shell, sentence},
+    ui,
 };
 use gpui_kit::*;
 use meh_link::{
@@ -102,6 +104,37 @@ impl Shell {
             );
         }));
         lines
+    }
+
+    pub fn group_of_new(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let state = &self.hub.read(cx).index.state;
+        let setup = self.setup.as_ref()?;
+        if place::groups(state).is_empty() {
+            return None;
+        }
+        let now = setup.group.clone();
+        let words = now.clone().unwrap_or_else(|| "None".into());
+        let pick: PickGroup = Rc::new(|shell, group, cx| {
+            if let Some(setup) = &mut shell.setup {
+                setup.group = group;
+            }
+            cx.notify();
+        });
+        let select = ui::select("new-group", None, words.clone(), &self.spots, cx)
+            .bg(look(cx).raise_3)
+            .aria_label(format!("Group: {words}"))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                let at = shell.spots.menu("new-group");
+                let lines = shell.group_lines(now.as_ref(), "For every project", &pick, cx);
+                shell.show_menu(at, lines, window, cx)
+            }));
+        let line = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(div().font_weight(FontWeight::MEDIUM).child("Group"))
+            .child(select);
+        Some(line.into_any_element())
     }
 
     pub fn show_group_menu(

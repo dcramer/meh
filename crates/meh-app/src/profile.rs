@@ -1,5 +1,4 @@
 use crate::{
-    groups::PickGroup,
     handoff::{Handoff, Site},
     hub::Hub,
     look::look,
@@ -24,7 +23,6 @@ use meh_proto::{
     id::{DeviceId, ProfileId},
     profile::{Account, Harness},
 };
-use std::rc::Rc;
 
 const EVERYWHERE: &str = "global";
 const NOWHERE: &str = "None of your devices is online, so there's nowhere to sign in.";
@@ -33,7 +31,6 @@ pub struct Adding {
     worker: DeviceId,
     harness: Harness,
     how: How,
-    group: Option<String>,
     here: Vec<FoundAccount>,
     again: Option<ProfileId>,
     stage: Stage,
@@ -100,10 +97,9 @@ impl Adding {
             && info.is_some_and(|info| presence(info, self.harness) == Presence::Here)
     }
 
-    fn new(worker: DeviceId, group: Option<String>, harness: Harness) -> Self {
+    fn new(worker: DeviceId, harness: Harness) -> Self {
         Self {
             worker,
-            group,
             harness,
             how: How::Subscription,
             here: vec![],
@@ -174,8 +170,8 @@ impl Shell {
                 .into_iter()
                 .find(|harness| presence(info, *harness) == Presence::Here)
         });
-        let adding = Adding::new(worker, group, used.unwrap_or(Harness::ClaudeCode));
-        self.setup = Some(Setup::profile(adding, window, cx));
+        let adding = Adding::new(worker, used.unwrap_or(Harness::ClaudeCode));
+        self.setup = Some(Setup::profile(adding, group, window, cx));
         self.over = None;
         self.let_go_of_page(cx);
         self.focus.focus(window, cx);
@@ -552,7 +548,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let Some(link) = self.link(cx) else { return };
-        let group = self.adding().and_then(|adding| adding.group.clone());
+        let group = self.setup.as_ref().and_then(|setup| setup.group.clone());
         let state = &self.hub.read(cx).index.state;
         let name = setup::name_for(account.harness, &account.account, state);
         let (id, mut ops) = setup::profile_for(&account, state);
@@ -839,36 +835,10 @@ impl Shell {
                     .min_h(px(52.))
             });
         let ways = group(ways.collect::<Vec<_>>());
-        let has_groups = !place::groups(&self.hub.read(cx).index.state).is_empty();
-        let group_of = has_groups.then(|| self.render_group_of_new(adding.group.clone(), cx));
         let mut content = vec![segments(agents, cx).self_start().into_any_element()];
-        content.extend(group_of);
+        content.extend(self.group_of_new(cx));
         content.push(ways);
         content.push(self.foot(None, vec![], cx));
         content
-    }
-
-    fn render_group_of_new(&self, now: Option<String>, cx: &mut Context<Self>) -> AnyElement {
-        let words = now.clone().unwrap_or_else(|| "None".into());
-        let pick: PickGroup = Rc::new(|shell, group, cx| {
-            if let Some(adding) = shell.adding() {
-                adding.group = group;
-            }
-            cx.notify();
-        });
-        let select = ui::select("new-group", None, words.clone(), &self.spots, cx)
-            .aria_label(format!("Group: {words}"))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                let at = shell.spots.menu("new-group");
-                let lines = shell.group_lines(now.as_ref(), "For every project", &pick, cx);
-                shell.show_menu(at, lines, window, cx)
-            }));
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(div().font_weight(FontWeight::MEDIUM).child("Group"))
-            .child(select)
-            .into_any_element()
     }
 }

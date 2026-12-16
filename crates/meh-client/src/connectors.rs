@@ -1,4 +1,4 @@
-use crate::{servers, words};
+use crate::{limits::capital, servers, words};
 use meh_link::{
     api::{ConnectorUse, FoundServer, Index},
     shared::{Connector, McpServer},
@@ -10,13 +10,12 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct Row {
     pub id: ConnectorId,
     pub name: String,
-    pub kind: &'static str,
-    pub about: String,
-    pub cost: Option<String>,
-    pub calls: Option<String>,
-    pub tools: Vec<String>,
+    pub address: String,
+    pub signed_in: Option<String>,
+    pub wants_sign_in: Option<&'static str>,
     pub problems: Vec<String>,
-    pub wants_sign_in: bool,
+    pub tools: Vec<String>,
+    pub weight: String,
 }
 
 pub fn rows(index: &Index) -> Vec<Row> {
@@ -26,7 +25,7 @@ pub fn rows(index: &Index) -> Vec<Row> {
     rows
 }
 
-fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
+pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
     let uses: Vec<(DeviceId, &ConnectorUse)> = index
         .workers
         .iter()
@@ -38,63 +37,64 @@ fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
         .filter(|its| !its.tools.is_empty())
         .max_by_key(|its| its.looked_ms);
     let calls: u64 = uses.iter().map(|(_, its)| its.calls_this_week).sum();
-    let problems = problems(index, &uses);
     let is_refused = uses.iter().any(|(_, its)| its.was_not_let_in());
-    let (entrance, wants_sign_in) = entrance(index, id, connector, is_refused);
+    let wants_sign_in = wants_sign_in(index, id, connector, is_refused);
+    let problems = match wants_sign_in {
+        Some(_) => vec![],
+        None => problems(index, &uses, connector),
+    };
+    let called = match calls {
+        0 => "Not called this week".to_owned(),
+        1 => "Called once this week".to_owned(),
+        _ => format!("Called {calls} times this week"),
+    };
+    let weight = newest.map(|its| {
+        let tokens = words::tokens(its.tokens);
+        format!("About {tokens} tokens in each thread. {called}.")
+    });
     Row {
         id,
         name: connector.name.clone(),
-        kind: match connector.server {
-            McpServer::Http { .. } => "remote",
-            McpServer::Command { .. } => "command",
-        },
-        about: entrance,
-        cost: newest.map(|its| {
-            format!(
-                "{}, {} tokens of definitions",
-                words::count(its.tools.len() as u64, "tool"),
-                words::tokens(its.tokens)
-            )
-        }),
-        calls: (newest.is_some() || calls > 0).then(|| match calls {
-            0 => "Not called this week".to_owned(),
-            1 => "Called once this week".to_owned(),
-            _ => format!("Called {calls} times this week"),
-        }),
-        tools: newest.map(|its| its.tools.clone()).unwrap_or_default(),
-        problems,
+        address: servers::runs(&connector.server),
+        signed_in: index
+            .sign_ins
+            .get(&id)
+            .filter(|its| !its.is_over)
+            .and_then(|its| its.who.clone()),
         wants_sign_in,
+        problems,
+        tools: newest.map(|its| its.tools.clone()).unwrap_or_default(),
+        weight: weight.unwrap_or_default(),
     }
 }
 
-fn entrance(
+fn wants_sign_in(
     index: &Index,
     id: ConnectorId,
     connector: &Connector,
     is_refused: bool,
-) -> (String, bool) {
+) -> Option<&'static str> {
     match &connector.server {
-        server @ McpServer::Command { .. } => {
-            let runs = servers::runs(server);
-            (
-                format!("{runs}, started per thread when first used."),
-                false,
-            )
-        }
         McpServer::Http { sign_in: true, .. } => match index.sign_ins.get(&id) {
-            None => ("Not signed in.".into(), true),
-            Some(its) if its.is_over => ("Its sign-in has ended.".into(), true),
-            Some(its) => match &its.who {
-                Some(who) => (format!("Signed in as {who}."), false),
-                None => ("Signed in.".into(), false),
-            },
+            None => Some("Not signed in"),
+            Some(its) => its.is_over.then_some("Its sign-in ran out"),
         },
-        McpServer::Http { secrets, .. } if !secrets.is_empty() => ("With a key.".into(), false),
-        McpServer::Http { .. } => ("Without a key or a sign-in.".into(), is_refused),
+        McpServer::Http { secrets, .. } if secrets.is_empty() && is_refused => {
+            Some("It asks for a sign-in")
+        }
+        _ => None,
     }
 }
 
-fn problems(index: &Index, uses: &[(DeviceId, &ConnectorUse)]) -> Vec<String> {
+fn problems(
+    index: &Index,
+    uses: &[(DeviceId, &ConnectorUse)],
+    connector: &Connector,
+) -> Vec<String> {
+    let program = match &connector.server {
+        McpServer::Command { command, .. } => Some(command.as_str()),
+        McpServer::Http { .. } => None,
+    };
     let mut said: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for (worker, its) in uses {
         if let Some(problem) = &its.problem {
@@ -106,8 +106,11 @@ fn problems(index: &Index, uses: &[(DeviceId, &ConnectorUse)]) -> Vec<String> {
     let is_only_computer = index.workers.len() < 2;
     said.into_iter()
         .map(|(problem, names)| match is_only_computer {
-            true => problem.to_owned(),
-            false => format!("on {}, {problem}", words::all(&names)),
+            true if program.is_some_and(|program| problem.starts_with(program)) => {
+                problem.to_owned()
+            }
+            true => capital(problem),
+            false => format!("On {}, {problem}", words::all(&names)),
         })
         .collect()
 }
@@ -117,7 +120,7 @@ pub struct Found {
     pub worker: DeviceId,
     pub is: FoundServer,
     pub about: String,
-    pub import: String,
+    pub group: Option<String>,
 }
 
 pub fn to_import(index: &Index, found: &BTreeMap<DeviceId, Vec<FoundServer>>) -> Vec<Found> {
@@ -144,28 +147,19 @@ pub fn to_import(index: &Index, found: &BTreeMap<DeviceId, Vec<FoundServer>>) ->
 }
 
 fn describe(index: &Index, worker: DeviceId, is: &FoundServer) -> Found {
-    let kind = match is.server {
-        McpServer::Command { .. } => "a command",
-        McpServer::Http { .. } => "remote",
-    };
-    let project = is
-        .project
-        .and_then(|project| index.state.projects.get(&project))
-        .map(|project| project.name.clone());
+    let projects = &index.state.projects;
+    let project = is.project.and_then(|project| projects.get(&project));
     let device = index.state.devices.get(&worker);
-    let place = match (&project, device) {
-        (Some(project), _) => format!("{} in {project}", is.from),
+    let about = match (project, device) {
+        (Some(project), _) => format!("{} in {}", is.from, project.name),
         (None, Some(device)) => format!("{} on {}", is.from, device.name),
         (None, None) => is.from.clone(),
     };
     Found {
         worker,
         is: is.clone(),
-        about: format!("{kind}, in {place}"),
-        import: project.map_or_else(
-            || "Import".to_owned(),
-            |project| format!("Import to {project}"),
-        ),
+        about,
+        group: project.and_then(|project| project.group.clone()),
     }
 }
 
@@ -223,8 +217,7 @@ mod tests {
     #[test]
     fn a_connector_says_who_it_is_and_what_it_costs() {
         let (mut index, id) = with(remote(true));
-        assert_eq!(rows(&index)[0].about, "Not signed in.");
-        assert!(rows(&index)[0].wants_sign_in);
+        assert_eq!(rows(&index)[0].wants_sign_in, Some("Not signed in"));
 
         let who = Some("dana@acme.dev".to_owned());
         let sign_in = ConnectorSignIn {
@@ -235,30 +228,33 @@ mod tests {
         on_a_computer(&mut index, id, uses(&["find", "make"], 20, None));
         on_a_computer(&mut index, id, uses(&["find"], 21, None));
         let row = &rows(&index)[0];
-        assert_eq!(row.about, "Signed in as dana@acme.dev.");
+        assert_eq!(row.address, "https://mcp.linear.app/mcp");
+        assert_eq!(row.signed_in.as_deref(), Some("dana@acme.dev"));
+        assert_eq!(row.tools, ["find", "make"]);
         assert_eq!(
-            row.cost.as_deref(),
-            Some("2 tools, 6k tokens of definitions")
+            row.weight,
+            "About 6k tokens in each thread. Called 41 times this week."
         );
-        assert_eq!(row.calls.as_deref(), Some("Called 41 times this week"));
-        assert!(!row.wants_sign_in);
+        assert_eq!(row.wants_sign_in, None);
 
         index.sign_ins.get_mut(&id).unwrap().is_over = true;
-        assert!(rows(&index)[0].wants_sign_in);
+        let row = &rows(&index)[0];
+        assert_eq!(row.wants_sign_in, Some("Its sign-in ran out"));
+        assert_eq!(row.signed_in, None);
     }
 
     #[test]
     fn one_that_refuses_offers_a_sign_in_unless_it_has_a_key() {
         let (mut index, id) = with(remote(false));
-        assert!(!rows(&index)[0].wants_sign_in);
+        assert_eq!(rows(&index)[0].wants_sign_in, None);
         on_a_computer(&mut index, id, uses(&[], 0, Some("couldn't reach it")));
-        assert_eq!(rows(&index)[0].problems, ["couldn't reach it"]);
-        assert!(!rows(&index)[0].wants_sign_in);
+        assert_eq!(rows(&index)[0].problems, ["Couldn't reach it"]);
+        assert_eq!(rows(&index)[0].wants_sign_in, None);
         let refused = Some(ConnectorUse::NOT_LET_IN);
         on_a_computer(&mut index, id, uses(&[], 0, refused));
         let row = &rows(&index)[0];
-        assert!(row.wants_sign_in);
-        assert_eq!((&row.cost, &row.calls), (&None, &None));
+        assert_eq!(row.wants_sign_in, Some("It asks for a sign-in"));
+        assert!(row.problems.is_empty() && row.weight.is_empty());
 
         let (mut index, id) = with(McpServer::Http {
             url: "https://mcp.linear.app/mcp".into(),
@@ -266,7 +262,22 @@ mod tests {
             sign_in: false,
         });
         on_a_computer(&mut index, id, uses(&[], 0, refused));
-        assert!(!rows(&index)[0].wants_sign_in);
+        assert_eq!(rows(&index)[0].wants_sign_in, None);
+    }
+
+    #[test]
+    fn a_problem_keeps_the_name_of_the_program_as_it_is() {
+        let (mut index, id) = with(McpServer::Command {
+            command: "npx".into(),
+            args: vec![],
+            secrets: vec![],
+        });
+        let missing = "npx isn't installed on this device";
+        on_a_computer(&mut index, id, uses(&[], 0, Some(missing)));
+        assert_eq!(rows(&index)[0].problems, [missing]);
+        index.workers.clear();
+        on_a_computer(&mut index, id, uses(&[], 0, Some("it stopped")));
+        assert_eq!(rows(&index)[0].problems, ["It stopped"]);
     }
 
     #[test]
@@ -299,7 +310,7 @@ mod tests {
         let offered = to_import(&index, &all.into());
         let names: Vec<_> = offered.iter().map(|it| it.is.name.as_str()).collect();
         assert_eq!(names, ["github"]);
-        assert_eq!(offered[0].about, "a command, in Claude Code's settings");
+        assert_eq!(offered[0].about, "Claude Code's settings");
         assert_eq!(free_name(&index, "linear"), "linear-2");
     }
 }

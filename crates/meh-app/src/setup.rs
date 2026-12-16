@@ -63,6 +63,7 @@ pub enum Step {
         agents: Agents,
     },
     Profile(Adding),
+    Connector,
     GitHub {
         worker: DeviceId,
         handoff: Option<Handoff>,
@@ -106,6 +107,7 @@ pub struct Setup {
     pub second: Entity<InputState>,
     pub waiting: bool,
     pub trouble: Option<String>,
+    pub group: Option<String>,
 }
 
 pub enum Moved {
@@ -172,6 +174,7 @@ impl Setup {
             second: new_field("ABC234", window, cx),
             waiting: false,
             trouble: None,
+            group: None,
         }
     }
 
@@ -215,6 +218,7 @@ impl Setup {
             Step::Project { .. } => "Add a project",
             Step::Computer { .. } | Step::Joined { .. } => "Add a device",
             Step::Profile(_) => "Add a profile",
+            Step::Connector => "Add a connector",
             Step::GitHub { .. } => "Sign in to GitHub",
             _ => "Set up",
         }
@@ -229,7 +233,7 @@ impl Setup {
     }
 
     pub fn is_dialog(&self) -> bool {
-        matches!(self.step, Step::Profile(_))
+        matches!(self.step, Step::Profile(_) | Step::Connector)
     }
 
     fn leaves_when_you_click_away(&self) -> bool {
@@ -244,8 +248,20 @@ impl Setup {
         !self.is_first_run() && !matches!(self.step, Step::Joined { .. })
     }
 
-    pub fn profile(adding: Adding, window: &mut Window, cx: &mut Context<Shell>) -> Self {
-        Self::new(Step::Profile(adding), "", window, cx)
+    pub fn profile(
+        adding: Adding,
+        group: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Shell>,
+    ) -> Self {
+        Self {
+            group,
+            ..Self::new(Step::Profile(adding), "", window, cx)
+        }
+    }
+
+    pub fn connector(window: &mut Window, cx: &mut Context<Shell>) -> Self {
+        Self::new(Step::Connector, "https://mcp.notion.com/mcp", window, cx)
     }
 
     pub fn hub_changed(&mut self, hub: &Entity<Hub>, cx: &App) -> Moved {
@@ -606,6 +622,7 @@ impl Shell {
                 self.toast(format!("{name} added"), None, cx);
             }
             Step::Profile(_) => self.profile_next(window, cx),
+            Step::Connector => self.connector_next(&typed, window, cx),
             Step::GitHub { worker, handoff } => {
                 if handoff.is_none() && setup.trouble.is_some() {
                     let worker = *worker;
@@ -1002,7 +1019,11 @@ impl Shell {
             return self.render_first_run(&face, window, cx);
         }
         let content = match &setup.step {
-            Step::Welcome | Step::Choose | Step::Another { .. } | Step::Profile(_) => vec![],
+            Step::Welcome
+            | Step::Choose
+            | Step::Another { .. }
+            | Step::Profile(_)
+            | Step::Connector => vec![],
             Step::Project { .. } => {
                 let mut content = self.render_which_project("Add a project", cx);
                 content.push(self.foot(None, vec![], cx));
@@ -1056,7 +1077,10 @@ impl Shell {
         let trouble = setup.trouble.as_ref().filter(|_| !is_too_soon);
         let trouble = trouble.map(|trouble| trouble_line(trouble, cx));
         let leaves = setup.leaves_when_you_click_away();
-        let (title, mut content) = self.render_add_profile(cx);
+        let (title, mut content) = match setup.step {
+            Step::Connector => self.render_add_connector(setup, cx),
+            _ => self.render_add_profile(cx),
+        };
         let foot = content.pop();
         let size = window.viewport_size();
         let top = (size.height * 0.14).min(px(120.));

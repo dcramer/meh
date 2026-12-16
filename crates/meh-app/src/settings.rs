@@ -59,6 +59,7 @@ impl Fields {
         Self {
             usage: self.usage,
             usage_known: self.usage_known,
+            connectors: self.connectors.start_over(),
             ..Self::default()
         }
     }
@@ -181,15 +182,17 @@ impl Shell {
             At::Profile(id) => self.render_profile(id, cx),
             At::Settings(Page::Projects) => self.render_projects(cx),
             At::Settings(Page::Connectors) => self.render_connectors(cx),
+            At::Connector(id) => self.render_connector(id, cx),
             At::Settings(Page::Devices) => self.render_devices(cx),
             At::Settings(Page::GitHub) => self.render_github_page(cx),
             At::Project(project) => self.render_project(project, window, cx),
             _ => vec![],
         });
         let gap = match at {
-            At::Settings(Page::General | Page::Profiles | Page::Projects)
+            At::Settings(Page::General | Page::Profiles | Page::Projects | Page::Connectors)
             | At::Profile(_)
-            | At::Project(_) => px(32.),
+            | At::Project(_)
+            | At::Connector(_) => px(32.),
             _ => px(14.),
         };
         page(format!("{at:?}"), gap, content)
@@ -816,11 +819,4 @@ fn line(
 
 pub fn row(_: &App) -> Div {
     div().flex().items_center().gap(px(12.)).py(px(7.))
-}
-
-pub fn add(id: &'static str, words: &'static str, cx: &App) -> Stateful<Div> {
-    ui::button(id, words, Weight::Plain, cx)
-        .self_start()
-        .flex_row_reverse()
-        .child(ui::icon("plus").size(px(13.)).text_color(look(cx).quiet))
 }
