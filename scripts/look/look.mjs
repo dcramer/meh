@@ -40,6 +40,7 @@ const base = join(tmpdir(), `meh-look-${createHash('sha256').update(repo).digest
 const socket = join(base, 'look.sock');
 const home = join(base, 'home');
 const names = join(base, 'names.json');
+const opened = join(base, 'opened');
 
 const fail = (words) => {
   console.error(words);
@@ -74,6 +75,7 @@ function furnish({ agents, look, size: [width, height] }) {
   if (agents.includes('claude')) put(join(home, '.claude/.credentials.json'), '{}');
   if (agents.includes('codex')) put(join(home, '.codex/auth.json'), '{}');
   if (agents.includes('antigravity')) put(join(home, '.gemini/antigravity-cli/antigravity-oauth-token'), 'pretend');
+  put(join(base, 'bin/xdg-open'), `#!/bin/sh\necho "$1" >> "${opened}"\n`, 0o755);
   put(join(base, 'bin/systemctl'), '#!/bin/sh\nexit 1\n', 0o755);
   put(join(base, 'bin/tickets'), `#!/bin/sh\nexec ${node} "${join(here, 'tickets.mjs')}" "$@"\n`, 0o755);
   put(join(home, '.claude.json'), JSON.stringify({ mcpServers: { tickets: { command: 'tickets', env: { TICKETS_KEY: 'pretend' } } } }));
@@ -119,6 +121,10 @@ async function inside({ app, mehd, size }) {
   fs.writeFileSync(join(base, 'hostname'), 'atlas\n');
   spawnSync('mount', ['--bind', join(base, 'hostname'), '/etc/hostname']);
   if (fs.existsSync('/tmp/.X11-unix')) spawnSync('mount', ['-t', 'tmpfs', 'none', '/tmp/.X11-unix']);
+  if (fs.existsSync('/run/WSL')) {
+    const { status, stderr } = spawnSync('mount', ['-t', 'tmpfs', 'none', '/run/WSL'], { encoding: 'utf8' });
+    if (status !== 0) fail(`couldn't cut it off from Windows: ${stderr}`);
+  }
   const display = ':97';
   const [width, height] = size;
   const log = (name) => fs.openSync(join(base, `${name}.log`), 'a');
@@ -242,6 +248,7 @@ async function inside({ app, mehd, size }) {
 
   async function run(all) {
     const said = [];
+    const before = read(opened).length;
     try {
       await ready();
       await settle();
@@ -257,6 +264,7 @@ async function inside({ app, mehd, size }) {
       said.push(`! ${error.message}`);
     }
     if (!all.at(-1)?.startsWith('shot:')) said.push(picture('now'));
+    for (const page of read(opened).slice(before).split('\n').filter(Boolean)) said.push(`it would have opened ${page}`);
     return said.join('\n');
   }
 

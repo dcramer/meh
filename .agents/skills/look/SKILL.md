@@ -26,7 +26,8 @@ pictures. Do it before saying a change to a screen is done.
 - Click by name, not by position: `click:Continue`. It waits until that's there, scrolls to
   it when it's further down, and each step waits until the screen is still. Give several
   steps to one `do`.
-- It can't reach the user's own meh, the network, or a real account. It costs nothing.
+- It can't reach the user's own meh, the network, Windows, or a real account. It costs nothing.
+- A web page never opens. `do` says which one would have.
 
 What you type decides what the pretend agents do:
 
