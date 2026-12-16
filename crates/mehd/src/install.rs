@@ -64,6 +64,8 @@ pub enum InstallError {
     Google(#[from] GoogleError),
     #[error("the newest one there is, {0}, is too old")]
     NothingNewer(Version),
+    #[error("the newest one doesn't work with meh yet")]
+    Held,
     #[error("{0} doesn't start on this device")]
     Broken(String),
     #[error("it isn't in the folder MEH_AGENTS points at")]
@@ -227,6 +229,7 @@ pub struct Installer {
     now: watch::Sender<Agents>,
     yours: std::sync::Mutex<BTreeMap<Harness, Own>>,
     in_use: std::sync::Mutex<BTreeMap<String, Weak<()>>>,
+    most: std::sync::Mutex<BTreeMap<Harness, Version>>,
     sidecar_turn: Mutex<()>,
     claude_turn: Mutex<Option<Instant>>,
     codex_turn: Mutex<Option<Instant>>,
@@ -244,6 +247,7 @@ impl Installer {
             now: watch::Sender::default(),
             yours: std::sync::Mutex::default(),
             in_use: std::sync::Mutex::default(),
+            most: std::sync::Mutex::default(),
             sidecar_turn: Mutex::default(),
             claude_turn: Mutex::default(),
             codex_turn: Mutex::default(),
@@ -378,6 +382,24 @@ impl Installer {
         });
     }
 
+    pub fn take_at_most(&self, most: BTreeMap<Harness, Version>) {
+        *self.most.lock().unwrap() = most;
+    }
+
+    fn most(&self, of: Harness) -> Option<Version> {
+        let most = self.most.lock().unwrap().get(&of).copied();
+        most.filter(|most| *most >= oldest(of))
+    }
+
+    async fn newest(&self, of: Harness) -> Result<Version> {
+        let newest = self.sources.newest(of).await?;
+        let most = self.most(of).unwrap_or(newest);
+        if newest > most && on_npm(of).is_none() {
+            return Err(InstallError::Held);
+        }
+        Ok(newest.min(most))
+    }
+
     pub async fn look_around(&self) {
         self.own.ask_again();
         for of in Harness::ALL {
@@ -441,7 +463,7 @@ impl Installer {
         if let Some(program) = self.find(of, needed) {
             return Ok(program);
         }
-        let newest = self.sources.newest(of).await?;
+        let newest = self.newest(of).await?;
         *looked = Some(Instant::now());
         if newest < needed {
             return Err(InstallError::NothingNewer(newest));
@@ -506,14 +528,21 @@ impl Installer {
             return Ok(());
         };
         if may_look && looked.is_none_or(|at| at.elapsed() >= DAY) {
-            let newest = self.sources.newest(of).await?;
+            let newest = match self.newest(of).await {
+                Err(InstallError::Held) => has,
+                newest => newest?,
+            };
             let next = next_name(of, newest);
             if newest > has && !self.all.join(&next).is_dir() {
                 self.fetch(of, newest, &next).await?;
             }
             *looked = Some(Instant::now());
         }
+        let most = self.most(of);
         for (version, next) in self.waiting(of) {
+            if most.is_some_and(|most| version > most) {
+                continue;
+            }
             let next = self.all.join(next);
             let since = std::fs::metadata(&next).and_then(|about| about.modified());
             let waited = since.ok().and_then(|since| since.elapsed().ok());
@@ -1031,6 +1060,48 @@ mod tests {
         drop(running);
         installer.keep_only(&[CODEX].into()).await;
         assert_eq!(bench.folders(), ["codex-0.201.0"]);
+    }
+
+    #[tokio::test]
+    async fn one_that_doesnt_work_with_meh_isnt_taken() {
+        let bench = Bench::new().await;
+        let installer = &bench.installer;
+        let hold = |most: Version| installer.take_at_most([(CODEX, most)].into());
+        *bench.npm.newest.lock().unwrap() = NEWER;
+
+        hold(NEW);
+        assert_eq!(bench.need(oldest(CODEX)).await.version, Some(NEW));
+        *installer.codex_turn.lock().await = None;
+        installer.update(CODEX, true, true).await.unwrap();
+        assert_eq!(bench.folders(), ["codex-0.200.0"]);
+
+        installer.take_at_most(BTreeMap::new());
+        *installer.codex_turn.lock().await = None;
+        installer.update(CODEX, true, false).await.unwrap();
+        hold(NEW);
+        installer.update(CODEX, true, true).await.unwrap();
+        assert_eq!(bench.folders(), ["codex-0.200.0", "next-codex-0.201.0"]);
+
+        hold(Version::new(0, 1, 0));
+        installer.update(CODEX, true, true).await.unwrap();
+        assert_eq!(bench.need(oldest(CODEX)).await.version, Some(NEWER));
+    }
+
+    #[tokio::test]
+    async fn antigravity_can_only_wait_for_a_newer_one() {
+        let bench = Bench::new().await;
+        let of = Harness::Antigravity;
+        let most = BTreeMap::from([(of, oldest(of))]);
+        bench.installer.take_at_most(most.clone());
+        let held = bench.installer.need(of, oldest(of)).await.unwrap_err();
+        assert_eq!(held.to_string(), "the newest one doesn't work with meh yet");
+
+        bench.installer.take_at_most(BTreeMap::new());
+        drop(bench.installer.need(of, oldest(of)).await.unwrap());
+        bench.installer.take_at_most(most);
+        *bench.installer.antigravity_turn.lock().await = None;
+        bench.installer.update(of, true, true).await.unwrap();
+        assert_eq!(bench.folders(), ["antigravity-1.5.99"]);
     }
 
     #[tokio::test]

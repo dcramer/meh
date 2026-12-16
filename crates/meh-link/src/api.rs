@@ -525,6 +525,9 @@ pub enum What {
     Release {
         release: String,
     },
+    Notice {
+        notice: String,
+    },
     Lend {
         lent: Lent,
     },

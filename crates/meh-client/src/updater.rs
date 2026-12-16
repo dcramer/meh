@@ -1,5 +1,8 @@
 use crate::{prefs::Folder, without_window};
-use meh_link::release::{Feed, KEYS, ReleaseError, Version};
+use meh_link::{
+    notice::Notices,
+    release::{Feed, KEYS, ReleaseError, Version},
+};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -100,6 +103,7 @@ pub struct Updater {
     program: PathBuf,
     place: Place,
     downloads: PathBuf,
+    notices: Notices,
     feed: Feed,
     keys: &'static str,
 }
@@ -111,10 +115,14 @@ impl Updater {
             place: Place::of(&program),
             program,
             downloads: folder.0.join("updates"),
+            notices: Notices::new(&folder.0)?,
             feed: Feed::default(),
             keys: KEYS?,
         };
         let _ = std::fs::remove_dir_all(&updater.downloads);
+        if let Some(notice) = updater.notices.kept() {
+            notice.apply_to_reports();
+        }
         Some(updater)
     }
 
@@ -130,8 +138,10 @@ impl Updater {
     }
 
     pub async fn newer(&self) -> Result<Option<Version>> {
-        let latest = self.feed.latest().await?;
-        Ok(Some(latest).filter(|latest| *latest > Version::own()))
+        let notice = self.notices.look().await?;
+        notice.apply_to_reports();
+        let offered = notice.version;
+        Ok(Some(offered).filter(|offered| *offered > Version::own()))
     }
 
     pub async fn prepare(&self, version: Version) -> Result<Prepared> {

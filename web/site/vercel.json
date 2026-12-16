@@ -8,8 +8,8 @@
       "permanent": false
     },
     {
-      "source": "/releases/latest",
-      "destination": "https://github.com/dcramer/meh/releases/latest/download/latest",
+      "source": "/releases/notice",
+      "destination": "https://github.com/dcramer/meh/releases/download/notice/notice",
       "permanent": false
     },
     {

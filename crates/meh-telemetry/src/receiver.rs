@@ -3,9 +3,35 @@ use sentry::{
     transports::{DefaultTransportFactory, ReqwestHttpTransportOptions},
     types::Dsn,
 };
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
+
+static OURS: RwLock<Ours> = RwLock::new(Ours::BuiltIn);
 
 const BUILT_IN: Option<&str> = option_env!("MEH_SENTRY_DSN");
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Ours {
+    #[default]
+    BuiltIn,
+    Nowhere,
+    At(String),
+}
+
+impl Ours {
+    pub(crate) fn follow(self) {
+        if let Ok(mut ours) = OURS.write() {
+            *ours = self;
+        }
+    }
+
+    fn instead_of(&self, built_in: Dsn) -> Option<Dsn> {
+        match self {
+            Self::BuiltIn => Some(built_in),
+            Self::Nowhere => None,
+            Self::At(dsn) => dsn.parse().ok(),
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Setting {
@@ -21,13 +47,17 @@ impl Setting {
         }
         match &self.dsn {
             Some(dsn) => Some(Receiver::new(dsn.trim().parse().ok()?, self.full)),
-            None => Some(Receiver::new(built_in()?, false)),
+            None => Some(Receiver::new(ours()?, false)),
         }
     }
 }
 
 pub fn is_built_in() -> bool {
-    built_in().is_some()
+    ours().is_some()
+}
+
+fn ours() -> Option<Dsn> {
+    OURS.read().ok()?.instead_of(built_in()?)
 }
 
 fn built_in() -> Option<Dsn> {
@@ -54,10 +84,11 @@ pub struct Receiver {
 
 impl Receiver {
     fn new(dsn: Dsn, full: bool) -> Self {
-        let ours = built_in()
-            .is_some_and(|ours| (ours.host(), ours.project_id()) == (dsn.host(), dsn.project_id()));
+        let place = |dsn: &Dsn| (dsn.host().to_owned(), dsn.project_id().to_string());
+        let mut all_ours = built_in().into_iter().chain(ours());
+        let is_ours = all_ours.any(|ours| place(&ours) == place(&dsn));
         Self {
-            full: full && !ours,
+            full: full && !is_ours,
             dsn,
         }
     }
@@ -138,6 +169,30 @@ mod tests {
             full: false,
         };
         assert_eq!(garbled.receiver(), None);
+    }
+
+    #[test]
+    fn our_own_address_can_change_or_go_away() {
+        let built_in = || "https://a@one.example.com/1".parse::<Dsn>().unwrap();
+        let goes_to = |ours: Ours| Some(ours.instead_of(built_in())?.host().to_owned());
+        assert_eq!(goes_to(Ours::BuiltIn).as_deref(), Some("one.example.com"));
+        let another = Ours::At("https://b@two.example.com/2".into());
+        assert_eq!(goes_to(another).as_deref(), Some("two.example.com"));
+        assert_eq!(goes_to(Ours::Nowhere), None);
+        assert_eq!(goes_to(Ours::At("two.example.com".into())), None);
+    }
+
+    #[test]
+    fn a_copy_without_an_address_is_never_given_one() {
+        assert_eq!(built_in(), None, "tests are built without one");
+        Ours::At("https://b@two.example.com/2".into()).follow();
+        assert!(!is_built_in());
+        let yes = Setting {
+            share: true,
+            ..Setting::default()
+        };
+        assert_eq!(yes.receiver(), None);
+        Ours::BuiltIn.follow();
     }
 
     #[test]

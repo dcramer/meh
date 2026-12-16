@@ -122,6 +122,7 @@ struct Core {
     signing_in: HashMap<(DeviceId, ConnectorId), sign_in::Attempt>,
     moving: Moving,
     is_proven: bool,
+    notice: Option<String>,
     next: u64,
 }
 
@@ -189,6 +190,12 @@ impl Core {
         let (reply, wait) = oneshot::channel();
         link.pending.insert(id, reply);
         Ok(wait)
+    }
+
+    fn pass_on(&mut self, worker: DeviceId) {
+        if let Some(notice) = self.notice.clone() {
+            let _ = self.send(worker, None, What::Notice { notice });
+        }
     }
 
     fn offer_release(&mut self, worker: DeviceId) {
@@ -293,6 +300,7 @@ impl Gateway {
             signing_in: HashMap::new(),
             moving: Moving::No,
             is_proven: false,
+            notice: None,
             next: 0,
         };
         let (news, _) = broadcast::channel(1024);
@@ -857,11 +865,20 @@ impl Gateway {
         core.links.insert(worker, link);
         let state = Box::new(core.index.state.clone());
         let _ = core.send(worker, None, What::State { state });
+        core.pass_on(worker);
         if core.is_proven {
             core.offer_release(worker);
         }
         core.lend();
         (id, received)
+    }
+
+    pub fn pass_on(&self, notice: String) {
+        let mut core = self.core();
+        core.notice = Some(notice);
+        for worker in core.links.keys().copied().collect::<Vec<_>>() {
+            core.pass_on(worker);
+        }
     }
 
     pub fn offer_release(&self) {

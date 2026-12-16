@@ -185,4 +185,4 @@ jobs:
           rm "$key"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
             --title "meh ${GITHUB_REF_NAME#v}" --generate-notes \
-            out/install out/latest "out/${GITHUB_REF_NAME#v}"/*
+            out/install "out/${GITHUB_REF_NAME#v}"/*

@@ -73,16 +73,26 @@ impl Hub {
         let Some(updater) = self.updates.updater.clone() else {
             return;
         };
-        if let Standing::Getting(_) | Standing::Ready(_) = self.updates.standing {
-            return;
+        let ready = match self.updates.standing {
+            Standing::Getting(_) => return,
+            Standing::Ready(version) => Some(version),
+            _ => None,
+        };
+        if ready.is_none() {
+            self.updates.standing = Standing::Looking;
+            cx.notify();
         }
-        self.updates.standing = Standing::Looking;
-        cx.notify();
         let network = self.runtime();
         self.updates.work = Some(cx.spawn(async move |hub, cx| {
             let looking = updater.clone();
             let found = network.spawn(async move { looking.newer().await }).await;
             let found = found.unwrap_or(Err(UpdateError::Stopped));
+            if let Some(ready) = ready {
+                if is_still_right(ready, &found) {
+                    return;
+                }
+                let _ = hub.update(cx, |hub, _| hub.updates.prepared = None);
+            }
             let automatic = hub.read_with(cx, |hub, _| !hub.prefs.no_updates);
             let gets_it = asked || automatic.unwrap_or(false);
             let standing = match found {
@@ -174,6 +184,11 @@ impl Hub {
     }
 }
 
+fn is_still_right(ready: Version, found: &Result<Option<Version>, UpdateError>) -> bool {
+    let offered = found.as_ref().ok();
+    offered.is_none_or(|offered| *offered == Some(ready))
+}
+
 impl Standing {
     fn words(&self) -> String {
         match self {
@@ -223,5 +238,19 @@ impl Shell {
             .child(div().min_w_0().child(standing.words()))
             .children(button)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{UpdateError, Version, is_still_right};
+
+    #[test]
+    fn a_version_thats_withdrawn_isnt_started() {
+        let ready = Version::new(0, 4, 2);
+        assert!(is_still_right(ready, &Ok(Some(ready))));
+        assert!(is_still_right(ready, &Err(UpdateError::Stopped)));
+        assert!(!is_still_right(ready, &Ok(None)));
+        assert!(!is_still_right(ready, &Ok(Some(Version::new(0, 4, 3)))));
     }
 }

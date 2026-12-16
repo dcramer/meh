@@ -49,10 +49,14 @@ main() {
   trap 'rm -rf "$folder"' EXIT
   trap 'exit 1' INT TERM
 
-  get "$RELEASES/latest" "$folder/latest"
-  version=$(tr -d '[:space:]' < "$folder/latest")
+  printf -- '-----BEGIN PUBLIC KEY-----\n%s\n-----END PUBLIC KEY-----\n' "$KEY" | fold -w 64 > "$folder/key.pem"
+  get "$RELEASES/notice" "$folder/notice"
+  sed '$d' "$folder/notice" > "$folder/said"
+  sed -n '$s/^signed //p' "$folder/notice" | openssl base64 -d -A > "$folder/said.sig"
+  is_signed "$folder/said" "$folder/said.sig" || fail "couldn't tell which version is on offer, so nothing was installed"
+  version=$(sed -n '1{/^meh notice /!q;}; s/^version //p' "$folder/said")
   case "$version" in
-    '' | *[!0-9.]*) fail "couldn't tell what the latest version is" ;;
+    '' | *[!0-9.]*) fail "couldn't tell which version is on offer, so nothing was installed" ;;
   esac
   what=mehd
   file="mehd-$system-$chip"
@@ -65,9 +69,7 @@ main() {
   get "$RELEASES/$version/release.txt.sig" "$folder/release.txt.sig"
   get "$RELEASES/$version/$file" "$folder/download"
 
-  printf -- '-----BEGIN PUBLIC KEY-----\n%s\n-----END PUBLIC KEY-----\n' "$KEY" | fold -w 64 > "$folder/key.pem"
-  openssl dgst -sha256 -verify "$folder/key.pem" -signature "$folder/release.txt.sig" \
-    "$folder/release.txt" > /dev/null 2>&1 || fail "the signature is wrong, so nothing was installed"
+  is_signed "$folder/release.txt" "$folder/release.txt.sig" || fail "the signature is wrong, so nothing was installed"
   [ "$(head -n 1 "$folder/release.txt")" = "mehd $version" ] || fail "the release isn't $version, so nothing was installed"
   expected=$(awk -v file="$file" '$2 == file { print $1 }' "$folder/release.txt")
   [ -n "$expected" ] || fail "$what $version isn't made for $name $shown"
@@ -138,6 +140,10 @@ need() {
     fi
   done
   fail "this needs $1. Install it, then run this again"
+}
+
+is_signed() {
+  openssl dgst -sha256 -verify "$folder/key.pem" -signature "$2" "$1" > /dev/null 2>&1
 }
 
 checksum() {

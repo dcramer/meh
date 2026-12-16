@@ -210,6 +210,7 @@ impl Desk {
                 chunk: TerminalChunk { at, bytes },
             });
         });
+        let updates = Updates::new(&home);
         let inner = Inner {
             own,
             home,
@@ -217,7 +218,7 @@ impl Desk {
             connectors: Connectors::new(worker.clone()),
             worker,
             launcher,
-            updates: Updates::default(),
+            updates,
             lent: Mutex::default(),
             held,
             reports,
@@ -1545,6 +1546,10 @@ impl Session {
                 if let Ok(version) = release.parse() {
                     desk.updates().want(version);
                 }
+                Ok(Value::Null)
+            }
+            What::Notice { notice } => {
+                desk.updates().take_notice(&notice).map_err(say)?;
                 Ok(Value::Null)
             }
             What::Lend { lent } => {

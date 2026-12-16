@@ -17,6 +17,7 @@ use crate::{
 use meh_link::{
     client::{Client, Paired},
     keys::DeviceKey,
+    notice::Notice,
     pairing::Code,
     shared::Op,
 };
@@ -86,6 +87,21 @@ impl Daemon {
 
         let updates = desk.updates().clone();
         trial::tidy(&home);
+        let (told, passing_on) = (installer.clone(), gateway.clone());
+        let mut notice = updates.notice();
+        let heed = move |notice: Option<Notice>| {
+            let Some(notice) = notice else { return };
+            told.take_at_most(notice.newest_agents);
+            if let Some(gateway) = &passing_on {
+                gateway.pass_on(notice.text);
+            }
+        };
+        heed(notice.borrow_and_update().clone());
+        tokio::spawn(async move {
+            while notice.changed().await.is_ok() {
+                heed(notice.borrow_and_update().clone());
+            }
+        });
         match (&config.role, &gateway) {
             (
                 Role::Gateway {

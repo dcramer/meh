@@ -35,7 +35,9 @@ Every device reports to its own `localhost`, so run it on the one you're looking
 
 There's one address for everything (DG6): meh's Sentry, or the one in Settings. The gateway keeps
 it, and every client and device uses it. No environment variable and no file on a device changes
-that. meh's own is `MEH_SENTRY_DSN` while building. A copy built without it never asks.
+that. meh's own is `MEH_SENTRY_DSN` while building. A copy built without it never asks. The signed
+[notice](../README.md#changing-something-without-a-release) on meh.tools can move meh's own address or
+take it away, but can't give one to a copy that was built without.
 
 `MEH_LOG` is how much goes in the log: `error`, `warn`, `info`, `debug` or `trace`.
 

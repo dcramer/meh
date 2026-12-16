@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { appendFile, chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +14,7 @@ const MEHD = `mehd-${SYSTEM}-${CHIP}`;
 const APP = `meh-linux-${CHIP}.tar.gz`;
 const linux = { skip: SYSTEM !== "linux" && "the app's archive is for Linux" };
 
-let folder, release, home, server;
+let folder, release, home, server, key;
 
 const writeProgram = async (at, does) => {
   await writeFile(at, `#!/bin/sh\n${does}\n`);
@@ -34,7 +34,7 @@ const install = (...asked) =>
   });
 
 const signed = async () => {
-  const [version] = (await readFile(join(release, "latest"), "utf8")).split("\n");
+  const [, version] = (await readFile(join(release, "notice"), "utf8")).match(/^version (.*)$/m);
   return join(release, version);
 };
 
@@ -62,7 +62,7 @@ beforeEach(async () => {
   await writeProgram(join(own, "meh/meh-app"), "echo the app");
   await writeFile(join(own, "meh/meh.png"), "a moon");
   execFileSync("tar", ["-czf", join(built, APP), "-C", own, "meh"]);
-  const key = join(own, "key.pem");
+  key = join(own, "key.pem");
   execFileSync("openssl", ["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", key]);
   const programs = [MEHD, APP].map((name) => join(built, name));
   execFileSync(join(SCRIPTS, "release.sh"), [key, release, ...programs]);
@@ -135,6 +135,59 @@ test("a release needs two real keys, and one of them signs it", async () => {
     const { ok, said } = check(keys, key);
     assert.ok(!ok, keys);
     assert.match(said, why);
+  }
+});
+
+const giveNotice = async (says, version = "", by = key) => {
+  const from = join(await mkdtemp(join(folder, "notice-")), "notice.txt");
+  await writeFile(from, says);
+  const { status, stderr } = spawnSync(
+    join(SCRIPTS, "release.sh"),
+    ["--notice", by, join(release, "notice"), from, ...(version ? [version] : [])],
+    { encoding: "utf8" },
+  );
+  return { ok: status === 0, said: stderr };
+};
+
+test("a release that's withdrawn isn't installed any more", async () => {
+  await rename(await signed(), join(release, "0.0.1"));
+  assert.ok((await giveNotice("version 0.0.1\n")).ok);
+  const { said } = await install();
+  assert.match(said, /downloading mehd 0\.0\.1 /);
+});
+
+test("the version on offer isn't believed from anyone else", async () => {
+  const notice = join(release, "notice");
+  const right = await readFile(notice, "utf8");
+  await writeFile(notice, right.replace(/^version .*$/m, "version 0.0.1"));
+  const changed = await install();
+  const { key: another } = await makeKey("another");
+  assert.ok((await giveNotice("version latest\n", "0.0.1", another)).ok);
+  const signedByAnother = await install();
+  for (const { ok, said } of [changed, signedByAnother]) {
+    assert.ok(!ok);
+    assert.match(said, /couldn't tell which version is on offer, so nothing was installed/);
+  }
+  assert.deepEqual(await readdir(home), []);
+});
+
+test("a notice that meh wouldn't understand isn't signed", async () => {
+  const everything = [
+    "version 0.2.0",
+    "agent claude_code 2.1.300",
+    "agent codex 0.200.3",
+    "agent antigravity 1.5.40",
+    "reports https://abc@o1.ingest.sentry.io/2",
+  ];
+  assert.deepEqual(await giveNotice(`${everything.join("\n")}\n`), { ok: true, said: "" });
+  assert.ok((await giveNotice("version 0.2.0\nreports none\n")).ok);
+  const wrong = ["agent claude 2.1.300", "agent codex", "reports http://abc@example.com/2", "run something"];
+  for (const says of [...wrong.map((line) => `version 0.2.0\n${line}\n`), "", "version latest\n", "version soon\n", "version 0.2.0\nversoin 0.3.0\n"]) {
+    const before = await readFile(join(release, "notice"), "utf8");
+    const { ok, said } = await giveNotice(says);
+    assert.ok(!ok, says);
+    assert.match(said, /which version is on offer|wouldn't understand/);
+    assert.equal(await readFile(join(release, "notice"), "utf8"), before);
   }
 });
 

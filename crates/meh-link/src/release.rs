@@ -126,10 +126,9 @@ impl Default for Feed {
 }
 
 impl Feed {
-    pub async fn latest(&self) -> Result<Version, ReleaseError> {
-        let latest = fetch(&format!("{}/latest", self.0)).await?;
-        let latest = String::from_utf8_lossy(&latest);
-        latest.parse().map_err(|()| ReleaseError::Unreadable)
+    pub async fn notice(&self) -> Result<String, ReleaseError> {
+        let notice = fetch(&format!("{}/notice", self.0)).await?;
+        String::from_utf8(notice).map_err(|_| ReleaseError::Unreadable)
     }
 
     pub async fn get(
@@ -216,7 +215,7 @@ pub async fn download(url: &str, sum: &str, to: &Path) -> Result<(), FetchError>
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use aws_lc_rs::{
         rand::SystemRandom,
@@ -224,13 +223,28 @@ mod tests {
     };
     use tokio::io::AsyncReadExt;
 
+    pub(crate) struct Signer(EcdsaKeyPair);
+
+    impl Signer {
+        pub(crate) fn new() -> Self {
+            let kind = &ECDSA_P256_SHA256_ASN1_SIGNING;
+            let pair = EcdsaKeyPair::generate_pkcs8(kind, &SystemRandom::new()).unwrap();
+            Self(EcdsaKeyPair::from_pkcs8(kind, pair.as_ref()).unwrap())
+        }
+
+        pub(crate) fn public(&self) -> String {
+            STANDARD.encode(self.0.public_key().as_ref())
+        }
+
+        pub(crate) fn sign(&self, text: &[u8]) -> Vec<u8> {
+            let signature = self.0.sign(&SystemRandom::new(), text).unwrap();
+            signature.as_ref().to_vec()
+        }
+    }
+
     fn sign(text: &[u8]) -> (String, Vec<u8>) {
-        let random = SystemRandom::new();
-        let pair = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &random).unwrap();
-        let pair =
-            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pair.as_ref()).unwrap();
-        let signature = pair.sign(&random, text).unwrap().as_ref().to_vec();
-        (STANDARD.encode(pair.public_key().as_ref()), signature)
+        let signer = Signer::new();
+        (signer.public(), signer.sign(text))
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use crate::{Receiver, Setting, clean};
+use crate::{Ours, Receiver, Setting, clean};
 use sentry::{Envelope, Transport, types::Dsn};
 use serde_json::Value;
 use std::{
@@ -13,6 +13,7 @@ pub(crate) const NOWHERE: &str = "https://meh@localhost/0";
 #[derive(Default)]
 pub(crate) struct Outbox {
     to: RwLock<Option<To>>,
+    setting: RwLock<Setting>,
 }
 
 struct To {
@@ -23,6 +24,14 @@ struct To {
 pub fn follow(setting: &Setting) {
     if let Some(outbox) = OUTBOX.get() {
         outbox.follow(setting);
+    }
+}
+
+pub fn follow_ours(ours: Ours) {
+    ours.follow();
+    if let Some(outbox) = OUTBOX.get() {
+        let setting = outbox.setting.read().map(|setting| setting.clone());
+        outbox.follow(&setting.unwrap_or_default());
     }
 }
 
@@ -52,6 +61,9 @@ impl Outbox {
 
     fn follow(&self, setting: &Setting) {
         let receiver = setting.receiver();
+        if let Ok(mut held) = self.setting.write() {
+            held.clone_from(setting);
+        }
         let Ok(mut to) = self.to.write() else { return };
         if to.as_ref().map(|to| &to.receiver) == receiver.as_ref() {
             return;

@@ -5,6 +5,7 @@ use crate::{
 };
 use meh_link::{
     api::NewVersion,
+    notice::{Notice, Notices},
     release::{Feed, KEYS, LOOK, ReleaseError, Version},
 };
 use std::{
@@ -49,6 +50,8 @@ pub struct Updates {
     reached: watch::Sender<bool>,
     proven: watch::Sender<bool>,
     decides: watch::Sender<bool>,
+    notice: watch::Sender<Option<Notice>>,
+    notices: Option<Notices>,
     feed: Feed,
 }
 
@@ -65,12 +68,63 @@ impl Default for Updates {
             reached: watch::Sender::new(false),
             proven: watch::Sender::new(false),
             decides: watch::Sender::new(false),
+            notice: watch::Sender::new(None),
+            notices: None,
             feed: Feed::default(),
         }
     }
 }
 
 impl Updates {
+    pub fn new(home: &Home) -> Self {
+        let updates = Self {
+            notices: Notices::new(&home.0),
+            ..Self::default()
+        };
+        if let Some(kept) = updates.notices.as_ref().and_then(Notices::kept) {
+            updates.heed(kept);
+        }
+        updates
+    }
+
+    fn heed(&self, notice: Notice) {
+        notice.apply_to_reports();
+        self.notice.send_if_modified(|now| {
+            let is_new = now.as_ref() != Some(&notice);
+            *now = Some(notice);
+            is_new
+        });
+    }
+
+    pub fn notice(&self) -> watch::Receiver<Option<Notice>> {
+        self.notice.subscribe()
+    }
+
+    pub fn take_notice(&self, text: &str) -> Result<(), ReleaseError> {
+        if let Some(notices) = &self.notices {
+            self.heed(notices.take(text)?);
+        }
+        Ok(())
+    }
+
+    fn offer(&self, version: Version) {
+        let offered = Some(version).filter(|version| *version > Version::own());
+        self.wanted.send_if_modified(|wanted| {
+            let is_new = *wanted != offered;
+            *wanted = offered;
+            is_new
+        });
+    }
+
+    async fn look_for_notice(&self) -> Result<(), ReleaseError> {
+        if let Some(notices) = &self.notices {
+            let notice = notices.look().await?;
+            self.offer(notice.version);
+            self.heed(notice);
+        }
+        Ok(())
+    }
+
     pub fn want(&self, version: Version) {
         self.wanted.send_if_modified(|wanted| {
             let newer = version > wanted.unwrap_or(Version::own());
@@ -106,23 +160,20 @@ impl Updates {
 
     pub async fn look_now(&self) -> Result<Option<Version>, String> {
         if *self.decides.borrow() {
-            let latest = self.feed.latest().await;
-            self.want(latest.map_err(|error| format!("Couldn't look for updates: {error}"))?);
+            let looked = self.look_for_notice().await;
+            looked.map_err(|error| format!("Couldn't look for updates: {error}"))?;
         }
         Ok(*self.wanted.borrow())
     }
 
     pub async fn look(self) {
-        if KEYS.is_none() {
+        if self.notices.is_none() {
             return;
         }
         self.decides.send_replace(true);
         loop {
-            match self.feed.latest().await {
-                Ok(version) => self.want(version),
-                Err(error) => {
-                    tracing::warn!("exception.message" = %error, "couldn't look for updates");
-                }
+            if let Err(error) = self.look_for_notice().await {
+                tracing::warn!("exception.message" = %error, "couldn't look for updates");
             }
             tokio::time::sleep(LOOK.mul_f32(rand::random_range(0.8..1.2))).await;
         }
@@ -137,6 +188,9 @@ impl Updates {
         let mut since: Option<(Instant, u64)> = None;
         loop {
             let Some(version) = *wanted.borrow_and_update() else {
+                since = None;
+                self.now.send_replace(false);
+                desk.set_info(|info| info.update = None);
                 if wanted.changed().await.is_err() {
                     return std::future::pending().await;
                 }
@@ -294,6 +348,18 @@ mod tests {
         assert!(updates.now().is_err(), "this one isn't proven yet");
         updates.proven.send_replace(true);
         assert_eq!(updates.now(), Ok(()));
+    }
+
+    #[test]
+    fn a_withdrawn_version_isnt_wanted_any_more() {
+        let updates = Updates::default();
+        let wanted = || *updates.wanted.borrow();
+        updates.offer(version("99.1.0"));
+        assert_eq!(wanted(), Some(version("99.1.0")));
+        updates.offer(version("99.0.0"));
+        assert_eq!(wanted(), Some(version("99.0.0")));
+        updates.offer(Version::own());
+        assert_eq!(wanted(), None);
     }
 
     #[tokio::test]

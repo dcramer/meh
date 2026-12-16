@@ -1,6 +1,7 @@
 pub mod api;
 pub mod client;
 pub mod keys;
+pub mod notice;
 pub mod pairing;
 pub mod place;
 pub mod release;

@@ -18,8 +18,22 @@ check() {
     { echo "the private key belongs to none of these, so nothing would accept the release" >&2; exit 1; }
 }
 
+notice() {
+  says=$(sed "s/^version latest$/version ${4:-}/" "$3")
+  printf '%s\n' "$says" | grep -qxE 'version [0-9]+\.[0-9]+\.[0-9]+' ||
+    { echo "$3 has to say which version is on offer" >&2; exit 1; }
+  number='[0-9]+\.[0-9]+\.[0-9]+'
+  wrong=$(printf '%s\n' "$says" | grep -vxE -e "version $number" \
+    -e "agent (claude_code|codex|antigravity) $number" -e 'reports (none|https://[^ /@]+@[^ /@]+/[0-9]+)' || true)
+  [ -z "$wrong" ] || { echo "meh wouldn't understand: $wrong" >&2; exit 1; }
+  printf 'meh notice %s\n%s\n' "$(date +%s)" "$says" > "$2"
+  signature=$(openssl dgst -sha256 -sign "$1" "$2" | openssl base64 -A)
+  echo "signed $signature" >> "$2"
+}
+
 case "${1:-}" in
   --public) public "$2"; exit ;;
+  --notice) shift; notice "$@"; exit ;;
   --check) check "$2" "${3:-}"; exit ;;
 esac
 
@@ -45,5 +59,5 @@ for program in "$@"; do
 done
 openssl dgst -sha256 -sign "$key" -out "$list.sig" "$list"
 sed "s|@KEY@|$(public "$key")|" "$here/install.sh" > "$to/install"
-echo "$version" > "$to/latest"
+notice "$key" "$to/notice" "$here/notice.txt" "$version"
 echo "$to has mehd $version"

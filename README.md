@@ -105,11 +105,34 @@ push a tag:
 git tag v0.2.0 && git push origin main v0.2.0
 ```
 
-That drafts a release. Publish it on GitHub and it's out: the site's install command and
-downloads use the latest one, and gateways and apps update to it by themselves. To only try the
-builds, run the workflow by hand: `gh workflow run release.yml`.
+That drafts a release. Publish it on GitHub and it's out: [another workflow](.github/workflows/notice.yml)
+puts its version on meh.tools, and gateways and apps update to it by themselves. To only try the
+builds, run the first one by hand: `gh workflow run release.yml`.
 
-It needs this once:
+### Changing something without a release
+
+Every gateway and app reads one small signed file, `meh.tools/releases/notice`, every 6 hours.
+[`scripts/notice.txt`](scripts/notice.txt) is what it says:
+
+| Line | |
+| --- | --- |
+| `version latest` | The version on offer: the latest release, or one such as `0.2.0` |
+| `agent codex 0.200.3` | The newest version meh installs of an agent: `claude_code`, `codex` or `antigravity` |
+| `reports none` | Where reports go instead of the address that was built in. Or a DSN |
+
+Change it, push it, and run `gh workflow run notice.yml`.
+
+- **To withdraw a release,** put the version before it in the `version` line. Who has the new one
+  keeps it, so fix it in a newer one, and then write `latest` again.
+- **An agent's line** doesn't touch the agents people installed themselves, and nobody goes back to
+  an older one. Leave it out once the agent is fixed.
+- **Nothing else belongs in there.** It chooses between things a release already allows, or holds one
+  back. It never says what to run, where to download it or whose signature counts, and it can't turn
+  reports on.
+
+### Before the first one
+
+Releasing needs this once:
 
 1. Two keys. mehd and the app only update to what one of them signed, and only their public halves go
    in the programs. GitHub signs with the first. The spare is for when the first is lost or stolen.
@@ -146,7 +169,7 @@ installed again.
 
 Windows also warns about programs it doesn't know. Signing the installer isn't set up.
 
-Before the first release:
+And before anybody uses it:
 
 - Try what nobody has seen working yet: the macOS app, mehd on macOS and on ARM, the Windows
   installer, mehd as a systemd or launchd service, a profile with a valid API key, and a thread

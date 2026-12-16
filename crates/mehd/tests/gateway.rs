@@ -665,6 +665,27 @@ async fn a_gateway_offers_its_version_once_that_is_proven() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn workers_get_the_notice_their_gateway_has() {
+    let net = Net::new().await;
+    let early = net.join("gpu-01", DeviceKind::Computer).await;
+    let early_orders = early.stream::<Value>("/link/orders").await.unwrap();
+    net.gateway.pass_on("meh notice 20".to_owned());
+    let late = net.join("gpu-02", DeviceKind::Computer).await;
+    let late_orders = late.stream::<Value>("/link/orders").await.unwrap();
+    for mut orders in [early_orders, late_orders] {
+        let told = soon(async {
+            loop {
+                let order = orders.next().await.unwrap();
+                if order["what"] == "notice" {
+                    return order["notice"].clone();
+                }
+            }
+        });
+        assert_eq!(told.await, "meh notice 20");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_removed_computer_can_join_again() {
     let net = Net::new().await;
     let home = Home(net.dir.join("again"));
