@@ -1,4 +1,7 @@
-running() { pgrep -x -u "$(id -u)" mehd > /dev/null; }
+running() {
+  pid=$(cat "${MEH_HOME:-$HOME/.meh}/run/mehd.pid" 2> /dev/null) || return 1
+  [ -n "$pid" ] && [ "$(cat "/proc/$pid/comm" 2> /dev/null)" = mehd ]
+}
 
 ordered() { echo "$1" | sed 's/+.*//; s/-/~/'; }
 

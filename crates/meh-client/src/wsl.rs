@@ -220,11 +220,38 @@ mod tests {
 
     #[test]
     #[cfg(target_os = "linux")]
+    fn only_the_mehd_of_this_home_counts_as_running() {
+        let home = new_home();
+        let own = home.join(".local/bin/mehd");
+        write_program(&own, "echo meh 0.8.0");
+        let program = home.join("elsewhere/mehd");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        let mut copy = Command::new("cp");
+        let copied = copy.arg("/bin/sleep").arg(&program).status().unwrap();
+        assert!(copied.success());
+        let mut another = Command::new(&program).arg("60").spawn().unwrap();
+        let is_running = || {
+            let said = run_in(&home, "wants", "-", "0.9.0").stdout;
+            said.is_empty()
+        };
+        assert!(!is_running());
+
+        let pid = home.join(".meh/run/mehd.pid");
+        std::fs::create_dir_all(pid.parent().unwrap()).unwrap();
+        std::fs::write(&pid, std::process::id().to_string()).unwrap();
+        assert!(!is_running());
+        std::fs::write(&pid, another.id().to_string()).unwrap();
+        assert!(is_running());
+
+        another.kill().unwrap();
+        another.wait().unwrap();
+        assert!(!is_running());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
     fn the_apps_mehd_goes_where_there_is_none_or_an_older_one() {
-        let running = Command::new("pgrep").args(["-x", "mehd"]).output();
-        if running.is_ok_and(|output| output.status.success()) {
-            return;
-        }
         let home = new_home();
         std::fs::create_dir_all(home.join(".local/bin")).unwrap();
         let said = |output: Output| String::from_utf8(output.stdout).unwrap();
