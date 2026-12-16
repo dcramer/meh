@@ -2,7 +2,7 @@
 // nobody. It stands in for agents/claude.mjs, and for the claude program itself.
 
 import { createInterface } from 'node:readline';
-import { fix, kind, long, sleep, title } from './pretend.mjs';
+import { fix, kind, long, picture, sleep, title } from './pretend.mjs';
 
 if (process.argv.includes('--version')) {
   console.log('2.1.0 (Claude Code)');
@@ -50,6 +50,15 @@ async function turn(thread, words) {
     for (const text of long) {
       await step('Read', { file_path: 'calc.py' }, 'def add(a, b):\n    return a - b\n', 100);
       await say(text);
+    }
+    return end();
+  }
+  if (what === 'huge') {
+    for (let at = 1; at <= 300; at++) {
+      const data = at % 5 ? null : picture(at / 5);
+      const seen = data && [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data } }];
+      await step('Read', { file_path: data ? `screen-${at}.png` : `part-${at}.py` }, seen ?? 'x = 1\n'.repeat(40), 5);
+      if (at % 5 === 0) await say(`That was part ${at}.`);
     }
     return end();
   }

@@ -33,8 +33,12 @@ What you type decides what the pretend agents do:
 | none of these | Claude asks a question, then edits a file. Codex only edits |
 | `quick` | One sentence |
 | `long` | Headings, lists, code and a table, enough to scroll |
+| `huge` | Hundreds of steps and 60 pictures, for how fast it opens. From Claude only |
 | `slow` | A thread that keeps running |
 | `fail` | A turn that fails |
+
+With both signed in, either may be the one a new thread starts with. `--agents claude`
+decides it.
 
 ## Before calling a screen done
 

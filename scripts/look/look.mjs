@@ -11,7 +11,7 @@ import { createConnection, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { crc32, deflateSync } from 'node:zlib';
+import { png } from './png.mjs';
 
 const USAGE = `./dev look start            build meh and open it as someone new would
   --ready                   already set up, with a project to start threads in
@@ -35,7 +35,7 @@ Names are what's written there, or what a picture does. The start of one is enou
 "Remove#2" is the second of several. 640,120 works in place of a name.
 
 The agents are pretend ones. They ask a question and then fix a bug, unless your message
-says quick, fail, long or slow.`;
+says quick, fail, long, huge or slow.`;
 
 const here = import.meta.dirname;
 const repo = resolve(here, '../..');
@@ -228,7 +228,7 @@ async function inside({ app, mehd, size }) {
   function picture(name) {
     const file = join(pictures, `${name}.png`);
     fs.mkdirSync(pictures, { recursive: true });
-    fs.writeFileSync(file, png(fs.readFileSync(join(base, 'Xvfb_screen0'))));
+    fs.writeFileSync(file, shown(fs.readFileSync(join(base, 'Xvfb_screen0'))));
     return file;
   }
 
@@ -276,7 +276,7 @@ export function pick(spots, wanted) {
 const listed = (spots, between = ' | ') => spots.map((spot) => spot.name).filter(Boolean).join(between);
 
 /** Xvfb keeps its screen in a file, in X's own format: a header, colors, then rows. */
-function png(screen) {
+function shown(screen) {
   const [size, width, height, stride, colors] = [0, 4, 5, 12, 19].map((at) => screen.readUInt32BE(at * 4));
   const start = size + colors * 12;
   const rows = Buffer.alloc(height * (1 + width * 3));
@@ -288,23 +288,7 @@ function png(screen) {
       rows[to++] = screen[from];
     }
   }
-  const part = (kind, body) => {
-    const named = Buffer.concat([Buffer.from(kind), body]);
-    const [length, sum] = [Buffer.alloc(4), Buffer.alloc(4)];
-    length.writeUInt32BE(body.length);
-    sum.writeUInt32BE(crc32(named));
-    return Buffer.concat([length, named, sum]);
-  };
-  const head = Buffer.alloc(13);
-  head.writeUInt32BE(width, 0);
-  head.writeUInt32BE(height, 4);
-  head.set([8, 2], 8);
-  return Buffer.concat([
-    Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'),
-    part('IHDR', head),
-    part('IDAT', deflateSync(rows)),
-    part('IEND', Buffer.alloc(0)),
-  ]);
+  return png(width, height, rows);
 }
 
 // --- Outside: what ./dev look calls ------------------------------------------
