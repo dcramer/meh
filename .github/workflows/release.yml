@@ -35,11 +35,7 @@ jobs:
             echo "::error::MEH_RELEASE_KEYS isn't right: $why"
             exit 1
           fi
-      - run: npm ci && npm test
-        working-directory: web/conversation
-      - run: web/conversation/node_modules/.bin/ast-grep scan --no-ignore hidden
-      - run: node --test scripts/licenses/licenses.test.mjs scripts/install.test.mjs && node scripts/licenses/licenses.mjs --check
-      - run: cargo test --locked --workspace --exclude meh-app
+      - run: scripts/release-check.sh
 
   mehd:
     needs: check

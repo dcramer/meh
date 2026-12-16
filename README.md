@@ -98,6 +98,16 @@ macOS, a Windows installer, a `.tar.gz` for Linux, and a `.dmg` for macOS. The
 apps carry the mehd they install, so setting up a device, or WSL, downloads nothing more.
 [docs/installers.md](docs/installers.md) says what each file is and what has to stay true about them.
 
+It starts with [a few checks](scripts/release-check.sh). Run them here first, so a mistake doesn't use
+up minutes on GitHub:
+
+```
+./dev test --clean
+```
+
+That takes the last commit in a fresh clone, with an empty home folder, none of your git settings
+and only the usual programs. It downloads everything again, so it needs the network and a few minutes.
+
 To release, change `version` in [`Cargo.toml`](Cargo.toml), commit it with `Cargo.lock`, and
 push a tag:
 
