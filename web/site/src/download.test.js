@@ -32,9 +32,10 @@ test("a browser that won't say which chip", async () => {
   assert.equal(await look({ userAgent: `${MAC} Chrome/143`, userAgentData }), "mac-arm64");
 });
 
-test("every download is a file the release has", async () => {
+test("every download leads to a file the release has, or on Linux to the command", async () => {
   const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
   const { redirects } = JSON.parse(await read("../vercel.json"));
+  const setup = await read("content/docs/docs/setup.mdx");
   const packs = await read("../../../scripts/package.sh");
   const latest = "https://github.com/dcramer/meh/releases/latest/download/";
   for (const build of Object.keys(BUILDS)) {
@@ -42,6 +43,11 @@ test("every download is a file the release has", async () => {
       const builds = source.match(/^\/download\/:build\((.*)\)$/)?.[1];
       return builds?.split("|").includes(build);
     });
+    if (build.startsWith("linux")) {
+      assert.equal(destination, "/docs/setup/#on-a-linux-desktop");
+      assert.match(setup, /^## On a Linux desktop$[^#]*install \| sh -s -- --app$/m);
+      continue;
+    }
     const file = destination.replace(":build", build);
     assert.ok(file.startsWith(latest), file);
     const name = file.slice(latest.length);

@@ -31,14 +31,21 @@ again. The app does the rest.
 
 ## On a Linux desktop
 
-Unpack the app in a folder of your own, where it can [update itself](/docs/app/#new-versions), and open
-`meh-app`. It needs WebKitGTK 4.1 and Vulkan. On Ubuntu or Debian:
+This checks the app's signature, puts it in `~/.local/lib/meh` and adds it to your applications:
+
+```sh
+curl -fsSL https://meh.tools/install | sh -s -- --app
+```
+
+There's no package for apt or dnf, because the app [updates itself](/docs/app/#new-versions). It needs
+WebKitGTK 4.1 and Vulkan. On Ubuntu or Debian:
 
 ```sh
 sudo apt install libwebkit2gtk-4.1-0 libxkbcommon-x11-0 mesa-vulkan-drivers
 ```
 
-A computer that only runs agents doesn't need the app.
+To remove the app, delete that folder and `~/.local/share/applications/meh.desktop`. A computer that only
+runs agents doesn't need the app.
 
 ## Add more
 
