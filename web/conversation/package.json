@@ -2,6 +2,9 @@
   "name": "meh-conversation",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
   "scripts": {
     "build": "node build.mjs",
     "dev": "node --experimental-strip-types --no-warnings build.mjs --serve",

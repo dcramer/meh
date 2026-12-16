@@ -27,12 +27,15 @@ Antigravity, each thread in its own git worktree, on this device or any other yo
 
 ## Working on it
 
-With [Rust](https://rustup.rs) and [Node](https://nodejs.org) 22.23.4 or newer installed, this
-gets the rest, on Ubuntu, Debian or macOS. `--check` only says what's missing:
+With [rustup](https://rustup.rs) and [Node](https://nodejs.org) 24 installed, this gets the rest, on
+Ubuntu, Debian or macOS. `--check` only says what's missing:
 
 ```
 ./dev setup
 ```
+
+The exact versions are in [`rust-toolchain.toml`](rust-toolchain.toml), which rustup installs by
+itself, and [`.node-version`](.node-version), which fnm reads. The release workflow uses the same ones.
 
 Then:
 

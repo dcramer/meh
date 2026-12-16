@@ -59,30 +59,22 @@ case "$(uname -s)" in
 esac
 
 echo 'Rust'
-if has rustup; then
-  ok "$(rustc --version)"
-  if [ "$(uname -s)" = Linux ]; then
-    for target in x86_64-pc-windows-gnu "$(uname -m)-unknown-linux-musl"; do
-      if rustup target list --installed | grep -qx "$target"; then
-        ok "$target"
-      else
-        lacks "$target"
-        get rustup target add "$target"
-      fi
-    done
-  fi
-else
+rust=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+if ! has rustup; then
   lacks 'rustup. Get it from https://rustup.rs, then run this again'
+elif version=$(RUSTUP_AUTO_INSTALL=0 rustc --version 2> /dev/null); then
+  ok "$version"
+else
+  lacks "Rust $rust"
+  get rustup toolchain install --no-self-update
 fi
 
+node=$(cat .node-version)
 [ -z "$web" ] || echo 'Node'
 if [ -z "$web" ]; then
   :
-elif has node && [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 22 ]; then
+elif has node && [ "$(node -p 'process.versions.node.split(".")[0]')" = "${node%%.*}" ]; then
   ok "$(node --version)"
-  (cd web/site && node -e 'const [a, b, c] = process.versions.node.split(".").map(Number);
-    process.exit(a > 22 || (a === 22 && (b > 23 || (b === 23 && c >= 4))) ? 0 : 1)') ||
-    lacks 'Node 22.23.4 or newer, for web/site. Get it from https://nodejs.org, then run this again'
   for folder in web/conversation web/site; do
     if npm --prefix "$folder" ls > /dev/null 2>&1; then
       ok "$folder"
@@ -92,7 +84,7 @@ elif has node && [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 22 ]; 
     fi
   done
 else
-  lacks 'Node 22 or newer, for the web pages. Get it from https://nodejs.org, then run this again'
+  lacks "Node ${node%%.*}, for the web pages. Get it from https://nodejs.org, then run this again"
 fi
 
 echo
