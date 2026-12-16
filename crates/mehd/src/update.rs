@@ -5,7 +5,7 @@ use crate::{
 };
 use meh_link::{
     api::NewVersion,
-    release::{Feed, KEY, LOOK, ReleaseError, Version},
+    release::{Feed, KEYS, LOOK, ReleaseError, Version},
 };
 use std::{
     io,
@@ -100,7 +100,7 @@ impl Updates {
     }
 
     pub async fn look(self) {
-        if KEY.is_none() {
+        if KEYS.is_none() {
             return;
         }
         self.decides.send_replace(true);
@@ -116,7 +116,7 @@ impl Updates {
     }
 
     pub async fn ready(&self, home: &Home, desk: &Desk) -> Ready {
-        let Some(key) = KEY else {
+        let Some(keys) = KEYS else {
             return std::future::pending().await;
         };
         let mut wanted = self.wanted.subscribe();
@@ -149,7 +149,7 @@ impl Updates {
                     continue;
                 }
             }
-            match self.get(version, key, home).await {
+            match self.get(version, keys, home).await {
                 Ok(program) => {
                     let day = || {
                         (
@@ -195,11 +195,11 @@ impl Updates {
         }
     }
 
-    async fn get(&self, version: Version, key: &str, home: &Home) -> Result<PathBuf, UpdateError> {
+    async fn get(&self, version: Version, keys: &str, home: &Home) -> Result<PathBuf, UpdateError> {
         let folder = home.0.join("updates");
         tokio::fs::create_dir_all(&folder).await?;
         let program = folder.join(format!("mehd-{version}"));
-        self.feed.get(version, &file_name(), key, &program).await?;
+        self.feed.get(version, &file_name(), keys, &program).await?;
         tokio::fs::set_permissions(&program, PermissionsExt::from_mode(0o755)).await?;
         let output = tokio::process::Command::new(&program)
             .arg("--version")

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { appendFile, chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -107,6 +107,36 @@ for (const [name, file, asked] of [
     assert.deepEqual(await readdir(home), []);
   });
 }
+
+const makeKey = async (name) => {
+  const key = join(await mkdtemp(join(folder, "key-")), `${name}.pem`);
+  execFileSync("openssl", ["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", key]);
+  return { key, open: execFileSync(join(SCRIPTS, "release.sh"), ["--public", key], { encoding: "utf8" }) };
+};
+
+const check = (...asked) => {
+  const { status, stderr } = spawnSync(join(SCRIPTS, "release.sh"), ["--check", ...asked], { encoding: "utf8" });
+  return { ok: status === 0, said: stderr };
+};
+
+test("a release needs two real keys, and one of them signs it", async () => {
+  const [first, spare, another] = await Promise.all(["first", "spare", "another"].map(makeKey));
+  const both = `${first.open} ${spare.open}`;
+  assert.deepEqual(check(both), { ok: true, said: "" });
+  assert.deepEqual(check(`${first.open}\n${spare.open}\n`, spare.key), { ok: true, said: "" });
+  assert.deepEqual(check(both, first.key), { ok: true, said: "" });
+  for (const [keys, key, why] of [
+    ["", "", /needs two different keys/],
+    [first.open, "", /needs two different keys/],
+    [`${first.open} ${first.open}`, "", /needs two different keys/],
+    [`${first.open} ${spare.open.slice(0, -9)}`, "", /isn't a public key/],
+    [both, another.key, /belongs to none of these/],
+  ]) {
+    const { ok, said } = check(keys, key);
+    assert.ok(!ok, keys);
+    assert.match(said, why);
+  }
+});
 
 test("a changed list isn't believed", async () => {
   await appendFile(join(await signed(), "release.txt"), "changed\n");

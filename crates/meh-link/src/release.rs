@@ -6,7 +6,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{collections::BTreeMap, fmt, io, path::Path, str::FromStr, time::Duration};
 use tokio::io::AsyncWriteExt;
 
-pub const KEY: Option<&str> = option_env!("MEH_RELEASE_KEY");
+pub const KEYS: Option<&str> = option_env!("MEH_RELEASE_KEYS");
 const RELEASES: &str = "https://meh.tools/releases";
 pub const LOOK: Duration = Duration::from_secs(6 * 60 * 60);
 
@@ -68,7 +68,7 @@ pub enum FetchError {
 pub enum ReleaseError {
     #[error(transparent)]
     Fetch(#[from] FetchError),
-    #[error("the release isn't signed with meh's key, so it wasn't used")]
+    #[error("the release isn't signed with a key of meh's, so it wasn't used")]
     Signature,
     #[error("the release has nothing for {0}")]
     System(String),
@@ -93,8 +93,9 @@ pub struct Release {
 }
 
 impl Release {
-    fn read(text: &[u8], signature: &[u8], key: &str) -> Result<Self, ReleaseError> {
-        if !is_signed(text, signature, key) {
+    fn read(text: &[u8], signature: &[u8], keys: &str) -> Result<Self, ReleaseError> {
+        let mut keys = keys.split_whitespace();
+        if !keys.any(|key| is_signed(text, signature, key)) {
             return Err(ReleaseError::Signature);
         }
         let text = std::str::from_utf8(text).map_err(|_| ReleaseError::Unreadable)?;
@@ -135,13 +136,13 @@ impl Feed {
         &self,
         version: Version,
         name: &str,
-        key: &str,
+        keys: &str,
         to: &Path,
     ) -> Result<(), ReleaseError> {
         let at = format!("{}/{version}", self.0);
         let text = fetch(&format!("{at}/release.txt")).await?;
         let signature = fetch(&format!("{at}/release.txt.sig")).await?;
-        let release = Release::read(&text, &signature, key)?;
+        let release = Release::read(&text, &signature, keys)?;
         if release.version != version {
             return Err(ReleaseError::Unreadable);
         }
@@ -249,6 +250,25 @@ mod tests {
             (text, b"", &key),
         ] {
             let read = Release::read(text, signature, key);
+            assert!(matches!(read, Err(ReleaseError::Signature)));
+        }
+    }
+
+    #[test]
+    fn either_key_can_sign_a_release() {
+        let text = b"mehd 0.4.2\nabc123  mehd-linux-x64\n";
+        let (first, by_first) = sign(text);
+        let (spare, by_spare) = sign(text);
+        let (_, by_another) = sign(text);
+        let keys = format!("{first} {spare}\n");
+        assert!(Release::read(text, &by_first, &keys).is_ok());
+        assert!(Release::read(text, &by_spare, &keys).is_ok());
+        for (signature, keys) in [
+            (&by_another, &*keys),
+            (&by_first, &spare),
+            (&by_first, " \n"),
+        ] {
+            let read = Release::read(text, signature, keys);
             assert!(matches!(read, Err(ReleaseError::Signature)));
         }
     }

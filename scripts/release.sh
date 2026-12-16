@@ -5,10 +5,23 @@ here=$(dirname "$0")
 
 public() { openssl ec -in "$1" -pubout 2> /dev/null | sed '/-----/d' | tr -d '\n'; }
 
-if [ "${1:-}" = --public ]; then
-  public "$2"
-  exit
-fi
+check() {
+  given=$(printf '%s' "$1" | tr -s '[:space:]' '\n' | sed '/^$/d')
+  for one in $given; do
+    printf -- '-----BEGIN PUBLIC KEY-----\n%s\n-----END PUBLIC KEY-----\n' "$one" | fold -w 64 |
+      openssl ec -pubin -noout -text 2> /dev/null | grep -q prime256v1 ||
+      { echo "$one isn't a public key that meh can check with" >&2; exit 1; }
+  done
+  [ "$(printf '%s\n' "$given" | sort -u | sed '/^$/d' | wc -l)" -ge 2 ] ||
+    { echo "a release needs two different keys, so that one can replace the other" >&2; exit 1; }
+  [ -z "${2:-}" ] || printf '%s\n' "$given" | grep -qxF "$(public "$2")" ||
+    { echo "the private key belongs to none of these, so nothing would accept the release" >&2; exit 1; }
+}
+
+case "${1:-}" in
+  --public) public "$2"; exit ;;
+  --check) check "$2" "${3:-}"; exit ;;
+esac
 
 key=$1
 to=$2

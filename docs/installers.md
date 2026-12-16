@@ -33,9 +33,10 @@ the Linux app and its menu entry.
   the old version after an update. If somebody else packages meh, the app sees that it's in `/usr`,
   `/opt` or `/nix`, and leaves updating to them.
 - **Nothing is used before its signature is checked.** `release.txt` has the checksum of every file in
-  a release, and meh's own key signs it. The install command, the app and mehd all check it. Nothing
-  of ours checks a first download in the browser. On macOS Apple's signature covers that, and on Windows
-  nothing does until the installer is signed.
+  a release, and a key of meh's signs it. The app and mehd have two keys built in, and accept either,
+  so one can replace the other. The install command has the one that signed its release. All three
+  check it. Nothing of ours checks a first download in the browser. On macOS Apple's signature covers
+  that, and on Windows nothing does until the installer is signed.
 - **Every macOS program is signed by the same Apple team,** also the mehd that updates download.
   macOS remembers what people allowed by that signature.
 - **The installer gets what the app can't open without,** or says what's missing: WebView2 on Windows,

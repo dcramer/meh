@@ -1,5 +1,5 @@
 use crate::{prefs::Folder, without_window};
-use meh_link::release::{Feed, KEY, ReleaseError, Version};
+use meh_link::release::{Feed, KEYS, ReleaseError, Version};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -101,7 +101,7 @@ pub struct Updater {
     place: Place,
     downloads: PathBuf,
     feed: Feed,
-    key: &'static str,
+    keys: &'static str,
 }
 
 impl Updater {
@@ -112,7 +112,7 @@ impl Updater {
             program,
             downloads: folder.0.join("updates"),
             feed: Feed::default(),
-            key: KEY?,
+            keys: KEYS?,
         };
         let _ = std::fs::remove_dir_all(&updater.downloads);
         Some(updater)
@@ -146,7 +146,7 @@ impl Updater {
         std::fs::create_dir_all(&folder).map_err(write)?;
         let download = folder.join(&package);
         self.feed
-            .get(version, &package, self.key, &download)
+            .get(version, &package, self.keys, &download)
             .await?;
         let place = self.place.clone();
         tokio::task::spawn_blocking(move || place.unpack(&download, version))

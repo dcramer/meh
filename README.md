@@ -111,15 +111,18 @@ builds, run the workflow by hand: `gh workflow run release.yml`.
 
 It needs this once:
 
-1. A key to sign with. mehd and the app only update to what this key signed, and only the public half
-   goes in the program. Keep `key.pem` somewhere safe and out of this folder. Without it, no
-   installed mehd can ever update.
+1. Two keys. mehd and the app only update to what one of them signed, and only their public halves go
+   in the programs. GitHub signs with the first. The spare is for when the first is lost or stolen.
 
    ```bash
    openssl ecparam -name prime256v1 -genkey -noout -out ~/key.pem
+   openssl ecparam -name prime256v1 -genkey -noout -out ~/spare.pem
    gh secret set MEH_RELEASE_PRIVATE_KEY < ~/key.pem
-   gh variable set MEH_RELEASE_KEY --body "$(scripts/release.sh --public ~/key.pem)"
+   gh variable set MEH_RELEASE_KEYS --body "$(scripts/release.sh --public ~/key.pem) $(scripts/release.sh --public ~/spare.pem)"
    ```
+
+   Then move both files off this computer, to two different places. Never give GitHub the spare
+   before you need it. Without either, no installed mehd or app can ever update.
 
 2. A public repository, or nobody else can download from its releases. OpenAI's terms for "Sign
    in with ChatGPT" are for open-source apps, too.
@@ -128,6 +131,18 @@ It needs this once:
    people allowed it. Set the secrets `MAC_CERTIFICATE` (a "Developer ID
    Application" `.p12`, in base64), `MAC_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_TEAM` and
    `APPLE_PASSWORD` (an app-specific one).
+
+If the first key is lost or stolen, the spare takes its place, and a new key becomes the spare:
+
+```bash
+openssl ecparam -name prime256v1 -genkey -noout -out ~/new.pem
+gh secret set MEH_RELEASE_PRIVATE_KEY < ~/spare.pem
+gh variable set MEH_RELEASE_KEYS --body "$(scripts/release.sh --public ~/spare.pem) $(scripts/release.sh --public ~/new.pem)"
+```
+
+Then release a new version. A device trusts the old key until it has that version, so if the key was
+stolen, do it right away. A device that misses two such changes knows neither key, and has to be
+installed again.
 
 Windows also warns about programs it doesn't know. Signing the installer isn't set up.
 

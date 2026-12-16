@@ -21,18 +21,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: The tag is this version, and there's a key
+      - name: The tag is this version, and there are two keys
         if: github.ref_type == 'tag'
         env:
-          KEY: ${{ vars.MEH_RELEASE_KEY }}
+          KEYS: ${{ vars.MEH_RELEASE_KEYS }}
         run: |
           version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
           if [ "$GITHUB_REF_NAME" != "v$version" ]; then
             echo "::error::The tag is $GITHUB_REF_NAME, but Cargo.toml says $version"
             exit 1
           fi
-          if [ -z "$KEY" ]; then
-            echo "::error::There's no MEH_RELEASE_KEY variable, so mehd would never update itself"
+          if ! why=$(scripts/release.sh --check "$KEYS" 2>&1); then
+            echo "::error::MEH_RELEASE_KEYS isn't right: $why"
             exit 1
           fi
       - run: npm ci && npm test
@@ -61,13 +61,13 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
       - name: Build it
         env:
-          MEH_RELEASE_KEY: ${{ vars.MEH_RELEASE_KEY }}
+          MEH_RELEASE_KEYS: ${{ vars.MEH_RELEASE_KEYS }}
           MEH_SENTRY_DSN: ${{ vars.MEH_SENTRY_DSN }}
           NAME: ${{ matrix.name }}
           TARGET: ${{ matrix.target }}
         run: |
           # An empty key isn't the same as none.
-          [ -n "$MEH_RELEASE_KEY" ] || unset MEH_RELEASE_KEY
+          [ -n "$MEH_RELEASE_KEYS" ] || unset MEH_RELEASE_KEYS
           rustup target add "$TARGET"
           cargo build --locked --release -p mehd --target "$TARGET"
           mkdir out
@@ -135,10 +135,10 @@ jobs:
         env:
           MEHD: ${{ matrix.mehd }}
           FOR: ${{ matrix.for }}
-          MEH_RELEASE_KEY: ${{ vars.MEH_RELEASE_KEY }}
+          MEH_RELEASE_KEYS: ${{ vars.MEH_RELEASE_KEYS }}
           MEH_SENTRY_DSN: ${{ vars.MEH_SENTRY_DSN }}
         run: |
-          [ -n "$MEH_RELEASE_KEY" ] || unset MEH_RELEASE_KEY
+          [ -n "$MEH_RELEASE_KEYS" ] || unset MEH_RELEASE_KEYS
           chmod +x "mehds/$MEHD"
           scripts/package.sh ${FOR:+"$FOR"} "mehds/$MEHD" out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -171,14 +171,14 @@ jobs:
       - name: Sign it and draft the release
         env:
           KEY: ${{ secrets.MEH_RELEASE_PRIVATE_KEY }}
-          PUBLIC: ${{ vars.MEH_RELEASE_KEY }}
+          KEYS: ${{ vars.MEH_RELEASE_KEYS }}
           GH_TOKEN: ${{ github.token }}
         run: |
           key="$RUNNER_TEMP/key.pem"
           (umask 077 && printf '%s\n' "$KEY" > "$key")
           # Or no mehd would accept it, and none could update to one that does.
-          if [ "$(scripts/release.sh --public "$key")" != "$PUBLIC" ]; then
-            echo "::error::MEH_RELEASE_PRIVATE_KEY and MEH_RELEASE_KEY aren't a pair"
+          if ! why=$(scripts/release.sh --check "$KEYS" "$key" 2>&1); then
+            echo "::error::MEH_RELEASE_PRIVATE_KEY can't sign this: $why"
             exit 1
           fi
           scripts/release.sh "$key" out built/*

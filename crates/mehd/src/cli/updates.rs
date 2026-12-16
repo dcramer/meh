@@ -10,7 +10,7 @@ use crate::{
 };
 use meh_link::{
     api::{NewVersion, WorkerCommand, WorkerInfo},
-    release::KEY,
+    release::KEYS,
 };
 use meh_proto::id::DeviceId;
 use serde_json::{Value, json};
@@ -156,7 +156,7 @@ fn list(reach: &Reach, known: &[(DeviceId, WorkerInfo)], out: Out) -> Result<()>
     out.table(&rows);
     out.data(&data);
     let is_none = known.iter().all(|(_, info)| info.update.is_none());
-    if is_none && KEY.is_none() {
+    if is_none && KEYS.is_none() {
         out.say("This is a build of your own, and those don't update themselves.");
     } else if is_none {
         out.say("Your gateway looks for one every few hours, and just did.");
