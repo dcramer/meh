@@ -1,15 +1,19 @@
+import { Aloud } from "./aloud.ts";
 import { AppFrames } from "./app-frame.ts";
+import type { AppReply, BlockRef, Call, Capabilities, Motion, Names, Page, Place, Posted, Setup, Theme } from "./bridge.ts";
 import { drawWhole } from "./cards.ts";
-import type { AppReply, BlockRef, Call, Capabilities, Motion, Names, Page, Posted, Setup, Theme } from "./bridge.ts";
 import { el, icon } from "./dom.ts";
-import { type Entry, build } from "./entries.ts";
 import { Log } from "./log.ts";
 import { onSystemMotion } from "./motion.ts";
+import { setPlace } from "./place.ts";
 import type { Event, Id, Summary } from "./proto.ts";
 import { Scroll } from "./scroll.ts";
-import { duration } from "./time.ts";
-import { Conversation, LiveText } from "./view.ts";
-import { stateLine } from "./words.ts";
+import { Tray } from "./tray.ts";
+import { Turns } from "./turns.ts";
+import { Conversation, inUse } from "./view.ts";
+import { Viewer } from "./viewer.ts";
+import { Waits } from "./waits.ts";
+import { type Mood, agentName, stateLine } from "./words.ts";
 
 declare global {
   interface Window {
@@ -18,7 +22,6 @@ declare global {
   }
 }
 
-/** How long before asking again for events that never came. */
 const ASK_AGAIN_MS = 3000;
 
 let token: string | null = null;
@@ -27,24 +30,21 @@ let theme: Theme = "dark";
 let capabilities: Capabilities = { device: "desktop", frames: null };
 let names: Names = { devices: {}, profiles: {}, models: {} };
 let summary: Summary | null = null;
-/** Showing one block, and no conversation. */
 let whole = false;
 let log = new Log();
-const live = new LiveText();
+let turns = new Turns();
+let started: number | null = null;
 
 const post = (message: Posted) => window.ipc?.postMessage(JSON.stringify(message));
 const send = (call: Call) => {
   if (token && thread) post({ token, thread, ...call });
 };
 
-/** Nobody sees this page's console, so mistakes in it go in the app's log. */
 const broke = (error: unknown) => {
-  // WebKit's stack is only the places, without what went wrong.
   const { name, message, stack = "" } = error instanceof Error ? error : { name: "Error", message: String(error) };
   send({ call: "broke", kind: name, error: message, stack });
 };
 addEventListener("error", (event) => {
-  // Not a mistake: sizes that changed too late for one frame are told in the next.
   if (!event.error && event.message.startsWith("ResizeObserver loop")) return;
   broke(event.error ?? event.message);
 });
@@ -75,33 +75,64 @@ const frames = new AppFrames({
   openPanel: ({ seq, index }) => send({ call: "openPanel", name: "attachment", detail: `${seq}/${index}` }),
 });
 
+const viewer = new Viewer(send);
+const opened = new Set<string>();
+const mood: Mood = { thinking: false, trouble: "" };
+const conversation = new Conversation({
+  send,
+  frames,
+  opened,
+  mood,
+  get names() {
+    return names;
+  },
+  get profile() {
+    return summary?.profile ?? "";
+  },
+  get agent() {
+    return agentName(names, summary?.profile ?? "");
+  },
+  keep: (node, change) => scroll.keep(node, change),
+  look: (pictures, at, from) => viewer.look(pictures, at, from),
+});
+
 const title = el("h1");
 const state = el("p");
-const conversation = new Conversation();
-conversation.el.setAttribute("role", "log");
-const working = el("div", { class: "entry line", hidden: true }, el("span", { class: "mark" }, icon("running")), el("div"));
+const waits = new Waits(send);
+const tray = new Tray(send);
+const aloud = new Aloud();
 const catchingUp = el("div", { class: "entry line", hidden: true }, el("span"), el("div", {}, "Catching up."));
-const column = el("main", {}, el("header", {}, title, state), conversation.el, working, catchingUp);
-const latest = el("button", { class: "latest", hidden: true, onclick: () => scroll.toBottom() }, icon("down"), "Latest");
-const box = el("div", { class: "scroll" }, column);
+const column = el("main", {}, el("header", {}, title, state), conversation.el, waits.el, catchingUp);
+const latest = el("button", { class: "latest", hidden: true, onclick: () => scroll.toBottom() }, icon("down"), el("span"));
+const box = el("div", { class: "scroll" }, column, el("div", { class: "fade" }));
 box.tabIndex = -1;
-document.body.append(box, latest);
+document.body.append(box, latest, tray.el, aloud.el);
 
-let seenAt = 0;
-const scroll = new Scroll(box, conversation.el, () => showLatest());
+const root = document.documentElement;
+const scroll = new Scroll(box, column, {
+  first: () => conversation.first(),
+  moved: fill,
+  followed: showLatest,
+});
+new ResizeObserver(() => {
+  root.style.setProperty("--tray", tray.el.hidden ? "0px" : `${tray.el.offsetHeight + 8}px`);
+  scroll.settle();
+}).observe(tray.el);
 
-function showLatest() {
-  if (scroll.following) seenAt = log.events.length;
-  latest.hidden = scroll.following || log.events.length <= seenAt;
+function fill() {
+  if (conversation.fill(() => scroll.settle())) draw();
 }
 
-/** From the log alone, so text arriving doesn't work it all out again. */
-let built: Entry[] | null = null;
+let seen = 0;
+
+function showLatest() {
+  if (scroll.following) seen = turns.news;
+  const more = turns.news - seen;
+  latest.hidden = scroll.following;
+  latest.lastElementChild!.textContent = more > 0 ? `Latest, ${more} new` : "Latest";
+}
 
 let drawing = 0;
-/** Something else on the page already shows that it's working. */
-let busy = false;
-/** Once per frame at most, however fast text arrives. */
 function draw() {
   drawing ||= requestAnimationFrame(drawNow);
 }
@@ -110,62 +141,119 @@ function drawNow() {
   cancelAnimationFrame(drawing);
   drawing = 0;
   if (!summary) return;
-  built ??= build(log.events);
-  const entries = [...built, ...live.entries()];
-  busy = entries.some((entry) => entry.is === "steps" && entry.active && entry.steps.some((step) => step.status === "running")) || live.arriving;
-  conversation.update(entries, { send, frames, names, summary, now: Date.now() });
+  conversation.update(isReading);
+  drawAside();
   drawState();
   askForMissing();
   scroll.settle();
+  fill();
   showLatest();
+  keepTime();
+}
+
+function isReading(node: Element): boolean {
+  if (inUse(node)) return true;
+  if (scroll.following) return false;
+  const [at, seen] = [node.getBoundingClientRect(), box.getBoundingClientRect()];
+  return at.bottom > seen.top && at.top < seen.bottom;
+}
+
+let drawnAside = "";
+function drawAside() {
+  const { last, queue, asideRev } = turns;
+  const agent = agentName(names, summary!.profile);
+  const running = last?.state === "running";
+  const now = `${asideRev} ${last?.state} ${agent}`;
+  if (now === drawnAside) return;
+  drawnAside = now;
+  tray.update(queue, agent, running, last?.state === "paused");
+  waits.update(running ? [] : turns.waits);
 }
 
 function drawState() {
   if (!summary) return;
   const now = Date.now();
-  title.textContent = document.title = summary.title;
-  state.textContent = stateLine(summary, log.events, now);
-  const started = log.events.findLast((event) => event.kind === "turn_started");
-  working.hidden = !summary.running || summary.question !== null || !started || busy;
-  const words = started && [`Working for ${duration(now - started.at_ms)}.`, trouble].filter(Boolean).join(" ");
-  if (words) working.lastElementChild!.textContent = words;
+  const times = { created: log.events[0]?.at_ms ?? null, started };
+  const said = stateLine(summary, times, now);
+  if (title.textContent !== summary.title) title.textContent = document.title = summary.title;
+  if (state.textContent !== said) state.textContent = said;
 }
 
-/** Why the agent isn't getting anywhere, until something else arrives. */
-let trouble = "";
+let ticking: ReturnType<typeof setTimeout> | undefined;
+function keepTime() {
+  clearTimeout(ticking);
+  const { last } = turns;
+  if (document.hidden || last?.state !== "running" || last.workingSince === null) return;
+  ticking = setTimeout(() => {
+    conversation.tick(Date.now());
+    drawState();
+    keepTime();
+  }, 1000 - ((Date.now() - last.workingSince) % 1000));
+}
+document.addEventListener("visibilitychange", () => {
+  conversation.tick(Date.now());
+  keepTime();
+});
 
 let asked: { after: number; at: number } | null = null;
+let asking: ReturnType<typeof setTimeout> | undefined;
 function askForMissing() {
   const after = log.missingAfter;
   catchingUp.hidden = after === null;
+  clearTimeout(asking);
   if (after === null) return void (asked = null);
+  asking = setTimeout(askForMissing, ASK_AGAIN_MS);
   if (asked?.after === after && Date.now() - asked.at < ASK_AGAIN_MS) return;
   asked = { after, at: Date.now() };
   send({ call: "needEvents", after });
 }
 
-function add(events: Event[], next: Summary) {
+function add(events: Event[], next: Summary, news: boolean) {
   if (!summary || next.seq >= summary.seq) summary = next;
-  if (log.add(events, next)) built = null;
-  const last = log.events;
-  live.settle(last.flatMap((event) => (event.kind === "agent_message" ? [event.id] : [])));
-  if (last.at(-1)?.kind === "turn_finished") live.clear();
-  trouble = "";
+  const from = log.events.length;
+  log.add(events, next);
+  for (let i = from; i < log.events.length; i++) {
+    const event = log.events[i]!;
+    turns.apply(event);
+    if (event.kind === "turn_started") started = event.at_ms;
+    if (news) aloud.hear(event, turns, agentName(names, summary.profile));
+  }
+  setMood();
+}
+
+function setMood(thinking = false, trouble = "") {
+  if (mood.thinking === thinking && mood.trouble === trouble) return;
+  Object.assign(mood, { thinking, trouble });
+  conversation.tick(Date.now());
 }
 
 function setTheme(next: Theme) {
   theme = next;
-  document.documentElement.dataset.theme = next;
+  root.dataset.theme = next;
 }
 
-const setMotion = (next: Motion) => void (document.documentElement.dataset.motion = next);
+const setMotion = (next: Motion) => void (root.dataset.motion = next);
 
-/** Calls need a thread, so the first one says it. */
 let toldMotion = false;
 function tellMotion() {
   if (toldMotion) return;
   toldMotion = true;
   onSystemMotion((lessMotion) => send({ call: "system", lessMotion }));
+}
+
+function openAt(place: Place | null | undefined) {
+  scroll.toBottom();
+  fill();
+  const card = conversation.question?.el;
+  const top = box.getBoundingClientRect().top;
+  if (card) {
+    if (card.getBoundingClientRect().top < top + 16) scroll.goTo(card, 16);
+  } else {
+    const node = place && conversation.find(place.key);
+    if (node) scroll.goTo(node, place.offset);
+  }
+  fill();
+  showLatest();
 }
 
 const page: Page = {
@@ -175,23 +263,25 @@ const page: Page = {
     names = setup.names;
     setTheme(setup.theme);
     setMotion(setup.motion);
-    document.documentElement.style.setProperty("--pace", String(setup.pace ?? 1));
+    root.style.setProperty("--pace", String(setup.pace ?? 1));
   },
   load(id, next, events, place) {
     for (const resolve of waiting.values()) resolve({ error: "The thread was closed." });
     waiting.clear();
     frames.clear();
-    conversation.clear();
-    live.clear();
+    tray.clear();
+    if (viewer.open) viewer.close();
+    if (id !== thread) opened.clear();
     thread = id;
     log = new Log();
-    built = null;
-    summary = null;
-    asked = null;
-    add(events, next);
-    seenAt = log.events.length;
+    turns = new Turns();
+    drawnAside = "";
+    summary = asked = started = null;
+    add(events, next, false);
+    conversation.show(turns);
+    seen = turns.news;
     drawNow();
-    if (!place || !scroll.goTo(place)) scroll.toBottom();
+    openAt(place);
     tellMotion();
   },
   only(id, ref, block) {
@@ -201,16 +291,17 @@ const page: Page = {
     document.body.replaceChildren(drawWhole(block, ref, { send, frames }));
   },
   append(event, next) {
-    if (!thread) return;
-    add([event], next);
+    if (!thread || !summary) return;
+    add([event], next, true);
     draw();
   },
   live(next) {
     if (!thread) return;
-    trouble = next.live === "trouble" ? next.text : "";
-    if (next.live === "trouble") return drawState();
-    if (log.events.some((event) => event.kind === "agent_message" && event.id === next.message)) return;
-    live.add(next, Date.now());
+    if (next.live === "trouble") return setMood(false, next.text);
+    if (next.live === "thinking") return setMood(true);
+    if (next.live !== "text") return;
+    setMood();
+    turns.hear(next, Date.now());
     draw();
   },
   theme(next) {
@@ -224,9 +315,14 @@ const page: Page = {
   },
   names(next) {
     names = next;
-    conversation.redraw();
+    conversation.rename();
     draw();
   },
+  inset(bottom) {
+    root.style.setProperty("--inset", `${Math.max(0, bottom)}px`);
+    scroll.settle();
+  },
+  place: setPlace,
   reply(text) {
     conversation.question?.answer(text);
   },
@@ -241,27 +337,25 @@ const page: Page = {
 
 Object.defineProperty(window, "meh", { value: Object.freeze(page) });
 
-setInterval(() => {
-  drawState();
-  askForMissing();
-}, 5000);
-
-/** What the page and its web view do with a key themselves: moving, copying, pressing buttons. */
 const OWN_KEYS = /^(?:Tab|Arrow.*|Page.*|Home|End)$/;
 const HELD_KEYS = /^(?:Shift|Control|Alt|Meta|CapsLock)$/;
-/** You're typing to the app, which takes the keyboard back once you pause. Until then every key is for it. */
 let typing = false;
 
 document.addEventListener("keydown", (event) => {
   if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
   const { key, ctrlKey: ctrl, metaKey: meta, altKey: alt, shiftKey: shift } = event;
   if (HELD_KEYS.test(key) || event.isComposing) return;
+  if (viewer.open) {
+    if (!ctrl && !meta && !alt && viewer.key(key)) event.preventDefault();
+    return;
+  }
   if (!typing) {
     const plain = !ctrl && !meta && !alt;
-    const choice = plain && !event.repeat && /^[1-9]$/.test(key) ? conversation.question?.choices[Number(key) - 1] : undefined;
+    const question = plain && !event.repeat && /^[1-9]$/.test(key) ? conversation.question : null;
+    const choice = question?.choices[Number(key) - 1];
     if (choice !== undefined) {
       event.preventDefault();
-      conversation.question!.answer(choice);
+      question!.answer(choice);
       return;
     }
     if (OWN_KEYS.test(key)) return;
@@ -282,7 +376,6 @@ document.addEventListener(
   { capture: true, passive: true },
 );
 document.documentElement.addEventListener("mouseenter", () => send({ call: "entered" }));
-// A click in an app's frame doesn't reach this page, but it takes the focus.
 window.addEventListener("blur", () => {
   if (document.activeElement instanceof HTMLIFrameElement) send({ call: "pressed" });
 });

@@ -1,17 +1,15 @@
-// One card for everything an agent or a tool hands over (TC3), with a renderer per kind (TC4).
-
 import type { AppFrames } from "./app-frame.ts";
 import type { BlockRef } from "./bridge.ts";
 import { drawChart, readChart } from "./chart.ts";
 import { el } from "./dom.ts";
+import { whenIdle } from "./idle.ts";
 import { target } from "./markdown.ts";
 import { MarkdownView, type Send, copied, diff } from "./markdown-view.ts";
 import type { Block, Data } from "./proto.ts";
 
-/** Longer than this and the rest is one click away, in the side panel. */
 const PREVIEW = { lines: 200, rows: 50 };
 const WHOLE = { lines: 50_000, rows: 5_000 };
-/** Changes once at most: a page is either a conversation or one block. */
+const DRAWN_AT_ONCE = 20_000;
 let most = PREVIEW;
 
 export interface CardContext {
@@ -19,7 +17,6 @@ export interface CardContext {
   frames: AppFrames;
 }
 
-/** `by` is "From `cargo bench`", already drawn, or empty. */
 export function drawCard(block: Block, ref: BlockRef, by: Node[], context: CardContext): HTMLElement {
   if (block.type === "app") return appCard(block, ref, context);
   const { send } = context;
@@ -50,7 +47,6 @@ export function drawCard(block: Block, ref: BlockRef, by: Node[], context: CardC
   );
 }
 
-/** One block with all the room there is, and no card around it. */
 export function drawWhole(block: Block, ref: BlockRef, context: CardContext): HTMLElement {
   most = WHOLE;
   const drawn = block.type === "app" ? context.frames.create(block, ref) : drawPreview(block, ref, context);
@@ -88,12 +84,9 @@ function drawPreview(block: Block, ref: BlockRef, context: CardContext): Node | 
   switch (block.type) {
     case "image": {
       const image = el("img");
-      const box = el("div", { class: "preview picture arriving" }, image);
+      const box = el("div", { class: "preview picture" }, image);
       image.alt = block.name ?? "";
       image.decoding = "async";
-      // A long thread can have hundreds, and you see two.
-      image.loading = "lazy";
-      image.onload = () => box.classList.remove("arriving");
       image.onerror = () => box.replaceWith(el("div", { class: "preview" }, el("p", { class: "still" }, NOT_LOADED)));
       image.src = address(block.mime, block.data);
       return box;
@@ -124,19 +117,25 @@ function drawPreview(block: Block, ref: BlockRef, context: CardContext): Node | 
   }
 }
 
-const NOT_LOADED = "It couldn't be loaded. The computer it's on may be offline.";
+export const NOT_LOADED = "It couldn't be loaded. The computer it's on may be offline.";
 
-/** Shows text now if it came with the event, or fetches it once from the host if not (TC5). */
 function later(data: Data, draw: (text: string) => Node): HTMLElement {
   const box = el("div", { class: "preview" });
-  if ("text" in data) box.append(draw(data.text));
-  else if ("base64" in data) box.append(draw(decode(data.base64)));
-  else {
-    box.append(el("p", { class: "still" }, "Loading."));
+  const drawNow = (text: string) => box.replaceChildren(draw(text));
+  const loading = () => box.append(el("p", { class: "still" }, "Loading."));
+  if (!("blob" in data)) {
+    const text = "text" in data ? data.text : decode(data.base64);
+    if (text.length < DRAWN_AT_ONCE) drawNow(text);
+    else {
+      loading();
+      whenIdle(() => drawNow(text));
+    }
+  } else {
+    loading();
     fetch(blobUrl(data.blob.id))
       .then((response) => (response.ok ? response.text() : Promise.reject(new Error(String(response.status)))))
       .then(
-        (text) => box.replaceChildren(draw(text)),
+        (text) => whenIdle(() => drawNow(text)),
         () => box.replaceChildren(el("p", { class: "still" }, NOT_LOADED)),
       );
   }
@@ -153,7 +152,6 @@ function decode(base64: string): string {
 
 const blobUrl = (id: string) => `/blob/${encodeURIComponent(id)}`;
 
-/** An address for `src`. An SVG is only ever an image here, and images can't run scripts. */
 export function address(mime: string, data: Data): string {
   if ("blob" in data) return blobUrl(data.blob.id);
   const type = /^[\w.+-]+\/[\w.+-]+$/.test(mime) ? mime : "application/octet-stream";
@@ -181,13 +179,11 @@ function drawText(text: string, mime: string, uri: string, send: Send): Node {
       const chart = /\.chart\+/.test(mime) ? readChart(value) : null;
       return chart ? drawChart(chart) : drawValue(value);
     } catch {
-      // Not JSON after all, so show what it is.
     }
   }
   return el("pre", { class: "code" }, cut(text));
 }
 
-/** A table if it's a list of flat records, and JSON otherwise. */
 export function drawValue(value: unknown): HTMLElement {
   const rows = asRows(value);
   return rows ? drawRows(rows) : el("pre", { class: "code" }, cut(JSON.stringify(value, null, 2) ?? "null"));
@@ -204,7 +200,6 @@ function asRows(value: unknown): string[][] | null {
   return [heads, ...value.map((record) => heads.map((head) => String((record as Record<string, unknown>)[head] ?? "")))];
 }
 
-/** Rows of a CSV file, with "quoted, cells" and "doubled "" quotes". */
 export function readRows(text: string, separator: string): string[][] {
   const rows: string[][] = [[]];
   let cell = "";
@@ -242,7 +237,7 @@ function drawRows(rows: string[][]): HTMLElement {
   );
 }
 
-function cut(text: string): string {
+export function cut(text: string): string {
   const lines = text.split("\n", most.lines + 1);
   return lines.length > most.lines ? `${lines.slice(0, most.lines).join("\n")}\n…` : text;
 }

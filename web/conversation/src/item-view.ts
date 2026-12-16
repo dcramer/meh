@@ -1,0 +1,153 @@
+import type { AppFrames } from "./app-frame.ts";
+import type { Names } from "./bridge.ts";
+import { drawCard } from "./cards.ts";
+import { type IconName, el, patch, setIcon } from "./dom.ts";
+import type { Item, ItemOf, Picture, Turn } from "./items.ts";
+import { type Send, drawSaid } from "./markdown-view.ts";
+import type { PullRequest } from "./proto.ts";
+import { clock, clockOn, fully } from "./time.ts";
+import * as words from "./words.ts";
+
+export interface ViewContext {
+  send: Send;
+  frames: AppFrames;
+  readonly names: Names;
+  readonly profile: string;
+  readonly agent: string;
+  readonly mood: words.Mood;
+  opened: Set<string>;
+  keep(node: Element, change: () => void): void;
+  look(pictures: Picture[], at: number, from: HTMLElement): void;
+}
+
+export interface ItemView {
+  readonly el: HTMLElement;
+  update(item: Item, turn: Turn): void;
+  placed?(): void;
+  tick?(now: number): void;
+}
+
+export function row(item: { key: string; at: number }, timed: boolean, ...what: (Node | false)[]): HTMLElement {
+  const when = el("time", { title: fully(item.at) }, timed && clock(item.at));
+  return el("div", { class: "entry", key: item.key }, el("div", { class: "when" }, when), el("div", { class: "what" }, ...what));
+}
+
+export function drawParts(parts: words.Part[], send: Send): Node[] {
+  return parts.flatMap((part): Node[] => {
+    if (typeof part === "string") return part ? [document.createTextNode(part)] : [];
+    if ("code" in part) return [el("code", { ...(part.title && { title: part.title }) }, part.code)];
+    if ("strong" in part) return [el("strong", {}, ...drawSaid(part.strong, send))];
+    if ("added" in part) return [el("span", { class: "added" }, `+${part.added}`)];
+    if ("removed" in part) return [el("span", { class: "removed" }, `−${part.removed}`)];
+    return drawSaid(part.said, send);
+  });
+}
+
+export function drawNumbered(said: string, pr: PullRequest, send: Send): Node[] {
+  const number = `#${pr.number}`;
+  const at = said.indexOf(number);
+  const open = el("button", { class: "link", title: pr.url, onclick: () => send({ call: "openLink", url: pr.url }) }, number);
+  if (at < 0) return [...drawSaid(said, send), document.createTextNode(" "), open];
+  return [...drawSaid(said.slice(0, at), send), open, ...drawSaid(said.slice(at + number.length), send)];
+}
+
+type Line = "subthread" | "pause" | "pr" | "model" | "note" | "quiet" | "stopped" | "failed";
+
+export class LineView implements ItemView {
+  readonly el: HTMLElement;
+  #context: ViewContext;
+  #mark = el("span", { class: "mark" });
+  #body = el("div");
+  #button: HTMLButtonElement | null = null;
+
+  constructor(item: ItemOf<Line>, context: ViewContext) {
+    this.#context = context;
+    this.el = el("div", { class: "entry line", key: item.key }, this.#mark, this.#body);
+    this.update(item);
+  }
+
+  update(item: Item) {
+    const [mark, ...said] = this.#say(item as ItemOf<Line>, Date.now());
+    setIcon(this.#mark, mark);
+    patch(this.#body, said);
+  }
+
+  #say(item: ItemOf<Line>, now: number): [IconName, ...(Node | string)[]] {
+    const { send, names, profile, agent } = this.#context;
+    switch (item.is) {
+      case "subthread": {
+        const open = el("button", { class: "link", title: "Open this subthread", onclick: () => send({ call: "openPanel", name: "thread", detail: item.thread }) }, item.title);
+        const finished = item.summary === null ? [] : [" It finished. ", ...drawSaid(item.summary, send)];
+        return ["subthread", "Started a subthread, ", open, ".", ...finished];
+      }
+      case "pause": {
+        const said = words.paused(item, words.profileName(names, profile), now);
+        const stop = el("button", { class: "link", onclick: () => send({ call: "dontResume" }) }, "Don't resume");
+        return ["paused", said, ...(item.auto && !item.over ? [" ", stop] : [])];
+      }
+      case "pr": {
+        const said = drawNumbered(item.note || words.pullRequest(item.pr), item.pr, send);
+        const mark = /^Checks failed/.test(item.note) ? "failed" : item.pr.state === "merged" ? "done" : "pull";
+        return [mark, ...said, ...(item.canAct && words.needsFix(item.pr) ? [" ", this.#fix(item.seq, agent)] : [])];
+      }
+      case "model":
+        return ["model", words.modelChanged(item.choice, names)];
+      case "note":
+      case "quiet":
+        return ["note", ...drawSaid(item.text, send)];
+      case "stopped":
+        return ["note", `Stopped at ${clockOn(item.at, now)}.`];
+      case "failed": {
+        const said = item.error.trim();
+        const long = said.includes("\n") || said.length > 200;
+        return ["failed", "The turn failed. ", ...(long ? [el("pre", { class: "code" }, said)] : drawSaid(said, send))];
+      }
+    }
+  }
+
+  #fix(seq: number, agent: string): HTMLButtonElement {
+    this.#button ??= el("button", { class: "button", onclick: ({ currentTarget }) => {
+      (currentTarget as HTMLButtonElement).disabled = true;
+      this.#context.send({ call: "askToFix", seq });
+    } });
+    this.#button.textContent = `Ask ${agent === "The agent" ? "the agent" : agent} to fix`;
+    return this.#button;
+  }
+}
+
+export class CardView implements ItemView {
+  readonly el: HTMLElement;
+
+  constructor(item: ItemOf<"card">, context: ViewContext) {
+    const { block, ref } = item.placed;
+    this.el = row(item, false, drawCard(block, ref, drawParts(words.madeBy(item.by), context.send), context));
+  }
+
+  update() {}
+}
+
+const PLAN = { pending: "pending", doing: "doing", done: "done" } as const;
+
+export class PlanView implements ItemView {
+  readonly el: HTMLElement;
+  #list = el("ol", { class: "plan", label: "Plan" });
+  #send: Send;
+
+  constructor(item: ItemOf<"plan">, { send }: ViewContext) {
+    this.#send = send;
+    this.el = row(item, false, this.#list);
+    this.update(item);
+  }
+
+  update(item: Item) {
+    const { items } = item as ItemOf<"plan">;
+    items.forEach(({ text, status }, i) => {
+      let line = this.#list.children[i];
+      if (!line) this.#list.append((line = el("li", {}, el("span", { class: "mark" }), el("span"))));
+      line.className = status;
+      setIcon(line.firstElementChild!, PLAN[status]);
+      patch(line.lastElementChild!, drawSaid(text, this.#send));
+    });
+    while (this.#list.children.length > items.length) this.#list.lastElementChild!.remove();
+  }
+}

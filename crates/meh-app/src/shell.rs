@@ -25,7 +25,7 @@ use meh_client::{
     prefs::{self, Look},
     sidebar::{self, Page, Showing},
 };
-use meh_link::api::ThreadCommand;
+use meh_link::api::{ThreadCommand, UsageReport};
 use meh_proto::{
     content::{Block, Data},
     event::EventKind,
@@ -73,7 +73,9 @@ pub struct Shell {
     pub focus: FocusHandle,
     pub list_focus: FocusHandle,
     region: Rc<Cell<Option<Bounds<Pixels>>>>,
+    under: Rc<Cell<Pixels>>,
     pub chips: Rc<Cell<Bounds<Pixels>>>,
+    pub past: Vec<UsageReport>,
     wanted: Option<At>,
     _watching: Vec<Subscription>,
     _ticking: Task<()>,
@@ -218,7 +220,9 @@ impl Shell {
             focus: cx.focus_handle(),
             list_focus: cx.focus_handle(),
             region: Rc::default(),
+            under: Rc::default(),
             chips: Rc::default(),
+            past: vec![],
             wanted: at.or(last),
             _watching: watching,
             _ticking: ticking,
@@ -352,12 +356,18 @@ impl Shell {
         let less = self.hub.read(cx).prefs.motion == prefs::Motion::Less;
         let motion = if less { "less" } else { "system" };
         let pace = pace(cx);
+        let hub = self.hub.read(cx);
+        let elsewhere = self
+            .worker(cx)
+            .filter(|worker| !hub.is_here(*worker))
+            .map(|worker| hub.device_name(worker));
         for page in [self.page.as_ref(), self.large_page()]
             .into_iter()
             .flatten()
         {
             page.update(cx, |page, _| {
-                page.set_up(theme, motion, pace, names.clone())
+                page.set_up(theme, motion, pace, names.clone());
+                page.set_elsewhere(elsewhere.clone());
             });
         }
     }
@@ -365,6 +375,9 @@ impl Shell {
     pub fn go(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
         if self.at == at {
             return self.focus_main(window, cx);
+        }
+        if let (At::New(_), At::New(project)) = (self.at, at) {
+            return self.change_project(project, window, cx);
         }
         if self.hub.read(cx).link.is_none() {
             return;
@@ -536,6 +549,27 @@ impl Shell {
             Said::OpenPanel { name, detail } => self.open_from_page(name, detail, window, cx),
             Said::OpenLink { url } => self.open_link(url, window, cx),
             Said::DontResume => self.tell(thread, ThreadCommand::DontResume, cx),
+            Said::EditMessage { message, text } => {
+                let content = page.read(cx).reworded(*message, text);
+                let command = match content {
+                    None => return,
+                    Some(content) if content.is_empty() => {
+                        ThreadCommand::Remove { message: *message }
+                    }
+                    Some(content) => ThreadCommand::Edit {
+                        message: *message,
+                        content,
+                    },
+                };
+                self.tell(thread, command, cx);
+            }
+            Said::RemoveMessage { message } => {
+                self.tell(thread, ThreadCommand::Remove { message: *message }, cx)
+            }
+            Said::StopAndSend => self.tell(thread, ThreadCommand::Interrupt, cx),
+            Said::CancelWait { wait } => {
+                self.tell(thread, ThreadCommand::CancelWait { wait: *wait }, cx)
+            }
             Said::Broke { kind, error, stack } => tracing::error!(
                 "exception.type" = kind,
                 "exception.message" = error,
@@ -1009,6 +1043,14 @@ impl Shell {
         Some(row)
     }
 
+    fn is_page_shown(&self, cx: &App) -> bool {
+        matches!(self.at, At::Thread(_))
+            && self
+                .page
+                .as_ref()
+                .is_some_and(|page| page.read(cx).is_shown())
+    }
+
     fn render_thread(&self, thread: ThreadId, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let hub = self.hub.read(cx);
@@ -1168,10 +1210,42 @@ impl Shell {
                 .inset_0(),
             )
             .children(self.render_note(cx))
-            .child(div().flex_1().min_h_0().w_full().child(content))
-            .when(composer, |main| {
-                main.child(self.render_composer(window, cx))
-            })
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(div().flex_1().min_h_0().w_full().child(content))
+                    .when(composer, |main| {
+                        let floats = self.is_page_shown(cx);
+                        let composer = self.render_composer(window, cx);
+                        let under = self.under.clone();
+                        main.child(
+                            div()
+                                .flex_none()
+                                .w_full()
+                                .when(floats, |over| over.absolute().left_0().bottom_0())
+                                .child(
+                                    canvas(
+                                        move |bounds, _, _| {
+                                            under.set(if floats {
+                                                bounds.size.height
+                                            } else {
+                                                px(0.)
+                                            })
+                                        },
+                                        |_, (), _, _| {},
+                                    )
+                                    .absolute()
+                                    .inset_0(),
+                                )
+                                .child(composer),
+                        )
+                    }),
+            )
             .into_any_element()
     }
 }
@@ -1212,13 +1286,15 @@ impl Render for Shell {
         };
         let place = {
             let (region, holes) = (self.region.clone(), self.holes.clone());
-            let page = self.page.as_ref().map(|page| page.read(cx).web().clone());
+            let (page, under) = (self.page.clone(), self.under.clone());
             let side = self.side.webs(cx);
             move |_: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
-                window.defer(cx, move |window, _| {
+                window.defer(cx, move |window, cx| {
                     let holes = holes.0.borrow();
                     if let Some(page) = page {
-                        page.place(region.get(), &holes, window.scale_factor());
+                        page.update(cx, |page, _| page.set_inset(under.get()));
+                        let web = page.read(cx).web();
+                        web.place(region.get(), &holes, window.scale_factor());
                     }
                     for (web, bounds) in side {
                         web.place(bounds.get(), &holes, window.scale_factor());

@@ -146,10 +146,23 @@ fn install(brought: &Path, installed: &Path) -> std::io::Result<()> {
 }
 
 pub fn address_here(gateway: DeviceId) -> Option<String> {
+    read_address_here(&config_here()?, gateway)
+}
+
+fn config_here() -> Option<Vec<u8>> {
     let home = std::env::var_os("MEH_HOME")
         .map(PathBuf::from)
         .or_else(|| Some(std::env::home_dir()?.join(".meh")))?;
-    read_address_here(&std::fs::read(home.join("meh.json")).ok()?, gateway)
+    std::fs::read(home.join("meh.json")).ok()
+}
+
+pub fn worker_here() -> Option<DeviceId> {
+    read_worker_here(&config_here()?)
+}
+
+fn read_worker_here(config: &[u8]) -> Option<DeviceId> {
+    let config: serde_json::Value = serde_json::from_slice(config).ok()?;
+    serde_json::from_value(config["device"].clone()).ok()
 }
 
 fn read_address_here(config: &[u8], gateway: DeviceId) -> Option<String> {
@@ -396,6 +409,14 @@ pub fn addable<'a>(
 mod tests {
     use super::*;
     use meh_proto::profile::Model;
+
+    #[test]
+    fn knows_this_computers_own_mehd_whatever_its_role() {
+        let device = DeviceId::new(7);
+        let config = format!(r#"{{"device":"{device}","role":{{"role":"worker"}}}}"#);
+        assert_eq!(read_worker_here(config.as_bytes()), Some(device));
+        assert_eq!(read_worker_here(b"{}"), None);
+    }
 
     #[test]
     fn only_a_gateway_on_this_computer_is_here() {

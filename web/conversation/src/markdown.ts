@@ -1,7 +1,3 @@
-// Markdown to a tree, never to HTML. Tags in the source stay text (the page has no
-// way to turn a string into markup at all), links become a target the view decides on,
-// and pictures become links, because loading one would call out to the network.
-
 export type Inline =
   | { is: "text"; text: string }
   | { is: "code"; text: string }
@@ -11,7 +7,7 @@ export type Inline =
 
 export type Target = { url: string } | { path: string };
 
-export type Md = { raw: string } & (
+export type Md = { raw: string; line: number } & (
   | { is: "p"; of: Inline[] }
   | { is: "heading"; level: number; of: Inline[] }
   | { is: "code"; lang: string; text: string }
@@ -23,12 +19,10 @@ export type Md = { raw: string } & (
 
 export type Align = "left" | "center" | "right" | null;
 
-/** `plain` is for what a person typed: only code and links mean anything, and every line break counts. */
 export interface Options {
   plain?: boolean;
 }
 
-/** Deeper than this is an attack or a mistake. It shows as text. */
 const DEEPEST = 12;
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([^`]*)$/;
@@ -40,6 +34,59 @@ const DIVIDER = /^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$/;
 
 export function parse(source: string, options: Options = {}): Md[] {
   return blocks(source.replace(/\r\n?/g, "\n").split("\n"), options, 0);
+}
+
+const LONGEST_HELD_BACK = 240;
+const ONLY_MARKS = /^\s*(?:[-*_#>`~+=|\s]{1,8}|\d{1,9}[.)]?\s*)$/;
+
+export function withoutHalfTyped(source: string): string {
+  const lines = source.split("\n");
+  const last = lines.length - 1;
+  let fence = "";
+  let start = 0;
+  lines.forEach((line, i) => {
+    const mark = FENCE.exec(line)?.[1];
+    if (fence) {
+      if (mark && mark[0] === fence[0] && mark.length >= fence.length && !line.trim().slice(mark.length)) [fence, start] = ["", i + 1];
+    } else if (mark) fence = mark;
+    else if (!line.trim()) start = i + 1;
+    else if (ITEM.test(line) || HEADING.test(line)) start = i;
+  });
+  const before = (line: number) => lines.slice(0, line).join("\n");
+  if (fence) return last > 0 && /^\s*[`~]+$/.test(lines[last]!) && !FENCE.test(lines[last]!) ? before(last) : source;
+  if (ONLY_MARKS.test(lines[last]!)) return before(last);
+  if (/^\s*\|/.test(lines[start] ?? "") && (last === start || (last === start + 1 && /^[\s|:-]*$/.test(lines[last]!) && !isTable(lines, start)))) return before(start);
+  const text = lines.slice(start).join("\n");
+  const open = unfinished(text);
+  return open < 0 ? source : source.slice(0, source.length - text.length + open);
+}
+
+function unfinished(text: string): number {
+  let i = 0;
+  const waits = () => text.length - i <= LONGEST_HELD_BACK;
+  while (i < text.length) {
+    const char = text[i]!;
+    if (char === "\\") i += 2;
+    else if (char === "`") {
+      const run = /^`+/.exec(text.slice(i, i + 64))![0];
+      const end = findRun(text, run, i + run.length);
+      if (end < 0 && waits()) return i;
+      i = end < 0 ? i + run.length : end + run.length;
+    } else if (char === "*" || char === "_" || char === "~") {
+      const mark = text[i + 1] === char ? char + char : char;
+      const atEnd = i + mark.length === text.length && !WORD.test(text[i - 1] ?? " ");
+      if (atEnd && waits()) return i;
+      const end = mark !== "~" && opens(text, i, mark) ? findClose(text, mark, i + mark.length) : 0;
+      if (end === -2 && waits()) return i;
+      i = end > 0 ? end + mark.length : i + mark.length;
+    } else if (char === "[") {
+      const link = readLink(text, i);
+      const half = /^\[[^\]\n]*(?:\](?:\([^)\n]*)?)?$/.test(text.slice(i));
+      if (!link && half && waits()) return i;
+      i = link ? link.end : i + 1;
+    } else i++;
+  }
+  return -1;
 }
 
 function blocks(lines: string[], options: Options, depth: number): Md[] {
@@ -64,7 +111,7 @@ function blocks(lines: string[], options: Options, depth: number): Md[] {
       i++;
       while (i < lines.length && !close.test(lines[i]!)) text.push(lines[i++]!);
       i++;
-      out.push({ raw: raw(from), is: "code", lang: fence[2]!.trim().split(/\s/)[0]!, text: text.join("\n") });
+      out.push({ raw: raw(from), line: from, is: "code", lang: fence[2]!.trim().split(/\s/)[0]!, text: text.join("\n") });
       continue;
     }
 
@@ -72,12 +119,12 @@ function blocks(lines: string[], options: Options, depth: number): Md[] {
       const heading = HEADING.exec(line);
       if (heading) {
         i++;
-        out.push({ raw: raw(from), is: "heading", level: heading[1]!.length, of: inline(heading[2] ?? "", options) });
+        out.push({ raw: raw(from), line: from, is: "heading", level: heading[1]!.length, of: inline(heading[2] ?? "", options) });
         continue;
       }
       if (RULE.test(line)) {
         i++;
-        out.push({ raw: raw(from), is: "rule" });
+        out.push({ raw: raw(from), line: from, is: "rule" });
         continue;
       }
       if (QUOTE.test(line)) {
@@ -85,7 +132,7 @@ function blocks(lines: string[], options: Options, depth: number): Md[] {
         while (i < lines.length && (QUOTE.test(lines[i]!) || (lines[i]!.trim() && !startsBlock(lines, i)))) {
           inner.push(lines[i++]!.replace(QUOTE, ""));
         }
-        out.push({ raw: raw(from), is: "quote", of: blocks(inner, options, depth + 1) });
+        out.push({ raw: raw(from), line: from, is: "quote", of: blocks(inner, options, depth + 1) });
         continue;
       }
       if (ITEM.test(line)) {
@@ -104,7 +151,7 @@ function blocks(lines: string[], options: Options, depth: number): Md[] {
       text.push(lines[i++]!);
     }
     const joined = plain ? text.join("\n") : text.map((l) => l.trimStart()).join("\n").trimEnd();
-    out.push({ raw: raw(from), is: "p", of: inline(joined, options) });
+    out.push({ raw: raw(from), line: from, is: "p", of: inline(joined, options) });
   }
   return out;
 
@@ -125,7 +172,6 @@ function blocks(lines: string[], options: Options, depth: number): Md[] {
       while (i < lines.length) {
         const next = lines[i]!;
         if (!next.trim()) {
-          // A blank line belongs to the item only if something indented follows.
           const after = lines.slice(i + 1, i + 3).find((l) => l.trim());
           if (after === undefined || indentOf(after) < Math.min(indent, outer + 2)) break;
           inner.push("");
@@ -143,12 +189,11 @@ function blocks(lines: string[], options: Options, depth: number): Md[] {
       const task = /^\[([ xX])\]\s+/.exec(inner[0]!);
       if (task) inner[0] = inner[0]!.slice(task[0].length);
       items.push({ done: task ? task[1] !== " " : null, of: blocks(inner, options, depth + 1) });
-      // Blank lines between items don't end the list.
       let next = i;
       while (next < lines.length && !lines[next]!.trim()) next++;
       if (next > i && next < lines.length && ITEM.test(lines[next]!) && indentOf(lines[next]!) === outer) i = next;
     }
-    return { raw: raw(from), is: "list", start: ordered ? parseInt(first[2]!, 10) : null, items };
+    return { raw: raw(from), line: from, is: "list", start: ordered ? parseInt(first[2]!, 10) : null, items };
   }
 
   function table(): Md {
@@ -164,7 +209,7 @@ function blocks(lines: string[], options: Options, depth: number): Md[] {
       const row = cells(lines[i++]!);
       rows.push(head.map((_, at) => inline(row[at] ?? "", options)));
     }
-    return { raw: raw(from), is: "table", align, head: head.map((cell) => inline(cell, options)), rows };
+    return { raw: raw(from), line: from, is: "table", align, head: head.map((cell) => inline(cell, options)), rows };
   }
 }
 
@@ -176,7 +221,6 @@ function startsBlock(lines: string[], i: number): boolean {
     HEADING.test(line) ||
     RULE.test(line) ||
     QUOTE.test(line) ||
-    // "1986. A year" in the middle of a paragraph isn't a list.
     (item !== null && !!item[4] && (/^[-*+]$/.test(item[2]!) || /^1[.)]$/.test(item[2]!))) ||
     isTable(lines, i)
   );
@@ -203,7 +247,6 @@ export function inline(source: string, options: Options = {}, depth = 0): Inline
   const out: Inline[] = [];
   let text = "";
   let i = 0;
-  /** Marks already searched for and not found, so a thousand open ones cost one search each. */
   const absent = new Set<string>();
 
   const flush = () => {
@@ -290,7 +333,6 @@ export function inline(source: string, options: Options = {}, depth = 0): Inline
         const to = target(link.to);
         const label = inline(link.label, options, depth + 1).flatMap(unlinked);
         if (to) push({ is: "link", to, of: label.length ? label : [{ is: "text", text: link.to }] });
-        // An address we won't open is still worth seeing.
         else push({ is: "text", text: source.slice(i, link.end) });
         i = link.end;
         continue;
@@ -339,7 +381,6 @@ function opens(source: string, i: number, mark: string): boolean {
   return mark[0] !== "_" || !WORD.test(source[i - 1] ?? " ");
 }
 
-/** Where the closing mark is, or -2 if there is none in the rest of the text. */
 function findClose(source: string, mark: string, from: number): number {
   const char = mark[0]!;
   for (let at = from; at < source.length; at++) {
@@ -358,7 +399,6 @@ function findClose(source: string, mark: string, from: number): number {
     while (source[end] === char) end++;
     const length = end - at;
     const closes = !/\s/.test(source[at - 1] ?? " ") && (char !== "_" || !WORD.test(source[end] ?? " "));
-    // The last two of "***" close the "**", so what's inside keeps its own.
     if (closes && at > from && (length === mark.length || length === 3)) return end - mark.length;
     at = end - 1;
   }
@@ -397,9 +437,7 @@ function trimUrl(url: string): string {
   }
 }
 
-/** Only addresses that are safe to hand to a browser, or a path in the thread's folder. */
 export function target(address: string): Target | null {
-  // Browsers skip these inside an address, so "java\nscript:" would work without this.
   const clean = address.replace(/[\u0000- \u007f]/g, "");
   if (/^(?:https?:\/\/|mailto:)/i.test(clean)) {
     try {
@@ -408,7 +446,6 @@ export function target(address: string): Target | null {
       return null;
     }
   }
-  // A colon before any slash is a scheme, unless it's "refresh.rs:41".
   if (!clean || /^[^/?#.]*:/.test(clean) || /^[^/]*:(?!\d+(?::\d+)?$)/.test(clean) || /^(?:\/\/|#|\\\\)/.test(clean)) return null;
   return { path: clean };
 }

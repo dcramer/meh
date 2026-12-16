@@ -6,15 +6,22 @@ use meh_link::{
 };
 use meh_proto::{
     event::ModelChoice,
-    id::{DeviceId, ProfileId, ProjectId},
+    id::{DeviceId, ProfileId, ProjectId, ThreadId},
     profile::{Harness, Model},
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Start {
     pub on: Option<Where>,
     pub profile: Option<ProfileId>,
+    pub picked: Picked,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Picked {
+    pub on: bool,
+    pub profile: bool,
 }
 
 impl Start {
@@ -44,7 +51,38 @@ impl Start {
         Self {
             on: default.clone().or_else(usual),
             profile,
+            picked: Picked::default(),
         }
+    }
+
+    pub fn pick_place(&mut self, on: Where) {
+        self.on = Some(on);
+        self.picked.on = true;
+    }
+
+    pub fn pick_profile(&mut self, profile: ProfileId) {
+        self.profile = Some(profile);
+        self.picked.profile = true;
+    }
+
+    pub fn for_project(&self, index: &Index, project: ProjectId, last: Option<DeviceId>) -> Self {
+        let mut start = Self::usual(index, project, last);
+        let profile = self.profile.filter(|_| self.picked.profile);
+        if let Some(profile) = profile.filter(|id| place::allows(&index.state, project, *id)) {
+            start.pick_profile(profile);
+        }
+        if let Some(on) = self.on.clone().filter(|_| self.picked.on) {
+            let could_have = place::matching(index, &on)
+                .into_iter()
+                .any(|id| place::can_have(index, id, project).is_ok());
+            let may = start
+                .profile
+                .is_none_or(|profile| place::may(index, profile, &on).is_ok());
+            if could_have && may {
+                start.pick_place(on);
+            }
+        }
+        start
     }
 
     pub fn complete(&mut self, index: &Index, project: ProjectId, last: Option<DeviceId>) -> bool {
@@ -67,6 +105,29 @@ impl Start {
             .profile
             .and_then(|profile| place::pick(index, project, profile, on).ok());
         picked.or_else(|| place::sign_in_at(index, Some(project), self.profile, on))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fit {
+    Full,
+    ShortModel,
+    IconForPlace,
+    TileForProfile,
+    One,
+}
+
+impl Fit {
+    pub fn into(room: f32, width: impl Fn(Self) -> f32) -> Self {
+        [
+            Self::Full,
+            Self::ShortModel,
+            Self::IconForPlace,
+            Self::TileForProfile,
+        ]
+        .into_iter()
+        .find(|fit| width(*fit) <= room)
+        .unwrap_or(Self::One)
     }
 }
 
@@ -144,6 +205,43 @@ pub fn has_choice_of_computer(index: &Index, project: ProjectId) -> bool {
         .keys()
         .filter(|id| place::can_have(index, **id, project).is_ok());
     could.count() > 1
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectChoice {
+    pub id: ProjectId,
+    pub name: String,
+    pub on: Vec<String>,
+}
+
+pub fn projects(index: &Index) -> Vec<ProjectChoice> {
+    let mut last: BTreeMap<ProjectId, ThreadId> = BTreeMap::new();
+    for (&thread, listed) in &index.threads {
+        let newest = last.entry(listed.project).or_insert(thread);
+        *newest = thread.max(*newest);
+    }
+    let mut projects: Vec<_> = index
+        .state
+        .projects
+        .keys()
+        .map(|&id| ProjectChoice {
+            id,
+            name: crate::project_name(index, id),
+            on: index
+                .workers
+                .iter()
+                .filter(|(_, info)| info.projects.contains(&id))
+                .map(|(worker, _)| name(index, *worker))
+                .collect(),
+        })
+        .collect();
+    projects.sort_by_key(|project| {
+        (
+            std::cmp::Reverse(last.get(&project.id).copied()),
+            project.name.to_lowercase(),
+        )
+    });
+    projects
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -370,7 +468,7 @@ pub fn candidates(
         })
         .collect();
     candidates.sort_by(|a, b| {
-        let first = |c: &Candidate| (c.refused.is_some(), c.room.is_out(), !c.is_default);
+        let first = |c: &Candidate| (c.refused.is_some(), c.room.is_out());
         first(a)
             .cmp(&first(b))
             .then(b.room.rank().total_cmp(&a.room.rank()))
@@ -475,7 +573,8 @@ mod tests {
             start,
             Start {
                 on,
-                profile: Some(added)
+                profile: Some(added),
+                ..Start::default()
             }
         );
         let other = add_profile(&mut bench, 2, "b");
@@ -520,7 +619,8 @@ mod tests {
             Start::usual(&bench.index, project, None),
             Start {
                 on: at(atlas),
-                profile: Some(second)
+                profile: Some(second),
+                ..Start::default()
             }
         );
         assert_eq!(
@@ -558,6 +658,103 @@ mod tests {
             .runs_on
             .clone_from(&default);
         assert_eq!(Start::usual(&bench.index, project, Some(atlas)).on, default);
+    }
+
+    #[test]
+    fn another_project_keeps_only_what_you_picked_and_it_allows() {
+        let mut bench = Bench::new();
+        bench.index.workers.clear();
+        let (first, second) = (bench.project, ProjectId::new(2));
+        let info = |projects: &[ProjectId]| WorkerInfo {
+            online: true,
+            projects: projects.iter().copied().collect(),
+            ..WorkerInfo::default()
+        };
+        let atlas = add_computer(&mut bench, "atlas", info(&[first, second]));
+        let build = add_computer(&mut bench, "build", info(&[first]));
+        let (a, b) = (
+            add_profile(&mut bench, 1, "a"),
+            add_profile(&mut bench, 2, "b"),
+        );
+        let own = bench.index.state.projects[&first].clone();
+        let projects = &mut bench.index.state.projects;
+        projects.get_mut(&first).unwrap().profile = Some(a);
+        projects.insert(second, own);
+        projects.get_mut(&second).unwrap().profile = Some(b);
+        let at = |id| Some(Where::Computer { id });
+
+        let start = Start::usual(&bench.index, first, None);
+        assert_eq!((start.on.clone(), start.profile), (at(atlas), Some(a)));
+        let moved = start.for_project(&bench.index, second, None);
+        assert_eq!(moved.profile, Some(b), "nobody picked the other one");
+
+        let mut picked = start.clone();
+        picked.pick_profile(a);
+        picked.pick_place(Where::Computer { id: build });
+        let moved = picked.for_project(&bench.index, second, None);
+        assert_eq!(moved.profile, Some(a), "you picked it");
+        assert_eq!(moved.on, at(atlas), "it isn't on the one you picked");
+        assert_eq!(
+            moved.picked,
+            Picked {
+                on: false,
+                profile: true
+            }
+        );
+
+        bench.index.state.projects.get_mut(&second).unwrap().allowed = [b].into();
+        let moved = picked.for_project(&bench.index, second, None);
+        assert_eq!(moved.profile, Some(b), "it isn't allowed there");
+    }
+
+    #[test]
+    fn projects_you_worked_in_last_come_first() {
+        let mut bench = Bench::new();
+        let own = bench.index.state.projects[&bench.project].clone();
+        let (web, docs) = (ProjectId::new(2), ProjectId::new(3));
+        for (id, name) in [(web, "web"), (docs, "docs")] {
+            let project = meh_link::shared::Project {
+                name: name.into(),
+                ..own.clone()
+            };
+            bench.index.state.projects.insert(id, project);
+        }
+        bench.thread("In api-server", |_| {});
+        let atlas = add_computer(
+            &mut bench,
+            "atlas",
+            WorkerInfo {
+                projects: [web].into(),
+                ..WorkerInfo::default()
+            },
+        );
+        let all = projects(&bench.index);
+        let names: Vec<_> = all.iter().map(|project| project.name.as_str()).collect();
+        assert_eq!(names, ["api-server", "docs", "web"]);
+        assert_eq!(all[2].on, [name(&bench.index, atlas)]);
+    }
+
+    #[test]
+    fn chips_give_up_words_in_order() {
+        let width = |fit| match fit {
+            Fit::Full => 400.0,
+            Fit::ShortModel => 350.0,
+            Fit::IconForPlace => 280.0,
+            Fit::TileForProfile => 200.0,
+            Fit::One => 90.0,
+        };
+        let fits = [500.0, 399.0, 300.0, 200.0, 120.0, 10.0].map(|room| Fit::into(room, width));
+        assert_eq!(
+            fits,
+            [
+                Fit::Full,
+                Fit::ShortModel,
+                Fit::IconForPlace,
+                Fit::TileForProfile,
+                Fit::One,
+                Fit::One
+            ]
+        );
     }
 
     #[test]
@@ -646,6 +843,7 @@ mod tests {
         let start = |on, profile| Start {
             on: Some(on),
             profile: Some(profile),
+            ..Start::default()
         };
         let tag = Where::Tag { tag: "work".into() };
         assert_eq!(

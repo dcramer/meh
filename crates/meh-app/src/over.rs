@@ -1,4 +1,5 @@
 use crate::{
+    chips,
     look::look,
     motion,
     names::{self, Named as _},
@@ -30,6 +31,7 @@ pub struct Line {
     pub title: String,
     pub detail: String,
     pub right: String,
+    pub meters: Vec<(String, f64, bool)>,
     pub off: bool,
     pub danger: bool,
     pub on: bool,
@@ -76,9 +78,11 @@ impl Line {
 pub enum Kind {
     Menu { at: Point<Pixels>, lines: Vec<Line> },
     Jump,
+    Projects,
     Computers,
     Profiles,
     Models,
+    Choices,
 }
 
 pub struct List {
@@ -289,9 +293,11 @@ impl Shell {
         match &list.kind {
             Kind::Menu { lines, .. } => lines.clone(),
             Kind::Jump => self.jump_lines(&typed, cx),
+            Kind::Projects => self.project_lines(&typed, cx),
             Kind::Computers => self.computer_lines(cx),
             Kind::Profiles => self.profile_lines(&typed, cx),
             Kind::Models => self.model_lines(cx),
+            Kind::Choices => self.choice_lines(cx),
         }
     }
 
@@ -358,10 +364,14 @@ impl Shell {
         let (width, most) = match list.kind {
             Kind::Menu { .. } => (ui::MENU, px(420.)),
             Kind::Jump => (px(560.), px(400.)),
-            Kind::Computers | Kind::Profiles => (px(400.), px(420.)),
-            Kind::Models => (px(360.), px(420.)),
+            Kind::Projects | Kind::Computers | Kind::Profiles => (px(400.), px(420.)),
+            Kind::Models | Kind::Choices => (px(360.), px(420.)),
         };
-        let tall = matches!(list.kind, Kind::Computers | Kind::Profiles | Kind::Models);
+        let tall = !matches!(list.kind, Kind::Menu { .. } | Kind::Jump);
+        let limits = matches!(list.kind, Kind::Profiles)
+            .then(|| self.render_limits(cx))
+            .flatten();
+        let only_limits = limits.is_some() && lines.is_empty() && list.field.is_none();
         let rows = lines
             .iter()
             .enumerate()
@@ -383,6 +393,13 @@ impl Shell {
             .key_context("List")
             .track_focus(&self.list_focus)
             .w(width.min(size.width - px(24.)))
+            .children(limits.map(|limits| {
+                div()
+                    .when(!only_limits, |above| {
+                        above.border_b_1().border_color(look(cx).line).mb(px(4.))
+                    })
+                    .child(limits)
+            }))
             .when_some(list.field.as_ref(), |popup, field| {
                 popup.child(
                     div()
@@ -392,7 +409,7 @@ impl Shell {
                 )
             })
             .child(rows)
-            .when(lines.is_empty(), |popup| {
+            .when(lines.is_empty() && !only_limits, |popup| {
                 let words = say(Moment::NothingFound, meh_client::now_ms());
                 popup.child(ui::quiet(words, cx).p(px(9.)))
             })
@@ -409,11 +426,14 @@ impl Shell {
                 .into_any_element(),
             Kind::Jump => centred(px(80.), box_).into_any_element(),
             kind => {
-                let at = self.spots.over(match kind {
+                let chip = match kind {
+                    Kind::Projects => "project",
                     Kind::Computers => "where",
                     Kind::Profiles => "profile",
-                    _ => "model",
-                });
+                    Kind::Models => "model",
+                    _ => "choices",
+                };
+                let at = self.spots.over_first(&[chip, "choices"]);
                 anchored()
                     .anchor(Anchor::BottomLeft)
                     .position(at)
@@ -551,6 +571,28 @@ impl Shell {
             .when(line.note, |row| row.py(px(5.)))
             .children(lead)
             .child(words)
+            .when(!line.meters.is_empty(), |row| {
+                let each = line.meters.iter().map(|(window, left, old)| {
+                    let number = if *old { look.faint } else { look.quiet };
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(7.))
+                        .h(px(18.))
+                        .text_size(px(12.))
+                        .text_color(look.faint)
+                        .child(div().flex_1().text_right().child(window.clone()))
+                        .child(chips::meter(*left, 36., *old, &look))
+                        .child(
+                            div()
+                                .w(px(30.))
+                                .text_right()
+                                .text_color(number)
+                                .child(format!("{left:.0}%")),
+                        )
+                });
+                row.child(div().flex_none().flex().flex_col().children(each))
+            })
             .when(!line.right.is_empty(), |row| {
                 row.child(
                     div()

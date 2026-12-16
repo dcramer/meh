@@ -34,7 +34,7 @@ pub struct Spots(Rc<RefCell<HashMap<ElementId, Bounds<Pixels>>>>);
 pub const MENU: Pixels = px(236.);
 
 impl Spots {
-    fn record(&self, id: ElementId) -> impl IntoElement + use<> {
+    pub fn record(&self, id: ElementId) -> impl IntoElement + use<> {
         let spots = self.0.clone();
         canvas(
             move |bounds, _, _| {
@@ -60,9 +60,18 @@ impl Spots {
         point(bounds.right() - MENU, bounds.bottom() + px(4.))
     }
 
-    pub fn over(&self, id: impl Into<ElementId>) -> Point<Pixels> {
-        let bounds = self.of(id);
+    pub fn over_first(&self, ids: &[&'static str]) -> Point<Pixels> {
+        let spots = self.0.borrow();
+        let bounds = ids.iter().find_map(|id| spots.get(&ElementId::from(*id)));
+        let bounds = bounds.copied().unwrap_or_default();
         point(bounds.left(), bounds.top() - px(8.))
+    }
+
+    pub fn forget(&self, ids: &[&'static str]) {
+        let mut spots = self.0.borrow_mut();
+        for id in ids {
+            spots.remove(&ElementId::from(*id));
+        }
     }
 }
 

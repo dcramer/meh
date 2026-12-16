@@ -328,7 +328,7 @@ impl Terminal {
         let row = content.cursor.point.line.0 + content.display_offset as i32;
         let shown = content.mode.contains(TermMode::SHOW_CURSOR) && !self.closed;
         (shown && (0..self.dims.rows as i32).contains(&row))
-            .then(|| (row as usize, content.cursor.point.column.0))
+            .then_some((row as usize, content.cursor.point.column.0))
     }
 }
 

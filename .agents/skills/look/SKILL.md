@@ -39,6 +39,8 @@ What you type decides what the pretend agents do:
 | `reply` | A reply, with the work behind it. From Claude only |
 | `pictures` | Seven pictures in one turn. From Claude only |
 | `fail` | A turn that fails |
+| `low` | An account with 9% of a limit left. From Claude only |
+| `out` | One with nothing left, and a thread that waits for more. From Claude only |
 
 With both signed in, either may be the one a new thread starts with. `--agents claude`
 decides it.

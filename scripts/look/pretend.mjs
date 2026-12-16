@@ -10,7 +10,7 @@ export function title(exchange) {
   return asked[0].toUpperCase() + asked.slice(1, 60);
 }
 
-export const kind = (words) => /\b(quick|fail|long|slow|huge|wait|reply|pictures)\b/i.exec(words)?.[1].toLowerCase();
+export const kind = (words) => /\b(quick|fail|long|slow|huge|wait|reply|pictures|low|out)\b/i.exec(words)?.[1].toLowerCase();
 
 export function fix(folder) {
   const file = join(folder, 'calc.py');

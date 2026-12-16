@@ -1,6 +1,3 @@
-// Recorded threads for the dev host and the browser tests. Between them they have every
-// kind of event and block in meh-proto.
-
 import type { Names } from "../src/bridge.ts";
 import type { Block, Event, EventKind, Summary, Usage } from "../src/proto.ts";
 import { HOSTILE_APP, HOSTILE_MARKDOWN } from "./hostile.ts";
@@ -9,9 +6,7 @@ export interface Scene {
   thread: string;
   summary: Summary;
   events: Event[];
-  /** Sent bit by bit after loading, as an agent would. */
   live?: { message: string; text: string };
-  /** Sent one after another after that, each with what it changes in the summary. */
   then?: [EventKind, Partial<Summary>?][];
 }
 
@@ -30,13 +25,18 @@ export const names: Names = {
 
 export const CHART = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="260" viewBox="0 0 640 260"><rect width="640" height="260" fill="#fff"/><g fill="none" stroke="#dcdad5"><path d="M50 40h560M50 100h560M50 160h560"/></g><path d="M50 60 130 72 210 58 290 80 370 190 450 198 530 201 610 200" fill="none" stroke="#1b7a99" stroke-width="3"/><g font-family="sans-serif" font-size="13" fill="#5e5c57"><text x="50" y="24">Token refreshes per second</text><text x="50" y="240">before</text><text x="560" y="240">after</text></g></svg>`;
 
-/** What the host serves at /blob/<id>. */
+const screen = (n: number, width: number, height: number) => {
+  const rows = Array.from({ length: 5 }, (_, i) => `<rect x="${width * 0.3}" y="${height * (0.2 + i * 0.14)}" width="${width * (i === n % 5 ? 0.62 : 0.5)}" height="${height * 0.08}" rx="6" fill="${i === n % 5 ? "#1b7a99" : "#dcdad5"}"/>`).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="${width}" height="${height}" fill="#fff"/><rect width="${width * 0.24}" height="${height}" fill="#f0efec"/><text x="${width * 0.3}" y="${height * 0.13}" font-family="sans-serif" font-weight="700" font-size="${height * 0.06}" fill="#1b1c1e">Settings ${n + 1}</text>${rows}</svg>`;
+};
+const SCREENS: [width: number, height: number][] = [[1280, 800], [1280, 800], [390, 844], [1280, 800], [820, 1180], [1280, 800], [390, 844], [1280, 800]];
+
 export const blobs: Record<string, { mime: string; body: string }> = {
+  ...Object.fromEntries(SCREENS.map(([width, height], i) => [`blob-screen-${i}`, { mime: "image/svg+xml", body: screen(i, width, height) }])),
   "blob-chart": { mime: "image/svg+xml", body: CHART },
   "blob-log": { mime: "text/plain", body: Array.from({ length: 900 }, (_, i) => `[${i}] refresh account=${i % 32} waited=${i % 7}ms`).join("\n") },
 };
 
-/** Talks MCP Apps like a real one: initialize, take the input and result, draw, report its size. */
 const BENCH_APP = `<!doctype html><meta charset="utf-8"><style>
 :root{color-scheme:light dark}body{margin:0;font:13px system-ui;padding:14px 12px;color:light-dark(#1b1c1e,#eceae6);background:light-dark(#fff,#161719)}
 div.row{display:grid;grid-template-columns:56px 1fr 40px;gap:10px;align-items:center;margin-bottom:10px}i{display:block;height:8px;border-radius:2px;background:light-dark(#76777c,#8a8c92)}
@@ -74,6 +74,10 @@ const app = (html: string, domains: string[] = []): Block => ({
 const chart = (title: string, value: unknown): Block => ({
   type: "resource", uri: `meh://shown/${title}`, mime: "application/vnd.meh.chart+json", data: { text: JSON.stringify(value) },
 });
+const shot = (i: number): Block => {
+  const [width, height] = SCREENS[i]!;
+  return { type: "image", mime: "image/svg+xml", data: { blob: { id: `blob-screen-${i}`, bytes: 90_000 } }, name: `settings-${i + 1}.png`, size: { width, height } };
+};
 const text = (words: string): Block[] => [{ type: "text", text: words }];
 
 type Line = [minutesAgo: number, kind: EventKind];
@@ -188,7 +192,6 @@ export function scenes(now: number): Record<string, Scene> {
       [10, { kind: "turn_finished", outcome: "finished", usage }],
     ], now, { choice: { model: "claude-sonnet-5-5", effort: "medium" }, pr: { ...pr, state: "open", checks: "failing" } }),
 
-    // Everything that moves when it turns up. Slow it down in the dev host to look closely.
     arriving: {
       ...scene("Watch things arrive", [
         [1, { kind: "user_message", id: "m1", device: DESK, content: text("Bump sqlx to 0.9, and open a pull request when it builds.") }],
@@ -207,6 +210,69 @@ export function scenes(now: number): Record<string, Scene> {
         [{ kind: "turn_finished", outcome: "finished", usage }, { running: false }],
       ],
     },
+
+    queue: scene("Search in settings", [
+      [4.2, { kind: "user_message", id: "m1", device: DESK, content: text("Add a search field to the settings page. It should find a setting by its name and by what it does.") }],
+      [4.2, { kind: "turn_started" }],
+      [4.1, { kind: "agent_message", id: "m2", content: text("The settings are in three files, so I'll make one list of them first and search that.") }],
+      [4, { kind: "plan", items: [{ text: "Make one list of all settings", status: "done" }, { text: "Search it by name and description", status: "done" }, { text: "Add the field to `Settings.tsx`", status: "doing" }, { text: "Keep the search in the address", status: "pending" }, { text: "Test it with a keyboard", status: "pending" }] }],
+      [3.8, { kind: "step", id: "s1", action: "read", subject: "/home/you/src/app/settings/general.tsx", status: "done" }],
+      [3.7, { kind: "step", id: "s2", action: "read", subject: "/home/you/src/app/settings/privacy.tsx", status: "done" }],
+      [3.6, { kind: "step", id: "s3", action: "read", subject: "/home/you/src/app/settings/billing.tsx", status: "done" }],
+      [3.5, { kind: "step", id: "s4", action: "search", subject: "useSearchParams", status: "done", result: text("app/orders/page.tsx:12\napp/users/page.tsx:9") }],
+      [2, { kind: "agent_message", id: "m3", content: text("`useSearchParams` is what the orders page does this with, so I'll do it the same way.") }],
+      [1.6, { kind: "user_message", id: "m4", device: DESK, content: text("The placeholder should say “Find a setting”.") }],
+      [1.2, { kind: "step", id: "s5", action: "other", subject: "claude_ai_Linear.get_issue", status: "done", result: text("MEH-142 Search in settings") }],
+      [0.1, { kind: "step", id: "s6", action: "edit", subject: "/home/you/src/app/settings/Settings.tsx", status: "running" }],
+      [0.08, { kind: "user_message", id: "q1", device: DESK, queued: true, content: text("Also make it work on a phone.") }],
+      [0.05, { kind: "user_message", id: "q2", device: null, queued: true, content: text("The **billing** thread renames “Plan” to “Subscription”. Use the new name.") }],
+      [0.03, { kind: "user_message", id: "q3", device: PHONE, queued: true, content: [...text("It should look like this."), shot(2)] }],
+    ], now, { running: true }),
+
+    waiting: scene("Release 2.4", [
+      [32, { kind: "user_message", id: "m1", device: DESK, content: text("Open a pull request for 2.4, and merge it once the checks pass.") }],
+      [32, { kind: "turn_started" }],
+      [31, { kind: "step", id: "s1", action: "edit", subject: "CHANGELOG.md", status: "done", files: [{ path: "CHANGELOG.md", added: 31, removed: 2 }] }],
+      [30, { kind: "step", id: "s2", action: "run", subject: "gh pr create --fill", status: "done" }],
+      [29.6, { kind: "pr_changed", pr: { ...pr, state: "open", checks: "pending" }, note: "Opened pull request #482." }],
+      [29.5, { kind: "waiting", id: "w0", for: { what: "checks" }, text: "checks on #482", until_ms: now + 60 * MINUTE }],
+      [29.4, { kind: "agent_message", id: "m2", content: text("The pull request is open. I'll merge it when its checks pass.") }],
+      [29.3, { kind: "turn_finished", outcome: "finished", usage }],
+      [12, { kind: "wait_over", id: "w0", end: "happened", note: "Checks failed on #482." }],
+      [12, { kind: "turn_started" }],
+      [11, { kind: "step", id: "s3", action: "run", subject: "gh run rerun --failed", status: "done" }],
+      [10.8, { kind: "waiting", id: "w1", for: { what: "checks" }, text: "checks on #482", until_ms: half + 60 * MINUTE }],
+      [10.5, { kind: "turn_finished", outcome: "finished", usage }],
+    ] as Line[], now, { pr: { ...pr, state: "open", checks: "pending" } }),
+
+    gallery: scene("New settings page", [
+      [40, { kind: "user_message", id: "m1", device: DESK, content: [...text("Make it look like this one."), shot(1)] }],
+      [40, { kind: "turn_started" }],
+      [38, { kind: "step", id: "s1", action: "edit", subject: "app/settings/page.tsx", status: "done", files: [{ path: "app/settings/page.tsx", added: 122, removed: 87 }] }],
+      [36, { kind: "shown", by: "preview", content: [shot(0)] }],
+      [35, { kind: "agent_message", id: "m2", content: text("The page is on the new layout.") }],
+      [35, { kind: "turn_finished", outcome: "finished", usage }],
+      [30, { kind: "user_message", id: "m3", device: DESK, content: text("How is it on a phone and a tablet?") }],
+      [30, { kind: "turn_started" }],
+      [29, { kind: "shown", by: "preview", content: [shot(0), shot(2), shot(4)] }],
+      [28, { kind: "agent_message", id: "m4", content: text("It fits both. The list moves above the form when there's no room beside it.") }],
+      [28, { kind: "turn_finished", outcome: "finished", usage }],
+      [20, { kind: "user_message", id: "m5", device: DESK, content: text("Show me every page, please.") }],
+      [20, { kind: "turn_started" }],
+      ...SCREENS.map((_, i): Line => [19 - i, { kind: "shown", by: "preview", content: [shot(i)] }]),
+      [10, { kind: "replied", id: "r1", content: text("These are all eight. **Billing** still has the old buttons, and I left it alone because another thread is on it.") }],
+      [9.9, { kind: "agent_message", id: "m6", content: text("I replied with the screenshots.") }],
+      [9.8, { kind: "turn_finished", outcome: "finished", usage }],
+    ], now),
+
+    failure: scene("Move the build to Bun", [
+      [9, { kind: "user_message", id: "m1", device: DESK, content: text("Move the build from npm to Bun.") }],
+      [9, { kind: "turn_started" }],
+      [8.6, { kind: "agent_message", id: "m2", content: text("I'll start with the lockfile and see what the tests say.") }],
+      [8, { kind: "step", id: "s1", action: "run", subject: "bun install", status: "done", result: text("312 packages installed [4.21s]") }],
+      [6, { kind: "step", id: "s2", action: "run", subject: "bun test", status: "failed", result: text(`Exit code 1\n${Array.from({ length: 60 }, (_, i) => `test/settings_${i}.test.ts: ok`).join("\n")}\ntest/build.test.ts: Cannot find module "sharp"`) }],
+      [5, { kind: "turn_finished", outcome: "failed", error: "Claude ran out of memory and stopped. Send a message to go on.", usage }],
+    ], now, { failed: true }),
 
     long: long(now),
 

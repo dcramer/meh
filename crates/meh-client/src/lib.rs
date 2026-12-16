@@ -1,6 +1,7 @@
 pub mod chatgpt;
 pub mod compose;
 pub mod frames;
+pub mod limits;
 pub mod link;
 pub mod notes;
 pub mod pleasantries;

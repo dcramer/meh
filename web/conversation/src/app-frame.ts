@@ -1,8 +1,3 @@
-// An MCP App, or plain HTML, in a frame of its own (IA4-IA6, IA10).
-//
-// The frame is sandboxed without `allow-same-origin`, so it has an origin nothing else
-// shares, and it only gets out through the messages handled here.
-
 import type { AppReply, BlockRef, Call, Capabilities, Theme } from "./bridge.ts";
 import { el } from "./dom.ts";
 import { target } from "./markdown.ts";
@@ -10,7 +5,6 @@ import type { Block } from "./proto.ts";
 
 const PROTOCOL = "2026-01-26";
 const HEIGHT = { least: 40, first: 240, most: 640 };
-/** Scrolling past shouldn't restart an app. */
 const LINGER_MS = 1000;
 const MOST_CALLS = 8;
 const MOST_BYTES = 1024 * 1024;
@@ -20,7 +14,6 @@ type AppMethod = Extract<Call, { call: "app" }>["method"];
 export interface AppHost {
   readonly theme: Theme;
   readonly capabilities: Capabilities;
-  /** This page is one app or file, and it gets all the room there is (IA8). */
   readonly whole: boolean;
   frameUrl(ref: BlockRef): string | null;
   callApp(ref: BlockRef, method: AppMethod, params: unknown): Promise<AppReply>;
@@ -34,6 +27,7 @@ export class AppFrames {
   #host: AppHost;
   #frames = new Map<Element, AppFrame>();
   #seen: IntersectionObserver;
+  #heights = new Map<string, number>();
 
   constructor(host: AppHost) {
     this.#host = host;
@@ -44,7 +38,6 @@ export class AppFrames {
       { rootMargin: "100px 0px" },
     );
     window.addEventListener("message", (event) => {
-      // Who sent it decides, never what it says. A sandboxed frame's origin is just "null".
       for (const frame of this.#frames.values()) {
         if (frame.owns(event.source)) frame.receive(event.data);
       }
@@ -52,13 +45,21 @@ export class AppFrames {
   }
 
   create(block: Extract<Block, { type: "app" | "resource" }>, ref: BlockRef): HTMLElement {
-    const frame = new AppFrame(this.#host, block, ref);
+    const frame = new AppFrame(this.#host, block, ref, this.#heights);
     this.#frames.set(frame.el, frame);
     this.#seen.observe(frame.el);
     return frame.el;
   }
 
-  /** The theme or the device changed. */
+  release(from: Element) {
+    for (const [node, frame] of this.#frames) {
+      if (!from.contains(node)) continue;
+      this.#seen.unobserve(node);
+      frame.stop();
+      this.#frames.delete(node);
+    }
+  }
+
   changed() {
     for (const frame of this.#frames.values()) frame.changed();
   }
@@ -69,6 +70,7 @@ export class AppFrames {
       frame.stop();
     }
     this.#frames.clear();
+    this.#heights.clear();
   }
 }
 
@@ -83,13 +85,15 @@ class AppFrame {
   #leaving: ReturnType<typeof setTimeout> | undefined;
   #ready = false;
   #calls = 0;
+  #heights: Map<string, number>;
 
-  constructor(host: AppHost, block: Extract<Block, { type: "app" | "resource" }>, ref: BlockRef) {
+  constructor(host: AppHost, block: Extract<Block, { type: "app" | "resource" }>, ref: BlockRef, heights: Map<string, number>) {
     this.#host = host;
+    this.#heights = heights;
     this.#app = block.type === "app" ? block : null;
     this.#ref = ref;
     this.#stage = el("div", { class: "stage" });
-    if (!host.whole) this.#stage.style.height = `${HEIGHT.first}px`;
+    if (!host.whole) this.#stage.style.height = `${heights.get(keyOf(ref)) ?? HEIGHT.first}px`;
     this.el = el("div", { class: "frame" }, this.#stage, this.#ask);
     this.#still();
   }
@@ -98,7 +102,6 @@ class AppFrame {
     return source !== null && source === this.#frame?.contentWindow;
   }
 
-  /** Only apps on screen run (IA10). */
   seen(visible: boolean) {
     clearTimeout(this.#leaving);
     if (visible) this.#start();
@@ -118,7 +121,6 @@ class AppFrame {
     this.#stage.replaceChildren(frame);
   }
 
-  /** Gives the app a moment to put its things away, as the protocol asks. */
   #leave() {
     if (!this.#ready) return this.stop();
     this.#post({ id: "teardown", method: "ui/resource-teardown", params: {} });
@@ -133,7 +135,6 @@ class AppFrame {
     this.#still();
   }
 
-  /** What's there while it isn't running. The frame's own pixels can't be read from here. */
   #still(say?: string) {
     const result = this.#app?.result as { content?: { type?: string; text?: string }[] } | null | undefined;
     const text = Array.isArray(result?.content) ? result.content.find((item) => item?.type === "text")?.text : undefined;
@@ -161,7 +162,6 @@ class AppFrame {
   }
 
   #post(message: object) {
-    // The frame's origin is opaque, so there is no name to address it by.
     this.#frame?.contentWindow?.postMessage({ jsonrpc: "2.0", ...message }, "*");
   }
 
@@ -187,7 +187,9 @@ class AppFrame {
     if (method === "ui/notifications/size-changed") {
       const height = (params as { height?: unknown } | undefined)?.height;
       if (typeof height !== "number" || !Number.isFinite(height) || this.#host.whole) return;
-      this.#stage.style.height = `${Math.min(Math.max(Math.ceil(height), HEIGHT.least), HEIGHT.most)}px`;
+      const tall = Math.min(Math.max(Math.ceil(height), HEIGHT.least), HEIGHT.most);
+      this.#stage.style.height = `${tall}px`;
+      this.#heights.set(keyOf(this.#ref), tall);
     }
     if (method === "ui/notifications/initialized" && !this.#ready) {
       this.#ready = true;
@@ -227,13 +229,11 @@ class AppFrame {
       case "ui/request-display-mode": {
         const mode = (params as { mode?: unknown } | undefined)?.mode;
         if (mode === "fullscreen" && !this.#host.whole && this.#clicked()) this.#host.openPanel(this.#ref);
-        // It is a second copy that opens large. This one stays where it is.
         return { result: { mode: this.#mode } };
       }
       case "ui/message": {
         const said = messageText(params);
         if (!said) return failed;
-        // It will read as if you wrote it, so it needs your click, inside the app or here.
         const asked = ["Send this as your message? “", el("span", { class: "address" }, said), "”"];
         if (!this.#clicked() && !(await this.#confirm(asked, "Send it", "Don't send"))) return failed;
         return this.#forward(method, { role: "user", content: [{ type: "text", text: said }] });
@@ -264,14 +264,12 @@ class AppFrame {
     }
   }
 
-  /** Whether the last thing you clicked was in this app, a moment ago. */
   #clicked(): boolean {
     return document.activeElement === this.#frame && (navigator.userActivation?.isActive ?? false);
   }
 
   #settle: ((yes: boolean) => void) | null = null;
 
-  /** One question at a time. An app that asks again meanwhile is told no. */
   #confirm(question: (Node | string)[], yes: string, no: string): Promise<boolean> {
     if (this.#settle) return Promise.resolve(false);
     return new Promise((resolve) => {
@@ -290,6 +288,8 @@ class AppFrame {
     });
   }
 }
+
+const keyOf = ({ seq, index }: BlockRef) => `${seq}/${index}`;
 
 function messageText(params: unknown): string {
   const content = (params as { content?: unknown } | undefined)?.content;

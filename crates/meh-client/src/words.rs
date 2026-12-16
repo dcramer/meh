@@ -61,6 +61,14 @@ pub fn count(n: u64, thing: &str) -> String {
     format!("{n} {thing}{ending}")
 }
 
+pub fn span(ms: u64) -> String {
+    match ms {
+        _ if ms < 90 * MINUTE => count((ms / MINUTE).max(1), "minute"),
+        _ if ms < 2 * DAY => count((ms + HOUR / 2) / HOUR, "hour"),
+        _ => count((ms + DAY / 2) / DAY, "day"),
+    }
+}
+
 pub fn bytes(n: u64) -> String {
     let (mut size, mut unit) = (n as f64, "bytes");
     for next in ["KB", "MB", "GB", "TB"] {
@@ -158,6 +166,21 @@ pub fn choice(choice: &ModelChoice, models: &[Model]) -> String {
     }
 }
 
+pub fn choice_short(of: &ModelChoice, models: &[Model]) -> String {
+    let words = choice(of, models);
+    words
+        .strip_suffix(" effort")
+        .map_or(words.clone(), str::to_owned)
+}
+
+pub fn model_only(of: &ModelChoice, models: &[Model]) -> String {
+    let bare = ModelChoice {
+        effort: None,
+        ..of.clone()
+    };
+    choice(&bare, models)
+}
+
 pub fn effort_name(effort: &str) -> String {
     match effort {
         "xhigh" => "Extra high".into(),
@@ -250,7 +273,7 @@ impl Room {
     }
 }
 
-fn is_general(reading: &Reading) -> bool {
+pub fn is_general(reading: &Reading) -> bool {
     matches!(reading.limit.as_str(), "" | "all" | "codex" | "claude")
 }
 

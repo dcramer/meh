@@ -1,10 +1,8 @@
-// The only way this page makes elements. Text goes in as text nodes, so nothing an
-// agent, a tool or a server writes can become markup.
-
 type Props = {
   class?: string;
   title?: string;
   label?: string;
+  key?: string;
   hidden?: boolean;
   onclick?: (event: MouseEvent) => void;
 };
@@ -20,6 +18,7 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   if (props.class) node.className = props.class;
   if (props.title) node.title = props.title;
   if (props.label) node.setAttribute("aria-label", props.label);
+  if (props.key) node.dataset.key = props.key;
   if (props.hidden) node.hidden = true;
   if (props.onclick) node.addEventListener("click", props.onclick as EventListener);
   if (node instanceof HTMLButtonElement) node.type = "button";
@@ -27,7 +26,44 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-type IconName = keyof typeof ICONS;
+const takers = new WeakMap<Element, (next: Element) => void>();
+
+export function grows<E extends Element>(node: E, take: (next: E) => void): E {
+  takers.set(node, take as (next: Element) => void);
+  return node;
+}
+
+export function patch(parent: Node, next: (Node | string)[]) {
+  next.forEach((child, i) => {
+    const node = typeof child === "string" ? document.createTextNode(child) : child;
+    const old = parent.childNodes[i];
+    if (!old) parent.appendChild(node);
+    else if (!patchInto(old, node)) parent.replaceChild(node, old);
+  });
+  while (parent.childNodes.length > next.length) parent.lastChild!.remove();
+}
+
+export function patchInto(old: Node, next: Node): boolean {
+  if (old instanceof Text && next instanceof Text) {
+    if (next.data.startsWith(old.data)) {
+      if (next.length > old.length) old.appendData(next.data.slice(old.length));
+    } else old.data = next.data;
+    return true;
+  }
+  if (!(old instanceof Element && next instanceof Element) || !sameTag(old, next)) return false;
+  const take = takers.get(old);
+  if (take) take(next);
+  else patch(old, [...next.childNodes]);
+  return true;
+}
+
+function sameTag(old: Element, next: Element): boolean {
+  if (old.tagName !== next.tagName || takers.has(old) !== takers.has(next)) return false;
+  const names = next.getAttributeNames();
+  return names.length === old.getAttributeNames().length && names.every((name) => old.getAttribute(name) === next.getAttribute(name));
+}
+
+export type IconName = keyof typeof ICONS;
 
 const ICONS = {
   steps: ["M4 7h16M4 12h10M4 17h13", 2],
@@ -40,15 +76,27 @@ const ICONS = {
   model: ["M4 8h13M14 5l3 3-3 3M20 16H7M10 13l-3 3 3 3", 2],
   note: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11.5v4.5M12 8v.01", 2],
   down: ["M12 5v13M6 12.5l6 6 6-6", 2.2],
+  wait: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7.5V12l3 2", 2],
+  opens: ["M9.5 6.5l5.5 5.5-5.5 5.5", 2.2],
+  left: ["M14.5 6L8.5 12l6 6", 2.2],
+  right: ["M9.5 6l6 6-6 6", 2.2],
+  pending: ["M12 18.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13z", 2],
+  doing: ["M12 18.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z", 2],
 } as const;
 
 const LABELS: Partial<Record<IconName | "running", string>> = {
   running: "Running",
   failed: "Failed",
   paused: "Paused",
+  pending: "Not started",
+  doing: "Doing now",
 };
 
-/** One mark per state (V7). Only marks have a colour, never the words beside them (V1). */
+export function setIcon(box: Element, name: IconName | "running" | null) {
+  if (box.firstElementChild?.classList.contains(`is-${name}`)) return;
+  box.replaceChildren(...(name ? [icon(name)] : []));
+}
+
 export function icon(name: IconName | "running"): SVGSVGElement {
   const svg = make("svg", { width: "14", height: "14", viewBox: "0 0 24 24", class: `icon is-${name}` });
   const label = LABELS[name];
@@ -62,7 +110,6 @@ export function icon(name: IconName | "running"): SVGSVGElement {
     svg.append(make("circle", { cx: "12", cy: "12", r: "9", "stroke-width": "3.6", "stroke-dasharray": "36 20" }));
   } else {
     const [d, width] = ICONS[name];
-    // A length of 1, so a style can draw it without knowing how long it is.
     svg.append(make("path", { d, "stroke-width": String(width), pathLength: "1" }));
   }
   return svg;

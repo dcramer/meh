@@ -9,7 +9,7 @@ use meh_link::api::ThreadNews;
 use meh_proto::{
     content::{Block, Data},
     event::{Event, EventKind},
-    id::{BlobId, QuestionId, ThreadId},
+    id::{BlobId, MessageId, QuestionId, ThreadId, WaitId},
     thread::Summary,
 };
 use rand::RngExt;
@@ -48,6 +48,17 @@ pub enum Said {
         url: String,
     },
     DontResume,
+    EditMessage {
+        message: MessageId,
+        text: String,
+    },
+    RemoveMessage {
+        message: MessageId,
+    },
+    StopAndSend,
+    CancelWait {
+        wait: WaitId,
+    },
     Broke {
         kind: String,
         error: String,
@@ -130,6 +141,8 @@ pub struct Page {
     kept: VecDeque<Kept>,
     following: Option<Task<()>>,
     setup: Value,
+    inset: f32,
+    elsewhere: Option<String>,
     only: Option<(BlockRef, Block)>,
 }
 
@@ -178,6 +191,8 @@ impl Page {
             kept: VecDeque::new(),
             following: None,
             setup: Value::Null,
+            inset: 0.,
+            elsewhere: None,
             only: None,
         });
         let hears = page.downgrade();
@@ -226,7 +241,7 @@ impl Page {
         }
         let was = std::mem::replace(&mut self.setup, setup);
         if was.is_null() {
-            return self.call("start", &[&self.setup]);
+            return self.begin();
         }
         if was["theme"] != self.setup["theme"] {
             self.call("theme", &[&self.setup["theme"]]);
@@ -236,6 +251,27 @@ impl Page {
         }
         if was["names"] != self.setup["names"] {
             self.call("names", &[&self.setup["names"]]);
+        }
+    }
+
+    fn begin(&self) {
+        self.call("start", &[&self.setup]);
+        self.call("inset", &[&self.inset]);
+        self.call("place", &[&self.elsewhere]);
+    }
+
+    pub fn set_inset(&mut self, bottom: Pixels) {
+        let bottom = f32::from(bottom).round();
+        if self.inset != bottom {
+            self.inset = bottom;
+            self.call("inset", &[&bottom]);
+        }
+    }
+
+    pub fn set_elsewhere(&mut self, computer: Option<String>) {
+        if self.elsewhere != computer {
+            self.elsewhere = computer;
+            self.call("place", &[&self.elsewhere]);
         }
     }
 
@@ -360,7 +396,7 @@ impl Page {
             Posted::Ready => {
                 self.ready = true;
                 if !self.setup.is_null() {
-                    self.call("start", &[&self.setup]);
+                    self.begin();
                 }
                 if self.waiting == Waiting::No || self.shown {
                     self.load();
@@ -420,6 +456,32 @@ impl Page {
 
     pub fn block(&self, at: BlockRef) -> Option<Block> {
         frames::block(&self.lock().events, at.seq, at.index).cloned()
+    }
+
+    pub fn reworded(&self, message: MessageId, text: &str) -> Option<Vec<Block>> {
+        let served = self.lock();
+        let content = served
+            .events
+            .iter()
+            .rev()
+            .find_map(|event| match &event.kind {
+                EventKind::UserMessage { id, content, .. }
+                | EventKind::MessageEdited { id, content }
+                    if *id == message =>
+                {
+                    Some(content)
+                }
+                _ => None,
+            })?;
+        let mut content: Vec<_> = content
+            .iter()
+            .filter(|block| !matches!(block, Block::Text { .. }))
+            .cloned()
+            .collect();
+        if !text.trim().is_empty() {
+            content.push(Block::text(text.trim()));
+        }
+        Some(content)
     }
 
     pub fn event_at(&self, seq: u64) -> Option<Event> {

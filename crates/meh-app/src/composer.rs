@@ -1,8 +1,7 @@
 use crate::{
     look::look,
     names::{self, Named as _},
-    over::Kind,
-    over::then,
+    over::{Kind, then},
     shell::{At, Shell, agent_name, sentence},
     ui::{self, Weight, shortcut},
 };
@@ -14,7 +13,8 @@ use gpui_kit::{
 };
 use meh_client::{
     compose::{self, Start},
-    sidebar, words,
+    limits, prefs, sidebar,
+    words::{self, Room},
 };
 use meh_link::{
     api::{StartThread, ThreadCommand, WorkerCommand},
@@ -29,6 +29,7 @@ use meh_proto::{
 use std::{collections::BTreeSet, path::PathBuf};
 
 const MOST_BYTES: u64 = 20 * 1024 * 1024;
+const LONG_PASTE: usize = 2_000;
 
 pub struct Attached {
     name: String,
@@ -85,7 +86,7 @@ impl Composer {
 fn draft_key(at: At) -> Option<String> {
     match at {
         At::Thread(thread) => Some(thread.to_string()),
-        At::New(project) => Some(format!("new:{project}")),
+        At::New(_) => Some(prefs::NEW.to_owned()),
         _ => None,
     }
 }
@@ -124,6 +125,30 @@ impl Shell {
             field.set_value(draft, window, cx);
         });
         self.ask_for_models(window, cx);
+    }
+
+    pub fn change_project(
+        &mut self,
+        project: ProjectId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let hub = self.hub.read(cx);
+        let last = hub.prefs.last_worker.get(&project).copied();
+        let start = self.composer.start.for_project(&hub.index, project, last);
+        if start.profile != self.composer.start.profile {
+            self.composer.choice = None;
+        }
+        self.composer.start = start;
+        self.at = At::New(project);
+        self.hub.update(cx, |hub, cx| {
+            hub.remember(cx, |prefs| prefs.last_project = Some(project));
+        });
+        self.side_opened(window, cx);
+        self.tell_page_names(cx);
+        self.focus_main(window, cx);
+        self.ask_for_models(window, cx);
+        cx.notify();
     }
 
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -505,6 +530,22 @@ impl Shell {
                 ClipboardEntry::String(_) => {}
             }
         }
+        let text = item
+            .text()
+            .filter(|text| !taken && text.chars().nth(LONG_PASTE).is_some());
+        if let Some(text) = text {
+            let lines = words::count(text.lines().count() as u64, "line");
+            self.composer.attached.push(Attached {
+                name: format!("Pasted text, {lines}"),
+                block: Block::Resource {
+                    uri: "file:///pasted.txt".into(),
+                    mime: "text/plain".into(),
+                    data: Data::Text(text),
+                },
+                picture: None,
+            });
+            taken = true;
+        }
         cx.notify();
         taken
     }
@@ -562,8 +603,28 @@ impl Shell {
                     .update(cx, |shell, cx| shell.pasted(item, window, cx))
                     .unwrap_or(false)
             });
-        let notice = match self.at {
+        let now = meh_client::now_ms();
+        let left = self.room_left(cx);
+        let others = matches!(self.at, At::New(project) if {
+            let on = self.composer.start.on.as_ref();
+            let (all, _) = compose::candidates(&hub.index, project, on, now);
+            all.iter().any(|other| {
+                Some(other.profile) != self.composer.start.profile
+                    && other.signed_in
+                    && other.refused.is_none()
+                    && !other.room.is_out()
+            })
+        });
+        let out = left
+            .as_ref()
+            .and_then(|(name, room)| limits::notice(name, room, others, now));
+        let offers = out.is_some() && others;
+        let notice = out.or_else(|| match self.at {
             At::New(project) => compose::notice(&hub.index, project, &self.composer.start),
+            _ => None,
+        });
+        let send_at = match left {
+            Some((_, Room::Out { until_ms })) => Some(until_ms),
             _ => None,
         };
         let focused = self
@@ -585,7 +646,26 @@ impl Shell {
             .bg(if empty { look.raise_3 } else { look.text })
             .when(!empty, |button| button.cursor_pointer())
             .children(names::off(empty))
-            .child(ui::icon("arrow-up").text_color(if empty { look.faint } else { look.ink }))
+            .tooltip(ui::tip(
+                format!("Send. {} for a new line", shortcut("Enter")),
+                &self.holes,
+            ))
+            .when_some(send_at, |button, until| {
+                button
+                    .w_auto()
+                    .px(px(10.))
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(if empty { look.faint } else { look.ink })
+                    .child(format!("Send at {}", words::when(until, now)))
+            })
+            .when(send_at.is_none(), |button| {
+                button.child(ui::icon("arrow-up").text_color(if empty {
+                    look.faint
+                } else {
+                    look.ink
+                }))
+            })
             .on_click(cx.listener(|shell, _, window, cx| shell.send(window, cx)));
         let attach = ui::icon_button("attach", "paperclip", "Attach files", &self.holes, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.choose_files(window, cx)));
@@ -596,39 +676,35 @@ impl Shell {
                     shell.tell(thread, ThreadCommand::Interrupt, cx)
                 }))
         });
-        let room = self.chips.get().size.width >= px(560.);
-        let hint = Some(format!("{} for a new line", shortcut("Enter")))
-            .filter(|_| running.is_none() && room);
         let place = self.chips.clone();
         let margin = self.margin();
         let chips = div()
-            .relative()
             .flex()
             .items_center()
             .gap(px(2.))
             .child(
-                canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| {})
-                    .absolute()
-                    .inset_0(),
-            )
-            .child(
                 div()
+                    .relative()
                     .flex()
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
                     .items_center()
                     .gap(px(4.))
-                    .children(self.render_chips(cx)),
+                    .child(
+                        canvas(
+                            move |bounds, window, _| {
+                                if place.replace(bounds).size.width != bounds.size.width {
+                                    window.request_animation_frame();
+                                }
+                            },
+                            |_, (), _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                    .children(self.render_chips(window, cx)),
             )
-            .children(hint.map(|hint| {
-                div()
-                    .flex_none()
-                    .pr(px(6.))
-                    .text_size(px(12.))
-                    .text_color(look.faint)
-                    .child(hint)
-            }))
             .children(stop)
             .child(attach)
             .child(send);
@@ -640,6 +716,7 @@ impl Shell {
             .gap(px(10.))
             .w_full()
             .max_w(px(700.))
+            .relative()
             .rounded(px(12.))
             .border_1()
             .border_color(if focused { look.line } else { look.raise })
@@ -655,6 +732,7 @@ impl Shell {
                     .children(names::spot("Message")),
             )
             .child(chips)
+            .child(self.holes.record())
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(look.raise_3))
             .on_drop(cx.listener(|shell, paths: &ExternalPaths, window, cx| {
                 shell.attach_files(paths.paths().to_vec(), window, cx);
@@ -670,13 +748,28 @@ impl Shell {
             .pt(px(4.))
             .children(notice.map(|words| {
                 div()
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
                     .w_full()
                     .max_w(px(700.))
                     .px(px(12.))
-                    .pb(px(8.))
+                    .py(px(6.))
+                    .bg(look.ink)
                     .text_size(px(13.))
                     .text_color(look.quiet)
-                    .child(words)
+                    .child(div().min_w_0().child(words))
+                    .when(offers, |line| {
+                        line.child(
+                            ui::button("pick-another", "Pick another", Weight::Quiet, cx).on_click(
+                                cx.listener(|shell, _, window, cx| {
+                                    shell.open_picker(Kind::Profiles, window, cx)
+                                }),
+                            ),
+                        )
+                    })
+                    .child(self.holes.record())
             }))
             .child(box_)
             .into_any_element()
@@ -736,104 +829,6 @@ impl Shell {
                 .children(cards)
                 .into_any_element(),
         )
-    }
-
-    fn render_chips(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let look = look(cx);
-        let hub = self.hub.read(cx);
-        let mut chips = vec![];
-        let started = matches!(self.at, At::Thread(_));
-        let small = |name| {
-            ui::icon(name)
-                .size(px(13.))
-                .text_color(look.quiet)
-                .into_any_element()
-        };
-        let fixed = |lead: AnyElement, words: String| {
-            div()
-                .flex()
-                .flex_shrink(0.2)
-                .min_w(px(40.))
-                .items_center()
-                .gap(px(7.))
-                .h(px(28.))
-                .px(px(6.))
-                .text_size(px(13.))
-                .text_color(look.quiet)
-                .child(lead)
-                .child(div().min_w_0().truncate().child(words))
-                .into_any_element()
-        };
-        let narrow = self.room.get() <= px(520.);
-        if started {
-            let name = self.worker_name(cx);
-            chips.extend(name.map(|name| {
-                if narrow {
-                    div()
-                        .id("runs-on-here")
-                        .flex_none()
-                        .px(px(6.))
-                        .tooltip(ui::tip(format!("Runs on {name}"), &self.holes))
-                        .child(small("monitor"))
-                        .into_any_element()
-                } else {
-                    fixed(small("monitor"), name)
-                }
-            }));
-        } else if let (At::New(project), Some(on)) = (self.at, &self.composer.start.on)
-            && compose::has_choice_of_computer(&hub.index, project)
-        {
-            let name = compose::where_name(&hub.index, on);
-            let words = if narrow { String::new() } else { name.clone() };
-            chips.push(
-                ui::select("where", Some(small("monitor")), words, &self.spots, cx)
-                    .named(name.clone())
-                    .when(narrow, |chip| {
-                        chip.tooltip(ui::tip(format!("Runs on {name}"), &self.holes))
-                    })
-                    .flex_shrink(1.)
-                    .min_w(px(48.))
-                    .on_click(cx.listener(|shell, _, window, cx| {
-                        shell.show_list(Kind::Computers, None, window, cx)
-                    }))
-                    .into_any_element(),
-            );
-        }
-        let profile = self
-            .profile(cx)
-            .and_then(|id| hub.index.state.profiles.get(&id));
-        let tile = profile.map(|profile| ui::tile(profile.harness, &look).into_any_element());
-        let name = profile.map(|profile| profile.name.clone());
-        match (tile, name) {
-            (Some(tile), Some(name)) if started => chips.push(fixed(tile, name)),
-            (None, _) if started => {}
-            (tile, name) => {
-                let words = name.unwrap_or_else(|| "Sign in to an agent".into());
-                chips.push(
-                    ui::select("profile", tile, words, &self.spots, cx)
-                        .flex_shrink(0.2)
-                        .min_w(px(48.))
-                        .on_click(cx.listener(|shell, _, window, cx| {
-                            let search = shell.search_profiles(cx);
-                            shell.show_list(Kind::Profiles, Some(search.into()), window, cx);
-                        }))
-                        .into_any_element(),
-                );
-            }
-        }
-        if let (Some(choice), Some(id)) = (self.choice(cx), self.profile(cx)) {
-            let words = words::choice(&choice, self.models_of(id));
-            chips.push(
-                ui::select("model", None, words, &self.spots, cx)
-                    .flex_shrink(1.)
-                    .min_w(px(48.))
-                    .on_click(cx.listener(|shell, _, window, cx| {
-                        shell.show_list(Kind::Models, None, window, cx)
-                    }))
-                    .into_any_element(),
-            );
-        }
-        chips
     }
 }
 

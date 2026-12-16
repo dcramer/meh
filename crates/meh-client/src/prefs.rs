@@ -82,6 +82,28 @@ pub struct Prefs {
     pub models: BTreeMap<ProfileId, Vec<Model>>,
 }
 
+pub const NEW: &str = "new";
+
+impl Prefs {
+    fn join_drafts(&mut self) {
+        let old: Vec<_> = self
+            .drafts
+            .keys()
+            .filter(|key| key.starts_with("new:"))
+            .cloned()
+            .collect();
+        let old: Vec<_> = old
+            .iter()
+            .filter_map(|key| self.drafts.remove(key))
+            .collect();
+        if !old.is_empty() {
+            let mut all: Vec<_> = self.drafts.remove(NEW).into_iter().collect();
+            all.extend(old);
+            self.drafts.insert(NEW.into(), all.join("\n\n"));
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Folder(pub PathBuf);
 
@@ -106,6 +128,7 @@ impl Folder {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Prefs::default(),
             Err(error) => return Err(error),
         };
+        prefs.join_drafts();
         if prefs.device.is_none() {
             prefs.device = Some(DeviceId::new(crate::now_ms()));
             self.save(&prefs)?;
@@ -165,6 +188,18 @@ mod tests {
             folder.key().unwrap().public(),
             folder.key().unwrap().public()
         );
+        std::fs::remove_dir_all(folder.0).unwrap();
+    }
+
+    #[test]
+    fn drafts_that_belonged_to_projects_become_one() {
+        let folder = folder();
+        std::fs::create_dir_all(&folder.0).unwrap();
+        let old = r#"{"drafts":{"new:1":"Fix it","new:2":"Then ship","7":"A reply"}}"#;
+        std::fs::write(folder.file(), old).unwrap();
+        let drafts = folder.load().unwrap().drafts;
+        assert_eq!(drafts[NEW], "Fix it\n\nThen ship");
+        assert_eq!((drafts.len(), drafts["7"].as_str()), (2, "A reply"));
         std::fs::remove_dir_all(folder.0).unwrap();
     }
 

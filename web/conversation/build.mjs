@@ -1,6 +1,3 @@
-// Bundles the page into dist/conversation.html, one file that asks the network for nothing.
-// The desktop app has a copy built in, so building the app doesn't need Node.
-
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -29,7 +26,6 @@ async function fonts() {
 export const IN_THE_APP = here("../../crates/meh-app/assets/conversation.html");
 
 export async function bundle() {
-  // Names stay as they are, so a stack says where something broke.
   const options = { bundle: true, minifySyntax: true, minifyWhitespace: true, write: false, legalComments: "none", target: ["chrome123", "safari17.5"] };
   const [script, style, face, template] = await Promise.all([
     esbuild.build({ ...options, entryPoints: [here("src/main.ts")], format: "iife" }),
@@ -41,9 +37,6 @@ export async function bundle() {
   const css = face + style.outputFiles[0].text.trim();
   const hash = (text) => `'sha256-${createHash("sha256").update(text).digest("base64")}'`;
 
-  // Only this script and this style run. `meh-app` is where the host serves frames,
-  // and on Windows and Android wry turns that scheme into http://meh-app.localhost.
-  // Trusted Types make every way of turning a string into markup throw.
   const policy = [
     "default-src 'none'",
     `script-src ${hash(js)}`,

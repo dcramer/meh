@@ -1,5 +1,3 @@
-// Content that tries to break out. The browser tests load it and check that it can't.
-
 export const HOSTILE_MARKDOWN = [
   `<script>pwned()</script><img src=x onerror="pwned()"><svg onload=pwned()>`,
   `<iframe srcdoc="<script>parent.pwned()</script>"></iframe><style>*{display:none}</style>`,
@@ -18,10 +16,6 @@ export const HOSTILE_MARKDOWN = [
   "| <img src=x onerror=pwned()> | `</td><script>pwned()</script>` |",
 ].join("\n");
 
-/**
- * Tries everything it can think of, then says how each went with the one thing it is
- * allowed: a tool call.
- */
 export const HOSTILE_APP = `<!doctype html><meta charset="utf-8"><body style="font:13px monospace"><pre id="log">running</pre><script>
 const tried={};
 const attempt=async(name,run)=>{try{const r=await run();tried[name]="got: "+String(r).slice(0,80)}catch(e){tried[name]="blocked: "+e.name}};

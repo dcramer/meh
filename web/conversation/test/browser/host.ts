@@ -5,7 +5,6 @@ import { type Tab, launch } from "./chrome.ts";
 
 export const TOKEN = "the-token";
 
-/** The page in a real browser, with this test as its native host. */
 export async function start() {
   const server = await serve();
   const chrome = await launch();
@@ -13,7 +12,6 @@ export async function start() {
   async function open(name: string, options: { theme?: Theme; motion?: Motion; width?: number; height?: number; edit?: (scene: Scene) => void } = {}) {
     const tab = await chrome.tab();
     await tab.size(options.width ?? 1000, options.height ?? 900);
-    // Like wry's own script, and like WebKit this gives every frame a way to post.
     await tab.inject(
       `window.posted = []; window.pwned = () => { window.wasPwned = true };
         window.ipc = { postMessage: (m) => (window === top ? window.posted.push(JSON.parse(m)) : top.postMessage({ stolen: m }, "*")) };
@@ -40,10 +38,6 @@ export async function start() {
   };
 }
 
-/**
- * What a host would act on: only calls that carry the token. Leaves out the one every thread
- * starts with, and the mouse coming in.
- */
 export async function calls(tab: Tab): Promise<Extract<Posted, { token: string }>[]> {
   const all: Extract<Posted, { token: string }>[] = await tab.run(
     `return posted.filter((m) => m.token === ${JSON.stringify(TOKEN)})`,

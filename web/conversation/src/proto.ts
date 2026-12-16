@@ -1,12 +1,10 @@
-// The JSON of crates/meh-proto, field for field. That crate is the source of truth.
-
 export type Id = string;
 
 export type Data = { text: string } | { base64: string } | { blob: { id: Id; bytes: number; text?: boolean } };
 
 export type Block =
   | { type: "text"; text: string }
-  | { type: "image"; mime: string; data: Data; name?: string }
+  | { type: "image"; mime: string; data: Data; name?: string; size?: { width: number; height: number } }
   | { type: "audio"; mime: string; data: Data }
   | { type: "resource_link"; uri: string; name: string; mime?: string }
   | { type: "resource"; uri: string; mime: string; data: Data }
@@ -46,6 +44,18 @@ export interface Usage {
   cost_micros?: number;
 }
 
+export interface PlanItem {
+  text: string;
+  status: "pending" | "doing" | "done";
+}
+
+export interface Wait {
+  id: Id;
+  for: { what: "threads"; threads: Id[] } | { what: "checks" | "review" | "time" | "unknown" };
+  text: string;
+  until_ms: number;
+}
+
 export interface PullRequest {
   number: number;
   url: string;
@@ -57,9 +67,17 @@ export interface PullRequest {
 export type EventKind =
   | { kind: "created"; title: string; profile: Id; choice: ModelChoice; parent?: Id }
   | { kind: "renamed"; title: string }
-  | { kind: "user_message"; id: Id; content: Block[]; device: Id | null }
+  | { kind: "user_message"; id: Id; content: Block[]; device: Id | null; queued?: boolean }
+  | { kind: "delivered"; messages: Id[] }
+  | { kind: "message_edited"; id: Id; content: Block[] }
+  | { kind: "message_removed"; id: Id }
   | { kind: "turn_started" }
   | { kind: "agent_message"; id: Id; content: Block[] }
+  | { kind: "replied"; id: Id; content: Block[] }
+  | { kind: "plan"; items: PlanItem[] }
+  | { kind: "compacted" }
+  | ({ kind: "waiting" } & Wait)
+  | { kind: "wait_over"; id: Id; end: "happened" | "too_late" | "cancelled"; note: string }
   | ({ kind: "step" } & Step)
   | { kind: "shown"; content: Block[]; by: string }
   | { kind: "note"; text: string }
@@ -83,7 +101,10 @@ export type EventKind =
 
 export type Event = { seq: number; at_ms: number } & EventKind;
 
-export type Live = { live: "text"; message: Id; append: string } | { live: "trouble"; text: string };
+export type Live =
+  | { live: "text"; message: Id; append: string }
+  | { live: "trouble"; text: string }
+  | { live: "thinking" };
 
 export interface Summary {
   seq: number;

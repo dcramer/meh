@@ -1,6 +1,3 @@
-// Stands in for the native host: the page, its blobs, and app frames on another origin.
-// Listens on this computer only. Run it through `npm run dev`.
-
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -9,13 +6,35 @@ import esbuild from "esbuild";
 import { framePolicy } from "../src/frame-policy.ts";
 import { blobs, scenes } from "./scenes.ts";
 
+const TIMING = `<script>
+  window.timed = { script: 0, layout: 0 };
+  let inLayout = false;
+  const time = (run) => function (...args) { const start = performance.now(); try { return run.apply(this, args) } finally { timed.script += performance.now() - start } };
+  const lay = (run) => function (...args) {
+    if (inLayout) return run.apply(this, args);
+    inLayout = true;
+    const start = performance.now();
+    try { return run.apply(this, args) } finally { inLayout = false; timed.layout += performance.now() - start }
+  };
+  for (const name of ["requestAnimationFrame", "setTimeout"]) { const real = window[name]; window[name] = (run, ...rest) => real.call(window, time(run), ...rest) }
+  window.ResizeObserver = class extends ResizeObserver { constructor(run) { super(time(run)) } };
+  const listen = EventTarget.prototype.addEventListener;
+  EventTarget.prototype.addEventListener = function (type, run, options) { return listen.call(this, type, type === "scroll" ? time(run) : run, options) };
+  Element.prototype.getBoundingClientRect = lay(Element.prototype.getBoundingClientRect);
+  for (const [of, names] of [[Element.prototype, ["clientWidth", "clientHeight", "scrollHeight", "scrollTop"]], [HTMLElement.prototype, ["offsetHeight"]]]) {
+    for (const name of names) { const { get, set } = Object.getOwnPropertyDescriptor(of, name); Object.defineProperty(of, name, { configurable: true, get: lay(get), ...(set && { set: lay(set) }) }) }
+  }
+</script>`;
+
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
 export async function serve({ port = 0 } = {}) {
   const page = await readFile(here("../dist/conversation.html"), "utf8");
   const host = await esbuild.build({ entryPoints: [here("host.ts")], bundle: true, write: false, format: "esm" });
+  const bench = await esbuild.build({ entryPoints: [here("bench.ts")], bundle: true, write: false, format: "esm" });
+  let told: (measured: string) => void;
+  const measured = new Promise<string>((resolve) => (told = resolve));
   const threads = Object.values(scenes(Date.now()));
-  /** Paths that hostile content reached and shouldn't have. */
   const leaks: string[] = [];
 
   const server = createServer((request, response) => {
@@ -53,11 +72,23 @@ export async function serve({ port = 0 } = {}) {
         return reply(200, "text/javascript", host.outputFiles[0]!.text);
       case "/conversation.html":
         return reply(200, "text/html; charset=utf-8", page);
+      case "/bench":
+        return reply(200, "text/html; charset=utf-8", `<!doctype html><title>Benchmark</title><style>body{margin:0}iframe{width:1000px;height:800px;border:0}</style><iframe id="page" src="/bench-page.html"></iframe><script type="module" src="/bench.js"></script>`);
+      case "/bench.js":
+        return reply(200, "text/javascript", bench.outputFiles[0]!.text);
+      case "/bench-page.html":
+        return reply(200, "text/html; charset=utf-8", page.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, () => TIMING));
+      case "/measured": {
+        const parts: Buffer[] = [];
+        request.on("data", (part) => parts.push(part));
+        request.on("end", () => (told(Buffer.concat(parts).toString()), reply(200, "text/plain", "")));
+        return;
+      }
       default:
         return reply(404, "text/plain", "Not found");
     }
   });
   await new Promise<void>((resolve, reject) => server.once("error", reject).listen(port, "127.0.0.1", resolve));
   const bound = (server.address() as AddressInfo).port;
-  return { url: `http://localhost:${bound}/`, frames: `http://meh-app.localhost:${bound}/`, leaks, close: () => server.close() };
+  return { url: `http://localhost:${bound}/`, frames: `http://meh-app.localhost:${bound}/`, leaks, measured, close: () => server.close() };
 }

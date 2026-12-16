@@ -43,6 +43,7 @@ pub struct Hub {
     pub tunnels: Tunnels,
     pub starting: bool,
     tried: bool,
+    here: Option<DeviceId>,
     following: Option<Task<()>>,
     saving: Option<Task<()>>,
     notified: BTreeSet<ThreadId>,
@@ -80,6 +81,7 @@ impl Hub {
             tunnels,
             starting: false,
             tried: false,
+            here: None,
             following: None,
             saving: None,
             notified: BTreeSet::new(),
@@ -161,6 +163,7 @@ impl Hub {
 
     fn connect(&mut self, mut paired: Paired, cx: &mut Context<Self>) {
         self.status = Status::Connecting;
+        self.here = setup::worker_here();
         let in_wsl = self.in_wsl(paired.gateway).cloned();
         let here = in_wsl.as_ref().map(wsl::InWsl::address);
         if let Some(address) = here.or_else(|| setup::address_here(paired.gateway)) {
@@ -340,6 +343,10 @@ impl Hub {
             .devices
             .get(&device)
             .map_or_else(|| "a removed device".into(), |d| d.name.clone())
+    }
+
+    pub fn is_here(&self, worker: DeviceId) -> bool {
+        self.here == Some(worker) || self.in_wsl(worker).is_some()
     }
 
     pub fn gateway_name(&self) -> String {

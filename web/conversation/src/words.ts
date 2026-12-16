@@ -1,17 +1,14 @@
-// What happened, in sentences (V5, V8).
-
 import type { Names } from "./bridge.ts";
-import type { Answer, Entry, PlacedStep } from "./entries.ts";
-import type { Action, Event, ModelChoice, PullRequest, Step, Summary } from "./proto.ts";
-import { clockOn, count, duration } from "./time.ts";
+import { type Answer, type ItemOf, type Picture, type PlacedStep, type Turn, elapsed, isRunning } from "./items.ts";
+import type { Action, ModelChoice, PlanItem, PullRequest, Step, Summary, Wait } from "./proto.ts";
+import { clockOn, count, duration, spent } from "./time.ts";
 
 export type Part =
   | string
-  | { code: string }
+  | { code: string; title?: string }
   | { strong: string }
   | { added: number }
   | { removed: number }
-  /** Text of someone else's, which may have `code` in it. */
   | { said: string };
 
 export const agentName = (names: Names, profile: string) => names.profiles[profile]?.agent ?? "The agent";
@@ -19,10 +16,20 @@ export const profileName = (names: Names, profile: string) => names.profiles[pro
 
 const basename = (path: string) => path.replace(/[/\\]+$/, "").split(/[/\\]/).pop() || path;
 
-/** One line of a command, short enough for a sentence. */
+function file(path: string): Part {
+  const address = /^https?:\/\/(?:www\.)?(.+?)\/?$/i.exec(path);
+  const name = address ? short(address[1]!) : basename(path);
+  return name === path ? { code: name } : { code: name, title: path };
+}
+
 function short(command: string): string {
   const line = command.trim().split("\n")[0]!;
   return line.length > 80 || line !== command.trim() ? `${line.slice(0, 80).trimEnd()}…` : line;
+}
+
+function command(text: string): Part {
+  const code = short(text);
+  return code === text ? { code } : { code, title: text };
 }
 
 const VERBS: Record<Action, [now: string, past: string]> = {
@@ -33,49 +40,72 @@ const VERBS: Record<Action, [now: string, past: string]> = {
   other: ["using", "used"],
 };
 
-/** "Read 1 file, searched for `refresh`, edited `refresh.rs` +18 −6." */
-export function stepsSentence(entry: Extract<Entry, { is: "steps" }>): Part[] {
-  const { steps, helper, active } = entry;
-  const running = active ? steps.filter((step) => step.status === "running") : [];
-  const settled = steps.filter((step) => !running.includes(step));
-
-  const clauses: Part[][] = [];
-  for (const [group, tense] of [[settled, 1], [running, 0]] as const) {
-    const actions = new Set(group.map((step) => step.action));
-    for (const action of actions) {
-      const same = group.filter((step) => step.action === action);
-      clauses.push([VERBS[action][tense], " ", ...objects(action, same)]);
-    }
-  }
-
-  const parts = clauses.flatMap((clause, i): Part[] => (i ? [", ", ...clause] : clause));
-  parts.push(".", ...ending(steps, active));
+export function stepsSentence(steps: PlacedStep[], helper: string | null): Part[] {
+  const running = steps.filter(isRunning);
+  const settled = steps.filter((step) => !isRunning(step));
+  if (helper && !steps.length) return ["A helper, ", { said: helper }, "."];
+  const parts = listed([...clauses(settled, 1), ...clauses(running, 0)]);
+  parts.push(".", ...ending(steps));
   if (helper) parts.unshift("A helper, ", { said: helper }, ", ");
   return capitalised(parts);
 }
+
+const ORDER: Action[] = ["read", "search", "edit", "run", "other"];
+
+export function worked(turn: Turn, now: number): Part[] {
+  const steps = turn.items.flatMap((item) => (item.is === "steps" ? item.steps : []));
+  const said: Part[][] = clauses(steps, 1, ORDER);
+  const screenshots = (turn.gallery?.pictures ?? []).filter(isScreenshot).length;
+  if (screenshots) said.push([`took ${count(screenshots, "screenshot")}`]);
+  const time = elapsed(turn, now);
+  const parts: Part[] = [`Worked for ${time < 1000 ? "less than a second" : spent(time)}.`];
+  if (said.length) parts.push(" ", ...capitalised(listed(said)), ".");
+  const failed = steps.filter(isTrouble).length;
+  if (failed) parts.push(` ${count(failed, "step")} failed.`);
+  if (!turn.answer && !turn.end) parts.push(" It had nothing to add.");
+  return parts;
+}
+
+function clauses(steps: Step[], tense: 0 | 1, order: Action[] = [...new Set(steps.map((step) => step.action))]): Part[][] {
+  const out: Part[][] = [];
+  let files = false;
+  for (const action of order) {
+    const same = steps.filter((step) => step.action === action);
+    if (!same.length) continue;
+    const said = objects(action, same);
+    const counts = typeof said[0] === "string" && said[0].endsWith(" files");
+    if (counts && files) said[0] = (said[0] as string).replace(" files", "");
+    files = counts;
+    out.push([`${VERBS[action][tense]} `, ...said]);
+  }
+  return out;
+}
+
+const listed = (all: Part[][]): Part[] => all.flatMap((clause, i) => (i ? [", ", ...clause] : clause));
 
 function objects(action: Action, steps: Step[]): Part[] {
   const subjects = [...new Set(steps.map((step) => step.subject))];
   const only = subjects.length === 1 ? subjects[0]! : null;
   switch (action) {
-    case "read":
-      return [count(subjects.length, "file")];
+    case "read": {
+      const paths = new Set(subjects.flatMap((subject) => subject.split(", ")));
+      return [paths.size === 1 ? file(only!) : count(paths.size, "file")];
+    }
     case "search":
-      return only ? ["for ", { code: short(only) }] : [count(steps.length, "time")];
+      return only ? ["for ", command(only)] : [count(steps.length, "time")];
     case "edit": {
       const files = steps.flatMap((step) => step.files ?? []);
       const paths = new Set(files.map((file) => file.path));
-      // Until an edit is done, only its subject says which file.
       const target = paths.size ? [...paths] : subjects;
-      return [
-        ...(target.length === 1 ? [{ code: basename(target[0]!) }] : [count(target.length, "file")]),
-        ...lines(files),
-      ];
+      return [target.length === 1 ? file(target[0]!) : count(target.length, "file"), ...lines(files)];
     }
     case "run":
-      return steps.length === 1 && only ? [{ code: short(only) }] : [count(steps.length, "command")];
-    case "other":
-      return steps.length === 1 ? [tool(steps[0]!.subject)] : [count(steps.length, "tool")];
+      return steps.length === 1 && only ? [command(only)] : [count(steps.length, "command")];
+    case "other": {
+      if (steps.length === 1) return [tool(only!)];
+      const servers = new Set(subjects.map((subject) => server(subject) ?? subject));
+      return [servers.size === 1 ? `${tool(only ?? subjects[0]!, true) as string} ${count(steps.length, "time")}` : count(steps.length, "tool")];
+    }
   }
 }
 
@@ -85,32 +115,47 @@ function lines(files: { added: number; removed: number }[]): Part[] {
   return added || removed ? [" ", { added }, " ", { removed }] : [];
 }
 
-/** A tool's name is code. A description, which has spaces, is prose. */
-function tool(subject: string): Part {
-  if (!subject) return "a tool";
-  return /\s/.test(subject) ? { said: `“${subject}”` } : { code: subject };
+const plain = (name: string) => name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[-_]+/g, " ").trim().toLowerCase();
+const initial = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
+const KNOWN: Record<string, string> = { github: "GitHub", gitlab: "GitLab" };
+
+function server(subject: string): string | null {
+  const dot = subject.indexOf(".");
+  if (dot <= 0 || /\s/.test(subject)) return null;
+  const name = subject.slice(0, dot).replace(/^claude_ai_/, "");
+  return KNOWN[name.toLowerCase()] ?? initial(name.replace(/[-_]+/g, " ").trim());
 }
 
-/** What a command that ran ended with, when that wasn't 0. */
+function tool(subject: string, bare = false): Part {
+  if (!subject) return "a tool";
+  const from = server(subject);
+  if (from) return from;
+  if (!/\s/.test(subject)) return initial(plain(subject));
+  return bare ? `“${short(subject)}”` : { said: `“${short(subject)}”` };
+}
+
 export function exitCode(step: Step): number | null {
   if (step.action !== "run" || step.status !== "failed") return null;
   const said = /^Exit code (\d+)/.exec(output(step));
   return said ? Number(said[1]) : null;
 }
 
-/** An exit code is an answer, often an expected one. Only the agent knows if it's bad. */
+export function isTrouble(step: Step): boolean {
+  return step.status === "failed" && exitCode(step) === null;
+}
+
 function failure(step: Step): string {
   const code = exitCode(step);
   return code === null ? "It failed." : `It ended with exit code ${code}.`;
 }
 
-function ending(steps: PlacedStep[], active: boolean): Part[] {
+function ending(steps: PlacedStep[]): Part[] {
   const codes = steps.flatMap((step) => exitCode(step) ?? []);
   const failed = steps.filter((step) => step.status === "failed").length - codes.length;
-  const cut = active ? 0 : steps.filter((step) => step.status === "running").length;
+  const cut = steps.filter((step) => step.cutOff).length;
   const last = steps.findLast((step) => step.action === "run");
   const tests = last && last.status !== "running" ? testResult(output(last)) : null;
-  if (tests) return [" ", tests];
+  if (tests) return [` ${tests}`];
   if (steps.length === 1) return failed || codes.length ? [` ${failure(steps[0]!)}`] : cut ? [" It didn't finish."] : [];
   const ended = codes.length > 1 ? `${codes.length} commands ended with an exit code.` : `1 command ended with exit code ${codes[0]}.`;
   return [codes.length ? ` ${ended}` : "", failed ? ` ${count(failed, "step")} failed.` : "", cut ? ` ${count(cut, "step")} didn't finish.` : ""];
@@ -120,11 +165,11 @@ export function output(step: Step): string {
   return (step.result ?? []).flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
 }
 
-/** Reads the summary lines of cargo, pytest, jest, vitest and node --test. */
 export function testResult(text: string): string | null {
+  const end = text.slice(-20_000);
   let passed = 0;
   let failed = 0;
-  for (const line of text.split("\n")) {
+  for (const line of end.split("\n")) {
     if (line.length > 200 || !/test result:|^\s*Tests?:?\s+\d|^=.* in [\d.]+s|^[#ℹ] (?:pass|fail) \d/.test(line)) continue;
     passed += Number(/(\d+) passed/.exec(line)?.[1] ?? /[#ℹ] pass (\d+)/.exec(line)?.[1] ?? 0);
     failed += Number(/(\d+) failed/.exec(line)?.[1] ?? /[#ℹ] fail (\d+)/.exec(line)?.[1] ?? 0);
@@ -134,57 +179,110 @@ export function testResult(text: string): string | null {
   return null;
 }
 
-/** One step on its own line, under "Show steps". */
-export function stepLine(step: Step, active: boolean): Part[] {
-  const now = active && step.status === "running";
-  const verb = VERBS[step.action][now ? 0 : 1];
-  const subject = step.action === "other" ? tool(step.subject) : { code: step.subject };
-  return capitalised([
-    verb,
-    step.action === "search" ? " for " : " ",
-    subject,
-    ...lines(step.files ?? []),
-    step.status === "failed" ? `. ${failure(step)}` : step.status === "running" && !now ? ". It didn't finish." : "",
-  ]);
+export function stepLine(step: Step & { cutOff?: boolean }): Part[] {
+  const now = isRunning(step);
+  const said = [...named(step, now ? 0 : 1)];
+  const tests = step.action === "run" && !now ? testResult(output(step)) : null;
+  if (tests) said.push(`. ${tests}`);
+  else if (step.status === "failed") said.push(`. ${failure(step)}`);
+  else if (step.cutOff) said.push(". It didn't finish.");
+  return capitalised(said);
 }
 
-/** "From `cargo bench`", under an attachment. */
+function named(step: Step, tense: 0 | 1): Part[] {
+  if (step.action !== "other") return clauses([step], tense)[0]!;
+  const from = server(step.subject);
+  if (from) return [`${from}: ${plain(step.subject.slice(step.subject.indexOf(".") + 1))}`];
+  const said = tool(step.subject);
+  return typeof said === "string" ? [`${VERBS.other[tense]} `, said] : [{ said: short(step.subject) }];
+}
+
+export function source(by: Step | string): Part | null {
+  if (typeof by === "string") return !by || by === "show" ? null : tool(by);
+  if (by.action === "other") return tool(by.subject);
+  if (by.action !== "read") return command(by.subject);
+  const path = by.subject.replace(/^.+(?=(?:[/\\][^/\\]+){2}$)/, (start) => (start.length > 20 ? "…" : start));
+  return path === by.subject ? { code: path } : { code: path, title: by.subject };
+}
+
 export function madeBy(by: Step | string): Part[] {
-  if (typeof by === "string") return by ? ["From ", tool(by)] : [];
-  if (by.action === "other") return ["From ", tool(by.subject)];
-  // The end of a long path says more than its start.
-  const subject = by.action === "read" ? by.subject.replace(/^.+(?=(?:[/\\][^/\\]+){2}$)/, (start) => (start.length > 20 ? "…" : start)) : by.subject;
-  return ["From ", { code: short(subject) }];
+  const from = source(by);
+  return from ? ["From ", from] : [];
 }
 
-/** "Claude asked, “…” You chose **…**, from your phone, at 13:15." (NY5) */
-export function answered(entry: Extract<Entry, { is: "answered" }>, agent: string, names: Names, now: number): Part[] {
-  const asked: Part[] = [`${agent} asked, “`, { said: entry.question }, "” "];
-  if (!entry.answer) return [...asked, "It stopped before you answered."];
-  const { text, device, at }: Answer = entry.answer;
-  const chose = entry.choices.includes(text);
+const isScreenshot = ({ by, block }: Picture) =>
+  by === "preview" || /screen ?shot/i.test(plain(`${typeof by === "string" ? by : by.subject} ${("name" in block && block.name) || ""}`));
+
+export function gallery(pictures: Picture[]): Part[] {
+  const same = new Map<string, { noun: string; from: Part | null; count: number }>();
+  for (const picture of pictures) {
+    const { by } = picture;
+    const noun = isScreenshot(picture) ? "screenshot" : "image";
+    const from = typeof by !== "string" && by.action === "read" && pictures.length > 1 ? null : source(by);
+    const key = `${noun} ${JSON.stringify(from)}`;
+    const known = same.get(key);
+    if (known) known.count++;
+    else same.set(key, { noun, from, count: 1 });
+  }
+  return listed([...same.values()].map(({ noun, from, count: n }) => [count(n, noun), ...(from ? [" from ", from] : [])]));
+}
+
+export function answered(asked: { question: string; choices: string[]; answer: Answer | "dropped" }, agent: string, names: Names, now: number): Part[] {
+  const start: Part[] = [`${agent} asked, “`, { said: asked.question }, "” "];
+  if (asked.answer === "dropped") return [...start, "It stopped before you answered."];
+  const { text, device, at } = asked.answer;
+  const chose = asked.choices.includes(text);
   const from = names.devices[device];
   return [
-    ...asked,
+    ...start,
     chose ? "You chose " : "You said ",
     { strong: chose ? text : `“${text}”` },
     from ? `, from ${from}, at ${clockOn(at, now)}.` : ` at ${clockOn(at, now)}.`,
   ];
 }
 
-/** "Work Claude hit its 5-hour limit, so the thread paused at 13:38. It picks up by itself at 14:30." (NY4) */
-export function paused(entry: Extract<Entry, { is: "pause" }>, profile: string, now: number): string {
-  const limit = entry.window ? `its ${entry.window} limit` : "its limit";
-  const what = `${profile} hit ${limit}, so the thread paused at ${clockOn(entry.at, now)}.`;
-  if (entry.resumed !== null) return `${what} It picked up again at ${clockOn(entry.resumed, now)}.`;
-  if (!entry.auto) return `${what} It won't pick up by itself.`;
-  return `${what} It picks up by itself at ${clockOn(entry.until, now)}.`;
+export function paused(pause: Omit<ItemOf<"pause">, "is" | "key" | "rev">, profile: string, now: number): string {
+  const limit = pause.window ? `its ${pause.window} limit` : "its limit";
+  const what = `${profile} hit ${limit}, so the thread paused at ${clockOn(pause.at, now)}.`;
+  if (pause.resumed !== null) return `${what} It picked up again at ${clockOn(pause.resumed, now)}.`;
+  if (!pause.auto) return `${what} It won't pick up by itself.`;
+  return `${what} It picks up by itself at ${clockOn(pause.until, now)}.`;
 }
 
-/** "Switched to Sonnet, medium effort." (MS4) */
+export interface Mood {
+  thinking: boolean;
+  trouble: string;
+}
+
+export function status(turn: Turn, mood: Mood, now: number): string {
+  if (turn.state === "paused") {
+    const pause = turn.items.findLast((item) => item.is === "pause");
+    if (!pause || pause.over) return "Starting again.";
+    return pause.auto ? `Waiting for a limit until ${clockOn(pause.until, now)}.` : "Paused by a limit.";
+  }
+  const facts = [turn.steps ? count(turn.steps, "step") : "", turn.plan ? progress(turn.plan.items) : ""].filter(Boolean);
+  const what = turn.workingSince === null ? "Waiting for your answer" : `Working for ${spent(elapsed(turn, now))}`;
+  const more = mood.trouble || (mood.thinking ? "Thinking." : "");
+  return `${[what, ...facts].join(", ")}.${more ? ` ${more}` : ""}`;
+}
+
+export function progress(items: PlanItem[]): string {
+  return `${items.filter((item) => item.status === "done").length} of ${items.length} done`;
+}
+
+export function waiting(wait: Wait, now: number): string {
+  return `Waiting for ${wait.text}, until ${clockOn(wait.until_ms, now)}.`;
+}
+
 export function modelChanged(choice: ModelChoice, names: Names): string {
   const model = names.models[choice.model] ?? choice.model;
   return `Switched to ${model}${choice.effort ? `, ${choice.effort} effort` : ""}.`;
+}
+
+export function changes(turn: Turn): Part[] {
+  const files = [...turn.files.entries()].filter(([, { added, removed }]) => added || removed);
+  if (!files.length) return [];
+  return ["Edited ", files.length === 1 ? file(files[0]![0]) : count(files.length, "file"), ...lines(files.map(([, change]) => change))];
 }
 
 export function pullRequest(pr: PullRequest): string {
@@ -196,21 +294,15 @@ export function pullRequest(pr: PullRequest): string {
   return `${pr.state === "draft" ? "Draft p" : "P"}${name}${checks}${changes}.`;
 }
 
-/** The line under the title. The order is `Summary::mark` in meh-proto. */
-export function stateLine(summary: Summary, events: readonly Event[], now: number): string {
-  if (summary.question && summary.waiting_since_ms !== null) {
-    return `Waiting for you for ${duration(now - summary.waiting_since_ms)}.`;
-  }
-  if (summary.running) {
-    const started = events.findLast((event) => event.kind === "turn_started");
-    return started ? `Running for ${duration(now - started.at_ms)}.` : "Running.";
-  }
+export function stateLine(summary: Summary, times: { created: number | null; started: number | null }, now: number): string {
+  if (summary.question && summary.waiting_since_ms !== null) return `Waiting for you since ${clockOn(summary.waiting_since_ms, now)}.`;
+  if (summary.running) return times.started === null ? "Running." : `Running for ${duration(now - times.started)}.`;
   if (summary.paused_until_ms !== null) {
     return summary.auto_resume ? `Paused until ${clockOn(summary.paused_until_ms, now)}.` : "Paused.";
   }
   const said = summary.pr ? [pullRequest(summary.pr)] : [];
   if (summary.failed && summary.pr?.state !== "merged") said.unshift("The last turn failed.");
-  if (events[0]) said.push(`Started ${duration(now - events[0].at_ms)} ago.`);
+  if (times.created !== null) said.push(`Started at ${clockOn(times.created, now)}.`);
   return said.join(" ");
 }
 
@@ -219,7 +311,18 @@ export function needsFix(pr: PullRequest): boolean {
   return open && (pr.checks === "failing" || pr.changes_requested);
 }
 
+export function took(steps: PlacedStep[]): number {
+  let total = 0;
+  let end = -Infinity;
+  for (const { began, took } of steps) {
+    if (began === null || took === null) continue;
+    total += Math.max(0, began + took - Math.max(began, end));
+    end = Math.max(end, began + took);
+  }
+  return total;
+}
+
 function capitalised(parts: Part[]): Part[] {
   const [first, ...rest] = parts;
-  return typeof first === "string" ? [first.charAt(0).toUpperCase() + first.slice(1), ...rest] : parts;
+  return typeof first === "string" ? [initial(first), ...rest] : parts;
 }

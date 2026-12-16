@@ -7,10 +7,29 @@ phone (IA7, IA9). No framework, and nothing is loaded from the network.
 npm install           # esbuild, TypeScript and the fonts
 npm run build         # dist/conversation.html
 npm run dev           # the dev host at http://localhost:4173, with recorded threads
-npm test              # grouping, sentences, markdown, gaps, secrets, frame policy
+npm test              # turns, sentences, markdown, gaps, secrets, frame policy
 npm run test:browser  # the built page in headless Chrome, hostile content included
+npm run bench         # long threads against the budgets, in Chrome and WebKitGTK
 npm run check         # types
 ```
+
+Pictures of every state, light and dark, wide and narrow:
+`node --experimental-strip-types test/browser/shots.ts <folder> [state]`.
+
+## How it works
+
+| File | What it does |
+| --- | --- |
+| `src/turns.ts`, `src/items.ts` | The thread as turns. One event changes its own turn and nothing else. |
+| `src/words.ts` | Every sentence about what happened. |
+| `src/view.ts` | Draws the turns near the window. The others are only room of about their height. |
+| `src/turn-view.ts` | One turn: your message, a line for how it's going, its work, its answer. |
+| `src/scroll.ts` | Follows the end, or keeps what you're reading still. |
+| `src/dom.ts` | `patch` changes elements in place, so a selection and a running mark survive. |
+| `src/tray.ts`, `src/waits.ts` | What waits for the agent, and what the agent waits for. |
+
+An event changes the model at once and the page once per frame. What's drawn is found by its
+key and changed, never replaced. Folded work and closed steps have no elements at all.
 
 [`src/bridge.ts`](src/bridge.ts) is everything that crosses between the page and its
 host. The host calls `window.meh.*`; the page posts JSON to `window.ipc.postMessage`.
@@ -31,4 +50,9 @@ host. The host calls `window.meh.*`; the page posts JSON to `window.ipc.postMess
    which is what wry makes of that scheme on Windows and Android.
 4. **Refuse every navigation** of the page itself. It never makes one.
 5. **Answer `needEvents`** with `append`, one event at a time.
-6. For an `app` call, **look the server up from the block**, not from anything the app said.
+6. **Call `inset`** with how many pixels of the page's bottom its composer covers, and
+   **`place`** with the name of the computer the thread runs on, or null when it's this one.
+   Links to `localhost` say which computer they mean.
+7. **Act on `editMessage`, `removeMessage`, `stopAndSend` and `cancelWait`**. The page shows
+   what came of them once the log says so.
+8. For an `app` call, **look the server up from the block**, not from anything the app said.

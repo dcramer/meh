@@ -1,6 +1,3 @@
-// Charts an agent hands over with `show`. It sends the numbers, and the page draws
-// them, so every chart fits the theme, can be read out and can be checked.
-
 import { el, make } from "./dom.ts";
 
 export interface Chart {
@@ -9,17 +6,14 @@ export interface Chart {
   series: { name: string; values: (number | null)[] }[];
 }
 
-/** One colour each, always in this order. More than this can't be told apart. */
 const MOST_SERIES = 8;
 const HEIGHT = 220;
 const TOP = 14;
 const BOTTOM = 26;
 const THICKEST = 24;
 const GAP = 2;
-/** Roughly how wide a character of a label is. */
 const CHAR = 6.4;
 
-/** `null` if it isn't a chart, so the caller can show what it is instead. */
 export function readChart(value: unknown): Chart | null {
   if (typeof value !== "object" || value === null) return null;
   const { type, labels, series } = value as Record<string, unknown>;
@@ -35,7 +29,6 @@ export function readChart(value: unknown): Chart | null {
   return { type, labels: labels.map(String), series: read as Chart["series"] };
 }
 
-/** Round numbers to put on the axis, always including zero for bars. */
 export function ticks(low: number, high: number, about = 4): number[] {
   if (low === high) high = low + (Math.abs(low) || 1);
   const rough = (high - low) / about;
@@ -43,7 +36,6 @@ export function ticks(low: number, high: number, about = 4): number[] {
   const step = [1, 2, 2.5, 5, 10].map((n) => n * power).find((n) => n >= rough) ?? 10 * power;
   const first = Math.floor(low / step);
   const last = Math.ceil(high / step);
-  // Multiplied, not added up, so 0.1 steps don't end in 0.30000000000000004.
   return Array.from({ length: last - first + 1 }, (_, i) => Number(((first + i) * step).toPrecision(12)));
 }
 
@@ -68,7 +60,6 @@ export function drawChart(chart: Chart): HTMLElement {
     { class: "keys" },
     ...chart.series.map((one, i) => el("span", {}, key(chart.type, i), one.name)),
   );
-  // Drawn to the width there is, so text keeps its size on a phone.
   let width = 0;
   new ResizeObserver(([entry]) => {
     const now = Math.round(entry!.contentRect.width);
@@ -98,7 +89,6 @@ function drawPlot(chart: Chart, width: number): Node[] {
   const values = series.flatMap((one) => one.values).filter((v) => v !== null);
   const longest = Math.max(...labels.map((label) => label.length)) * CHAR;
   const bars = type === "bar";
-  // Names that don't fit side by side get a row each. A shortened name is no name.
   if (bars && longest > (width - 40) / labels.length - 8 && values.every((v) => v >= 0)) {
     return [drawRows(chart, Math.max(...values, 0))];
   }
@@ -126,7 +116,6 @@ function drawPlot(chart: Chart, width: number): Node[] {
     svg.append(make("line", { class: mark === 0 && bars ? "base" : "grid", ...line }));
     text("tick", short.format(mark), { x: String(left - 8), y: String(y(mark) + 4), "text-anchor": "end" });
   }
-  // As many labels as fit, always with the first.
   const every = Math.max(1, Math.ceil((longest + 12) / slot));
   labels.forEach((label, i) => {
     if (i % every) return;
@@ -185,7 +174,6 @@ function drawPlot(chart: Chart, width: number): Node[] {
         svg.append(seen);
       });
     }
-    // Beside the pointer, on whichever side has room.
     const after = x(at) + 12 + tip.offsetWidth < width;
     tip.style.left = `${after ? x(at) + 12 : Math.max(0, x(at) - 12 - tip.offsetWidth)}px`;
   };
@@ -203,7 +191,6 @@ function drawPlot(chart: Chart, width: number): Node[] {
   return [svg, tip];
 }
 
-/** Bars lying down, one row for each name. Every value is printed, so there's no axis. */
 function drawRows({ labels, series }: Chart, most: number): HTMLElement {
   const rows = labels.map((label, i) =>
     el(
@@ -237,14 +224,12 @@ function dot(x: number, y: number, index: number): SVGCircleElement {
   return node;
 }
 
-/** Square where it stands, rounded where it ends. */
 function barPath(x: number, base: number, width: number, end: number): string {
   const r = Math.min(4, width / 2, Math.abs(base - end));
   const down = end > base ? -r : r;
   return `M${x} ${base}V${end + down}Q${x} ${end} ${x + r} ${end}H${x + width - r}Q${x + width} ${end} ${x + width} ${end + down}V${base}Z`;
 }
 
-/** A missing value is a gap in the line, not a guess. */
 export function linePath(values: (number | null)[], x: (i: number) => number, y: (v: number) => number): string {
   let path = "";
   let pen = "M";

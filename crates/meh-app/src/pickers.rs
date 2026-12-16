@@ -8,12 +8,43 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     compose::{self, Place},
+    limits,
     words::{self, Room},
 };
 use meh_link::{api::ThreadCommand, shared::Where};
 use meh_proto::{event::ModelChoice, profile::Account};
 
 impl Shell {
+    pub fn project_lines(&self, typed: &str, cx: &App) -> Vec<Line> {
+        let At::New(here) = self.at else {
+            return vec![];
+        };
+        let index = &self.hub.read(cx).index;
+        let typed = typed.to_lowercase();
+        let mut lines: Vec<_> = compose::projects(index)
+            .into_iter()
+            .filter(|project| project.name.to_lowercase().contains(typed.trim()))
+            .map(|project| {
+                let id = project.id;
+                Line {
+                    icon: Some("folder"),
+                    detail: project.on.join(", "),
+                    on: id == here,
+                    ..Line::new(project.name, move |shell, window, cx| {
+                        shell.change_project(id, window, cx)
+                    })
+                }
+            })
+            .collect();
+        lines.push(Line {
+            icon: Some("folder-plus"),
+            ..Line::new("Add a project…", |shell, window, cx| {
+                shell.add_project(window, cx)
+            })
+        });
+        lines
+    }
+
     pub fn computer_lines(&self, cx: &App) -> Vec<Line> {
         let At::New(project) = self.at else {
             return vec![];
@@ -38,7 +69,7 @@ impl Shell {
                 None => Line {
                     detail: place.about,
                     then: Some(then(move |shell, window, cx| {
-                        shell.composer.start.on = Some(on.clone());
+                        shell.composer.start.pick_place(on.clone());
                         shell.composer.choice = None;
                         shell.ask_for_models(window, cx);
                     })),
@@ -87,10 +118,19 @@ impl Shell {
                     .contains(word)
             })
         };
-        let mut lines = vec![Line::heading(format!("Allowed in {project_name}"))];
-        for candidate in candidates.into_iter().filter(matches) {
+        let now_on = self.composer.start.profile;
+        let others: Vec<_> = candidates
+            .into_iter()
+            .filter(matches)
+            .filter(|c| Some(c.profile) != now_on || !c.signed_in || c.refused.is_some())
+            .collect();
+        let mut lines = vec![];
+        if !others.is_empty() {
+            lines.push(Line::heading(format!("Also allowed in {project_name}")));
+        }
+        for candidate in others {
             let (id, harness) = (candidate.profile, candidate.harness);
-            let on = self.composer.start.profile == Some(id);
+            let on = now_on == Some(id);
             let default = if candidate.is_default {
                 format!("default for {project_name}")
             } else {
@@ -123,12 +163,25 @@ impl Shell {
                     ..line
                 }
             } else {
+                let readings = hub.index.quotas.get(&id).map_or(&[][..], |all| all);
+                let out = candidate.room.is_out();
+                let meters = if out {
+                    vec![]
+                } else {
+                    limits::meters(readings, now)
+                };
+                let right = match (&candidate.room, limits::spent(&self.past, id, now)) {
+                    _ if !meters.is_empty() => String::new(),
+                    (Room::PerUse, Some(spent)) => spent,
+                    (room, _) => room.say(now),
+                };
                 Line {
                     title: candidate.name,
-                    right: candidate.room.say(now),
-                    off: candidate.room.is_out(),
+                    right,
+                    meters,
+                    off: out,
                     then: Some(then(move |shell, window, cx| {
-                        shell.composer.start.profile = Some(id);
+                        shell.composer.start.pick_profile(id);
                         shell.composer.choice = None;
                         shell.ask_for_models(window, cx);
                     })),

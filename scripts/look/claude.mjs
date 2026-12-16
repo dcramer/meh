@@ -78,6 +78,18 @@ async function turn(thread, words) {
     await say("I'll look at how it's done now.");
     if (what === 'quick') return end();
     if (what === 'fail') return end({ is_error: true, result: 'Overloaded' });
+    if (what === 'low' || what === 'out') {
+      const [soon, later] = [45, 3 * 24 * 60].map((minutes) => Math.floor(Date.now() / 1000) + minutes * 60);
+      const used = (utilization, resetsAt) => ({ utilization, resetsAt });
+      const unifiedWindows = {
+        five_hour: used(what === 'out' ? 1 : 0.91, soon),
+        seven_day: used(0.62, later),
+        seven_day_opus: used(0.8, later),
+      };
+      const status = what === 'out' ? 'rejected' : 'allowed';
+      message({ type: 'rate_limit_event', rate_limit_info: { status, rateLimitType: 'five_hour', resetsAt: soon, unifiedWindows } });
+      return what === 'out' ? end({ is_error: true, result: 'Limit reached' }) : end();
+    }
     if (what === 'wait') {
       await tool('wait', { for: 'time', minutes: /\bshort\b/i.test(words) ? 0.1 : 40 });
       await say("I'll carry on when it's over.");

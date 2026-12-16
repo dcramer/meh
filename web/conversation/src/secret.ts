@@ -1,6 +1,3 @@
-// A guess, for a warning someone can dismiss (NY2). Missing one costs more than an
-// extra warning, but a warning on every file name would teach people to ignore it.
-
 const KNOWN = [
   /\b(?:sk|pk|rk)[-_](?:live|test|ant|proj|or)?[-_]?[A-Za-z0-9_-]{16,}/,
   /\bgh[pousr]_[A-Za-z0-9]{20,}/,
@@ -24,12 +21,10 @@ function looksRandom(word: string): boolean {
   word = word.replace(/^["'`(]+|["'`),.;:]+$/g, "");
   if (word.length < 8 || word.length > 512) return false;
   if (/^[a-z]+:\/\//i.test(word) || /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(word)) return false;
-  // 40 is a git commit, and shorter is usually one too.
   if (/^[0-9a-f]+$/i.test(word)) return word.length === 32 || word.length > 40;
 
   const kinds = [/[a-z]/, /[A-Z]/, /[0-9]/].filter((kind) => kind.test(word)).length;
   if (kinds < 3) return false;
-  // "Tr0ub4dor&3": every kind of character in one word, and nothing a path needs.
   if (/[!#$%^&*?~+=]/.test(word) && !/[/\\(){}[\]<>]/.test(word)) return true;
   return word.length >= 20 && /^[A-Za-z0-9_+/=-]+$/.test(word) && entropy(word) > 3.7;
 }

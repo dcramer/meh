@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { looksSecret } from "../src/secret.ts";
 
-// Made up, and split so that no scanner mistakes this file for a leak.
 const secrets = [
   "sk-ant-" + "api03-abcdefghijklmnopqrstuvwx",
   "use " + "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789 for now",

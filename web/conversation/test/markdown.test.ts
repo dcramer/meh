@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { HOSTILE_MARKDOWN } from "../dev/hostile.ts";
-import { type Inline, type Md, type Target, parse, target } from "../src/markdown.ts";
+import { type Inline, type Md, type Target, parse, withoutHalfTyped, target } from "../src/markdown.ts";
 
-/** A compact way to read a tree. */
 const show = (nodes: (Md | Inline)[]): string => nodes.map(one).join("");
 function one(node: Md | Inline): string {
   switch (node.is) {
@@ -106,9 +105,56 @@ test("text made to be slow isn't", () => {
     `[a](${"a(".repeat(2000)}`, "- a\n" + "\n".repeat(n) + "b",
   ];
   for (const source of slow) {
-    const start = performance.now();
-    parse(source);
-    const took = performance.now() - start;
+    const took = Math.min(...[1, 2].map(() => {
+      const start = process.cpuUsage();
+      parse(source);
+      return process.cpuUsage(start).user / 1000;
+    }));
     assert.ok(took < 400, `${Math.round(took)} ms for ${JSON.stringify(source.slice(0, 12))}`);
+  }
+});
+
+test("a half-typed mark waits, and doesn't show as what it isn't", () => {
+  const held: [source: string, shown: string][] = [
+    ["It is **im", "It is "],
+    ["It is **important**", "It is **important**"],
+    ["It is *", "It is "],
+    ["Look in `src/ma", "Look in "],
+    ["Look in `src/main.ts`", "Look in `src/main.ts`"],
+    ["See [the run", "See "],
+    ["See [the runbook](https://exam", "See "],
+    ["See [the runbook](https://example.com)", "See [the runbook](https://example.com)"],
+    ["Done.\n\n-", "Done.\n"],
+    ["Done.\n\n##", "Done.\n"],
+    ["Done.\n\n``", "Done.\n"],
+    ["| Host | Be", ""],
+    ["2 * 3 is 6", "2 * 3 is 6"],
+    ["snake_case and 5 * 4", "snake_case and 5 * 4"],
+  ];
+  for (const [source, shown] of held) assert.equal(withoutHalfTyped(source), shown, JSON.stringify(source));
+});
+
+test("code that isn't finished is code at once, with everything in it", () => {
+  for (const source of ["```ts\nconst a = `b", "```\n**not bold", "```sh\nls *"]) {
+    assert.equal(withoutHalfTyped(source), source);
+    assert.equal(parse(withoutHalfTyped(source))[0]!.is, "code");
+  }
+  assert.equal(withoutHalfTyped("```ts\na\n``"), "```ts\na");
+});
+
+test("a mark without an end is shown in the end", () => {
+  const long = `A lone \` and then ${"words ".repeat(60)}`;
+  assert.equal(withoutHalfTyped(long), long);
+  const next = "A lone ` here.\n\nThe next paragraph";
+  assert.equal(withoutHalfTyped(next), next);
+});
+
+test("text only ever grows as it arrives", () => {
+  const source = "Some **bold** words, `code` and [a link](https://x.test).\n\n- one\n- **two**\n\n```ts\nconst a = 1;\n```\n\nLast *one*.";
+  let before = "";
+  for (let i = 1; i <= source.length; i++) {
+    const now = withoutHalfTyped(source.slice(0, i));
+    assert.ok(now.startsWith(before) || before.trimEnd() === now.trimEnd(), JSON.stringify([before.slice(-20), now.slice(-20)]));
+    before = now;
   }
 });

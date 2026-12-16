@@ -66,13 +66,14 @@ test("a gap asks for what's missing and shows nothing past it until then", async
 test("live text becomes the final message in the same element", async () => {
   const { tab, scene } = await host.open("running");
   await tab.run(`meh.live({ live: "text", message: "live1", append: "First **part**.\\n\\nSecond" })`);
-  await tab.until(`return document.querySelector('.log > :last-child').innerText.includes("Second")`);
-  await tab.run(`window.kept = document.querySelector('.log > :last-child .md > :first-child')`);
+  const last = "document.querySelector('.turn:last-child > :last-child')";
+  await tab.until(`return ${last}.innerText.includes("Second")`);
+  await tab.run(`window.kept = ${last}.querySelector('.md > :first-child')`);
   await tab.run(`meh.live({ live: "text", message: "live1", append: " part." })`);
   const seq = scene.events.length + 1;
   await append(tab, { seq, at_ms: Date.now(), kind: "agent_message", id: "live1", content: [{ type: "text", text: "First **part**.\n\nSecond part, final." }] }, { ...scene.summary, seq });
   await tab.until(`return document.querySelector('.log').innerText.includes("final.")`);
-  assert.equal(await tab.run(`return kept.isConnected && kept === document.querySelector('.log > :last-child .md > :first-child')`), true);
+  assert.equal(await tab.run(`return kept.isConnected && kept === ${last}.querySelector('.md > :first-child')`), true);
   assert.equal((await tab.run<string>("return document.querySelector('.log').innerText")).split("Second part").length, 2);
   await tab.run(`meh.live({ live: "text", message: "live1", append: "late" })`);
   await sleep(100);
@@ -107,8 +108,7 @@ test("the place you're reading stays put, and the bottom is followed", async () 
   await tab.run("document.querySelector('.scroll').scrollTop -= 3000; await new Promise(requestAnimationFrame)");
   await tab.run(`window.reading = document.elementFromPoint(500, 300).closest(".entry"); window.top0 = reading.getBoundingClientRect().top`);
   await say("while you read");
-  // Something above grows, as a picture does when it loads.
-  await tab.run("document.querySelector('.log').children[3].style.paddingBottom = '400px'");
+  await tab.run("[...document.querySelectorAll('.turn')].findLast((turn) => turn.getBoundingClientRect().bottom < 0).style.paddingBottom = '400px'");
   await sleep(200);
   assert.ok(Math.abs(await tab.run("return reading.getBoundingClientRect().top - top0")) < 2);
   assert.equal(await tab.run("return document.querySelector('.latest').hidden"), false);
@@ -120,7 +120,6 @@ test("the place you're reading stays put, and the bottom is followed", async () 
 test("the end stays in view when the window changes size", async () => {
   const { tab } = await host.open("long");
   const box = "document.querySelector('.scroll')";
-  // Wider makes it shorter, so the browser itself moves you up. Narrower follows at once.
   for (const [width, height] of [[420, 500], [1000, 700], [380, 400], [900, 640], [300, 640]]) {
     await tab.run(`${box}.style.width = '${width}px'; ${box}.style.height = '${height}px'; ${box}.scrollTop -= 1; await new Promise(requestAnimationFrame)`);
   }
@@ -153,7 +152,6 @@ test("five hundred messages stay smooth", async (t) => {
   const middle = frames.toSorted((a, b) => a - b)[30]!;
   t.diagnostic(`load ${load.toFixed(0)} ms, streaming frames ${middle.toFixed(1)} ms, ${slowest.toFixed(1)} ms at worst, longest task while scrolling ${long} ms`);
   assert.ok(load < 1000, `load took ${load} ms`);
-  // The usual one, because a busy computer can make any single frame late.
   assert.ok(middle < 16, `streaming frames take ${middle} ms`);
   assert.ok(long < 50, `scrolling had a ${long} ms task`);
 });
@@ -170,7 +168,6 @@ test("an app gets its input and result, and its calls go to the host and back", 
   await tab.run(`meh.appReply(${call.id}, { result: { content: [{ type: "text", text: "${"long ".repeat(80)}" }] } })`);
   await tab.until(`return document.querySelector('.stage').style.height !== ${JSON.stringify(before)}`);
 
-  // Docs: the link opens only after you confirm.
   await tab.click(stage.x + 160, stage.y + 76);
   await tab.until("return !document.querySelector('.ask-app').hidden");
   assert.match(await tab.run(text(".ask-app")), /Open https:\/\/example\.com\/bench\?/);
@@ -178,7 +175,6 @@ test("an app gets its input and result, and its calls go to the host and back", 
   await tab.run("document.querySelector('.ask-app .main').click()");
   await tab.until("return posted.some((m) => m.call === 'openLink' && m.url === 'https://example.com/bench')");
 
-  // Ask about it: a click inside the app is enough for a message.
   await tab.click(stage.x + 240, stage.y + 76);
   const message = await tab.until<any>("return posted.find((m) => m.method === 'ui/message')");
   assert.deepEqual(message.params, { role: "user", content: [{ type: "text", text: "Why was it 32 before?" }] });
@@ -189,7 +185,7 @@ test("a picture that can't be had says so", async () => {
   const seq = scene.summary.seq + 1;
   const image = { type: "image", mime: "image/png", data: { blob: { id: "gone", bytes: 9 } } };
   await append(tab, { seq, at_ms: Date.now(), kind: "shown", by: "show", content: [image] }, { ...scene.summary, seq });
-  await tab.until("return [...document.querySelectorAll('.card .still')].some((n) => n.textContent.startsWith(\"It couldn't be loaded\"))");
+  await tab.until("return [...document.querySelectorAll('.tile .still')].some((n) => n.textContent.startsWith(\"It couldn't be loaded\"))");
 });
 
 test("one block on its own fills the page, and an app knows it", async () => {
@@ -208,7 +204,7 @@ test("one block on its own fills the page, and an app knows it", async () => {
 
 test("it says why the agent is waiting, until something arrives", async () => {
   const { tab, scene } = await host.open("finished");
-  const words = "return [...document.querySelectorAll('.entry.line')].map((n) => n.hidden ? '' : n.innerText).join('|')";
+  const words = "return document.querySelector('.turn:last-child .work')?.innerText ?? ''";
   const seq = scene.summary.seq;
   await append(tab, { seq: seq + 1, at_ms: Date.now(), kind: "turn_finished", outcome: "finished", usage: {} }, { ...scene.summary, seq: seq + 1, running: false });
   await append(tab, { seq: seq + 2, at_ms: Date.now(), kind: "turn_started" }, { ...scene.summary, seq: seq + 2, running: true, question: null });
@@ -221,7 +217,7 @@ test("it says why the agent is waiting, until something arrives", async () => {
 test("only apps on screen run", async () => {
   const { tab } = await host.open("finished", {
     edit: (scene) => {
-      for (let i = 0; i < 30; i++) scene.events.push({ seq: scene.events.length + 1, at_ms: Date.now(), kind: "agent_message", id: `f${i}`, content: [{ type: "text", text: "More.\n\nAnd more." }] } as Event);
+      for (let i = 0; i < 12; i++) scene.events.push({ seq: scene.events.length + 1, at_ms: Date.now(), kind: "user_message", id: `f${i}`, device: null, content: [{ type: "text", text: "More.\n\nAnd more." }] } as Event);
       scene.summary.seq = scene.events.length;
     },
   });
@@ -242,11 +238,10 @@ test("a thread opens where you left it, or at the end if that's gone", async () 
   const { place } = (await calls(tab)).findLast((call) => call.call === "place") as { place: { key: string; offset: number } };
   const box = "document.querySelector('.scroll')";
   const load = (at: object | null) => tab.run(`meh.load(${JSON.stringify(scene.thread)}, ${JSON.stringify(scene.summary)}, ${JSON.stringify(scene.events)}, ${JSON.stringify(at)})`);
-  const top = `return document.querySelector('[data-key="${place.key}"]').getBoundingClientRect().top - document.querySelector('.scroll').getBoundingClientRect().top`;
+  const top = `return document.querySelector('.entry[data-key="${place.key}"], .turn[data-key="${place.key}"]').getBoundingClientRect().top - document.querySelector('.scroll').getBoundingClientRect().top`;
   await load(null);
   await load(place);
   assert.ok(Math.abs((await tab.run(top)) - place.offset) < 2);
-  // The app loads it before its view has its size.
   await tab.run(`${box}.style.width = '1px'; ${box}.style.height = '1px'; await new Promise(requestAnimationFrame)`);
   await load(place);
   await tab.run(`await new Promise(requestAnimationFrame); ${box}.style.width = ${box}.style.height = ''; await new Promise(requestAnimationFrame)`);
@@ -274,7 +269,6 @@ test("keys the page has no use for go to the host", async () => {
   const sent = async () => (await calls(tab)).filter((call) => call.call === "key").map((call) => call.key);
   for (const key of ["ArrowDown", " ", "k"]) await tab.key(key);
   assert.deepEqual(await sent(), ["k"]);
-  // From then on you're typing, so it has no use for any.
   for (const key of [" ", "2", "ArrowLeft"]) await tab.key(key);
   assert.deepEqual(await sent(), ["k", " ", "2", "ArrowLeft"]);
   await tab.run("document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");
@@ -310,7 +304,6 @@ test("hostile markdown can't make an element, run a script or reach the network"
   assert.match(log.text, /https:\/\/github\.com\/login \(evil\.example\)/);
   assert.equal(await tab.run("return window.wasPwned ?? false"), false);
 
-  // Every link, pressed: only web addresses get out.
   await tab.run("document.querySelectorAll('a.link').forEach((a) => a.click()); document.querySelectorAll('.actions button').forEach((b) => b.click())");
   const urls = (await calls(tab)).flatMap((call) => (call.call === "openLink" ? [call.url] : []));
   assert.ok(urls.length > 0);
@@ -347,14 +340,12 @@ test("a hostile app can't reach the page, the bridge or the network", async (t) 
   }
   await sleep(1000);
 
-  // It could shout down the host's channel, but without the token no host listens.
   const all = await tab.run<any[]>("return posted");
   assert.ok(all.some((m) => m.text === "forged"), "the test should have let it try");
   const heard = await calls(tab);
   assert.deepEqual(heard.filter((call) => call.call !== "app"), []);
   assert.deepEqual(heard.map((call) => call.call === "app" && call.method), ["tools/call"]);
 
-  // Its link and its message wait for you, one at a time, and in full.
   const asks = await tab.run<string[]>("return [...document.querySelectorAll('.ask-app:not([hidden])')].map((n) => n.innerText)");
   assert.equal(asks.length, 1);
   assert.match(asks[0]!, /Open https:\/\/evil\.example\/\?q=secret\?/);
@@ -366,26 +357,25 @@ test("a hostile app can't reach the page, the bridge or the network", async (t) 
 });
 
 const MOVING = `document.getAnimations().map((a) => a.animationName).filter(Boolean)`;
-/** Without the ring that turns while it's working. */
 const NEWS = `${MOVING}.filter((name) => name !== "spin")`;
 
-test("only what's new moves, and a question that's answered counts", async () => {
+test("only a new turn, a question and its answer move", async () => {
   const { tab, scene } = await host.open("arriving");
   assert.deepEqual(await tab.run(`return ${NEWS}`), [], "nothing moves because a thread opened");
   let seq = scene.events.length;
-  // Looks before the page has painted again, so it doesn't matter how slow this computer is.
   const push = (kind: object, change: object = {}) =>
     tab.run<string[]>(`meh.append(${JSON.stringify({ seq: ++seq, at_ms: Date.now(), ...kind })}, ${JSON.stringify({ ...scene.summary, ...change, seq })});
       await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); return ${NEWS}`);
   await tab.run("document.documentElement.style.setProperty('--pace', '20')");
-  const still = () => tab.run<string[]>("return [...document.querySelectorAll('.log > *')].filter((e) => !e.getAnimations().length).map((e) => e.innerText.trim())");
+  const moves = (kind: { kind: string }) => ["asked", "answered"].includes(kind.kind);
+  let expected = 0;
   for (const [kind, change] of scene.then!) {
-    await push(kind, change);
-    // Steps are drawn again with every step, and go on arriving where they were.
-    assert.equal((await still()).length, 1, `only your message is still after ${JSON.stringify(kind)}`);
+    if (moves(kind)) expected++;
+    const moving = await push(kind, change);
+    assert.equal(moving.filter((name) => name === "arrive").length, expected, JSON.stringify(kind));
   }
-  const moving = await tab.run<string[]>(`return ${NEWS}`);
-  assert.deepEqual([...new Set(moving)].sort(), ["arrive", "draw", "pop"]);
+  await push({ kind: "user_message", id: "next", device: null, content: [{ type: "text", text: "Another." }] });
+  assert.equal(await tab.run("return document.querySelector('.turn:last-child').getAnimations().length"), 1);
 });
 
 test("less motion turns all of it off, whoever asks", async () => {

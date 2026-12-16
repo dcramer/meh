@@ -12,7 +12,7 @@ impl Shell {
         found
             .into_iter()
             .map(|found| {
-                let place = found.place.clone();
+                let place = found.place;
                 let mark = match place {
                     Place::Thread(thread) => index
                         .threads

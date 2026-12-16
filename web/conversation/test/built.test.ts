@@ -6,6 +6,5 @@ import { IN_THE_APP, bundle } from "../build.mjs";
 
 test("the app has this page, and not an older one", async () => {
   const { html } = await bundle();
-  // Not assert.equal, which would print both.
   assert.ok(html === (await readFile(IN_THE_APP, "utf8")), "Run npm run build, and commit what it changes in crates/meh-app/assets");
 });

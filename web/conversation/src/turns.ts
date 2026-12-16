@@ -1,0 +1,473 @@
+import { type Item, type ItemOf, type Placed, type PlacedStep, type Turn, isPicture, isRunning, standsAlone } from "./items.ts";
+import type { Block, Event, Id, Live, PullRequest, Step, Wait } from "./proto.ts";
+
+export interface Queued {
+  id: Id;
+  from: "you" | "thread";
+  content: Block[];
+  seq: number;
+}
+
+const SHOW_TIME_AGAIN_MS = 5 * 60_000;
+
+const ARCHIVED: Record<string, string> = {
+  merged: ", because its pull request was merged",
+  closed: ", because its pull request was closed",
+  empty: ", because there was nothing to keep in it",
+  with_parent: ", along with the thread that started it",
+};
+
+type Of<K extends Item["is"]> = { turn: Turn; item: ItemOf<K> };
+type Fresh = Item extends infer I ? (I extends Item ? Omit<I, "at" | "rev"> : never) : never;
+
+export class Turns {
+  readonly all: Turn[] = [];
+  readonly queue: Queued[] = [];
+  readonly waits: Wait[] = [];
+  asideRev = 0;
+  news = 0;
+  #changed = new Set<Turn>();
+  #groups = new Map<string | null, ItemOf<"steps">>();
+  #steps = new Map<string, { group: ItemOf<"steps">; at: number }>();
+  #questions = new Map<Id, Of<"question">>();
+  #subthreads = new Map<Id, Of<"subthread">>();
+  #pause: Of<"pause"> | null = null;
+  #news: Of<"pr"> | null = null;
+  #pr: PullRequest | null = null;
+  #shownAt = -Infinity;
+  #worked: Turn | null = null;
+
+  get last(): Turn | undefined {
+    return this.all.at(-1);
+  }
+
+  get question(): Of<"question"> | null {
+    return [...this.#questions.values()].at(-1) ?? null;
+  }
+
+  changes(): Set<Turn> {
+    const changed = this.#changed;
+    this.#changed = new Set();
+    return changed;
+  }
+
+  apply(event: Event) {
+    const { seq, at_ms: at } = event;
+    const key = String(seq);
+    switch (event.kind) {
+      case "user_message": {
+        const message: Queued = { id: event.id, from: event.device === null ? "thread" : "you", content: event.content, seq };
+        if (event.queued) {
+          this.queue.push(message);
+          this.asideRev++;
+        } else this.#take([message], at);
+        break;
+      }
+      case "delivered":
+        this.#take(event.messages.flatMap((id) => this.#unqueue(id)), at);
+        break;
+      case "message_edited": {
+        const queued = this.queue.find((message) => message.id === event.id);
+        if (queued) Object.assign(queued, { content: event.content, seq });
+        this.asideRev++;
+        break;
+      }
+      case "message_removed":
+        this.#unqueue(event.id);
+        break;
+      case "turn_started":
+        this.#start(at, seq);
+        break;
+      case "turn_finished":
+        this.#finish(event, at);
+        break;
+      case "agent_message": {
+        const timed = at - this.#shownAt >= SHOW_TIME_AGAIN_MS;
+        if (timed) this.#shownAt = at;
+        const content = place(event.content, seq);
+        const { turn, item } = this.#said(event.id) ?? {};
+        if (turn && item) {
+          Object.assign(item, { content, timed, at, live: false });
+          this.#touch(turn, item);
+        } else this.#say({ key: event.id, is: "said", content, live: false, timed }, at);
+        break;
+      }
+      case "replied": {
+        const { turn, item } = this.#push(this.#working(), { key: event.id, is: "reply", content: place(event.content, seq) }, at);
+        this.#endStepGroups();
+        this.#startClock(turn, at);
+        turn.answer = item;
+        this.news++;
+        break;
+      }
+      case "step":
+        this.#step(event, at, seq);
+        break;
+      case "shown":
+        this.#standAlone(this.#working(), place(event.content, seq), String(seq), event.by, at);
+        break;
+      case "plan": {
+        const turn = this.#working();
+        this.#startClock(turn, at);
+        if (turn.plan) {
+          turn.plan.items = event.items;
+          this.#touch(turn, turn.plan);
+        } else turn.plan = this.#push(turn, { key, is: "plan", items: event.items }, at).item;
+        break;
+      }
+      case "compacted":
+        this.#push(this.#working(), { key, is: "quiet", text: "Shortened what it remembers of the conversation." }, at);
+        this.#endStepGroups();
+        break;
+      case "waiting":
+        this.waits.push({ id: event.id, for: event.for, text: event.text, until_ms: event.until_ms });
+        this.asideRev++;
+        break;
+      case "wait_over":
+        this.#stopWaiting((wait) => wait.id === event.id);
+        if (event.note) this.#say({ key, is: "quiet", text: event.note }, at, this.#between(seq));
+        break;
+      case "note":
+        this.#say({ key, is: "note", text: event.text }, at, this.#between(seq));
+        break;
+      case "asked": {
+        const { id, question, choices, pick } = event;
+        this.#dropQuestions();
+        const asked = this.#say({ key: id, is: "question", id, question, choices, pick, answer: "open" }, at);
+        this.#questions.set(id, asked);
+        this.#shownAt = at;
+        this.#stopClock(asked.turn, at);
+        break;
+      }
+      case "answered": {
+        const asked = this.#questions.get(event.id);
+        if (!asked) break;
+        this.#questions.delete(event.id);
+        asked.item.answer = { text: event.answer, device: event.device, at };
+        this.#startClock(asked.turn, at);
+        this.#touch(asked.turn, asked.item);
+        break;
+      }
+      case "subthread_started": {
+        const { thread, title } = event;
+        this.#subthreads.set(thread, this.#say({ key, is: "subthread", thread, title, summary: null }, at));
+        break;
+      }
+      case "subthread_finished": {
+        const line = this.#subthreads.get(event.thread);
+        if (!line) break;
+        line.item.summary = event.summary;
+        this.#touch(line.turn, line.item);
+        break;
+      }
+      case "model_changed": {
+        const turn = this.#between(seq);
+        const last = turn.items.at(-1);
+        if (last?.is !== "model") this.#say({ key, is: "model", choice: event.choice }, at, turn);
+        else {
+          last.choice = event.choice;
+          this.#touch(turn, last);
+        }
+        break;
+      }
+      case "paused": {
+        const { window, until_ms: until, auto_resume: auto } = event;
+        if (this.#pause && !this.#pause.item.over) {
+          const { turn, item } = this.#pause;
+          Object.assign(item, { until, auto, window: window || item.window });
+          this.#touch(turn, item);
+          break;
+        }
+        const turn = this.#between(seq);
+        this.#pause = this.#say({ key, is: "pause", window, until, auto, resumed: null, over: false }, at, turn);
+        this.#stopClock(turn, at);
+        if (turn.state === "running") turn.state = "paused";
+        this.#cutOffSteps(turn);
+        break;
+      }
+      case "resumed":
+        this.#resume(at);
+        break;
+      case "pr_changed": {
+        this.#newsIsSeen();
+        this.#pr = event.pr;
+        const turn = this.#between(seq);
+        this.#news = this.#say({ key, is: "pr", pr: event.pr, note: event.note, seq, canAct: true }, at, turn);
+        const about = turn.state === "ahead" ? this.#worked : turn;
+        if (about && (about === turn || about.pr || about.files.size)) {
+          about.pr = event.pr;
+          this.#touch(about);
+        }
+        break;
+      }
+      case "archived":
+        this.#dropQuestions();
+        this.#stopWaiting(() => true);
+        this.#say({ key, is: "note", text: `Archived${ARCHIVED[event.why] ?? ""}.` }, at, this.#between(seq));
+        break;
+      case "restored":
+        this.#say({ key, is: "note", text: "Restored from the archive." }, at, this.#between(seq));
+        break;
+    }
+  }
+
+  hear(live: Extract<Live, { live: "text" }>, at: number) {
+    const turn = this.last;
+    if (!turn || turn.state === "done") return;
+    const known = this.#said(live.message)?.item;
+    if (!known) {
+      const block: Block = { type: "text", text: live.append };
+      const content = [{ block, ref: { seq: 0, index: 0 } }];
+      this.#say({ key: live.message, is: "said", content, live: true, timed: false }, at);
+    } else if (known.live) {
+      const block = known.content[0]!.block as Extract<Block, { type: "text" }>;
+      block.text += live.append;
+      this.#touch(turn, known);
+    }
+  }
+
+  #working(): Turn {
+    return this.last ?? this.#open("0");
+  }
+
+  #between(seq: number): Turn {
+    const last = this.last;
+    return last && last.state !== "done" ? last : this.#open(String(seq));
+  }
+
+  #open(key: string): Turn {
+    const before = this.last;
+    if (before && before.state !== "done") this.#close(before);
+    const turn: Turn = {
+      key: `turn ${key}`, rev: 0, items: [], state: "ahead", begun: false, leadCount: 0, workedMs: 0, workingSince: null,
+      steps: 0, answer: null, plan: null, gallery: null, end: null, files: new Map(), pr: null,
+    };
+    this.all.push(turn);
+    this.#steps.clear();
+    this.#touch(turn);
+    return turn;
+  }
+
+  #take(messages: Queued[], at: number) {
+    if (!messages.length) return;
+    let turn = this.last;
+    if (turn?.state !== "running") {
+      this.#dropQuestions();
+      const joins = turn?.state === "ahead" && turn.items.some((item) => item.is === "message");
+      if (!joins) turn = this.#open(String(messages[0]!.seq));
+    }
+    let duringWork = turn!.state === "running" && turn!.items.length > turn!.leadCount;
+    for (const { id, from, content, seq } of messages) {
+      this.#say({ key: id, is: "message", from, content: place(content, seq), duringWork }, at, turn);
+      duringWork = false;
+    }
+    this.#shownAt = at;
+  }
+
+  #unqueue(id: Id): Queued[] {
+    const at = this.queue.findIndex((message) => message.id === id);
+    if (at < 0) return [];
+    this.asideRev++;
+    return this.queue.splice(at, 1);
+  }
+
+  #stopWaiting(is: (wait: Wait) => boolean) {
+    const left = this.waits.filter((wait) => !is(wait));
+    if (left.length === this.waits.length) return;
+    this.waits.splice(0, this.waits.length, ...left);
+    this.asideRev++;
+  }
+
+  #start(at: number, seq: number) {
+    this.#newsIsSeen();
+    const last = this.last;
+    if (last?.state === "running") return;
+    const turn = last && last.state !== "done" ? last : this.#open(String(seq));
+    if (!turn.begun) {
+      turn.leadCount = turn.items.findLastIndex((item) => item.is === "message" || item.is === "pr" || item.is === "quiet") + 1;
+      turn.begun = true;
+      for (const item of turn.items.slice(turn.leadCount)) if (item.is === "note") Object.assign(item, { is: "quiet" });
+    }
+    turn.state = "running";
+    turn.workingSince = at;
+    this.#worked = turn;
+    this.#resume(at);
+    this.#touch(turn);
+  }
+
+  #finish(event: Extract<Event, { kind: "turn_finished" }>, at: number) {
+    const { outcome } = event;
+    if (outcome !== "finished") this.#dropQuestions();
+    let turn = this.last;
+    if (!turn || turn.state === "done") {
+      if (outcome !== "failed") return;
+      turn = this.#open(String(event.seq));
+    }
+    if (turn.state === "paused" && outcome === "interrupted") return this.#touch(turn);
+    this.#stopClock(turn, at);
+    const key = String(event.seq);
+    if (outcome === "failed") turn.end = this.#push(turn, { key, is: "failed", error: event.error ?? "" }, at).item;
+    if (outcome === "interrupted" && turn.begun) turn.end = this.#push(turn, { key, is: "stopped" }, at).item;
+    this.#close(turn);
+  }
+
+  #close(turn: Turn) {
+    this.#cutOffSteps(turn);
+    turn.state = "done";
+    const unfinished = turn.items.findIndex((item) => item.is === "said" && item.live);
+    if (unfinished >= 0) {
+      const [gone] = turn.items.splice(unfinished, 1);
+      if (turn.answer === gone) turn.answer = turn.items.findLast((item) => item.is === "said") ?? null;
+    }
+    if (turn.files.size && this.#pr) turn.pr ??= this.#pr;
+    this.#touch(turn);
+  }
+
+  #cutOffSteps(turn: Turn) {
+    this.#endStepGroups();
+    for (const item of turn.items) {
+      if (item.is !== "steps") continue;
+      const going = item.steps.filter(isRunning);
+      for (const step of going) step.cutOff = true;
+      if (going.length) this.#touch(turn, item);
+    }
+  }
+
+  #resume(at: number) {
+    if (!this.#pause || this.#pause.item.over) return;
+    const { turn, item } = this.#pause;
+    Object.assign(item, { over: true, resumed: at });
+    this.#touch(turn, item);
+  }
+
+  #step(event: Extract<Event, { kind: "step" }>, at: number, seq: number) {
+    const turn = this.#working();
+    const { seq: _seq, at_ms: _at, kind: _kind, ...what } = event;
+    const known = this.#steps.get(event.id);
+    const before = known?.group.steps[known.at];
+    const began = before ? before.began : event.status === "running" ? at : null;
+    const took = event.status === "running" || began === null ? null : at - began;
+    const step: PlacedStep = { ...what, seq, began, took };
+    this.#startClock(turn, at);
+    const show = (group: ItemOf<"steps">) => {
+      for (const other of this.#groups.values()) {
+        if (other.latest === (other === group)) continue;
+        other.latest = other === group;
+        this.#touch(turn, other);
+      }
+    };
+    if (known) {
+      if (this.#groups.get(known.group.helper) === known.group) show(known.group);
+      known.group.steps[known.at] = step;
+      this.#touch(turn, known.group);
+    } else {
+      const helper = event.helper ?? null;
+      let group = this.#groups.get(helper);
+      if (!group) {
+        group = this.#push(turn, { key: String(seq), is: "steps", helper, steps: [], latest: false }, at).item;
+        this.#groups.set(helper, group);
+      }
+      this.#steps.set(event.id, { group, at: group.steps.push(step) - 1 });
+      show(group);
+      turn.steps++;
+      this.#touch(turn, group);
+    }
+    count(turn, before, -1);
+    count(turn, step, 1);
+    const lifted = place(event.result ?? [], seq).filter(({ block }) => standsAlone(block));
+    if (lifted.length) this.#standAlone(turn, lifted, event.id, step, at);
+  }
+
+  #standAlone(turn: Turn, content: Placed[], from: string, by: Step | string, at: number) {
+    this.#startClock(turn, at);
+    for (const placed of content) {
+      const key = `${from}/${placed.ref.index}`;
+      if (!isPicture(placed.block)) {
+        const known = turn.items.find((item) => item.key === key);
+        if (!known) this.#push(turn, { key, is: "card", placed, by }, at);
+        else if (known.is === "card") known.placed.ref = placed.ref;
+        continue;
+      }
+      turn.gallery ??= this.#push(turn, { key: `${key} gallery`, is: "gallery", pictures: [] }, at).item;
+      const { pictures } = turn.gallery;
+      const picture = { ...placed, key, by };
+      const known = pictures.findIndex((one) => one.key === key);
+      if (known < 0) pictures.push(picture);
+      else pictures[known] = picture;
+      this.#touch(turn, turn.gallery);
+    }
+  }
+
+  #say<F extends Fresh>(fresh: F, at: number, turn = this.#working()) {
+    if (fresh.is === "said" || fresh.is === "message" || fresh.is === "question") this.news++;
+    this.#endStepGroups();
+    const said = this.#push(turn, fresh, at);
+    if (fresh.is === "said") {
+      this.#startClock(turn, at);
+      if (turn.answer?.is !== "reply") turn.answer = said.item as unknown as ItemOf<"said">;
+    }
+    return said;
+  }
+
+  #push<F extends Fresh>(turn: Turn, fresh: F, at: number): Of<F["is"]> {
+    const item = { ...fresh, at, rev: 0 } as unknown as ItemOf<F["is"]>;
+    turn.items.push(item);
+    this.#touch(turn);
+    return { turn, item };
+  }
+
+  #endStepGroups() {
+    for (const group of this.#groups.values()) {
+      group.latest = false;
+      group.rev++;
+    }
+    this.#groups.clear();
+  }
+
+  #said(id: Id): Of<"said"> | null {
+    for (const turn of [this.last, this.all.at(-2)]) {
+      const item = turn?.items.findLast((one) => one.key === id);
+      if (turn && item?.is === "said") return { turn, item };
+    }
+    return null;
+  }
+
+  #stopClock(turn: Turn, at: number) {
+    if (turn.workingSince === null) return;
+    turn.workedMs += Math.max(0, at - turn.workingSince);
+    turn.workingSince = null;
+  }
+
+  #startClock(turn: Turn, at: number) {
+    if (turn.state === "running") turn.workingSince ??= at;
+  }
+
+  #touch(turn: Turn, item?: Item) {
+    if (item) item.rev++;
+    turn.rev++;
+    this.#changed.add(turn);
+  }
+
+  #newsIsSeen() {
+    if (!this.#news?.item.canAct) return;
+    this.#news.item.canAct = false;
+    this.#touch(this.#news.turn, this.#news.item);
+  }
+
+  #dropQuestions() {
+    for (const { turn, item } of this.#questions.values()) {
+      item.answer = "dropped";
+      this.#touch(turn, item);
+    }
+    this.#questions.clear();
+  }
+}
+
+const place = (content: Block[], seq: number): Placed[] => content.map((block, index) => ({ block, ref: { seq, index } }));
+
+function count(turn: Turn, step: Step | undefined, sign: 1 | -1) {
+  for (const { path, added, removed } of step?.files ?? []) {
+    const file = turn.files.get(path) ?? { added: 0, removed: 0 };
+    turn.files.set(path, { added: file.added + sign * added, removed: file.removed + sign * removed });
+  }
+}

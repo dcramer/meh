@@ -64,7 +64,9 @@ pub fn is_domain(domain: &str) -> bool {
 pub fn blocks(event: &Event) -> &[Block] {
     match &event.kind {
         EventKind::UserMessage { content, .. }
+        | EventKind::MessageEdited { content, .. }
         | EventKind::AgentMessage { content, .. }
+        | EventKind::Replied { content, .. }
         | EventKind::Shown { content, .. } => content,
         EventKind::Step(step) => &step.result,
         _ => &[],
@@ -190,6 +192,7 @@ pub fn file_name(block: &Block) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_proto::id::MessageId;
 
     #[test]
     fn only_plain_secure_addresses_count() {
@@ -235,6 +238,31 @@ mod tests {
         assert_eq!(file_name(&image(None)), "image.png");
         assert_eq!(file_name(&image(Some("shot"))), "shot.png");
         assert_eq!(file_name(&image(Some("../../.bashrc"))), "-..-.bashrc");
+    }
+
+    #[test]
+    fn a_block_is_found_in_whatever_kind_of_message_has_it() {
+        let content = vec![Block::Text {
+            text: "Here".into(),
+        }];
+        let id = MessageId::new(1);
+        for kind in [
+            EventKind::MessageEdited {
+                id,
+                content: content.clone(),
+            },
+            EventKind::Replied {
+                id,
+                content: content.clone(),
+            },
+        ] {
+            let event = Event {
+                seq: 1,
+                at_ms: 0,
+                kind,
+            };
+            assert_eq!(block(&[event], 1, 0), Some(&content[0]));
+        }
     }
 
     #[test]

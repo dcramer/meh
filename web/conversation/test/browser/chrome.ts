@@ -1,9 +1,6 @@
-// Just enough of the DevTools protocol to drive a real Chrome, with nothing to install.
-
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { writeFile } from "node:fs/promises";
+import { temporary } from "./temporary.ts";
 
 type Reply = { result: any } | { error: { message: string } };
 
@@ -11,6 +8,7 @@ export class Tab {
   #socket: WebSocket;
   #next = 1;
   #waiting = new Map<number, (reply: Reply) => void>();
+  #closed: Promise<void>;
   readonly errors: string[] = [];
   readonly requests: string[] = [];
 
@@ -26,12 +24,14 @@ export class Tab {
       } else if (message.method === "Network.requestWillBeSent") {
         this.requests.push(message.params.request.url);
       } else if (message.method === "Target.attachedToTarget") {
-        // A frame can be gone again before it's ready. Anything else would show up in the test.
-        this.#prepare(message.params.sessionId).catch((error: Error) => {
-          if (!/Session with given id not found/.test(error.message)) throw error;
-        });
+        this.#prepare(message.params.sessionId).catch(unlessTheFrameIsGone);
       }
     };
+    this.#closed = new Promise((resolve) => (socket.onclose = () => {
+      for (const answer of this.#waiting.values()) answer({ error: { message: "The tab closed." } });
+      this.#waiting.clear();
+      resolve();
+    }));
   }
 
   static async open(address: string): Promise<Tab> {
@@ -47,7 +47,6 @@ export class Tab {
 
   #everywhere: string[] = [];
 
-  /** Runs before anything else in every frame, whichever process Chrome puts it in. */
   async inject(source: string) {
     this.#everywhere.push(source);
     await this.send("Page.addScriptToEvaluateOnNewDocument", { source });
@@ -63,6 +62,7 @@ export class Tab {
   }
 
   async send(method: string, params: object = {}, sessionId?: string): Promise<any> {
+    if (this.#socket.readyState !== WebSocket.OPEN) throw new Error(`${method}: The tab closed.`);
     const id = this.#next++;
     const reply = new Promise<Reply>((resolve) => this.#waiting.set(id, resolve));
     this.#socket.send(JSON.stringify({ id, method, params, sessionId }));
@@ -71,7 +71,6 @@ export class Tab {
     return got.result;
   }
 
-  /** Runs in the page, as the host's `evaluate_script` does. */
   async run<T = any>(code: string): Promise<T> {
     const { result, exceptionDetails } = await this.send("Runtime.evaluate", {
       expression: `(async () => { ${code} })()`, awaitPromise: true, returnByValue: true, userGesture: false,
@@ -80,7 +79,6 @@ export class Tab {
     return result.value;
   }
 
-  /** Waits until the code returns something true, and gives it back. */
   async until<T = any>(code: string, ms = 5000): Promise<T> {
     const end = Date.now() + ms;
     for (;;) {
@@ -106,21 +104,31 @@ export class Tab {
     await this.send("Input.dispatchKeyEvent", { type: "keyUp", key });
   }
 
+  async close() {
+    this.#socket.send(JSON.stringify({ id: this.#next++, method: "Page.close" }));
+    await this.#closed;
+  }
+
   async screenshot(path: string) {
     const { data } = await this.send("Page.captureScreenshot", { format: "png" });
     await writeFile(path, Buffer.from(data, "base64"));
   }
 }
 
+function unlessTheFrameIsGone(error: Error) {
+  if (!/Session with given id not found|The tab closed/.test(error.message)) throw error;
+}
+
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export async function launch(): Promise<{ tab(): Promise<Tab>; close(): Promise<void> }> {
-  const profile = await mkdtemp(join(tmpdir(), "meh-chrome-"));
+  const profile = await temporary("meh-chrome-");
   const chrome: ChildProcess = spawn(
     process.env.CHROME ?? "google-chrome",
-    ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--hide-scrollbars", "--disable-background-networking", "--proxy-server=direct://", "about:blank"],
-    { stdio: ["ignore", "ignore", "pipe"] },
+    ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile.path}`, "--no-first-run", "--disable-gpu", "--hide-scrollbars", "--disable-background-networking", "--proxy-server=direct://", "about:blank"],
+    { stdio: ["ignore", "ignore", "pipe"], detached: true, env: { ...process.env, TMPDIR: profile.path } },
   );
+  profile.usedBy(chrome);
   const address = await new Promise<string>((resolve, reject) => {
     let said = "";
     const late = setTimeout(() => reject(new Error(`Chrome didn't start: ${said}`)), 20_000);
@@ -132,6 +140,9 @@ export async function launch(): Promise<{ tab(): Promise<Tab>; close(): Promise<
       resolve(found[1]!);
     });
     chrome.on("error", reject);
+  }).catch(async (error) => {
+    await profile.remove();
+    throw error;
   });
   const { host } = new URL(address);
   return {
@@ -139,11 +150,6 @@ export async function launch(): Promise<{ tab(): Promise<Tab>; close(): Promise<
       const response = await fetch(`http://${host}/json/new?about:blank`, { method: "PUT" });
       return Tab.open(((await response.json()) as { webSocketDebuggerUrl: string }).webSocketDebuggerUrl);
     },
-    async close() {
-      const gone = new Promise((resolve) => chrome.once("exit", resolve));
-      chrome.kill();
-      await gone;
-      await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-    },
+    close: () => profile.remove(),
   };
 }

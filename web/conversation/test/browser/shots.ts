@@ -1,34 +1,58 @@
-// Takes a picture of every main state: node --experimental-strip-types test/browser/shots.ts <folder>
-
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { sleep } from "./chrome.ts";
+import { type Tab, sleep } from "./chrome.ts";
 import { start } from "./host.ts";
 
 const folder = process.argv[2] ?? "dist/shots";
+const wanted = process.argv[3];
 await mkdir(folder, { recursive: true });
+
+const press = (words: string) => `[...document.querySelectorAll("button")].filter((b) => b.textContent.includes(${JSON.stringify(words)}) && !b.disabled).forEach((b) => b.click());`;
+const half = "The limiter works, with **one catch**: behind the proxy every request has the same IP, so I read `X-Forwarded-For` instead.\n\n```ts\nconst ip = request.hea";
+
+const SHOTS: { name: string; scene: string; height: number; do?: string; inset?: number }[] = [
+  { name: "running", scene: "running", height: 760, do: `meh.live({ live: "thinking" })` },
+  { name: "streaming", scene: "running", height: 860, do: `meh.live(${JSON.stringify({ live: "text", message: "live1", append: half })})` },
+  { name: "folded", scene: "finished", height: 900 },
+  { name: "opened", scene: "finished", height: 1000, do: press("Show work") },
+  { name: "steps", scene: "failure", height: 1100, do: `${press("Show work")} document.querySelectorAll(".step-line").forEach((b) => b.click()); document.querySelectorAll(".steps .step-line").forEach((b) => b.click())` },
+  { name: "question", scene: "question", height: 760 },
+  { name: "failure", scene: "failure", height: 560 },
+  { name: "queue", scene: "queue", height: 900, inset: 96 },
+  { name: "editing", scene: "queue", height: 900, inset: 96, do: `[...document.querySelectorAll(".tray button")].find((b) => b.textContent === "Edit").click()` },
+  { name: "waiting", scene: "waiting", height: 760 },
+  { name: "paused", scene: "paused", height: 560 },
+  { name: "gallery", scene: "gallery", height: 1700 },
+  { name: "viewer", scene: "gallery", height: 760, do: `document.querySelectorAll(".several .tile")[1].click()` },
+  { name: "long", scene: "long", height: 900, inset: 96, do: `document.querySelector(".scroll").scrollTop -= 1200` },
+  { name: "everything", scene: "everything", height: 4600 },
+];
+
+async function shoot(tab: Tab, name: string) {
+  await tab.screenshot(join(folder, `${name}.png`));
+  if (tab.errors.length) console.log(name, tab.errors);
+}
+
 const host = await start();
 try {
-  for (const theme of ["dark", "light"] as const) {
-    for (const [name, height] of [["finished", 900], ["question", 700], ["paused", 560], ["running", 760], ["everything", 4200]] as const) {
-      const { tab, scene } = await host.open(name, { theme, height });
-      if (scene.live) {
-        const half = scene.live.text.slice(0, 250);
-        await tab.run(`meh.live(${JSON.stringify({ live: "text", message: scene.live.message, append: half })})`);
-      }
+  for (const { name, scene, height, do: act, inset } of SHOTS) {
+    if (wanted && wanted !== name) continue;
+    for (const [theme, width] of [["dark", 1000], ["light", 1000], ["dark", 360], ["light", 360]] as const) {
+      const { tab } = await host.open(scene, { theme, height: width === 360 ? Math.round(height * 1.15) : height, width });
+      if (inset) await tab.run(`meh.inset(${inset})`);
+      await sleep(400);
+      if (act) await tab.run(act);
       await sleep(900);
-      await tab.screenshot(join(folder, `${name}-${theme}.png`));
-      if (tab.errors.length) console.log(name, tab.errors);
+      await shoot(tab, `${name}-${theme}-${width}`);
+      await tab.close();
     }
   }
-  const { tab } = await host.open("question", { width: 390, height: 760, edit: (scene) => (scene.summary.title = "Bump sqlx to 0.9") });
-  await tab.run(`meh.reply("the password is hunter2")`);
-  await sleep(300);
-  await tab.screenshot(join(folder, "secret-phone-dark.png"));
-  const open = await host.open("finished", { height: 1100 });
-  await open.tab.run(`document.querySelectorAll(".log .link[aria-expanded]").forEach((b) => b.click()); document.querySelectorAll(".steps .link[aria-expanded]").forEach((b) => b.click())`);
-  await sleep(900);
-  await open.tab.screenshot(join(folder, "steps-dark.png"));
+  if (!wanted || wanted === "secret") {
+    const { tab } = await host.open("question", { width: 390, height: 860 });
+    await tab.run(`meh.reply("the password is hunter2")`);
+    await sleep(300);
+    await shoot(tab, "secret-dark-390");
+  }
 } finally {
   await host.close();
 }

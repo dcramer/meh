@@ -37,6 +37,7 @@ jobs:
           fi
       - run: npm ci && npm test
         working-directory: web/conversation
+      - run: web/conversation/node_modules/.bin/ast-grep scan --no-ignore hidden
       - run: cargo test --locked --workspace --exclude meh-app
 
   mehd:

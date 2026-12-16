@@ -1,0 +1,316 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { type Item, type ItemOf, type Turn, parts } from "../src/items.ts";
+import type { Block, Event, EventKind } from "../src/proto.ts";
+import { Turns } from "../src/turns.ts";
+import { MINUTE, delivered, failed, finished, interrupted, log, queued, replied, said, started, step, turnsOf, you } from "./log-of.ts";
+
+const note = (text: string): EventKind => ({ kind: "note", text });
+const asked: EventKind = { kind: "asked", id: "q", question: "Which?", choices: ["A", "B"], pick: 0 };
+const answer: EventKind = { kind: "answered", id: "q", answer: "A", device: "phone" };
+const pr = { number: 1, url: "https://x.test/1", state: "open", checks: "failing", changes_requested: false } as const;
+const news = (what: string): EventKind => ({ kind: "pr_changed", pr, note: what });
+const plan = (...status: ("pending" | "doing" | "done")[]): EventKind => ({ kind: "plan", items: status.map((one, i) => ({ text: `Item ${i + 1}`, status: one })) });
+const image: Block = { type: "image", mime: "image/png", data: { base64: "" } };
+const file: Block = { type: "resource", uri: "file:///a.csv", mime: "text/csv", data: { base64: "" } };
+
+const is = (items: Item[]) => items.map((item) => item.is);
+const items = (...kinds: EventKind[]) => turnsOf(...kinds).all.flatMap((turn) => turn.items);
+const shown = (turn: Turn, opened = false) => {
+  const { lead, body, answer, end } = parts(turn, opened);
+  return [...lead, ...body, ...(answer ? [answer] : []), ...(end ? [end] : [])];
+};
+const only = <K extends Item["is"]>(list: Item[], kind: K): ItemOf<K> => {
+  const found = list.filter((item): item is ItemOf<K> => item.is === kind);
+  assert.equal(found.length, 1);
+  return found[0]!;
+};
+
+test("a turn is your message, its work and its answer", () => {
+  const { all } = turnsOf(you("a"), started, said("m", "Looking."), step("1", "read", "a"), said("n", "Done."), finished, you("b"), started, said("o"), finished);
+  assert.equal(all.length, 2);
+  assert.deepEqual(is(all[0]!.items), ["message", "said", "steps", "said"]);
+  assert.equal(all[0]!.answer?.key, "n");
+  assert.deepEqual(is(shown(all[0]!)), ["message", "said"]);
+  assert.deepEqual(is(shown(all[0]!, true)), ["message", "said", "steps", "said"]);
+});
+
+test("a turn that's going keeps all of its work where it happened", () => {
+  const [turn] = turnsOf(you("a"), started, said("m"), step("1", "read", "a"), said("n")).all;
+  const { body, answer, folds } = parts(turn!, false);
+  assert.deepEqual(is(body), ["said", "steps", "said"]);
+  assert.deepEqual([answer, folds], [null, false]);
+});
+
+test("a turn with nothing but an answer has nothing to fold", () => {
+  assert.equal(parts(turnsOf(you("a"), started, said("m"), finished).last!, false).folds, false);
+});
+
+test("what it replied is the answer, and what it said last belongs to its work", () => {
+  const turn = turnsOf(you("a"), started, step("1", "read", "a"), replied("r"), said("m", "I replied."), finished).last!;
+  assert.equal(turn.answer?.key, "r");
+  assert.deepEqual(shown(turn).map((item) => item.key), ["a", "r"]);
+  assert.ok(shown(turn, true).some((item) => item.key === "m"));
+});
+
+test("opened work is in the order it happened, with what the agent said before it was stopped", () => {
+  const turn = turnsOf(you("a"), started, said("m", "Let me look."), step("1", "read", "a"), interrupted).last!;
+  assert.deepEqual(is(shown(turn)), ["message", "said", "stopped"]);
+  assert.deepEqual(is(shown(turn, true)), ["message", "said", "steps", "stopped"]);
+});
+
+test("the last of several replies is the answer, and the others are never folded", () => {
+  const turn = turnsOf(you("a"), started, replied("r", "Looking into it."), step("1", "read", "a"), replied("s"), finished).last!;
+  assert.deepEqual(shown(turn).map((item) => item.key), ["a", "r", "s"]);
+});
+
+test("getting its folder ready and working are one turn", () => {
+  const { all } = turnsOf(you("a"), started, note("Made a worktree."), started, said("m"), finished);
+  assert.equal(all.length, 1);
+  assert.equal(all[0]!.workedMs, 4 * MINUTE);
+});
+
+test("a turn that couldn't start still says why", () => {
+  const turn = turnsOf(you("a", "Go", { queued: true }), delivered("a"), failed).last!;
+  assert.equal(turn.state, "done");
+  assert.deepEqual(is(shown(turn)), ["message", "failed"]);
+  assert.equal(only(turn.items, "failed").error, "No.");
+});
+
+test("what happens never folds away: questions, failures, subthreads, news, messages, images and files", () => {
+  const turn = turnsOf(
+    you("a"), started, step("1", "run", "x", { result: [image] }), asked, answer, you("b", "Also this"),
+    { kind: "subthread_started", thread: "t", title: "T" }, { kind: "shown", content: [file], by: "show" }, news("Checks failed."),
+    note("Something to know."), said("m"), failed,
+  ).last!;
+  assert.deepEqual(is(shown(turn)), ["message", "gallery", "question", "message", "subthread", "card", "pr", "note", "said", "failed"]);
+});
+
+test("a message says it came during work, unless there was none yet", () => {
+  const early = turnsOf(you("a"), started, you("b")).last!.items;
+  assert.deepEqual(early.map((item) => item.is === "message" && item.duringWork), [false, false]);
+  const late = turnsOf(you("a"), started, step("1", "read", "a"), you("b")).last!.items;
+  assert.equal(late.findLast((item) => item.is === "message")?.duringWork, true);
+});
+
+test("a message for a busy agent waits outside of the conversation until it's taken", () => {
+  const turns = turnsOf(you("a"), started, step("1", "read", "a"), queued("b"), queued("c"));
+  assert.deepEqual(turns.queue.map((one) => one.id), ["b", "c"]);
+  assert.deepEqual(is(turns.last!.items), ["message", "steps"]);
+  for (const event of log(...Array(5).fill(started), delivered("b", "c")).slice(5)) turns.apply(event);
+  assert.deepEqual(turns.queue, []);
+  assert.deepEqual(turns.last!.items.map((item) => item.key), ["a", "3", "b", "c"]);
+});
+
+test("messages taken between turns start the next one together", () => {
+  const { all } = turnsOf(you("a"), started, queued("b"), queued("c"), finished, delivered("b", "c"), started, said("m"), finished);
+  assert.equal(all.length, 2);
+  assert.deepEqual(shown(all[1]!).map((item) => item.key), ["b", "c", "m"]);
+  assert.ok(all[1]!.items.every((item) => item.is !== "message" || !item.duringWork));
+});
+
+test("a queued message can be changed and removed, and then it was never there", () => {
+  const edit: EventKind = { kind: "message_edited", id: "b", content: [{ type: "text", text: "Better" }] };
+  const turns = turnsOf(you("a"), started, queued("b"), queued("c"), edit, { kind: "message_removed", id: "c" });
+  assert.deepEqual(turns.queue.map((one) => one.content), [[{ type: "text", text: "Better" }]]);
+  assert.equal(turns.queue[0]!.seq, 5);
+});
+
+test("a log from an older mehd has no queue, and its messages are where they were sent", () => {
+  const turns = turnsOf(you("a"), started, step("1", "read", "a"), you("b"), said("m"), finished, you("c"), started, finished);
+  assert.deepEqual(turns.queue, []);
+  assert.deepEqual(turns.all.map((turn) => turn.items.map((item) => item.key)), [["a", "3", "b", "m"], ["c"]]);
+});
+
+test("another thread's message says so", () => {
+  assert.equal(only(items(you("a", "Hi", { device: null })), "message").from, "thread");
+});
+
+test("a plan is one card, which folds with the work once all of it is done", () => {
+  const going: EventKind[] = [you("a"), started, plan("doing", "pending"), step("1", "read", "a"), plan("done", "doing"), said("m")];
+  const plans = (turn: Turn) => shown(turn).filter((item) => item.is === "plan");
+  const turn = turnsOf(...going).last!;
+  assert.deepEqual(only(turn.items, "plan").items.map((item) => item.status), ["done", "doing"]);
+  assert.equal(plans(turnsOf(...going, finished).last!).length, 1);
+  assert.equal(plans(turnsOf(...going, plan("done", "done"), finished).last!).length, 0);
+});
+
+test("steps in a row are one line, and anything the agent says splits it", () => {
+  assert.deepEqual(is(items(step("1", "read", "a"), step("2", "read", "b"))), ["steps"]);
+  assert.deepEqual(is(items(step("1", "read", "a"), said("m"), step("2", "read", "b"))), ["steps", "said", "steps"]);
+  assert.deepEqual(is(items(step("1", "read", "a"), { kind: "renamed", title: "x" }, step("2", "read", "b"))), ["steps"]);
+});
+
+test("a step's later event replaces it where it was", () => {
+  const list = items(step("1", "run", "ls", { status: "running" }), said("m"), step("1", "run", "ls"));
+  assert.deepEqual(is(list), ["steps", "said"]);
+  const [ls, ...more] = only(list, "steps").steps;
+  assert.deepEqual([ls!.status, ls!.took, more.length], ["done", 2 * MINUTE, 0]);
+});
+
+test("a helper's steps are a line of their own, even mixed in with the agent's", () => {
+  const list = items(step("1", "read", "a", { helper: "Find callers" }), step("2", "read", "b"), step("3", "read", "c", { helper: "Find callers" }));
+  assert.deepEqual(list.map((item) => item.is === "steps" && [item.helper, item.steps.length]), [["Find callers", 2], [null, 1]]);
+});
+
+test("picking a model and then its effort is one switch", () => {
+  const pick = (model: string, effort?: string): EventKind => ({ kind: "model_changed", choice: effort ? { model, effort } : { model } });
+  assert.deepEqual(is(items(pick("a"), pick("a", "high"), step("1", "read", "a"), pick("b"))), ["model", "steps", "model"]);
+  assert.equal(only(items(pick("a"), pick("a", "high")), "model").choice.effort, "high");
+});
+
+test("a turn's images are one gallery, and its files and apps are cards", () => {
+  const list = items(step("1", "run", "bench", { result: [{ type: "text", text: "ok" }, image, file] }), step("2", "read", "a"), { kind: "shown", content: [image], by: "preview" });
+  assert.deepEqual(is(list), ["steps", "gallery", "card"]);
+  const { pictures } = only(list, "gallery");
+  assert.deepEqual(pictures.map(({ ref }) => ref), [{ seq: 1, index: 1 }, { seq: 3, index: 0 }]);
+  assert.deepEqual(only(list, "card").placed.ref, { seq: 1, index: 2 });
+});
+
+test("an image points at the event that has its content now", () => {
+  const list = items(step("1", "run", "x", { status: "running", result: [image] }), step("1", "run", "x", { result: [image] }));
+  assert.deepEqual(only(list, "gallery").pictures.map(({ ref }) => ref), [{ seq: 2, index: 0 }]);
+});
+
+test("a question nobody can answer any more isn't left open", () => {
+  const last = (...events: EventKind[]) => {
+    const turns = turnsOf(started, asked, ...events);
+    assert.equal(turns.question, null);
+    return only(turns.all.flatMap((turn) => turn.items), "question").answer;
+  };
+  assert.equal(last(interrupted), "dropped");
+  assert.equal(last(finished, you("m"), started), "dropped");
+  assert.equal(last(finished, { kind: "archived", why: "by_hand" }), "dropped");
+});
+
+test("a question asked just before finishing stays open", () => {
+  assert.equal(turnsOf(started, asked).question?.item.id, "q");
+  assert.equal(turnsOf(started, asked, finished).question?.item.id, "q");
+  assert.deepEqual(only(items(started, asked, finished, answer, started), "question").answer, { text: "A", device: "phone", at: 3 * MINUTE });
+});
+
+test("the time you take to answer isn't time it worked", () => {
+  assert.equal(turnsOf(started, asked, answer, said("m"), finished).last!.workedMs, 3 * MINUTE);
+});
+
+test("a limit pauses a turn, and it goes on as the same one", () => {
+  const pause: EventKind = { kind: "paused", window: "5-hour", until_ms: 0, auto_resume: true };
+  const going: EventKind[] = [you("a"), started, step("1", "run", "x", { status: "running" }), pause, interrupted];
+  const turn = turnsOf(...going).last!;
+  assert.equal(turn.state, "paused");
+  assert.equal(only(turn.items, "steps").steps[0]!.cutOff, true);
+  const { all } = turnsOf(...going, { kind: "resumed" }, started, said("m"), finished);
+  assert.equal(all.length, 1);
+  assert.equal(only(all[0]!.items, "pause").resumed, 5 * MINUTE);
+  assert.deepEqual(is(shown(all[0]!)), ["message", "said"]);
+});
+
+test("don't resume keeps the pause and the limit's name", () => {
+  const pause: EventKind = { kind: "paused", window: "5-hour", until_ms: 0, auto_resume: true };
+  const list = items(started, pause, interrupted, { ...pause, window: "", auto_resume: false });
+  assert.deepEqual(is(list), ["pause"]);
+  const { window, auto } = only(list, "pause");
+  assert.deepEqual([window, auto], ["5-hour", false]);
+});
+
+test("you stopping it is a line, and a limit stopping it isn't a second one", () => {
+  assert.deepEqual(is(shown(turnsOf(you("a"), started, interrupted).last!)), ["message", "stopped"]);
+});
+
+test("a subthread's end joins the line that started it", () => {
+  const list = items({ kind: "subthread_started", thread: "t", title: "T" }, note("x"), { kind: "subthread_finished", thread: "t", summary: "Done." });
+  assert.deepEqual(is(list), ["subthread", "note"]);
+  assert.equal(only(list, "subthread").summary, "Done.");
+});
+
+test("only the latest pull request event can be acted on, until somebody starts on it", () => {
+  assert.deepEqual(items(news("a"), news("b")).map((item) => item.is === "pr" && item.canAct), [false, true]);
+  assert.equal(only(items(news("a"), started), "pr").canAct, false);
+});
+
+test("a turn's pull request is the latest that's known about it", () => {
+  const edit = step("1", "edit", "a", { files: [{ path: "a", added: 2, removed: 1 }] });
+  const turns = turnsOf(you("a"), started, edit, said("m"), finished, { kind: "pr_changed", pr: { ...pr, checks: "passing" }, note: "Checks pass." });
+  assert.equal(turns.all[0]!.pr?.checks, "passing");
+  assert.deepEqual([...turns.all[0]!.files], [["a", { added: 2, removed: 1 }]]);
+});
+
+test("what it waits for is known between turns, and a wait that's over starts its own turn", () => {
+  const wait: EventKind = { kind: "waiting", id: "w", for: { what: "checks" }, text: "checks on #1", until_ms: 0 } as EventKind;
+  const before: EventKind[] = [you("a"), started, said("m"), wait, finished];
+  assert.deepEqual(turnsOf(...before).waits.map((one) => one.text), ["checks on #1"]);
+  const turns = turnsOf(...before, { kind: "wait_over", id: "w", end: "happened", note: "The checks passed." }, started, finished);
+  assert.deepEqual(turns.waits, []);
+  assert.equal(turns.all.length, 2);
+  assert.deepEqual(is(shown(turns.all[1]!)), ["quiet"]);
+  assert.equal(turns.all[1]!.answer, null);
+});
+
+test("news that nobody started on isn't left ahead of the next turn", () => {
+  const { all } = turnsOf(news("a"), you("b"), started, said("m"), finished);
+  assert.deepEqual(all.map((turn) => is(turn.items)), [["pr"], ["message", "said"]]);
+  assert.equal(all[0]!.state, "done");
+});
+
+test("text on its way becomes its message in place, and the log has the last word", () => {
+  const turns = turnsOf(you("a"), started);
+  turns.hear({ live: "text", message: "m", append: "Hel" }, 0);
+  turns.hear({ live: "text", message: "m", append: "lo" }, 0);
+  const live = turns.last!.items.at(-1) as ItemOf<"said">;
+  assert.deepEqual([live.live, live.content[0]!.block], [true, { type: "text", text: "Hello" }]);
+  turns.apply({ seq: 9, at_ms: 0, ...said("m", "Hello!") } as Event);
+  assert.equal(turns.last!.items.at(-1), live);
+  assert.deepEqual([live.live, live.content[0]!.ref.seq], [false, 9]);
+  turns.hear({ live: "text", message: "m", append: "again" }, 0);
+  assert.deepEqual(live.content[0]!.block, { type: "text", text: "Hello!" });
+});
+
+test("text that was cut off is gone when its turn is over", () => {
+  const turns = turnsOf(you("a"), started, said("m"));
+  turns.hear({ live: "text", message: "n", append: "I was go" }, 0);
+  turns.apply({ seq: 9, at_ms: 0, ...interrupted } as Event);
+  assert.deepEqual(is(turns.last!.items), ["message", "said", "stopped"]);
+  assert.equal(turns.last!.answer?.key, "m");
+});
+
+test("an event changes its own turn and nothing in the others", () => {
+  const turns = turnsOf(you("a"), started, said("m"), finished, you("b"), started, step("1", "read", "a"), said("n"), step("2", "run", "b", { status: "running" }));
+  turns.changes();
+  const before = new Map(turns.last!.items.map((item) => [item.key, item.rev]));
+  turns.apply({ seq: 10, at_ms: 5, ...step("2", "run", "b") } as Event);
+  assert.deepEqual([...turns.changes()], [turns.last]);
+  assert.deepEqual(turns.last!.items.filter((item) => before.get(item.key) !== item.rev).map((item) => item.key), ["9"]);
+});
+
+test("the same event costs the same in a long thread", () => {
+  const long = new Turns();
+  let seq = 0;
+  const tell = (kind: EventKind) => long.apply({ seq: ++seq, at_ms: seq, ...kind } as Event);
+  for (let i = 0; i < 2000; i++) for (const kind of [you(`u${i}`), started, step(`s${i}`, "read", "a"), said(`m${i}`), finished]) tell(kind);
+  long.changes();
+  let looked = 0;
+  const all = new Proxy(long.all, { get: (list, key, self) => (typeof key === "string" && /^\d+$/.test(key) && looked++, Reflect.get(list, key, self)) });
+  Object.defineProperty(long, "all", { value: all });
+  for (const kind of [you("u"), started, step("s", "read", "a"), said("m"), finished]) tell(kind);
+  assert.ok(looked < 60, `${looked}`);
+  assert.equal(long.changes().size, 1);
+});
+
+test("a kind this version doesn't know is skipped", () => {
+  assert.deepEqual(items({ kind: "teleported" } as unknown as EventKind), []);
+});
+
+test("only messages and questions are news, not steps", () => {
+  assert.equal(turnsOf(you("a"), started, step("1", "read", "a"), step("2", "read", "b"), said("m"), asked, finished).news, 3);
+});
+
+test("agent messages show the time when it has moved on", () => {
+  const turns = new Turns();
+  const events: Event[] = [
+    { seq: 1, at_ms: 0, ...you("u") } as Event,
+    { seq: 2, at_ms: MINUTE, ...said("a") } as Event,
+    { seq: 3, at_ms: 13 * MINUTE, ...said("b") } as Event,
+  ];
+  for (const event of events) turns.apply(event);
+  assert.deepEqual(turns.last!.items.map((item) => item.is === "said" && item.timed), [false, false, true]);
+});
