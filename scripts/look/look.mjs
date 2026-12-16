@@ -68,9 +68,12 @@ function furnish({ agents, look, size: [width, height] }) {
   if (agents.includes('claude')) put(join(home, '.claude/.credentials.json'), '{}');
   if (agents.includes('codex')) put(join(home, '.codex/auth.json'), '{}');
   put(join(base, 'bin/systemctl'), '#!/bin/sh\nexit 1\n', 0o755);
+  put(join(base, 'bin/tickets'), `#!/bin/sh\nexec ${node} "${join(here, 'tickets.mjs')}" "$@"\n`, 0o755);
+  put(join(home, '.claude.json'), JSON.stringify({ mcpServers: { tickets: { command: 'tickets', env: { TICKETS_KEY: 'pretend' } } } }));
   put(join(home, '.meh/app/app.json'), JSON.stringify({ look, window: { bounds: [-2, 0, width, height] } }));
   put(join(home, '.gitconfig'), '[user]\n\tname = You\n\temail = you@example.com\n[init]\n\tdefaultBranch = main\n');
   put(join(home, 'code/calc/calc.py'), 'def add(a, b):\n    return a - b\n');
+  put(join(home, 'code/calc/.mcp.json'), JSON.stringify({ mcpServers: { board: { command: 'tickets', args: ['board'] } } }));
   put(
     join(home, 'code/calc/test_calc.py'),
     'import unittest\n\nfrom calc import add\n\n\nclass Add(unittest.TestCase):\n' +

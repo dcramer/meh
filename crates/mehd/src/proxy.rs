@@ -756,11 +756,13 @@ impl Web {
         match response.status().as_u16() {
             200..300 => Ok(response),
             401 | 403 if self.token.lock().unwrap().is_some() => Err(format!(
-                "it says you aren't allowed in. Sign in again in {}",
+                "{}. Sign in again in {}",
+                ConnectorUse::NOT_LET_IN,
                 self.settings
             )),
             401 | 403 => Err(format!(
-                "it says you aren't allowed in. Set its secret in {}",
+                "{}. Set its secret in {}",
+                ConnectorUse::NOT_LET_IN,
                 self.settings
             )),
             404 if self.session.lock().unwrap().is_some() => {

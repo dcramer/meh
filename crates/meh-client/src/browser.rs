@@ -7,7 +7,7 @@ use tokio::{
 const PATH: &str = "/auth/callback";
 const DONE: &str = "<!doctype html><meta charset=utf-8><meta name=color-scheme content='light dark'>\
 <title>meh</title><body style='font:16px system-ui;max-width:30em;margin:20vh auto;padding:0 1em'>\
-<p>That's all ChatGPT needed. Go back to meh, and close this tab.";
+<p>That's all meh needed. Go back to it, and close this tab.";
 
 pub struct Door {
     listener: TcpListener,

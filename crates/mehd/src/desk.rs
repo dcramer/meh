@@ -1093,9 +1093,9 @@ impl Desk {
             folder: home_folder(),
             port: None,
         };
-        let used = self.0.proxy.look(self, &setup).await?;
+        let used = self.0.proxy.look(self, &setup).await;
         self.tell_connectors();
-        Ok(json!(used))
+        Ok(json!(used?))
     }
 
     pub fn mcp_servers(&self, thread: ThreadId) -> Vec<String> {

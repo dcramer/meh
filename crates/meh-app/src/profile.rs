@@ -11,7 +11,7 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{component::input::InputState, *};
 use meh_client::{
-    chatgpt::Door,
+    browser::Door,
     compose::{self, Presence, presence},
     setup, words,
 };

@@ -3,6 +3,7 @@
 mod about;
 mod chips;
 mod composer;
+mod connectors;
 mod engraving;
 mod face;
 #[cfg(debug_assertions)]

@@ -14,6 +14,7 @@ use gpui_kit::{
 };
 use meh_client::{
     compose::{self, Presence},
+    servers,
     sidebar::Page,
     words::{self, Room},
 };
@@ -43,6 +44,7 @@ pub struct Fields {
     held: BTreeMap<String, Held>,
     pub diagnostics: crate::general::UnsharedDiagnostics,
     pub licenses: Option<Entity<crate::licenses::LicenseList>>,
+    pub connectors: crate::connectors::State,
     all_profiles: bool,
     pub usage: Option<Vec<UsageReport>>,
     pub report: Option<(Vec<String>, usize)>,
@@ -64,6 +66,7 @@ impl Shell {
         match self.at {
             At::Usage => self.ask_usage(window, cx),
             At::Settings(Page::GitHub) => self.ask_github(window, cx),
+            At::Settings(Page::Connectors) => self.arrive_at_connectors(window, cx),
             At::Licenses => {
                 let list = cx.new(|cx| crate::licenses::LicenseList::new(window, cx));
                 self.fields.licenses = Some(list);
@@ -164,6 +167,7 @@ impl Shell {
             At::Credits => self.render_credits(cx),
             At::Settings(Page::Profiles) => self.render_profiles(cx),
             At::Settings(Page::Projects) => self.render_projects(cx),
+            At::Settings(Page::Connectors) => self.render_connectors(cx),
             At::Settings(Page::Devices) => self.render_devices(cx),
             At::Settings(Page::GitHub) => self.render_github_page(cx),
             At::Project(project) => self.render_project(project, window, cx),
@@ -204,9 +208,9 @@ impl Shell {
                 (_, true) if shared => "No computer can use it now.".into(),
                 (_, true) => "Not signed in anywhere.".into(),
                 (_, false) if shared => {
-                    format!("Kept by your gateway, for {}.", list(&places))
+                    format!("Kept by your gateway, for {}.", words::all(&places))
                 }
-                (_, false) => format!("Signed in on {}.", list(&places)),
+                (_, false) => format!("Signed in on {}.", words::all(&places)),
             };
             let who = words::account(profile.harness, &profile.account);
             let choice = profile
@@ -487,7 +491,7 @@ impl Shell {
         if places.is_empty() {
             return "Not checked out anywhere yet. Its first thread clones it.".into();
         }
-        format!("Checked out on {}.", list(&places))
+        format!("Checked out on {}.", words::all(&places))
     }
 
     fn render_project(
@@ -639,6 +643,7 @@ impl Shell {
         self.render_worktrees(id, &project.setup, &mut content, window, cx);
         self.render_archiving(id, &project.archiving, &mut content, cx);
         self.render_rules(id, &project.rules, &mut content, window, cx);
+        self.render_project_connectors(id, &mut content, cx);
         self.render_servers(id, &project.servers, &mut content, cx);
 
         content.push(section("Subthreads", cx));
@@ -1111,8 +1116,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let look = look(cx);
-        content.push(section("MCP servers", cx));
-        content.push(text("Started next to the agent, on the computer the thread runs on. Your gateway keeps their secrets, so you set each one once.", cx).into_any_element());
+        content.push(section("Only for this project", cx));
+        content.push(text("MCP servers that no other project needs. Your gateway keeps their secrets, so you set each one once.", cx).into_any_element());
         for (at, (name, server)) in servers.iter().enumerate() {
             let what = match server {
                 McpServer::Command { command, args, .. } => {
@@ -1159,7 +1164,7 @@ impl Shell {
                         "What does it run? A command, or a URL.",
                         "",
                         "Add server",
-                        move |shell, typed, _, cx| match read_server(&typed) {
+                        move |shell, typed, _, cx| match servers::read(&typed) {
                             Some((name, server)) => {
                                 let projects = &shell.hub.read(cx).index.state.projects;
                                 let taken = |name: &String| {
@@ -1350,7 +1355,7 @@ impl Shell {
                     .map(|project| meh_client::project_name(&hub.index, *project))
                     .collect();
                 if !names.is_empty() {
-                    about.push(format!("Runs {}.", list(&names)));
+                    about.push(format!("Runs {}.", words::all(&names)));
                 }
                 if info.disk_bytes > 0 {
                     about.push(format!("Threads use {}.", words::bytes(info.disk_bytes)));
@@ -1929,97 +1934,6 @@ impl Shell {
     }
 }
 
-fn read_server(typed: &str) -> Option<(String, McpServer)> {
-    let typed = typed.trim();
-    if typed.starts_with("https://") || typed.starts_with("http://") {
-        let host = typed
-            .split("//")
-            .nth(1)?
-            .split(['/', ':', '?'])
-            .next()
-            .filter(|host| !host.is_empty())?;
-        let parts: Vec<_> = host
-            .split('.')
-            .filter(|part| !["mcp", "www", "api"].contains(part))
-            .collect();
-        let bare = host.parse::<std::net::Ipv4Addr>().is_ok() || host.starts_with('[');
-        let name = if bare {
-            "server"
-        } else {
-            parts.first().unwrap_or(&host)
-        }
-        .to_owned();
-        return Some((
-            name,
-            McpServer::Http {
-                url: typed.into(),
-                secrets: BTreeMap::new(),
-                sign_in: false,
-            },
-        ));
-    }
-    let words = split_words(typed)?;
-    let (command, args) = words.split_first()?;
-    let program = command.rsplit(['/', '\\']).next()?.trim_end_matches(".exe");
-    let runner = [
-        "npx", "uvx", "node", "python", "python3", "bun", "bunx", "deno", "docker",
-    ]
-    .contains(&program);
-    let named = args
-        .iter()
-        .rfind(|arg| !arg.starts_with('-'))
-        .filter(|_| runner)
-        .map_or(program, String::as_str);
-    let mut parts = named.rsplit('/');
-    let last = parts.next()?.split('@').next()?;
-    let last = [".js", ".mjs", ".cjs", ".ts", ".py"]
-        .iter()
-        .find_map(|end| last.strip_suffix(end))
-        .unwrap_or(last);
-    let scope = parts.next().and_then(|scope| scope.strip_prefix('@'));
-    let plain = ["mcp", "mcp-server", "server-mcp", "server"].contains(&last);
-    let name = scope.filter(|_| plain).unwrap_or(last);
-    let name = if name.is_empty() { program } else { name };
-    Some((
-        name.to_owned(),
-        McpServer::Command {
-            command: command.clone(),
-            args: args.to_vec(),
-            secrets: vec![],
-        },
-    ))
-}
-
-fn split_words(text: &str) -> Option<Vec<String>> {
-    let (mut words, mut word, mut quote, mut any) = (vec![], String::new(), None, false);
-    for c in text.chars() {
-        match (quote, c) {
-            (Some(open), c) if c == open => quote = None,
-            (Some(_), c) => word.push(c),
-            (None, '"' | '\'') => (quote, any) = (Some(c), true),
-            (None, c) if c.is_whitespace() => {
-                if any || !word.is_empty() {
-                    words.push(std::mem::take(&mut word));
-                }
-                any = false;
-            }
-            (None, c) => word.push(c),
-        }
-    }
-    if any || !word.is_empty() {
-        words.push(word);
-    }
-    quote.is_none().then_some(words)
-}
-
-fn list(names: &[String]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => one.clone(),
-        [most @ .., last] => format!("{} and {last}", most.join(", ")),
-    }
-}
-
 fn after(ms: Option<u64>) -> String {
     match ms {
         None => "Never".into(),
@@ -2113,51 +2027,13 @@ fn line(
         .into_any_element()
 }
 
-fn row(_: &App) -> Div {
+pub fn row(_: &App) -> Div {
     div().flex().items_center().gap(px(12.)).py(px(7.))
 }
 
-fn add(id: &'static str, words: &'static str, cx: &App) -> Stateful<Div> {
+pub fn add(id: &'static str, words: &'static str, cx: &App) -> Stateful<Div> {
     ui::button(id, words, Weight::Plain, cx)
         .self_start()
         .flex_row_reverse()
         .child(ui::icon("plus").size(px(13.)).text_color(look(cx).quiet))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::prelude::v1::test;
-
-    #[test]
-    fn servers_are_named_for_what_they_are() {
-        let name = |typed: &str| read_server(typed).map(|(name, _)| name);
-        assert_eq!(
-            name("https://mcp.linear.app/mcp").as_deref(),
-            Some("linear")
-        );
-        assert_eq!(
-            name("http://127.0.0.1:47831/mcp").as_deref(),
-            Some("server")
-        );
-        assert_eq!(
-            name("http://localhost:3000/mcp").as_deref(),
-            Some("localhost")
-        );
-        assert_eq!(
-            name("npx -y @sentry/mcp-server@latest").as_deref(),
-            Some("sentry")
-        );
-        assert_eq!(name("npx -y @acme/tickets").as_deref(), Some("tickets"));
-        assert_eq!(
-            name("/usr/bin/node /srv/board.mjs").as_deref(),
-            Some("board")
-        );
-        assert_eq!(name("bench-tools --port 1").as_deref(), Some("bench-tools"));
-        assert_eq!(name("node tools/bench.js").as_deref(), Some("bench"));
-        assert_eq!(name("   "), None);
-        assert_eq!(name("sh -c 'left open"), None);
-        let (_, server) = read_server(r#"sh -c "a b" """#).unwrap();
-        assert!(matches!(server, McpServer::Command { args, .. } if args == ["-c", "a b", ""]));
-    }
 }

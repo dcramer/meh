@@ -213,15 +213,17 @@ pub enum Page {
     General,
     Profiles,
     Projects,
+    Connectors,
     Devices,
     GitHub,
 }
 
 impl Page {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::General,
         Self::Profiles,
         Self::Projects,
+        Self::Connectors,
         Self::Devices,
         Self::GitHub,
     ];
@@ -231,6 +233,7 @@ impl Page {
             Self::General => "General",
             Self::Profiles => "Profiles",
             Self::Projects => "Projects",
+            Self::Connectors => "Connectors",
             Self::Devices => "Devices",
             Self::GitHub => "GitHub",
         }

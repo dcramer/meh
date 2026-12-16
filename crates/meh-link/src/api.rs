@@ -179,6 +179,15 @@ pub struct ConnectorUse {
     pub problem: Option<String>,
 }
 
+impl ConnectorUse {
+    pub const NOT_LET_IN: &str = "it says you aren't allowed in";
+
+    pub fn was_not_let_in(&self) -> bool {
+        let problem = self.problem.as_deref();
+        problem.is_some_and(|problem| problem.starts_with(Self::NOT_LET_IN))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NewVersion {
     pub version: String,

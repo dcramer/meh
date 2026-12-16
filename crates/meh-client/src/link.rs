@@ -1,8 +1,9 @@
 use crate::now_ms;
 use meh_link::{
     api::{
-        ChatGptStarted, FinishChatGpt, FoundAccount, Index, MoveGateway, Moved, NewCode, News,
-        SetSecret, StartChatGpt, StartThread, TerminalChunk, ThreadCommand, ThreadNews, WantCode,
+        ChatGptStarted, ConnectorUse, FinishChatGpt, FinishSignIn, FoundAccount, Index,
+        MoveGateway, Moved, NewCode, News, SetSecret, SignInStarted, StartChatGpt, StartSignIn,
+        StartThread, TakeSecrets, TerminalChunk, ThreadCommand, ThreadNews, WantCode,
         WorkerCommand,
     },
     client::{Client, ClientError, Paired, can_reach},
@@ -12,7 +13,7 @@ use meh_link::{
 use meh_proto::{
     event::Event,
     hlc::{Clock, Stamp},
-    id::{BlobId, DeviceId, ProfileId, ProjectId, ThreadId},
+    id::{BlobId, ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     ui::{Shown, Tab},
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -383,6 +384,40 @@ impl Link {
     pub fn set_secret(&self, project: ProjectId, name: String, value: String) -> Asked<()> {
         let path = format!("/v1/projects/{project}/secrets");
         self.post(path, SetSecret { name, value })
+    }
+
+    pub fn set_connector_secret(
+        &self,
+        connector: ConnectorId,
+        name: String,
+        value: String,
+    ) -> Asked<()> {
+        let path = format!("/v1/connectors/{connector}/secrets");
+        self.post(path, SetSecret { name, value })
+    }
+
+    pub fn import_secrets(
+        &self,
+        connector: ConnectorId,
+        worker: DeviceId,
+        found: String,
+    ) -> Asked<()> {
+        let path = format!("/v1/connectors/{connector}/import");
+        self.post(path, TakeSecrets { worker, found })
+    }
+
+    pub fn try_connector(&self, connector: ConnectorId) -> Asked<ConnectorUse> {
+        self.post(format!("/v1/connectors/{connector}/look"), ())
+    }
+
+    pub fn begin_sign_in(&self, connector: ConnectorId, redirect: String) -> Asked<SignInStarted> {
+        let path = format!("/v1/connectors/{connector}/sign-in");
+        self.post(path, StartSignIn { redirect })
+    }
+
+    pub fn finish_sign_in(&self, connector: ConnectorId, back: String) -> Asked<()> {
+        let path = format!("/v1/connectors/{connector}/sign-in/finish");
+        self.post(path, FinishSignIn { back })
     }
 
     pub fn begin_chatgpt(

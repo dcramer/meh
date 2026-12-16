@@ -31,7 +31,7 @@ access to it. A repository without a remote only works on the computer it's on.
 | **New worktrees** | [Files to copy, a setup script and a cleanup script](/docs/worktrees/) |
 | **Archiving** | [How long](/docs/threads/) finished threads stay |
 | **Subthreads** | [How many](/docs/agent-tools/) at once, and how deep |
-| **MCP servers** | [More tools](/docs/mcp/) for the agent |
+| **Connectors** | Which of your [connectors](/docs/mcp/) its agents get, and servers only this project has |
 | **Reminders** | Notes for the agent about certain files |
 
 ## Reminders
@@ -50,7 +50,7 @@ file that fits its pattern, which is when it matters.
 
 ## Scripts are code
 
-Setup scripts, cleanup scripts and MCP servers run on every worker that has a thread in the project.
+Setup scripts, cleanup scripts and connectors run on every worker that has a thread in the project.
 Any paired device can change them. `meh audit` shows which one did.
 
 If your remote's address has a password or token in it, that's left out of what devices share.
