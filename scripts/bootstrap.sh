@@ -68,6 +68,14 @@ else
   lacks "Rust $rust"
   get rustup toolchain install --no-self-update
 fi
+if [ -z "$web" ]; then
+  :
+elif has cargo-deny; then
+  ok 'cargo-deny'
+else
+  lacks 'cargo-deny'
+  ! has cargo || get cargo install --locked cargo-deny
+fi
 
 node=$(cat .node-version)
 [ -z "$web" ] || echo 'Node'

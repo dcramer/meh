@@ -111,6 +111,9 @@ up minutes on GitHub:
 That takes the last commit in a fresh clone, with an empty home folder, none of your git settings
 and only the usual programs. It downloads everything again, so it needs the network and a few minutes.
 
+`./dev audit` looks for known security problems in the Rust and npm packages meh is built from. Nothing
+runs it by itself, so do that before a release too.
+
 To release, change `version` in [`Cargo.toml`](Cargo.toml), commit it with `Cargo.lock`, and
 push a tag:
 

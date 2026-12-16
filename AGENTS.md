@@ -7,6 +7,7 @@
 | All checks, and the tests that need no accounts | `./dev test` |
 | The same, for exactly what's staged | `./dev test --staged` |
 | What a release checks first, as on GitHub | `./dev test --clean` |
+| Known security problems in dependencies | `./dev audit` |
 | Conversation page: test, types | `npm test` and `npm run check` in `web/conversation` |
 | Site and docs: test, links | `npm test` and `npm run build` in `web/site` |
 | See the app | `./dev look` |

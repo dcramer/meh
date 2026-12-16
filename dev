@@ -11,6 +11,7 @@ usage() {
 ./dev test              check format, lints and types, and run the tests that need no accounts
 ./dev test --staged     the same, for exactly what's staged. A command after it runs instead
 ./dev test --clean      what a release checks first, for the last commit, as on GitHub's computers
+./dev audit             look for known security problems in what meh is built from. Needs the network
 ./dev clean             delete outdated builds, or --check how much that is. What --staged built stays,
                         unless under 30 GB is free
 ./dev look              use a throwaway copy on a hidden display, with pretend agents
@@ -43,6 +44,18 @@ case "$command" in
       set -- start "$built/meh-app" "$built/mehd" "$@"
     fi
     exec node scripts/look/look.mjs "$@"
+    ;;
+  audit)
+    [ $# = 0 ] || fail "audit takes nothing else"
+    command -v cargo-deny > /dev/null || fail 'run ./dev setup first'
+    found=''
+    cargo deny --locked check advisories || found=yes
+    for folder in web/conversation web/site agents; do
+      echo "$folder"
+      npm --prefix "$folder" audit --package-lock-only || found=yes
+    done
+    [ -z "$found" ] || fail 'found something. deny.toml can leave out a Rust one, with the reason'
+    exit
     ;;
   clean)
     [ "$(uname -s)" = Linux ] || fail 'this needs Linux, or WSL. Elsewhere, use cargo clean'
