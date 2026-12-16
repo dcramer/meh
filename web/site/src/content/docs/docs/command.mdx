@@ -1,37 +1,134 @@
 ---
 title: The meh command
-description: Everything the meh command does, on a computer and inside a thread.
+description: See what needs you, run threads and look after your computers from a terminal, and what agents and scripts can do with it.
 ---
 
-`meh` comes with [mehd](/docs/mehd/), on every worker.
+`meh` says where things stand: what needs you, what's running and what's waiting. It comes with
+[mehd](/docs/mehd/), so it's on every computer that runs it.
 
-## On a computer
+```
+$ meh
+meh 0.4.2 on linux-01, your gateway. 3 computers, 2 online.
+
+Needs you
+  ● bump-sqlx  api-server  asked 6m ago
+    meh thread answer bump-sqlx 1
+
+Running
+  fix-token-refresh  api-server  linux-01  4m  12 steps
+  settings-tabs      web-app     linux-02  1m
+
+Waiting
+  rate-limiter  api-server  checks on #482, until 18:00
+
+win-01 has been offline since 11:40.  meh doctor win-01
+```
+
+## Using meh
 
 | | |
 | --- | --- |
-| `meh gateway` | Make this computer the [gateway](/docs/gateway/) |
-| `meh join [address]` | Join a gateway, as a [worker](/docs/worker/) |
-| `meh code` | A code for one more app or computer |
-| `meh audit` | What each device did, newest last |
-| `meh start` | Start mehd, or restart it |
-| `meh stop` | Stop mehd until you start it |
-| `meh doctor` | Check that everything works |
-| `meh reset` | Leave the gateway |
-| `meh uninstall` | Remove meh. Your threads stay unless you say otherwise |
+| `meh thread` | List open threads, the ones that need you first |
+| `meh thread start "Fix the race"` | Start one, in the project of the folder you're in |
+| `meh thread follow fix-the-race` | Watch what it does. `--until-done` stops when it's finished or needs you |
+| `meh thread read fix-the-race` | Its state, latest messages and changed files |
+| `meh thread send fix-the-race "…"` | Send it a message |
+| `meh thread answer fix-the-race 1` | Answer with a choice's number or your own words. Without either, see the question |
+| `meh thread stop fix-the-race` | Interrupt it |
+| `meh thread archive fix-the-race` | Put it away |
+| `meh project` | Your projects, and where they are |
+| `meh profile` | Your [profiles](/docs/profiles/), and where they're signed in |
+| `meh connector` | Your connectors. You add those in the app, because they decide what leaves your computers |
 
-`meh code` and `meh audit` only work on the gateway.
+`meh thread start` takes `--project`, `--profile`, `--model`, `--effort`, `--title` and `--on`: a
+computer, a tag such as `gpu`, or `anywhere`. For a long prompt, use `-` and standard input.
 
-| Option | |
+### Names
+
+A thread goes by its branch, with or without `meh/` in front: `fix-the-race`. Its pull request,
+`#482`, and the start of its ID work too. If a name could mean several, meh lists them.
+
+## Running a computer
+
+| | |
 | --- | --- |
-| `meh gateway --listen 10.8.0.2` | Listen on this address instead of the usual ones |
-| `meh join --code K7Q4M2` | Use the code the app shows. Works with `meh gateway` too |
-| `meh audit --limit 200` | More lines. Usually 50 |
-| `meh doctor --report` | A report to share, without secrets |
-| `meh reset --yes` | Don't ask first |
+| `meh status` | How mehd is doing on this computer |
+| `meh doctor [computer]` | Check that everything works. `--report` makes a report to share, without secrets |
+| `meh logs` | What mehd wrote down here. `-f` goes on, `-n 200` shows more |
+| `meh update [computer]` | Start a newer version now, instead of once nothing is running. `--all` is every computer, `--check` only looks |
+| `meh start` | Start mehd |
+| `meh stop` | Stop mehd until you start it |
+| `meh restart` | Stop it and start it again |
+| `meh audit` | What each device did, newest last |
+| `meh computer` | List your computers. `--tag gpu` only has some |
+| `meh computer rename gpu-01 trainer` | Call one something else |
+| `meh computer tag gpu-01 big` | Add a [tag](/docs/placement/). `--remove` takes it off |
+| `meh computer remove gpu-01` | Cut one off. Its threads stay on it |
+
+## Setting up
+
+| | |
+| --- | --- |
+| `meh setup gateway` | Make this computer the [gateway](/docs/gateway/). `--listen 10.8.0.2` is for another address than the usual ones |
+| `meh setup join [address]` | Join a gateway, as a [worker](/docs/worker/) |
+| `meh setup code` | A code for one more app, computer or script. Only on the gateway |
+| `meh setup reset` | Leave the gateway |
+| `meh setup uninstall` | Remove meh. Your threads stay unless you say otherwise |
+
+`meh setup gateway` and `meh setup join` take `--code K7Q4M2`, the code the app shows.
+
+## Completions
+
+`meh completions` prints what your shell needs to complete commands, and the names of your threads,
+projects and computers:
+
+| Shell | Where | What |
+| --- | --- | --- |
+| zsh | `~/.zshrc` | `source <(meh completions zsh)` |
+| bash | `~/.bashrc` | `source <(meh completions bash)` |
+| fish | `~/.config/fish/config.fish` | `meh completions fish \| source` |
+
+`meh help` says more about any command, such as `meh help thread start`.
+
+## In a script
+
+- `--json` works on every command. `meh thread follow` and `meh logs` print one object per line.
+- Without `--json`, columns are split by tabs when they don't go to a terminal.
+- Nothing asks a question without a terminal. What can't be undone needs `--yes` there.
+
+| Exit code | |
+| --- | --- |
+| 0 | Done |
+| 1 | Failed |
+| 2 | Typed wrong, or a `--yes` is missing |
+| 3 | Refused |
+| 4 | A computer or the gateway can't be reached |
+| 5 | Out of time, with `--deadline` |
+
+```sh
+meh thread start "Update the changelog" --title Changelog
+meh thread follow changelog --until-done --deadline 30m || meh thread read changelog
+```
+
+### A script as a device of its own
+
+On a computer that runs mehd, `meh` uses that computer's key. Anywhere else, or to tell a script
+apart, let it join by itself. Run `meh setup code` on the gateway, then:
+
+```sh
+export MEH_APP_HOME=~/.config/deploy-bot
+meh setup join atlas:7433 --code K7Q4M2 --script deploy-bot
+meh thread
+```
+
+Its key stays in that folder. It's listed with your devices, it can do what an app can, and you
+[remove it](/docs/pairing/) like any other. [The API](/docs/api/) has the rest.
 
 ## Inside a thread
 
-These act for the thread they're run in. [Agent tools](/docs/agent-tools/) says what each one does.
+The same words act for the thread they're run in. `meh thread` lists its subthreads, and `meh --help`
+is a manual for the agent. What's for you, such as `meh thread answer`, is refused.
+[Agent tools](/docs/agent-tools/) says what each one does.
 
 ```sh
 meh ask "Which branch?" -c main -c release --pick 1
@@ -40,17 +137,17 @@ meh notify "Tests pass, starting on the docs"
 meh show results.csv --title "Before and after"
 meh preview http://localhost:$PORT
 
-meh pr open --title "Fix login race" --body "…"
+meh pr open --title "Fix login race" --body-file pr.md
 meh pr status
 
-meh thread start "Write a race test" --on gpu
-meh wait threads <thread>
-meh wait checks --minutes 30
-meh thread read <thread>
-meh thread send <thread> "Use the new helper"
-meh thread stop <thread>
-meh thread list --project
-meh computers --tag gpu
+meh thread start "Write a race test" --title "Race test" --on gpu
+meh wait --thread race-test --deadline 1h
+meh wait --for checks
+meh thread read race-test
+meh thread send race-test "Use the new helper"
+meh thread stop race-test
+meh thread list --scope project
+meh computer list --tag gpu
 ```
 
 Pull requests open as drafts, unless you add `--ready`.

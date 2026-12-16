@@ -75,11 +75,11 @@ main() {
   esac
 
   case "$action" in
-    gateway) set -- gateway ;;
-    join) set -- join "$address" ;;
+    gateway) set -- setup gateway ;;
+    join) set -- setup join "$address" ;;
     *)
       if "$BIN/meh" start 2> /dev/null; then return; fi
-      say "installed. Next, run: meh gateway, or meh join <address>"
+      say "installed. Next, run: meh setup gateway, or meh setup join <address>"
       return
       ;;
   esac

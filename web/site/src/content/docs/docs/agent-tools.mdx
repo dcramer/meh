@@ -7,8 +7,9 @@ import Seq from "../../../drawings/Seq.astro";
 import Source from "../../../drawings/Source.astro";
 import Thread from "../../../drawings/Thread.astro";
 
-Every agent gets a few tools from meh. They're also there as the `meh` command inside a thread, for
-scripts.
+Every agent gets a few tools from meh. The same ones are there as [the `meh` command](/docs/command/)
+inside a thread, with the same arguments, for scripts and longer texts. `meh --help` there is a short
+manual for the agent, and `meh help waiting` and the like say more.
 
 | Tool | Command | |
 | --- | --- | --- |
@@ -25,7 +26,7 @@ scripts.
 | `thread_read` | `meh thread read` | Read a thread's latest messages |
 | `thread_list` | `meh thread list` | List threads in the project |
 | `thread_stop` | `meh thread stop` | Stop a thread it started |
-| `computers` | `meh computers` | List workers that could run a thread |
+| `computers` | `meh computer list` | List workers that could run a thread |
 
 ## Asking you
 
@@ -55,7 +56,7 @@ watches, and starts the next turn when it's time.
 | A review of its pull request | Somebody reviews it or comments |
 | Time | It's up |
 
-- A wait takes an hour at most, unless the agent asks for more. A day is the limit.
+- A wait takes an hour at most, unless the agent gives it another deadline. A day is the limit.
 - The thread has a clock in the sidebar, with when it gives up. You can cancel it.
 - Waits survive a restart. Several that end together arrive as one message.
 - After three turns in a row without you, a thread only notes what happened and waits for you.
@@ -76,6 +77,9 @@ A thread that another thread starts is a **subthread**.
   caption="It can run on another worker, such as one with a GPU. Its commits come back as a branch."
 />
 
+A subthread goes by the name of its branch: “Race test” becomes `race-test`. Agents and you use
+[the same names](/docs/command/#names).
+
 ## What keeps them in check
 
 | What could go wrong | |
@@ -84,8 +88,9 @@ A thread that another thread starts is a **subthread**.
 | Reading other projects | A thread's tools only see its own project |
 | Posing as another thread | Each thread has its own key, and a request counts for the key it comes with |
 | Posing as you | A message from another thread says so: “From the thread …, not the person” |
+| Running meh itself | Inside a thread, `meh` refuses everything that's for you, such as `meh restart` or `meh thread answer` |
 
 This stops mistakes. An agent that was [tricked](/docs/security/) can get around it, because it runs as
 your user.
 
-<Source files={["crates/mehd/src/tools.rs", "crates/mehd/src/door.rs"]} />
+<Source files={["crates/mehd/src/tools/definitions.rs", "crates/mehd/src/tools.rs", "crates/mehd/src/door.rs"]} />

@@ -38,6 +38,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc
 futures-core = "0.3"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+clap_complete = { version = "4", features = ["unstable-dynamic"] }
 portable-pty = "0.9"
 shlex = "2"
 jiff = "1"

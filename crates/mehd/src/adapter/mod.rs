@@ -10,6 +10,7 @@ mod plan;
 
 use crate::{
     install,
+    problem::{self, Done},
     processes::{self, Environment},
     proxy::Refusal,
 };
@@ -114,6 +115,12 @@ pub trait Host: Send + Sync {
     /// Returns an MCP tool result. Which thread is asking is known here, and never
     /// taken from what the agent says (MT1).
     fn call(&self, thread: ThreadId, name: String, arguments: Value) -> Work<Value>;
+    fn command(&self, _: ThreadId, _: String, _: Value) -> Work<problem::Result<Done>> {
+        Box::pin(async { Err("this mehd has no commands".into()) })
+    }
+    fn about(&self, _: ThreadId) -> Value {
+        Value::Null
+    }
     /// The project's own MCP servers, by the names agents know them by.
     fn servers(&self, _: ThreadId) -> Vec<String> {
         vec![]

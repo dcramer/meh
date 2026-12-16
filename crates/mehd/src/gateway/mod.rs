@@ -1193,10 +1193,16 @@ impl Gateway {
 
     /// Goes to the app used last, of those that are open (GW9).
     fn alert(&self, core: &Core, thread: ThreadId, why: Why, text: String) {
+        let has_a_screen = |id: &DeviceId| {
+            let device = core.index.state.devices.get(id);
+            device.is_some_and(|its| matches!(its.kind, DeviceKind::App | DeviceKind::Phone))
+        };
         let open = |id: &DeviceId| {
-            core.sessions
-                .get(id)
-                .is_some_and(|s| s.receiver_count() > 0)
+            has_a_screen(id)
+                && core
+                    .sessions
+                    .get(id)
+                    .is_some_and(|s| s.receiver_count() > 0)
         };
         let app = core
             .used
@@ -1296,7 +1302,17 @@ impl Gateway {
     /// What a worker wants to know or have done, for the agents it runs.
     async fn answer(&self, worker: DeviceId, what: Ask) -> Result<Value> {
         match what {
-            Ask::Computers { project } => Ok(json!(place::computers(&self.core().index, project))),
+            Ask::Computers { project } => {
+                let core = self.core();
+                let gone = |id: DeviceId| core.index.workers.get(&id)?.gone_ms;
+                let all = place::computers(&core.index, project).into_iter();
+                let all = all.map(|computer| {
+                    let mut known = json!(computer);
+                    known["gone_ms"] = json!(gone(computer.id));
+                    known
+                });
+                Ok(all.collect())
+            }
             Ask::Threads { project } => {
                 let core = self.core();
                 let its = core
@@ -1304,7 +1320,13 @@ impl Gateway {
                     .threads
                     .iter()
                     .filter(|(_, listed)| listed.project == project);
-                Ok(json!(its.collect::<std::collections::BTreeMap<_, _>>()))
+                let its = its.map(|(id, listed)| {
+                    let worker = core.index.workers.get(&listed.worker);
+                    let mut known = json!(listed);
+                    known["branch"] = json!(worker.and_then(|its| its.branches.get(id)));
+                    (id.to_string(), known)
+                });
+                Ok(Value::Object(its.collect()))
             }
             Ask::Start { start, from } => {
                 self.note(

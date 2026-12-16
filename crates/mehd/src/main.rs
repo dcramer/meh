@@ -1,9 +1,8 @@
 //! One program: `mehd` runs in the background, `meh` is what people and agents type.
 
-use clap::Parser;
 use meh_telemetry::Environment;
 use mehd::{
-    cli::{self, Cli, Run},
+    cli::{self, Begin, Run},
     config::{self, Config},
     daemon::Daemon,
     moving, service,
@@ -14,11 +13,10 @@ use std::process::ExitCode;
 use tokio::signal::unix::{SignalKind, signal};
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    if let Some(command) = cli.command {
-        // It may start the daemon, which reads the environment itself.
-        return cli::run(command);
-    }
+    let asked = match cli::begin(std::env::args_os().collect()) {
+        Begin::Service(asked) => asked,
+        Begin::Done(code) => return code,
+    };
     // SAFETY: nothing else is running yet.
     let environment = unsafe { Environment::take() };
     let runtime = match tokio::runtime::Builder::new_multi_thread()
@@ -31,7 +29,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(run(cli.run, environment)) {
+    match runtime.block_on(run(asked, environment)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("mehd: {error}");

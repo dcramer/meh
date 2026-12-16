@@ -13,7 +13,9 @@ pub mod install;
 pub mod janitor;
 pub mod link;
 pub mod moving;
+pub mod names;
 pub mod panels;
+pub mod problem;
 pub mod processes;
 pub mod proxy;
 pub mod prs;
@@ -29,6 +31,7 @@ pub mod traced;
 pub mod trial;
 pub mod update;
 pub mod waits;
+pub mod words;
 pub mod worker;
 pub mod worktree;
 

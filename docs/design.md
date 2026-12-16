@@ -275,9 +275,9 @@ itself.
   that connects them (Tailscale works), or let the desktop app carry its link over ssh -R while
   that computer is awake (GW22).
 - **AD3** **The code expired or was used:** Add a computer shows a fresh command. A computer
-  installed by hand, with no code, runs meh join atlas and prints a code to enter in the app
+  installed by hand, with no code, runs meh setup join atlas and prints a code to enter in the app
   instead.
-- **AD4** **Already joined to another gateway:** meh reset on that computer clears it.
+- **AD4** **Already joined to another gateway:** meh setup reset on that computer clears it.
 - **AD5** **Different versions:** the gateway brings a worker that's behind up to its own
   version when it connects (ON6).
 - **AD6** **Windows:** the desktop app runs natively; mehd doesn't. To run agents on a Windows
@@ -297,7 +297,7 @@ Copy, run, back to work. Step 6 is what happens when the new computer can't reac
 - **ON2** **Three ways in.** The desktop app installs on its own computer itself. Anywhere
   else, the command from the app: curl -fsSL https://meh.tools/install | sh -s -- with
   --gateway or --join, which checks the release signature. Homebrew, apt and dnf repositories
-  and signed downloads install the same binary; then meh gateway or meh join finishes the job.
+  and signed downloads install the same binary; then meh setup gateway or meh setup join finishes the job.
   (The domain is a placeholder.)
 - **ON3** **Your user, not root.** A launch agent on macOS; a systemd user service on Linux,
   set to keep running after you log out without sudo where the system allows it, and with one
@@ -312,7 +312,7 @@ Copy, run, back to work. Step 6 is what happens when the new computer can't reac
   version when they connect. A worker updates between turns, never during one, and is made to
   after a day. Every link tolerates one version of difference, so nothing breaks while machines
   catch up. Apps further behind are told to update.
-- **ON7** **Clean removal.** meh uninstall stops the service and removes the binary, then asks
+- **ON7** **Clean removal.** meh setup uninstall stops the service and removes the binary, then asks
   separately about threads, worktrees and the search index.
 - **ON8** **Agents come with meh.** mehd installs them into its own folder: Claude Code inside
   the Agent SDK package, Codex as its release binary, Pi as an npm package on mehd's Node. Each

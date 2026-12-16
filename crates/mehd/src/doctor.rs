@@ -116,12 +116,13 @@ pub async fn check(home: &Home) -> Vec<Check> {
     };
     match &config.role {
         Role::Undecided => {
-            let text = "this computer isn't set up. Run: meh gateway, or meh join <address>";
+            let text =
+                "this computer isn't set up. Run: meh setup gateway, or meh setup join <address>";
             checks.push((false, text.to_owned()));
         }
         Role::Joining { address } => checks.push((
             false,
-            format!("it never finished joining {address}. Run: meh join {address}"),
+            format!("it never finished joining {address}. Run: meh setup join {address}"),
         )),
         Role::Gateway { .. } => checks.push((true, format!("{} is a gateway", config.name))),
         Role::Worker { paired, .. } => {

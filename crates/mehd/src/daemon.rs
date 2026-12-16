@@ -169,7 +169,7 @@ impl Daemon {
                 });
             }
             _ => {
-                return Err("this computer isn't set up yet. Run: meh gateway, or meh join".into());
+                return Err("this computer isn't set up yet. Run: meh setup gateway, or meh setup join".into());
             }
         }
         tokio::spawn(desk.clone().watch_prs());

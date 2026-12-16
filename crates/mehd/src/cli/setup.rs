@@ -1,0 +1,409 @@
+use super::{
+    commands::Setup,
+    confirm,
+    out::Out,
+    reach::{app_folder, not_set_up},
+};
+use crate::{
+    config::{self, Config, JoinError, Role},
+    desk::Home,
+    door, now_ms,
+    problem::{Problem, Result},
+    secrets::write_private,
+    service,
+};
+use meh_link::{
+    client::{self, ClientError},
+    keys::DeviceKey,
+    pairing::{Code, DeviceKind, Introduction},
+};
+use meh_proto::id::DeviceId;
+use serde_json::{Value, json};
+use std::{os::unix::fs::PermissionsExt, time::Duration};
+
+pub async fn run(what: Setup, out: Out) -> Result<()> {
+    let home = config::home();
+    match what {
+        Setup::Gateway { code, listen } => {
+            service::not_as_root()?;
+            let mut config = Config::load(&home)?;
+            config.become_gateway(&home, listen).map_err(taken)?;
+            start_service(&home, out)?;
+            show_gateway(&home, &config, code, out).await
+        }
+        Setup::Join {
+            address,
+            code,
+            script,
+        } => {
+            let given = address.as_deref().and_then(client::read_invitation);
+            let code = code.or_else(|| given.as_ref().and_then(|(_, code)| code.clone()));
+            let address = given.map(|(address, _)| address);
+            if let Some(name) = script {
+                let address = address.ok_or_else(which_gateway)?;
+                return join_as_script(&address, code, &name, out).await;
+            }
+            join_as_computer(&home, address, code, out).await
+        }
+        Setup::Code => show_code(&home, out).await,
+        Setup::Reset { yes } => reset(&home, yes, out),
+        Setup::Uninstall {
+            yes,
+            delete_threads,
+        } => uninstall(&home, yes, delete_threads, out),
+    }
+}
+
+fn taken(error: JoinError) -> Problem {
+    match error {
+        JoinError::Taken(name) => Problem::from(format!("this computer already belongs to {name}"))
+            .hint("meh setup reset, to leave it first"),
+        other => other.to_string().into(),
+    }
+}
+
+fn which_gateway() -> Problem {
+    Problem::usage("which gateway?").hint("meh setup join <address>")
+}
+
+async fn show_gateway(home: &Home, config: &Config, code: Option<Code>, out: Out) -> Result<()> {
+    let status = wait_for(home).await?;
+    let addresses = status["gateway"].as_array().into_iter().flatten();
+    let addresses: Vec<_> = addresses.filter_map(Value::as_str).collect();
+    let outside = addresses.iter().find(|a| !a.starts_with("127."));
+    let shown = outside.or(addresses.first());
+    let shown = shown.ok_or("mehd is running, but isn't listening anywhere")?;
+    let host = shown.rsplit_once(':').map_or(*shown, |(host, _)| host);
+    out.say(format!(
+        "meh: {} is your gateway, listening on {host}",
+        config.name
+    ));
+    let link = match code {
+        Some(known_to_the_app) => {
+            let code = known_to_the_app.reveal();
+            owner(home, "offer", json!({"code": code})).await?;
+            format!("https://{shown}")
+        }
+        None => {
+            let new = owner(home, "code", Value::Null).await?;
+            client::invitation(shown, new["code"].as_str().unwrap_or_default())
+        }
+    };
+    out.say(format!(
+        "meh: to connect, paste this link into meh:\n\n  {link}\n"
+    ));
+    out.say("meh: it works once, for 10 minutes. For another one, run: meh setup code");
+    out.data(&json!({"gateway": config.name, "addresses": addresses, "link": link}));
+    Ok(())
+}
+
+async fn join_as_computer(
+    home: &Home,
+    address: Option<String>,
+    code: Option<Code>,
+    out: Out,
+) -> Result<()> {
+    service::not_as_root()?;
+    let mut config = Config::load(home)?;
+    let tried = match &config.role {
+        Role::Joining { address } => Some(address.clone()),
+        _ => None,
+    };
+    let address = address.or(tried).ok_or_else(which_gateway)?;
+    join(home, &mut config, &address, code.as_ref()).await?;
+    start_service(home, out)?;
+    let gateway = config.belongs_to().unwrap_or_default();
+    out.say(format!("meh: joined {gateway} as {}", config.name));
+    out.data(&json!({"gateway": gateway, "name": config.name, "computer": config.device}));
+    Ok(())
+}
+
+pub async fn join(
+    home: &Home,
+    config: &mut Config,
+    address: &str,
+    code: Option<&Code>,
+) -> Result<()> {
+    let show = |code: &str| {
+        eprintln!("meh: in the app, choose Add a computer, then enter this code: {code}");
+        eprintln!("meh: waiting. The code works once, for 10 minutes");
+    };
+    let joined = config.join(home, address, code, show).await;
+    joined.map_err(|error| match error {
+        JoinError::Client(ClientError::Unreachable { .. }) => {
+            Problem::unreachable(format!("can't reach {address}"))
+                .detail(
+                    "Put this computer on your tailnet, or connect it through SSH from the app.",
+                )
+                .hint("meh setup join, once it's there")
+        }
+        other => taken(other),
+    })
+}
+
+async fn join_as_script(address: &str, code: Option<Code>, name: &str, out: Out) -> Result<()> {
+    let folder = app_folder();
+    let settings = folder.join("app.json");
+    if settings.exists() {
+        let why = format!("{} belongs to an app or a script already", folder.display());
+        return Err(Problem::refused(why)
+            .detail("A script needs a folder of its own, for its key.")
+            .hint("the same command with MEH_APP_HOME set to a new folder"));
+    }
+    let no_code = || {
+        Problem::usage("a script needs a code to join with")
+            .hint("meh setup code, on your gateway, or Settings, Devices in the app")
+    };
+    let code = code.ok_or_else(no_code)?;
+    std::fs::create_dir_all(&folder)?;
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700))?;
+    let key = DeviceKey::renew(&folder.join("device.key"))?;
+    let introduction = Introduction {
+        id: DeviceId::new(now_ms()),
+        key: key.public(),
+        name: name.to_owned(),
+        kind: DeviceKind::Script,
+    };
+    let device = introduction.id;
+    let joined = client::pair(address, &code, false, introduction).await;
+    let (paired, another_name) = joined.map_err(|error| super::reach::problem(error, false))?;
+    let gateway = paired.gateway_name.clone();
+    let settings_text = serde_json::to_vec_pretty(&json!({"device": device, "paired": paired}));
+    let settings_text = settings_text.map_err(|error| error.to_string())?;
+    write_private(&settings, &settings_text)?;
+    let name = another_name.unwrap_or_else(|| name.to_owned());
+    let folder = folder.display();
+    out.say(format!(
+        "Joined {gateway} as the script {name}. Its key is in {folder}"
+    ));
+    out.say(format!("Commands act as it with MEH_APP_HOME={folder}"));
+    out.data(&json!({
+        "gateway": gateway, "name": name, "device": device, "folder": folder.to_string(),
+    }));
+    Ok(())
+}
+
+async fn show_code(home: &Home, out: Out) -> Result<()> {
+    let not_here = |problem: Problem| {
+        if problem.text == "this computer isn't a gateway" {
+            problem.hint("the same command on your gateway, or Settings, Devices in the app")
+        } else {
+            problem
+        }
+    };
+    let new = owner(home, "code", Value::Null).await.map_err(not_here)?;
+    let code = new["code"].as_str().unwrap_or_default();
+    let address = new["addresses"][0].as_str().unwrap_or_default();
+    let link = client::invitation(address, code);
+    out.say(format!("{link}\n"));
+    out.say("Paste that link into meh on another device. It works once, for 10 minutes.");
+    out.say("To run agents on another computer, run this on it instead:");
+    out.say(format!("meh setup join {address} --code {code}"));
+    out.say("To let a script in, give it a folder for its key, and a name:");
+    out.say(format!(
+        "MEH_APP_HOME=~/.config/deploy-bot meh setup join {address} --code {code} --script deploy-bot"
+    ));
+    out.data(&json!({
+        "link": link, "code": code, "addresses": new["addresses"],
+        "expires_ms": new["expires_ms"],
+    }));
+    Ok(())
+}
+
+fn reset(home: &Home, yes: bool, out: Out) -> Result<()> {
+    let mut config = Config::load(home)?;
+    let Some(name) = config.belongs_to().map(str::to_owned) else {
+        return Err("this computer hasn't joined a gateway".into());
+    };
+    let question =
+        format!("Leave {name}? Its threads stay on this computer, but no app can reach them");
+    if !confirm(&question, yes)? {
+        return Ok(());
+    }
+    service::remove(home)?;
+    config.role = Role::Undecided;
+    config.save(home)?;
+    out.say("meh: done. Remove this computer in the app too, under Settings, Devices");
+    out.data(&json!({"left": name}));
+    Ok(())
+}
+
+fn uninstall(home: &Home, yes: bool, delete_threads: bool, out: Out) -> Result<()> {
+    if !confirm("Remove meh from this computer", yes)? {
+        return Ok(());
+    }
+    let program = service::program()?;
+    service::remove(home)?;
+    let _ = std::fs::remove_dir_all(home.0.join("agents"));
+    if let Some(folder) = program.parent() {
+        for name in ["meh", "mehd"] {
+            let path = folder.join(name);
+            let is_ours = path.canonicalize().is_ok_and(|real| real == program);
+            if is_ours {
+                std::fs::remove_file(path)?;
+            }
+        }
+    }
+    let folder = home.0.display();
+    out.say(format!("meh: removed. Your threads are still in {folder}"));
+    let question = format!(
+        "Also delete every thread, worktree and sign-in in {folder}? Work that isn't pushed is lost"
+    );
+    let may_ask = !yes;
+    let is_deleted = delete_threads || (may_ask && confirm(&question, false)?);
+    if is_deleted {
+        std::fs::remove_dir_all(&home.0)?;
+        out.say("meh: deleted");
+    }
+    out.data(&json!({"removed": true, "deleted_threads": is_deleted}));
+    Ok(())
+}
+
+pub async fn start(out: Out) -> Result<()> {
+    let home = config::home();
+    if Config::load(&home)?.belongs_to().is_none() {
+        return Err(not_set_up());
+    }
+    start_service(&home, out)?;
+    let status = wait_for(&home).await?;
+    out.data(&json!({
+        "running": true, "name": status["name"], "release": status["release"],
+    }));
+    Ok(())
+}
+
+pub fn stop(out: Out) -> Result<()> {
+    service::remove(&config::home())?;
+    out.say("meh: stopped. To start it again, run: meh start");
+    out.data(&json!({"running": false}));
+    Ok(())
+}
+
+fn start_service(home: &Home, out: Out) -> Result<()> {
+    let user = std::env::var("USER").unwrap_or_else(|_| "you".to_owned());
+    let started = service::start(&service::program()?, home);
+    match started.map_err(|error| format!("couldn't start mehd: {error}"))? {
+        service::Started::Service => {
+            out.say(format!("meh: installed as a service for {user}"));
+            out.say("meh: set to keep running after you log out");
+        }
+        service::Started::UntilLogout { command } => {
+            out.say(format!("meh: installed as a service for {user}"));
+            out.say(format!(
+                "meh: it stops when you log out. To keep it running, run: {command}"
+            ));
+        }
+        service::Started::ByItself => {
+            out.say("meh: started. This system has no systemd, so after a restart run: meh start");
+        }
+    }
+    Ok(())
+}
+
+async fn wait_for(home: &Home) -> Result<Value> {
+    let log = service::log_file(home);
+    for _ in 0..100 {
+        let status = owner(home, "status", Value::Null).await;
+        if let Ok(status) = status
+            && is_up(&status)
+        {
+            return Ok(status);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let why = std::fs::read(&log).ok().and_then(|log| last_words(&log));
+    let text = why.map_or_else(
+        || "mehd didn't start".to_owned(),
+        |why| format!("mehd didn't start: {why}"),
+    );
+    Err(Problem::unreachable(text)
+        .detail(format!("Its log is {}", log.display()))
+        .hint("meh logs, or meh doctor"))
+}
+
+fn is_up(status: &Value) -> bool {
+    status["gateway"]
+        .as_array()
+        .is_none_or(|addresses| !addresses.is_empty())
+}
+
+fn last_words(log: &[u8]) -> Option<String> {
+    let log = String::from_utf8_lossy(log);
+    let last = log.lines().rev().find(|line| !line.trim().is_empty())?;
+    let why = last.strip_prefix("mehd: ")?.trim_end_matches('.');
+    Some(why.to_owned())
+}
+
+pub async fn owner(home: &Home, method: &'static str, params: Value) -> Result<Value> {
+    let socket = home.0.join("run/mehd.sock");
+    let asked = tokio::task::spawn_blocking(move || door::ask(&socket, None, method, params));
+    asked.await.map_err(|error| error.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{adapter::Work, problem::Exit};
+    use meh_proto::id::ThreadId;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    #[test]
+    fn a_daemon_that_gave_up_says_why() {
+        let log = b"mehd: an older problem\n2026-12-15T18:05:24Z ERROR couldn't start\nmehd: another program already uses port 7433\n\n";
+        assert_eq!(
+            last_words(log).as_deref(),
+            Some("another program already uses port 7433")
+        );
+        assert_eq!(
+            last_words(b"mehd: an older problem\n2026-12-15T18:05:24Z  INFO started\n"),
+            None
+        );
+        assert_eq!(last_words(b""), None);
+    }
+
+    #[test]
+    fn a_computer_that_belongs_somewhere_says_how_to_leave() {
+        let problem = taken(JoinError::Taken("atlas".to_owned()));
+        assert_eq!(problem.exit, Exit::Failed);
+        assert_eq!(
+            problem.to_string(),
+            "this computer already belongs to atlas\n  Try: meh setup reset, to leave it first"
+        );
+    }
+
+    struct NoTools;
+
+    impl crate::adapter::Host for NoTools {
+        fn tools(&self) -> Value {
+            json!([])
+        }
+        fn call(&self, _: ThreadId, _: String, _: Value) -> Work<Value> {
+            Box::pin(async { Value::Null })
+        }
+        fn steer(&self, _: ThreadId, _: Value) -> Work<Value> {
+            Box::pin(async { Value::Null })
+        }
+    }
+
+    #[tokio::test]
+    async fn setting_up_waits_until_mehd_listens() {
+        let dir = std::env::temp_dir().join(format!("meh-cli-{:x}", rand::random::<u64>()));
+        let door = door::Door::new(&dir.join("run"), "/opt/meh/meh".into());
+        let asked = Arc::new(AtomicUsize::new(0));
+        let owner: door::Owner = Arc::new(move |_, _| {
+            let listening = match asked.fetch_add(1, Ordering::Relaxed) {
+                0 | 1 => json!([]),
+                _ => json!(["127.0.0.1:7433"]),
+            };
+            Box::pin(async move { Ok(json!({"gateway": listening})) })
+        });
+        door.open(Arc::new(NoTools), owner).await.unwrap();
+        let status = wait_for(&Home(dir.clone())).await.unwrap();
+        assert_eq!(status["gateway"], json!(["127.0.0.1:7433"]));
+        assert!(is_up(&json!({"gateway": null})));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

@@ -5,6 +5,7 @@
 
 use crate::{
     adapter::{Host, Work},
+    problem::{self, Problem},
     processes::{self, Environment},
     proxy::Refusal,
 };
@@ -183,6 +184,13 @@ impl Door {
                 let name = params["name"].as_str().unwrap_or_default().to_owned();
                 Reply::Ok(host.call(thread, name, params["arguments"].take()).await)
             }
+            "command" => {
+                let name = params["name"].as_str().unwrap_or_default().to_owned();
+                Reply::Ok(json!(
+                    host.command(thread, name, params["arguments"].take()).await
+                ))
+            }
+            "about" => Reply::Ok(host.about(thread)),
             "server" => {
                 let [name, method] = ["name", "method"]
                     .map(|key| params[key].as_str().unwrap_or_default().to_owned());
@@ -202,9 +210,13 @@ impl Door {
 }
 
 /// The other side, for the `meh` command.
-pub fn ask(socket: &Path, key: Option<&str>, method: &str, params: Value) -> Result<Value, String> {
-    let mut stream = BlockingStream::connect(socket)
-        .map_err(|_| "meh isn't running on this computer. Run `meh doctor` to find out why")?;
+pub fn ask(
+    socket: &Path,
+    key: Option<&str>,
+    method: &str,
+    params: Value,
+) -> problem::Result<Value> {
+    let mut stream = BlockingStream::connect(socket).map_err(|_| not_running())?;
     let ask = Ask {
         key: key.map(str::to_owned),
         method: method.to_owned(),
@@ -212,7 +224,7 @@ pub fn ask(socket: &Path, key: Option<&str>, method: &str, params: Value) -> Res
     };
     let mut line = json!(ask).to_string();
     line.push('\n');
-    let lost = |error: io::Error| format!("lost the connection to mehd: {error}");
+    let lost = |error| Problem::unreachable(format!("lost the connection to mehd: {error}"));
     stream.write_all(line.as_bytes()).map_err(lost)?;
     let mut reply = String::new();
     io::BufReader::new(stream)
@@ -220,9 +232,14 @@ pub fn ask(socket: &Path, key: Option<&str>, method: &str, params: Value) -> Res
         .map_err(lost)?;
     match serde_json::from_str(&reply) {
         Ok(Reply::Ok(value)) => Ok(value),
-        Ok(Reply::Error(error)) => Err(error),
-        Err(_) => Err("mehd stopped before it answered".to_owned()),
+        Ok(Reply::Error(error)) => Err(error.into()),
+        Err(_) => Err(Problem::unreachable("mehd stopped before it answered")),
     }
+}
+
+pub fn not_running() -> Problem {
+    Problem::unreachable("mehd isn't running on this computer")
+        .hint("meh start, or meh doctor to find out why")
 }
 
 #[cfg(test)]

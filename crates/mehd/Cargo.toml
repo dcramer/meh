@@ -23,6 +23,7 @@ tokio.workspace = true
 tracing.workspace = true
 anyhow.workspace = true
 clap.workspace = true
+clap_complete.workspace = true
 jiff.workspace = true
 portable-pty.workspace = true
 reqwest.workspace = true

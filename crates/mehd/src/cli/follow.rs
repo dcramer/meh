@@ -1,0 +1,179 @@
+use super::{
+    out::Out,
+    reach::Reach,
+    threads::{self, text_of},
+};
+use crate::{
+    names::Named,
+    now_ms,
+    problem::{Problem, Result},
+    words,
+};
+use meh_link::api::ThreadNews;
+use meh_proto::{
+    event::{EventKind, StepKind, StepStatus, TurnEnd, WaitEnd},
+    thread::Summary,
+};
+use std::time::Duration;
+
+const MOST_RETRIES: u32 = 5;
+
+pub async fn run(
+    reach: &Reach,
+    wanted: &str,
+    until_done: bool,
+    deadline: Option<&str>,
+    out: Out,
+) -> Result<()> {
+    let deadline = deadline.map(words::minutes).transpose();
+    let deadline = deadline.map_err(Problem::usage)?;
+    let (thread, name) = threads::find(reach, wanted)?;
+    let following = follow(reach, &thread, &name, until_done, out);
+    let Some(minutes) = deadline else {
+        return following.await;
+    };
+    let limit = Duration::from_secs_f64(minutes * 60.0);
+    let late = |_| {
+        let time = words::span(limit.as_millis() as u64);
+        Problem::timed_out(format!("{name} isn't done after {time}"))
+            .hint(format!("meh thread read {name}"))
+    };
+    tokio::time::timeout(limit, following).await.map_err(late)?
+}
+
+async fn follow(
+    reach: &Reach,
+    thread: &Named,
+    name: &str,
+    until_done: bool,
+    out: Out,
+) -> Result<()> {
+    let is_turn = |kind: &EventKind| matches!(kind, EventKind::TurnStarted);
+    let has_turn = |events: &[_]| {
+        let events: &[meh_proto::event::Event] = events;
+        events.iter().any(|event| is_turn(&event.kind))
+    };
+    let tail = threads::newest_until(reach, thread, has_turn).await?;
+    let turn = tail.iter().rev().find(|event| is_turn(&event.kind));
+    let mut after = turn.map_or(thread.summary().seq, |turn| turn.seq - 1);
+    let mut summary = thread.summary().clone();
+    let mut last_error = None;
+    let mut retries = 0;
+    loop {
+        let path = format!("/v1/threads/{}/events?after={after}", thread.id);
+        let mut stream = match reach.stream::<ThreadNews>(&path).await {
+            Ok(stream) => stream,
+            Err(problem) if retries < MOST_RETRIES && after > 0 && last_error.is_some() => {
+                retries += 1;
+                last_error = Some(problem);
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                continue;
+            }
+            Err(problem) => return Err(problem),
+        };
+        let mut is_caught_up = false;
+        while let Ok(news) = stream.next().await {
+            retries = 0;
+            if !matches!(news, ThreadNews::Live { .. }) {
+                out.line(&news);
+            }
+            match news {
+                ThreadNews::Event { event } => {
+                    after = event.seq;
+                    if let Some(text) = say(&event.kind, name) {
+                        out.say(text);
+                    }
+                    let _ = summary.apply(&event);
+                }
+                ThreadNews::CaughtUp => is_caught_up = true,
+                ThreadNews::Offline => {
+                    out.say(format!("{} is offline. Waiting for it.", thread.computer));
+                }
+                ThreadNews::Gone => return Err(format!("{name} was deleted").into()),
+                ThreadNews::Live { .. } => {}
+            }
+            if until_done && is_caught_up && is_over(&summary) {
+                return ended(&summary, name);
+            }
+        }
+        last_error = Some(Problem::unreachable("lost the connection to the gateway"));
+    }
+}
+
+fn is_over(summary: &Summary) -> bool {
+    let goes_on = summary.running
+        || summary.due
+        || !summary.waits.is_empty()
+        || (summary.paused_until_ms.is_some() && summary.auto_resume);
+    summary.question.is_some() || !goes_on
+}
+
+fn ended(summary: &Summary, name: &str) -> Result<()> {
+    if summary.failed && summary.question.is_none() {
+        let why = Problem::from(format!("{name} failed"));
+        return Err(why.hint(format!("meh thread read {name}")));
+    }
+    Ok(())
+}
+
+fn say(kind: &EventKind, name: &str) -> Option<String> {
+    let now = now_ms();
+    Some(match kind {
+        EventKind::UserMessage {
+            content, device, ..
+        } => {
+            let who = if device.is_some() { "you" } else { "a thread" };
+            format!("{who}: {}", text_of(content))
+        }
+        EventKind::AgentMessage { content, .. } | EventKind::Replied { content, .. } => {
+            text_of(content)
+        }
+        EventKind::Step(step) if step.status != StepStatus::Running => {
+            let what = match step.kind {
+                StepKind::Read => "read",
+                StepKind::Edit => "edited",
+                StepKind::Run => "ran",
+                StepKind::Search => "searched for",
+                StepKind::Other => "used",
+            };
+            let subject = step.subject.lines().next().unwrap_or_default();
+            let failed = if step.status == StepStatus::Failed {
+                ", which failed"
+            } else {
+                ""
+            };
+            format!("  {what} {subject}{failed}")
+        }
+        EventKind::Note { text } => format!("  {text}"),
+        EventKind::Shown { content, .. } => format!("  showed {}", text_of(content)),
+        EventKind::Asked {
+            question, choices, ..
+        } => {
+            let choices = choices.iter().enumerate();
+            let choices = choices.map(|(at, choice)| format!("\n  {}  {choice}", at + 1));
+            let choices: String = choices.collect();
+            format!("It asks: {question}{choices}\n  Answer with: meh thread answer {name} ...")
+        }
+        EventKind::Answered { answer, .. } => format!("you: {answer}"),
+        EventKind::Waiting(wait) => {
+            let until = words::when(wait.until_ms, now);
+            format!("  waiting for {}, until {until}", wait.text)
+        }
+        EventKind::WaitOver { end, note, .. } if *end != WaitEnd::Cancelled => format!("  {note}"),
+        EventKind::SubthreadStarted { title, .. } => format!("  started \"{title}\""),
+        EventKind::SubthreadFinished { summary, .. } => {
+            format!("  a subthread finished: {summary}")
+        }
+        EventKind::Paused { until_ms, .. } => {
+            format!("Out of usage until {}.", words::when(*until_ms, now))
+        }
+        EventKind::PrChanged { note, .. } => format!("  {note}"),
+        EventKind::TurnFinished { end, .. } => match end {
+            TurnEnd::Finished => "Finished.".to_owned(),
+            TurnEnd::Interrupted => "Stopped.".to_owned(),
+            TurnEnd::Failed { error } => format!("Failed: {error}"),
+        },
+        EventKind::Archived { .. } => "Archived.".to_owned(),
+        _ => return None,
+    })
+}

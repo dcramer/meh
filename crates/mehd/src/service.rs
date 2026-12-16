@@ -8,7 +8,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-const LABEL: &str = "tools.meh.mehd";
+pub const LABEL: &str = "tools.meh.mehd";
 
 /// What to tell the person after starting it.
 #[derive(Debug, PartialEq, Eq)]
@@ -126,6 +126,20 @@ fn plist(program: &Path, home: &Home) -> String {
         escape(std::env::var("PATH").unwrap_or_default()),
         path(&log_file(home)),
     )
+}
+
+pub fn program() -> io::Result<PathBuf> {
+    let own = std::env::current_exe()?.canonicalize()?;
+    if own.file_stem().is_none_or(|name| name != "meh") {
+        return Ok(own);
+    }
+    let mehd = own.with_file_name("mehd");
+    if mehd.exists() {
+        return Ok(mehd);
+    }
+    let folder = own.parent().unwrap_or(Path::new("/")).display();
+    let text = format!("there's no mehd in {folder}, next to this meh, so nothing can be started");
+    Err(io::Error::new(io::ErrorKind::NotFound, text))
 }
 
 /// Install and start it, or restart it with the program that's there now.

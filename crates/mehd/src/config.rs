@@ -72,7 +72,7 @@ pub struct Hosted {
 
 #[derive(Debug, thiserror::Error)]
 pub enum JoinError {
-    #[error("this computer already belongs to {0}. To join another gateway, run: meh reset")]
+    #[error("this computer already belongs to {0}. To join another gateway, run: meh setup reset")]
     Taken(String),
     #[error(transparent)]
     Client(#[from] ClientError),

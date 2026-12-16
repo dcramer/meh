@@ -1,0 +1,543 @@
+use meh_link::{
+    api::Index,
+    client::{Client, Paired},
+    keys::DeviceKey,
+    pairing::DeviceKind,
+    shared::{Change, Op, Signed},
+};
+use meh_proto::{
+    hlc::Clock,
+    id::{ProfileId, ProjectId},
+    profile::{Account, Harness},
+    thread::Mark,
+};
+use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    io::{Read, Write},
+    net::TcpListener,
+    os::unix::fs::{PermissionsExt, symlink},
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+const AGENT_THAT_NEVER_FINISHES: &str = r#"#!/bin/sh
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$HOME/heard"
+  id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"inspect"'*) result='{"account":{"email":"dana@acme.dev","subscriptionType":"max"},"models":[{"value":"default","displayName":"Opus","description":"Most capable"}]}' ;;
+    *'"method":"ask"'*) result='"A title"' ;;
+    *) result='{}' ;;
+  esac
+  [ -z "$id" ] || printf '{"id":%s,"result":%s}\n' "$id" "$result"
+done
+"#;
+const NO_SERVICE_MANAGER: &str = "#!/bin/sh\nexit 1\n";
+const CLAUDE_VERSION: &str = "#!/bin/sh\necho '2.1.0 (Claude Code)'\n";
+
+struct Said {
+    code: i32,
+    out: String,
+    problem: String,
+}
+
+impl Said {
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.out).unwrap_or_else(|_| panic!("{}{}", self.out, self.problem))
+    }
+}
+
+struct Place {
+    folder: PathBuf,
+    port: u16,
+    running: Option<Child>,
+}
+
+impl Place {
+    fn new() -> Self {
+        let folder = std::env::temp_dir().join(format!("meh-cli-{:x}", rand::random::<u32>()));
+        let port = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = port.local_addr().unwrap().port();
+        let place = Self {
+            folder,
+            port,
+            running: None,
+        };
+        let program = |path: &str, text: &str| {
+            let path = place.folder.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        program("bin/systemctl", NO_SERVICE_MANAGER);
+        program("bin/loginctl", NO_SERVICE_MANAGER);
+        program("bin/node", AGENT_THAT_NEVER_FINISHES);
+        program("agents/claude.mjs", "");
+        program(
+            "agents/node_modules/@anthropic-ai/claude/claude",
+            CLAUDE_VERSION,
+        );
+        program("home/.claude/.credentials.json", "{}");
+        for name in ["meh", "mehd"] {
+            let mehd = env!("CARGO_BIN_EXE_mehd");
+            symlink(mehd, place.folder.join("bin").join(name)).unwrap();
+        }
+        place
+    }
+
+    async fn with_a_gateway() -> Self {
+        let mut place = Self::new();
+        let home = place.folder.join("home/.meh");
+        std::fs::create_dir_all(&home).unwrap();
+        let settings = json!({
+            "device": "01K0000000000000000000000A",
+            "name": "atlas",
+            "role": {"role": "gateway", "listen": ["127.0.0.1"], "port": place.port},
+        });
+        std::fs::write(home.join("meh.json"), settings.to_string()).unwrap();
+        place.start();
+        place
+            .until("meh status", |said| said.out.contains("Listening"))
+            .await;
+        place
+    }
+
+    fn environment(&self) -> BTreeMap<&'static str, String> {
+        let at = |path: &str| self.folder.join(path).display().to_string();
+        let path = std::env::var("PATH").unwrap_or_default();
+        BTreeMap::from([
+            ("PATH", format!("{}:{path}", at("bin"))),
+            ("HOME", at("home")),
+            ("XDG_CONFIG_HOME", at("home/.config")),
+            ("MEH_HOME", at("home/.meh")),
+            ("MEH_AGENTS", at("agents")),
+            ("MEH_NODE", at("bin/node")),
+        ])
+    }
+
+    fn command(&self, line: &str, more: &[(&str, &str)]) -> Command {
+        let words = shlex::split(line).unwrap();
+        let mut command = Command::new(self.folder.join("bin").join(&words[0]));
+        command
+            .args(&words[1..])
+            .current_dir(&self.folder)
+            .env_clear()
+            .envs(self.environment())
+            .envs(more.iter().copied())
+            .stdin(Stdio::null());
+        command
+    }
+
+    fn start(&mut self) {
+        let log = std::fs::File::create(self.folder.join("mehd.log")).unwrap();
+        let mut command = self.command("mehd", &[]);
+        self.running = Some(command.stdout(Stdio::null()).stderr(log).spawn().unwrap());
+    }
+
+    fn stop(&mut self) {
+        if let Some(mut running) = self.running.take() {
+            running.kill().unwrap();
+            running.wait().unwrap();
+        }
+    }
+
+    fn run(&self, line: &str) -> Said {
+        self.run_with(line, &[])
+    }
+
+    fn run_with(&self, line: &str, more: &[(&str, &str)]) -> Said {
+        let output = self.command(line, more).output().unwrap();
+        Said {
+            code: output.status.code().unwrap(),
+            out: String::from_utf8(output.stdout).unwrap(),
+            problem: String::from_utf8(output.stderr).unwrap(),
+        }
+    }
+
+    fn done(&self, line: &str) -> Said {
+        let said = self.run(line);
+        assert_eq!(said.code, 0, "{line}: {}", said.problem);
+        said
+    }
+
+    async fn until(&self, line: &str, is_there: impl Fn(&Said) -> bool) -> Said {
+        let mut last = String::new();
+        for _ in 0..300 {
+            let said = self.run(line);
+            if is_there(&said) {
+                return said;
+            }
+            last = said.out + &said.problem;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let log = std::fs::read_to_string(self.folder.join("mehd.log")).unwrap_or_default();
+        panic!("{line} never got there: {last}\n{log}");
+    }
+
+    fn type_in_a_terminal(&self, line: &str, answer: &str) -> String {
+        let words = shlex::split(line).unwrap();
+        let mut command = CommandBuilder::new(self.folder.join("bin").join(&words[0]));
+        command.args(&words[1..]);
+        command.cwd(&self.folder);
+        command.env_clear();
+        for (name, value) in self.environment() {
+            command.env(name, value);
+        }
+        let terminal = native_pty_system().openpty(PtySize::default()).unwrap();
+        let mut running = terminal.slave.spawn_command(command).unwrap();
+        drop(terminal.slave);
+        let mut reader = terminal.master.try_clone_reader().unwrap();
+        let mut writer = terminal.master.take_writer().unwrap();
+        writer.write_all(answer.as_bytes()).unwrap();
+        let mut said = vec![];
+        let mut chunk = [0; 1024];
+        while let Ok(count @ 1..) = reader.read(&mut chunk) {
+            said.extend_from_slice(&chunk[..count]);
+        }
+        running.wait().unwrap();
+        String::from_utf8(said).unwrap()
+    }
+
+    fn join_as_script(&self, name: &str) -> (PathBuf, Said) {
+        let code = self.done("meh setup code --json").json();
+        let link = code["link"].as_str().unwrap().to_owned();
+        let folder = self.folder.join(name);
+        let line = format!("meh setup join '{link}' --script {name} --json");
+        let home = folder.display().to_string();
+        let said = self.run_with(&line, &[("MEH_APP_HOME", &home)]);
+        (folder, said)
+    }
+
+    async fn with_a_project(self) -> Self {
+        let (folder, said) = self.join_as_script("furnisher");
+        assert_eq!(said.code, 0, "{}", said.problem);
+        let app = std::fs::read(folder.join("app.json")).unwrap();
+        let app: Value = serde_json::from_slice(&app).unwrap();
+        let paired: Paired = serde_json::from_value(app["paired"].clone()).unwrap();
+        let device = paired.device;
+        let key = DeviceKey::load_or_create(&folder.join("device.key")).unwrap();
+        let client = Client::new(paired, key).unwrap();
+        let index: Index = client.get("/v1/index").await.unwrap();
+
+        let repo = self.folder.join("home/api");
+        std::fs::create_dir_all(&repo).unwrap();
+        for line in [
+            "git init -q",
+            "git -c user.name=T -c user.email=t@example.com commit -q --allow-empty -m one",
+        ] {
+            let status = Command::new("sh")
+                .args(["-c", line])
+                .current_dir(&repo)
+                .env("HOME", self.folder.join("home"))
+                .status();
+            assert!(status.unwrap().success());
+        }
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let now = u64::try_from(now.as_millis()).unwrap();
+        let (project, profile) = (ProjectId::new(now), ProfileId::new(now));
+        let ops = [
+            Op::Project {
+                id: project,
+                name: "api".into(),
+            },
+            Op::Profile {
+                id: profile,
+                harness: Harness::ClaudeCode,
+                account: Account::Subscription {
+                    email: Some("dana@acme.dev".into()),
+                    plan: Some("max".into()),
+                },
+            },
+            Op::ProjectProfile {
+                id: project,
+                profile: Some(profile),
+            },
+        ];
+        let mut clock = Clock::resume(device, index.newest);
+        let sign = |op| {
+            let stamp = clock.tick(now);
+            Signed::new(&Change { stamp, op }, client.key())
+        };
+        let signed: Vec<_> = ops.into_iter().map(sign).collect();
+        client.post::<Value>("/v1/changes", &signed).await.unwrap();
+        let worker = index.workers.keys().next().unwrap();
+        let checkout = json!({"do": "checkout", "project": project, "path": repo});
+        let path = format!("/v1/workers/{worker}");
+        client.post::<Value>(&path, &checkout).await.unwrap();
+        client
+            .post::<Value>(&path, &json!({"do": "find_accounts"}))
+            .await
+            .unwrap();
+        let is_ready = |said: &Said| said.out.contains("atlas");
+        self.until("meh profile", is_ready).await;
+        self
+    }
+
+    fn key_of_the_last_thread(&self) -> [(&'static str, String); 2] {
+        let heard = std::fs::read_to_string(self.folder.join("home/heard")).unwrap();
+        let mut starts = heard.lines().filter_map(|line| {
+            let asked: Value = serde_json::from_str(line).ok()?;
+            let its = &asked["params"]["env"];
+            Some([its["MEH_SOCKET"].as_str()?, its["MEH_KEY"].as_str()?].map(str::to_owned))
+        });
+        let [socket, key] = starts.next_back().unwrap();
+        [("MEH_SOCKET", socket), ("MEH_KEY", key)]
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.stop();
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+#[test]
+fn meh_alone_never_starts_or_makes_anything() {
+    let place = Place::new();
+    let said = place.done("meh");
+    assert!(said.out.contains("isn't set up yet"), "{}", said.out);
+    assert!(said.out.contains("meh setup gateway"), "{}", said.out);
+    assert!(!place.folder.join("home/.meh").exists());
+    let said = place.run("meh thread");
+    assert_eq!((said.code, said.out.as_str()), (1, ""));
+    assert_eq!(
+        said.problem,
+        "error: this computer isn't set up\n  Try: meh setup gateway, or meh setup join <address>\n"
+    );
+    assert!(!place.folder.join("home/.meh").exists());
+}
+
+#[test]
+fn both_programs_say_their_version_and_what_they_are_for() {
+    let place = Place::new();
+    let version = env!("CARGO_PKG_VERSION");
+    assert_eq!(place.done("meh --version").out, format!("meh {version}\n"));
+    assert_eq!(
+        place.done("mehd --version").out,
+        format!("mehd {version}\n")
+    );
+    assert!(
+        place
+            .done("mehd --help")
+            .out
+            .contains("Everything you type is meh")
+    );
+    for shell in ["bash", "zsh", "fish"] {
+        let script = place.done(&format!("meh completions {shell}")).out;
+        assert!(script.contains("MEH_COMPLETE"), "{script}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_script_joins_as_a_device_of_its_own() {
+    let place = Place::with_a_gateway().await;
+    let (folder, said) = place.join_as_script("deploy-bot");
+    assert_eq!(said.json()["gateway"], "atlas");
+    let mode = |path: PathBuf| path.metadata().unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(folder.clone()), 0o700);
+    assert_eq!(mode(folder.join("device.key")), 0o600);
+
+    let app = std::fs::read(folder.join("app.json")).unwrap();
+    let app: Value = serde_json::from_slice(&app).unwrap();
+    let paired: Paired = serde_json::from_value(app["paired"].clone()).unwrap();
+    let device = paired.device;
+    let key = DeviceKey::load_or_create(&folder.join("device.key")).unwrap();
+    let client = Client::new(paired, key).unwrap();
+    let index: Index = client.get("/v1/index").await.unwrap();
+    assert_eq!(index.state.devices[&device].kind, DeviceKind::Script);
+    assert_eq!(index.state.devices[&device].name, "deploy-bot");
+
+    let home = folder.display().to_string();
+    let as_script = [("MEH_APP_HOME", home.as_str())];
+    let said = place.run_with("meh computer tag atlas big", &as_script);
+    assert_eq!(said.code, 0, "{}", said.problem);
+    let audited = place.done("meh audit").out;
+    assert!(
+        audited.contains("\tdeploy-bot\ttagged atlas with big"),
+        "{audited}"
+    );
+
+    let (_, again) = place.join_as_script("deploy-bot");
+    assert_eq!(again.code, 3, "{}", again.problem);
+    let said = place.run("meh setup join atlas --script other");
+    assert_eq!(said.code, 2);
+    assert!(
+        said.problem.contains("a script needs a code"),
+        "{}",
+        said.problem
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_installers_and_older_apps_type_still_works() {
+    let place = Place::with_a_gateway().await;
+    let said = place.done("mehd code").out;
+    let first = said.lines().next().unwrap();
+    let start = format!("https://127.0.0.1:{}/#", place.port);
+    assert!(first.starts_with(&start), "{said}");
+    let said = place.run("mehd join atlas");
+    assert_eq!(said.code, 1);
+    assert!(
+        said.problem
+            .starts_with("meh: this computer already belongs to"),
+        "{}",
+        said.problem
+    );
+    let said = place.run("mehd reset");
+    assert_eq!(said.code, 2);
+    assert!(said.problem.starts_with("meh: "), "{}", said.problem);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_exit_code_means_one_thing() {
+    let mut place = Place::with_a_gateway().await.with_a_project().await;
+    place.done("meh thread start 'Fix the race' --title Race");
+
+    let refused = place.run("meh computer remove atlas --yes");
+    let waited = place.run("meh thread follow race --until-done --deadline 1s");
+    let failed = place.run("meh thread read nobody");
+    let wrong = place.run("meh thread start");
+    let connector = place.run("meh connector add linear https://mcp.example.com");
+    place.stop();
+    let away = place.run("meh thread");
+    let as_json = place.run("meh thread --json");
+
+    assert_eq!(failed.code, 1, "{}", failed.problem);
+    assert_eq!(wrong.code, 2, "{}", wrong.problem);
+    assert_eq!(refused.code, 3, "{}", refused.problem);
+    assert_eq!(connector.code, 3, "{}", connector.problem);
+    assert_eq!(away.code, 4, "{}", away.problem);
+    assert_eq!(waited.code, 5, "{}", waited.problem);
+    for said in [&failed, &refused, &connector, &away, &waited] {
+        assert!(said.problem.starts_with("error: "), "{}", said.problem);
+        assert!(said.problem.contains("\n  Try: "), "{}", said.problem);
+    }
+    let problem: Value = serde_json::from_str(&as_json.problem).unwrap();
+    assert_eq!(problem["error"]["exit"], "unreachable");
+    assert_eq!((as_json.code, as_json.out.as_str()), (4, ""));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inside_a_thread_the_same_words_act_for_it() {
+    let place = Place::with_a_gateway().await.with_a_project().await;
+    let started = place
+        .done("meh thread start 'Fix the race' --title Race")
+        .out;
+    assert!(
+        started.starts_with("Started \"Race\" on atlas as race."),
+        "{started}"
+    );
+    let is_running = |said: &Said| said.out.contains("\nRunning\n  race");
+    place.until("meh", is_running).await;
+    let own = place.key_of_the_last_thread();
+    let own = own.each_ref().map(|(name, value)| (*name, value.as_str()));
+    let inside = |line: &str| place.run_with(line, &own);
+
+    let manual = inside("meh");
+    assert!(
+        manual.out.starts_with("meh, from inside race (api).\n"),
+        "{}",
+        manual.out
+    );
+    assert!(manual.out.split_whitespace().count() < 400);
+    assert_eq!(inside("meh --help").out, manual.out);
+    assert_eq!(inside("meh help thread start").code, 0);
+    assert_eq!(inside("meh help waiting").code, 0);
+
+    assert_eq!(inside("meh thread --json").json(), json!([]));
+    let child = inside("meh thread start 'Write a test' --title Test");
+    assert_eq!(child.code, 0, "{}", child.problem);
+    let children = inside("meh thread --json").json();
+    assert_eq!(children.as_array().unwrap().len(), 1, "{children}");
+    assert_eq!(children[0]["name"], "test");
+    assert_eq!(
+        place
+            .done("meh thread --json")
+            .json()
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(inside("meh wait --thread test --deadline 1h").code, 0);
+    assert_eq!(inside("meh wait threads test --minutes 5").code, 0);
+
+    for line in [
+        "meh restart",
+        "meh setup code",
+        "meh thread archive test",
+        "meh code",
+    ] {
+        let said = inside(line);
+        assert_eq!(said.code, 3, "{line}: {}", said.problem);
+        assert!(said.problem.contains("Try: meh ask"), "{}", said.problem);
+    }
+    let elsewhere = inside("meh thread read nobody");
+    assert_eq!(elsewhere.code, 3, "{}", elsewhere.problem);
+    assert_eq!(inside("meh thread start x --on huge").code, 1);
+
+    let asked = inside("meh ask 'Keep the old API?' -c Yes -c No --pick 2");
+    assert_eq!(asked.code, 0, "{}", asked.problem);
+    let needs_you = |said: &Said| said.out.contains("meh thread answer race 1");
+    let standing = place.until("meh", needs_you).await;
+    assert!(
+        standing.out.contains("\nNeeds you\n  ● race  api  asked "),
+        "{}",
+        standing.out
+    );
+    let question = place.done("meh thread answer race").out;
+    assert!(question.contains("  2  No  (its pick)"), "{question}");
+    assert_eq!(place.run("meh thread answer race 3").code, 2);
+    assert_eq!(
+        place.done("meh thread answer race 2").out,
+        "Answered race: No\n"
+    );
+    let marks = place.done("meh thread --json").json();
+    let of_race = marks.as_array().unwrap().iter();
+    let of_race = of_race.clone().find(|thread| thread["name"] == "race");
+    assert_ne!(of_race.unwrap()["state"], json!(Mark::NeedsYou));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_person_at_a_terminal_is_asked() {
+    let place = Place::with_a_gateway().await.with_a_project().await;
+    place.done("meh thread start 'Fix the race' --title Race");
+    let is_running = |said: &Said| said.out.contains("\nRunning\n  race");
+    place.until("meh", is_running).await;
+    let is_open = || {
+        !place
+            .done("meh thread --json")
+            .json()
+            .as_array()
+            .unwrap()
+            .is_empty()
+    };
+
+    let said = place.run("meh thread archive race");
+    assert_eq!(said.code, 2);
+    assert!(said.problem.contains("--yes"), "{}", said.problem);
+    let said = place.type_in_a_terminal("meh thread archive race", "n\n");
+    assert!(
+        said.contains("race is running. Archiving it stops that. Continue? [y/N]"),
+        "{said}"
+    );
+    assert!(said.contains("Nothing changed."), "{said}");
+    assert!(is_open());
+    let said = place.type_in_a_terminal("meh thread", "");
+    assert!(said.contains("race  api  running  atlas"), "{said}");
+    assert!(
+        place
+            .done("meh thread")
+            .out
+            .contains("race\tapi\trunning\tatlas")
+    );
+    let said = place.type_in_a_terminal("meh thread archive race", "y\n");
+    assert!(said.contains("Archived race."), "{said}");
+    place
+        .until("meh thread --json", |said| said.json() == json!([]))
+        .await;
+}

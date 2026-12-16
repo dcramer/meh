@@ -22,6 +22,7 @@ use mehd::{
     desk::{Desk, Home},
     gateway::{Gateway, http},
     install, link,
+    problem::Exit,
     store::Store,
     tools::Tools,
     worker::Worker,
@@ -891,7 +892,10 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     tools.connect(here.clone());
     let use_tool = |name: &'static str, arguments: Value| {
         let tools = tools.clone();
-        async move { soon(tools.run(parent, name, arguments)).await }
+        async move {
+            let done = soon(tools.run(parent, name, arguments)).await;
+            done.map(|done| done.text)
+        }
     };
     let listed = use_tool("computers", json!({"tag": "Big"})).await.unwrap();
     assert!(
@@ -906,14 +910,14 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         .await
         .unwrap_err();
     assert_eq!(
-        refused,
-        "No computer is tagged huge. The computers tool lists what there is"
+        refused.to_string(),
+        "no computer is tagged huge\n  Try: --on anywhere, or meh computer list"
     );
     let started = use_tool("thread_start", json!({"prompt": "Train it", "on": "big"}))
         .await
         .unwrap();
     assert!(
-        started.starts_with("Started \"Train it\" on gpu-01 as thread "),
+        started.starts_with("Started \"Train it\" on gpu-01 as "),
         "{started}"
     );
     let child = there.worker().all().unwrap().into_keys().next().unwrap();
@@ -957,9 +961,21 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         &its,
         "add model && git -c user.name=T -c user.email=t@example.com -c commit.gpgsign=false commit -qm model",
     );
-    use_tool("thread_send", json!({"thread": child, "message": "Again"}))
-        .await
-        .unwrap();
+    soon(async {
+        while !gateway.index().workers[&remote.worker]
+            .branches
+            .contains_key(&child)
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    use_tool(
+        "thread_send",
+        json!({"thread": "train-it", "message": "Again"}),
+    )
+    .await
+    .unwrap();
     soon(async {
         while told(&here, parent).matches("SubthreadFinished").count() < 2 {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -968,7 +984,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     .await;
     git(&folder, "merge -q computers/gpu-01/train-it");
     assert!(folder.join("model").exists(), "its commits came back");
-    let read = use_tool("thread_read", json!({"thread": child}))
+    let read = use_tool("thread_read", json!({"thread": "meh/train-it"}))
         .await
         .unwrap();
     assert!(
@@ -977,7 +993,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     );
     let list = use_tool("thread_list", json!({})).await.unwrap();
     assert!(
-        list.ends_with("\"Train it\": finished, on gpu-01"),
+        list.starts_with("train-it \"Train it\": finished, on gpu-01"),
         "{list}"
     );
 
@@ -997,7 +1013,8 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     let refused = use_tool("thread_send", json!({"thread": child, "message": "x"}))
         .await
         .unwrap_err();
-    assert_eq!(refused, "gpu-01 is offline");
+    assert_eq!(refused.text, "gpu-01 is offline");
+    assert_eq!(refused.exit, Exit::Unreachable);
     tokio::spawn(link::stay_linked(
         remote.client.clone(),
         there.clone(),

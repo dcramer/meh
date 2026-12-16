@@ -187,7 +187,9 @@ impl Desk {
             untold: tokio::sync::Mutex::default(),
             agents: Notify::new(),
         };
-        Ok(Self(Arc::new(inner)))
+        let desk = Self(Arc::new(inner));
+        desk.show_branches();
+        Ok(desk)
     }
 
     pub fn own(&self) -> DeviceId {
@@ -484,7 +486,21 @@ impl Desk {
             setup: project.setup.clone(),
         };
         let thread = self.0.worker.create(new).await.map_err(say)?;
+        self.show_branches();
         Ok(json!(thread))
+    }
+
+    pub fn show_branches(&self) {
+        let worker = &self.0.worker;
+        let Some(all) = log_error("couldn't list threads", worker.all()) else {
+            return;
+        };
+        let branch = |thread: ThreadId| {
+            let branch = worker.local(thread).ok()?.worktree.branch;
+            (!branch.is_empty()).then_some((thread, branch))
+        };
+        let branches = all.into_keys().filter_map(branch).collect();
+        self.set_info(|info| info.branches = branches);
     }
 
     // Accounts.

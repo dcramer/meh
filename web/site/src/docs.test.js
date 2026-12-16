@@ -1,54 +1,68 @@
-// The docs list every command and every tool that agents get, and link to the code. This
-// says so when one is added, renamed or removed and the page isn't.
-
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const page = (name) => read(`content/docs/docs/${name}.mdx`);
-const cli = read("../../../crates/mehd/src/cli.rs");
-const tools = read("../../../crates/mehd/src/tools.rs");
+const cli = read("../../../crates/mehd/src/cli/commands.rs");
+const tools = read("../../../crates/mehd/src/tools/definitions.rs");
 
-/** The names in one of clap's enums, as you type them, without the hidden ones. */
 function commands(name) {
   const body = cli.split(`pub enum ${name} {\n`)[1].split("\n}\n")[0];
   const found = [];
-  let hidden = false;
+  let attributes = "";
   for (const line of body.split("\n")) {
-    if (line === "    #[command(hide = true)]") hidden = true;
     const variant = line.match(/^    ([A-Z]\w*)/)?.[1];
-    if (!variant) continue;
-    if (!hidden) found.push(variant.toLowerCase());
-    hidden = false;
+    if (!variant) {
+      attributes += line;
+      continue;
+    }
+    if (!attributes.includes("hide = true")) found.push(variant.toLowerCase());
+    attributes = "";
   }
   return found;
 }
 
-const inThreads = [
-  ...commands("Thread").map((name) => `thread ${name}`),
-  ...commands("Pr").map((name) => `pr ${name}`),
+const nouns = { thread: "Thread", project: "List", profile: "List", connector: "Connector", computer: "Computer", setup: "Setup" };
+const alone = commands("Command").filter((name) => !(name in nouns));
+const outside = [
+  ...alone,
+  ...Object.entries(nouns).flatMap(([noun, verbs]) => commands(verbs).map((verb) => `${noun} ${verb}`)),
 ];
-const all = [...commands("Command").filter((name) => name !== "thread" && name !== "pr"), ...inThreads];
+const defined = [...tools.matchAll(/\bname: "(\w+)",\n\s+command: &\[(.+?)\]/g)].map(([, name, words]) => ({
+  name,
+  command: [...words.matchAll(/"([\w-]+)"/g)].map((word) => word[1]).join(" "),
+}));
+const inThreads = defined.map((tool) => tool.command);
 
 test("every command is on its page", () => {
-  assert.ok(all.length > 15, `only found ${all}`);
+  assert.ok(outside.length > 25, `only found ${outside}`);
+  assert.ok(inThreads.length > 10, `only found ${inThreads}`);
   const text = page("command");
-  const missing = all.filter((name) => !new RegExp(`meh ${name}\\b`).test(text));
-  assert.deepEqual(missing, []);
+  const isNamed = (name) => {
+    const [noun, verb] = name.split(" ");
+    return text.includes(verb === "list" ? `\`meh ${noun}\`` : `meh ${name}`);
+  };
+  assert.deepEqual([...outside, ...inThreads].filter((name) => !isNamed(name)), []);
 });
 
 test("the pages only have commands that exist", () => {
+  const known = new Set([...outside, ...inThreads, ...Object.keys(nouns), "pr"]);
   const text = page("command") + page("agent-tools");
-  const said = [...text.matchAll(/(?:^|`)meh ((?:thread |pr )?[a-z]+)/gm)].map((match) => match[1]);
-  assert.deepEqual(said.filter((name) => !all.includes(name)), []);
+  const said = [...text.matchAll(/(?:^|`)meh ([a-z]+)(?: ([a-z]+)\b)?/gm)].map(([, first, second]) => {
+    const isNoun = first in nouns || first === "pr";
+    return isNoun && second ? `${first} ${second}` : first;
+  });
+  assert.ok(said.length > 40, `only found ${said}`);
+  assert.deepEqual(said.filter((name) => !known.has(name)), []);
 });
 
-test("agents' tools are the ones on their page", () => {
-  const real = [...tools.matchAll(/\btool\(\n\s+"(\w+)"/g)].map((match) => match[1]);
-  const listed = [...page("agent-tools").matchAll(/^\| `(\w+)` \|/gm)].map((match) => match[1]);
+test("agents' tools are the ones on their page, with their commands", () => {
+  const listed = [...page("agent-tools").matchAll(/^\| `(\w+)` \| `meh ([a-z ]+)` \|/gm)];
+  const rows = listed.map(([, name, command]) => `${name}: ${command}`);
+  const real = defined.map(({ name, command }) => `${name}: ${command}`);
   assert.ok(real.length > 10, `only found ${real}`);
-  assert.deepEqual(listed.toSorted(), real.toSorted());
+  assert.deepEqual(rows.toSorted(), real.toSorted());
 });
 
 test("the code that pages link to is there", () => {
