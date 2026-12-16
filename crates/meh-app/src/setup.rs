@@ -217,17 +217,6 @@ impl Setup {
         }
     }
 
-    pub fn title(&self) -> &'static str {
-        match self.step {
-            Step::Project { .. } => "Add a project",
-            Step::Computer { .. } | Step::Joined { .. } => "Add a device",
-            Step::Profile(_) => "Add a profile",
-            Step::Connector => "Add a connector",
-            Step::GitHub { .. } => "Sign in to GitHub",
-            _ => "Set up",
-        }
-    }
-
     pub fn worker(&self) -> Option<DeviceId> {
         match &self.step {
             Step::Profile(adding) => adding.signing_in_on(),

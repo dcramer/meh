@@ -6,7 +6,7 @@ use crate::{
     over::then,
     page::BlockRef,
     preview::Preview,
-    shell::{At, Shell, sentence},
+    shell::{At, GAP, Shell, room_for_lights, sentence},
     terminal::Terminal,
     ui::{self, Weight, mono},
     web::Web,
@@ -17,6 +17,7 @@ use gpui_kit::{
     component::input::{Input, InputEvent, InputState},
     *,
 };
+use meh_client::words;
 use meh_proto::{
     id::ThreadId,
     ui::{Button, Does, Icon, Row, Tab, View},
@@ -55,18 +56,6 @@ const USUAL_TABS: [(&str, &str); 6] = [
     ("usage", "Usage"),
     ("info", "Info"),
 ];
-
-fn tab_icon(id: &str) -> &'static str {
-    match id {
-        "changes" => "file-diff",
-        "terminal" => "terminal",
-        "preview" => "app-window",
-        "files" => "file",
-        "usage" => "chart-column",
-        "info" => "info",
-        _ => "puzzle",
-    }
-}
 
 struct Dragging;
 impl Render for Dragging {
@@ -203,14 +192,68 @@ impl Shell {
         self.show_tool(action, window, cx);
     }
 
-    fn toggle_tool(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.side.large.is_none() && self.kept.panel.as_deref() == Some(id) {
-            self.keep(cx, |kept| kept.panel = None);
-            self.side.view = None;
-            self.focus_main(window, cx);
-        } else {
+    fn pick_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let is_here = self.kept.panel.as_deref() == Some(id) && self.side.looking.is_null();
+        if !is_here {
             self.open_tool(id, Value::Null, window, cx);
         }
+    }
+
+    fn open_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let last = self.kept.last_panel.clone();
+        let id = last.unwrap_or_else(|| USUAL_TABS[0].0.to_owned());
+        self.open_tool(&id, Value::Null, window, cx);
+    }
+
+    fn close_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep(cx, |kept| kept.last_panel = kept.panel.take());
+        self.side.view = None;
+        self.focus_main(window, cx);
+    }
+
+    fn tabs(&self) -> Vec<Tab> {
+        if !self.side.tabs.is_empty() {
+            return self.side.tabs.clone();
+        }
+        USUAL_TABS
+            .map(|(id, name)| Tab {
+                id: id.into(),
+                name: name.into(),
+                badge: None,
+            })
+            .to_vec()
+    }
+
+    pub fn render_side_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let closed = self.kept.panel.is_none() && self.side.large.is_none();
+        if self.side.thread.is_none() || !closed {
+            return vec![];
+        }
+        let changed = self.side.tabs.iter().find(|tab| tab.id == "changes");
+        let changed = changed.and_then(|tab| tab.badge).filter(|count| *count > 0);
+        let files = changed.map(|count| {
+            ui::button(
+                "changed",
+                words::count(u64::from(count), "file"),
+                Weight::Quiet,
+                cx,
+            )
+            .text_color(look(cx).quiet)
+            .on_click(cx.listener(|shell, _, window, cx| {
+                shell.open_tool("changes", Value::Null, window, cx);
+            }))
+            .into_any_element()
+        });
+        let open = ui::icon_button(
+            "side",
+            "panel-right",
+            "Show the side panel",
+            &self.holes,
+            cx,
+        )
+        .on_click(cx.listener(|shell, _, window, cx| shell.open_side(window, cx)))
+        .into_any_element();
+        files.into_iter().chain([open]).collect()
     }
 
     fn show_tool(&mut self, action: Value, window: &mut Window, cx: &mut Context<Self>) {
@@ -313,98 +356,53 @@ impl Shell {
         }
     }
 
-    pub fn render_side(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        if self.side.thread.is_none() {
-            return vec![];
-        }
+    pub fn render_side(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let closed = self.kept.panel.is_none() && self.side.large.is_none();
+        (self.side.thread.is_some() && !closed).then(|| self.render_tool(window, cx))
+    }
+
+    fn render_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
-        let usual = || {
-            USUAL_TABS
-                .map(|(id, name)| Tab {
-                    id: id.into(),
-                    name: name.into(),
-                    badge: None,
-                })
-                .to_vec()
-        };
-        let tabs = if self.side.tabs.is_empty() {
-            usual()
-        } else {
-            self.side.tabs.clone()
-        };
-        let open = self.kept.panel.clone();
-        let icons = tabs.iter().map(|tab| {
-            let id = tab.id.clone();
-            let on = open.as_ref() == Some(&tab.id) && self.side.large.is_none();
-            let label = tab.badge.map_or_else(
-                || tab.name.clone(),
-                |count| format!("{}, {count}", tab.name),
-            );
-            ui::icon_button(
-                SharedString::from(format!("tool-{id}")),
-                tab_icon(&id),
-                label,
-                &self.holes,
-                cx,
-            )
-            .relative()
-            .size(px(32.))
-            .when(on, |button| button.bg(look.raise_2))
-            .when_some(tab.badge.filter(|count| *count > 0), |button, count| {
-                button.child(
+        let tabs = self.tabs().into_iter().map(|tab| {
+            let on = self.kept.panel.as_ref() == Some(&tab.id);
+            let id = SharedString::from(format!("tool-{}", tab.id));
+            let badge = tab.badge.filter(|count| *count > 0);
+            ui::choice(id, tab.name, on, cx)
+                .flex_none()
+                .gap(px(6.))
+                .children(badge.map(|count| {
                     div()
-                        .absolute()
-                        .top(px(1.))
-                        .right(px(1.))
-                        .min_w(px(14.))
-                        .h(px(14.))
-                        .px(px(3.))
-                        .rounded_full()
-                        .bg(look.raise_3)
-                        .text_color(look.text)
-                        .text_size(px(9.5))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(if count > 99 {
-                            "99+".to_owned()
-                        } else {
-                            count.to_string()
-                        }),
+                        .text_size(px(12.))
+                        .text_color(look.quiet)
+                        .child(count.to_string())
+                }))
+                .on_click(
+                    cx.listener(move |shell, _, window, cx| shell.pick_tab(&tab.id, window, cx)),
                 )
-            })
-            .on_click(cx.listener(move |shell, _, window, cx| shell.toggle_tool(&id, window, cx)))
         });
-        let strip = div()
+        div()
+            .id("tools")
             .flex()
-            .flex_none()
-            .flex_col()
+            .flex_1()
+            .min_w_0()
             .items_center()
-            .gap(px(4.))
-            .w(px(42.))
-            .pt(px(8.))
-            .bg(look.rail)
-            .children(icons)
-            .into_any_element();
-        if self.side.large.is_some() {
-            return vec![self.render_tool(String::new(), window, cx), strip];
-        }
-        let Some(open) = open else { return vec![strip] };
-        let name = tabs
-            .iter()
-            .find(|tab| tab.id == open)
-            .map(|tab| tab.name.clone())
-            .unwrap_or_default();
-        vec![self.render_tool(name, window, cx), strip]
+            .gap(px(1.))
+            .overflow_x_scroll()
+            .children(tabs)
+            .into_any_element()
     }
 
     fn room_beside(&self, window: &Window) -> f32 {
         let sidebar = if self.kept.sidebar_hidden {
-            0.
+            GAP
         } else {
             crate::sidebar::WIDTH
         };
-        f32::from(window.viewport_size().width) - 42. - sidebar
+        f32::from(window.viewport_size().width) - sidebar - GAP * 2.
     }
 
     pub fn is_side_alone(&self, window: &Window) -> bool {
@@ -415,12 +413,7 @@ impl Shell {
         }
     }
 
-    fn render_tool(
-        &mut self,
-        name: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_tool(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let most = self.room_beside(window) * 0.62;
         let width = self
@@ -430,7 +423,7 @@ impl Shell {
             .clamp(NARROWEST, most.max(NARROWEST));
         let large = self.side.large.as_ref();
         let wide = self.is_side_alone(window);
-        let name = large.map_or(name, |large| large.name.clone());
+        let name = large.map(|large| large.name.clone());
         let deep = large.is_none() && !self.side.looking.is_null();
         let buttons = large
             .filter(|large| large.wide || !wide)
@@ -438,39 +431,38 @@ impl Shell {
         let edge = div()
             .id("panel-edge")
             .absolute()
-            .left(px(-3.))
+            .left(px(-GAP))
             .top_0()
             .bottom_0()
-            .w(px(6.))
+            .w(px(GAP))
             .cursor(CursorStyle::ResizeLeftRight)
             .on_drag((), |(), _, _, cx| cx.new(|_| Dragging));
+        let lone = wide && self.kept.sidebar_hidden;
         let head = div()
             .flex()
             .flex_none()
             .items_center()
             .gap(px(4.))
-            .h(px(44.))
-            .pl(px(if deep { 8. } else { 16. }))
-            .pr(px(8.))
-            .when(deep, |head| {
-                head.child(
-                    ui::icon_button("tool-back", "arrow-left", "Back", &self.holes, cx).on_click(
-                        cx.listener(|shell, _, window, cx| {
-                            let up = shell.looking_up();
-                            shell.show_tool(up, window, cx);
-                        }),
-                    ),
-                )
+            .h(px(48.))
+            .pl(if lone {
+                room_for_lights(window, px(10.))
+            } else {
+                px(10.)
             })
-            .child(
-                div()
+            .pr(px(10.))
+            .children(lone.then(|| self.render_sidebar_toggle(cx)))
+            .child(match name {
+                Some(name) => div()
                     .flex_1()
                     .min_w_0()
+                    .pl(px(9.))
                     .truncate()
                     .font_weight(FontWeight::BOLD)
                     .text_size(px(15.))
-                    .child(name),
-            )
+                    .child(name)
+                    .into_any_element(),
+                None => self.render_tabs(cx),
+            })
             .children(buttons)
             .child(
                 ui::icon_button("tool-close", "x", "Close", &self.holes, cx).on_click(cx.listener(
@@ -478,11 +470,24 @@ impl Shell {
                         if shell.side.large.is_some() {
                             return shell.close_large(window, cx);
                         }
-                        let open = shell.kept.panel.clone().unwrap_or_default();
-                        shell.toggle_tool(&open, window, cx);
+                        shell.close_side(window, cx);
                     },
                 )),
             );
+        let up = deep.then(|| {
+            div().flex().flex_none().px(px(10.)).pb(px(6.)).child(
+                ui::button("tool-back", "Back", Weight::Quiet, cx)
+                    .flex_row_reverse()
+                    .justify_end()
+                    .px(px(6.))
+                    .text_color(look.quiet)
+                    .child(ui::icon("arrow-left").text_color(look.quiet))
+                    .on_click(cx.listener(|shell, _, window, cx| {
+                        let up = shell.looking_up();
+                        shell.show_tool(up, window, cx);
+                    })),
+            )
+        });
         let view = self.side.view.clone();
         let is_usage = self.kept.panel.as_deref() == Some("usage");
         let profile = self.profile(cx).filter(|_| is_usage).and_then(|id| {
@@ -547,8 +552,10 @@ impl Shell {
                 }
             })
             .h_full()
-            .bg(look.deep)
+            .bg(look.ink)
+            .rounded(px(10.))
             .child(head)
+            .children(up)
             .child(div().flex_1().min_h_0().child(body))
             .when(!wide, |panel| panel.child(edge))
             .on_drag_move(cx.listener(move |shell, event: &DragMoveEvent<()>, _, cx| {

@@ -90,6 +90,9 @@ pub enum Said {
         alt: bool,
         shift: bool,
     },
+    State {
+        text: String,
+    },
     System {
         #[serde(rename = "lessMotion")]
         less_motion: bool,
@@ -143,7 +146,7 @@ pub struct Page {
     following: Option<Task<()>>,
     setup: Value,
     inset: (f32, bool),
-    corner: bool,
+    state: String,
     elsewhere: Option<String>,
     only: Option<(BlockRef, Block)>,
 }
@@ -194,7 +197,7 @@ impl Page {
             following: None,
             setup: Value::Null,
             inset: (0., false),
-            corner: false,
+            state: String::new(),
             elsewhere: None,
             only: None,
         });
@@ -257,7 +260,7 @@ impl Page {
     fn begin(&self) {
         self.call("start", &[&self.setup]);
         self.call("inset", &[&self.inset.0, &self.inset.1]);
-        self.call("round", &[&self.corner]);
+        self.call("round", &[&true]);
         self.call("place", &[&self.elsewhere]);
     }
 
@@ -269,11 +272,8 @@ impl Page {
         }
     }
 
-    pub fn set_corner(&mut self, corner: bool) {
-        if self.corner != corner {
-            self.corner = corner;
-            self.call("round", &[&corner]);
-        }
+    pub fn state(&self) -> &str {
+        &self.state
     }
 
     pub fn set_elsewhere(&mut self, computer: Option<String>) {
@@ -335,6 +335,7 @@ impl Page {
         self.following = None;
         self.shown = false;
         self.waiting = Waiting::No;
+        self.state.clear();
         let served = std::mem::take(&mut *self.lock());
         if let Some(thread) = served.thread {
             self.kept.push_front(Kept {
@@ -427,6 +428,9 @@ impl Page {
             Posted::Said(thread, said) => {
                 if let Said::Place { place } = &said {
                     self.place = place.clone();
+                }
+                if let Said::State { text } = &said {
+                    self.state.clone_from(text);
                 }
                 cx.emit(PageEvent::Said(thread, said));
             }

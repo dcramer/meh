@@ -138,7 +138,8 @@ impl Preview {
             let bounds = self.bounds.clone();
             canvas(move |at, _, _| bounds.set(Some(at)), |_, (), _, _| {})
                 .flex_1()
-                .w_full()
+                .mx(px(8.))
+                .mb(px(8.))
                 .into_any_element()
         } else {
             let field = self.field.clone();

@@ -47,7 +47,7 @@ export interface Page {
   capabilities(capabilities: Capabilities): void;
   names(names: Names): void;
   inset(bottom: number, joined?: boolean): void;
-  round(corner: boolean): void;
+  round(corners: boolean): void;
   place(computer: string | null): void;
   reply(text: string): void;
   choose(number: number): void;
@@ -66,6 +66,7 @@ export type Call =
   | { call: "stopAndSend" }
   | { call: "cancelWait"; wait: Id }
   | { call: "broke"; kind: string; error: string; stack: string }
+  | { call: "state"; text: string }
   | { call: "system"; lessMotion: boolean }
   | { call: "place"; place: Place | null }
   | { call: "key"; key: string; ctrl: boolean; meta: boolean; alt: boolean; shift: boolean }

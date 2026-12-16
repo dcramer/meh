@@ -17,7 +17,7 @@ test("the page asks the network for nothing but itself", async () => {
   const { tab } = await host.open("question");
   await sleep(300);
   assert.deepEqual(tab.requests.filter((url) => !url.startsWith("data:")), [`${host.server.url}conversation.html`]);
-  assert.equal(await tab.run(`return document.fonts.check('700 26px "Atkinson Hyperlegible Next"') && document.fonts.check('13px "Atkinson Hyperlegible Mono"')`), true);
+  assert.equal(await tab.run(`return document.fonts.check('600 15px "Atkinson Hyperlegible Next"') && document.fonts.check('13px "Atkinson Hyperlegible Mono"')`), true);
   assert.deepEqual(tab.errors, []);
 });
 
@@ -283,13 +283,26 @@ test("keys the page has no use for go to the host", async () => {
   assert.equal((await sent()).length, 4);
 });
 
+test("the thread's state is told once each time it changes", async () => {
+  const { tab, scene } = await host.open("question");
+  const states = () => tab.run<string[]>("return posted.filter((m) => m.call === 'state').map((m) => m.text)");
+  assert.equal((await states()).length, 1);
+  assert.match((await states())[0]!, /^Waiting for you since \d\d:\d\d\.$/);
+  const seq = scene.events.length + 1;
+  await append(tab, { seq, at_ms: Date.now(), kind: "answered", id: "q1", answer: "Keep", device: "phone" }, { ...scene.summary, seq, question: null, waiting_since_ms: null });
+  await append(tab, { seq: seq + 1, at_ms: Date.now(), kind: "step", id: "z", action: "read", subject: "a.rs", status: "done" }, { ...scene.summary, seq: seq + 1, question: null, waiting_since_ms: null });
+  await tab.until("return posted.filter((m) => m.call === 'state').length > 1");
+  await sleep(100);
+  assert.deepEqual((await states()).slice(1).map((state) => state.split(" ")[0]), ["Running"]);
+});
+
 test("switching threads leaves nothing of the last one", async () => {
   const { tab } = await host.open("finished");
   await tab.until("return document.querySelectorAll('iframe').length === 1");
   const other = (await host.open("paused")).scene;
   await tab.run(`meh.load(${JSON.stringify(other.thread)}, ${JSON.stringify(other.summary)}, ${JSON.stringify(other.events)})`);
   assert.equal(await tab.run("return document.querySelectorAll('iframe').length"), 0);
-  assert.equal(await tab.run(text("h1")), "Settings page redesign");
+  assert.deepEqual(await tab.run("return [document.title, posted.findLast((m) => m.call === 'state').text.replace(/\\d\\d:\\d\\d/, 'soon')]"), ["Settings page redesign", "Paused until soon."]);
   assert.doesNotMatch(await tab.run(text(".log")), /single-flight/);
 });
 
@@ -324,7 +337,7 @@ test("the dev host shows a thread and fills the gap it makes", async () => {
   const { tab } = await host.open("paused");
   await tab.send("Page.navigate", { url: host.server.url });
   const inside = "document.getElementById('page')?.contentDocument";
-  await tab.until(`return ${inside}?.querySelector("h1")?.textContent === "Fix token refresh race"`);
+  await tab.until(`return ${inside}?.title === "Fix token refresh race"`);
   await tab.run("document.getElementById('gap').click()");
   await tab.until(`return ${inside}.querySelector(".log").textContent.includes("This one was skipped.So was this one.This one arrived")`);
   assert.deepEqual(tab.errors, []);

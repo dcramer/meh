@@ -4,16 +4,16 @@ use crate::{
     composer::Composer,
     decode,
     hub::{Hub, HubEvent, Status, hub},
-    look::look,
+    look::{SLAB, look},
     motion::{News, pace},
-    names::{self, Named as _},
+    names,
     over::{Kind, Over, Toast},
     page::{self, PageEvent, Said, Waiting},
     panel::Side,
     places::Places,
     settings::Fields,
     setup::{Settling, Setup},
-    ui::{self, Holes, Spots, Weight, shortcut},
+    ui::{self, Holes, Spots, Weight},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -64,6 +64,8 @@ impl At {
         }
     }
 }
+
+pub const GAP: f32 = 8.;
 
 pub struct Shell {
     pub hub: Entity<Hub>,
@@ -121,7 +123,7 @@ impl Shell {
         let titlebar = TitlebarOptions {
             title: Some("meh".into()),
             appears_transparent: cfg!(target_os = "macos"),
-            traffic_light_position: Some(point(px(13.), px(13.))),
+            traffic_light_position: Some(point(px(17.), px(25.))),
         };
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -584,6 +586,7 @@ impl Shell {
                     cx,
                 );
             }
+            Said::State { .. } => cx.notify(),
             Said::OpenPanel { name, detail } => self.open_from_page(name, detail, window, cx),
             Said::OpenLink { url } => self.open_link(url, window, cx),
             Said::DontResume => self.tell(thread, ThreadCommand::DontResume, cx),
@@ -871,204 +874,172 @@ impl Shell {
         );
     }
 
-    fn render_top(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let look = look(cx);
+    fn trouble(&self, cx: &App) -> Option<(String, String)> {
         let hub = self.hub.read(cx);
-        let hidden = self.kept.sidebar_hidden;
-        let setup = self.setup.as_ref().filter(|setup| !setup.is_dialog());
-        let path = match self.at {
-            _ if setup.is_some() => {
-                let title = setup.map(|setup| setup.title()).unwrap_or_default();
-                Some((vec![], title.to_owned()))
-            }
-            At::Thread(thread) => meh_client::path(&hub.index, thread).map(|(project, title)| {
-                if hidden {
-                    (vec![project], title)
-                } else {
-                    (vec![], project)
-                }
-            }),
-            At::New(project) => Some((
-                vec![meh_client::project_name(&hub.index, project)],
-                "New thread".into(),
-            )),
-            At::Settings(_) => Some((vec![], "Settings".into())),
-            At::Project(project) => Some((
-                vec!["Settings".into(), "Projects".into()],
-                meh_client::project_name(&hub.index, project),
-            )),
-            At::Profile(profile) => {
-                let profile = hub.index.state.profiles.get(&profile);
-                let name = profile.map(|profile| profile.name.clone());
-                Some((
-                    vec!["Settings".into(), "Profiles".into()],
-                    name.unwrap_or_default(),
-                ))
-            }
-            At::Connector(connector) => {
-                let connector = hub.index.state.connectors.get(&connector);
-                let name = connector.map(|connector| connector.name.clone());
-                Some((
-                    vec!["Settings".into(), "Connectors".into()],
-                    name.unwrap_or_default(),
-                ))
-            }
-            At::Device(device) => Some((
-                vec!["Settings".into(), "Devices".into()],
-                hub.device_name(device),
-            )),
-            At::Credits => Some((vec!["Settings".into()], "Credits".into())),
-            At::Licenses => Some((vec!["Settings".into(), "Credits".into()], "Licenses".into())),
-            At::Nothing => None,
-        };
-        let waiting = sidebar::waiting(&hub.index).len() as u64;
-        let trouble = match &hub.status {
+        match &hub.status {
             Status::Offline(why) => Some((
                 format!("Can't reach {}. Trying again.", hub.gateway_name()),
                 sentence(why),
             )),
             _ => None,
+        }
+    }
+
+    pub fn render_trouble(&self, cx: &App) -> Option<AnyElement> {
+        let (words, why) = self.trouble(cx)?;
+        let line = div()
+            .id("trouble")
+            .px(px(8.))
+            .text_size(px(12.))
+            .text_color(look(cx).quiet)
+            .child(words)
+            .tooltip(ui::tip(why, &self.holes));
+        Some(line.into_any_element())
+    }
+
+    pub fn render_sidebar_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
+        let name = if self.kept.sidebar_hidden {
+            "Show the sidebar"
+        } else {
+            "Hide the sidebar"
         };
-        let there = setup
-            .and_then(|setup| setup.worker())
-            .map(|worker| hub.device_name(worker));
-        let mac = cfg!(target_os = "macos") && !window.is_fullscreen();
+        ui::icon_button("sidebar", "panel-left", name, &self.holes, cx)
+            .on_click(cx.listener(|shell, _, _, cx| {
+                shell.keep(cx, |kept| kept.sidebar_hidden = !kept.sidebar_hidden);
+            }))
+            .into_any_element()
+    }
+
+    fn render_setup_top(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
+        let look = look(cx);
+        let setup = self.setup.as_ref();
+        let worker = setup
+            .and_then(Setup::worker)
+            .map(|worker| self.hub.read(cx).device_name(worker));
         div()
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(2.))
-            .h(px(40.))
-            .pl(if mac { px(80.) } else { px(8.) })
-            .pr(px(8.))
-            .bg(look.rail)
-            .text_size(px(13.))
-            .when(!self.is_covered(), |bar| {
-                bar.child(
-                    ui::icon_button(
-                        "sidebar",
-                        "panel-left",
-                        if hidden {
-                            "Show the sidebar"
-                        } else {
-                            "Hide the sidebar"
-                        },
-                        &self.holes,
-                        cx,
-                    )
-                    .on_click(cx.listener(|shell, _, _, cx| {
-                        shell.keep(cx, |kept| kept.sidebar_hidden = !kept.sidebar_hidden);
-                    })),
-                )
-                .child(
-                    ui::icon_button("back", "chevron-left", "Back", &self.holes, cx)
-                        .when(self.back.is_empty(), |button| button.opacity(0.35))
-                        .children(names::off(self.back.is_empty()))
-                        .on_click(cx.listener(|shell, _, window, cx| shell.step(true, window, cx))),
-                )
-                .child(
-                    ui::icon_button("forward", "chevron-right", "Forward", &self.holes, cx)
-                        .when(self.forward.is_empty(), |button| button.opacity(0.35))
-                        .children(names::off(self.forward.is_empty()))
-                        .on_click(
-                            cx.listener(|shell, _, window, cx| shell.step(false, window, cx)),
-                        ),
-                )
-            })
-            .child(
-                div()
-                    .id("path")
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .pl(px(8.))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::BOLD)
-                            .child("meh"),
-                    )
-                    .children(path.map(|(before, last)| {
-                        let before = before.into_iter().filter(|name| !name.is_empty());
-                        let before = before.flat_map(|name| {
-                            let slash = div().text_color(look.faint).child("/");
-                            [div().flex_none().child(name), slash]
-                        });
-                        div()
-                            .flex()
-                            .min_w_0()
-                            .gap(px(5.))
-                            .text_color(look.quiet)
-                            .children(before)
-                            .child(div().min_w_0().truncate().child(last))
-                    })),
-            )
-            .children(there.map(|name| {
+            .gap(px(12.))
+            .h(px(48.))
+            .pl(room_for_lights(window, px(16.)))
+            .pr(px(16.))
+            .child(wordmark())
+            .child(div().flex_1())
+            .children(worker.map(|name| {
                 div()
                     .flex_none()
-                    .px(px(8.))
                     .text_size(px(12.))
                     .text_color(look.quiet)
                     .child(name)
             }))
-            .children(trouble.map(|(words, why)| {
-                div()
-                    .id("trouble")
-                    .flex_none()
-                    .px(px(8.))
-                    .text_size(px(12.))
-                    .text_color(look.quiet)
-                    .child(words)
-                    .tooltip(ui::tip(why, &self.holes))
-            }))
-            .when(waiting > 0 && hidden, |top| {
-                top.child(
-                    ui::button(
-                        "waiting",
-                        if waiting == 1 {
-                            "1 needs you".to_owned()
-                        } else {
-                            format!("{waiting} need you")
-                        },
-                        Weight::Quiet,
-                        cx,
-                    )
-                    .flex_row_reverse()
-                    .child(ui::mark(
-                        meh_proto::thread::Mark::NeedsYou,
-                        "waiting-mark",
-                        &look,
-                    ))
-                    .on_click(cx.listener(|shell, _, window, cx| shell.next_waiting(window, cx))),
-                )
-            })
-            .when(!self.is_covered(), |top| {
-                top.child(
-                    div()
-                        .id("jump")
-                        .role(Role::Button)
-                        .named("Jump to anything")
-                        .tab_index(0)
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(12.))
-                        .h(px(28.))
-                        .px(px(10.))
-                        .rounded(px(6.))
-                        .bg(look.pick)
-                        .text_size(px(12.))
+            .children(self.render_trouble(cx))
+    }
+
+    fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let look = look(cx);
+        let hidden = self.kept.sidebar_hidden;
+        let thread = match self.at {
+            At::Thread(thread) => Some(thread),
+            _ => None,
+        };
+        if thread.is_none() && !hidden {
+            return None;
+        }
+        let index = &self.hub.read(cx).index;
+        let (project, title) = thread
+            .and_then(|thread| meh_client::path(index, thread))
+            .unwrap_or_default();
+        let project = Some(project).filter(|project| hidden && !project.is_empty());
+        let state = self
+            .page
+            .as_ref()
+            .map(|page| page.read(cx).state().to_owned());
+        let state = state.filter(|_| thread.is_some()).unwrap_or_default();
+        let waiting = sidebar::waiting(index);
+        let elsewhere = waiting.iter().filter(|it| Some(**it) != thread).count();
+        let more = if elsewhere < waiting.len() {
+            " more"
+        } else {
+            ""
+        };
+        let needs = if elsewhere == 1 { "needs" } else { "need" };
+        let waits = (hidden && elsewhere > 0).then(|| {
+            let words = format!("{elsewhere}{more} {needs} you");
+            ui::button("waiting", words, Weight::Quiet, cx)
+                .flex_row_reverse()
+                .child(ui::mark(
+                    meh_proto::thread::Mark::NeedsYou,
+                    "waiting-mark",
+                    &look,
+                ))
+                .on_click(cx.listener(|shell, _, window, cx| shell.next_waiting(window, cx)))
+        });
+        let left = if hidden { px(10.) } else { px(20.) };
+        Some(
+            div()
+                .id("thread-header")
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(10.))
+                .h(px(48.))
+                .pl(if hidden {
+                    room_for_lights(window, left)
+                } else {
+                    left
+                })
+                .pr(px(10.))
+                .children(hidden.then(|| self.render_sidebar_toggle(cx)))
+                .children(self.at.page().map(|_| {
+                    ui::button("threads-again", "Back to threads", Weight::Quiet, cx)
                         .text_color(look.quiet)
-                        .cursor_pointer()
-                        .hover(|style| style.bg(look.raise_3))
-                        .child("Jump to anything")
-                        .child(div().text_color(look.faint).child(shortcut("K")))
-                        .on_click(cx.listener(|shell, _, window, cx| shell.show_jump(window, cx))),
+                        .on_click(
+                            cx.listener(|shell, _, window, cx| shell.leave_settings(window, cx)),
+                        )
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_baseline()
+                        .gap(px(12.))
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .flex()
+                                .min_w_0()
+                                .gap(px(6.))
+                                .text_size(px(15.))
+                                .children(project.map(|project| {
+                                    div()
+                                        .flex_none()
+                                        .text_color(look.quiet)
+                                        .child(format!("{project} /"))
+                                }))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .font_weight(FontWeight::BOLD)
+                                        .child(title),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(look.quiet)
+                                .child(state),
+                        ),
                 )
-            })
+                .children(self.render_trouble(cx).filter(|_| hidden))
+                .children(waits)
+                .children(self.render_side_buttons(cx))
+                .into_any_element(),
+        )
     }
 
     fn render_note(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
@@ -1144,9 +1115,6 @@ impl Shell {
             .into_any_element();
         }
         let listed = hub.index.threads.get(&thread);
-        let title = listed
-            .map(|listed| listed.summary.title.clone())
-            .unwrap_or_default();
         let name = listed
             .map(|listed| hub.device_name(listed.worker))
             .unwrap_or_default();
@@ -1171,14 +1139,7 @@ impl Shell {
                     .max_w(px(748.))
                     .px(px(24.))
                     .pt(px(28.))
-                    .child(heading(title))
-                    .child(
-                        div()
-                            .pt(px(6.))
-                            .text_color(look.quiet)
-                            .text_size(px(13.))
-                            .child(words),
-                    ),
+                    .child(div().text_color(look.quiet).text_size(px(13.)).child(words)),
             )
             .into_any_element()
     }
@@ -1293,6 +1254,10 @@ impl Shell {
                 .absolute()
                 .inset_0(),
             )
+            .bg(look(cx).ink)
+            .rounded(px(10.))
+            .overflow_hidden()
+            .children(self.render_header(window, cx))
             .children(self.render_note(cx))
             .child(
                 div()
@@ -1354,16 +1319,18 @@ impl Render for Shell {
                 .flex_1()
                 .min_h_0()
                 .flex()
+                .py(px(GAP))
+                .pr(px(GAP))
+                .when(self.kept.sidebar_hidden, |row| row.pl(px(GAP)))
                 .when(!self.kept.sidebar_hidden, |row| {
-                    row.child(self.render_sidebar(cx))
+                    row.child(self.render_sidebar(window, cx))
                 })
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .flex()
-                        .bg(look.ink)
-                        .when(!self.kept.sidebar_hidden, |area| area.rounded_tl(px(10.)))
+                        .gap(px(GAP))
                         .when(!alone, |area| area.child(self.render_main(window, cx)))
                         .children(self.render_side(window, cx)),
                 )
@@ -1374,14 +1341,12 @@ impl Render for Shell {
             let (page, under) = (self.page.clone(), self.under.clone());
             let joined = self.joined;
             let side = self.side.webs(cx);
-            let corner = !self.kept.sidebar_hidden;
             move |_: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
                 window.defer(cx, move |window, cx| {
                     let holes = holes.0.borrow();
                     if let Some(page) = page {
                         page.update(cx, |page, _| {
                             page.set_inset(under.get(), joined);
-                            page.set_corner(corner);
                         });
                         let web = page.read(cx).web();
                         web.place(region.get(), &holes, window.scale_factor());
@@ -1459,14 +1424,31 @@ impl Render for Shell {
             .on_action(cx.listener(|shell, _: &Down, _, cx| shell.move_choice(1, cx)))
             .on_action(cx.listener(|shell, _: &Confirm, window, cx| shell.take_choice(window, cx)))
             .capture_any_mouse_down(cx.listener(|shell, _, _, cx| shell.let_go_of_page(cx)))
-            .when(!is_first_run, |shell| {
-                shell.child(self.render_top(window, cx))
+            .when(self.is_covered() && !is_first_run, |shell| {
+                shell.child(self.render_setup_top(window, cx))
             })
             .child(body)
             .children(self.render_setup_dialog(window, cx))
             .children(self.render_over(window, cx))
             .children(self.render_toast(cx))
             .child(deferred(canvas(place, watch).absolute().size_0()).with_priority(100))
+    }
+}
+
+pub fn wordmark() -> Div {
+    div()
+        .flex_none()
+        .font_family(SLAB)
+        .text_size(px(18.))
+        .font_weight(FontWeight::BOLD)
+        .child("meh")
+}
+
+pub fn room_for_lights(window: &Window, usual: Pixels) -> Pixels {
+    if cfg!(target_os = "macos") && !window.is_fullscreen() {
+        px(84.)
+    } else {
+        usual
     }
 }
 

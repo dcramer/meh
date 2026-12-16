@@ -98,13 +98,11 @@ const conversation = new Conversation({
   look: (pictures, at, from) => viewer.look(pictures, at, from),
 });
 
-const title = el("h1");
-const state = el("p");
 const waits = new Waits(send);
 const tray = new Tray(send);
 const aloud = new Aloud();
 const catchingUp = el("div", { class: "entry line", hidden: true }, el("span"), el("div", {}, "Catching up."));
-const column = el("main", {}, el("header", {}, title, state), conversation.el, waits.el, catchingUp);
+const column = el("main", {}, conversation.el, waits.el, catchingUp);
 const latest = el("button", { class: "latest", hidden: true, onclick: () => scroll.toBottom() }, icon("down"), el("span"));
 const box = el("div", { class: "scroll" }, column, el("div", { class: "fade" }));
 box.tabIndex = -1;
@@ -156,7 +154,7 @@ function drawNow() {
   scroll.settle();
   dock.update(turns.question?.item ?? null, agentName(names, summary.profile), !opening);
   drawAside();
-  drawState();
+  tellState();
   askForMissing();
   scroll.settle();
   fill();
@@ -176,13 +174,16 @@ function drawAside() {
   waits.update(running ? [] : turns.waits);
 }
 
-function drawState() {
+let toldState = "";
+function tellState() {
   if (!summary) return;
   const now = Date.now();
   const times = { created: log.events[0]?.at_ms ?? null, started };
   const said = stateLine(summary, times, now);
-  if (title.textContent !== summary.title) title.textContent = document.title = summary.title;
-  if (state.textContent !== said) state.textContent = said;
+  if (document.title !== summary.title) document.title = summary.title;
+  if (said === toldState) return;
+  toldState = said;
+  send({ call: "state", text: said });
 }
 
 let ticking: ReturnType<typeof setTimeout> | undefined;
@@ -192,7 +193,7 @@ function keepTime() {
   if (document.hidden || last?.state !== "running" || last.workingSince === null) return;
   ticking = setTimeout(() => {
     conversation.tick(Date.now());
-    drawState();
+    tellState();
     keepTime();
   }, 1000 - ((Date.now() - last.workingSince) % 1000));
 }
@@ -275,7 +276,7 @@ const page: Page = {
     thread = id;
     log = new Log();
     turns = new Turns();
-    drawnAside = "";
+    drawnAside = toldState = "";
     summary = asked = started = null;
     add(events, next, false);
     conversation.show(turns);
@@ -320,8 +321,8 @@ const page: Page = {
     conversation.rename();
     draw();
   },
-  round(corner) {
-    root.toggleAttribute("data-corner", corner);
+  round(corners) {
+    root.toggleAttribute("data-rounded", corners);
   },
   inset(bottom, joined = false) {
     root.toggleAttribute("data-joined", joined);

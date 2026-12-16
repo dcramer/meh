@@ -42,5 +42,5 @@ export async function calls(tab: Tab): Promise<Extract<Posted, { token: string }
   const all: Extract<Posted, { token: string }>[] = await tab.run(
     `return posted.filter((m) => m.token === ${JSON.stringify(TOKEN)})`,
   );
-  return all.filter((said) => said.call !== "system" && said.call !== "entered");
+  return all.filter((said) => !["system", "entered", "state"].includes(said.call));
 }

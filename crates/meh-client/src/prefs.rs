@@ -35,6 +35,7 @@ pub struct Notify {
 pub struct Window {
     pub sidebar_hidden: bool,
     pub panel: Option<String>,
+    pub last_panel: Option<String>,
     pub panel_width: Option<f32>,
     pub bounds: Option<[f32; 4]>,
 }

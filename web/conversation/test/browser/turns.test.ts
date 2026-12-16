@@ -323,7 +323,8 @@ test("a message has its own copy button, with the keyboard too, and a long one o
 });
 
 test("Latest counts messages and questions, and stays above what covers the page", async () => {
-  const { tab, scene } = await host.open("queue");
+  const height = 600;
+  const { tab, scene } = await host.open("queue", { height });
   const tell = teller(tab, scene);
   await tab.run(`meh.inset(120); ${frame}`);
   await tab.run("document.querySelector('.scroll').scrollTop = 0; await new Promise((r) => setTimeout(r, 100))");
@@ -335,11 +336,11 @@ test("Latest counts messages and questions, and stays above what covers the page
   await tell({ kind: "asked", id: "q", question: "Two?", choices: [], pick: null }, { question: "q" });
   assert.equal(await latest(), "Latest, 1 new");
   const [button_, tray] = await tab.run<{ top: number; bottom: number }[]>("return ['.latest', '.tray'].map((s) => document.querySelector(s).getBoundingClientRect().toJSON())");
-  assert.ok(tray!.bottom <= 900 - 120 && button_!.bottom <= tray!.top, JSON.stringify([button_, tray]));
+  assert.ok(tray!.bottom <= height - 120 && button_!.bottom <= tray!.top, JSON.stringify([button_, tray]));
   await tab.run(`document.querySelector('.latest').click(); ${frame}`);
   assert.equal(await latest(), "");
   const [dock, over, end] = await tab.run<{ top: number; bottom: number }[]>("return ['.dock', '.tray', '.turn:last-child > :last-child'].map((s) => document.querySelector(s).getBoundingClientRect().toJSON())");
-  assert.ok(end!.bottom <= over!.top && over!.bottom <= dock!.top && dock!.bottom <= 900 - 120, JSON.stringify([end, over, dock]));
+  assert.ok(end!.bottom <= over!.top && over!.bottom <= dock!.top && dock!.bottom <= height - 120, JSON.stringify([end, over, dock]));
 });
 
 const settled = "await new Promise((r) => setTimeout(r, 120));";

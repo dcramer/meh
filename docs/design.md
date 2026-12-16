@@ -357,10 +357,10 @@ Product rules, in the order you meet them.
 - **NV1** **Reopen where you left off.** The app opens on the last thread you had open on that
   device, at the same scroll position, with the panel as you left it. ⌘[ and ⌘] go back and
   forward between threads.
-- **NV2** **The sidebar is a toggle.** ⌘\ or the button at the top left hides it, and each
-  window remembers.
-- **NV3** **Hidden, not missed.** With the sidebar hidden, the top bar shows "1 needs you";
-  clicking it opens the thread that has waited longest.
+- **NV2** **The sidebar is a toggle.** ⌘\ or the button at its top hides it, and each
+  window remembers. The button is at the start of the thread's header while it's hidden.
+- **NV3** **Hidden, not missed.** With the sidebar hidden, the thread's header shows "1 needs
+  you", or "1 more needs you" when the open one does too. Clicking it opens the next one.
 - **NV4** **⌘K goes anywhere:** any thread, project, recent result or setting by name, opening
   settings on the right page.
 - **NV5** **Settings the usual ways:** ⌘, (Ctrl+, on Windows and Linux), the app menu, and a
@@ -368,10 +368,11 @@ Product rules, in the order you meet them.
 
 Thread view
 
-The side panel starts closed; the icons on the right open Changes, Terminal, Preview, Files and
-Info. The button at the far left hides the sidebar (⌘\), and then the top bar shows how many
-threads need you. The top bar names the project, and the thread too while the sidebar
-is hidden. The header carries the thread's state. Everything in the conversation starts at one
+A thread is one sheet beside the sidebar, and there's no bar across the window. Its header has the
+title, the state and how many files changed, and names the project while the sidebar is hidden. The
+side panel is a second sheet. It starts closed, and the button at the right of the header opens the
+tool you used last. Changes, Terminal, Preview, Files, Usage and Info are named tabs in it. Search,
+hiding the sidebar and what's wrong with the connection are in the sidebar. Everything in the conversation starts at one
 left edge, which the composer shares. Pointing at a message shows its time and Copy.
 
 Once a thread has started, the composer keeps the chip you can still change, the model. The
@@ -694,9 +695,10 @@ color only when something happened.
   labels, times or metadata.
 - **V5** **Activity reads as sentences.** "Read 1 file, found 7 callers, edited refresh.rs"
   instead of a stack of tool-call rows. The steps are one click away.
-- **V6** **The side panel is closed until you want it.** Its tools live as icons on the right
-  edge. The Changes icon shows a count when files change, but the panel never opens on its own.
-- **V7** **One mark per state, everywhere.** The same mark in the sidebar, the top bar and
+- **V6** **The side panel is closed until you want it.** Its tools are
+  named tabs inside it. The header shows how many files changed, but the panel never opens on its
+  own.
+- **V7** **One mark per state, everywhere.** The same mark in the sidebar, the header and
   notifications. Idle threads get no mark at all.
 
 ### Type
@@ -712,13 +714,13 @@ matters in code, paths and branch names.
 - Code · auth/refresh.rs B8 Il1 · 13 mono, 12 in diffs and output
 - Small · Ctrl+N · 12
 
-These five sizes are all there is. The wordmark, the count on Changes and the letters on an
-agent's tile are drawn to fit, and aren't text to read.
+These five sizes are all there is. The wordmark and the letters on an agent's tile are
+drawn to fit, and aren't text to read.
 
 ### Color
 
 - **Ink** · #191A1D conversation
-- **Rail** · #0C0D0E sidebar, top bar
+- **Rail** · #0C0D0E sidebar, and around the sheets
 - **Pick** · #202125 selected
 - **Raise** · #232428 inputs, your messages, a question
 - **Text** · #F1EFEB titles, and #DEDCD7 for reading
@@ -1515,6 +1517,8 @@ with numbers of their own.
   it or selected some of it, it stays open. What changed, the pull request and subthreads are buttons
   under the answer. This replaces the overview's rules for replies (RP) and the transcript (TR) where
   they differ.
+- **There are no back and forward buttons,** only their keys (NV1). They took room beside the title
+  that a thread's state needs more.
 - **Your messages are on the right,** so you can find them while you scroll.
 - **An open question sits on the composer** (this changes NY2), so it's always in reach. It folds to one
   line while you scroll back, and a number key then opens it before it answers. Once answered, its line

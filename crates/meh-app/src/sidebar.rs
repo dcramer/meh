@@ -4,7 +4,7 @@ use crate::{
     names::Named as _,
     over::{Line, then},
     rows::needs_you,
-    shell::{At, Shell},
+    shell::{At, Shell, room_for_lights, wordmark},
     ui::{self, Ring as _, shortcut},
     updates::Standing,
 };
@@ -59,7 +59,7 @@ impl Shell {
         }
     }
 
-    fn render_pages(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_pages(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let pages =
             Page::ALL.into_iter().map(|page| {
@@ -88,6 +88,7 @@ impl Shell {
                         shell.go(At::Settings(page), window, cx)
                     }))
             });
+        let pages: Vec<_> = pages.collect();
         div()
             .flex()
             .flex_col()
@@ -96,8 +97,9 @@ impl Shell {
             .h_full()
             .bg(look.rail)
             .text_size(px(13.))
+            .child(self.render_sidebar_head(window, cx))
             .child(
-                div().px(px(8.)).pt(px(6.)).pb(px(10.)).child(
+                div().px(px(8.)).pb(px(10.)).child(
                     line(
                         "threads-again",
                         "arrow-left",
@@ -119,14 +121,19 @@ impl Shell {
                     .px(px(8.))
                     .children(pages),
             )
+            .child(div().flex_1())
+            .children(
+                self.render_trouble(cx)
+                    .map(|trouble| div().px(px(8.)).child(trouble)),
+            )
             .into_any_element()
     }
 
-    pub fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let settings = self.at.page().is_some();
         if settings {
-            return self.render_pages(cx);
+            return self.render_pages(window, cx);
         }
         let hub = self.hub.read(cx);
         self.showing.open = match self.at {
@@ -170,8 +177,9 @@ impl Shell {
             .h_full()
             .bg(look.rail)
             .text_size(px(13.))
+            .child(self.render_sidebar_head(window, cx))
             .child(
-                div().px(px(8.)).pt(px(6.)).pb(px(4.)).child(
+                div().px(px(8.)).pb(px(4.)).child(
                     line("new", "plus", "New thread", &shortcut("N"), new, cx)
                         .on_click(cx.listener(|shell, _, window, cx| shell.new_thread(window, cx))),
                 ),
@@ -184,8 +192,12 @@ impl Shell {
                     ),
                 )
             }))
+            .children(
+                self.render_trouble(cx)
+                    .map(|trouble| div().px(px(8.)).py(px(4.)).child(trouble)),
+            )
             .child(
-                div().px(px(8.)).py(px(6.)).child(
+                div().px(px(8.)).pt(px(6.)).child(
                     line(
                         "settings",
                         "settings",
@@ -200,6 +212,28 @@ impl Shell {
                 ),
             )
             .into_any_element()
+    }
+
+    fn render_sidebar_head(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let jump = format!("Jump to anything, {}", shortcut("K"));
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(2.))
+            .h(px(48.))
+            .pl(room_for_lights(window, px(17.)))
+            .pr(px(8.))
+            .child(div().flex_1().child(wordmark()))
+            .child(
+                ui::icon_button("jump", "search", jump, &self.holes, cx)
+                    .on_click(cx.listener(|shell, _, window, cx| shell.show_jump(window, cx))),
+            )
+            .child(self.render_sidebar_toggle(cx))
     }
 
     fn render_drop_to_pin(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

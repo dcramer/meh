@@ -464,7 +464,7 @@ fn encode(keystroke: &Keystroke, mode: TermMode) -> Option<Vec<u8>> {
 fn style(cell: &alacritty_terminal::term::cell::Cell, look: &Look) -> TextRun {
     let (mut front, mut back) = (colour(cell.fg, look), cell_background(cell.bg, look));
     if cell.flags.contains(Flags::INVERSE) {
-        (front, back) = (back.unwrap_or(look.deep), Some(front));
+        (front, back) = (back.unwrap_or(look.ink), Some(front));
     }
     let mut front = Hsla::from(front);
     if cell.flags.contains(Flags::DIM) {
@@ -512,7 +512,7 @@ fn colour(colour: Color, look: &Look) -> Rgba {
         Color::Indexed(at) => indexed(at, look),
         Color::Named(named) => match named as usize {
             at @ 0..=15 => indexed(at as u8, look),
-            257 => look.deep,
+            257 => look.ink,
             at @ 259..=266 => indexed((at - 259) as u8, look),
             _ => look.text,
         },
@@ -593,7 +593,6 @@ impl Render for Terminal {
             .aria_label("Terminal")
             .size_full()
             .overflow_hidden()
-            .bg(look.deep)
             .cursor_text()
             .on_key_down(cx.listener(|terminal, event, _, cx| terminal.key(event, cx)))
             .on_scroll(cx.listener(|terminal, event, _, cx| terminal.scroll(event, cx)))
