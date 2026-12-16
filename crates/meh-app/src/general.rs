@@ -66,7 +66,6 @@ impl Shell {
         vec![
             Head::new("General").render(),
             self.render_this_app(cx),
-            self.render_updates(cx),
             self.render_diagnostics(window, cx),
             self.render_about(cx),
         ]
@@ -99,17 +98,6 @@ impl Shell {
                 .control(notify),
         ];
         section("This app", rows.map(|row| row.render(cx)))
-    }
-
-    fn render_updates(&self, cx: &mut Context<Self>) -> AnyElement {
-        let on = !self.hub.read(cx).index.state.no_updates;
-        let switch = ui::switch("updates", "Update automatically", on, cx).on_click(
-            cx.listener(move |shell, _, _, cx| shell.change(Op::AutomaticUpdates { on: !on }, cx)),
-        );
-        let row = Row::new("Update automatically")
-            .detail("This app, and every device once no turn is running.")
-            .control(switch);
-        section("Updates", [row.render(cx)])
     }
 
     fn render_diagnostics(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

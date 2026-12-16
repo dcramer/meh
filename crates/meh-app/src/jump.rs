@@ -27,6 +27,7 @@ impl Shell {
                     Place::AddProject => Some("folder-plus"),
                     Place::AddComputer => Some("server"),
                     Place::Connector(_) => Some("plug"),
+                    Place::Device(_) => Some("server"),
                     Place::Settings(_) | Place::Profile(_) | Place::ProjectSettings(_) => {
                         Some("settings")
                     }
@@ -43,6 +44,7 @@ impl Shell {
                         Place::AddComputer => shell.add_computer(window, cx),
                         Place::Profile(id) => shell.go(At::Profile(id), window, cx),
                         Place::Connector(id) => shell.go(At::Connector(id), window, cx),
+                        Place::Device(id) => shell.go(At::Device(id), window, cx),
                         Place::Settings(page) => shell.go(At::Settings(page), window, cx),
                         Place::ProjectSettings(project) => {
                             shell.go(At::Project(project), window, cx)

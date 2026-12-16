@@ -4,6 +4,7 @@ mod about;
 mod chips;
 mod composer;
 mod connectors;
+mod devices;
 mod engraving;
 mod face;
 mod first_run;

@@ -6,7 +6,8 @@ use crate::{
     motion,
     names::{self, Named as _},
     profile::Adding,
-    shell::{At, Shell, heading, sentence},
+    rows::{Row, group, segment, segments},
+    shell::{At, Shell, sentence},
     terminal::Terminal,
     tunnel,
     ui::{self, Ring as _, Weight, mono},
@@ -25,7 +26,7 @@ use meh_client::{
 use meh_link::{
     api::{FoundAccount, FoundRepository, NewCode, WorkerCommand, WorkerInfo},
     client::{self, ClientError},
-    pairing::Code,
+    pairing::{Code, DeviceKind},
     shared::{Op, Profile, Where},
 };
 use meh_proto::{
@@ -57,6 +58,8 @@ pub enum Step {
         code: Option<NewCode>,
         known: BTreeSet<DeviceId>,
         ssh: Option<String>,
+        is_app: bool,
+        is_stuck: bool,
     },
     Joined {
         worker: DeviceId,
@@ -118,6 +121,7 @@ pub enum Moved {
     Installed,
     AskRepositories(DeviceId),
     Joined(DeviceId),
+    AppJoined(String),
 }
 
 fn new_field(
@@ -233,7 +237,7 @@ impl Setup {
     }
 
     pub fn is_dialog(&self) -> bool {
-        matches!(self.step, Step::Profile(_) | Step::Connector)
+        !self.is_first_run() && !matches!(self.step, Step::Project { .. })
     }
 
     fn leaves_when_you_click_away(&self) -> bool {
@@ -293,7 +297,13 @@ impl Setup {
                     .workers
                     .iter()
                     .find(|(id, info)| info.online && !known.contains(id));
-                new.map_or(Moved::No, |(id, _)| Moved::Joined(*id))
+                if let Some((id, _)) = new {
+                    return Moved::Joined(*id);
+                }
+                let mut devices = hub.index.state.devices.iter();
+                let app = devices
+                    .find(|(id, device)| device.kind == DeviceKind::App && !known.contains(id));
+                app.map_or(Moved::No, |(_, app)| Moved::AppJoined(app.name.clone()))
             }
             Step::Joined { worker, agents } => match agents.asks(info(worker)) {
                 true => Moved::AskAccounts(*worker),
@@ -343,7 +353,15 @@ impl Shell {
             Moved::AskAccounts(worker) => self.find_accounts(worker, window, cx),
             Moved::Installed => self.agent_installed(window, cx),
             Moved::AskRepositories(worker) => self.find_repositories(worker, window, cx),
+            Moved::AppJoined(name) => {
+                self.close_setup(window, cx);
+                self.toast(format!("The app on {name} joined"), None, cx);
+            }
             Moved::Joined(worker) => {
+                let group = self.setup.as_mut().and_then(|setup| setup.group.take());
+                if group.is_some() {
+                    self.change(Op::DeviceGroup { id: worker, group }, cx);
+                }
                 if let Some(setup) = &mut self.setup {
                     setup.step = Step::Joined {
                         worker,
@@ -512,13 +530,17 @@ impl Shell {
     }
 
     pub fn add_computer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let known = self.hub.read(cx).index.workers.keys().copied().collect();
+        let index = &self.hub.read(cx).index;
+        let known = index.workers.keys().chain(index.state.devices.keys());
+        let known = known.copied().collect();
         let step = Step::Computer {
             code: None,
             known,
             ssh: None,
+            is_app: false,
+            is_stuck: false,
         };
-        self.setup = Some(Setup::new(step, "Code it shows", window, cx));
+        self.setup = Some(Setup::new(step, "ABC234", window, cx));
         self.fresh_code(window, cx);
         self.setup_shown(window, cx);
     }
@@ -614,6 +636,9 @@ impl Shell {
             Step::Joined { worker, .. } => {
                 let worker = *worker;
                 self.close_setup(window, cx);
+                if self.at.page().is_some() {
+                    return self.go(At::Device(worker), window, cx);
+                }
                 if matches!(self.at, At::New(_)) {
                     self.composer.start.on = Some(Where::Computer { id: worker });
                     self.ask_for_models(window, cx);
@@ -992,18 +1017,28 @@ impl Shell {
                 (Ok(now), _) => now.close(cx),
                 (Err(error), _) => shell.setup_failed(error, cx),
             },
-            |shell, complaint, window, cx| match complaint {
-                Some(complaint) => {
-                    if let Some(Setup {
-                        step: Step::GitHub { handoff, .. },
-                        ..
-                    }) = &mut shell.setup
-                    {
-                        *handoff = None;
+            move |shell, complaint, window, cx| {
+                let is_early = shell.handoff().is_some_and(|handoff| !handoff.has_page());
+                let early =
+                    is_early.then(|| "gh stopped before it gave a page to sign in on".to_owned());
+                match complaint.or(early) {
+                    Some(complaint) => {
+                        if let Some(Setup {
+                            step: Step::GitHub { handoff, .. },
+                            ..
+                        }) = &mut shell.setup
+                        {
+                            *handoff = None;
+                        }
+                        shell.setup_failed(complaint, cx);
                     }
-                    shell.setup_failed(complaint, cx);
+                    None => {
+                        shell.close_setup(window, cx);
+                        if let Some(link) = shell.link(cx) {
+                            shell.ask_who_on_github(&link, worker, window, cx);
+                        }
+                    }
                 }
-                None => shell.close_setup(window, cx),
             },
         );
     }
@@ -1019,19 +1054,12 @@ impl Shell {
             return self.render_first_run(&face, window, cx);
         }
         let content = match &setup.step {
-            Step::Welcome
-            | Step::Choose
-            | Step::Another { .. }
-            | Step::Profile(_)
-            | Step::Connector => vec![],
             Step::Project { .. } => {
                 let mut content = self.render_which_project("Add a project", cx);
                 content.push(self.foot(None, vec![], cx));
                 content
             }
-            Step::Computer { .. } => self.render_add_computer(cx),
-            Step::Joined { worker, agents } => self.render_joined(*worker, agents, cx),
-            Step::GitHub { worker, handoff } => self.render_github(*worker, handoff.as_ref(), cx),
+            _ => vec![],
         };
         div()
             .id("setup")
@@ -1077,8 +1105,11 @@ impl Shell {
         let trouble = setup.trouble.as_ref().filter(|_| !is_too_soon);
         let trouble = trouble.map(|trouble| trouble_line(trouble, cx));
         let leaves = setup.leaves_when_you_click_away();
-        let (title, mut content) = match setup.step {
+        let (title, mut content) = match &setup.step {
             Step::Connector => self.render_add_connector(setup, cx),
+            Step::Computer { .. } => self.render_add_computer(cx),
+            Step::Joined { worker, agents } => self.render_joined(*worker, agents, cx),
+            Step::GitHub { worker, handoff } => self.render_github(*worker, handoff.as_ref(), cx),
             _ => self.render_add_profile(cx),
         };
         let foot = content.pop();
@@ -1274,101 +1305,140 @@ impl Shell {
         }
     }
 
-    fn render_add_computer(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(setup) = &self.setup else {
-            return vec![];
+    fn render_add_computer(&self, cx: &mut Context<Self>) -> (String, Vec<AnyElement>) {
+        let title = "Add a device".to_owned();
+        let Some(Setup {
+            step:
+                Step::Computer {
+                    code,
+                    ssh,
+                    is_app,
+                    is_stuck,
+                    ..
+                },
+            ..
+        }) = &self.setup
+        else {
+            return (title, vec![]);
         };
-        let Step::Computer { code, ssh, .. } = &setup.step else {
-            return vec![];
-        };
-        let gateway = self.hub.read(cx).gateway_name();
-        let command = code.as_ref().map(|code| {
-            let address = if ssh.is_some() {
-                "127.0.0.1".into()
-            } else {
-                code.addresses.first().cloned().unwrap_or_default()
-            };
-            setup::join_command(&address, &code.code)
-        });
-        let expired = code
-            .as_ref()
-            .is_some_and(|code| code.expires_ms <= meh_client::now_ms());
-        let mut content = vec![
-            heading("Add a device").into_any_element(),
-            text(
-                format!("Run this on it, in any terminal. It joins {gateway}, your gateway."),
-                cx,
-            )
-            .into_any_element(),
-        ];
-        match command {
-            Some(command) if !expired => content.push(self.command_box(command, cx)),
-            Some(_) => content.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(text("That code expired.", cx))
-                    .child(
-                        ui::button("fresh", "Show a new command", Weight::Plain, cx).on_click(
-                            cx.listener(|shell, _, window, cx| shell.fresh_code(window, cx)),
-                        ),
-                    )
-                    .into_any_element(),
-            ),
-            None => {}
-        }
-        content.push(text("Works once, for 10 minutes.", cx).into_any_element());
-        content.push(busy("Waiting for it to join", cx));
-        content.push(match ssh {
-            Some(host) => text(
-                format!("Its link goes through ssh to {host}, while this device is awake. It uses your own keys, without asking for a password."),
-                cx,
-            )
-            .into_any_element(),
-            None => div()
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap(px(4.))
-                .child(text(format!("It needs to reach {gateway}, on the same network or a VPN like Tailscale."), cx))
-                .child(
-                    ui::button("ssh", "It can't, so connect it through SSH", Weight::Quiet, cx)
-                        .ml(px(-4.))
-                        .on_click(cx.listener(|shell, _, window, cx| shell.connect_through_ssh(window, cx))),
-                )
-                .into_any_element(),
-        });
-        content.push(
-            div()
-                .pt(px(12.))
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(text(
-                    "If you installed it by hand, it shows a code. Type that here instead.",
-                    cx,
+        let (is_app, is_stuck) = (*is_app, *is_stuck);
+        let kinds = [(false, "Run threads"), (true, "Just the app")];
+        let kinds =
+            kinds.map(|(to, name)| {
+                segment(name, name, is_app == to, cx).on_click(cx.listener(
+                    move |shell, _, _, cx| shell.change_adding(|is_app, _| *is_app = to, cx),
                 ))
-                .child(
+            });
+        let mut content = vec![div().flex().child(segments(kinds, cx)).into_any_element()];
+        if !is_app {
+            content.extend(self.group_of_new(cx));
+        }
+        let is_over = |code: &NewCode| code.expires_ms <= meh_client::now_ms();
+        match code {
+            None => content.push(busy("Getting a code", cx)),
+            Some(code) if is_over(code) => {
+                let fresh = ui::button("fresh", "Get a new one", Weight::Plain, cx)
+                    .on_click(cx.listener(|shell, _, window, cx| shell.fresh_code(window, cx)));
+                let line = div().flex().items_center().gap(px(10.));
+                let line = line.child(text("That code ran out.", cx)).child(fresh);
+                content.push(line.into_any_element());
+            }
+            Some(code) => {
+                let first = code.addresses.first().cloned().unwrap_or_default();
+                let (what, command) = if is_app {
+                    (
+                        "In meh there, choose “Another device”, then “It already has meh”, and paste this",
+                        client::invitation(&first, &code.code),
+                    )
+                } else {
+                    let address = ssh.as_ref().map_or(first, |_| "127.0.0.1".into());
+                    (
+                        "Run this on it, in any terminal",
+                        setup::join_command(&address, &code.code),
+                    )
+                };
+                content.push(
                     div()
                         .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(ui::label(what, cx))
+                        .child(self.command_box(command, cx))
+                        .into_any_element(),
+                );
+                let waits = match is_app {
+                    true => "Waiting for it to connect",
+                    false => "Waiting for it to join",
+                };
+                content.push(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .justify_between()
                         .gap(px(8.))
-                        .child(
-                            div()
-                                .w(px(180.))
-                                .child(Input::new(&setup.field).aria_label("Code it shows"))
-                                .children(names::spot("Code it shows")),
-                        )
-                        .child(
-                            ui::button("accept", "Let it join", Weight::Plain, cx).on_click(
-                                cx.listener(|shell, _, window, cx| shell.setup_next(window, cx)),
-                            ),
-                        ),
-                )
-                .into_any_element(),
-        );
-        content.push(self.foot(None, vec![], cx));
-        content
+                        .child(busy(waits, cx))
+                        .child(ui::quiet("Works once, for 10 minutes", cx))
+                        .into_any_element(),
+                );
+            }
+        }
+        if !is_app && is_stuck {
+            content.push(self.render_stuck(ssh.as_deref(), cx));
+        }
+        let stuck = (!is_app).then(|| {
+            let words = if is_stuck {
+                "Show less"
+            } else {
+                "It isn't joining"
+            };
+            ui::button("stuck", words, Weight::Quiet, cx)
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    shell.change_adding(|_, is_stuck| *is_stuck = !*is_stuck, cx)
+                }))
+                .into_any_element()
+        });
+        content.push(self.foot(stuck, vec![], cx));
+        (title, content)
+    }
+
+    fn change_adding(&mut self, change: impl FnOnce(&mut bool, &mut bool), cx: &mut Context<Self>) {
+        if let Some(Setup {
+            step: Step::Computer {
+                is_app, is_stuck, ..
+            },
+            trouble,
+            ..
+        }) = &mut self.setup
+        {
+            change(is_app, is_stuck);
+            *trouble = None;
+        }
+        cx.notify();
+    }
+
+    fn render_stuck(&self, ssh: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
+        let gateway = self.hub.read(cx).gateway_name();
+        let reach = Row::new(format!("It can't reach {gateway}"));
+        let reach = match ssh {
+            Some(host) => reach.detail(format!(
+                "Connected through SSH to {host}. Run the command above again."
+            )),
+            None => reach
+                .detail("Connect through SSH. That works while this computer is awake.")
+                .control(ui::button("ssh", "Use SSH", Weight::Plain, cx).on_click(
+                    cx.listener(|shell, _, window, cx| shell.connect_through_ssh(window, cx)),
+                )),
+        };
+        let field = self.setup.as_ref().map(|setup| {
+            div()
+                .w(px(104.))
+                .child(Input::new(&setup.field).aria_label("Code it shows"))
+                .children(names::spot("Code it shows"))
+        });
+        let accept = ui::button("accept", "Let it join", Weight::Plain, cx)
+            .on_click(cx.listener(|shell, _, window, cx| shell.setup_next(window, cx)));
+        let shows = Row::new("It shows a code").show_some(field).control(accept);
+        group([reach.render(cx), shows.render(cx)])
     }
 
     fn render_joined(
@@ -1376,20 +1446,18 @@ impl Shell {
         worker: DeviceId,
         agents: &Agents,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) -> (String, Vec<AnyElement>) {
         let hub = self.hub.read(cx);
         let name = hub.device_name(worker);
         let info = hub.index.workers.get(&worker).cloned().unwrap_or_default();
-        vec![
-            heading(format!("{name} joined")).into_any_element(),
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .children(self.agent_lines(worker, &info, agents, true, cx))
-                .into_any_element(),
-            self.foot(None, vec![self.next_button("Done", true, cx)], cx),
-        ]
+        let lines = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .children(self.agent_lines(worker, &info, agents, true, cx))
+            .into_any_element();
+        let foot = self.foot(None, vec![self.next_button("Done", true, cx)], cx);
+        (format!("{name} joined"), vec![lines, foot])
     }
 
     fn render_github(
@@ -1397,17 +1465,16 @@ impl Shell {
         worker: DeviceId,
         handoff: Option<&Handoff>,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) -> (String, Vec<AnyElement>) {
         let name = self.hub.read(cx).device_name(worker);
-        let mut content = vec![heading(format!("Sign in to GitHub on {name}")).into_any_element()];
         let failed = self.setup.as_ref().is_some_and(|s| s.trouble.is_some());
-        if handoff.is_none() && failed {
+        let content = if handoff.is_none() && failed {
             let again = self.next_button("Try again", true, cx);
-            content.push(self.foot(None, vec![again], cx));
+            vec![self.foot(None, vec![again], cx)]
         } else {
-            content.extend(self.render_handoff(handoff, cx));
-        }
-        content
+            self.render_handoff(handoff, cx)
+        };
+        (format!("Sign in to GitHub on {name}"), content)
     }
 
     pub fn command_box(&self, command: String, cx: &mut Context<Self>) -> AnyElement {

@@ -1,6 +1,5 @@
 use crate::{
     look::look,
-    settings::section,
     setup::text,
     shell::{At, Shell, heading},
     ui::{self, Weight},
@@ -64,6 +63,16 @@ impl Shell {
         );
         content
     }
+}
+
+fn section(name: &'static str, cx: &App) -> AnyElement {
+    div()
+        .pt(px(14.))
+        .text_size(px(15.))
+        .font_weight(FontWeight::BOLD)
+        .text_color(look(cx).text)
+        .child(name)
+        .into_any_element()
 }
 
 fn credit_row(it: &Credit, cx: &App) -> AnyElement {

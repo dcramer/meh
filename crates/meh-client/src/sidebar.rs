@@ -1,7 +1,7 @@
 use crate::{project_name, words};
 use meh_link::api::{Index, Listed};
 use meh_proto::{
-    id::{ConnectorId, ProfileId, ProjectId, ThreadId},
+    id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     thread::{Mark, Summary},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -205,6 +205,7 @@ pub enum Place {
     Settings(Page),
     Profile(ProfileId),
     Connector(ConnectorId),
+    Device(DeviceId),
     ProjectSettings(ProjectId),
 }
 
@@ -216,17 +217,15 @@ pub enum Page {
     Projects,
     Connectors,
     Devices,
-    GitHub,
 }
 
 impl Page {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 5] = [
         Self::General,
         Self::Profiles,
         Self::Projects,
         Self::Connectors,
         Self::Devices,
-        Self::GitHub,
     ];
 
     pub fn name(self) -> &'static str {
@@ -236,7 +235,6 @@ impl Page {
             Self::Projects => "Projects",
             Self::Connectors => "Connectors",
             Self::Devices => "Devices",
-            Self::GitHub => "GitHub",
         }
     }
 }
@@ -286,6 +284,11 @@ pub fn jump(index: &Index, typed: &str, now: u64) -> Vec<Found> {
     add(Place::NewThread, "New thread".into(), "");
     add(Place::AddProject, "Add a project".into(), "");
     add(Place::AddComputer, "Add a device".into(), "");
+    for &id in index.workers.keys() {
+        if let Some(device) = index.state.devices.get(&id) {
+            add(Place::Device(id), device.name.clone(), "Device");
+        }
+    }
     for (&id, connector) in &index.state.connectors {
         add(Place::Connector(id), connector.name.clone(), "Connector");
     }

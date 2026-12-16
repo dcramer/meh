@@ -159,6 +159,8 @@ pub struct WorkerInfo {
     pub disk_bytes: u64,
     pub update: Option<NewVersion>,
     #[serde(default)]
+    pub is_proving: bool,
+    #[serde(default)]
     pub branches: BTreeMap<ThreadId, String>,
     pub connectors: BTreeMap<ConnectorId, ConnectorUse>,
     pub machine: Option<String>,

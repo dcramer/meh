@@ -69,6 +69,10 @@ impl Hub {
         self.look_for_update(true, cx);
     }
 
+    pub fn check_for_update(&mut self, cx: &mut Context<Self>) {
+        self.look_for_update(false, cx);
+    }
+
     fn look_for_update(&mut self, asked: bool, cx: &mut Context<Self>) {
         let Some(updater) = self.updates.updater.clone() else {
             return;

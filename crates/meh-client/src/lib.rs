@@ -1,6 +1,7 @@
 pub mod browser;
 pub mod compose;
 pub mod connectors;
+pub mod devices;
 pub mod frames;
 pub mod licenses;
 pub mod limits;

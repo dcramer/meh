@@ -213,7 +213,16 @@ impl Daemon {
     }
 
     pub async fn proven(&self, trial: Option<&Trial>) -> String {
-        self.updates.prove(trial, &self.home).await
+        self.desk.set_info(|info| info.is_proving = trial.is_some());
+        let passed = async {
+            self.updates.proven().await;
+            self.desk.set_info(|info| info.is_proving = false);
+            std::future::pending().await
+        };
+        tokio::select! {
+            why = self.updates.prove(trial, &self.home) => why,
+            why = passed => why,
+        }
     }
 
     pub async fn stop(self) {

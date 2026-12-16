@@ -52,6 +52,7 @@ impl Shell {
                 let mut connectors = connectors::rows(index).into_iter();
                 connectors.any(|connector| connector.wants_sign_in.is_some())
             }
+            Page::Devices => self.a_device_needs_you(cx),
             _ => false,
         }
     }

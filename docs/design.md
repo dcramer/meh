@@ -1482,6 +1482,10 @@ with numbers of their own.
 - **Adding a profile** is a small dialog: pick the agent, then how to sign in, and that starts at once.
   Codex's own sign-in isn't offered any more, because the ChatGPT plan does the same for every device.
   Profiles that use it, and accounts found on a worker, still work.
+- **Each device has a page,** with its group, GitHub sign-in, tags, and the versions of meh and its
+  agents. The list says which are behind and why. There's no page for GitHub, and updates moved here
+  from General. A device doesn't say that an agent is too old for a model, because only a thread that
+  picks that model finds out.
 - **The queue** is in the log. A message sent while the agent works can be edited and removed until
   the agent takes it, in between two tool calls or when its turn ends. meh holds it until then,
   because neither agent gives one back. An agent that's only writing hears when it's done.

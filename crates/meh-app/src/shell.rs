@@ -29,7 +29,7 @@ use meh_link::api::{ThreadCommand, UsageReport};
 use meh_proto::{
     content::{Block, Data},
     event::EventKind,
-    id::{ConnectorId, ProfileId, ProjectId, ThreadId},
+    id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     profile::Model,
 };
 use serde_json::{Value, json};
@@ -45,6 +45,7 @@ pub enum At {
     Settings(Page),
     Profile(ProfileId),
     Connector(ConnectorId),
+    Device(DeviceId),
     Project(ProjectId),
     Credits,
     Licenses,
@@ -57,6 +58,7 @@ impl At {
             Self::Profile(_) => Some(Page::Profiles),
             Self::Project(_) => Some(Page::Projects),
             Self::Connector(_) => Some(Page::Connectors),
+            Self::Device(_) => Some(Page::Devices),
             Self::Credits | Self::Licenses => Some(Page::General),
             _ => None,
         }
@@ -339,7 +341,6 @@ impl Shell {
             self.setup_moved(step, window, cx);
         }
         self.settle(window, cx);
-        self.app_joined(cx);
         self.complete_start(window, cx);
         self.tell_page_names(cx);
         self.side_changed(window, cx);
@@ -437,6 +438,7 @@ impl Shell {
             }
             At::Profile(profile) => hub.index.state.profiles.contains_key(profile),
             At::Connector(id) => hub.index.state.connectors.contains_key(id),
+            At::Device(id) => hub.index.state.devices.contains_key(id),
             _ => true,
         });
         if let Some(at) = next {
@@ -905,6 +907,10 @@ impl Shell {
                     name.unwrap_or_default(),
                 ))
             }
+            At::Device(device) => Some((
+                vec!["Settings".into(), "Devices".into()],
+                hub.device_name(device),
+            )),
             At::Credits => Some((vec!["Settings".into()], "Credits".into())),
             At::Licenses => Some((vec!["Settings".into(), "Credits".into()], "Licenses".into())),
             At::Nothing => None,
@@ -1090,7 +1096,7 @@ impl Shell {
         if let notes::Note::Restarting { device, .. } = note {
             let now = ui::button("restart-now", "Update now", Weight::Quiet, cx);
             row = row.child(now.on_click(cx.listener(move |shell, _, window, cx| {
-                shell.update_computer(device, window, cx);
+                shell.update_devices(vec![device], window, cx);
             })));
         }
         if let notes::Note::Archived { day, .. } = note {

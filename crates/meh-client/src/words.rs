@@ -1,5 +1,5 @@
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
-use meh_link::{api::NewVersion, shared::Profile};
+use meh_link::shared::Profile;
 use meh_proto::{
     event::ModelChoice,
     profile::{Account, Harness, Model},
@@ -49,19 +49,6 @@ pub fn ago(ms: u64, now: u64) -> String {
         days @ 2..=6 => format!("{days} days ago"),
         7..=13 => "last week".into(),
         _ => local(ms).strftime("%-d %B").to_string(),
-    }
-}
-
-pub fn new_version(update: &NewVersion, is_automatic: bool, now: u64) -> String {
-    let version = &update.version;
-    match (&update.problem, update.by_ms) {
-        (Some(problem), _) => format!("Version {version} is out, but: {problem}."),
-        (None, Some(by)) => format!(
-            "Version {version} starts when no turn is running, or by {}.",
-            when(by, now)
-        ),
-        (None, None) if is_automatic => format!("Version {version} is on its way."),
-        (None, None) => format!("Version {version} is out."),
     }
 }
 
@@ -463,32 +450,6 @@ mod tests {
         assert_eq!(
             Room::of(&profile, &readings, NOW).say(NOW),
             "90% of week left"
-        );
-    }
-
-    #[test]
-    fn a_computers_new_version_says_what_it_waits_for() {
-        let update = |by_ms, problem: Option<&str>| NewVersion {
-            version: "0.4.3".into(),
-            by_ms,
-            problem: problem.map(str::to_owned),
-        };
-        let say = |update, is_automatic| new_version(&update, is_automatic, NOW);
-        assert_eq!(say(update(None, None), false), "Version 0.4.3 is out.");
-        assert_eq!(
-            say(update(None, None), true),
-            "Version 0.4.3 is on its way."
-        );
-        assert_eq!(
-            say(update(Some(NOW), None), true),
-            format!(
-                "Version 0.4.3 starts when no turn is running, or by {}.",
-                clock(NOW)
-            )
-        );
-        assert_eq!(
-            say(update(None, Some("no network")), true),
-            "Version 0.4.3 is out, but: no network."
         );
     }
 

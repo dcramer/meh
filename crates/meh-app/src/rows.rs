@@ -154,6 +154,21 @@ impl Row {
                 .justify_center()
                 .child(lead)
         });
+        let ends = if self.is_a_thing && !self.ends.is_empty() {
+            let together = div()
+                .ml_auto()
+                .max_w_full()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_end()
+                .gap_x(px(16.))
+                .gap_y(px(8.))
+                .children(self.ends);
+            vec![together.into_any_element()]
+        } else {
+            self.ends
+        };
         let opens = self.opens.is_some();
         let parts = div()
             .flex_1()
@@ -165,7 +180,7 @@ impl Row {
             .gap_y(px(8.))
             .children(lead)
             .child(words)
-            .children(self.ends);
+            .children(ends);
         let row = panel(cx)
             .flex_nowrap()
             .min_h(px(if self.is_a_thing { 60. } else { 52. }))

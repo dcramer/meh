@@ -265,6 +265,10 @@ fn find_code(text: &str) -> Option<String> {
 }
 
 fn find_complaint(text: &str) -> Option<String> {
+    if let Some((_, after)) = text.rsplit_once("error connecting to ") {
+        let host = after.split_whitespace().next()?;
+        return Some(format!("Couldn't reach {host}"));
+    }
     let starts = [
         "Couldn't log in: ",
         "Error logging in",
@@ -291,6 +295,15 @@ mod tests {
             Some("https://a.dev/longer/path")
         );
         assert_eq!(find_link("nothing here"), None);
+    }
+
+    #[test]
+    fn being_offline_is_a_complaint_too() {
+        let said = "\nerror connecting to github.com\ncheck your internet connection or https://githubstatus.com\n";
+        assert_eq!(
+            find_complaint(said).as_deref(),
+            Some("Couldn't reach github.com")
+        );
     }
 
     #[test]
