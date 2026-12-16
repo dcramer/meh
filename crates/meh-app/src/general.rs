@@ -218,11 +218,6 @@ impl Shell {
         if meh_telemetry::is_on() {
             content.push(self.render_test(cx));
         }
-        content.extend(
-            self.reporting_elsewhere(cx)
-                .into_iter()
-                .map(|words| ui::quiet(words, cx).into_any_element()),
-        );
         content
     }
 
@@ -338,18 +333,6 @@ impl Shell {
         cx.notify();
     }
 
-    fn reporting_elsewhere(&self, cx: &App) -> Vec<String> {
-        let hub = self.hub.read(cx);
-        let app = meh_telemetry::own_place().map(|place| ("This app".to_owned(), place));
-        let workers = hub.index.workers.iter().filter_map(|(&worker, info)| {
-            Some((hub.device_name(worker), info.reports_to.clone()?))
-        });
-        app.into_iter()
-            .chain(workers)
-            .map(|(who, place)| says_where_it_reports(&who, &place))
-            .collect()
-    }
-
     fn render_about(&self, cx: &mut Context<Self>) -> [AnyElement; 5] {
         let credits = ui::button("credits", "Credits and licenses", Weight::Plain, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.go(At::Credits, window, cx)));
@@ -415,13 +398,6 @@ fn anonymized_to_meh(now: &Diagnostics) -> Diagnostics {
     }
 }
 
-fn says_where_it_reports(who: &str, place: &str) -> String {
-    match place {
-        "nowhere" => format!("{who} has its own setting, so it reports nowhere."),
-        _ => format!("{who} has its own setting, so it reports to {place}."),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -448,17 +424,5 @@ mod tests {
     fn meh_never_gets_full_details() {
         let to = anonymized_to_meh(&everything_to_your_own_sentry());
         assert_eq!((to.share, to.dsn, to.full), (Some(true), None, false));
-    }
-
-    #[test]
-    fn names_a_computer_that_reports_somewhere_else() {
-        assert_eq!(
-            says_where_it_reports("linux-02", "o48211.ingest.sentry.io"),
-            "linux-02 has its own setting, so it reports to o48211.ingest.sentry.io."
-        );
-        assert_eq!(
-            says_where_it_reports("This app", "nowhere"),
-            "This app has its own setting, so it reports nowhere."
-        );
     }
 }

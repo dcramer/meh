@@ -1,4 +1,4 @@
-use crate::{Environment, Receiver, Setting, clean};
+use crate::{Receiver, Setting, clean};
 use sentry::{Envelope, Transport, types::Dsn};
 use serde_json::Value;
 use std::{
@@ -10,9 +10,8 @@ static OUTBOX: OnceLock<Arc<Outbox>> = OnceLock::new();
 
 pub(crate) const NOWHERE: &str = "https://meh@localhost/0";
 
+#[derive(Default)]
 pub(crate) struct Outbox {
-    environment: Environment,
-    saved: Option<String>,
     to: RwLock<Option<To>>,
 }
 
@@ -25,12 +24,6 @@ pub fn follow(setting: &Setting) {
     if let Some(outbox) = OUTBOX.get() {
         outbox.follow(setting);
     }
-}
-
-pub fn own_place() -> Option<String> {
-    let outbox = OUTBOX.get()?;
-    let own = outbox.environment.own(outbox.saved.as_deref())?;
-    Some(own.map_or_else(|| "nowhere".to_owned(), |receiver| receiver.place()))
 }
 
 pub fn is_on() -> bool {
@@ -51,19 +44,14 @@ pub(crate) fn receiver() -> Option<Receiver> {
 }
 
 impl Outbox {
-    pub fn open(environment: Environment, saved: Option<&str>) -> Arc<Self> {
-        let outbox = Arc::new(Self {
-            environment,
-            saved: saved.map(str::to_owned),
-            to: RwLock::default(),
-        });
-        outbox.follow(&Setting::default());
+    pub fn open() -> Arc<Self> {
+        let outbox = Arc::<Self>::default();
         let _ = OUTBOX.set(outbox.clone());
         outbox
     }
 
     fn follow(&self, setting: &Setting) {
-        let receiver = self.environment.receiver(self.saved.as_deref(), setting);
+        let receiver = setting.receiver();
         let Ok(mut to) = self.to.write() else { return };
         if to.as_ref().map(|to| &to.receiver) == receiver.as_ref() {
             return;
@@ -118,7 +106,7 @@ fn repacked(envelope: &Envelope, receiver: &Receiver) -> Option<Vec<u8>> {
         let body: Value = serde_json::from_str(body).ok()?;
         let kind = head["type"].as_str()?.to_owned();
         let body = if receiver.is_full() {
-            if kind == "log" && !receiver.is_here() {
+            if kind == "log" {
                 continue;
             }
             let mut body = body;
@@ -219,7 +207,7 @@ mod tests {
             dsn: Some("https://key@example.com/7".into()),
             full,
         };
-        Environment::nothing().receiver(None, &setting).unwrap()
+        setting.receiver().unwrap()
     }
 
     #[test]
@@ -247,11 +235,7 @@ mod tests {
 
     #[test]
     fn saying_no_stops_it_at_once_and_yes_starts_it() {
-        let outbox = Outbox {
-            environment: Environment::nothing(),
-            saved: None,
-            to: RwLock::default(),
-        };
+        let outbox = Outbox::default();
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let on = || outbox.to.read().unwrap().is_some();
         let mut setting = Setting {

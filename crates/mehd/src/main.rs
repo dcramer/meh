@@ -1,4 +1,3 @@
-use meh_telemetry::Environment;
 use mehd::{
     cli::{self, Begin, Run},
     config::{self, Config},
@@ -15,7 +14,6 @@ fn main() -> ExitCode {
         Begin::Service(asked) => asked,
         Begin::Done(code) => return code,
     };
-    let environment = unsafe { Environment::take() };
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -26,7 +24,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(run(asked, environment)) {
+    match runtime.block_on(run(asked)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("mehd: {error}");
@@ -35,10 +33,7 @@ fn main() -> ExitCode {
     }
 }
 
-async fn run(
-    run: Run,
-    environment: Environment,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let (mut terminate, mut interrupt) = (
         signal(SignalKind::terminate())?,
         signal(SignalKind::interrupt())?,
@@ -48,11 +43,10 @@ async fn run(
     let home = config::home();
     let trial = Trial::resume(&home);
     let started = Config::load(&home);
-    let saved = started.as_ref().ok().and_then(|it| it.sentry_dsn.clone());
-    let telemetry = meh_telemetry::start("mehd", &environment, saved.as_deref());
+    let telemetry = meh_telemetry::start("mehd");
     let go_back = |why: &str| {
         let trial = trial.as_ref()?;
-        Some(update::go_back(trial, &home, &own, &environment, why))
+        Some(update::go_back(trial, &home, &own, why))
     };
     if let Some(why) = trial.as_ref().and_then(Trial::is_hopeless)
         && let Some(error) = go_back(&why)
@@ -81,7 +75,7 @@ async fn run(
             tracing::error!("exception.message" = %error, "couldn't start");
             if moving::give_up(&home).await {
                 drop(telemetry);
-                return Err(update::start_over(&own, &environment).into());
+                return Err(update::start_over(&own).into());
             }
             return Err(error);
         }
@@ -110,11 +104,11 @@ async fn run(
         Next::Update(ready) => {
             tracing::info!("starting again as {}", ready.version);
             drop(telemetry);
-            Err(update::become_new(&ready, &home, &own, &environment).into())
+            Err(update::become_new(&ready, &home, &own).into())
         }
         Next::Again => {
             drop(telemetry);
-            Err(update::start_over(&own, &environment).into())
+            Err(update::start_over(&own).into())
         }
         Next::GoBack(why) => match go_back(&why) {
             Some(error) => Err(error.into()),

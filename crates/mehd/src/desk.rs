@@ -163,7 +163,6 @@ impl Desk {
             release: env!("CARGO_PKG_VERSION").to_owned(),
             system: std::env::consts::OS.to_owned(),
             tags: tags::automatic(),
-            reports_to: meh_telemetry::own_place(),
             ..WorkerInfo::default()
         };
         let (state, checkouts) = (State::default(), worker.setting("checkouts")?);

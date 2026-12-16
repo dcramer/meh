@@ -155,7 +155,6 @@ pub struct WorkerInfo {
     pub problems: Vec<String>,
     pub stale: BTreeSet<ThreadId>,
     pub disk_bytes: u64,
-    pub reports_to: Option<String>,
     pub update: Option<NewVersion>,
     #[serde(default)]
     pub branches: BTreeMap<ThreadId, String>,

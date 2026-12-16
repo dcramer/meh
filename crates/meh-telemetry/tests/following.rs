@@ -1,4 +1,4 @@
-use meh_telemetry::{Environment, Setting, follow, start, test};
+use meh_telemetry::{Setting, follow, start, test};
 use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -40,9 +40,8 @@ fn go_wrong() {
 }
 
 #[test]
-fn a_computer_follows_the_setting_without_starting_again() {
-    let environment = unsafe { Environment::take() };
-    let _telemetry = start("mehd", &environment, None);
+fn a_device_follows_the_setting_without_starting_again() {
+    let _telemetry = start("mehd");
     let (port, told) = receiver();
     let heard = |wait| told.recv_timeout(Duration::from_millis(wait)).ok();
     let mut setting = Setting {

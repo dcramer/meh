@@ -7,7 +7,6 @@ use meh_link::{
     api::NewVersion,
     release::{Feed, KEY, LOOK, ReleaseError, Version},
 };
-use meh_telemetry::Environment;
 use std::{
     io,
     os::unix::{fs::PermissionsExt, process::CommandExt},
@@ -229,7 +228,7 @@ impl Updates {
     }
 }
 
-pub fn become_new(ready: &Ready, home: &Home, own: &Path, given: &Environment) -> io::Error {
+pub fn become_new(ready: &Ready, home: &Home, own: &Path) -> io::Error {
     let replaced = trial::begin(home, own, ready.version)
         .and_then(|()| trial::replace(&ready.program, own))
         .and_then(|()| std::fs::remove_file(&ready.program));
@@ -239,25 +238,19 @@ pub fn become_new(ready: &Ready, home: &Home, own: &Path, given: &Environment) -
             format!("couldn't replace {}: {error}", own.display()),
         );
     }
-    start_over(own, given)
+    start_over(own)
 }
 
-pub fn go_back(
-    trial: &Trial,
-    home: &Home,
-    own: &Path,
-    given: &Environment,
-    why: &str,
-) -> io::Error {
+pub fn go_back(trial: &Trial, home: &Home, own: &Path, why: &str) -> io::Error {
     tracing::error!("exception.message" = why, "the new version doesn't work");
     if let Err(error) = trial.give_up(home, own, why) {
         return error;
     }
-    start_over(own, given)
+    start_over(own)
 }
 
-pub fn start_over(own: &Path, given: &Environment) -> io::Error {
-    std::process::Command::new(own).envs(given.taken()).exec()
+pub fn start_over(own: &Path) -> io::Error {
+    std::process::Command::new(own).exec()
 }
 
 pub fn can_replace(own: &Path) -> bool {

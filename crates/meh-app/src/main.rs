@@ -190,7 +190,6 @@ fn main() {
         println!(concat!("meh ", env!("CARGO_PKG_VERSION")));
         return;
     }
-    let environment = unsafe { meh_telemetry::Environment::take() };
     #[cfg(target_os = "linux")]
     unsafe {
         std::env::remove_var("WAYLAND_DISPLAY");
@@ -204,7 +203,7 @@ fn main() {
         let data = std::path::Path::new(&data).join("meh/web");
         unsafe { std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", data) };
     }
-    let telemetry = meh_telemetry::start("meh-app", &environment, None);
+    let telemetry = meh_telemetry::start("meh-app");
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(|cx| {

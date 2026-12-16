@@ -22,8 +22,6 @@ pub struct Config {
     pub name: String,
     #[serde(default)]
     pub role: Role,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sentry_dsn: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -95,7 +93,6 @@ impl Config {
                     device,
                     name: host_name(),
                     role: Role::default(),
-                    sentry_dsn: None,
                 };
                 config.save(home)?;
                 Ok(config)

@@ -1,6 +1,6 @@
 [package]
 name = "meh-telemetry"
-description = "Errors, traces, logs and metrics, sent to Sentry or to `sentry local`"
+description = "Errors, traces, logs and metrics, sent to Sentry"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

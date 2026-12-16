@@ -7,15 +7,15 @@ pub mod testing;
 mod trace;
 
 pub use clean::{set_names, without_keys};
-pub use outbox::{content, follow, is_on, own_place, test};
-pub use receiver::{Environment, Receiver, Setting, is_built_in, is_dsn};
+pub use outbox::{content, follow, is_on, test};
+pub use receiver::{Receiver, Setting, is_built_in, is_dsn};
 pub use trace::{exited, failed, here, process, resume, timed};
 
 use outbox::Outbox;
 use sentry::protocol::{AppContext, Context, Event};
 use sentry::{
     ClientOptions, SessionMode,
-    integrations::tracing::{BreadcrumbLayer, ErrorLayer, LogLayer, SpanLayer},
+    integrations::tracing::{BreadcrumbLayer, ErrorLayer, SpanLayer},
 };
 use std::{io::IsTerminal, sync::Arc, time::Duration};
 use tracing::level_filters::LevelFilter;
@@ -34,12 +34,14 @@ pub(crate) const RELEASE: &str = concat!("meh@", env!("CARGO_PKG_VERSION"));
 #[must_use]
 pub struct Telemetry(#[expect(dead_code)] sentry::ClientInitGuard);
 
-pub fn start(service: &'static str, environment: &Environment, saved: Option<&str>) -> Telemetry {
-    let level = environment.level;
+pub fn start(service: &'static str) -> Telemetry {
+    let level = std::env::var("MEH_LOG").ok();
+    let level = level.and_then(|level| level.parse().ok());
+    let level = level.unwrap_or(LevelFilter::INFO);
     outbox::began();
     set_names([]);
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    let guard = sentry::init(options(Outbox::open(environment.clone(), saved)));
+    let guard = sentry::init(options(Outbox::open()));
     sentry::configure_scope(|scope| {
         scope.set_tag("service.name", service);
         scope.set_tag("service.version", env!("CARGO_PKG_VERSION"));
@@ -57,7 +59,6 @@ pub fn start(service: &'static str, environment: &Environment, saved: Option<&st
         .with_filter(meh(level).with_target(OTHERS, level));
     let reporting = SpanLayer::new()
         .with_filter(meh(LevelFilter::INFO))
-        .and_then(LogLayer::new().with_filter(meh(LevelFilter::INFO)))
         .and_then(BreadcrumbLayer::new().with_filter(meh(LevelFilter::INFO)))
         .and_then(ErrorLayer::new().with_filter(LevelFilter::ERROR));
     let _ = tracing_subscriber::registry()
@@ -88,7 +89,6 @@ fn options(outbox: Arc<Outbox>) -> ClientOptions {
         })
         .before_send(|event| is_on().then(|| since_when(exception::found(event))))
         .before_breadcrumb(|crumb| content().then_some(crumb))
-        .before_send_log(|log| content().then_some(log))
 }
 
 fn since_when(mut event: Event<'static>) -> Event<'static> {

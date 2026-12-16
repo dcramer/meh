@@ -266,17 +266,11 @@ pub async fn status(out: Out) -> Result<()> {
         let what = updates::say(update, is_automatic.unwrap_or(true), now_ms());
         out.say(format!("{what}. To start it now, run: meh update"));
     }
-    if let Some(address) = &info.reports_to {
-        out.say(format!(
-            "It reports about meh to {address}, its own setting."
-        ));
-    }
     for problem in &info.problems {
         out.say(format!("Problem: {problem}"));
     }
     status["update"] = json!(info.update);
     status["automatic_updates"] = json!(is_automatic);
-    status["reports_to"] = json!(info.reports_to);
     status["problems"] = json!(info.problems);
     if let Some(status) = status.as_object_mut() {
         status.remove("agents");

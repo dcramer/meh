@@ -47,9 +47,7 @@ impl Computer {
             .env("MEH_HOME", &self.home)
             .env("HOME", &self.home)
             .env("MEH_AGENTS", self.home.join("none"))
-            .env("MEH_NODE", self.home.join("none/node"))
-            .env_remove("SENTRY_SPOTLIGHT")
-            .env_remove("MEH_SENTRY_DSN");
+            .env("MEH_NODE", self.home.join("none/node"));
         command
     }
 
