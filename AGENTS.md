@@ -23,8 +23,12 @@
 
 ## Git
 - Commit to `main`, one finished slice at a time. `type(scope): Subject`, then why.
+- Test everything that uses what you changed, not only its own crate, and join the commit to it:
+  `./dev test --staged && git commit …`.
 - Other sessions work in this folder too. Commit only your own files, by path, and leave
   changes you didn't make.
+- An agent that writes code while you do too gets its own worktree. In one folder, finish and
+  commit a slice before starting another in the same files.
 - Ask before each push. Pushing `main` publishes `web/site` to meh.tools.
 - Never push a tag, run the Release workflow or publish a release unless asked to.
 
@@ -41,6 +45,8 @@
 - Changing what `meh` does also changes its page in `web/site/src/content/docs/docs`.
 - Working notes and checklists don't go in `docs/`.
 - Before calling a screen done, look at it in the states people meet it in.
+- Before docs or the app say what happens, or what can't be done, find it in the code or the real
+  program. If that takes someone's permission, ask at the start, not the end.
 
 ## References
 | Need | File |
