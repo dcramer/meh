@@ -66,7 +66,12 @@ export class Scroll {
     return bottom <= start || (top < start && node.matches(".turn"));
   }
 
-  keep(node: Element, change: () => void) {
+  keep(node: Element, change: () => void, isGrowing = false) {
+    if (isGrowing && this.#following) {
+      change();
+      this.settle();
+      return this.#reader.moved();
+    }
     const { top } = node.getBoundingClientRect();
     change();
     this.#anchor = { node, top };

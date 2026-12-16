@@ -12,8 +12,10 @@ const half = "The limiter works, with **one catch**: behind the proxy every requ
 
 const SHOTS: { name: string; scene: string; height: number; do?: string; inset?: number }[] = [
   { name: "running", scene: "running", height: 760, do: `meh.live({ live: "thinking" })` },
-  { name: "streaming", scene: "running", height: 860, do: `meh.live(${JSON.stringify({ live: "text", message: "live1", append: half })})` },
-  { name: "folded", scene: "finished", height: 900 },
+  { name: "watching", scene: "running", height: 860, do: `${press("Show work")} meh.live(${JSON.stringify({ live: "text", message: "live1", append: half })})` },
+  { name: "delegated", scene: "delegated", height: 760 },
+  { name: "quiet", scene: "quiet", height: 560 },
+  { name: "finished", scene: "finished", height: 900 },
   { name: "opened", scene: "finished", height: 1000, do: press("Show work") },
   { name: "steps", scene: "failure", height: 1100, do: `${press("Show work")} document.querySelectorAll(".step-line").forEach((b) => b.click()); document.querySelectorAll(".steps .step-line").forEach((b) => b.click())` },
   { name: "question", scene: "question", height: 760 },

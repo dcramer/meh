@@ -62,6 +62,9 @@ type Result<T> = std::result::Result<T, WorkerError>;
 
 const MOST_WAKES: u32 = 3;
 const MOST_WAITS: usize = 8;
+const NOTHING_FOR_YOU: &str = "Nothing for you.";
+const NOBODY_ASKED: &str = "The person didn't ask for this turn. If there's nothing in it for them, \
+                            end with only \"Nothing for you.\"";
 
 #[derive(Clone, Debug)]
 pub enum Update {
@@ -344,6 +347,19 @@ impl Worker {
 
     pub fn last_message(&self, thread: ThreadId) -> Result<Option<String>> {
         Ok(self.shared.store.lock().unwrap().last_message(thread)?)
+    }
+
+    pub fn had_nothing_for_you(&self, thread: ThreadId) -> Result<bool> {
+        let store = self.shared.store.lock().unwrap();
+        if store.local(thread)?.wakes == 0 {
+            return Ok(false);
+        }
+        let said = store.last_answer(thread)?;
+        let letters = |text: &str| {
+            text.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase()
+        };
+        Ok(said.is_none_or(|said| letters(&said) == letters(NOTHING_FOR_YOU)))
     }
 
     pub fn turns(&self, thread: ThreadId) -> Result<Vec<(u64, Usage)>> {
@@ -1132,7 +1148,10 @@ impl Actor {
         }
         let nudge = self.local.nudge.take();
         let content = match (&queued, nudge) {
-            (None, nudge) => nudge.iter().map(Block::text).collect(),
+            (None, nudge) => nudge
+                .map(|news| Block::text(self.with_a_quiet_end(news)))
+                .into_iter()
+                .collect(),
             (Some(queued), nudge) => {
                 self.local.notes.extend(nudge);
                 queued.content.clone()
@@ -1442,6 +1461,13 @@ impl Actor {
             self.save();
         }
         self.deliver().await;
+    }
+
+    fn with_a_quiet_end(&self, news: String) -> String {
+        if self.local.wakes == 0 || self.summary.parent.is_some() {
+            return news;
+        }
+        format!("{news}\n\n{NOBODY_ASKED}")
     }
 
     fn nudge(&mut self, text: String) {
@@ -1892,10 +1918,8 @@ mod tests {
         bench.tell(thread, "two").await;
         bench.started().await;
         let heard = bench.fake.heard();
-        assert_eq!(
-            heard[..4],
-            ["send one", "send fix 1", "send fix 2", "send fix 3"]
-        );
+        let fixes = [1, 2, 3].map(|n| format!("send fix {n}\n\n{NOBODY_ASKED}"));
+        assert_eq!(heard[1..4], fixes);
         assert_eq!(heard[4], "send two+<meh-note>\nfix 4\n</meh-note>");
     }
 
@@ -2046,7 +2070,7 @@ mod tests {
         bench.started().await;
         let heard = bench.fake.heard();
         assert_eq!(heard.len(), 2);
-        assert!(heard[1].ends_with("+a came\n\nb came"), "{heard:?}");
+        assert!(heard[1].contains("+a came\n\nb came\n\n"), "{heard:?}");
         assert!(heard[1].contains("wait for c anymore"), "{heard:?}");
         assert_eq!(bench.worker.summary(thread).unwrap().waits, []);
     }
@@ -2150,7 +2174,7 @@ mod tests {
         bench.worker.signed_in(BTreeSet::from([ProfileId::new(9)]));
         bench.worker.signed_in(BTreeSet::from([profile]));
         bench.started().await;
-        assert_eq!(bench.fake.heard()[1], "send news");
+        assert!(bench.fake.heard()[1].starts_with("send news"));
         assert_eq!(bench.worker.summary(thread).unwrap().sign_in, None);
         assert_eq!(bench.fake.0.lock().unwrap().launches.len(), 2);
     }
@@ -2524,7 +2548,42 @@ mod tests {
         bench.worker.wake(thread, failed).await.unwrap();
         bench.started().await;
         let expected = "send <meh-note>\nBoth checks passed.\n</meh-note>+Checks failed: test.";
-        assert_eq!(bench.fake.heard()[1], expected);
+        assert!(bench.fake.heard()[1].starts_with(expected));
+    }
+
+    #[tokio::test]
+    async fn a_turn_nobody_asked_for_may_end_without_a_reply() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        let is_over = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });
+        let say = |text: &str| EventKind::AgentMessage {
+            id: MessageId::new(1),
+            content: vec![Block::text(text)],
+        };
+        let nothing = |bench: &Bench| bench.worker.had_nothing_for_you(thread).unwrap();
+        bench.fake.say(say(NOTHING_FOR_YOU));
+        bench.fake.say(finished(TurnEnd::Finished));
+        bench.until(is_over).await;
+        assert!(!nothing(&bench), "you asked for this one");
+        assert_eq!(bench.fake.heard(), ["send one"]);
+
+        for (said, is_nothing) in [
+            (None, true),
+            (Some("**Nothing for you**"), true),
+            (Some("It's merged."), false),
+        ] {
+            bench.worker.wake(thread, "news".into()).await.unwrap();
+            bench.started().await;
+            let heard = bench.fake.heard().pop().unwrap();
+            assert_eq!(heard, format!("send news\n\n{NOBODY_ASKED}"));
+            if let Some(said) = said {
+                bench.fake.say(say(said));
+            }
+            bench.fake.say(finished(TurnEnd::Finished));
+            bench.until(is_over).await;
+            assert_eq!(nothing(&bench), is_nothing, "{said:?}");
+        }
     }
 
     #[tokio::test]

@@ -1465,8 +1465,14 @@ with numbers of their own.
   because neither agent gives one back. An agent that's only writing hears when it's done.
 - **Asking and waiting** end a turn instead of holding it. `ask_user` returns at once, and `wait`
   takes the place of `thread_wait`. A pull request's news comes from what mehd already asks GitHub
-  every 20 seconds.
+  once a minute.
 - **Checks** that don't show up within 90 seconds count as none.
+- **Replies** are the conversation. Where the overview has two sets of rules, for replies (RP) and for
+  the transcript (TR), replies decide what you see first, and the transcript is what **Show work**
+  opens. So a running turn's work is closed too (this replaces TR3 and TR4).
+- **A turn with nothing for you** ends with the words “Nothing for you.”, which meh asks for when it
+  wakes a thread. `mehd` then skips the notification, and the page shows its one line instead. A
+  subthread isn't asked, because its last message goes to its parent.
 - **Agents** are yours first (this replaces ON8). mehd runs the one on the device, and gets its own
   from npm only where that's missing or too old. npm's key is built in, so if npm ever changes it,
   meh's copies stay as they are until a release has the new one.

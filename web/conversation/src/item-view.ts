@@ -2,7 +2,7 @@ import type { AppFrames } from "./app-frame.ts";
 import type { Names } from "./bridge.ts";
 import { drawCard } from "./cards.ts";
 import { type IconName, el, patch, setIcon } from "./dom.ts";
-import type { Item, ItemOf, Picture, Turn } from "./items.ts";
+import { type Item, type ItemOf, type Picture, type Turn, needsFix } from "./items.ts";
 import { type Send, drawSaid } from "./markdown-view.ts";
 import type { PullRequest } from "./proto.ts";
 import { clock, clockOn, fully } from "./time.ts";
@@ -16,7 +16,7 @@ export interface ViewContext {
   readonly agent: string;
   readonly mood: words.Mood;
   opened: Set<string>;
-  keep(node: Element, change: () => void): void;
+  keep(node: Element, change: () => void, isGrowing?: boolean): void;
   look(pictures: Picture[], at: number, from: HTMLElement): void;
 }
 
@@ -77,8 +77,7 @@ export class LineView implements ItemView {
     switch (item.is) {
       case "subthread": {
         const open = el("button", { class: "link", title: "Open this subthread", onclick: () => send({ call: "openPanel", name: "thread", detail: item.thread }) }, item.title);
-        const finished = item.summary === null ? [] : [" It finished. ", ...drawSaid(item.summary, send)];
-        return ["subthread", "Started a subthread, ", open, ".", ...finished];
+        return ["subthread", "Started a subthread, ", open, item.finished ? ". It finished." : ". It's running."];
       }
       case "pause": {
         const said = words.paused(item, words.profileName(names, profile), now);
@@ -90,7 +89,7 @@ export class LineView implements ItemView {
       case "pr": {
         const said = drawNumbered(item.note || words.pullRequest(item.pr), item.pr, send);
         const mark = /^Checks failed/.test(item.note) ? "failed" : item.pr.state === "merged" ? "done" : "pull";
-        return [mark, ...said, ...(item.canAct && words.needsFix(item.pr) ? [" ", this.#fix(item.seq, agent)] : [])];
+        return [mark, ...said, ...(item.canAct && needsFix(item.pr) ? [" ", this.#fix(item.seq, agent)] : [])];
       }
       case "model":
         return ["model", words.modelChanged(item.choice, names)];

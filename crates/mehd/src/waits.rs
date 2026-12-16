@@ -211,7 +211,7 @@ impl Desk {
                 over_review(&self.known_pr(thread)?, &old.ok()??).map(same)
             }
             Awaited::Time => {
-                let said = format!("{} are over.", capital(&wait.text));
+                let said = format!("{} passed.", capital(&wait.text));
                 (now >= wait.until_ms).then(|| same(said))
             }
             Awaited::Unknown => None,

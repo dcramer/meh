@@ -1,6 +1,6 @@
 import type { Call } from "./bridge.ts";
 import { patchInto, el, grows, patch } from "./dom.ts";
-import { type Inline, type Md, type Options, type Target, inline, parse, withoutHalfTyped } from "./markdown.ts";
+import { type Inline, type Md, type Options, type Target, inline, parse } from "./markdown.ts";
 import { whose } from "./place.ts";
 
 export type Send = (call: Call) => void;
@@ -23,8 +23,9 @@ export class MarkdownView {
     if (!text.startsWith(this.#text.slice(0, this.#settled.at))) this.#settled = { at: 0, blocks: 0 };
     this.#text = text;
     const { at, blocks: first } = this.#settled;
-    const rest = live ? withoutHalfTyped(text.slice(at)) : text.slice(at);
-    const blocks = parse(rest, this.#options);
+    const rest = text.slice(at);
+    const all = parse(rest, this.#options);
+    const blocks = live ? all.slice(0, -1) : all;
     blocks.forEach((block, i) => {
       if (this.#raw[first + i] === block.raw) return;
       this.#raw[first + i] = block.raw;
@@ -35,8 +36,8 @@ export class MarkdownView {
     });
     this.#raw.length = first + blocks.length;
     while (this.el.children.length > this.#raw.length) this.el.lastElementChild!.remove();
-    const last = blocks.at(-2);
-    if (last && live) this.#settled = { at: at + offset(rest, last.line), blocks: first + blocks.length - 2 };
+    const going = all.at(-1);
+    if (going && live) this.#settled = { at: at + offset(rest, going.line), blocks: first + blocks.length };
   }
 }
 

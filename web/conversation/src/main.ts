@@ -10,7 +10,7 @@ import type { Event, Id, Summary } from "./proto.ts";
 import { Scroll } from "./scroll.ts";
 import { Tray } from "./tray.ts";
 import { Turns } from "./turns.ts";
-import { Conversation, inUse } from "./view.ts";
+import { Conversation } from "./view.ts";
 import { Viewer } from "./viewer.ts";
 import { Waits } from "./waits.ts";
 import { type Mood, agentName, stateLine } from "./words.ts";
@@ -92,7 +92,7 @@ const conversation = new Conversation({
   get agent() {
     return agentName(names, summary?.profile ?? "");
   },
-  keep: (node, change) => scroll.keep(node, change),
+  keep: (node, change, isGrowing) => scroll.keep(node, change, isGrowing),
   look: (pictures, at, from) => viewer.look(pictures, at, from),
 });
 
@@ -141,7 +141,7 @@ function drawNow() {
   cancelAnimationFrame(drawing);
   drawing = 0;
   if (!summary) return;
-  conversation.update(isReading);
+  conversation.update();
   drawAside();
   drawState();
   askForMissing();
@@ -149,13 +149,6 @@ function drawNow() {
   fill();
   showLatest();
   keepTime();
-}
-
-function isReading(node: Element): boolean {
-  if (inUse(node)) return true;
-  if (scroll.following) return false;
-  const [at, seen] = [node.getBoundingClientRect(), box.getBoundingClientRect()];
-  return at.bottom > seen.top && at.top < seen.bottom;
 }
 
 let drawnAside = "";

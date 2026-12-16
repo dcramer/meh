@@ -36,59 +36,6 @@ export function parse(source: string, options: Options = {}): Md[] {
   return blocks(source.replace(/\r\n?/g, "\n").split("\n"), options, 0);
 }
 
-const LONGEST_HELD_BACK = 240;
-const ONLY_MARKS = /^\s*(?:[-*_#>`~+=|\s]{1,8}|\d{1,9}[.)]?\s*)$/;
-
-export function withoutHalfTyped(source: string): string {
-  const lines = source.split("\n");
-  const last = lines.length - 1;
-  let fence = "";
-  let start = 0;
-  lines.forEach((line, i) => {
-    const mark = FENCE.exec(line)?.[1];
-    if (fence) {
-      if (mark && mark[0] === fence[0] && mark.length >= fence.length && !line.trim().slice(mark.length)) [fence, start] = ["", i + 1];
-    } else if (mark) fence = mark;
-    else if (!line.trim()) start = i + 1;
-    else if (ITEM.test(line) || HEADING.test(line)) start = i;
-  });
-  const before = (line: number) => lines.slice(0, line).join("\n");
-  if (fence) return last > 0 && /^\s*[`~]+$/.test(lines[last]!) && !FENCE.test(lines[last]!) ? before(last) : source;
-  if (ONLY_MARKS.test(lines[last]!)) return before(last);
-  if (/^\s*\|/.test(lines[start] ?? "") && (last === start || (last === start + 1 && /^[\s|:-]*$/.test(lines[last]!) && !isTable(lines, start)))) return before(start);
-  const text = lines.slice(start).join("\n");
-  const open = unfinished(text);
-  return open < 0 ? source : source.slice(0, source.length - text.length + open);
-}
-
-function unfinished(text: string): number {
-  let i = 0;
-  const waits = () => text.length - i <= LONGEST_HELD_BACK;
-  while (i < text.length) {
-    const char = text[i]!;
-    if (char === "\\") i += 2;
-    else if (char === "`") {
-      const run = /^`+/.exec(text.slice(i, i + 64))![0];
-      const end = findRun(text, run, i + run.length);
-      if (end < 0 && waits()) return i;
-      i = end < 0 ? i + run.length : end + run.length;
-    } else if (char === "*" || char === "_" || char === "~") {
-      const mark = text[i + 1] === char ? char + char : char;
-      const atEnd = i + mark.length === text.length && !WORD.test(text[i - 1] ?? " ");
-      if (atEnd && waits()) return i;
-      const end = mark !== "~" && opens(text, i, mark) ? findClose(text, mark, i + mark.length) : 0;
-      if (end === -2 && waits()) return i;
-      i = end > 0 ? end + mark.length : i + mark.length;
-    } else if (char === "[") {
-      const link = readLink(text, i);
-      const half = /^\[[^\]\n]*(?:\](?:\([^)\n]*)?)?$/.test(text.slice(i));
-      if (!link && half && waits()) return i;
-      i = link ? link.end : i + 1;
-    } else i++;
-  }
-  return -1;
-}
-
 function blocks(lines: string[], options: Options, depth: number): Md[] {
   const out: Md[] = [];
   const plain = options.plain ?? false;

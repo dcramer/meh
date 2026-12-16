@@ -63,20 +63,25 @@ test("a gap asks for what's missing and shows nothing past it until then", async
   assert.doesNotMatch(await tab.run("return document.querySelector('main').innerText"), /Catching up/);
 });
 
-test("live text becomes the final message in the same element", async () => {
+test("text on its way shows a block at a time, and nothing already shown is drawn again", async () => {
   const { tab, scene } = await host.open("running");
-  await tab.run(`meh.live({ live: "text", message: "live1", append: "First **part**.\\n\\nSecond" })`);
-  const last = "document.querySelector('.turn:last-child > :last-child')";
-  await tab.until(`return ${last}.innerText.includes("Second")`);
+  await tab.run(`[...document.querySelectorAll("button")].find((b) => b.textContent === "Show work").click()`);
+  const live = (append: string) => tab.run(`meh.live(${JSON.stringify({ live: "text", message: "live1", append })}); await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame);`);
+  const last = "[...document.querySelectorAll('.turn:last-child .agent')].at(-1)";
+  const shown = () => tab.run<string>(`return ${last}.querySelector(".md").innerText.trim()`);
+  await live("First **pa");
+  assert.equal(await shown(), "");
+  await live("rt**.\n\nSecond");
+  assert.equal(await shown(), "First part.");
   await tab.run(`window.kept = ${last}.querySelector('.md > :first-child')`);
-  await tab.run(`meh.live({ live: "text", message: "live1", append: " part." })`);
+  await live(" part.\n\n- one\n- tw");
+  assert.equal(await shown(), "First part.\n\nSecond part.");
   const seq = scene.events.length + 1;
-  await append(tab, { seq, at_ms: Date.now(), kind: "agent_message", id: "live1", content: [{ type: "text", text: "First **part**.\n\nSecond part, final." }] }, { ...scene.summary, seq });
-  await tab.until(`return document.querySelector('.log').innerText.includes("final.")`);
+  await append(tab, { seq, at_ms: Date.now(), kind: "agent_message", id: "live1", content: [{ type: "text", text: "First **part**.\n\nSecond part.\n\n- one\n- two" }] }, { ...scene.summary, seq });
+  await tab.until(`return ${last}.innerText.includes("two")`);
   assert.equal(await tab.run(`return kept.isConnected && kept === ${last}.querySelector('.md > :first-child')`), true);
   assert.equal((await tab.run<string>("return document.querySelector('.log').innerText")).split("Second part").length, 2);
-  await tab.run(`meh.live({ live: "text", message: "live1", append: "late" })`);
-  await sleep(100);
+  await live("late");
   assert.doesNotMatch(await tab.run("return document.querySelector('.log').innerText"), /late/);
 });
 
@@ -291,6 +296,7 @@ test("switching threads leaves nothing of the last one", async () => {
 
 test("hostile markdown can't make an element, run a script or reach the network", async () => {
   const { tab } = await host.open("hostile", { height: 3000 });
+  await tab.run(`[...document.querySelectorAll("button")].find((b) => b.textContent === "Show work").click()`);
   await sleep(600);
   const log = await tab.run<{ made: string[]; pictures: string[]; handlers: number; text: string }>(`
     const all = [...document.querySelectorAll("main *")];
@@ -362,7 +368,7 @@ test("a hostile app can't reach the page, the bridge or the network", async (t) 
 const MOVING = `document.getAnimations().map((a) => a.animationName).filter(Boolean)`;
 const NEWS = `${MOVING}.filter((name) => name !== "spin")`;
 
-test("only a new turn, a question and its answer move", async () => {
+test("only a new turn, a question, its answer and a reply move", async () => {
   const { tab, scene } = await host.open("arriving");
   assert.deepEqual(await tab.run(`return ${NEWS}`), [], "nothing moves because a thread opened");
   let seq = scene.events.length;
@@ -370,7 +376,7 @@ test("only a new turn, a question and its answer move", async () => {
     tab.run<string[]>(`meh.append(${JSON.stringify({ seq: ++seq, at_ms: Date.now(), ...kind })}, ${JSON.stringify({ ...scene.summary, ...change, seq })});
       await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); return ${NEWS}`);
   await tab.run("document.documentElement.style.setProperty('--pace', '20')");
-  const moves = (kind: { kind: string }) => ["asked", "answered"].includes(kind.kind);
+  const moves = (kind: { kind: string }) => ["asked", "answered", "turn_finished"].includes(kind.kind);
   let expected = 0;
   for (const [kind, change] of scene.then!) {
     if (moves(kind)) expected++;

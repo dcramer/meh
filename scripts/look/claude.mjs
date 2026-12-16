@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fix, kind, long, picture, sleep, title } from './pretend.mjs';
 
@@ -71,7 +74,8 @@ async function turn(thread, words) {
       return end();
     }
     if (/were waiting for/.test(words)) {
-      await say('The wait is over, and there is nothing left to do.');
+      await step('Read', { file_path: 'calc.py' }, 'def add(a, b):\n    return a - b\n', 300);
+      await say('Nothing for you.');
       return end();
     }
     await think(400);
@@ -159,7 +163,7 @@ const methods = {
   stop: () => ({}),
   ask: ({ prompt }) => title(prompt),
   inspect: () => ({
-    account: { email: 'you@example.com', subscriptionType: 'max' },
+    account: existsSync(join(homedir(), '.claude/.credentials.json')) ? { email: 'you@example.com', subscriptionType: 'max' } : {},
     models: [
       { value: 'default', displayName: 'Opus', description: 'Most capable', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high'] },
       { value: 'haiku', displayName: 'Haiku', description: 'Fastest' },

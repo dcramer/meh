@@ -12,7 +12,7 @@ and that's the only way agents reach meh. [The `meh` command](/docs/command/) is
 
 | Tool | |
 | --- | --- |
-| `reply` | Give you its answer. Without it, its last message is the answer |
+| `reply` | Tell you something before its turn is over. Without it, its last message is the answer |
 | `ask_user` | Ask you something. Your answer comes as its next message |
 | `wait` | Be told when threads finish, checks are done, a review comes or time is up |
 | `notify` | Leave a note in the conversation |
@@ -58,6 +58,7 @@ watches, and starts the next turn when it's time.
 - A wait takes an hour at most, unless the agent gives it another deadline. A day is the limit.
 - The thread has a clock in the sidebar, with when it gives up. You can cancel it.
 - Waits survive a restart. Several that end together arrive as one message.
+- A turn that a wait started may end without a reply, when there's nothing in it for you.
 - After three turns in a row without you, a thread only notes what happened and waits for you.
 
 ## Handing work on

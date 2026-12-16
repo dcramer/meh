@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fix, kind, long, sleep, title } from './pretend.mjs';
 
@@ -50,6 +53,7 @@ async function turn(threadId, id, input) {
   end();
 }
 
+const isSignedIn = () => existsSync(join(homedir(), '.codex/auth.json'));
 const open = ({ cwd, ephemeral, threadId }) => {
   const id = threadId ?? `thread_${++made}`;
   folders.set(id, { folder: cwd, titles: ephemeral });
@@ -58,7 +62,7 @@ const open = ({ cwd, ephemeral, threadId }) => {
 const methods = {
   initialize: () => ({}),
   'hooks/list': () => ({ data: [] }),
-  'account/read': () => ({ account: { type: 'chatgpt', email: 'you@example.com', planType: 'plus' } }),
+  'account/read': () => ({ account: isSignedIn() ? { type: 'chatgpt', email: 'you@example.com', planType: 'plus' } : null }),
   'model/list': () => ({
     data: [
       { model: 'gpt-pretend', displayName: 'GPT', description: 'Most capable', isDefault: true, defaultReasoningEffort: 'medium', supportedReasoningEfforts: ['low', 'medium', 'high'].map((reasoningEffort) => ({ reasoningEffort })) },

@@ -41,13 +41,13 @@ export class Conversation {
     this.#place();
   }
 
-  update(reading: (node: Element) => boolean) {
+  update() {
     const all = this.#turns?.all ?? [];
     for (const turn of this.#turns?.changes() ?? []) {
       const at = all.lastIndexOf(turn);
       const isNew = at >= this.#heights.length;
       const view = isNew ? null : this.#at(at);
-      if (view) view.sync(true, () => reading(view.el));
+      if (view) view.sync(true);
       else this.#heights[at] = guess(turn, this.#width);
       if (isNew) arrive(this.#build(at, true).el);
     }

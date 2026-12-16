@@ -8,7 +8,7 @@ export interface Queued {
   seq: number;
 }
 
-const SHOW_TIME_AGAIN_MS = 5 * 60_000;
+const NOTHING_FOR_YOU = /^\W*nothing for you\W*$/i;
 
 const ARCHIVED: Record<string, string> = {
   merged: ", because its pull request was merged",
@@ -34,8 +34,8 @@ export class Turns {
   #pause: Of<"pause"> | null = null;
   #news: Of<"pr"> | null = null;
   #pr: PullRequest | null = null;
-  #shownAt = -Infinity;
   #worked: Turn | null = null;
+  #finishedAt: number | null = null;
 
   get last(): Turn | undefined {
     return this.all.at(-1);
@@ -82,14 +82,12 @@ export class Turns {
         this.#finish(event, at);
         break;
       case "agent_message": {
-        const timed = at - this.#shownAt >= SHOW_TIME_AGAIN_MS;
-        if (timed) this.#shownAt = at;
         const content = place(event.content, seq);
         const { turn, item } = this.#said(event.id) ?? {};
         if (turn && item) {
-          Object.assign(item, { content, timed, at, live: false });
+          Object.assign(item, { content, at, live: false });
           this.#touch(turn, item);
-        } else this.#say({ key: event.id, is: "said", content, live: false, timed }, at);
+        } else this.#say({ key: event.id, is: "said", content, live: false }, at);
         break;
       }
       case "replied": {
@@ -135,7 +133,6 @@ export class Turns {
         this.#dropQuestions();
         const asked = this.#say({ key: id, is: "question", id, question, choices, pick, answer: "open" }, at);
         this.#questions.set(id, asked);
-        this.#shownAt = at;
         this.#stopClock(asked.turn, at);
         break;
       }
@@ -150,13 +147,13 @@ export class Turns {
       }
       case "subthread_started": {
         const { thread, title } = event;
-        this.#subthreads.set(thread, this.#say({ key, is: "subthread", thread, title, summary: null }, at));
+        this.#subthreads.set(thread, this.#say({ key, is: "subthread", thread, title, finished: false }, at));
         break;
       }
       case "subthread_finished": {
         const line = this.#subthreads.get(event.thread);
         if (!line) break;
-        line.item.summary = event.summary;
+        line.item.finished = true;
         this.#touch(line.turn, line.item);
         break;
       }
@@ -217,7 +214,7 @@ export class Turns {
     if (!known) {
       const block: Block = { type: "text", text: live.append };
       const content = [{ block, ref: { seq: 0, index: 0 } }];
-      this.#say({ key: live.message, is: "said", content, live: true, timed: false }, at);
+      this.#say({ key: live.message, is: "said", content, live: true }, at);
     } else if (known.live) {
       const block = known.content[0]!.block as Extract<Block, { type: "text" }>;
       block.text += live.append;
@@ -239,7 +236,7 @@ export class Turns {
     if (before && before.state !== "done") this.#close(before);
     const turn: Turn = {
       key: `turn ${key}`, rev: 0, items: [], state: "ahead", begun: false, leadCount: 0, workedMs: 0, workingSince: null,
-      steps: 0, answer: null, plan: null, gallery: null, end: null, files: new Map(), pr: null,
+      steps: 0, answer: null, plan: null, gallery: null, end: null, quiet: false, sinceLastMs: null, files: new Map(), pr: null,
     };
     this.all.push(turn);
     this.#steps.clear();
@@ -260,7 +257,6 @@ export class Turns {
       this.#say({ key: id, is: "message", from, content: place(content, seq), duringWork }, at, turn);
       duringWork = false;
     }
-    this.#shownAt = at;
   }
 
   #unqueue(id: Id): Queued[] {
@@ -285,6 +281,7 @@ export class Turns {
     if (!turn.begun) {
       turn.leadCount = turn.items.findLastIndex((item) => item.is === "message" || item.is === "pr" || item.is === "quiet") + 1;
       turn.begun = true;
+      turn.sinceLastMs = this.#finishedAt === null ? null : at - this.#finishedAt;
       for (const item of turn.items.slice(turn.leadCount)) if (item.is === "note") Object.assign(item, { is: "quiet" });
     }
     turn.state = "running";
@@ -304,6 +301,7 @@ export class Turns {
     }
     if (turn.state === "paused" && outcome === "interrupted") return this.#touch(turn);
     this.#stopClock(turn, at);
+    this.#finishedAt = at;
     const key = String(event.seq);
     if (outcome === "failed") turn.end = this.#push(turn, { key, is: "failed", error: event.error ?? "" }, at).item;
     if (outcome === "interrupted" && turn.begun) turn.end = this.#push(turn, { key, is: "stopped" }, at).item;
@@ -319,6 +317,11 @@ export class Turns {
       if (turn.answer === gone) turn.answer = turn.items.findLast((item) => item.is === "said") ?? null;
     }
     if (turn.files.size && this.#pr) turn.pr ??= this.#pr;
+    turn.quiet = wasForNobody(turn);
+    if (turn.answer?.is === "said" && !turn.quiet) {
+      this.news++;
+      this.#touch(turn, turn.answer);
+    }
     this.#touch(turn);
   }
 
@@ -406,7 +409,7 @@ export class Turns {
   }
 
   #say<F extends Fresh>(fresh: F, at: number, turn = this.#working()) {
-    if (fresh.is === "said" || fresh.is === "message" || fresh.is === "question") this.news++;
+    if (fresh.is === "message" || fresh.is === "question") this.news++;
     this.#endStepGroups();
     const said = this.#push(turn, fresh, at);
     if (fresh.is === "said") {
@@ -471,6 +474,12 @@ export class Turns {
 }
 
 const place = (content: Block[], seq: number): Placed[] => content.map((block, index) => ({ block, ref: { seq, index } }));
+
+function wasForNobody({ items, leadCount, answer, end }: Turn): boolean {
+  const isWoken = items.slice(0, leadCount).some((item) => item.is === "pr" || item.is === "quiet");
+  if (!isWoken || end || answer?.is === "reply" || items.some((item) => item.is === "message" || item.is === "question")) return false;
+  return !answer || NOTHING_FOR_YOU.test(answer.content.map(({ block }) => (block.type === "text" ? block.text : "")).join(" "));
+}
 
 function count(turn: Turn, step: Step | undefined, sign: 1 | -1) {
   for (const { path, added, removed } of step?.files ?? []) {

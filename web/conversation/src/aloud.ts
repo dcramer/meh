@@ -22,6 +22,6 @@ function words(event: Event, turns: Turns, agent: string): string {
   if (event.kind !== "turn_finished") return "";
   if (event.outcome === "failed") return `The turn failed. ${event.error ?? ""}`;
   const turn = turns.last;
-  if (turn?.state !== "done") return "";
+  if (turn?.state !== "done" || turn.quiet) return "";
   return event.outcome === "finished" ? `${agent} finished after ${spent(elapsed(turn, 0))}.` : `${agent} stopped.`;
 }

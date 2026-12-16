@@ -237,21 +237,20 @@ impl Store {
                  WHERE thread = ?1 AND body ->> '$.kind' = 'turn_started'
              ), 0) DESC, seq DESC LIMIT 1",
         )?;
-        let body = query
-            .query_row([thread.to_string()], |row| row.get::<_, String>(0))
-            .optional()?;
-        let Some(body) = body else { return Ok(None) };
-        let event: Event = serde_json::from_str(&body)?;
-        let (EventKind::AgentMessage { content, .. } | EventKind::Replied { content, .. }) =
-            event.kind
-        else {
-            return Ok(None);
-        };
-        let text = content.into_iter().filter_map(|block| match block {
-            Block::Text { text } => Some(text),
-            _ => None,
-        });
-        Ok(Some(text.collect::<Vec<_>>().join("\n")))
+        said(&mut query, thread)
+    }
+
+    pub fn last_answer(&self, thread: ThreadId) -> Result<Option<String>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT body FROM events
+             WHERE thread = ?1 AND body ->> '$.kind' IN ('agent_message', 'replied')
+             AND seq > coalesce((
+                 SELECT max(seq) FROM events
+                 WHERE thread = ?1 AND body ->> '$.kind' = 'turn_started'
+             ), 0)
+             ORDER BY body ->> '$.kind' = 'replied' DESC, seq DESC LIMIT 1",
+        )?;
+        said(&mut query, thread)
     }
 
     pub fn question(&self, thread: ThreadId) -> Result<Option<String>> {
@@ -481,6 +480,23 @@ fn read_summary(db: &Connection, thread: ThreadId) -> Result<Option<Summary>> {
         )
         .optional()?;
     Ok(body.map(|body| serde_json::from_str(&body)).transpose()?)
+}
+
+fn said(query: &mut rusqlite::CachedStatement, thread: ThreadId) -> Result<Option<String>> {
+    let body = query
+        .query_row([thread.to_string()], |row| row.get::<_, String>(0))
+        .optional()?;
+    let Some(body) = body else { return Ok(None) };
+    let event: Event = serde_json::from_str(&body)?;
+    let (EventKind::AgentMessage { content, .. } | EventKind::Replied { content, .. }) = event.kind
+    else {
+        return Ok(None);
+    };
+    let text = content.into_iter().filter_map(|block| match block {
+        Block::Text { text } => Some(text),
+        _ => None,
+    });
+    Ok(Some(text.collect::<Vec<_>>().join("\n")))
 }
 
 #[cfg(test)]
@@ -714,6 +730,22 @@ mod tests {
         assert_eq!(log(say("Done.")).unwrap(), "It's fixed.");
         log(EventKind::TurnStarted);
         assert_eq!(log(say("Next")).unwrap(), "Next");
+    }
+
+    #[test]
+    fn a_turn_that_said_nothing_has_no_answer() {
+        let mut store = Store::in_memory().unwrap();
+        let (thread, _) = with_thread(&mut store);
+        let said = EventKind::AgentMessage {
+            id: MessageId::new(1),
+            content: vec![Block::text("Hi")],
+        };
+        store.append(thread, 2, EventKind::TurnStarted).unwrap();
+        store.append(thread, 3, said).unwrap();
+        assert_eq!(store.last_answer(thread).unwrap().unwrap(), "Hi");
+        store.append(thread, 4, EventKind::TurnStarted).unwrap();
+        assert_eq!(store.last_answer(thread).unwrap(), None);
+        assert_eq!(store.last_message(thread).unwrap().unwrap(), "Hi");
     }
 
     #[test]

@@ -372,7 +372,11 @@ impl Desk {
                 event,
                 summary,
             } => {
-                let alert = alert(&event.kind, &summary);
+                let is_for_you = |why| {
+                    why != Why::Finished
+                        || !self.worker().had_nothing_for_you(thread).unwrap_or(false)
+                };
+                let alert = alert(&event.kind, &summary).filter(|(why, _)| is_for_you(*why));
                 let mut reports = vec![Report::Thread {
                     thread,
                     project,

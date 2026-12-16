@@ -171,8 +171,8 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "reply",
-        about: "Give the person your answer. They see replies first, and the rest of what you \
-                write only if they look. Without one, your last message is your answer.",
+        about: "Tell the person something mid-turn. Without a reply, your last message is your \
+                answer. With one, it's hidden with your other text, so reply with the answer too.",
         arguments: &[text("message", "What they need to know, in Markdown").required()],
     },
     Tool {

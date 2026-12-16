@@ -50,26 +50,85 @@ export function stepsSentence(steps: PlacedStep[], helper: string | null): Part[
   return capitalised(parts);
 }
 
-const ORDER: Action[] = ["read", "search", "edit", "run", "other"];
+export type Fact = { said: Part[]; opens?: "changes" | "pr" | "subthread"; about?: string };
 
-export function worked(turn: Turn, now: number): Part[] {
+export function facts(turn: Turn): Fact[] {
+  const time = elapsed(turn, 0);
   const steps = turn.items.flatMap((item) => (item.is === "steps" ? item.steps : []));
-  const said: Part[][] = clauses(steps, 1, ORDER);
-  const screenshots = (turn.gallery?.pictures ?? []).filter(isScreenshot).length;
-  if (screenshots) said.push([`took ${count(screenshots, "screenshot")}`]);
-  const time = elapsed(turn, now);
-  const parts: Part[] = [`Worked for ${time < 1000 ? "less than a second" : spent(time)}.`];
-  if (said.length) parts.push(" ", ...capitalised(listed(said)), ".");
+  const subthreads = turn.items.filter((item) => item.is === "subthread");
   const failed = steps.filter(isTrouble).length;
-  if (failed) parts.push(` ${count(failed, "step")} failed.`);
-  if (!turn.answer && !turn.end) parts.push(" It had nothing to add.");
-  return parts;
+  const files = [...turn.files.entries()].filter(([, { added, removed }]) => added || removed);
+  const { pr } = turn;
+  return [
+    { said: [time < 1000 ? "under 1s" : spent(time)] },
+    ...(files.length ? [{ said: [files.length === 1 ? file(files[0]![0]) : count(files.length, "file"), ...lines(files.map(([, change]) => change))], opens: "changes" as const, about: "Open everything that changed" }] : []),
+    ...(failed ? [{ said: [`${count(failed, "step")} failed`] }] : []),
+    ...(pr ? standing(pr).map((said) => ({ said: [said] })) : []),
+    ...(pr ? [{ said: [{ draft: "draft ", open: "", merged: "merged ", closed: "closed " }[pr.state] + `#${pr.number}`], opens: "pr" as const, about: pr.url }] : []),
+    ...(subthreads.length ? [{ said: [count(subthreads.length, "subthread")], ...(subthreads.length === 1 && { opens: "subthread" as const, about: subthreads[0]!.title }) }] : []),
+  ];
 }
 
-function clauses(steps: Step[], tense: 0 | 1, order: Action[] = [...new Set(steps.map((step) => step.action))]): Part[][] {
+function standing(pr: PullRequest): string[] {
+  if (pr.state === "merged" || pr.state === "closed") return [];
+  const checks = { none: "", pending: "checks running", passing: "checks pass", failing: "checks fail" }[pr.checks];
+  return [checks, pr.changes_requested ? "changes requested" : ""].filter(Boolean);
+}
+
+export function nothingForYou(turn: Turn): string {
+  const news = turn.items.slice(0, turn.leadCount).findLast((item) => item.is === "pr" || item.is === "quiet");
+  const said = news?.is === "pr" ? news.note || pullRequest(news.pr) : news?.is === "quiet" ? news.text : "";
+  const since = turn.sinceLastMs ?? 0;
+  if (since < 60_000) return `${said} Nothing needed you.`;
+  const lower = /^[A-Z][a-z]/.test(said) ? said.charAt(0).toLowerCase() + said.slice(1) : said;
+  return `${initial(duration(since))} later: ${lower} Nothing needed you.`;
+}
+
+export function latest(turn: Turn): Part[] | null {
+  const since = turn.items.slice(turn.items.findLastIndex((item) => item.is === "reply") + 1);
+  for (const item of since.toReversed()) {
+    if (item.is !== "said") continue;
+    const text = item.content.map(({ block }) => (block.type === "text" ? block.text : "")).join("\n\n");
+    const sentence = lastSentence(text, item.live);
+    if (sentence) return [{ said: sentence }];
+  }
+  const step = since.findLast((item) => item.is === "steps")?.steps.at(-1);
+  return step ? stepLine(step) : null;
+}
+
+export function lastSentence(text: string, live: boolean): string | null {
+  const paragraphs = prose(text);
+  if (live) {
+    const going = sentences(paragraphs.pop() ?? "");
+    if (!/\s$/.test(text)) going.pop();
+    if (going.length) return going.at(-1)!;
+  }
+  return sentences(paragraphs.findLast((said) => said.trim()) ?? "").at(-1) ?? null;
+}
+
+const sentences = (said: string): string[] =>
+  (said.match(/.+?(?:[.!?…]["'”’)*_`]*(?=\s|$)|$)/g) ?? []).map((one) => one.trim()).filter(Boolean);
+
+function prose(text: string): string[] {
+  const out = [""];
+  let code = false;
+  for (const line of text.split("\n")) {
+    const fence = /^\s*(?:```|~~~)/.test(line);
+    if (fence) code = !code;
+    if (fence || code || !line.trim() || /^\s*(?:\||[-*_]{3,}\s*$)/.test(line)) out.push("");
+    else {
+      const said = line.replace(/^\s*(?:#{1,6}\s+|>\s?|(?:[-*+]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s+)?)/, "");
+      if (said === line) out.push(`${out.pop()} ${line}`);
+      else out.push(said);
+    }
+  }
+  return out;
+}
+
+function clauses(steps: Step[], tense: 0 | 1): Part[][] {
   const out: Part[][] = [];
   let files = false;
-  for (const action of order) {
+  for (const action of new Set(steps.map((step) => step.action))) {
     const same = steps.filter((step) => step.action === action);
     if (!same.length) continue;
     const said = objects(action, same);
@@ -284,12 +343,6 @@ export function modelChanged(choice: ModelChoice, names: Names): string {
   return `Switched to ${model}${choice.effort ? `, ${choice.effort} effort` : ""}.`;
 }
 
-export function changes(turn: Turn): Part[] {
-  const files = [...turn.files.entries()].filter(([, { added, removed }]) => added || removed);
-  if (!files.length) return [];
-  return ["Edited ", files.length === 1 ? file(files[0]![0]) : count(files.length, "file"), ...lines(files.map(([, change]) => change))];
-}
-
 export function pullRequest(pr: PullRequest): string {
   const name = `ull request #${pr.number}`;
   if (pr.state === "merged") return `P${name} is merged.`;
@@ -310,11 +363,6 @@ export function stateLine(summary: Summary, times: { created: number | null; sta
   if (summary.failed && summary.pr?.state !== "merged") said.unshift("The last turn failed.");
   if (times.created !== null) said.push(`Started at ${clockOn(times.created, now)}.`);
   return said.join(" ");
-}
-
-export function needsFix(pr: PullRequest): boolean {
-  const open = pr.state === "draft" || pr.state === "open";
-  return open && (pr.checks === "failing" || pr.changes_requested);
 }
 
 export function took(steps: PlacedStep[]): number {
