@@ -7,7 +7,7 @@ const APP = 'meh-app';
 
 const BUILT_INTO_NOTHING = [
   /^(\.agents|\.claude|\.github|docs|rules|web\/site)\//,
-  /^scripts\/(?!checks|keep-log|staged)/,
+  /^scripts\/(?!checks|keep-log|staged|warm)/,
   /^[^/]+\.md$/,
   /^(\.gitignore|LICENSE|deny\.toml|sgconfig\.yml)$/,
 ];
@@ -110,7 +110,7 @@ const quickChecks = () => [
   run('conversation types', ['npm', '--prefix', 'web/conversation', 'run', 'check']),
   run('conversation', ['npm', '--prefix', 'web/conversation', 'test']),
   run('site', ['npm', '--prefix', 'web/site', 'test']),
-  run('scripts', ['node', '--test', ...['licenses/licenses', 'install', 'clean', 'checks'].map((name) => `scripts/${name}.test.mjs`), 'agents/claude.test.mjs']),
+  run('scripts', ['node', '--test', ...['licenses/licenses', 'install', 'clean', 'checks', 'warm'].map((name) => `scripts/${name}.test.mjs`), 'agents/claude.test.mjs']),
   run('licenses', ['node', 'scripts/licenses/licenses.mjs', '--check']),
 ];
 

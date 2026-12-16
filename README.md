@@ -34,6 +34,9 @@ Ubuntu, Debian or macOS. `--check` only says what's missing:
 ./dev setup
 ```
 
+In a new worktree it also links the packages another folder of this repo has compiled, so only meh's own
+code is left to build.
+
 The exact versions are in [`rust-toolchain.toml`](rust-toolchain.toml), which rustup installs by
 itself, and [`.node-version`](.node-version), which fnm reads. The release workflow uses the same ones.
 

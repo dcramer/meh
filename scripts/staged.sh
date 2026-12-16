@@ -44,6 +44,8 @@ for folder in web/conversation web/site; do
   fi
 done
 
+[ -d "$repo/target/staged/build" ] || node "$repo/scripts/warm.mjs"
+
 tidy() {
   free=$(df -Pk "$repo" | awk 'END { print int($4 / 1048576) }')
   [ "$free" -lt "$enough_gigabytes" ] || return 0

@@ -91,6 +91,7 @@ elif has node && [ "$(node -p 'process.versions.node.split(".")[0]')" = "${node%
       get npm --prefix "$folder" ci
     fi
   done
+  [ -n "$check" ] || node scripts/warm.mjs
 else
   lacks "Node ${node%%.*}, for the web pages. Get it from https://nodejs.org, then run this again"
 fi
