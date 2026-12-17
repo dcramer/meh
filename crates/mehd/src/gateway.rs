@@ -1693,7 +1693,11 @@ impl Gateway {
                 &format!("used {panel} in")
             }
             ThreadCommand::App { .. } => "used an inline app in",
-            ThreadCommand::Panel { .. } | ThreadCommand::Panels | ThreadCommand::Fetch { .. } => "",
+            ThreadCommand::Read { .. }
+            | ThreadCommand::Unread
+            | ThreadCommand::Panel { .. }
+            | ThreadCommand::Panels
+            | ThreadCommand::Fetch { .. } => "",
         };
         if !did.is_empty() {
             let core = &mut self.core();

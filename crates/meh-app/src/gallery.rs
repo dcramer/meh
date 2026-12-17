@@ -6,17 +6,15 @@ use crate::{
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::*;
-use meh_client::{pleasantries::Moment, prefs};
-use meh_proto::thread::Mark;
+use meh_client::{pleasantries::Moment, prefs, sidebar::State};
 
-const MARKS: [(Mark, &str); 7] = [
-    (Mark::Running, "Running"),
-    (Mark::NeedsYou, "Needs you"),
-    (Mark::Failed, "Failed"),
-    (Mark::Paused, "Paused"),
-    (Mark::Waiting, "Waiting"),
-    (Mark::Done, "Done"),
-    (Mark::Idle, "Idle"),
+const MARKS: [(State, &str); 6] = [
+    (State::Working, "Working"),
+    (State::NeedsYou, "Needs you"),
+    (State::Failed, "Failed"),
+    (State::Unread, "Unread"),
+    (State::Later, "Goes on later"),
+    (State::Quiet, "Nothing"),
 ];
 
 const ROWS: [&str; 5] = [
@@ -183,19 +181,15 @@ impl Gallery {
         let look = look(cx);
         let (mark, name) = MARKS[self.mark];
         let all = MARKS.map(|(mark, name)| {
-            let mark = ui::mark(mark, SharedString::from(format!("still-{name}")), &look);
+            let mark = ui::mark(mark, &look);
             row().gap(px(7.)).child(mark).child(ui::quiet(name, cx))
         });
-        let in_background = row()
-            .gap(px(7.))
-            .child(ui::background_mark(&look))
-            .child(ui::quiet("In the background", cx));
-        let live = ui::live_mark(mark, false, "live", &self.news, &look, cx);
+        let live = ui::live_mark(mark, "live", &self.news, &look, cx);
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(row().gap(px(18.)).children(all).child(in_background))
+            .child(row().gap(px(18.)).children(all))
             .child(
                 row()
                     .child(self.button(
@@ -339,7 +333,7 @@ impl Render for Gallery {
             ),
             part(
                 "Marks",
-                "live_mark: moves once when it changes, and never on the first look",
+                "live_mark: only what needs you moves, once",
                 self.marks(cx),
             ),
             part(

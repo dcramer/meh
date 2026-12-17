@@ -21,7 +21,7 @@ pub struct Look {
     pub faint: Rgba,
     pub code: Rgba,
     pub needs_you: Rgba,
-    pub running: Rgba,
+    pub news: Rgba,
     pub failed: Rgba,
     pub added: Rgba,
     pub removed: Rgba,
@@ -55,7 +55,7 @@ const DARK: Look = Look {
     faint: hex(0x8f8d88),
     code: hex(0xcfcdc8),
     needs_you: hex(0xf0b341),
-    running: hex(0x7cc4dc),
+    news: hex(0x7cc4dc),
     failed: hex(0xef7b62),
     added: hex(0x7fb2ee),
     removed: hex(0xefa06a),
@@ -83,7 +83,7 @@ const LIGHT: Look = Look {
     faint: hex(0x65635d),
     code: hex(0x333438),
     needs_you: hex(0xb87503),
-    running: hex(0x1b7a99),
+    news: hex(0x1b7a99),
     failed: hex(0xc4412a),
     added: hex(0x1c5fa8),
     removed: hex(0xa04e0c),
@@ -162,7 +162,7 @@ pub fn apply(choice: prefs::Look, cx: &mut App) {
         colors.input = look.line.into();
         colors.caret = look.text.into();
         colors.ring = look.focus.into();
-        let mut selection = look.running;
+        let mut selection = look.news;
         selection.a = 0.35;
         colors.selection = selection.into();
         colors.popover = look.raise.into();

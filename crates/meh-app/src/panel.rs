@@ -848,7 +848,7 @@ impl Shell {
                 Icon::File => ("file", look.faint),
                 Icon::Passed => ("check", look.quiet),
                 Icon::Failed => ("x", look.failed),
-                Icon::Running => ("loader-circle", look.running),
+                Icon::Running => ("loader-circle", look.quiet),
                 Icon::Skipped => ("minus", look.faint),
                 Icon::Person => ("user", look.quiet),
             };

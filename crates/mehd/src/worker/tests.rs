@@ -2109,6 +2109,40 @@ async fn a_turn_nobody_asked_for_may_end_without_a_reply() {
 }
 
 #[tokio::test]
+async fn a_result_is_unread_until_you_read_that_far() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let is_over = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });
+    let unread = |bench: &Bench| bench.worker.summary(thread).unwrap().unread;
+    bench.fake.say(finished(TurnEnd::Finished));
+    bench.until(is_over).await;
+    let at = unread(&bench).unwrap();
+
+    bench.worker.read(thread, at - 1).await.unwrap();
+    assert_eq!(unread(&bench), Some(at), "it ended after what you saw");
+    bench.worker.read(thread, at).await.unwrap();
+    assert_eq!(unread(&bench), None);
+    let seq = bench.worker.summary(thread).unwrap().seq;
+    bench.worker.read(thread, at).await.unwrap();
+    let after = bench.worker.summary(thread).unwrap().seq;
+    assert_eq!(after, seq, "reading it twice isn't logged");
+
+    for was_unread in [false, true] {
+        if was_unread {
+            bench.worker.unread(thread).await.unwrap();
+        }
+        bench.worker.wake(thread, "news".into()).await.unwrap();
+        bench.started().await;
+        bench.fake.say(finished(TurnEnd::Finished));
+        bench.until(is_over).await;
+        bench.worker.pin(thread, was_unread).await.unwrap();
+        let is_unread = unread(&bench).is_some();
+        assert_eq!(is_unread, was_unread, "it had nothing to add");
+    }
+}
+
+#[tokio::test]
 async fn news_that_waited_isnt_lost_when_you_say_something_first() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;

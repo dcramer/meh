@@ -9,6 +9,7 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use meh_client::sidebar::State;
 use meh_client::{
     devices::{self, Home, Shows},
     limits::capital,
@@ -18,7 +19,7 @@ use meh_link::{
     load::{Load, Short},
     pairing::DeviceKind,
 };
-use meh_proto::{id::DeviceId, thread::Mark};
+use meh_proto::id::DeviceId;
 use std::cmp::Reverse;
 
 const FEW: usize = 4;
@@ -334,12 +335,11 @@ impl Shell {
             .justify_center()
             .child(ui::icon(line.icon).text_color(look.quiet));
         let running = (line.running > 0).then(|| {
-            let mark = SharedString::from(format!("busy-{}", line.id));
             div()
                 .flex()
                 .items_center()
                 .gap(px(7.))
-                .child(ui::mark(Mark::Running, mark, &look))
+                .child(ui::mark(State::Working, &look))
                 .child(small(line.running.to_string(), cx))
         });
         let running = div()

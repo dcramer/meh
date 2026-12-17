@@ -18,7 +18,7 @@ use meh_link::{
     client::{ClientError, Paired},
     keys::DeviceKey,
 };
-use meh_proto::{id::DeviceId, thread::Mark};
+use meh_proto::id::DeviceId;
 use std::collections::BTreeMap;
 
 pub struct Bring {
@@ -367,7 +367,7 @@ impl Shell {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(ui::mark(Mark::Running, "moving", &look))
+                .child(ui::spinner("moving", &look))
                 .child(text(words, cx));
             return (title, vec![line.into_any_element()]);
         }

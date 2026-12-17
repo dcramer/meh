@@ -7,7 +7,7 @@ import Plate from "../../../drawings/Plate.astro";
 
 <Plate name="bell" alt="A desk bell. The knob on top has a face, and has just been hit." />
 
-`meh` says where things stand: what needs you, what's running and what's waiting. It comes with
+`meh` says where things stand: what needs you, what you haven't read, what's running and what's waiting. It comes with
 [mehd](/docs/mehd/), so it's on every device that runs it. It's a client, like the app, and it's for
 people and their scripts. Agents have [tools](/docs/agent-tools/) instead.
 
@@ -18,6 +18,9 @@ meh 0.4.2 on linux-01, your gateway. 3 devices, 2 online.
 Needs you
   ● bump-sqlx  api-server  asked 6m ago
     meh thread answer bump-sqlx 1
+
+Unread
+  dark-mode  web-app  finished 20m ago
 
 Running
   fix-token-refresh  api-server  linux-01  4m  12 steps
@@ -36,7 +39,7 @@ win-01 has been offline since 11:40.  meh doctor win-01
 | `meh thread` | List open threads, the ones that need you first |
 | `meh thread start "Fix the race"` | Start one, in the project of the folder you're in |
 | `meh thread follow fix-the-race` | Watch what it does. `--until-done` stops when it's finished or needs you |
-| `meh thread read fix-the-race` | Its state, latest messages and changed files |
+| `meh thread read fix-the-race` | Its state, latest messages and changed files. In a terminal, that marks it as read |
 | `meh thread send fix-the-race "…"` | Send it a message |
 | `meh thread answer fix-the-race 1` | Answer with a choice's number or your own words. Without either, see the question |
 | `meh thread stop fix-the-race` | Interrupt it, or stop what it left in the background |

@@ -35,19 +35,29 @@ last number it has. The thread's title, state and question all follow from it.
 
 ## The marks
 
+A mark says whose turn it is. A dot is yours, and a ring is the agent's.
+
 | | | |
 | --- | --- | --- |
-| <Mark is="needs-you" /> | **Needs you** | The agent asked something, or its [sign-in stopped working](/docs/profiles/#when-a-sign-in-stops-working) |
-| <Mark is="running" /> | **Running** | A turn is going on |
-| <Mark is="background" /> | **In the background** | The turn is over, but Claude left something running, such as tests. The thread says what, and for how long. Claude goes on once that ends |
-| <Mark is="waiting" /> | **Waiting** | The agent [waits for something](/docs/agent-tools/#waiting), such as checks |
-| <Mark is="paused" /> | **Paused** | The account's limit ran out, or the turn was [cut off](#when-a-turn-is-cut-off) |
-| <Mark is="failed" /> | **Failed** | The turn or a check failed, or a reviewer wants changes |
-| <Mark is="done" /> | **Done** | The pull request is merged |
+| <Mark is="needs-you" /> | **Needs you** | The agent asked something, or its [sign-in stopped working](/docs/profiles/#when-a-sign-in-stops-working). It's stuck until you answer |
+| <Mark is="failed" /> | **Failed** | The turn or a check failed, or a reviewer wants changes, and you haven't looked yet |
+| <Mark is="unread" /> | **Unread** | It finished, and you haven't read what it said |
+| <Mark is="running" /> | **Working** | A turn is going on. With a time beside it, the turn is over, but Claude left something running, such as tests. The thread says what, and Claude goes on once that ends |
+| <Mark is="later" /> | **Goes on later** | It's about to start, [waits for something](/docs/agent-tools/#waiting) such as checks, the account's limit ran out, or the turn was [cut off](#when-a-turn-is-cut-off) |
+| | **Nothing** | You've read it |
 
-The sidebar lists threads under their project. What needs you comes first there, then what failed, then what's running.
-Click a project's name to fold it. That hides only its quiet threads. **Pinned** threads have a section of their own at the
-top, and stay where they are.
+The sidebar lists threads under their project. What needs you comes first there, then what failed, what's unread and
+what's running. Click a project's name to fold it. That hides only its quiet threads. **Pinned** threads have a section
+of their own at the top, and stay where they are.
+
+### Read and unread
+
+- **Opening a thread reads it,** on all your devices. So does writing to it. It keeps its place in the sidebar until you
+  open another one.
+- **If it finishes while you're looking at it,** it's never unread. If the app is behind another window, it is.
+- **What isn't news:** a turn you stopped, a subthread that finished, since that's for its parent, and an agent that
+  woke up and had nothing for you.
+- **Right-click a thread** to mark it as unread again.
 
 ## When a limit runs out
 
@@ -89,7 +99,7 @@ mehd is back and has reached its gateway. The same goes for an agent that stops 
 | No changes at all | After a day |
 | Changes, but no pull request | Never by itself. After a week, meh asks |
 
-Never while it's busy, pinned, open or waiting for you.
+Never while it's busy, pinned, open, unread or waiting for you.
 
 The box beside **Settings** opens **Archived**, with every archived thread of every project. Search them, read one, or
 press **Restore**. Send one a message and it's back too, folder and all. A project whose threads are all archived isn't in

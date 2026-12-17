@@ -75,7 +75,7 @@ macro_rules! shortcuts {
 shortcuts! {
     main "n" => NewThread, "New thread";
     main "k" => Jump, "Jump to anything";
-    main "shift-n" => NextWaiting, "Next thread that needs you";
+    main "shift-n" => NextWaiting, "Next thread that needs you, or is unread";
     ctrl "tab" => NextThread, "Next thread";
     ctrl "shift-tab" => PreviousThread, "Previous thread";
     alone "escape" => Dismiss, "Close what's open. Twice stops the agent";
