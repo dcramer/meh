@@ -55,6 +55,8 @@ export function drawNumbered(said: string, pr: PullRequest, send: Send): Node[] 
   return [...drawSaid(said.slice(0, at), send), open, ...drawSaid(said.slice(at + number.length), send)];
 }
 
+const TRY_AGAIN_MS = 10_000;
+
 type Line = "subthread" | "pause" | "pr" | "model" | "note" | "quiet" | "stopped" | "failed";
 
 export class LineView implements ItemView {
@@ -102,13 +104,23 @@ export class LineView implements ItemView {
       case "quiet":
         return ["note", ...drawSaid(item.text, send)];
       case "stopped":
-        return ["note", `Stopped at ${clockOn(item.at, now)}.`];
+        return ["note", `Stopped at ${clockOn(item.at, now)}.`, ...(item.canResume ? [" ", this.#resume()] : [])];
       case "failed": {
         const said = item.error.trim();
         const long = said.includes("\n") || said.length > 200;
         return ["failed", "The turn failed. ", ...(long ? [el("pre", { class: "code" }, said)] : drawSaid(said, send))];
       }
     }
+  }
+
+  #resume(): HTMLButtonElement {
+    this.#button ??= el("button", { class: "button", onclick: ({ currentTarget }) => {
+      const button = currentTarget as HTMLButtonElement;
+      button.disabled = true;
+      setTimeout(() => (button.disabled = false), TRY_AGAIN_MS);
+      this.#context.send({ call: "resume" });
+    } }, "Resume");
+    return this.#button;
   }
 
   #fix(seq: number, agent: string): HTMLButtonElement {

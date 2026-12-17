@@ -4,6 +4,7 @@ use crate::{
     add_device::Added,
     composer::Composer,
     decode,
+    escape::Escape,
     first_run::own_name,
     hub::{Hub, HubEvent, Status, hub},
     look::{SLAB, look},
@@ -43,8 +44,6 @@ use std::{
     rc::Rc,
     time::{Duration, Instant},
 };
-
-const HELD_DOWN: Duration = Duration::from_millis(800);
 
 const SPACE_BELOW_TO_ABOVE: f32 = 1.4;
 const PAUSE: Duration = Duration::from_millis(200);
@@ -118,7 +117,7 @@ pub struct Shell {
     _watching: Vec<Subscription>,
     _ticking: Task<()>,
     taking_keys: Task<()>,
-    escaped: Option<Instant>,
+    pub escape: Escape,
 }
 
 impl Focusable for Shell {
@@ -272,7 +271,7 @@ impl Shell {
             _watching: watching,
             _ticking: ticking,
             taking_keys: Task::ready(()),
-            escaped: None,
+            escape: Escape::default(),
         };
         if !paired {
             shell.setup = Some(Setup::first(&shell.hub, window, cx));
@@ -612,17 +611,6 @@ impl Shell {
         self.side.let_go(cx);
     }
 
-    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let now = Instant::now();
-        let last = self.escaped.replace(now);
-        let is_wide = self.side.large.as_ref().is_some_and(|large| large.wide);
-        if self.over.is_some() || self.setup.is_some() || is_wide {
-            self.dismiss(window, cx);
-        } else if !last.is_some_and(|last| now.duration_since(last) < HELD_DOWN) {
-            self.stop_by_key(window, cx);
-        }
-    }
-
     fn next_thread(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         if self.setup.is_some() {
             return;
@@ -681,6 +669,7 @@ impl Shell {
             Said::OpenPanel { name, detail } => self.open_from_page(name, detail, window, cx),
             Said::OpenLink { url } => self.open_link(url, window, cx),
             Said::DontResume => self.tell(thread, ThreadCommand::DontResume, cx),
+            Said::Resume => self.carry_on(thread, window, cx),
             Said::SignIn => {
                 let threads = &self.hub.read(cx).index.threads;
                 if let Some(profile) = threads.get(&thread).map(|it| it.summary.profile) {
@@ -750,6 +739,7 @@ impl Shell {
                     cx,
                 );
             }
+            Said::ReleasedEscape => self.escape.release(Instant::now()),
             Said::System { less_motion } => {
                 let less = *less_motion;
                 self.hub.update(cx, |hub, cx| hub.set_less_motion(less, cx));
@@ -782,6 +772,10 @@ impl Shell {
                 };
                 self.app_called(page.clone(), thread, *id, command, window, cx);
             }
+            Said::Closable { .. } => {
+                self.escape.forget_to_ask();
+                cx.notify();
+            }
             Said::NeedEvents { .. } => {}
         }
     }
@@ -798,6 +792,9 @@ impl Shell {
             cx.background_executor().timer(PAUSE).await;
             let _ = shell.update(cx, |shell, cx| shell.let_go_of_page(cx));
         });
+        if key == "Escape" && !modifiers.modified() {
+            return self.escape("page", window, cx);
+        }
         let name = match key {
             " " => "space".into(),
             key => key.trim_start_matches("Arrow").to_lowercase(),
@@ -1539,7 +1536,14 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|shell, _: &ShowKeys, window, cx| shell.show_keys(window, cx)))
             .on_action(cx.listener(|_, _: &CloseWindow, window, _| window.remove_window()))
-            .on_action(cx.listener(|shell, _: &Dismiss, window, cx| shell.escape(window, cx)))
+            .on_action(
+                cx.listener(|shell, _: &Dismiss, window, cx| shell.escape("window", window, cx)),
+            )
+            .capture_key_up(cx.listener(|shell, event: &KeyUpEvent, _, _| {
+                if event.keystroke.key == "escape" {
+                    shell.escape.release(Instant::now());
+                }
+            }))
             .on_action(cx.listener(|shell, _: &Up, _, cx| shell.move_choice(-1, cx)))
             .on_action(cx.listener(|shell, _: &Down, _, cx| shell.move_choice(1, cx)))
             .on_action(cx.listener(|shell, _: &GoIn, _, cx| shell.go_in(cx)))

@@ -49,6 +49,7 @@ pub enum Said {
         url: String,
     },
     DontResume,
+    Resume,
     SignIn,
     EditMessage {
         message: MessageId,
@@ -90,6 +91,10 @@ pub enum Said {
         meta: bool,
         alt: bool,
         shift: bool,
+    },
+    ReleasedEscape,
+    Closable {
+        on: bool,
     },
     State {
         text: String,
@@ -154,6 +159,7 @@ pub struct Page {
     inset: (f32, bool),
     number: Option<usize>,
     state: String,
+    closable: bool,
     elsewhere: Option<String>,
     only: Option<(BlockRef, Block)>,
 }
@@ -209,6 +215,7 @@ impl Page {
             inset: (0., false),
             number: None,
             state: String::new(),
+            closable: false,
             elsewhere: None,
             only: None,
         });
@@ -415,6 +422,7 @@ impl Page {
         self.shown = false;
         self.waiting = Waiting::No;
         self.state.clear();
+        self.closable = false;
         let (thread, events) = {
             let mut served = self.lock();
             served.link = None;
@@ -506,6 +514,7 @@ impl Page {
         match posted {
             Posted::Ready => {
                 self.ready = true;
+                self.closable = false;
                 if !self.setup.is_null() {
                     self.begin();
                 }
@@ -531,6 +540,9 @@ impl Page {
                 if let Said::Place { place } = &said {
                     self.place = place.clone();
                 }
+                if let Said::Closable { on } = &said {
+                    self.closable = *on;
+                }
                 if let Said::State { text } = &said {
                     self.state.clone_from(text);
                 }
@@ -552,6 +564,14 @@ impl Page {
 
     pub fn latest(&self) {
         self.call("latest", &[]);
+    }
+
+    pub fn has_something_open(&self) -> bool {
+        self.is_shown() && self.closable
+    }
+
+    pub fn dismiss(&self) {
+        self.call("dismiss", &[]);
     }
 
     pub fn choice(&self, question: QuestionId, number: usize) -> Option<String> {

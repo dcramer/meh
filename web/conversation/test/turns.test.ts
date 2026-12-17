@@ -88,6 +88,16 @@ test("what it replied is the answer, and what it said last belongs to its work",
   assert.ok(work(turn).some((item) => item.key === "m"));
 });
 
+test("a stopped turn can be resumed until the thread goes on", () => {
+  const stopped = [you("a"), started, step("1", "read", "a"), interrupted];
+  const canResume = (...events: EventKind[]) => turnsOf(...stopped, ...events).all.map((turn) => turn.end?.is === "stopped" && turn.end.canResume);
+  assert.deepEqual(canResume(), [true]);
+  assert.deepEqual(canResume({ kind: "note", text: "Something else." }), [true, false]);
+  assert.deepEqual(canResume(you("b")), [false, false]);
+  assert.deepEqual(canResume(started), [false, false]);
+  assert.deepEqual(canResume(you("b"), started, interrupted), [false, true]);
+});
+
 test("what the agent said last before it was stopped is still its answer", () => {
   const turn = turnsOf(you("a"), started, said("m", "Let me look."), step("1", "read", "a"), interrupted).last!;
   assert.deepEqual(is(shown(turn)), ["message", "said", "stopped"]);

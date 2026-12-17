@@ -401,8 +401,37 @@ impl Shell {
                 cx,
             );
         }
+        if self.link(cx).is_none() {
+            return;
+        }
         let content = self.content(&text);
-        let Some(link) = self.link(cx) else { return };
+        self.remember_project(project, cx);
+        self.clear_composer(window, cx);
+        self.say_to(thread, content, window, cx, move |shell, window, cx| {
+            shell.put_back(At::Thread(thread), text, window, cx);
+        });
+    }
+
+    pub fn carry_on(&mut self, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        let content = vec![Block::text("Carry on where you left off.")];
+        self.say_to(thread, content, window, cx, |_, _, _| {});
+    }
+
+    fn say_to(
+        &mut self,
+        thread: ThreadId,
+        content: Vec<Block>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        wasnt_sent: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let threads = &self.hub.read(cx).index.threads;
+        let (Some(link), Some(summary)) = (
+            self.link(cx),
+            threads.get(&thread).map(|listed| listed.summary.clone()),
+        ) else {
+            return;
+        };
         let number = self.page.as_ref().map(|page| {
             page.update(cx, |page, _| {
                 page.latest();
@@ -410,8 +439,6 @@ impl Shell {
             })
         });
         let sent = link.tell_thread(thread, ThreadCommand::Send { content });
-        self.remember_project(project, cx);
-        self.clear_composer(window, cx);
         self.ask_either(sent, window, cx, move |shell, answer, window, cx| {
             if let (Some(page), Some(number)) = (&shell.page, number) {
                 page.update(cx, |page, _| match &answer {
@@ -421,7 +448,7 @@ impl Shell {
             }
             if let Err(error) = answer {
                 shell.toast(sentence(&error), None, cx);
-                shell.put_back(At::Thread(thread), text, window, cx);
+                wasnt_sent(shell, window, cx);
             }
         });
     }
@@ -682,18 +709,14 @@ impl Shell {
         self.composer.field.read(cx).value().trim().is_empty() && self.composer.attached.is_empty()
     }
 
-    pub fn stop_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn stoppable_by_key(&self, window: &Window, cx: &App) -> Option<ThreadId> {
         let is_typing = window
             .context_stack()
             .iter()
             .any(|context| context.contains("Input"));
         let here = self.composer.field.focus_handle(cx).is_focused(window);
-        if let Some(thread) = self.running(cx)
-            && self.is_composer_empty(cx)
-            && (here || !is_typing)
-        {
-            self.tell(thread, ThreadCommand::Interrupt, cx);
-        }
+        self.running(cx)
+            .filter(|_| self.is_composer_empty(cx) && (here || !is_typing))
     }
 
     pub fn render_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -702,6 +725,10 @@ impl Shell {
         self.update_placeholder(window, cx);
         let running = self.running(cx);
         let empty = self.is_composer_empty(cx);
+        let asks_to_stop = running.is_some_and(|thread| self.escape.asks_to_stop(thread)) && empty;
+        if !asks_to_stop {
+            self.escape.forget_to_ask();
+        }
         let hub = self.hub.read(cx);
         let is_missing_a_choice = match self.at {
             At::New(project) => project.is_none() || self.profile(cx).is_none(),
@@ -790,10 +817,15 @@ impl Shell {
         let attach = ui::icon_button("attach", "paperclip", "Attach files", &self.holes, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.choose_files(window, cx)));
         let stop = running.map(|thread| {
-            ui::button("stop", "Stop", Weight::Quiet, cx)
-                .text_color(look.quiet)
+            let (words, color) = if asks_to_stop {
+                ("Esc again to stop", look.text)
+            } else {
+                ("Stop", look.quiet)
+            };
+            ui::button("stop", words, Weight::Quiet, cx)
+                .text_color(color)
                 .when(empty, |stop| {
-                    stop.tooltip(ui::tip("Or press Esc", &self.holes))
+                    stop.tooltip(ui::tip("Or press Esc twice", &self.holes))
                 })
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     shell.tell(thread, ThreadCommand::Interrupt, cx)

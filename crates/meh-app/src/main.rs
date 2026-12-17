@@ -9,6 +9,7 @@ mod composer;
 mod connectors;
 mod devices;
 mod engraving;
+mod escape;
 mod face;
 mod fence;
 mod first_run;

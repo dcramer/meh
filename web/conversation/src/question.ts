@@ -95,10 +95,14 @@ export class QuestionCard {
     this.#warning.replaceChildren(
       el("p", {}, "That looks like a password or a key. The agent would see it, and it would stay in this thread."),
       el("button", { class: "button", onclick: () => this.#go(text) }, "Send it anyway"),
-      el("button", { class: "button main", onclick: () => this.#warned(false) }, "Don't send it"),
+      el("button", { class: "button main", onclick: () => this.dontSend() }, "Don't send it"),
     );
     this.#warned(true);
     this.#warning.querySelector<HTMLButtonElement>(".main")!.focus();
+  }
+
+  dontSend() {
+    this.#warned(false);
   }
 
   choose(number: number | null): boolean {

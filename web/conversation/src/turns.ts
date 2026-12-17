@@ -35,6 +35,7 @@ export class Turns {
   #subthreads = new Map<Id, Of<"subthread">>();
   #pause: Of<"pause"> | null = null;
   #news: Of<"pr"> | null = null;
+  #stopped: Of<"stopped"> | null = null;
   #pr: PullRequest | null = null;
   #worked: Turn | null = null;
   #finishedAt: number | null = null;
@@ -260,6 +261,7 @@ export class Turns {
 
   #take(messages: Queued[], at: number) {
     if (!messages.length) return;
+    this.#goesOn();
     let turn = this.last;
     if (turn?.state !== "running") {
       this.#dropQuestions();
@@ -285,6 +287,7 @@ export class Turns {
 
   #start(at: number, seq: number) {
     this.#newsIsSeen();
+    this.#goesOn();
     const last = this.last;
     if (last?.state === "running") return;
     const turn = last && last.state !== "done" ? last : this.#open(String(seq));
@@ -314,7 +317,10 @@ export class Turns {
     this.#finishedAt = at;
     const key = String(event.seq);
     if (outcome === "failed") turn.end = this.#push(turn, { key, is: "failed", error: event.error ?? "" }, at).item;
-    if (outcome === "interrupted" && turn.begun) turn.end = this.#push(turn, { key, is: "stopped" }, at).item;
+    if (outcome === "interrupted" && turn.begun) {
+      this.#stopped = this.#push(turn, { key, is: "stopped", canResume: true }, at);
+      turn.end = this.#stopped.item;
+    }
     this.#close(turn);
   }
 
@@ -469,6 +475,12 @@ export class Turns {
     if (!this.#news?.item.canAct) return;
     this.#news.item.canAct = false;
     this.#touch(this.#news.turn, this.#news.item);
+  }
+
+  #goesOn() {
+    if (!this.#stopped?.item.canResume) return;
+    this.#stopped.item.canResume = false;
+    this.#touch(this.#stopped.turn, this.#stopped.item);
   }
 
   #dropQuestions() {
