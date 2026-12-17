@@ -85,6 +85,8 @@ pub struct Local {
     pub nudge: Option<String>,
     #[serde(default)]
     pub wakes: u32,
+    #[serde(default)]
+    pub next_turn_is_free: bool,
 }
 
 pub struct Store {
