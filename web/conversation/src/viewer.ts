@@ -21,9 +21,11 @@ export class Viewer {
   #before = el("button", { class: "button", label: "Previous image", onclick: () => this.#go(-1) }, icon("left"));
   #after = el("button", { class: "button", label: "Next image", onclick: () => this.#go(1) }, icon("right"));
   #from: HTMLElement | null = null;
+  #changed: () => void;
 
-  constructor(send: Send) {
+  constructor(send: Send, changed: () => void) {
     this.#send = send;
+    this.#changed = changed;
     const block = () => this.#pictures[this.#at]!.ref;
     const copy = el("button", { class: "button", onclick: () => copied(copy, send, { call: "copyBlock", block: block() }) }, "Copy");
     const bar = el(
@@ -46,6 +48,7 @@ export class Viewer {
     this.el.addEventListener("close", () => {
       this.#image.removeAttribute("src");
       if (this.#from?.isConnected) this.#from.focus({ preventScroll: true });
+      this.#changed();
     });
   }
 
@@ -60,15 +63,16 @@ export class Viewer {
     if (!this.el.isConnected) document.body.append(this.el);
     if (!this.open) this.el.showModal();
     this.#go(0);
+    this.#changed();
   }
 
   close() {
     this.el.close();
+    this.#changed();
   }
 
   key(key: string): boolean {
-    if (key === "Escape") this.close();
-    else if (key === "ArrowLeft") this.#go(-1);
+    if (key === "ArrowLeft") this.#go(-1);
     else if (key === "ArrowRight") this.#go(1);
     else if (key === "+" || key === "=") this.#scale(ZOOM_STEP);
     else if (key === "-") this.#scale(1 / ZOOM_STEP);

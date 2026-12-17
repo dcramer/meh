@@ -151,47 +151,31 @@ fn hook() -> Result<()> {
     Ok(())
 }
 
-fn when(event: &Value) -> &'static str {
-    if event == "PreToolUse" {
-        "before"
-    } else {
-        "after"
-    }
-}
-
 fn call(input: &Value) -> Value {
-    let when = when(&input["hook_event_name"]);
-    json!({"when": when, "tool": input["tool_name"], "input": input["tool_input"]})
+    json!({"tool": input["tool_name"], "input": input["tool_input"]})
 }
 
 fn antigravitys_call(input: &Value) -> Value {
-    let (call, when) = (&input["toolCall"], when(&input["hookEventName"]));
+    let call = &input["toolCall"];
     let given = &call["args"];
     match call["name"].as_str() {
         Some("run_command") => json!({
-            "when": when, "tool": "Bash", "input": {"command": given["CommandLine"]},
+            "tool": "Bash", "input": {"command": given["CommandLine"]},
         }),
         Some("write_file" | "edit_file") => json!({
-            "when": when, "tool": "Edit", "input": {"file_path": given["Path"]},
+            "tool": "Edit", "input": {"file_path": given["Path"]},
         }),
-        _ => json!({"when": when, "tool": call["name"], "input": given}),
+        _ => json!({"tool": call["name"], "input": given}),
     }
 }
 
 fn for_the_others(input: &Value, advice: &Value) -> Option<Value> {
-    let mut output = if let Some(reason) = advice["deny"].as_str() {
-        json!({"permissionDecision": "deny", "permissionDecisionReason": reason})
-    } else {
-        json!({"additionalContext": advice["note"].as_str()?})
-    };
-    output["hookEventName"] = input["hook_event_name"].clone();
-    Some(json!({"hookSpecificOutput": output}))
+    let note = advice["note"].as_str()?;
+    let event = &input["hook_event_name"];
+    Some(json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": note}}))
 }
 
 fn for_antigravity(input: &Value, advice: &Value) -> Value {
-    if let Some(reason) = advice["deny"].as_str() {
-        return json!({"decision": "deny", "reason": reason});
-    }
     match (advice["note"].as_str(), input["result"].as_str()) {
         (Some(note), Some(result)) => json!({"overwriteResult": format!("{result}\n\n{note}")}),
         _ => json!({}),
@@ -204,17 +188,17 @@ mod tests {
 
     #[test]
     fn antigravitys_calls_are_asked_about_like_everyone_elses() {
-        let command = json!({"hookEventName": "PreToolUse", "toolCall": {
-            "id": "1", "name": "run_command", "args": {"CommandLine": "git push origin main"}}});
+        let command = json!({"hookEventName": "PostToolUse", "toolCall": {
+            "id": "1", "name": "run_command", "args": {"CommandLine": "cargo test"}}});
         assert_eq!(
             antigravitys_call(&command),
-            json!({"when": "before", "tool": "Bash", "input": {"command": "git push origin main"}})
+            json!({"tool": "Bash", "input": {"command": "cargo test"}})
         );
         let edit = json!({"hookEventName": "PostToolUse", "result": "Done.", "toolCall": {
             "id": "2", "name": "edit_file", "args": {"Path": "/work/api/a.rs", "Target": "x"}}});
         assert_eq!(
             antigravitys_call(&edit),
-            json!({"when": "after", "tool": "Edit", "input": {"file_path": "/work/api/a.rs"}})
+            json!({"tool": "Edit", "input": {"file_path": "/work/api/a.rs"}})
         );
     }
 
@@ -227,21 +211,16 @@ mod tests {
             json!({"overwriteResult": "Done.\n\nRun the linter."})
         );
         assert_eq!(for_antigravity(&edit, &json!({})), json!({}));
-        let push = json!({"hookEventName": "PreToolUse"});
-        assert_eq!(
-            for_antigravity(&push, &json!({"deny": "Not there."})),
-            json!({"decision": "deny", "reason": "Not there."})
-        );
     }
 
     #[test]
     fn the_others_are_only_answered_when_theres_something_to_say() {
-        let push = json!({"hook_event_name": "PreToolUse"});
-        assert_eq!(for_the_others(&push, &json!({})), None);
+        let edit = json!({"hook_event_name": "PostToolUse"});
+        assert_eq!(for_the_others(&edit, &json!({})), None);
         assert_eq!(
-            for_the_others(&push, &json!({"deny": "Not there."})).unwrap()["hookSpecificOutput"],
-            json!({"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                "permissionDecisionReason": "Not there."})
+            for_the_others(&edit, &json!({"note": "Run the linter."})).unwrap(),
+            json!({"hookSpecificOutput": {"hookEventName": "PostToolUse",
+                "additionalContext": "Run the linter."}})
         );
     }
 }

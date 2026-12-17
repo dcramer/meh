@@ -202,8 +202,8 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "pr_open",
-        about: "Push your branch and open a pull request for it. Use this instead of git push or \
-                gh.",
+        about: "Push your branch and open a pull request for it. Use this instead of gh, so meh \
+                can watch it.",
         arguments: &[
             text("title", "Title").required(),
             text("body", "Description, in Markdown").required(),

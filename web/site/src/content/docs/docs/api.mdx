@@ -35,9 +35,9 @@ part of this API.
   and accept only that one afterwards. No certificate authority is involved.
 - Requests and replies are JSON in UTF-8. Bytes are standard base64. Public keys are base64url,
   without `=` at the end.
-- IDs are ULIDs: 26 characters, in order of time. You make up the IDs of the threads, projects and profiles you
-  create, so sending that again after a lost reply creates nothing twice. Messages have no such ID: look at the thread
-  before you send one again.
+- IDs are ULIDs: 26 characters, in order of time. You make up the IDs of the threads, projects, profiles
+  and messages you create, so sending one again after a lost reply does nothing twice. Send it unchanged, with the same
+  ID.
 - Times end in `_ms`: milliseconds since 1970.
 - An error has a status of 400 or higher and `{"error": "a sentence to show as it is"}`.
 
@@ -157,7 +157,7 @@ A blob never changes. Agents make them, so never trust one as a page of your own
 
 | `do` | With | |
 | --- | --- | --- |
-| `send` | `content` | A message. If the agent is working, it gets it on the way |
+| `send` | `content`, and an `id` you make up | A message. If the agent is working, it gets it on the way. Without an `id`, sending it again says it twice |
 | `edit`, `remove` | `message`, and `content` to edit | Change or take back a message the agent hasn't got yet |
 | `interrupt` | | Stop this turn or, between turns, what runs in the background |
 | `answer` | `question`, `answer` | Answer what it asked |

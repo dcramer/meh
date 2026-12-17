@@ -21,7 +21,7 @@ export type Item = { key: string; at: number; rev: number } & (
   | { is: "model"; choice: ModelChoice }
   | { is: "note"; text: string }
   | { is: "quiet"; text: string }
-  | { is: "stopped" }
+  | { is: "stopped"; canResume: boolean }
   | { is: "failed"; error: string }
 );
 

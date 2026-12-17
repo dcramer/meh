@@ -17,7 +17,7 @@ use meh_client::{
     limits,
     pleasantries::{Moment, say},
     prefs,
-    sending::{self, is_starting},
+    sending::{self, Unconfirmed, is_starting},
     sidebar,
     words::{self, Room},
 };
@@ -28,16 +28,20 @@ use meh_link::{
 use meh_proto::{
     content::{Block, Data},
     event::ModelChoice,
-    id::{DeviceId, ProfileId, ProjectId, QuestionId, ThreadId},
+    id::{DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
     profile::Model,
 };
-use std::{collections::BTreeSet, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 const MOST_BYTES: u64 = 20 * 1024 * 1024;
 const LONG_PASTE: usize = 2_000;
 const MOST_ROWS: usize = 14;
 const WIDEST: f32 = 700.;
 
+#[derive(Clone)]
 pub struct Attached {
     name: String,
     block: Block,
@@ -51,6 +55,8 @@ pub struct Composer {
     pub start: Start,
     pub choice: Option<ModelChoice>,
     asked: BTreeSet<(DeviceId, ProfileId)>,
+    unconfirmed: Unconfirmed,
+    put_away: BTreeMap<String, Vec<Attached>>,
 }
 
 impl Composer {
@@ -80,6 +86,8 @@ impl Composer {
             start: Start::default(),
             choice: None,
             asked: BTreeSet::new(),
+            unconfirmed: Unconfirmed::default(),
+            put_away: BTreeMap::new(),
         }
     }
 
@@ -96,12 +104,30 @@ fn draft_key(at: At) -> Option<String> {
     }
 }
 
+fn blocks(attached: &[Attached], text: &str) -> Vec<Block> {
+    let files = attached.iter().map(|attached| attached.block.clone());
+    let text = (!text.is_empty()).then(|| Block::text(text));
+    files.chain(text).collect()
+}
+
+fn above(text: String, typed: &str) -> String {
+    match (text.is_empty(), typed.trim().is_empty()) {
+        (_, true) => text,
+        (true, false) => typed.to_owned(),
+        (false, false) => format!("{text}\n\n{typed}"),
+    }
+}
+
 impl Shell {
     fn composer_changed(&mut self, cx: &mut Context<Self>) {
         let Some(key) = draft_key(self.at) else {
             return;
         };
         let text = self.composer.field.read(cx).value().to_string();
+        match self.at {
+            At::Thread(thread) => self.composer.unconfirmed.thread_changed(thread, &text),
+            _ => self.composer.unconfirmed.start_changed(&text),
+        }
         if let Some(peek) = self.peek.as_ref().filter(|_| !text.is_empty()) {
             peek.update(cx, |peek, cx| peek.read_along(cx));
             self.tips.update(cx, |tips, cx| tips.stay(cx));
@@ -124,6 +150,7 @@ impl Shell {
         let Some(key) = draft_key(self.at) else {
             return;
         };
+        self.composer.attached = self.composer.put_away.remove(&key).unwrap_or_default();
         let hub = self.hub.read(cx);
         let draft = hub.prefs.drafts.get(&key).cloned().unwrap_or_default();
         if let At::New(project) = self.at {
@@ -401,17 +428,50 @@ impl Shell {
                 cx,
             );
         }
-        let content = self.content(&text);
-        let Some(link) = self.link(cx) else { return };
+        if self.link(cx).is_none() {
+            return;
+        }
+        let (content, attached) = self.content(&text);
+        self.say_to(thread, content, window, cx, move |shell, window, cx| {
+            shell.put_back(At::Thread(thread), text, attached, window, cx);
+        });
+        self.remember_project(project, cx);
+        self.clear_composer(window, cx);
+    }
+
+    pub fn carry_on(&mut self, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        let content = vec![Block::text("Carry on where you left off.")];
+        self.say_to(thread, content, window, cx, |_, _, _| {});
+    }
+
+    fn say_to(
+        &mut self,
+        thread: ThreadId,
+        content: Vec<Block>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        wasnt_sent: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let threads = &self.hub.read(cx).index.threads;
+        let (Some(link), Some(summary)) = (
+            self.link(cx),
+            threads.get(&thread).map(|listed| listed.summary.clone()),
+        ) else {
+            return;
+        };
+        let now = meh_client::now_ms();
+        let id = self.composer.unconfirmed.message(thread, &content, now);
         let number = self.page.as_ref().map(|page| {
             page.update(cx, |page, _| {
                 page.latest();
-                page.sends(thread, &summary, &content)
+                page.sends(thread, &summary, Some(id), &content)
             })
         });
-        let sent = link.tell_thread(thread, ThreadCommand::Send { content });
-        self.remember_project(project, cx);
-        self.clear_composer(window, cx);
+        let command = ThreadCommand::Send {
+            id: Some(id),
+            content: content.clone(),
+        };
+        let sent = link.tell_thread(thread, command);
         self.ask_either(sent, window, cx, move |shell, answer, window, cx| {
             if let (Some(page), Some(number)) = (&shell.page, number) {
                 page.update(cx, |page, _| match &answer {
@@ -419,9 +479,13 @@ impl Shell {
                     Err(_) => page.wasnt_sent(number),
                 });
             }
-            if let Err(error) = answer {
+            let page = shell.page.as_ref();
+            let arrived = page.is_some_and(|page| page.read(cx).has_message(thread, id));
+            if let (Err(error), false) = (answer, arrived) {
                 shell.toast(sentence(&error), None, cx);
-                shell.put_back(At::Thread(thread), text, window, cx);
+                wasnt_sent(shell, window, cx);
+                let unconfirmed = &mut shell.composer.unconfirmed;
+                unconfirmed.message_failed(thread, id, content);
             }
         });
     }
@@ -479,17 +543,18 @@ impl Shell {
             Err(why) => return self.toast(sentence(&why), None, cx),
         };
         let last = on.clone();
-        let id = ThreadId::made_at(meh_client::now_ms());
-        let start = StartThread {
-            id,
+        let (content, attached) = self.content(&text);
+        let start = self.composer.unconfirmed.start(StartThread {
+            id: ThreadId::made_at(meh_client::now_ms()),
             on,
             project,
             profile,
             choice,
-            content: self.content(&text),
+            content,
             parent: None,
             title: None,
-        };
+        });
+        let id = start.id;
         let before = (self.composer.start.clone(), self.composer.choice.clone());
         let listed = sending::listed(&start, worker, meh_client::now_ms());
         self.hub.update(cx, |hub, cx| {
@@ -508,13 +573,14 @@ impl Shell {
                 .update(cx, |hub, _| hub.thread_starts(&start, listed));
             self.go(At::Thread(id), window, cx);
         }
-        let asked = link.start_thread(start);
+        let asked = link.start_thread(start.clone());
         self.ask_either(asked, window, cx, move |shell, answer, window, cx| {
             let failed = answer.is_err() && shell.hub.update(cx, |hub, _| hub.thread_failed(id));
             if let (Err(error), true) = (answer, failed) {
                 shell.didnt_start(id, project, before, window, cx);
                 shell.toast(sentence(&error), None, cx);
-                return shell.put_back(At::New(Some(project)), text, window, cx);
+                shell.put_back(At::New(Some(project)), text, attached, window, cx);
+                return shell.composer.unconfirmed.start_failed(start);
             }
             if let Some(page) = &shell.page {
                 page.update(cx, |page, cx| page.started(id, cx));
@@ -540,39 +606,102 @@ impl Shell {
         }
     }
 
-    fn content(&mut self, text: &str) -> Vec<Block> {
-        let mut content: Vec<_> = self
-            .composer
-            .attached
-            .drain(..)
-            .map(|attached| attached.block)
-            .collect();
-        if !text.is_empty() {
-            content.push(Block::text(text));
+    fn content(&mut self, text: &str) -> (Vec<Block>, Vec<Attached>) {
+        let attached = std::mem::take(&mut self.composer.attached);
+        (blocks(&attached, text), attached)
+    }
+
+    pub fn message_arrived(
+        &mut self,
+        thread: ThreadId,
+        id: MessageId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(content) = self.composer.unconfirmed.arrived(thread, id) {
+            self.take_back(At::Thread(thread), &content, window, cx);
         }
-        content
+    }
+
+    pub fn start_arrived(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let index = &self.hub.read(cx).index;
+        if let Some(start) = self.composer.unconfirmed.started(index) {
+            let at = At::New(Some(start.project));
+            self.take_back(at, &start.content, window, cx);
+            self.toast("That thread did start after all", None, cx);
+        }
+    }
+
+    fn take_back(
+        &mut self,
+        at: At,
+        content: &[Block],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(key) = draft_key(at) else { return };
+        if draft_key(self.at).as_ref() == Some(&key) {
+            let text = self.composer.field.read(cx).value().trim().to_owned();
+            if blocks(&self.composer.attached, &text) == content {
+                self.composer.attached.clear();
+                self.clear_composer(window, cx);
+            }
+            return;
+        }
+        let draft = self.hub.read(cx).prefs.drafts.get(&key).cloned();
+        let files = self
+            .composer
+            .put_away
+            .get(&key)
+            .map_or(&[][..], Vec::as_slice);
+        if blocks(files, draft.unwrap_or_default().trim()) == content {
+            self.composer.put_away.remove(&key);
+            self.hub.update(cx, |hub, cx| {
+                hub.remember(cx, |prefs| {
+                    prefs.drafts.remove(&key);
+                });
+            });
+        }
     }
 
     fn clear_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer.focus(window, cx);
         self.composer
             .field
             .update(cx, |field, cx| field.set_value("", window, cx));
         self.composer_changed(cx);
     }
 
-    fn put_back(&mut self, at: At, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        if self.at == at && self.composer.field.read(cx).value().is_empty() {
+    fn put_back(
+        &mut self,
+        at: At,
+        text: String,
+        mut attached: Vec<Attached>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(key) = draft_key(at) else { return };
+        if draft_key(self.at).as_ref() == Some(&key) {
+            let text = above(text, &self.composer.field.read(cx).value());
+            attached.append(&mut self.composer.attached);
+            self.composer.attached = attached;
             self.composer
                 .field
                 .update(cx, |field, cx| field.set_value(text, window, cx));
-            self.composer_changed(cx);
-        } else if let Some(key) = draft_key(at) {
-            self.hub.update(cx, |hub, cx| {
-                hub.remember(cx, |prefs| {
-                    prefs.drafts.entry(key).or_insert(text);
-                });
-            });
+            return self.composer_changed(cx);
         }
+        if !attached.is_empty() {
+            self.composer.put_away.insert(key.clone(), attached);
+        }
+        self.hub.update(cx, |hub, cx| {
+            hub.remember(cx, |prefs| {
+                let typed = prefs.drafts.remove(&key).unwrap_or_default();
+                let text = above(text, &typed);
+                if !text.is_empty() {
+                    prefs.drafts.insert(key, text);
+                }
+            });
+        });
     }
 
     fn attach_files(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
@@ -682,18 +811,42 @@ impl Shell {
         self.composer.field.read(cx).value().trim().is_empty() && self.composer.attached.is_empty()
     }
 
-    pub fn stop_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn stoppable_by_key(&self, window: &Window, cx: &App) -> Option<ThreadId> {
         let is_typing = window
             .context_stack()
             .iter()
             .any(|context| context.contains("Input"));
         let here = self.composer.field.focus_handle(cx).is_focused(window);
-        if let Some(thread) = self.running(cx)
-            && self.is_composer_empty(cx)
-            && (here || !is_typing)
-        {
-            self.tell(thread, ThreadCommand::Interrupt, cx);
-        }
+        self.running(cx)
+            .filter(|_| self.is_composer_empty(cx) && (here || !is_typing))
+    }
+
+    fn render_stop(&self, thread: ThreadId, cx: &mut Context<Self>) -> AnyElement {
+        let look = look(cx);
+        div()
+            .id("stop")
+            .role(Role::Button)
+            .named("Stop")
+            .tab_index(0)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(28.))
+            .rounded(px(6.))
+            .bg(look.text)
+            .ring_outside(&look)
+            .cursor_pointer()
+            .tooltip(ui::tip("Stop. Or press Esc twice", &self.holes))
+            .child(div().size(px(10.)).rounded(px(2.)).bg(look.ink))
+            .on_click(cx.listener(move |shell, click: &ClickEvent, window, cx| {
+                shell.composer.focus(window, cx);
+                let is_the_rest_of_a_double_click_on_send = click.click_count() > 1;
+                if !is_the_rest_of_a_double_click_on_send {
+                    shell.tell(thread, ThreadCommand::Interrupt, cx);
+                }
+            }))
+            .into_any_element()
     }
 
     pub fn render_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -702,6 +855,10 @@ impl Shell {
         self.update_placeholder(window, cx);
         let running = self.running(cx);
         let empty = self.is_composer_empty(cx);
+        let asks_to_stop = running.is_some_and(|thread| self.escape.asks_to_stop(thread)) && empty;
+        if !asks_to_stop {
+            self.escape.forget_to_ask();
+        }
         let hub = self.hub.read(cx);
         let is_missing_a_choice = match self.at {
             At::New(project) => project.is_none() || self.profile(cx).is_none(),
@@ -789,16 +946,28 @@ impl Shell {
             .on_click(cx.listener(|shell, _, window, cx| shell.send(window, cx)));
         let attach = ui::icon_button("attach", "paperclip", "Attach files", &self.holes, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.choose_files(window, cx)));
-        let stop = running.map(|thread| {
-            ui::button("stop", "Stop", Weight::Quiet, cx)
-                .text_color(look.quiet)
-                .when(empty, |stop| {
-                    stop.tooltip(ui::tip("Or press Esc", &self.holes))
-                })
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.tell(thread, ThreadCommand::Interrupt, cx)
-                }))
-        });
+        let (beside, main) = match running {
+            Some(thread) if empty => {
+                let asks = asks_to_stop.then(|| {
+                    div()
+                        .flex_none()
+                        .px(px(6.))
+                        .child("Esc again to stop")
+                        .into_any_element()
+                });
+                (asks, self.render_stop(thread, cx))
+            }
+            Some(thread) => {
+                let stop = ui::button("stop-beside", "Stop", Weight::Quiet, cx)
+                    .text_color(look.quiet)
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        shell.tell(thread, ThreadCommand::Interrupt, cx)
+                    }))
+                    .into_any_element();
+                (Some(stop), send.into_any_element())
+            }
+            None => (None, send.into_any_element()),
+        };
         let place = self.chips.clone();
         let bleed = self.bleed();
         let margin = self.margin() - bleed;
@@ -830,9 +999,9 @@ impl Shell {
                     )
                     .children(self.render_chips(window, cx)),
             )
-            .children(stop)
+            .children(beside)
             .child(attach)
-            .child(send);
+            .child(main);
         let box_ = div()
             .id("composer")
             .flex()

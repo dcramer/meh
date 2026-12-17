@@ -74,6 +74,8 @@ pub enum GatewayError {
     Pairing(#[from] PairError),
     #[error(transparent)]
     Refused(#[from] Refused),
+    #[error("{0} took too long to answer")]
+    TooSlow(String),
     #[error("{0}")]
     Worker(String),
     #[error(transparent)]
@@ -1538,9 +1540,7 @@ impl Gateway {
         match tokio::time::timeout(ORDER_LIMIT, wait).await {
             Ok(Ok(result)) => result.map_err(GatewayError::Worker),
             Ok(Err(_)) => Err(GatewayError::Offline(name)),
-            Err(_) => Err(GatewayError::Worker(format!(
-                "{name} took too long to answer"
-            ))),
+            Err(_) => Err(GatewayError::TooSlow(name)),
         }
     }
 

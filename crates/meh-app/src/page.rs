@@ -49,6 +49,7 @@ pub enum Said {
         url: String,
     },
     DontResume,
+    Resume,
     SignIn,
     EditMessage {
         message: MessageId,
@@ -93,6 +94,10 @@ pub enum Said {
         meta: bool,
         alt: bool,
         shift: bool,
+    },
+    ReleasedEscape,
+    Closable {
+        on: bool,
     },
     State {
         text: String,
@@ -157,14 +162,27 @@ pub struct Page {
     inset: (f32, bool),
     number: Option<usize>,
     state: String,
+    closable: bool,
     elsewhere: Option<String>,
     only: Option<(BlockRef, Block)>,
 }
 
 pub enum PageEvent {
     Said(ThreadId, Said),
+    Arrived(ThreadId, MessageId),
 }
 impl EventEmitter<PageEvent> for Page {}
+
+fn said_by_a_person(event: &Event) -> Option<MessageId> {
+    match event.kind {
+        EventKind::UserMessage {
+            id,
+            device: Some(_),
+            ..
+        } => Some(id),
+        _ => None,
+    }
+}
 
 impl Page {
     pub fn new(window: &mut Window, cx: &mut App) -> anyhow::Result<Entity<Self>> {
@@ -212,6 +230,7 @@ impl Page {
             inset: (0., false),
             number: None,
             state: String::new(),
+            closable: false,
             elsewhere: None,
             only: None,
         });
@@ -345,7 +364,7 @@ impl Page {
 
     pub fn starts(&mut self, thread: ThreadId, summary: &Summary, content: &[Block]) {
         self.starting.insert(thread, summary.clone());
-        self.sends(thread, summary, content);
+        self.sends(thread, summary, None, content);
     }
 
     pub fn started(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
@@ -369,12 +388,18 @@ impl Page {
         self.drop_unsent();
     }
 
-    pub fn sends(&mut self, thread: ThreadId, summary: &Summary, content: &[Block]) -> u64 {
+    pub fn sends(
+        &mut self,
+        thread: ThreadId,
+        summary: &Summary,
+        id: Option<MessageId>,
+        content: &[Block],
+    ) -> u64 {
         let now = meh_client::now_ms();
         let (content, unsent) = lift(content, now);
         self.lock().unsent.extend(unsent);
         let is_open = self.shown && self.thread() == Some(thread);
-        let message = self.sending.add(thread, summary, content, now).clone();
+        let message = self.sending.add(thread, summary, id, content, now).clone();
         if is_open {
             self.call("sending", &[&message]);
         }
@@ -392,6 +417,16 @@ impl Page {
         self.sending.forget(number);
         self.drop_unsent();
         self.call("unsent", &[&number]);
+    }
+
+    pub fn has_message(&self, thread: ThreadId, id: MessageId) -> bool {
+        let is_it = |event: &Event| said_by_a_person(event) == Some(id);
+        let served = self.lock();
+        if served.thread == Some(thread) {
+            return served.events.iter().any(is_it);
+        }
+        let mut kept = self.kept.iter().filter(|kept| kept.thread == thread);
+        kept.any(|kept| kept.events.iter().any(is_it))
     }
 
     fn drop_unsent(&self) {
@@ -418,6 +453,7 @@ impl Page {
         self.shown = false;
         self.waiting = Waiting::No;
         self.state.clear();
+        self.closable = false;
         let (thread, events) = {
             let mut served = self.lock();
             served.link = None;
@@ -458,7 +494,13 @@ impl Page {
     fn news(&mut self, news: Vec<ThreadNews>, cx: &mut Context<Self>) {
         for news in news {
             match news {
-                ThreadNews::Event { event } => self.event(event),
+                ThreadNews::Event { event } => {
+                    let arrived = self.thread().zip(said_by_a_person(&event));
+                    self.event(event);
+                    if let Some((thread, id)) = arrived {
+                        cx.emit(PageEvent::Arrived(thread, id));
+                    }
+                }
                 ThreadNews::Live { live } => self.call("live", &[&live]),
                 ThreadNews::CaughtUp => {
                     self.waiting = Waiting::No;
@@ -509,6 +551,7 @@ impl Page {
         match posted {
             Posted::Ready => {
                 self.ready = true;
+                self.closable = false;
                 if !self.setup.is_null() {
                     self.begin();
                 }
@@ -534,6 +577,9 @@ impl Page {
                 if let Said::Place { place } = &said {
                     self.place = place.clone();
                 }
+                if let Said::Closable { on } = &said {
+                    self.closable = *on;
+                }
                 if let Said::State { text } = &said {
                     self.state.clone_from(text);
                 }
@@ -555,6 +601,14 @@ impl Page {
 
     pub fn latest(&self) {
         self.call("latest", &[]);
+    }
+
+    pub fn has_something_open(&self) -> bool {
+        self.is_shown() && self.closable
+    }
+
+    pub fn dismiss(&self) {
+        self.call("dismiss", &[]);
     }
 
     pub fn choice(&self, question: QuestionId, number: usize) -> Option<String> {

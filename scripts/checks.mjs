@@ -131,19 +131,10 @@ async function buildTests(crates) {
       await run('clippy for Windows', ['cargo', 'clippy', '--locked', '-p', APP, '--target', 'x86_64-pc-windows-gnu', '--all-targets', '--', '-D', 'warnings']);
     } else console.log('skipped clippy for Windows, which needs x86_64-w64-mingw32-gcc');
   }
-  const programs = [];
-  for (const [name, which] of [
-    ['tests built', ['--workspace', '--exclude', APP]],
-    ['app tests built', ['-p', APP]],
-  ]) {
-    const isWanted = name.startsWith('app') ? crates.has(APP) : [...crates].some((one) => one !== APP);
-    if (!isWanted) continue;
-    const built = await run(name, ['cargo', 'test', '--locked', '--all-targets', '--no-run', '--message-format', 'json-render-diagnostics', ...which], { keep: true });
-    for (const line of built.split('\n').filter(Boolean)) {
-      const { reason, executable, profile, manifest_path, target } = JSON.parse(line);
-      if (reason === 'compiler-artifact' && executable && profile.test) programs.push({ executable, folder: dirname(manifest_path), target: target.name });
-    }
-  }
+  const built = await run('tests built', ['cargo', 'test', '--locked', '--workspace', '--all-targets', '--no-run', '--message-format', 'json-render-diagnostics'], { keep: true });
+  const programs = built.split('\n').filter(Boolean).map(JSON.parse)
+    .filter(({ reason, executable, profile }) => reason === 'compiler-artifact' && executable && profile.test)
+    .map(({ executable, manifest_path, target }) => ({ executable, folder: dirname(manifest_path), target: target.name }));
   return programs.filter(({ folder }) => crates.has(folder.split('/').at(-1)));
 }
 

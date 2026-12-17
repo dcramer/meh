@@ -40,6 +40,7 @@ let turns = new Turns();
 let started: number | null = null;
 let sending: Sending[] = [];
 let hasLanded = false;
+let toldClosable = false;
 
 const post = (message: Posted) => window.ipc?.postMessage(JSON.stringify(message));
 const send = (call: Call) => {
@@ -81,7 +82,7 @@ const frames = new AppFrames({
   openPanel: ({ seq, index }) => send({ call: "openPanel", name: "attachment", detail: `${seq}/${index}` }),
 });
 
-const viewer = new Viewer(send);
+const viewer = new Viewer(send, tellClosable);
 const opened = new Set<string>();
 const mood: Mood = { thinking: false, trouble: "" };
 const context: ViewContext = {
@@ -107,7 +108,7 @@ const onItsWay = new SendingView(context);
 
 const waits = new Waits(send);
 const background = new Background(context);
-const tray = new Tray(send);
+const tray = new Tray(send, tellClosable);
 const aloud = new Aloud();
 const catchingUp = el("div", { class: "entry line", hidden: true }, el("span"), el("div", {}, "Catching up."));
 const column = el("main", {}, conversation.el, onItsWay.el, background.el, waits.el, catchingUp);
@@ -120,7 +121,7 @@ const dock = new Dock(send, (full, seen) => {
     root.style.setProperty("--dock", `${full}px`);
     root.style.setProperty("--dock-seen", `${seen}px`);
   });
-});
+}, tellClosable);
 document.body.append(box, latest, tray.el, dock.el, aloud.el);
 
 const scroll = new Scroll(box, column, {
@@ -211,6 +212,21 @@ function tellState() {
   if (said === toldState) return;
   toldState = said;
   send({ call: "state", text: said });
+}
+
+function dismiss(): boolean {
+  if (viewer.open) viewer.close();
+  else if (dock.isWarning) dock.dontSend();
+  else if (tray.isEditing) tray.cancelEdit();
+  else return false;
+  return true;
+}
+
+function tellClosable() {
+  const on = viewer.open || dock.isWarning || tray.isEditing;
+  if (on === toldClosable) return;
+  toldClosable = on;
+  send({ call: "closable", on });
 }
 
 let ticking: ReturnType<typeof setTimeout> | undefined;
@@ -305,6 +321,7 @@ const page: Page = {
     tray.clear();
     if (viewer.open) viewer.close();
     if (id !== thread) opened.clear();
+    tellClosable();
     thread = id;
     log = new Log();
     turns = new Turns();
@@ -389,6 +406,7 @@ const page: Page = {
   latest() {
     scroll.toBottom();
   },
+  dismiss,
   appReply(id, reply) {
     waiting.get(id)?.(reply);
     waiting.delete(id);
@@ -405,13 +423,13 @@ document.addEventListener("keydown", (event) => {
   if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
   const { key, ctrlKey: ctrl, metaKey: meta, altKey: alt, shiftKey: shift } = event;
   if (HELD_KEYS.test(key) || event.isComposing) return;
+  const plain = !ctrl && !meta && !alt;
+  if (key === "Escape" && plain && (event.repeat || dismiss())) return event.preventDefault();
   if (viewer.open) {
-    if (!ctrl && !meta && !alt && viewer.key(key)) event.preventDefault();
+    if (plain && viewer.key(key)) event.preventDefault();
     return;
   }
-  if (key === "Escape" && event.repeat) return event.preventDefault();
   if (!typing) {
-    const plain = !ctrl && !meta && !alt;
     if (OWN_KEYS.test(key) && !(ctrl && key === "Tab")) return;
     if (plain && (key === " " || key === "Enter")) return;
     if ((ctrl || meta) && !shift && !alt && /^[ac]$/i.test(key)) return;
@@ -419,6 +437,10 @@ document.addEventListener("keydown", (event) => {
   typing = true;
   event.preventDefault();
   send({ call: "key", key, ctrl, meta, alt, shift });
+});
+
+document.addEventListener("keyup", ({ key }) => {
+  if (key === "Escape") send({ call: "releasedEscape" });
 });
 
 document.addEventListener(

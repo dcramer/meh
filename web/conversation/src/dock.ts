@@ -10,6 +10,7 @@ export class Dock {
   readonly el = el("section", { class: "dock", hidden: true });
   #send: Send;
   #resized: (full: number, seen: number) => void;
+  #changed: () => void;
   #card: QuestionCard | null = null;
   #said = el("span", { class: "asked" });
   #choices = el("span", { class: "many" });
@@ -20,14 +21,23 @@ export class Dock {
   #number: number | null = null;
   #sizes = new ResizeObserver(() => this.#measure());
 
-  constructor(send: Send, resized: (full: number, seen: number) => void) {
+  constructor(send: Send, resized: (full: number, seen: number) => void, changed: () => void) {
     this.#send = send;
     this.#resized = resized;
+    this.#changed = changed;
     this.#sizes.observe(this.el);
   }
 
   get isOpen(): boolean {
     return this.#card !== null;
+  }
+
+  get isWarning(): boolean {
+    return this.#card?.isWarning ?? false;
+  }
+
+  dontSend() {
+    this.#card?.dontSend();
   }
 
   update(asked: ItemOf<"question"> | null, agent: string, news: boolean) {
@@ -65,7 +75,7 @@ export class Dock {
   }
 
   get #isFolded(): boolean {
-    return !this.#following && !this.#held && !this.#card?.isWarning;
+    return !this.#following && !this.#held && !this.isWarning;
   }
 
   #hold(on: boolean) {
@@ -78,6 +88,7 @@ export class Dock {
     this.el.classList.toggle("folded", this.#isFolded);
     this.#line.hidden = !this.#isFolded;
     this.#fold.hidden = this.#isFolded || this.#following;
+    this.#changed();
   }
 
   #measure() {

@@ -309,6 +309,24 @@ test("keys the page has no use for go to the host", async () => {
   assert.equal((await sent()).at(-1), "Tab");
 });
 
+test("Esc closes what's open in the page, and the host hears whether something is", async () => {
+  const { tab } = await host.open("gallery", { height: 1700 });
+  const heard = async () => (await calls(tab)).flatMap<string | boolean>((call) => (call.call === "closable" ? [call.on] : call.call === "key" || call.call === "releasedEscape" ? [call.call] : []));
+  const isOpen = () => tab.run<boolean>("return document.querySelector('.viewer')?.open ?? false");
+  const look = () => tab.run("document.querySelector('.tile').click()");
+  await look();
+  assert.deepEqual(await heard(), [true]);
+  await tab.run("meh.dismiss()");
+  assert.equal(await isOpen(), false);
+  assert.deepEqual(await heard(), [true, false]);
+  await look();
+  await tab.key("Escape");
+  assert.equal(await isOpen(), false);
+  assert.deepEqual(await heard(), [true, false, true, false, "releasedEscape"]);
+  await tab.key("Escape");
+  assert.deepEqual((await heard()).slice(5), ["key", "releasedEscape"]);
+});
+
 test("the thread's state is told once each time it changes", async () => {
   const { tab, scene } = await host.open("question");
   const states = () => tab.run<string[]>("return posted.filter((m) => m.call === 'state').map((m) => m.text)");

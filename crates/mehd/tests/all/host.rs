@@ -19,14 +19,7 @@ impl Host for Meh {
         self.0
             .lock()
             .unwrap()
-            .push((thread, "steer".into(), params.clone()));
-        let command = params["input"]["command"].to_string();
-        Box::pin(async move {
-            match params["when"].as_str() {
-                Some("before") if command.contains("git push") => json!({"deny": "Use pr_open."}),
-                Some("after") => json!({"note": "Remember to run the checks."}),
-                _ => json!({}),
-            }
-        })
+            .push((thread, "steer".into(), params));
+        Box::pin(async { json!({"note": "Remember to run the checks."}) })
     }
 }

@@ -49,7 +49,9 @@ impl Shell {
             page.open_only(&link, thread, event, at, block.clone())
         });
         let said = cx.subscribe_in(&large, window, |shell, page, event, window, cx| {
-            let PageEvent::Said(thread, said) = event;
+            let PageEvent::Said(thread, said) = event else {
+                return;
+            };
             shell.page_said(page, *thread, said, window, cx);
         });
         let wide = self.side.large.as_ref().is_some_and(|large| large.wide);

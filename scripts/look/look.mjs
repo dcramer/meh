@@ -161,7 +161,8 @@ const KEYS = {
 async function inside({ app, mehd, size, wsl }) {
   const [width, height] = size;
   const log = (name) => fs.openSync(join(base, `${name}.log`), 'a');
-  const screen = ['-screen', '0', `${width}x${height}x24`, '-fbdir', base, '-nolisten', 'tcp', '-displayfd', '3'];
+  const neverTheRealScreen = `:${100 + (process.pid % 50_000)}`;
+  const screen = [neverTheRealScreen, '-screen', '0', `${width}x${height}x24`, '-fbdir', base, '-nolisten', 'tcp', '-displayfd', '3'];
   const xvfb = spawn('Xvfb', screen, { stdio: ['ignore', log('display'), log('display'), 'pipe'] });
   const display = await new Promise((done) => {
     xvfb.stdio[3].setEncoding('utf8').once('data', (number) => done(`:${number.trim()}`));

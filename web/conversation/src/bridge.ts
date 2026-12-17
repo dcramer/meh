@@ -61,6 +61,7 @@ export interface Page {
   reply(text: string): void;
   choose(number: number | null): void;
   latest(): void;
+  dismiss(): void;
   appReply(id: number, reply: AppReply): void;
 }
 
@@ -69,6 +70,7 @@ export type Call =
   | { call: "openPanel"; name: "changes" | "thread" | "file" | "attachment"; detail: string }
   | { call: "openLink"; url: string }
   | { call: "dontResume" }
+  | { call: "resume" }
   | { call: "signIn" }
   | { call: "editMessage"; message: Id; text: string }
   | { call: "removeMessage"; message: Id }
@@ -80,6 +82,8 @@ export type Call =
   | { call: "system"; lessMotion: boolean }
   | { call: "place"; place: Place | null }
   | { call: "key"; key: string; ctrl: boolean; meta: boolean; alt: boolean; shift: boolean }
+  | { call: "releasedEscape" }
+  | { call: "closable"; on: boolean }
   | { call: "pressed" }
   | { call: "entered" }
   | { call: "askToFix"; seq: number }

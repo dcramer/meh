@@ -109,16 +109,11 @@ impl Meh<'_> {
     fn hooks(&self) -> Vec<String> {
         let program = self.program.display().to_string().replace('\'', r"'\''");
         let command = json!(format!("'{program}' hook"));
-        ["PreToolUse", "PostToolUse"]
-            .into_iter()
-            .flat_map(|event| {
-                let handler = format!("{{type=\"command\",command={command},timeout=30}}");
-                [
-                    "-c".to_owned(),
-                    format!("hooks.{event}=[{{matcher=\"*\",hooks=[{handler}]}}]"),
-                ]
-            })
-            .collect()
+        let handler = format!("{{type=\"command\",command={command},timeout=30}}");
+        vec![
+            "-c".to_owned(),
+            format!("hooks.PostToolUse=[{{matcher=\"*\",hooks=[{handler}]}}]"),
+        ]
     }
 }
 
