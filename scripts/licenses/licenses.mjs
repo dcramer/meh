@@ -106,8 +106,9 @@ const withoutLayoutDifferences = (text) =>
     .replace(/^\n+|\n+$/g, '');
 
 function cratesTexts() {
-  const platforms = RELEASE_TARGETS.flatMap((target) => ['--filter-platform', target]);
-  const { packages } = JSON.parse(cargo('metadata', '--locked', '--format-version', '1', ...platforms));
+  const packages = RELEASE_TARGETS.flatMap(
+    (target) => JSON.parse(cargo('metadata', '--locked', '--format-version', '1', '--filter-platform', target)).packages,
+  );
   return new Map(
     packages.map(({ name, version, manifest_path, authors }) => {
       const folder = dirname(manifest_path);

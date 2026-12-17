@@ -312,6 +312,12 @@ pub fn invitation(addresses: &[String], code: &str) -> String {
     format!("https://{first}/#{code}{others}")
 }
 
+pub const PHONE_LINK: &str = "meh://pair/";
+
+pub fn phone_invitation(addresses: &[String], code: &str) -> String {
+    invitation(addresses, code).replacen("https://", PHONE_LINK, 1)
+}
+
 pub fn is_on_a_tailnet(address: &str) -> bool {
     let address = address.parse::<std::net::SocketAddrV4>();
     address.is_ok_and(|address| {
@@ -321,6 +327,7 @@ pub fn is_on_a_tailnet(address: &str) -> bool {
 }
 
 pub fn read_invitation(text: &str) -> Option<(Vec<String>, Option<Code>)> {
+    let text = text.replace(PHONE_LINK, "https://");
     let words = || text.split_whitespace();
     let is_code = |word: &&str| word.parse::<Code>().is_ok() && *word == word.to_uppercase();
     let link = words()
@@ -690,6 +697,19 @@ mod tests {
             link(&["100.128.0.2:7433", "10.0.0.2:7433"])[8..19],
             *"100.128.0.2"
         );
+    }
+
+    #[test]
+    fn a_phone_reads_the_link_it_scanned() {
+        let addresses = ["100.91.0.2:7433".to_owned(), "192.168.1.40:7433".to_owned()];
+        let scanned = phone_invitation(&addresses, "K7Q4M2");
+        assert_eq!(
+            scanned,
+            "meh://pair/100.91.0.2:7433/#K7Q4M2,192.168.1.40:7433"
+        );
+        let (read, code) = read_invitation(&scanned).unwrap();
+        assert_eq!(read, addresses);
+        assert_eq!(code.unwrap().reveal(), "K7Q4M2");
     }
 
     #[test]
