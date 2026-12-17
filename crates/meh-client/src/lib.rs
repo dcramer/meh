@@ -27,6 +27,7 @@ pub mod sky;
 pub mod ssh;
 pub mod subthreads;
 pub mod system;
+pub mod tabs;
 pub mod updater;
 pub mod usage;
 pub mod words;

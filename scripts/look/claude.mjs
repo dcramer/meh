@@ -1,4 +1,5 @@
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -17,6 +18,18 @@ const request = (method, params) =>
     waiting.set(++next, { resolve, reject });
     send({ id: next, method, params });
   });
+
+let served;
+const site = () => {
+  served ??= new Promise((resolve) => {
+    const page = createServer((_, response) => {
+      response.setHeader('content-type', 'text/html');
+      response.end('<!doctype html><title>Calculator</title><body style="font:20px system-ui;padding:40px"><h1>1 + 2 = 3</h1><a href="/more">More</a>');
+    });
+    page.listen(0, 'localhost', () => resolve(`http://localhost:${page.address().port}/`));
+  });
+  return served;
+};
 
 const folders = new Map();
 const heard = new Map();
@@ -137,7 +150,7 @@ async function turn(thread, words) {
     if (what === 'pull') {
       fix(folders.get(thread));
       await step('Edit', { file_path: 'calc.py', old_string: 'a - b', new_string: 'a + b' }, 'The file calc.py has been updated.', 300);
-      const said = await tool('pr_open', { title: 'Make add add', body: 'It took one number away from the other.', draft: /\bdraft\b/i.test(words) });
+      const said = await tool('pr_open', { title: 'Make add add', body: /\bred\b/i.test(words) ? 'A check fails.' : 'It took one number away from the other.', draft: /\bdraft\b/i.test(words) });
       await say(!said || said.isError ? "I couldn't open a pull request." : "I've opened a pull request.");
       return end();
     }
@@ -153,6 +166,14 @@ async function turn(thread, words) {
         await step('Read', { file_path: 'calc.py' }, 'def add(a, b):\n    return a - b\n', 100);
         await say(text);
       }
+      return end();
+    }
+    if (what === 'show') {
+      await tool('show', { kind: 'table', title: 'Who calls add', content: 'File,Calls\ntotals.py,3\nreport.py,1' });
+      const drawing = '<svg viewBox="0 0 320 180" style="width:100%"><circle cx="100" cy="90" r="50" fill="#7cc4dc"/><circle cx="210" cy="90" r="50" fill="#efa06a"/></svg>';
+      await tool('show', { kind: 'html', title: 'How it adds', content: drawing });
+      await tool('preview', { url: await site(), title: 'Calculator' });
+      await say('The page is up.');
       return end();
     }
     if (what === 'pictures') {

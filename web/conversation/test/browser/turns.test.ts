@@ -602,6 +602,15 @@ test("what it waits for can be cancelled", async () => {
   assert.match(await tab.run("return document.querySelector('.log').innerText"), /Stopped waiting for checks/);
 });
 
+test("a page the agent shows says where it is, and opens beside the conversation", async () => {
+  const { tab } = await host.open("pages");
+  const cards = await tab.run<string[]>("return [...document.querySelectorAll('.card')].map((card) => card.innerText.replace(/\\s+/g, ' ').trim())");
+  assert.deepEqual(cards, ["Docs localhost:5173/docs Open", "localhost:5174 Open"]);
+  await tab.run("for (const open of document.querySelectorAll('.card .actions button')) open.click()");
+  const opened = (await calls(tab)).map((call) => call.call === "openPanel" && [call.name, call.detail]);
+  assert.deepEqual(opened, [["page", "http://localhost:5173/docs/"], ["page", "http://localhost:5174/"]]);
+});
+
 test("pictures take their place before they arrive, and a click looks at them", async () => {
   const { tab } = await host.open("gallery", { height: 1700 });
   const heights = () => tab.run<number[]>("return [...document.querySelectorAll('.tile')].map((tile) => Math.round(tile.getBoundingClientRect().height))");

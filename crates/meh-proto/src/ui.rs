@@ -138,12 +138,39 @@ impl Button {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tab {
     pub id: String,
     pub name: String,
     #[serde(default)]
     pub badge: Option<u32>,
+    #[serde(default)]
+    pub icon: String,
+    #[serde(default)]
+    pub glance: Option<Glance>,
+    #[serde(default)]
+    pub below: bool,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Glance {
+    pub says: String,
+    pub counts: Option<(u32, u32)>,
+    pub more: String,
+    pub failed: bool,
+}
+
+impl Glance {
+    pub fn new(says: impl Into<String>, more: impl Into<String>) -> Self {
+        Self {
+            says: says.into(),
+            more: more.into(),
+            ..Self::default()
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -157,6 +184,14 @@ pub struct Shown {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_tab_from_an_older_mehd_has_only_its_name() {
+        let tab: Tab =
+            serde_json::from_str(r#"{"id":"changes","name":"Changes","badge":3}"#).unwrap();
+        assert_eq!((tab.name.as_str(), tab.badge), ("Changes", Some(3)));
+        assert_eq!((tab.glance, tab.url, tab.below), (None, None, false));
+    }
 
     #[test]
     fn views_survive_json() {

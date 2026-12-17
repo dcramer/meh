@@ -1,10 +1,10 @@
 import type { AppFrames } from "./app-frame.ts";
-import type { Names } from "./bridge.ts";
+import type { BlockRef, Names } from "./bridge.ts";
 import { drawCard } from "./cards.ts";
 import { type IconName, el, patch, setIcon } from "./dom.ts";
 import { type Item, type ItemOf, type Picture, type Turn, needsFix } from "./items.ts";
 import { type Send, drawSaid } from "./markdown-view.ts";
-import type { PullRequest, Sender } from "./proto.ts";
+import type { Block, PullRequest, Sender } from "./proto.ts";
 import { clock, clockOn, fully } from "./time.ts";
 import * as words from "./words.ts";
 
@@ -144,12 +144,19 @@ export class LineView implements ItemView {
   }
 }
 
+function pageCard(block: Extract<Block, { type: "resource_link" }>, ref: BlockRef, context: ViewContext): HTMLElement {
+  const [name, at] = [block.name, block.uri].map(words.address) as [string, string];
+  const open = () => context.send({ call: "openPanel", name: "page", detail: block.uri });
+  return drawCard({ ...block, name }, ref, name === at ? [] : [new Text(at)], context, open);
+}
+
 export class CardView implements ItemView {
   readonly el: HTMLElement;
 
   constructor(item: ItemOf<"card">, context: ViewContext) {
     const { block, ref } = item.placed;
-    this.el = row(item, drawCard(block, ref, drawParts(words.madeBy(item.by), context.send), context));
+    const isPage = item.by === "preview" && block.type === "resource_link";
+    this.el = row(item, isPage ? pageCard(block, ref, context) : drawCard(block, ref, drawParts(words.madeBy(item.by), context.send), context));
   }
 
   update() {}

@@ -30,6 +30,7 @@ use meh_client::{
     prefs::{self, Look},
     sidebar::{self, Page, Showing, State},
     subthreads,
+    tabs::local_port,
 };
 use meh_link::api::{Index, ThreadCommand, UsageReport};
 use meh_proto::{
@@ -284,7 +285,10 @@ impl Shell {
         let (page, page_failed) =
             match page::Page::new(window, cx) {
                 Ok(page) => {
-                    watching.push(cx.observe(&page, |_, _, cx| cx.notify()));
+                    watching.push(cx.observe_in(&page, window, |shell, _, window, cx| {
+                        shell.things_changed(window, cx);
+                        cx.notify();
+                    }));
                     watching.push(cx.subscribe_in(
                         &page,
                         window,
@@ -576,10 +580,7 @@ impl Shell {
             .worker(cx)
             .filter(|worker| !hub.is_here(*worker))
             .map(|worker| hub.device_name(worker));
-        for page in [self.page.as_ref(), self.large_page()]
-            .into_iter()
-            .flatten()
-        {
+        for page in self.page.iter().chain(self.side.blocks()) {
             page.update(cx, |page, _| {
                 page.set_up(theme, pace, names.clone());
                 page.set_elsewhere(elsewhere.clone());
@@ -1026,6 +1027,9 @@ impl Shell {
     pub fn open_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(thread) = meh_client::read_link(url) {
             return self.go(At::Thread(thread), window, cx);
+        }
+        if local_port(url).is_some() && self.side.has_a_thread() {
+            return self.open_page(url, window, cx);
         }
         if ["https://", "http://", "mailto:"]
             .iter()

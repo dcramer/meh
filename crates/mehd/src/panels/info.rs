@@ -1,7 +1,7 @@
 use super::{Context, Panel};
 use crate::adapter::Reply;
 use crate::words::say;
-use meh_proto::ui::{Button, Shown, View};
+use meh_proto::ui::{Button, Shown, Tab, View};
 use serde_json::{Value, json};
 
 pub struct Info;
@@ -13,6 +13,14 @@ impl Panel for Info {
 
     fn name(&self) -> &'static str {
         "Info"
+    }
+
+    fn icon(&self) -> &'static str {
+        "info"
+    }
+
+    fn tab(&self, _: &Context<'_>, tab: Tab) -> Option<Tab> {
+        Some(Tab { below: true, ..tab })
     }
 
     fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown> {

@@ -7,12 +7,12 @@ export async function serve() {
   let denied = false;
 
   const seconds = (pr) => (Date.now() - pr.opened) / 1000;
-  const check = (pr, name, takes) => {
+  const check = (pr, name, takes, conclusion = 'SUCCESS') => {
     const isDone = seconds(pr) > takes;
-    return { __typename: 'CheckRun', name, status: isDone ? 'COMPLETED' : 'IN_PROGRESS', conclusion: isDone ? 'SUCCESS' : null, detailsUrl: null };
+    return { __typename: 'CheckRun', name, status: isDone ? 'COMPLETED' : 'IN_PROGRESS', conclusion: isDone ? conclusion : null, detailsUrl: null };
   };
   const read = ({ number, title, isDraft, state, branch, comments, ...rest }) => {
-    const nodes = [check(rest, 'lint', 5), check(rest, 'test', 15)];
+    const nodes = [check(rest, 'lint', 5), check(rest, 'test', 15, rest.fails ? 'FAILURE' : 'SUCCESS')];
     return {
       id: `PR_${number}`, number, title, isDraft, state, headRefName: branch, headRefOid: 'a'.repeat(40),
       url: `https://github.com/${repository}/pull/${number}`,
@@ -23,9 +23,9 @@ export async function serve() {
   };
 
   const change = {
-    createPullRequest({ title, draft, headRefName }) {
+    createPullRequest({ title, body, draft, headRefName }) {
       const number = 482 + prs.size;
-      prs.set(number, { number, title, isDraft: draft, state: 'OPEN', branch: headRefName, comments: [], opened: Date.now() });
+      prs.set(number, { number, title, isDraft: draft, state: 'OPEN', branch: headRefName, comments: [], opened: Date.now(), fails: /fails/.test(body) });
       return { pullRequest: { number } };
     },
     markPullRequestReadyForReview: (_, pr) => void (pr.isDraft = false),

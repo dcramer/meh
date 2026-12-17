@@ -105,7 +105,7 @@ impl Spots {
     }
 }
 
-pub fn icon(name: &'static str) -> Svg {
+pub fn icon(name: &str) -> Svg {
     svg()
         .path(SharedString::from(format!("icons/{name}.svg")))
         .size(px(16.))
@@ -125,7 +125,7 @@ pub fn mark(state: State, look: &Look, cx: &App) -> AnyElement {
     }
 }
 
-fn dot(colour: Rgba) -> Div {
+pub fn dot(colour: Rgba) -> Div {
     div().size(px(8.)).rounded_full().bg(colour)
 }
 

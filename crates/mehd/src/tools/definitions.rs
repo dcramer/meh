@@ -227,8 +227,12 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "preview",
-        about: "Open a page in the person's Preview panel. Run your dev server on $PORT first.",
-        arguments: &[text("url", "A URL, or a port on this device").required()],
+        about: "Open a web page in a tab beside the conversation. Run your dev server on $PORT \
+                first.",
+        arguments: &[
+            text("url", "A URL, or a port on this device").required(),
+            text("title", "What the page is, in a few words. The tab's name"),
+        ],
     },
     Tool {
         name: "pr_open",

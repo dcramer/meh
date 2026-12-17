@@ -1,66 +1,59 @@
-use crate::{
-    fence,
-    look::look,
-    page::origin,
-    panel::Region,
-    shell::Shell,
-    ui::{self, Weight},
-    web::Web,
-};
+use crate::{fence, look::look, page::origin, panel::Region, shell::Shell, ui, web::Web};
 use gpui_kit::{
     component::input::{Input, InputEvent, InputState},
     *,
 };
-use meh_client::link::Link;
+use meh_client::{
+    link::Link,
+    tabs::{Key, address},
+};
 use meh_link::{api::Fetch, pairing::Bytes};
 use meh_proto::id::ThreadId;
-use std::{
-    rc::Rc,
-    sync::{Arc, Mutex},
-};
+use std::rc::Rc;
 use wry::{RequestAsyncResponder, http::Response};
 
 const SCHEME: &str = "meh-preview";
 
-type Source = Arc<Mutex<Option<(Link, ThreadId)>>>;
-
 pub struct Preview {
     web: Rc<Web>,
-    source: Source,
     pub bounds: Region,
-    field: Entity<InputState>,
-    url: Option<String>,
+    pub field: Entity<InputState>,
 }
 
 impl Preview {
-    pub fn new(window: &mut Window, cx: &mut Context<Shell>) -> anyhow::Result<Self> {
-        let source = Source::default();
+    pub fn new(
+        link: Link,
+        thread: ThreadId,
+        url: &str,
+        window: &mut Window,
+        cx: &mut Context<Shell>,
+    ) -> anyhow::Result<Self> {
         let mut context = None;
         let builder = fence::outside(&mut context)
             .with_incognito(true)
             .with_background_color((0xff, 0xff, 0xff, 0xff))
             .with_devtools(true)
-            .with_asynchronous_custom_protocol(SCHEME.into(), serve(source.clone()))
+            .with_asynchronous_custom_protocol(SCHEME.into(), serve(link, thread))
             .with_navigation_handler(|url| is_page(&url))
             .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
-            .with_url("about:blank");
-        let field = cx.new(|cx| InputState::new(window, cx).placeholder("Open a URL"));
-        cx.subscribe_in(&field, window, |shell, field, event, _, cx| {
-            if matches!(event, InputEvent::PressEnter { .. })
-                && let Some(preview) = &mut shell.side.preview
-            {
+            .with_url(inside(url));
+        let text = address(url).to_owned();
+        let field = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("A port or a URL")
+                .default_value(text)
+        });
+        cx.subscribe_in(&field, window, |shell, field, event, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
                 let typed = field.read(cx).value().to_string();
-                preview.go(&typed);
-                cx.notify();
+                shell.go_to_page(&typed, window, cx);
             }
         })
         .detach();
         Ok(Self {
             web: Web::new(window, builder)?,
-            source,
             bounds: Rc::default(),
             field,
-            url: None,
         })
     }
 
@@ -68,64 +61,55 @@ impl Preview {
         &self.web
     }
 
-    pub fn show(
-        &mut self,
-        link: &Link,
-        thread: ThreadId,
-        url: Option<&str>,
-        window: &mut Window,
+    pub fn go(&self, url: &str, window: &mut Window, cx: &mut Context<Shell>) {
+        self.web.go(&inside(url));
+        let text = address(url).to_owned();
+        self.field
+            .update(cx, |field, cx| field.set_value(text, window, cx));
+    }
+
+    pub fn render(
+        &self,
+        url: &str,
+        opens_elsewhere: bool,
+        holes: &ui::Holes,
         cx: &mut Context<Shell>,
-    ) {
-        let was = self
-            .source
-            .lock()
-            .ok()
-            .and_then(|mut source| source.replace((link.clone(), thread)));
-        let moved = was.is_none_or(|(_, was)| was != thread);
-        if moved {
-            self.url = None;
-            self.web.go("about:blank");
-        }
-        if let Some(url) = url
-            && self.url.is_none()
-        {
-            self.go(url);
-        }
-        let text = self.url.clone().unwrap_or_default();
-        if !self.field.focus_handle(cx).is_focused(window) {
-            self.field
-                .update(cx, |field, cx| field.set_value(text, window, cx));
-        }
-    }
-
-    fn go(&mut self, typed: &str) {
-        let Some(url) = read_url(typed) else { return };
-        self.web.go(&inside(&url));
-        self.url = Some(url);
-    }
-
-    pub fn render(&self, holes: &ui::Holes, cx: &mut Context<Shell>) -> AnyElement {
+    ) -> AnyElement {
         let look = look(cx);
-        self.bounds.set(None);
+        let at = Key::Page(url.to_owned());
+        let does = |id, icon, name, act: fn(&Self)| {
+            let at = at.clone();
+            ui::icon_button(id, icon, name, holes, cx).on_click(cx.listener(
+                move |shell, _, _, _| {
+                    if let Some(page) = shell.side.pages.get(&at) {
+                        act(page);
+                    }
+                },
+            ))
+        };
+        let back = does("page-back", "arrow-left", "Back", |page| {
+            page.web.run("history.back()");
+        });
+        let reload = does("reload", "rotate-cw", "Reload", |page| page.web.reload());
+        let out = opens_elsewhere.then(|| {
+            let url = url.to_owned();
+            let name = "Open in your browser";
+            ui::icon_button("page-out", "external-link", name, holes, cx)
+                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+        });
         let bar = div()
             .flex()
             .flex_none()
             .items_center()
             .gap(px(4.))
             .px(px(10.))
-            .py(px(6.))
-            .child(
-                ui::icon_button("reload", "rotate-cw", "Reload", holes, cx).on_click(cx.listener(
-                    |shell, _, _, _| {
-                        if let Some(preview) = &shell.side.preview {
-                            preview.web.reload();
-                        }
-                    },
-                )),
-            )
+            .pb(px(8.))
+            .child(back)
+            .child(reload)
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
                     .rounded(px(6.))
                     .bg(look.raise)
                     .px(px(8.))
@@ -135,45 +119,25 @@ impl Preview {
                             .aria_label("Address"),
                     )
                     .children(crate::names::spot("Address")),
-            );
-        let body = if self.url.is_some() {
-            let bounds = self.bounds.clone();
-            canvas(move |at, _, _| bounds.set(Some(at)), |_, (), _, _| {})
-                .flex_1()
-                .mx(px(8.))
-                .mb(px(8.))
-                .into_any_element()
-        } else {
-            let field = self.field.clone();
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(8.))
-                .px(px(28.))
-                .child(div().font_weight(FontWeight::SEMIBOLD).child("Nothing to preview yet"))
-                .child(
-                    ui::quiet("When the agent or you start a dev server, it shows up here. You can also open a URL.", cx)
-                        .text_center(),
-                )
-                .child(ui::button("open-url", "Open a URL", Weight::Plain, cx).on_click(cx.listener(
-                    move |_, _, window, cx| field.update(cx, |field, cx| field.focus(window, cx)),
-                )))
-                .into_any_element()
-        };
+            )
+            .children(out);
+        let bounds = self.bounds.clone();
         div()
             .size_full()
             .flex()
             .flex_col()
             .child(bar)
-            .child(body)
+            .child(
+                canvas(move |at, _, _| bounds.set(Some(at)), |_, (), _, _| {})
+                    .flex_1()
+                    .mx(px(8.))
+                    .mb(px(8.)),
+            )
             .into_any_element()
     }
 }
 
-fn read_url(typed: &str) -> Option<String> {
+pub fn read_url(typed: &str) -> Option<String> {
     let typed = typed.trim();
     if typed.is_empty() {
         return None;
@@ -231,7 +195,8 @@ fn is_page(url: &str) -> bool {
 }
 
 fn serve(
-    source: Source,
+    link: Link,
+    thread: ThreadId,
 ) -> impl Fn(&str, wry::http::Request<Vec<u8>>, RequestAsyncResponder) + Send + Sync {
     move |_, request, responder| {
         let say = |status: u16, text: String| {
@@ -258,8 +223,7 @@ fn serve(
                 (port.parse().ok(), format!("/{rest}"))
             }
         };
-        let from = source.lock().ok().and_then(|source| source.clone());
-        let (Some(port), Some((link, thread))) = (port, from) else {
+        let Some(port) = port else {
             return responder.respond(say(404, "Nothing to show here.".into()));
         };
         let headers = request

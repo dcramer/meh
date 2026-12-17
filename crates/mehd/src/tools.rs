@@ -267,8 +267,10 @@ impl Tools {
                 let url = &arguments["url"];
                 let text = url.as_str().map_or_else(|| url.to_string(), str::to_owned);
                 let uri = preview_address(&text).map_err(Problem::usage)?;
+                let title = arguments["title"].as_str().map(str::trim);
+                let title = title.filter(|title| !title.is_empty());
                 let content = vec![Block::ResourceLink {
-                    name: uri.clone(),
+                    name: title.unwrap_or(&uri).to_owned(),
                     uri,
                     mime: None,
                 }];
@@ -277,7 +279,7 @@ impl Tools {
                     .record(thread, EventKind::Shown { content, by })
                     .await
                     .map_err(say)?;
-                Ok("Shown in the Preview panel.".to_owned())
+                Ok("Opened beside the conversation.".to_owned())
             }
             "pr_open" => {
                 let Open { title, body, ready } = read(arguments)?;

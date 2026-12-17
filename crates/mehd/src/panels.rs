@@ -2,6 +2,7 @@ mod changes;
 mod files;
 mod info;
 pub mod preview;
+mod pull_request;
 mod terminal;
 mod usage;
 
@@ -21,14 +22,16 @@ pub struct Context<'a> {
 pub trait Panel: Sync {
     fn id(&self) -> &'static str;
     fn name(&self) -> &'static str;
-    fn badge(&self, _: &Context<'_>) -> Option<u32> {
-        None
+    fn icon(&self) -> &'static str;
+    fn tab(&self, _: &Context<'_>, tab: Tab) -> Option<Tab> {
+        Some(tab)
     }
     fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown>;
 }
 
-const ALL: [&dyn Panel; 6] = [
+const ALL: [&dyn Panel; 7] = [
     &changes::Changes,
+    &pull_request::PullRequest,
     &terminal::Terminal,
     &preview::Preview,
     &files::Files,
@@ -39,16 +42,21 @@ const ALL: [&dyn Panel; 6] = [
 pub async fn tabs(desk: &Desk, thread: ThreadId) -> Vec<Tab> {
     let desk = desk.clone();
     let tabs = meh_telemetry::blocking(move || {
-        let tab = |panel: &&dyn Panel| Tab {
-            id: panel.id().to_owned(),
-            name: panel.name().to_owned(),
-            badge: panel.badge(&Context {
-                desk: &desk,
-                thread,
-                device: None,
-            }),
+        let context = Context {
+            desk: &desk,
+            thread,
+            device: None,
         };
-        ALL.iter().map(tab).collect()
+        let tab = |panel: &&dyn Panel| {
+            let tab = Tab {
+                id: panel.id().to_owned(),
+                name: panel.name().to_owned(),
+                icon: panel.icon().to_owned(),
+                ..Tab::default()
+            };
+            panel.tab(&context, tab)
+        };
+        ALL.iter().filter_map(tab).collect()
     });
     tabs.await.unwrap_or_default()
 }
@@ -76,4 +84,8 @@ pub async fn act(
 
 fn show(view: View) -> Shown {
     Shown { view, toast: None }
+}
+
+fn plural(count: usize, thing: &str) -> String {
+    format!("{count} {thing}{}", if count == 1 { "" } else { "s" })
 }

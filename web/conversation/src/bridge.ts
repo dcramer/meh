@@ -69,7 +69,7 @@ export interface Page {
 
 export type Call =
   | { call: "answer"; question: Id; text: string }
-  | { call: "openPanel"; name: "changes" | "thread" | "file" | "attachment"; detail: string }
+  | { call: "openPanel"; name: "changes" | "thread" | "file" | "page" | "attachment"; detail: string }
   | { call: "openLink"; url: string }
   | { call: "dontResume" }
   | { call: "resume" }

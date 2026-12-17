@@ -1,7 +1,7 @@
 use super::{Context, Panel, show};
 use crate::words::say;
 use crate::{adapter::Reply, worktree};
-use meh_proto::ui::{Icon, Row, Shown, View};
+use meh_proto::ui::{Glance, Icon, Row, Shown, Tab, View};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
@@ -19,6 +19,19 @@ impl Panel for Files {
 
     fn name(&self) -> &'static str {
         "Files"
+    }
+
+    fn icon(&self) -> &'static str {
+        "folder"
+    }
+
+    fn tab(&self, context: &Context<'_>, tab: Tab) -> Option<Tab> {
+        let local = context.desk.worker().local(context.thread);
+        let is_here = local.is_ok_and(|local| !local.removed);
+        Some(Tab {
+            glance: is_here.then(|| Glance::new("", "Everything in its folder")),
+            ..tab
+        })
     }
 
     fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown> {

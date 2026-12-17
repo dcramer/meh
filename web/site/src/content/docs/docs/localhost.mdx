@@ -6,12 +6,12 @@ description: An agent says it's up at localhost:5173. On your laptop, that's the
 import Plate from "../../../drawings/Plate.astro";
 import Status from "../../../drawings/Status.astro";
 
-<Status is="planned">Preview shows most pages today. Ones that use WebSockets, such as a dev server's live reload,
-don't fully work.</Status>
+<Status is="planned">[The panel](/docs/desktop/#the-panel) shows most pages today. Ones that use WebSockets, such as a
+dev server's live reload, don't fully work.</Status>
 
 <Plate name="cans" alt="Two planets that talk through two tins and a string." />
 
-Preview fetches each file whole, through the gateway, and shows the page at an address of its own. A page that
+The panel fetches each file whole, through the gateway, and shows the page at an address of its own. A page that
 expects to be at `localhost:5173` can tell.
 
 ## The idea

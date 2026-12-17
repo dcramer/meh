@@ -1,11 +1,14 @@
+mod overview;
+mod strip;
+
 use crate::{
     large::Large,
     look::{Look, look},
     motion,
     names::Named as _,
     over::then,
-    page::BlockRef,
-    preview::Preview,
+    page::{BlockRef, Page, Waiting},
+    preview::{Preview, read_url},
     shell::{At, GAP, Shell, room_for_lights},
     terminal::Terminal,
     ui::{self, Ring as _, Weight, mono, sentence},
@@ -17,10 +20,14 @@ use gpui_kit::{
     component::input::{Input, InputEvent, InputState},
     *,
 };
-use meh_client::{sending::is_starting, words};
+use meh_client::{
+    sending::is_starting,
+    tabs::{Key, Tab, Tabs, Things, local_port},
+    words,
+};
 use meh_proto::{
     id::ThreadId,
-    ui::{Button, Does, Icon, Row, Tab, View},
+    ui::{Button, Does, Icon, Row, Tab as Plugin, View},
 };
 use serde_json::{Value, json};
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
@@ -34,8 +41,11 @@ pub type Region = Rc<Cell<Option<Bounds<Pixels>>>>;
 #[derive(Default)]
 pub struct Side {
     thread: Option<ThreadId>,
-    tabs: Vec<Tab>,
+    plugins: Vec<Plugin>,
+    tabs: Tabs,
+    things: Things,
     view: Option<View>,
+    left: BTreeMap<String, (Value, View)>,
     trouble: Option<String>,
     looking: Value,
     seen: u64,
@@ -44,20 +54,14 @@ pub struct Side {
     asking: Option<Task<()>>,
     waiting: bool,
     fields: BTreeMap<String, Entity<InputState>>,
+    address: Option<Entity<InputState>>,
     terminal: Option<Entity<Terminal>>,
-    pub preview: Option<Preview>,
-    pub large: Option<Large>,
+    pub pages: BTreeMap<Key, Preview>,
+    larges: BTreeMap<Key, Large>,
+    pub wide: bool,
+    is_brief: bool,
     scroll: ScrollHandle,
 }
-
-const USUAL_TABS: [(&str, &str); 6] = [
-    ("changes", "Changes"),
-    ("terminal", "Terminal"),
-    ("preview", "Preview"),
-    ("files", "Files"),
-    ("usage", "Usage"),
-    ("info", "Info"),
-];
 
 struct Dragging;
 impl Render for Dragging {
@@ -68,19 +72,59 @@ impl Render for Dragging {
 
 impl Side {
     pub fn webs(&self, cx: &App) -> Vec<(Rc<Web>, Region)> {
-        let preview = self
-            .preview
-            .as_ref()
-            .map(|preview| (preview.web().clone(), preview.bounds.clone()));
-        let large = self
-            .large
-            .as_ref()
-            .map(|large| (large.web(cx), large.bounds.clone()));
-        preview.into_iter().chain(large).collect()
+        let pages = self.pages.values();
+        let pages = pages.map(|page| (page.web().clone(), page.bounds.clone()));
+        let larges = self.larges.values();
+        let larges = larges.map(|large| (large.web(cx), large.bounds.clone()));
+        pages.chain(larges).collect()
+    }
+
+    pub fn blocks(&self) -> impl Iterator<Item = &Entity<Page>> {
+        self.larges.values().map(|large| &large.page)
+    }
+
+    pub fn has_a_thread(&self) -> bool {
+        self.thread.is_some()
     }
 
     pub fn let_go(&self, cx: &App) {
         self.webs(cx).iter().for_each(|(web, _)| web.let_go());
+    }
+
+    fn tab_for(&self, url: &str) -> Tab {
+        let key = Key::Page(url.to_owned());
+        let shown = self.things.of(&key).map(|thing| thing.tab.clone());
+        shown.unwrap_or_else(|| Tab::page(url))
+    }
+
+    fn plugin(&self, id: &str) -> Option<&Plugin> {
+        self.plugins.iter().find(|plugin| plugin.id == id)
+    }
+
+    fn tool(&self) -> Option<String> {
+        match &self.tabs.at {
+            Some(Key::Tool(id)) => Some(id.clone()),
+            Some(_) => None,
+            None => {
+                let below = self.plugins.iter().find(|plugin| plugin.below);
+                below.map(|plugin| plugin.id.clone())
+            }
+        }
+    }
+
+    fn leave(&mut self) {
+        let tool = self.tool();
+        let looking = std::mem::take(&mut self.looking);
+        if let (Some(tool), Some(view)) = (tool, self.view.take())
+            && !matches!(view, View::Terminal { .. })
+        {
+            self.left.insert(tool, (looking, view));
+        }
+        self.trouble = None;
+        self.waiting = false;
+        self.quiet = false;
+        self.is_brief = false;
+        self.scroll = ScrollHandle::new();
     }
 }
 
@@ -93,28 +137,25 @@ impl Shell {
         if self.side.thread == thread {
             return;
         }
-        let preview = self.side.preview.take();
-        if let Some(preview) = &preview {
-            preview.bounds.set(None);
-        }
+        let kept = |thread| self.hub.read(cx).prefs.tabs.get(&thread).cloned();
         self.side = Side {
             thread,
-            preview,
+            tabs: thread.and_then(kept).unwrap_or_default(),
             quiet: true,
             ..Side::default()
         };
         let threads = &self.hub.read(cx).index.threads;
         let there = thread.and_then(|thread| threads.get(&thread));
         if thread.is_some() && !there.is_some_and(is_starting) {
-            self.ask_tabs(window, cx);
-            self.show_tool(Value::Null, window, cx);
+            self.ask_plugins(window, cx);
+            self.show_tab(window, cx);
         }
     }
 
     pub fn side_started(&mut self, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
         if self.side.thread == Some(thread) {
-            self.ask_tabs(window, cx);
-            self.show_tool(Value::Null, window, cx);
+            self.ask_plugins(window, cx);
+            self.show_tab(window, cx);
         }
     }
 
@@ -125,17 +166,22 @@ impl Shell {
     fn side_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.side.terminal.take();
         self.side.quiet = !open.is_some_and(|open| open.focus_handle(cx).is_focused(window));
-        self.ask_tabs(window, cx);
+        self.ask_plugins(window, cx);
         self.show_tool(self.side.looking.clone(), window, cx);
     }
 
-    fn ask_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn ask_plugins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(thread), Some(link)) = (self.side.thread, self.link(cx)) else {
             return;
         };
-        self.ask_either(link.tabs(thread), window, cx, move |shell, tabs, _, _| {
-            if let (Ok(tabs), true) = (tabs, shell.side.thread == Some(thread)) {
-                shell.side.tabs = tabs;
+        let asked = link.tabs(thread);
+        self.ask_either(asked, window, cx, move |shell, plugins, window, cx| {
+            if let (Ok(plugins), true) = (plugins, shell.side.thread == Some(thread)) {
+                let is_first = shell.side.plugins.is_empty();
+                shell.side.plugins = plugins;
+                if is_first && shell.side.tabs.at.is_none() {
+                    shell.show_tab(window, cx);
+                }
             }
         });
     }
@@ -169,16 +215,13 @@ impl Shell {
             cx.background_executor().timer(Duration::from_secs(2)).await;
             let _ = shell.update_in(cx, |shell, window, cx| {
                 shell.side.asking = None;
-                shell.ask_tabs(window, cx);
-                let live = matches!(
-                    shell.side.view,
-                    Some(View::Terminal { .. } | View::Page { .. })
-                );
-                let typing = shell
-                    .side
-                    .fields
-                    .values()
-                    .any(|field| !field.read(cx).value().is_empty());
+                shell.ask_plugins(window, cx);
+                let live = matches!(shell.side.view, Some(View::Terminal { .. }));
+                let tool = format!("{}.", shell.side.tool().unwrap_or_default());
+                let mut fields = shell.side.fields.iter();
+                let typing = fields.any(|(key, field)| {
+                    key.starts_with(&tool) && !field.read(cx).value().is_empty()
+                });
                 if !live && !typing {
                     let looking = shell.side.looking.clone();
                     shell.show_tool(looking, window, cx);
@@ -188,6 +231,49 @@ impl Shell {
         }));
     }
 
+    pub fn things_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = &self.page else { return };
+        let is_loaded = {
+            let page = page.read(cx);
+            page.thread() == self.side.thread && page.waiting == Waiting::No
+        };
+        if self.side.thread.is_none() || !is_loaded {
+            return;
+        }
+        page.read(cx).read_things(&mut self.side.things);
+        let is_seen = self.kept.panel_open;
+        for shown_again in self.side.tabs.arrive(&self.side.things, is_seen) {
+            self.side.larges.remove(&shown_again);
+            if let Some(page) = self.side.pages.get(&shown_again) {
+                page.web().reload();
+            }
+        }
+        self.keep_tabs(cx);
+        self.fill_tab(window, cx);
+    }
+
+    fn keep_tabs(&self, cx: &mut Context<Self>) {
+        let Some(thread) = self.side.thread else {
+            return;
+        };
+        let tabs = &self.side.tabs;
+        let kept = &self.hub.read(cx).prefs.tabs;
+        let is_kept = kept.get(&thread).unwrap_or(&Tabs::default()) == tabs;
+        if !is_kept {
+            let tabs = tabs.clone();
+            self.hub.update(cx, |hub, cx| {
+                hub.remember(cx, |prefs| drop(prefs.tabs.insert(thread, tabs)));
+            });
+        }
+    }
+
+    fn open_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+        self.side.leave();
+        self.side.is_brief = !self.kept.panel_open;
+        self.side.tabs.open(tab);
+        self.show_side(window, cx);
+    }
+
     pub fn open_tool(
         &mut self,
         id: &str,
@@ -195,89 +281,223 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.keep(cx, |kept| kept.panel = Some(id.to_owned()));
-        self.side.large = None;
-        self.side.view = None;
-        self.side.trouble = None;
-        self.side.quiet = false;
-        self.side.scroll = ScrollHandle::new();
-        self.show_tool(action, window, cx);
+        if self.side.thread.is_none() {
+            return;
+        }
+        let plugin = self.side.plugin(id).cloned().unwrap_or_else(|| Plugin {
+            id: id.to_owned(),
+            name: sentence(id).trim_end_matches('.').to_owned(),
+            ..Plugin::default()
+        });
+        if let Some(url) = &plugin.url {
+            return self.open_page(url, window, cx);
+        }
+        let tab = Tab {
+            key: Key::Tool(plugin.id.clone()),
+            icon: overview::icon_of(&plugin).to_owned(),
+            name: plugin.name,
+            news: false,
+        };
+        self.side.leave();
+        self.side.tabs.open(tab);
+        self.side.left.remove(&plugin.id);
+        self.side.looking = action;
+        self.show_side(window, cx);
     }
 
-    fn pick_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let is_here = self.kept.panel.as_deref() == Some(id) && self.side.looking.is_null();
-        if !is_here {
-            self.open_tool(id, Value::Null, window, cx);
+    pub fn open_page(&mut self, typed: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(url) = read_url(typed).filter(|_| self.side.thread.is_some()) else {
+            return;
+        };
+        let tab = self.side.tab_for(&url);
+        self.open_tab(tab, window, cx);
+    }
+
+    pub fn go_to_page(&mut self, typed: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(url), Some(from)) = (read_url(typed), self.side.tabs.at.clone()) else {
+            return;
+        };
+        let to = self.side.tab_for(&url);
+        if to.key != from
+            && let Some(page) = self.side.pages.remove(&from)
+        {
+            self.side.pages.entry(to.key.clone()).or_insert(page);
+            self.side.tabs.went(&from, to);
+        }
+        if let Some(page) = self
+            .side
+            .tabs
+            .at
+            .as_ref()
+            .and_then(|at| self.side.pages.get(at))
+        {
+            page.go(&url, window, cx);
+        }
+        self.show_side(window, cx);
+    }
+
+    fn open_block(&mut self, at: BlockRef, window: &mut Window, cx: &mut Context<Self>) {
+        let block = self.page.as_ref().and_then(|page| page.read(cx).block(at));
+        if let Some(block) = block {
+            let tab = Tab::block(at.seq, at.index, &block);
+            self.open_tab(tab, window, cx);
         }
     }
 
-    fn open_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let last = self.kept.last_panel.clone();
-        let id = last.unwrap_or_else(|| USUAL_TABS[0].0.to_owned());
-        self.open_tool(&id, Value::Null, window, cx);
+    fn pick_tab(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
+        let is_here = self.side.tabs.at.as_ref() == Some(key);
+        if is_here && self.side.looking.is_null() {
+            return;
+        }
+        if is_here {
+            self.side.is_brief = false;
+            return self.show_tool(Value::Null, window, cx);
+        }
+        let tab = self.side.tabs.open.iter().find(|tab| tab.key == *key);
+        if let Some(tab) = tab.cloned() {
+            self.open_tab(tab, window, cx);
+        }
+    }
+
+    fn shut_tab(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
+        let is_here = self.side.tabs.at.as_ref() == Some(key);
+        if is_here {
+            self.side.leave();
+        }
+        self.side.tabs.shut(key);
+        self.side.pages.remove(key);
+        self.side.larges.remove(key);
+        if let Key::Tool(id) = key {
+            self.side.left.remove(id);
+        }
+        self.keep_tabs(cx);
+        if is_here {
+            self.show_tab(window, cx);
+            self.focus_main(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn open_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.side.tabs.at.is_some() {
+            self.side.leave();
+            self.side.tabs.at = None;
+        }
+        self.show_side(window, cx);
+    }
+
+    fn show_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep(cx, |kept| kept.panel_open = true);
+        self.side.tabs.seen();
+        self.keep_tabs(cx);
+        self.show_tab(window, cx);
+    }
+
+    fn show_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.side.view.is_none()
+            && let Some(tool) = self.side.tool()
+            && let Some((looking, view)) = self.side.left.remove(&tool)
+        {
+            self.side.looking = looking;
+            self.side.view = Some(view);
+        }
+        self.fill_tab(window, cx);
+        self.show_tool(self.side.looking.clone(), window, cx);
+        cx.notify();
+    }
+
+    fn fill_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.kept.panel_open {
+            return;
+        }
+        let (Some(at), Some(link), Some(thread)) =
+            (self.side.tabs.at.clone(), self.link(cx), self.side.thread)
+        else {
+            return;
+        };
+        let made = match &at {
+            Key::Tool(_) => return,
+            Key::Page(_) if self.side.pages.contains_key(&at) => return,
+            Key::Block { .. } if self.side.larges.contains_key(&at) => return,
+            Key::Page(url) => Preview::new(link, thread, url, window, cx)
+                .map(|page| drop(self.side.pages.insert(at.clone(), page))),
+            Key::Block { seq, index } => {
+                let block = BlockRef {
+                    seq: *seq,
+                    index: *index,
+                };
+                Large::new(block, self, window, cx).map(|large| {
+                    self.side
+                        .larges
+                        .extend(large.map(|large| (at.clone(), large)));
+                })
+            }
+        };
+        match made {
+            Ok(()) => self.tell_page_names(cx),
+            Err(error) => self.side.trouble = Some(sentence(&error.to_string())),
+        }
     }
 
     pub fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.side.thread.is_none() || self.over.is_some() || self.setup.is_some() {
             return;
         }
-        let is_shown = self.kept.panel.as_deref() == Some("terminal") && self.side.large.is_none();
-        if is_shown {
+        let terminal = Key::Tool("terminal".to_owned());
+        if self.kept.panel_open && self.side.tabs.at == Some(terminal) {
             self.close_side(window, cx);
         } else {
             self.open_tool("terminal", Value::Null, window, cx);
         }
     }
 
-    fn close_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.keep(cx, |kept| kept.last_panel = kept.panel.take());
-        self.side.view = None;
+    pub fn close_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.side.leave();
+        self.side.wide = false;
+        self.keep(cx, |kept| kept.panel_open = false);
         self.focus_main(window, cx);
     }
 
-    fn tabs(&self) -> Vec<Tab> {
-        if !self.side.tabs.is_empty() {
-            return self.side.tabs.clone();
-        }
-        USUAL_TABS
-            .map(|(id, name)| Tab {
-                id: id.into(),
-                name: name.into(),
-                badge: None,
-            })
-            .to_vec()
+    pub fn is_side_wide(&self) -> bool {
+        self.kept.panel_open && self.side.thread.is_some() && self.side.wide
+    }
+
+    pub fn is_side_brief(&self) -> bool {
+        self.kept.panel_open && self.side.thread.is_some() && self.side.is_brief
     }
 
     pub fn render_side_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let closed = self.kept.panel.is_none() && self.side.large.is_none();
-        if self.side.thread.is_none() || !closed {
+        if self.side.thread.is_none() || self.kept.panel_open {
             return vec![];
         }
-        let changed = self.side.tabs.iter().find(|tab| tab.id == "changes");
-        let changed = changed.and_then(|tab| tab.badge).filter(|count| *count > 0);
-        let files = changed.map(|count| {
-            ui::button(
-                "changed",
-                words::count(u64::from(count), "file"),
-                Weight::Quiet,
-                cx,
-            )
-            .text_color(look(cx).quiet)
-            .on_click(cx.listener(|shell, _, window, cx| {
-                shell.open_tool("changes", Value::Null, window, cx);
-            }))
-            .into_any_element()
+        let look = look(cx);
+        let news = self.side.tabs.news().map(|tab| {
+            let key = tab.key.clone();
+            ui::button("shown", tab.name.clone(), Weight::Quiet, cx)
+                .flex_row_reverse()
+                .max_w(px(180.))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_color(look.quiet)
+                .child(ui::dot(look.news).flex_none())
+                .on_click(cx.listener(move |shell, _, window, cx| shell.pick_tab(&key, window, cx)))
+                .into_any_element()
         });
-        let open = ui::icon_button(
-            "side",
-            "panel-right",
-            "Show the side panel",
-            &self.holes,
-            cx,
-        )
-        .on_click(cx.listener(|shell, _, window, cx| shell.open_side(window, cx)))
-        .into_any_element();
-        files.into_iter().chain([open]).collect()
+        let changed = self.side.plugin("changes").and_then(|it| it.badge);
+        let files = changed.filter(|count| *count > 0).map(|count| {
+            let files = words::count(u64::from(count), "file");
+            ui::button("changed", files, Weight::Quiet, cx)
+                .text_color(look.quiet)
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.open_tool("changes", Value::Null, window, cx);
+                }))
+                .into_any_element()
+        });
+        let name = "Show the side panel";
+        let open = ui::icon_button("side", "panel-right", name, &self.holes, cx)
+            .on_click(cx.listener(|shell, _, window, cx| shell.show_side(window, cx)))
+            .into_any_element();
+        news.into_iter().chain(files).chain([open]).collect()
     }
 
     fn show_tool(&mut self, action: Value, window: &mut Window, cx: &mut Context<Self>) {
@@ -286,15 +506,14 @@ impl Shell {
     }
 
     fn run_tool(&mut self, action: Value, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(thread), Some(tool), Some(link)) =
-            (self.side.thread, self.kept.panel.clone(), self.link(cx))
-        else {
+        let tool = self.side.tool().filter(|_| self.kept.panel_open);
+        let (Some(thread), Some(tool), Some(link)) = (self.side.thread, tool, self.link(cx)) else {
             return;
         };
         self.side.waiting = true;
         let asked = link.panel(thread, tool.clone(), action);
         self.ask_either(asked, window, cx, move |shell, shown, window, cx| {
-            if shell.side.thread != Some(thread) || shell.kept.panel.as_ref() != Some(&tool) {
+            if shell.side.thread != Some(thread) || shell.side.tool().as_ref() != Some(&tool) {
                 return;
             }
             shell.side.waiting = false;
@@ -316,42 +535,29 @@ impl Shell {
     }
 
     fn set_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(link), Some(worker), Some(thread)) =
-            (self.link(cx), self.worker(cx), self.side.thread)
-        else {
+        let (Some(link), Some(worker)) = (self.link(cx), self.worker(cx)) else {
             return;
         };
-        match &view {
-            View::Terminal { terminal } => {
-                let same = self
-                    .side
-                    .terminal
-                    .as_ref()
-                    .is_some_and(|open| open.read(cx).id == *terminal);
-                if !same {
-                    let open = cx.new(|cx| Terminal::new(link, worker, terminal.clone(), cx));
-                    self.side.terminal = Some(open);
-                }
-                let opened = !same || self.side.view.is_none();
-                if opened
-                    && !std::mem::take(&mut self.side.quiet)
-                    && let Some(open) = &self.side.terminal
-                {
-                    open.focus_handle(cx).focus(window, cx);
-                }
+        if let View::Page { url: Some(url) } = &view
+            && let Some(at) = self.side.tabs.at.clone()
+        {
+            self.open_page(url, window, cx);
+            return self.shut_tab(&at, window, cx);
+        }
+        if let View::Terminal { terminal } = &view {
+            let open = self.side.terminal.as_ref();
+            let same = open.is_some_and(|open| open.read(cx).id == *terminal);
+            if !same {
+                let open = cx.new(|cx| Terminal::new(link, worker, terminal.clone(), cx));
+                self.side.terminal = Some(open);
             }
-            View::Page { url } => {
-                if self.side.preview.is_none() {
-                    match Preview::new(window, cx) {
-                        Ok(preview) => self.side.preview = Some(preview),
-                        Err(error) => return self.side.trouble = Some(error.to_string()),
-                    }
-                }
-                if let Some(preview) = &mut self.side.preview {
-                    preview.show(&link, thread, url.as_deref(), window, cx);
-                }
+            let opened = !same || self.side.view.is_none();
+            if opened
+                && !std::mem::take(&mut self.side.quiet)
+                && let Some(open) = &self.side.terminal
+            {
+                open.focus_handle(cx).focus(window, cx);
             }
-            _ => {}
         }
         self.side.view = Some(view);
     }
@@ -373,13 +579,14 @@ impl Shell {
             "changes" => {
                 self.open_tool("changes", json!({"do": "diff", "path": detail}), window, cx)
             }
+            "page" => self.open_page(detail, window, cx),
             "file" => self.open_tool("files", json!({"path": detail}), window, cx),
             "attachment" => {
                 let at = detail
                     .split_once('/')
                     .and_then(|(seq, index)| seq.parse().ok().zip(index.parse().ok()));
                 if let Some((seq, index)) = at {
-                    self.open_large(BlockRef { seq, index }, window, cx);
+                    self.open_block(BlockRef { seq, index }, window, cx);
                 }
             }
             _ => {}
@@ -391,39 +598,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let closed = self.kept.panel.is_none() && self.side.large.is_none();
-        (self.side.thread.is_some() && !closed).then(|| self.render_tool(window, cx))
-    }
-
-    fn render_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
-        let look = look(cx);
-        let tabs = self.tabs().into_iter().map(|tab| {
-            let on = self.kept.panel.as_ref() == Some(&tab.id);
-            let id = SharedString::from(format!("tool-{}", tab.id));
-            let badge = tab.badge.filter(|count| *count > 0);
-            ui::choice(id, tab.name, on, cx)
-                .flex_none()
-                .gap(px(6.))
-                .children(badge.map(|count| {
-                    div()
-                        .text_size(px(12.))
-                        .text_color(look.quiet)
-                        .child(count.to_string())
-                }))
-                .on_click(
-                    cx.listener(move |shell, _, window, cx| shell.pick_tab(&tab.id, window, cx)),
-                )
-        });
-        div()
-            .id("tools")
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .items_center()
-            .gap(px(1.))
-            .overflow_x_scroll()
-            .children(tabs)
-            .into_any_element()
+        let is_open = self.side.thread.is_some() && self.kept.panel_open;
+        is_open.then(|| self.render_tool(window, cx))
     }
 
     pub fn room_beside(&self, window: &Window) -> f32 {
@@ -436,11 +612,8 @@ impl Shell {
     }
 
     pub fn is_side_alone(&self, window: &Window) -> bool {
-        match &self.side.large {
-            Some(large) if large.wide => true,
-            None if self.kept.panel.is_none() => false,
-            _ => self.side.thread.is_some() && self.room_beside(window) < READABLE + NARROWEST,
-        }
+        let is_tight = self.room_beside(window) < READABLE + NARROWEST;
+        self.kept.panel_open && self.side.thread.is_some() && (self.side.wide || is_tight)
     }
 
     fn render_tool(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -451,13 +624,8 @@ impl Shell {
             .panel_width
             .unwrap_or(USUAL)
             .clamp(NARROWEST, most.max(NARROWEST));
-        let large = self.side.large.as_ref();
         let wide = self.is_side_alone(window);
-        let name = large.map(|large| large.name.clone());
-        let deep = large.is_none() && !self.side.looking.is_null();
-        let buttons = large
-            .filter(|large| large.wide || !wide)
-            .map(|large| self.large_buttons(large, cx));
+        let deep = !self.side.looking.is_null();
         let edge = div()
             .id("panel-edge")
             .absolute()
@@ -468,42 +636,28 @@ impl Shell {
             .cursor(CursorStyle::ResizeLeftRight)
             .on_drag((), |(), _, _, cx| cx.new(|_| Dragging));
         let lone = wide && self.kept.sidebar_hidden;
+        let start = if lone {
+            room_for_lights(window, px(10.))
+        } else {
+            px(10.)
+        };
         let head = div()
             .flex()
             .flex_none()
             .items_center()
             .gap(px(4.))
             .h(px(48.))
-            .pl(if lone {
-                room_for_lights(window, px(10.))
-            } else {
-                px(10.)
-            })
+            .pl(start)
             .pr(px(10.))
             .children(lone.then(|| self.render_sidebar_toggle(cx)))
-            .child(match name {
-                Some(name) => div()
-                    .flex_1()
-                    .min_w_0()
-                    .pl(px(9.))
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(15.))
-                    .child(name)
-                    .into_any_element(),
-                None => self.render_tabs(cx),
-            })
-            .children(buttons)
-            .child(
-                ui::icon_button("tool-close", "x", "Close", &self.holes, cx).on_click(cx.listener(
-                    |shell, _, window, cx| {
-                        if shell.side.large.is_some() {
-                            return shell.close_large(window, cx);
-                        }
-                        shell.close_side(window, cx);
-                    },
-                )),
-            );
+            .child(self.render_strip(
+                if wide {
+                    self.room_beside(window)
+                } else {
+                    width
+                },
+                cx,
+            ));
         let up = deep.then(|| {
             div().flex().flex_none().px(px(10.)).pb(px(6.)).child(
                 ui::button("tool-back", "Back", Weight::Quiet, cx)
@@ -519,26 +673,25 @@ impl Shell {
             )
         });
         let view = self.side.view.clone();
-        let is_usage = self.kept.panel.as_deref() == Some("usage");
+        let is_usage = self.side.tabs.at == Some(Key::Tool("usage".to_owned()));
         let profile = self.profile(cx).filter(|_| is_usage).and_then(|id| {
             let profiles = &self.hub.read(cx).index.state.profiles;
             Some((id, format!("Everything {} used", profiles.get(&id)?.name)))
         });
+        let at = self.side.tabs.at.clone();
+        let key = self.side.tool().unwrap_or_default();
         let body = match (view, &self.side.trouble) {
-            _ if self.side.large.is_some() => self
-                .side
-                .large
-                .as_ref()
-                .map_or_else(|| div().into_any_element(), Large::render),
+            _ if at.is_none() => self.render_overview(window, cx),
             (_, Some(trouble)) => div()
                 .px(px(16.))
                 .child(ui::quiet(trouble.clone(), cx))
                 .into_any_element(),
+            _ if let Some(Key::Page(url)) = &at => self.render_page(url, cx),
+            _ if let Some(Key::Block { .. }) = &at => {
+                let large = at.as_ref().and_then(|at| self.side.larges.get(at));
+                large.map_or_else(|| div().into_any_element(), Large::render)
+            }
             (Some(View::Terminal { .. }), _) => self.render_terminal(cx),
-            (Some(View::Page { .. }), _) => match &self.side.preview {
-                Some(preview) => preview.render(&self.holes, cx),
-                None => div().into_any_element(),
-            },
             (Some(view), _) => div()
                 .id("tool")
                 .size_full()
@@ -547,7 +700,7 @@ impl Shell {
                 .vertical_scrollbar(&self.side.scroll)
                 .px(px(16.))
                 .pb(px(20.))
-                .child(self.render_view(&view, "v".into(), window, cx))
+                .child(self.render_view(&view, key, window, cx))
                 .when_some(profile, |body, (profile, words)| {
                     body.child(
                         div().flex().pt(px(18.)).ml(px(-4.)).child(
@@ -599,6 +752,17 @@ impl Shell {
                 });
             }))
             .into_any_element()
+    }
+
+    fn render_page(&self, url: &str, cx: &mut Context<Self>) -> AnyElement {
+        let hub = self.hub.read(cx);
+        let is_here = self.worker(cx).is_some_and(|worker| hub.is_here(worker));
+        let opens_elsewhere = is_here || local_port(url).is_none();
+        let page = self.side.pages.get(&Key::Page(url.to_owned()));
+        page.map_or_else(
+            || div().into_any_element(),
+            |page| page.render(url, opens_elsewhere, &self.holes, cx),
+        )
     }
 
     fn looking_up(&self) -> Value {
@@ -668,19 +832,26 @@ impl Shell {
             View::Facts { rows } => div()
                 .flex()
                 .flex_col()
-                .gap(px(12.))
+                .gap(px(8.))
+                .text_size(px(13.))
                 .children(rows.iter().map(|(name, value)| {
                     let is_code = name == "Branch" || name == "Folder";
+                    let value = if is_code {
+                        mono(value.clone())
+                    } else {
+                        div().child(value.clone())
+                    };
                     div()
                         .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(ui::label(name.clone(), cx))
-                        .child(if is_code {
-                            mono(value.clone())
-                        } else {
-                            div().text_size(px(13.)).child(value.clone())
-                        })
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(64.))
+                                .text_color(look.quiet)
+                                .child(name.clone()),
+                        )
+                        .child(value.flex_1().min_w_0())
                 }))
                 .into_any_element(),
             View::Rows { rows } => {
@@ -751,7 +922,8 @@ impl Shell {
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(title.clone()))
                 .child(ui::quiet(text.clone(), cx).text_center())
                 .into_any_element(),
-            View::Terminal { .. } | View::Page { .. } => div().into_any_element(),
+            View::Page { .. } => ui::quiet("Nothing is running.", cx).into_any_element(),
+            View::Terminal { .. } => div().into_any_element(),
         }
     }
 

@@ -430,6 +430,15 @@ export function scenes(now: number): Record<string, Scene> {
       [0.5, { kind: "step", id: "s2", action: "read", subject: "scripts/checks.mjs", status: "running" }],
     ] as Line[], now, { running: true, background: [{ id: "b1", subject: "Run the whole test suite" }, { id: "b2", subject: "Time every test in crates/mehd, one at a time, and sort them by how long they took" }] }),
 
+    pages: scene("Write the docs", [
+      [40, { kind: "user_message", id: "m1", device: DESK, content: text("Let me see them.") }],
+      [40, { kind: "turn_started" }],
+      [38, { kind: "shown", by: "preview", content: [{ type: "resource_link", uri: "http://localhost:5173/docs/", name: "Docs" }] }],
+      [37, { kind: "shown", by: "preview", content: [{ type: "resource_link", uri: "http://localhost:5174/", name: "http://localhost:5174/" }] }],
+      [35, { kind: "agent_message", id: "m2", content: text("Both are up.") }],
+      [35, { kind: "turn_finished", outcome: "finished", usage }],
+    ] as Line[], now),
+
     gallery: scene("New settings page", [
       [40, { kind: "user_message", id: "m1", device: DESK, content: [...text("Make it look like this one."), shot(1)] }],
       [40, { kind: "turn_started" }],
