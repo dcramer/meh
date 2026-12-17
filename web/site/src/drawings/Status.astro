@@ -15,5 +15,6 @@ if (!(is in names)) throw new Error(`There's no status ${is}`);
   .status :global(.phase) { margin-top: 2px; }
   p { margin: 0; }
   b { font-weight: 600; color: var(--sl-color-white); }
-  p :global(a) { color: var(--sl-color-white); text-decoration: underline 2px var(--underline); text-underline-offset: 3px; }
+  p :global(a) { color: var(--sl-color-white); text-decoration: underline 1px var(--sl-color-gray-4); text-underline-offset: 3px; }
+  p :global(a:hover) { text-decoration-color: currentColor; }
 </style>

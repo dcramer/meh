@@ -99,6 +99,8 @@ thing at most that catches your eye. All the character is in the drawings, and t
 
 - **Night and day** (`primary`, `secondary`) are for the site, the drawings and the icon. Night is a pale moon on
   near-black. Day is a black sun on amber.
+- **On the site, amber is a ground to draw on.** It isn't for links or lines. A link is the text's colour, with a thin
+  grey underline.
 - **`dark` and `light`** are for the app. There, colour means something happened, and amber only ever means that
   something needs you. Don't use it to decorate, or for a button.
 - **The colour goes on the mark, not the words.** Each mark has a shape of its own too.
