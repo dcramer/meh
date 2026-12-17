@@ -1,7 +1,8 @@
-use crate::{look, tunnel::Tunnels, updates::AppUpdates};
+use crate::{look, tunnel::Tunnels, ui::sentence, updates::AppUpdates};
 use gpui_kit::*;
 use meh_client::sidebar::State;
 use meh_client::{
+    changes::{Change, Changes},
     devices,
     link::{Asked, Link, Network, Told},
     prefs::{Folder, Prefs},
@@ -22,6 +23,8 @@ use meh_proto::{
     thread::Mark,
 };
 use std::{collections::BTreeSet, time::Duration};
+
+const NEWS_FOLLOWS_WITHIN: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
@@ -47,6 +50,7 @@ pub struct Hub {
     pub link: Option<Link>,
     pub index: Index,
     new_threads: Starting,
+    changes: Changes,
     pub status: Status,
     pub tunnels: Tunnels,
     pub updates: AppUpdates,
@@ -93,6 +97,7 @@ impl Hub {
             link: None,
             index: Index::default(),
             new_threads: Starting::default(),
+            changes: Changes::default(),
             status: Status::Connecting,
             tunnels,
             updates,
@@ -178,6 +183,7 @@ impl Hub {
         (self.prefs.wsl, self.prefs.thread) = (wsl, None);
         self.index = Index::default();
         self.new_threads.clear();
+        self.changes.clear();
         self.pair(paired, cx);
         Ok(())
     }
@@ -319,12 +325,13 @@ impl Hub {
                 self.status = Status::Online;
                 self.start_failed = None;
                 self.tried = true;
-                meh_client::apply(&mut self.index, news);
-                self.new_threads.show(&mut self.index);
+                let new_threads = &mut self.new_threads;
+                self.changes.beneath(&mut self.index, |index| {
+                    meh_client::apply(index, news);
+                    new_threads.show(index);
+                });
                 if settings {
-                    self.follow_diagnostics(cx);
-                    self.follow_automatic_updates(cx);
-                    self.keep_wsl_awake(cx);
+                    self.follow_settings(cx);
                 }
                 self.learn_addresses(cx);
                 self.clear_answered(cx);
@@ -346,6 +353,12 @@ impl Hub {
             }
         }
         cx.notify();
+    }
+
+    fn follow_settings(&mut self, cx: &mut Context<Self>) {
+        self.follow_diagnostics(cx);
+        self.follow_automatic_updates(cx);
+        self.keep_wsl_awake(cx);
     }
 
     fn learn_addresses(&mut self, cx: &mut Context<Self>) {
@@ -426,43 +439,93 @@ impl Hub {
     }
 
     pub fn change(&mut self, ops: Vec<Op>, cx: &mut Context<Self>) {
-        if let Some(asked) = self.link.as_ref().map(|link| link.change(ops)) {
-            self.report(asked, cx);
-        }
+        let Some(link) = self.link.clone() else {
+            return;
+        };
+        self.show_early(link.change(ops.clone()), Change::Settings(ops), cx);
     }
 
     pub fn read(&mut self, thread: ThreadId, cx: &mut Context<Self>) -> Option<State> {
-        let link = self.link.as_ref()?;
-        let summary = &mut self.index.threads.get_mut(&thread)?.summary;
-        let was = State::of(summary);
-        let upto = summary.unread.take()?;
-        drop(link.tell_thread(thread, ThreadCommand::Read { upto }));
-        cx.notify();
+        let summary = &self.index.threads.get(&thread)?.summary;
+        let (was, upto) = (State::of(summary), summary.unread?);
+        self.link.as_ref()?;
+        self.tell(thread, ThreadCommand::Read { upto }, cx);
         Some(was)
     }
 
     pub fn tell(&mut self, thread: ThreadId, command: ThreadCommand, cx: &mut Context<Self>) {
-        if let Some(asked) = self
-            .link
-            .as_ref()
-            .map(|link| link.tell_thread(thread, command))
-        {
-            self.report(asked, cx);
-        }
+        let Some(link) = self.link.clone() else {
+            return;
+        };
+        let asked = link.tell_thread(thread, command.clone());
+        self.show_early(asked, Change::Thread { thread, command }, cx);
+    }
+
+    fn show_early<T: Send + 'static>(
+        &mut self,
+        asked: Asked<T>,
+        change: Change,
+        cx: &mut Context<Self>,
+    ) {
+        let failed = change.didnt_happen(&self.index);
+        let is_setting = matches!(change, Change::Settings(_));
+        let is_reading = matches!(
+            change,
+            Change::Thread {
+                command: ThreadCommand::Read { .. },
+                ..
+            }
+        );
+        let now = meh_client::now_ms();
+        let shown = self.changes.add(&mut self.index, change, now);
+        cx.notify();
+        cx.spawn(async move |hub, cx| {
+            let answer = asked.await;
+            if is_reading && answer.is_err() {
+                return;
+            }
+            if answer.is_ok() && shown.is_some() {
+                cx.background_executor().timer(NEWS_FOLLOWS_WITHIN).await;
+            }
+            let _ = hub.update(cx, |hub, cx| {
+                let was_there = shown.is_some_and(|it| hub.changes.forget(&mut hub.index, it));
+                if was_there && answer.is_ok() {
+                    tracing::warn!("a change was made, but no news of it came");
+                }
+                if was_there && is_setting {
+                    hub.follow_settings(cx);
+                }
+                cx.notify();
+                if let Err(error) = answer
+                    && (was_there || shown.is_none())
+                {
+                    let why = sentence(&error.to_string());
+                    let failed = failed.map(|failed| format!("{failed}. {why}"));
+                    cx.emit(HubEvent::Problem(failed.unwrap_or(why)));
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn thread_starts(&mut self, start: &StartThread, listed: Listed) {
-        self.new_threads.add(&mut self.index, start, listed);
+        let new_threads = &mut self.new_threads;
+        self.changes.beneath(&mut self.index, |index| {
+            new_threads.add(index, start, listed);
+        });
     }
 
     pub fn thread_failed(&mut self, thread: ThreadId) -> bool {
-        self.new_threads.failed(&mut self.index, thread)
+        let new_threads = &mut self.new_threads;
+        self.changes
+            .beneath(&mut self.index, |index| new_threads.failed(index, thread))
     }
 
     pub fn report<T: Send + 'static>(&self, asked: Asked<T>, cx: &mut Context<Self>) {
         cx.spawn(async move |hub, cx| {
             if let Err(error) = asked.await {
-                let _ = hub.update(cx, |_, cx| cx.emit(HubEvent::Problem(error.to_string())));
+                let why = sentence(&error.to_string());
+                let _ = hub.update(cx, |_, cx| cx.emit(HubEvent::Problem(why)));
             }
         })
         .detach();
