@@ -340,6 +340,7 @@ impl Shell {
         }
         rows.push(self.group_row(Grouped::Device(id), cx));
         rows.push(self.github_row(id, info.online, cx));
+        rows.extend(self.clones_row(id, &info, cx));
         let on = !device.no_threads;
         let still = self.running_on(id, cx);
         let words = match (on, still) {

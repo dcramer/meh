@@ -25,7 +25,10 @@ use meh_client::{
     ssh, words, wsl,
 };
 use meh_link::{
-    api::{DEFAULT_PORT, FoundAccount, FoundRepository, Index, NewCode, WorkerCommand, WorkerInfo},
+    api::{
+        CloneFolders, DEFAULT_PORT, FoundAccount, FoundRepository, Index, NewCode, WorkerCommand,
+        WorkerInfo,
+    },
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
     pairing::{Code, DeviceKind},
@@ -52,6 +55,10 @@ pub enum Way {
 
 pub enum Step {
     Bring(Box<Bring>),
+    Clones {
+        worker: DeviceId,
+        folders: Option<CloneFolders>,
+    },
     Welcome,
     Choose,
     Another {
@@ -187,7 +194,7 @@ impl Setup {
         }
     }
 
-    fn new(
+    pub fn new(
         step: Step,
         placeholder: &'static str,
         window: &mut Window,
@@ -641,6 +648,11 @@ impl Shell {
                 }
             }
             Step::Choose | Step::Bring(_) => {}
+            Step::Clones { .. } if typed.is_empty() => {}
+            Step::Clones { worker, .. } => {
+                let worker = *worker;
+                self.save_clones(worker, typed, window, cx)
+            }
             Step::Another { .. } if ssh::is_host(&typed) && !setup::is_an_address(&typed) => {
                 self.reach(typed, window, cx)
             }
@@ -1195,6 +1207,7 @@ impl Shell {
             Step::Joined { worker, agents } => self.render_joined(*worker, agents, cx),
             Step::GitHub { worker, handoff } => self.render_github(*worker, handoff.as_ref(), cx),
             Step::Bring(_) => self.render_bring(cx),
+            Step::Clones { worker, folders } => self.render_clones(*worker, folders.as_ref(), cx),
             _ => self.render_add_profile(cx),
         };
         let foot = content.pop();

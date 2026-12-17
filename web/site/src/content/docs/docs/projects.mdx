@@ -19,6 +19,15 @@ import Source from "../../../drawings/Source.astro";
 The code never goes through the gateway. Each worker clones it with its own access. A repository without a
 remote only works on the device it's on.
 
+## Where it's cloned
+
+meh first looks for a checkout in your home folder. Without one, it clones into `~/.meh/repositories`, or the
+folder you choose per device in **Settings > Devices**, under **Cloned repos**.
+
+- The clone is named after the repository. If a different one has that name already, it becomes `api-2`.
+- If the folder has the same repository, meh uses that.
+- Changing the folder doesn't move what's there already.
+
 ## What you can set
 
 | | |

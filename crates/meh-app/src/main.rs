@@ -3,6 +3,7 @@
 mod about;
 mod bring;
 mod chips;
+mod clones;
 mod composer;
 mod connectors;
 mod devices;

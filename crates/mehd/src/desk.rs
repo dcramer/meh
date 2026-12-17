@@ -1,5 +1,6 @@
 use crate::{
     adapter::{Cloud, Launcher, SignIn},
+    clones::{self, Spot},
     connectors::{self, Connectors, Serving, Source},
     doctor,
     found_servers::{Found, Places},
@@ -21,9 +22,9 @@ use crate::{
 };
 use meh_link::{
     api::{
-        BlobReply, Commits, FoundAccount, FoundRepository, KnownProject, Lent, Order, Report,
-        StartThread, TerminalAction, TerminalChunk, ThreadCommand, UsageReport, UsedTurn, What,
-        Why, WorkerCommand, WorkerInfo,
+        BlobReply, CloneFolders, Commits, FoundAccount, FoundRepository, KnownProject, Lent, Order,
+        Report, StartThread, TerminalAction, TerminalChunk, ThreadCommand, UsageReport, UsedTurn,
+        What, Why, WorkerCommand, WorkerInfo,
     },
     pairing::Bytes,
     place,
@@ -50,6 +51,7 @@ use tokio::sync::{Notify, broadcast, mpsc, oneshot};
 use tracing::{Instrument, Span, field::Empty};
 
 const MEHS_COPIES: &str = "mehs-copies";
+const CLONES_TO: &str = "clones-to";
 
 #[derive(Clone, Debug)]
 pub struct Home(pub PathBuf);
@@ -135,6 +137,7 @@ struct Inner {
     asked: Mutex<Asked>,
     untold: tokio::sync::Mutex<()>,
     agents: Notify,
+    cloning: tokio::sync::Mutex<()>,
 }
 
 #[derive(Default)]
@@ -219,7 +222,10 @@ impl Desk {
                 places.push(place);
             }
         }
+        let clones_to = worker.setting::<Option<PathBuf>>(CLONES_TO)?;
+        let clones_to = clones_to.unwrap_or_else(|| home.repositories());
         let info = WorkerInfo {
+            clones_to: Some(clones::shown(&clones_to, &home_folder())),
             release: meh_link::release::VERSION.to_owned(),
             system: std::env::consts::OS.to_owned(),
             tags: tags::automatic(),
@@ -267,6 +273,7 @@ impl Desk {
             asked: Mutex::default(),
             untold: tokio::sync::Mutex::default(),
             agents: Notify::new(),
+            cloning: tokio::sync::Mutex::default(),
         };
         let desk = Self(Arc::new(inner));
         desk.show_branches();
@@ -517,27 +524,93 @@ impl Desk {
         }
     }
 
-    async fn checkout(&self, project: ProjectId) -> Result<PathBuf, String> {
-        let (known, name, remote) = {
-            let held = self.0.held.lock().unwrap();
-            let project_ = held.state.projects.get(&project).ok_or("no such project")?;
-            let known = held.checkouts.get(&project).cloned();
-            (known, project_.name.clone(), project_.remote.clone())
-        };
-        if let Some(path) = known {
-            if path.is_dir() {
-                return Ok(path);
-            }
-            return Err(format!("{name} isn't at {} anymore", path.display()));
+    fn clones_to(&self) -> Result<Option<PathBuf>, String> {
+        self.0.worker.setting(CLONES_TO).map_err(say)
+    }
+
+    async fn clone_to(&self, folder: Option<String>) -> Result<String, String> {
+        let (user, own) = (home_folder(), self.0.home.repositories());
+        let folder = folder
+            .map(|typed| clones::read(&typed, &user))
+            .transpose()?;
+        let folder = folder.filter(|folder| *folder != own);
+        if let Some(folder) = folder.clone() {
+            let (user, meh) = (user.clone(), self.0.home.0.clone());
+            blocking(move || clones::make_ready(&folder, &user, &meh)).await??;
         }
+        self.0.worker.set_setting(CLONES_TO, &folder).map_err(say)?;
+        let shown = clones::shown(folder.as_ref().unwrap_or(&own), &user);
+        self.set_info(|info| info.clones_to = Some(shown.clone()));
+        Ok(shown)
+    }
+
+    fn repositories_here(&self) -> Vec<FoundRepository> {
+        let user = home_folder();
+        let mut found = find_repositories(&user);
+        if let Ok(Some(folder)) = self.clones_to()
+            && !folder.starts_with(&user)
+        {
+            found.extend(find_repositories(&folder));
+        }
+        found
+    }
+
+    async fn clone_here(&self, name: &str, remote: String) -> Result<PathBuf, String> {
+        let chosen = self.clones_to()?;
+        if let Some(folder) = chosen.as_ref().filter(|folder| !folder.is_dir()) {
+            return Err(format!(
+                "couldn't clone {name}: {} isn't there anymore. Choose another folder for cloned repos in this \
+                 device's settings",
+                clones::shown(folder, &home_folder())
+            ));
+        }
+        let folder = chosen.unwrap_or_else(|| self.0.home.repositories());
+        let own_name = clones::repository_name(&remote, name);
+        let cloned = blocking(move || {
+            let spot = clones::spot(&folder, &own_name, &remote);
+            match spot.ok_or("every name for it is taken")? {
+                Spot::Here(path) => Ok(path),
+                Spot::Free(path) => match worktree::clone(&remote, &path) {
+                    Ok(()) => Ok(path),
+                    Err(error) => Err(format!("{error}. Does this device have access to it?")),
+                },
+            }
+        });
+        let cloned: Result<_, String> = cloned.await?;
+        cloned.map_err(|why| format!("couldn't clone {name} here: {why}"))
+    }
+
+    fn known_checkout(&self, project: ProjectId) -> Result<Option<PathBuf>, String> {
+        let held = self.0.held.lock().unwrap();
+        let name = &held
+            .state
+            .projects
+            .get(&project)
+            .ok_or("no such project")?
+            .name;
+        match held.checkouts.get(&project) {
+            Some(path) if !path.is_dir() => {
+                Err(format!("{name} isn't at {} anymore", path.display()))
+            }
+            known => Ok(known.cloned()),
+        }
+    }
+
+    async fn checkout(&self, project: ProjectId) -> Result<PathBuf, String> {
+        if let Some(path) = self.known_checkout(project)? {
+            return Ok(path);
+        }
+        let _one_at_a_time = self.0.cloning.lock().await;
+        if let Some(path) = self.known_checkout(project)? {
+            return Ok(path);
+        }
+        let (name, remote) = {
+            let held = self.0.held.lock().unwrap();
+            let project = held.state.projects.get(&project).ok_or("no such project")?;
+            (project.name.clone(), project.remote.clone())
+        };
         let remote = remote.ok_or_else(|| format!("{name} isn't on this device"))?;
-        let path = self.0.home.repositories().join(worktree::slug(&name));
-        let to = path.clone();
-        blocking(move || worktree::clone(&remote, &to))
-            .await?
-            .map_err(|e| {
-                format!("couldn't clone {name} here: {e}. Does this device have access to it?")
-            })?;
+        let path = self.clone_here(&name, remote).await?;
         self.set_checkout(project, path.clone())?;
         Ok(path)
     }
@@ -976,7 +1049,7 @@ impl Desk {
         }
         let desk = self.clone();
         tokio::task::spawn_blocking(move || {
-            for found in find_repositories(&home_folder()) {
+            for found in desk.repositories_here() {
                 let its = |remote: &str| {
                     found
                         .remote
@@ -1089,9 +1162,17 @@ impl Desk {
     async fn own_command(&self, command: WorkerCommand) -> Answer {
         match command {
             WorkerCommand::FindRepositories => {
-                let found = blocking(|| find_repositories(&home_folder())).await?;
-                Ok(json!(found))
+                let desk = self.clone();
+                Ok(json!(blocking(move || desk.repositories_here()).await?))
             }
+            WorkerCommand::FindCloneFolders => {
+                let user = home_folder();
+                let own = clones::shown(&self.0.home.repositories(), &user);
+                let found = blocking(move || clones::folders(&find_repositories(&user), &user));
+                let found = found.await?;
+                Ok(json!(CloneFolders { own, found }))
+            }
+            WorkerCommand::CloneTo { folder } => Ok(json!(self.clone_to(folder).await?)),
             WorkerCommand::Checkout { project, path } => {
                 let path = match path.strip_prefix("~/") {
                     Some(rest) => home_folder().join(rest),

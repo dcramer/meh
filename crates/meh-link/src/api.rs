@@ -205,6 +205,7 @@ pub struct WorkerInfo {
     pub versions: BTreeMap<String, AgentVersion>,
     pub sign_outs: BTreeMap<ProfileId, String>,
     pub build: Option<Running>,
+    pub clones_to: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -393,6 +394,10 @@ pub enum ThreadCommand {
 #[strum(serialize_all = "snake_case")]
 pub enum WorkerCommand {
     FindRepositories,
+    FindCloneFolders,
+    CloneTo {
+        folder: Option<String>,
+    },
     Checkout {
         project: ProjectId,
         path: String,
@@ -501,6 +506,10 @@ impl WorkerCommand {
     pub fn describe(&self) -> Option<String> {
         Some(match self {
             Self::Checkout { project, path } => format!("used {path} for project {project}"),
+            Self::CloneTo { folder: Some(to) } => format!("chose {to} for cloned repositories"),
+            Self::CloneTo { folder: None } => {
+                "chose meh's own folder for cloned repositories".into()
+            }
             Self::SetKey { harness, .. } => format!("added an API key for {}", harness.name()),
             Self::SignIn { harness, .. } => format!("started signing in to {}", harness.name()),
             Self::UseAgentPlatform { project, .. } => {
@@ -524,6 +533,7 @@ impl WorkerCommand {
                 ..
             }
             | Self::FindRepositories
+            | Self::FindCloneFolders
             | Self::FindAccounts
             | Self::FindServers
             | Self::Models { .. }
@@ -562,6 +572,19 @@ pub struct FoundRepository {
     pub remote: Option<String>,
     #[serde(default)]
     pub touched_ms: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CloneFolders {
+    pub own: String,
+    pub found: Vec<CloneFolder>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CloneFolder {
+    pub path: String,
+    pub repositories: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

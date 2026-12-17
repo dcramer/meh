@@ -590,6 +590,82 @@ async fn a_thread_on_another_computer_from_start_to_catching_up() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_project_is_cloned_once_into_the_folder_you_chose() {
+    let r = remote().await;
+    let mut news = r.app.stream::<News>("/v1/news").await.unwrap();
+    let mut index = Index::default();
+    let online = |index: &Index| index.workers.get(&r.worker).is_some_and(|w| w.online);
+    until(&mut news, &mut index, online).await;
+    let own = index.workers[&r.worker].clones_to.clone().unwrap();
+    assert!(own.ends_with("/repositories"), "{own}");
+
+    let ask = async |command: Value| {
+        let path = format!("/v1/workers/{}", r.worker);
+        r.app.post::<Value>(&path, &command).await
+    };
+    let refused = ask(serde_json::json!({"do": "clone_to", "folder": "code"})).await;
+    let why = refused.unwrap_err().to_string();
+    assert!(why.contains("whole path"), "{why}");
+    let folder = r.net.dir.join("code");
+    let chosen = folder.display().to_string();
+    let command = serde_json::json!({"do": "clone_to", "folder": chosen});
+    assert_eq!(ask(command.clone()).await.unwrap(), chosen);
+    let shows = |index: &Index| index.workers[&r.worker].clones_to.as_ref() == Some(&chosen);
+    until(&mut news, &mut index, shows).await;
+
+    ask(serde_json::json!({"do": "find_accounts"}))
+        .await
+        .unwrap();
+    let remote = r.net.repository().display().to_string();
+    let id = r.project;
+    change(
+        &r.app,
+        [Op::ProjectRemote {
+            id,
+            remote: Some(remote),
+        }],
+    )
+    .await;
+    let signed_in = |index: &Index| {
+        let info = &index.workers[&r.worker];
+        info.profiles.contains(&r.profile)
+    };
+    until(&mut news, &mut index, signed_in).await;
+    tokio::join!(r.start("one"), r.start("two"));
+    assert!(folder.join("repo/.git").is_dir());
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+
+    std::fs::rename(&folder, r.net.dir.join("elsewhere")).unwrap();
+    let id = ProjectId::made_at(2);
+    let name = "web".to_owned();
+    let remote = r.net.repository().join(".git").display().to_string();
+    let ops = [
+        Op::Project { id, name },
+        Op::ProjectRemote {
+            id,
+            remote: Some(remote),
+        },
+    ];
+    change(&r.app, ops).await;
+    let start = StartThread {
+        id: ThreadId::made_at(9),
+        on: Where::Computer { id: r.worker },
+        project: id,
+        profile: r.profile,
+        choice: ModelChoice {
+            model: "m".into(),
+            effort: None,
+        },
+        content: vec![Block::text("three")],
+        parent: None,
+        title: None,
+    };
+    let gone = r.app.post::<ThreadId>("/v1/threads", &start).await;
+    let why = gone.unwrap_err().to_string();
+    assert!(why.contains("isn't there anymore"), "{why}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_removed_computer_is_cut_off_at_once() {
     let remote = remote().await;
     let (mut news, mut index) = remote.ready().await;
