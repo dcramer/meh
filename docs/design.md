@@ -277,7 +277,8 @@ the same box switches the app to that gateway, after asking.
   prints a link to paste into the app.
 - **AD2** **It can't reach the gateway:** the install says so. Put both on a network or VPN
   that connects them (Tailscale works), or let the desktop app carry its link over ssh -R while
-  that computer is awake (GW22).
+  that computer is awake (GW22). When the app switches gateways, such a link stays with the
+  gateway it was made for.
 - **AD3** **The code expired or was used:** Add a computer shows a fresh command. A computer
   installed by hand, with no code, runs meh setup join atlas and prints a code to enter in the app
   instead.

@@ -11,6 +11,7 @@ use meh_link::{
     api::{Index, News, ThreadCommand, Why},
     client::Paired,
     keys::DeviceKey,
+    pairing::DeviceKind,
     shared::Op,
 };
 use meh_proto::{
@@ -50,6 +51,7 @@ pub struct Hub {
     pub hosted_here: bool,
     tried: bool,
     here: Option<DeviceId>,
+    awake_for: BTreeSet<DeviceId>,
     answered: bool,
     following: Option<Task<()>>,
     saving: Option<Task<()>>,
@@ -94,6 +96,7 @@ impl Hub {
             hosted_here: false,
             tried: false,
             here: None,
+            awake_for: BTreeSet::new(),
             answered: false,
             following: None,
             saving: None,
@@ -159,6 +162,12 @@ impl Hub {
         cx: &mut Context<Self>,
     ) -> std::io::Result<()> {
         self.folder.keep_key(&key)?;
+        if let Some(before) = self.prefs.paired.clone() {
+            let address = self.link.as_ref().and_then(Link::address);
+            let address = address.or_else(|| before.addresses.first().cloned());
+            let address = address.unwrap_or_default();
+            self.prefs.leave_tunnels(&before, address, paired.gateway);
+        }
         (self.device, self.key) = (paired.device, key);
         self.prefs.device = Some(self.device);
         (self.prefs.wsl, self.prefs.thread) = (wsl, None);
@@ -182,6 +191,7 @@ impl Hub {
         self.status = Status::Connecting;
         self.here = setup::worker_here();
         self.answered = false;
+        self.awake_for.clear();
         let in_wsl = self.in_wsl(paired.gateway).cloned();
         let here = in_wsl.as_ref().map(wsl::InWsl::address);
         let here = here.or_else(|| setup::address_here(paired.gateway));
@@ -222,8 +232,41 @@ impl Hub {
         }
     }
 
+    fn keep_wsl_awake(&mut self, cx: &mut Context<Self>) {
+        let devices = self.index.state.devices.iter();
+        let computers = devices.filter(|(_, device)| device.kind == DeviceKind::Computer);
+        let ours: BTreeSet<_> = computers.map(|(id, _)| *id).collect();
+        if !cfg!(windows) || self.awake_for == ours {
+            return;
+        }
+        self.awake_for = ours.clone();
+        let found = cx.background_spawn(async { wsl::devices() });
+        cx.spawn(async move |hub, cx| {
+            let found = found.await;
+            let _ = hub.update(cx, |hub, cx| {
+                if hub.awake_for != ours {
+                    return;
+                }
+                let is_ours = |device| ours.contains(&device);
+                let awake = wsl::worth_keeping(&hub.prefs.awake, found, is_ours);
+                hub.remember(cx, |prefs| prefs.awake.clone_from(&awake));
+                for wsl::Awake { device, system } in awake {
+                    if hub.in_wsl(device).is_none() {
+                        cx.background_spawn(async move {
+                            if let Err(error) = wsl::keep_awake(&system) {
+                                tracing::warn!("exception.message" = %error, "couldn't keep WSL awake");
+                            }
+                        })
+                        .detach();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
     pub fn keep_tunnels(&mut self) {
-        self.tunnels.keep(&self.prefs.tunnels, self.link.as_ref());
+        self.tunnels.keep(&self.prefs, self.link.as_ref());
     }
 
     fn told(&mut self, told: Told, cx: &mut Context<Self>) {
@@ -238,6 +281,7 @@ impl Hub {
                 if settings {
                     self.follow_diagnostics(cx);
                     self.follow_automatic_updates(cx);
+                    self.keep_wsl_awake(cx);
                 }
                 self.learn_addresses(cx);
                 self.clear_answered(cx);

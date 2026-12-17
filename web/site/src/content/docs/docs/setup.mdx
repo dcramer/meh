@@ -41,7 +41,8 @@ Both have to reach each other, on the same network or through a VPN such as
 ## On Windows
 
 The app runs on Windows, and agents run in WSL. Install that first, with `wsl --install`, and open meh
-again. The app does the rest.
+again. The app does the rest. When it opens, it starts WSL if your gateway or a worker is in it, and keeps
+it running.
 
 meh doesn't change how WSL or your network is set up. The app on the same PC always reaches a gateway in
 WSL. Other devices only reach it if there's already a way in, such as Tailscale inside WSL.

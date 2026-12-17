@@ -303,11 +303,7 @@ impl Shell {
 
     pub fn carry_through(&mut self, host: &str, cx: &mut Context<Self>) {
         self.hub.update(cx, |hub, cx| {
-            hub.remember(cx, |prefs| {
-                if !prefs.tunnels.iter().any(|known| known == host) {
-                    prefs.tunnels.push(host.to_owned());
-                }
-            });
+            hub.remember(cx, |prefs| prefs.carry(host));
             hub.keep_tunnels();
         });
     }

@@ -1,4 +1,4 @@
-use meh_client::link::Link;
+use meh_client::{link::Link, prefs::Prefs};
 use meh_link::api::DEFAULT_PORT;
 use std::{collections::BTreeMap, process::Stdio, time::Duration};
 use tokio::{process::Command, runtime::Handle, task::JoinHandle};
@@ -22,18 +22,24 @@ impl Tunnels {
         }
     }
 
-    pub fn keep(&mut self, hosts: &[String], link: Option<&Link>) {
+    pub fn keep(&mut self, prefs: &Prefs, link: Option<&Link>) {
         let Some(gateway) = link.and_then(Link::address) else {
             return;
         };
+        let ours = prefs.tunnels.iter().map(|host| (host, &gateway));
+        let others = prefs.other_tunnels.iter();
+        let wanted: BTreeMap<_, _> = others
+            .map(|tunnel| (&tunnel.host, &tunnel.address))
+            .chain(ours)
+            .collect();
         self.open.retain(|host, (to, task)| {
-            let wanted = hosts.contains(host) && *to == gateway;
+            let wanted = wanted.get(host).is_some_and(|gateway| *gateway == to);
             if !wanted {
                 task.abort();
             }
             wanted
         });
-        for host in hosts {
+        for (host, gateway) in wanted {
             if !self.open.contains_key(host) {
                 let task = self.runtime.spawn(carry(host.clone(), gateway.clone()));
                 self.open.insert(host.clone(), (gateway.clone(), task));

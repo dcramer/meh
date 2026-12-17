@@ -7,6 +7,14 @@ is_gateway() {
   grep -q '"role": *"gateway"' "${MEH_HOME:-$HOME/.meh}/meh.json" 2> /dev/null
 }
 
+is_set_up() {
+  grep -Eq '"role": *"(gateway|worker)"' "${MEH_HOME:-$HOME/.meh}/meh.json" 2> /dev/null
+}
+
+device() {
+  sed -n 's/^  "device": *"\([^"]*\)".*/\1/p' "${MEH_HOME:-$HOME/.meh}/meh.json" 2> /dev/null
+}
+
 ordered() { echo "$1" | sed 's/+.*//; s/-/~/'; }
 
 wants() {
@@ -44,6 +52,10 @@ run() {
     [ -x "$mehd" ] && is_gateway
     return
   fi
+  if [ "$what" = device ]; then
+    [ -x "$mehd" ] && is_set_up && device
+    return
+  fi
   case $what in
     wants) wants "$more"; return ;;
     place) place "$more"; return ;;
@@ -72,7 +84,7 @@ run() {
         if [ ! -x "$mehd" ]; then
           echo "mehd isn't in WSL any more" >&2
           exit 1
-        elif ! is_gateway; then
+        elif ! is_set_up; then
           echo "meh isn't set up in WSL any more" >&2
           exit 1
         fi

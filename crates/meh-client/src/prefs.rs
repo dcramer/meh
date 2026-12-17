@@ -1,4 +1,4 @@
-use crate::wsl::InWsl;
+use crate::wsl::{Awake, InWsl};
 use meh_link::{
     client::Paired,
     keys::DeviceKey,
@@ -46,12 +46,21 @@ pub struct Place {
     pub offset: f32,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Tunnel {
+    pub host: String,
+    pub gateway: DeviceId,
+    pub name: String,
+    pub address: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
     pub device: Option<DeviceId>,
     pub paired: Option<Paired>,
     pub wsl: Option<InWsl>,
+    pub awake: Vec<Awake>,
     pub look: Look,
     pub system_less_motion: bool,
     pub notify: Notify,
@@ -65,6 +74,7 @@ pub struct Prefs {
     pub welcomed: bool,
     pub knows_chatgpt_pays: bool,
     pub tunnels: Vec<String>,
+    pub other_tunnels: Vec<Tunnel>,
     pub diagnostics: Diagnostics,
     pub no_updates: bool,
     pub models: BTreeMap<ProfileId, Vec<Model>>,
@@ -73,6 +83,34 @@ pub struct Prefs {
 pub const NEW: &str = "new";
 
 impl Prefs {
+    pub fn carry(&mut self, host: &str) {
+        self.other_tunnels.retain(|other| other.host != host);
+        if !self.tunnels.iter().any(|known| known == host) {
+            self.tunnels.push(host.to_owned());
+        }
+    }
+
+    pub fn stop_carrying(&mut self, host: &str) {
+        self.tunnels.retain(|known| known != host);
+        self.other_tunnels.retain(|other| other.host != host);
+    }
+
+    pub fn leave_tunnels(&mut self, before: &Paired, address: String, next: DeviceId) {
+        if before.gateway == next {
+            return;
+        }
+        let left = std::mem::take(&mut self.tunnels).into_iter();
+        self.other_tunnels.extend(left.map(|host| Tunnel {
+            host,
+            gateway: before.gateway,
+            name: before.gateway_name.clone(),
+            address: address.clone(),
+        }));
+        let is_next = |tunnel: &mut Tunnel| tunnel.gateway == next;
+        let back = self.other_tunnels.extract_if(.., is_next);
+        self.tunnels = back.map(|tunnel| tunnel.host).collect();
+    }
+
     fn join_drafts(&mut self) {
         let old: Vec<_> = self
             .drafts
@@ -205,6 +243,40 @@ mod tests {
         assert_eq!(drafts[NEW], "Fix it\n\nThen ship");
         assert_eq!((drafts.len(), drafts["7"].as_str()), (2, "A reply"));
         std::fs::remove_dir_all(folder.0).unwrap();
+    }
+
+    #[test]
+    fn a_tunnel_stays_with_the_gateway_it_was_made_for() {
+        let [home, work] = [1, 2].map(DeviceId::made_at);
+        let paired = |gateway, name: &str| Paired {
+            device: DeviceId::made_at(3),
+            gateway,
+            gateway_key: DeviceKey::generate().public(),
+            gateway_name: name.into(),
+            addresses: vec![],
+            certificate: meh_link::pairing::Bytes(vec![]),
+        };
+        let mut prefs = Prefs::default();
+        prefs.carry("cloud-01");
+        prefs.carry("cloud-01");
+        prefs.leave_tunnels(&paired(home, "atlas"), "10.0.0.2:7433".into(), work);
+        assert!(prefs.tunnels.is_empty());
+        let left = &prefs.other_tunnels[0];
+        assert_eq!((left.host.as_str(), left.gateway), ("cloud-01", home));
+        assert_eq!(left.address, "10.0.0.2:7433");
+
+        prefs.carry("cloud-02");
+        prefs.leave_tunnels(&paired(work, "office"), "10.1.0.2:7433".into(), home);
+        assert_eq!(prefs.tunnels, ["cloud-01"]);
+        assert_eq!(prefs.other_tunnels[0].host, "cloud-02");
+        prefs.leave_tunnels(&paired(home, "atlas"), "10.0.0.3:7433".into(), home);
+        assert_eq!(prefs.tunnels, ["cloud-01"], "it's the same gateway");
+
+        prefs.carry("cloud-02");
+        assert_eq!(prefs.tunnels, ["cloud-01", "cloud-02"]);
+        assert!(prefs.other_tunnels.is_empty(), "it only goes to one");
+        prefs.stop_carrying("cloud-01");
+        assert_eq!(prefs.tunnels, ["cloud-02"]);
     }
 
     #[test]

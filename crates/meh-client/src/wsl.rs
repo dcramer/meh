@@ -21,6 +21,12 @@ impl InWsl {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Awake {
+    pub device: DeviceId,
+    pub system: String,
+}
+
 const SCRIPT: &str = concat!(include_str!("path.sh"), include_str!("wsl.sh"));
 
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +43,29 @@ pub fn systems() -> Vec<System> {
         name,
     });
     looked_at.collect()
+}
+
+pub fn devices() -> Vec<Awake> {
+    let running = listed(&["--list", "--running", "--quiet"]).into_iter();
+    let set_up = running.filter_map(|system| {
+        let said = ask(&system, "device", "-").ok()?.stdout;
+        let device = String::from_utf8_lossy(&said).trim().parse().ok()?;
+        Some(Awake { device, system })
+    });
+    set_up.collect()
+}
+
+pub fn worth_keeping(
+    known: &[Awake],
+    found: Vec<Awake>,
+    is_ours: impl Fn(DeviceId) -> bool,
+) -> Vec<Awake> {
+    let is_found = |system: &str| found.iter().any(|it| it.system == system);
+    let mut all: Vec<_> = known.to_vec();
+    all.retain(|it| !is_found(&it.system));
+    all.extend(found);
+    all.retain(|it| is_ours(it.device));
+    all
 }
 
 fn bring(system: &str) -> Result<(), LocalError> {
@@ -111,6 +140,10 @@ fn read_set_up(output: &Output, code: &Code) -> Result<(String, Code), LocalErro
 
 pub fn keep(system: &str) -> Result<(), LocalError> {
     bring(system)?;
+    keep_awake(system)
+}
+
+pub fn keep_awake(system: &str) -> Result<(), LocalError> {
     let mut child = inside(system, "keep", "-")?;
     drop(child.stdin.take());
     let mut said = String::new();
@@ -171,6 +204,27 @@ mod tests {
         let wide: Vec<u8> = listed.encode_utf16().flat_map(u16::to_le_bytes).collect();
         assert_eq!(read_systems(&wide), ["Ubuntu", "Debian"]);
         assert!(read_systems(b"\r\n").is_empty());
+    }
+
+    #[test]
+    fn systems_with_our_devices_are_kept_awake_even_once_they_stop() {
+        let [one, two, removed] = [1, 2, 3].map(DeviceId::made_at);
+        let awake = |device, system: &str| Awake {
+            device,
+            system: system.into(),
+        };
+        let ours = |device| device != removed;
+        let first = worth_keeping(
+            &[],
+            vec![awake(one, "Ubuntu"), awake(removed, "Arch")],
+            ours,
+        );
+        assert_eq!(first, [awake(one, "Ubuntu")]);
+        let stopped = worth_keeping(&first, vec![awake(two, "Debian")], ours);
+        assert_eq!(stopped, [awake(one, "Ubuntu"), awake(two, "Debian")]);
+        let set_up_anew = worth_keeping(&stopped, vec![awake(two, "Ubuntu")], ours);
+        assert_eq!(set_up_anew, [awake(two, "Debian"), awake(two, "Ubuntu")]);
+        assert!(worth_keeping(&stopped, vec![], |_| false).is_empty());
     }
 
     #[cfg(unix)]
@@ -350,6 +404,20 @@ mod tests {
         write_program(&mehd, "exit 0");
         assert!(is_gateway());
         assert_eq!(run("keep").stdout, b"running\n");
+
+        let device = DeviceId::made_at(crate::now_ms());
+        let paired = DeviceId::made_at(crate::now_ms());
+        let worker = format!(
+            "{{\n  \"device\": \"{device}\",\n  \"role\": {{\n    \"role\": \"worker\",\n    \"paired\": {{\n      \"device\": \"{paired}\"\n    }}\n  }}\n}}"
+        );
+        std::fs::write(&settings, worker).unwrap();
+        assert!(!is_gateway());
+        assert_eq!(run("keep").stdout, b"running\n", "workers stay up too");
+        let said = String::from_utf8(run("device").stdout).unwrap();
+        assert_eq!(said.trim().parse(), Ok(device));
+        let undecided = format!("{{\n  \"device\": \"{device}\"\n}}");
+        std::fs::write(&settings, undecided).unwrap();
+        assert!(run("device").stdout.is_empty());
 
         std::fs::remove_file(&settings).unwrap();
         assert!(!is_gateway());
