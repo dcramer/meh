@@ -1,0 +1,76 @@
+---
+title: Privacy
+description: We don't have your data. This is about the little that does reach us.
+---
+
+*From December 17, 2026. It covers meh's apps, the iPhone app included, mehd, and meh.tools. “We” is David Cramer,
+who makes meh.*
+
+meh runs on your devices. There's no account with us, and your threads, code, prompts and keys never pass through a
+server of ours. There are no ads and no tracking, and we don't sell anything about you.
+
+## What reaches us
+
+| | What | When |
+| --- | --- | --- |
+| **Diagnostics** | Crashes, kinds of errors, timings, and counts such as tokens, with meh's version, your system and a random install ID. [The whole list](/docs/logs/) | Only if you turn on **Share diagnostics**. The iPhone app has none |
+| **Looking for updates** | The request, which shows your IP address. There's no ID in it | Every 6 hours, from the desktop app and your gateway. Not from the iPhone app |
+| **Visiting meh.tools** | Your IP address, your browser and the page | When you visit. The site has no analytics, and sets no cookies |
+| **What Apple tells us** | Crashes and how often the iPhone app is used, without your name | If you share analytics with app developers on your iPhone |
+| **Testing with TestFlight** | The same, your feedback, and maybe your name and email address, [from Apple](https://www.apple.com/legal/privacy/data/en/test-flight/) | While you test the iPhone app |
+| **Writing to us** | Your address and what you send | When you do |
+
+We use diagnostics and what Apple tells us to fix meh, and what you write to answer you. Nothing else.
+
+## The iPhone app
+
+It talks to your own gateway, and sends us nothing itself.
+
+- **It keeps** its key, where your gateway is, the look you chose and the last project you used. It saves no
+  conversations. **Settings > Unpair this iPhone** deletes the key and the address, and deleting the app deletes the rest.
+- **The camera** is only for scanning a pairing code. No picture is saved or sent.
+- **Notifications** are made on the iPhone. They don't pass through us.
+
+## Who else gets something
+
+**Companies that work for us.** They may only use what they get to do that work, and have to protect it as well as we
+say here:
+
+- [Sentry](https://sentry.io/privacy/) stores diagnostics, in the United States. Sending a report shows it your IP
+  address, which isn't in the report.
+- [Vercel](https://vercel.com/legal/privacy-policy) hosts meh.tools.
+
+**GitHub** hosts the downloads and our issues, under
+[its own privacy policy](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
+
+**Services you choose.** Your devices send these what they need, directly and with your own account. Their own privacy
+policies apply:
+
+- **The maker of the agent you pick,** such as Anthropic, OpenAI or Google, or the provider you set. It gets your
+  messages, and the code and files the agent reads. That includes what you type on an iPhone.
+- **GitHub,** if you sign in to it, and any [connector](/docs/mcp/) you add.
+- **Whatever an agent visits or sends to.** [Security](/docs/security/#what-goes-online) has the rest.
+
+We'd also hand over what we have if the law made us. It isn't much.
+
+## How long it's kept, and how to delete it
+
+- **Diagnostics:** Sentry deletes them within 90 days, except a sample of timings that it may keep for up to 13 months.
+  To stop, turn off **Share diagnostics** in **Settings > General**. To have yours deleted sooner, send us your install
+  ID. It's `install` in `~/.meh/diagnostics.json` on your gateway. Without it we can't tell which are yours.
+- **What Apple tells us** is kept by Apple. To stop it, turn off **Share With App Developers** in the iPhone's
+  **Settings > Privacy & Security > Analytics & Improvements**. With TestFlight you can't, except by not testing.
+- **What you write to us:** until you ask us to delete it.
+- **Everything else** is on your devices, and yours to delete. [Removing meh](/docs/setup/#remove-meh) says how.
+
+You can ask what we have about you, and have it corrected or deleted, wherever you live. Write to
+[support@meh.tools](mailto:support@meh.tools). If you're not happy with the answer, you can complain to your data
+protection authority.
+
+## Children
+
+meh isn't made for children, and we don't knowingly collect anything about them.
+
+## Changes
+
+If this changes, so does the date at the top.

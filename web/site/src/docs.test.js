@@ -96,3 +96,11 @@ test("every page has a plate, and no two share one", () => {
   assert.deepEqual(drawn.filter(([, plates]) => plates.length === 0), []);
   assert.deepEqual(drawn.flatMap(([, plates]) => plates).toSorted(), Object.keys(scenes).toSorted());
 });
+
+test("the splash page links to the pages the App Store asks for", () => {
+  const footer = read("pages/index.astro").match(/<footer>.*<\/footer>/)[0];
+  const linked = [...footer.matchAll(/href="\/([a-z]+)\/"/g)].map(([, name]) => name);
+  assert.deepEqual(linked, ["privacy", "terms", "support"]);
+  assert.deepEqual(linked.filter((name) => !existsSync(new URL(`content/docs/${name}.mdx`, import.meta.url))), []);
+  for (const name of ["privacy", "support"]) assert.match(read(`content/docs/${name}.mdx`), /mailto:support@meh\.tools/, name);
+});

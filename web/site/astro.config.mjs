@@ -28,6 +28,7 @@ export default defineConfig({
         { label: "The programs", items: ["desktop", "mehd", "updates", "look", "drawing"].map(page) },
         { label: "Not built yet", items: ["phone", "search", "sandbox", "plugins", "localhost"].map(page) },
         { label: "Reference", items: ["command", "api", "logs", "trouble"].map(page) },
+        { label: "The fine print", items: ["privacy", "terms", "support"] },
       ],
     }),
   ],
