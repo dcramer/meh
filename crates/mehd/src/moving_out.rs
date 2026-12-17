@@ -1,7 +1,8 @@
 use crate::{
     config::{Config, Role, Taken},
-    desk::{Home, log_error},
     gateway::{Gateway, GatewayError},
+    home::Home,
+    log_error,
     moving::{self, again_in},
 };
 use meh_link::{

@@ -77,7 +77,3 @@ pub async fn act(
 fn show(view: View) -> Shown {
     Shown { view, toast: None }
 }
-
-fn say(error: impl std::fmt::Display) -> String {
-    error.to_string()
-}

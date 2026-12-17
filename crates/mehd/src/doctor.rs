@@ -1,8 +1,9 @@
 use crate::{
     adapter::agents::Programs,
     config::{Config, Role},
-    desk::Home,
-    door, install, service,
+    door,
+    home::Home,
+    install, service,
 };
 use meh_link::api::WorkerInfo;
 use meh_proto::profile::Harness;

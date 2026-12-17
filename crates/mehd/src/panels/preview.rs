@@ -1,5 +1,6 @@
-use super::{Context, Panel, say, show};
+use super::{Context, Panel, show};
 use crate::adapter::Reply;
+use crate::words::say;
 use meh_link::{
     api::{Fetch, Fetched},
     pairing::Bytes,

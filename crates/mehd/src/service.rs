@@ -1,5 +1,5 @@
 use crate::{
-    desk::{Home, home_folder},
+    home::{Home, home_folder},
     pc,
 };
 use std::{

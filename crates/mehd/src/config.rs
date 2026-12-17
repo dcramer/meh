@@ -1,4 +1,4 @@
-use crate::{desk::Home, machine, moving, pc};
+use crate::{home::Home, machine, moving, pc};
 use meh_link::{
     api::{DEFAULT_PORT, Index},
     client::{self, Client, ClientError, Paired},
@@ -99,7 +99,7 @@ pub fn home() -> Home {
 fn home_from(named: Option<OsString>) -> Home {
     let named = named.filter(|folder| !folder.is_empty());
     let folder = named.map(PathBuf::from);
-    Home(folder.unwrap_or_else(|| crate::desk::home_folder().join(".meh")))
+    Home(folder.unwrap_or_else(|| crate::home::home_folder().join(".meh")))
 }
 
 impl Config {
@@ -283,7 +283,7 @@ mod tests {
 
     #[test]
     fn a_home_that_is_named_but_empty_is_the_usual_one() {
-        let usual = crate::desk::home_folder().join(".meh");
+        let usual = crate::home::home_folder().join(".meh");
         assert_eq!(home_from(None).0, usual);
         assert_eq!(home_from(Some("".into())).0, usual);
         assert_eq!(home_from(Some("/a".into())).0, PathBuf::from("/a"));

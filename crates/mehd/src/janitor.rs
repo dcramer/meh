@@ -1,9 +1,4 @@
-use crate::{
-    desk::{Desk, log_error},
-    now_ms,
-    worker::WorkerError,
-    worktree,
-};
+use crate::{desk::Desk, log_error, now_ms, worker::WorkerError, worktree};
 use meh_link::shared::Archiving;
 use meh_proto::{
     event::{Archived, PrState},

@@ -1,4 +1,5 @@
-use super::{Context, Panel, say, show};
+use super::{Context, Panel, show};
+use crate::words::say;
 use crate::{adapter::Reply, github, worktree};
 use meh_link::shared::Archiving;
 use meh_proto::{

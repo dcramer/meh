@@ -7,6 +7,10 @@ const MINUTE: u64 = 60_000;
 const HOUR: u64 = 60 * MINUTE;
 const DAY: u64 = 24 * HOUR;
 
+pub fn say(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}
+
 pub fn stamp(ms: u64) -> String {
     local(ms).strftime("%Y-%m-%d %H:%M:%S").to_string()
 }

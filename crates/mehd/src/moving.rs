@@ -1,8 +1,10 @@
 use crate::{
     config::{self, Before, Config, PORTS, Role},
-    desk::{Desk, Home, log_error},
+    desk::Desk,
     gateway::{Gateway, GatewayError},
-    trial,
+    home::Home,
+    log_error, trial,
+    words::say,
 };
 use meh_link::{
     api::{Index, Lent, Moved, WorkerCommand},
@@ -397,10 +399,6 @@ pub(crate) fn remove(path: &Path) {
         }
         _ => {}
     }
-}
-
-fn say(error: impl std::fmt::Display) -> String {
-    error.to_string()
 }
 
 #[cfg(test)]

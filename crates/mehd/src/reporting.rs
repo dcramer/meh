@@ -1,4 +1,4 @@
-use crate::desk::Home;
+use crate::home::Home;
 use meh_link::shared::Diagnostics;
 use std::{io, path::PathBuf};
 

@@ -1,8 +1,8 @@
 use crate::{
     adapter::agents::Programs,
     agent_versions::{needed_for_all, oldest, too_old_for},
-    desk::Home,
     google::{self, Downloads, GoogleError},
+    home::Home,
     npm::{self, NpmError, Registry},
     own_agents::{self, Own, OwnAgents},
     trial,
@@ -714,14 +714,14 @@ fn given(folder: &Path, of: Harness) -> Option<Program> {
 
 fn folder_from(variable: &str, usual: &str) -> PathBuf {
     let own = std::env::var_os(variable).map(PathBuf::from);
-    own.unwrap_or_else(|| crate::desk::home_folder().join(usual))
+    own.unwrap_or_else(|| crate::home::home_folder().join(usual))
 }
 
 pub fn settings_folder(of: Harness) -> PathBuf {
     match of {
         Harness::ClaudeCode => folder_from("CLAUDE_CONFIG_DIR", ".claude"),
         Harness::Codex => folder_from("CODEX_HOME", ".codex"),
-        Harness::Antigravity => crate::desk::home_folder().join(".gemini"),
+        Harness::Antigravity => crate::home::home_folder().join(".gemini"),
     }
 }
 

@@ -6,8 +6,9 @@ use super::{
 };
 use crate::{
     config::{self, Config, JoinError, Role},
-    desk::Home,
-    door, now_ms,
+    door,
+    home::Home,
+    now_ms,
     problem::{Problem, Result},
     service,
 };

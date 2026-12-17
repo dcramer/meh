@@ -16,6 +16,7 @@ mod found_servers;
 pub mod gateway;
 pub mod github;
 mod google;
+pub mod home;
 pub mod install;
 mod janitor;
 pub mod link;
@@ -50,9 +51,21 @@ mod words;
 pub mod worker;
 mod worktree;
 
+use meh_proto::id::ThreadId;
+
 fn now_ms() -> u64 {
     use std::time::{SystemTime, UNIX_EPOCH};
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
+}
+
+fn new_thread() -> ThreadId {
+    ThreadId::made_at(now_ms())
+}
+
+fn log_error<T>(what: &str, result: Result<T, impl std::fmt::Display>) -> Option<T> {
+    result
+        .map_err(|error| tracing::error!("exception.message" = %error, "{what}"))
+        .ok()
 }

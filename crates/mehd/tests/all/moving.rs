@@ -12,7 +12,7 @@ use meh_proto::{
 };
 use mehd::{
     config::{Before, Config, Role, Taken},
-    desk::Home,
+    home::Home,
 };
 use serde_json::{Value, json};
 use std::{

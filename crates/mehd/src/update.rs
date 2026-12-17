@@ -1,6 +1,7 @@
 use crate::{
     arriving::{self, Arriving, SentFile},
-    desk::{Desk, Home},
+    desk::Desk,
+    home::Home,
     now_ms,
     trial::{self, Trial},
 };

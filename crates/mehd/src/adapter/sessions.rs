@@ -106,7 +106,7 @@ mod tests {
 
     #[test]
     fn only_that_sessions_files_go() {
-        let name = format!("meh-sessions-{}", crate::desk::new_thread());
+        let name = format!("meh-sessions-{}", crate::new_thread());
         let folder = std::env::temp_dir().join(name);
         for id in [OWN, OTHER] {
             for path in [
