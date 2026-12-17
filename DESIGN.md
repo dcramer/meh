@@ -125,6 +125,9 @@ In a conversation, everything you read starts on one edge, and so does what you 
 it: a mark to the left, and a card's ground on both sides, as far as the composer's. What belongs to the line above it,
 such as a step or an item in a list, starts 22 further in.
 
+A page in settings goes from what's urgent to what you rarely read: what needs you, how it's doing, what you can change,
+then the details. The pages are in the order you set things up: devices, profiles, projects, connectors.
+
 ## Elevation & Depth
 
 No shadows. A lighter ground groups things, and a popup also gets a `line` around it.

@@ -25,6 +25,7 @@ pub struct Row {
     is_faint: bool,
     is_a_thing: bool,
     is_refused: bool,
+    is_code: bool,
 }
 
 impl Row {
@@ -38,6 +39,13 @@ impl Row {
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
         self.detail = detail.into();
         self
+    }
+
+    pub fn code(self, detail: impl Into<SharedString>) -> Self {
+        Self {
+            is_code: true,
+            ..self.detail(detail)
+        }
     }
 
     pub fn lead(mut self, lead: impl IntoElement) -> Self {
@@ -136,7 +144,11 @@ impl Row {
                     let mark = ui::icon("x").size(px(13.)).mt(px(3.));
                     mark.text_color(look.failed)
                 });
-                let detail = ui::quiet(self.detail, cx).line_height(relative(1.45));
+                let detail = match self.is_code {
+                    true => ui::mono(self.detail).text_color(look.quiet),
+                    false => ui::quiet(self.detail, cx),
+                };
+                let detail = detail.line_height(relative(1.45));
                 words.child(
                     div()
                         .flex()
@@ -393,6 +405,11 @@ pub fn segment(
 pub fn needs_you(cx: &App) -> Div {
     let dot = div().flex_none().size(px(8.)).rounded_full();
     dot.bg(look(cx).needs_you)
+}
+
+pub fn failed(words: impl Into<SharedString>, cx: &App) -> Row {
+    let mark = ui::icon("x").text_color(look(cx).failed);
+    Row::new(words).lead(mark)
 }
 
 impl Shell {

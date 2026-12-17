@@ -50,7 +50,7 @@ impl Render for Dragged {
 }
 
 impl Shell {
-    fn has_something_waiting(&self, page: Page, cx: &App) -> bool {
+    pub fn has_something_waiting(&self, page: Page, cx: &App) -> bool {
         let index = &self.hub.read(cx).index;
         let mut profiles = index.state.profiles.keys();
         match page {

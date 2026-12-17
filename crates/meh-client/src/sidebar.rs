@@ -419,28 +419,28 @@ pub enum Place {
 pub enum Page {
     #[default]
     General,
+    Devices,
     Profiles,
     Projects,
     Connectors,
-    Devices,
 }
 
 impl Page {
     pub const ALL: [Self; 5] = [
         Self::General,
+        Self::Devices,
         Self::Profiles,
         Self::Projects,
         Self::Connectors,
-        Self::Devices,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::General => "General",
+            Self::Devices => "Devices",
             Self::Profiles => "Profiles",
             Self::Projects => "Projects",
             Self::Connectors => "Connectors",
-            Self::Devices => "Devices",
         }
     }
 }

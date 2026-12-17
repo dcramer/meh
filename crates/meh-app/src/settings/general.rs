@@ -147,6 +147,7 @@ impl Shell {
             );
             rows.push(self.test_row(cx).nested());
         }
+        rows.push(self.debug_report_row(cx));
         section("Diagnostics", rows.into_iter().map(|row| row.render(cx)))
     }
 
@@ -202,6 +203,22 @@ impl Shell {
             .control(button)
     }
 
+    fn debug_report_row(&self, cx: &mut Context<Self>) -> Row {
+        let asking = self.fields.report.is_some();
+        let words = if asking {
+            "Asking your devices"
+        } else {
+            "Copy"
+        };
+        let copy = ui::button("debug-report", words, Weight::Plain, cx)
+            .when(asking, |button| button.opacity(0.5))
+            .children(names::off(asking))
+            .on_click(cx.listener(Self::copy_debug_report));
+        Row::new("Debug report")
+            .detail("What each device finds, and the end of its log. Secrets are taken out.")
+            .control(copy)
+    }
+
     fn send_test_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let test = &mut self.fields.diagnostics.test_report;
         if matches!(test, Some(TestReport::Sending)) {
@@ -251,16 +268,6 @@ impl Shell {
             .on_click(|_, _, cx| cx.open_url(CHANGELOG));
         let credits = ui::button("credits", "Credits", Weight::Quiet, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.go(At::Credits, window, cx)));
-        let asking = self.fields.report.is_some();
-        let words = if asking {
-            "Asking your devices"
-        } else {
-            "Copy"
-        };
-        let copy = ui::button("debug-report", words, Weight::Plain, cx)
-            .when(asking, |button| button.opacity(0.5))
-            .children(names::off(asking))
-            .on_click(cx.listener(Self::copy_debug_report));
         let (update, button) = self.app_update(cx);
         let version =
             Row::new(format!("meh {}", name_and_commit(VERSION)))
@@ -270,10 +277,7 @@ impl Shell {
                 .control(changelog)
                 .control(credits)
                 .show_some(button);
-        let report = Row::new("Debug report")
-            .detail("What each device finds, and the end of its log. Secrets are taken out.")
-            .control(copy);
-        section("About", [version, report].map(|row| row.render(cx)))
+        section("About", [version.render(cx)])
     }
 
     fn copy_debug_report(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {

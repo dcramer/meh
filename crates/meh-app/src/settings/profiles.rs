@@ -30,6 +30,8 @@ impl Shell {
         let add = ui::button("add-profile", "Add profile", Weight::Main, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.add_profile(window, cx)));
         let profiles = self.hub.read(cx).index.state.profiles.clone();
+        let mut profiles: Vec<_> = profiles.into_iter().collect();
+        profiles.sort_by_key(|(_, profile)| profile.name.to_lowercase());
         let cards: Vec<_> = profiles
             .into_iter()
             .map(|(id, profile)| self.render_card(id, profile, cx))
@@ -42,8 +44,7 @@ impl Shell {
                 .line_height(relative(1.5))
                 .into_any_element()
         } else {
-            let list = div().w_full().flex().flex_col().gap(px(8.));
-            list.children(cards).into_any_element()
+            group(cards)
         });
         content
     }
@@ -53,7 +54,7 @@ impl Shell {
         id: ProfileId,
         profile: Profile,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> Stateful<Div> {
         let look = look(cx);
         let index = &self.hub.read(cx).index;
         let limits = limits::limits(index, id, &[], meh_client::now_ms()).windows;
@@ -125,7 +126,6 @@ impl Shell {
             .tab_index(0)
             .p(px(16.))
             .gap(px(16.))
-            .rounded(px(10.))
             .cursor_pointer()
             .hover(|style| style.bg(look.raise_2))
             .ring(look.focus)
@@ -145,8 +145,11 @@ impl Shell {
         };
         let waits = compose::needs_sign_in(index, id);
         let sign_in = waits.then(|| {
-            ui::button("sign-in", "Sign in", Weight::Main, cx)
-                .on_click(cx.listener(move |shell, _, window, cx| shell.sign_in_to(id, window, cx)))
+            let button = ui::button("sign-in", "Sign in", Weight::Plain, cx).on_click(
+                cx.listener(move |shell, _, window, cx| shell.sign_in_to(id, window, cx)),
+            );
+            let row = Row::new("Not signed in").lead(needs_you(cx));
+            group([row.control(button).render(cx)])
         });
         let more = ui::more("profile", &self.spots, &self.holes, cx)
             .bg(look(cx).raise_2)
@@ -155,19 +158,15 @@ impl Shell {
                 shell.show_profile_menu(id, at, window, cx)
             }));
         let who = words::account(profile.harness, &profile.account);
-        let mut head = Head::new(profile.name.clone())
+        let head = Head::new(profile.name.clone())
             .below(self.at, &cx.weak_entity(), cx)
             .lead(big_logo(profile.harness, cx))
             .about(ui::quiet(who, cx).text_size(px(13.)));
-        if let Some(sign_in) = sign_in {
-            head = head.action(sign_in);
-        }
-        let mut content = vec![
-            head.action(more).render(),
-            group([self.group_row(Grouped::Profile(id), cx)]),
-        ];
+        let mut content = vec![head.action(more).render()];
+        content.extend(sign_in);
         content.extend(self.render_limits_of(id, &profile, cx));
         content.push(self.render_used(id, cx));
+        content.push(group([self.group_row(Grouped::Profile(id), cx)]));
         if !profile.account.is_shared() {
             content.extend(self.render_signed_in_on(id, cx));
         }
@@ -226,15 +225,20 @@ impl Shell {
                             shell.sign_in_on(worker, id, window, cx)
                         }))
                 });
+                let standing = match (is_online, is_in) {
+                    (false, _) => "Offline",
+                    (true, true) => "Signed in",
+                    (true, false) => "",
+                };
                 Row::new(name)
                     .icon(icon, cx)
                     .faint(!is_online)
-                    .state(if is_online { "" } else { "Offline" }, cx)
+                    .state(standing, cx)
                     .show_some(sign_in)
                     .render(cx)
             })
             .collect();
-        (!rows.is_empty()).then(|| section("Signed in on", rows))
+        (!rows.is_empty()).then(|| section("Devices", rows))
     }
 
     pub fn new_thread_with(&mut self, id: ProfileId, window: &mut Window, cx: &mut Context<Self>) {

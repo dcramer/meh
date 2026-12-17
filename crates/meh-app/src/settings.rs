@@ -10,7 +10,7 @@ mod usage;
 
 use crate::{
     archive::ArchiveList,
-    rows::Standing,
+    rows::{Standing, needs_you},
     shell::{At, Shell},
     ui,
 };
@@ -165,11 +165,16 @@ impl Shell {
 
     pub fn render_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let at = self.at;
-        let tabs = Page::ALL.map(|page| {
-            ui::choice(page.name(), page.name(), at.page() == Some(page), cx).on_click(
-                cx.listener(move |shell, _, window, cx| shell.go(At::Settings(page), window, cx)),
-            )
-        });
+        let tabs =
+            Page::ALL.map(|page| {
+                let waits = self.has_something_waiting(page, cx);
+                ui::choice(page.name(), page.name(), at.page() == Some(page), cx)
+                    .gap(px(7.))
+                    .children(waits.then(|| needs_you(cx)))
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.go(At::Settings(page), window, cx)
+                    }))
+            });
         let tabs = self.kept.sidebar_hidden.then(|| {
             div()
                 .flex()
