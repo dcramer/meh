@@ -18,6 +18,9 @@ settings:
     SWIFT_STRICT_CONCURRENCY: complete
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: Apple Development
+    SWIFT_INCLUDE_PATHS: $(SRCROOT)/Bridge
+    LIBRARY_SEARCH_PATHS: $(MEH_PHONE_LIBRARY)
+    OTHER_LDFLAGS: -lmeh_phone
 targetTemplates:
   App:
     type: application
@@ -25,6 +28,9 @@ targetTemplates:
     sources:
       - path: Meh
       - path: Platform
+      - path: ../crates/meh-app/assets/conversation.html
+        buildPhase: resources
+        group: Shared
       - path: ../crates/meh-app/fonts/Geist-Regular.ttf
         buildPhase: resources
         group: Fonts

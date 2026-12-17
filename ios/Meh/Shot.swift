@@ -2,14 +2,34 @@ import SwiftUI
 import UIKit
 
 enum Screen: String, CaseIterable, Sendable {
+    case pair
     case sidebar
+    case jump
     case thread
+    case panel
+    case new
+    case settings
+    case devices
+
+    var sidebarOut: Bool {
+        [.sidebar, .jump].contains(self)
+    }
+}
+
+@MainActor
+enum ShotMarks {
+    static var panelShown = false
+    static var answered = false
 }
 
 struct Shot: Sendable {
     let screen: Screen
     let scheme: ColorScheme
     let file: URL
+    let thread: String?
+    let typed: String?
+    let tab: String?
+    let say: String?
 
     static let asked: Shot? = {
         #if DEBUG
@@ -22,20 +42,23 @@ struct Shot: Sendable {
                 exit(2)
             }
             let scheme: ColorScheme = said.string(forKey: "MehLook") == "light" ? .light : .dark
-            return Shot(screen: screen, scheme: scheme, file: URL(fileURLWithPath: path))
+            return Shot(
+                screen: screen, scheme: scheme, file: URL(fileURLWithPath: path),
+                thread: said.string(forKey: "MehShotThread"), typed: said.string(forKey: "MehShotTyped"),
+                tab: said.string(forKey: "MehShotTab"), say: said.string(forKey: "MehShotSay"))
         #else
             return nil
         #endif
     }()
 
     @MainActor
-    func take() async {
+    func take(when ready: () -> Bool, saying state: () -> String) async {
         let apart = Duration.milliseconds(300)
-        let tries = 40
+        let tries = 200
         var last: Data?
         for _ in 0..<tries {
             try? await Task.sleep(for: apart)
-            guard let window = Self.window() else { continue }
+            guard ready(), let window = Self.window() else { continue }
             let frame = Self.picture(of: window)
             if let last, frame == last {
                 do {
@@ -48,7 +71,7 @@ struct Shot: Sendable {
             }
             last = frame
         }
-        FileHandle.standardError.write(Data("the screen never stood still\n".utf8))
+        FileHandle.standardError.write(Data("the screen wasn't ready, or never stood still, after a minute: \(state())\n".utf8))
         exit(3)
     }
 

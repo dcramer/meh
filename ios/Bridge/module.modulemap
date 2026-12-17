@@ -1,0 +1,4 @@
+module MehPhone {
+    header "meh_phone.h"
+    export *
+}

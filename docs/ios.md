@@ -1,8 +1,8 @@
 # The iPhone app
 
 How the iPhone app is meant to look, and how agents build and check it. What it's for is on
-[its page](../web/site/src/content/docs/docs/phone.mdx). The app isn't written yet, so this is the plan
-to build it by. Change it when the code proves it wrong.
+[its page](../web/site/src/content/docs/docs/phone.mdx). Where the code has proved the plan wrong, this
+says what it does instead. Change it when that happens again.
 
 ## What it is
 
@@ -15,6 +15,14 @@ It's a SwiftUI app in `ios/`, with one target for iPhone and one for Mac Catalys
 | **The conversation** | | [`conversation.html`](../crates/meh-app/assets/conversation.html), in a `WKWebView` |
 | **Colours, type, words** | | [`DESIGN.md`](../DESIGN.md) and [`look.rs`](../crates/meh-app/src/look.rs) |
 | **What it says to the gateway** | | [`api.rs`](../crates/meh-link/src/api.rs), and its `#[serde(default)]` rule |
+| **Pairing, the link, the sidebar's order, drafts, what a reply means** | | [`meh-phone`](../crates/meh-phone), over `meh-client` |
+
+SwiftUI only draws. Everything else is the desktop's own Rust, in `crates/meh-phone`, built as a static
+library. Swift talks to it in JSON through two C functions: `meh_phone_start` hands it a folder and a
+callback, and `meh_phone_ask` sends it an `Ask`. It answers with what it heard: `standing`, `view` for the
+sidebar, `page` for JavaScript to run in the conversation, `reply`, `alert` and `trouble`. So the phone sorts
+the sidebar, matches an answer to a choice and drives the conversation page exactly as the desktop does.
+It keeps only `paired.json` and its key, in Application Support.
 
 ## How it looks
 
@@ -27,8 +35,11 @@ The first design was made as screenshots in December 2026. These are its decisio
   archived threads too.
 - **Next:** once you answer, a bar above the composer offers the oldest thread that needs you, as Shift+N
   does on the desktop. It goes only to threads with a question or a sign-in, as `sidebar::waiting` does.
-- **The panel** is a sheet from the button at the top right of a thread. It has the desktop's tools in
-  the same order. Terminal adds esc, tab, ctrl and arrows above the keyboard. Info also has Pin and Archive.
+- **The panel** slides in from the right, from the button at the top right of a thread, and leaves 56
+  points of the thread showing, like the sidebar. It was going to be a sheet, but Mac Catalyst puts a sheet
+  in a window of its own. It has the desktop's tools in the same order, drawn natively from the same
+  `View` the gateway sends. Info also has Pin and Archive. Terminal and Preview say they're on your
+  computer for now. Terminal will add esc, tab, ctrl and arrows above the keyboard.
 - **Notifications** have at most four actions, which is Apple's limit: the first three choices, plus a
   text action for your own words. One per question, never repeated. With previews hidden they say only
   "A thread needs you". The badge counts threads that need you.
@@ -50,15 +61,20 @@ and the keys above it, the edge swipe, safe areas, notifications, and iPhone-siz
 - **Every platform difference sits in `ios/Platform`.** That's every `#if targetEnvironment(macCatalyst)`,
   and a lint rule rejects them anywhere else. Few differences mean the Mac build tells the truth about
   the phone.
-- **A Developer menu, Ctrl-Cmd-D,** stands in for the shake gesture.
+- **A Developer menu, Ctrl-Cmd-D,** will stand in for the shake gesture. It isn't built yet.
 
 ## Checking a screen
 
-`./dev look` does it for the desktop app, on Linux. On a Mac it will also start the iPhone app, against
-the same throwaway mehd and the same [pretend agents](../scripts/look). The same message gives the same
-thread on both, so one script checks both apps.
+`./dev look` does it for the desktop app, on Linux. On a Mac, `./dev ios look start` starts a throwaway
+gateway for the iPhone app, with the same [pretend agents](../scripts/look): a `mehd` whose home is in the
+temporary folder, on a port from 7480 to 7499, so it never meets your own meh. A pretend script pairs with
+it, starts five threads in a `calc` project, waits until two of them ask something, and writes a link for
+the phone. Shots pair with that link, so every screen is the real app talking to a real gateway.
+`./dev ios look stop` stops it and deletes its folder.
 
-- **The app drives itself.** Debug builds read JSON commands from a folder. The app finds the control by
+Not built yet: the driver below, and the desktop and the phone sharing one `./dev look`.
+
+- **The app will drive itself.** Debug builds read JSON commands from a folder. The app finds the control by
   its accessibility identifier and acts on it in-process. Identifiers are the names that the desktop gives
   with `.named(...)`, so `click:Message` means the same on both. It works with the screen locked, and
   needs no permission.
@@ -119,7 +135,12 @@ app directly is how cold builds and dialogs come back. Each run that starts the 
 | --- | --- |
 | `./dev ios build` | Build the Mac version |
 | `./dev ios run` | Build it and open it in the background, for a person. Quit it when they're done |
+| `./dev ios build --phone` | Check that the iPhone version compiles, for the simulator |
+| `./dev ios look start` | Start the throwaway gateway that shots pair with. `stop` stops it |
 | `./dev ios shot sidebar dark` | Build it, save one screen in `target/ios-shots`, and quit. Screens are in `Screen`, in `Shot.swift` |
+| `./dev ios shot thread dark --thread "Fix add"` | The first thread whose title has those words. Also `--typed` for Jump, `--tab` for the panel, `--say` to answer, and `--name` for the picture |
+
+`pair` needs no gateway. Every other screen needs `look start` first.
 
 The shared cache is `target/ios-cache.noindex` in the main checkout, and the slots are files in
 `target/ios-slots` there, held with `lockf`.

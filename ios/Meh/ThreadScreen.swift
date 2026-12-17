@@ -1,70 +1,99 @@
 import SwiftUI
 
 struct ThreadScreen: View {
-    let conversation: Conversation
+    let thread: String
+    let host: PageHost
     let showSidebar: () -> Void
-    @State private var draft = ""
+    let showPanel: () -> Void
+    let go: (String) -> Void
+    @State private var drafts: [String: String] = [:]
+    @State private var answered: Set<String> = []
+    @State private var sending = false
+    @FocusState private var typing: Bool
+    @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
+
+    private var info: ThreadInfo? { gateway.threads[thread] }
 
     var body: some View {
         VStack(spacing: 0) {
-            bar
-            Rectangle().fill(look.line).frame(height: 1)
-            ScrollView {
-                ConversationPlaceholder(events: conversation.events)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 20)
+            TopBar(title: info?.title ?? "", note: note, showSidebar: showSidebar) {
+                IconButton(symbol: "sidebar.right", name: "Show the side panel", action: showPanel)
             }
-            .defaultScrollAnchor(.bottom)
+            ZStack {
+                PageView(host: host)
+                cover
+            }
+            if let trouble = gateway.trouble {
+                TroubleBar(words: trouble) { gateway.trouble = nil }
+            }
+            if answered.contains(thread), let next = gateway.nextAfter(thread), let title = gateway.threads[next]?.title {
+                NextBar(title: title) {
+                    answered.remove(thread)
+                    go(next)
+                }
+            }
             composer
         }
         .background(look.ink)
+        .onAppear { host.setGround(look) }
+        .task(id: thread) { await sayForShot() }
+        .onChange(of: look.isDark) { host.setGround(look) }
     }
 
-    private var bar: some View {
-        HStack(spacing: 0) {
-            IconButton(symbol: "sidebar.left", name: "Show the sidebar", action: showSidebar)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(conversation.thread.title)
-                    .font(.sans(Size.control, .semibold))
-                    .foregroundStyle(look.text)
-                    .lineLimit(1)
-                Text("\(conversation.project), on \(conversation.worker)")
-                    .font(.note)
-                    .foregroundStyle(look.quiet)
-                    .lineLimit(1)
-            }
-            .accessibilityElement(children: .combine)
-            Spacer(minLength: 0)
-            IconButton(symbol: "sidebar.right", name: "Show the side panel", action: {})
+    private var note: String? {
+        guard let info else { return nil }
+        let place = info.online ? "on \(info.workerName)" : "on \(info.workerName), offline"
+        return info.projectName.isEmpty ? place : "\(info.projectName), \(place)"
+    }
+
+    @ViewBuilder
+    private var cover: some View {
+        switch gateway.pageWaiting[thread] ?? "loading" {
+        case "loading":
+            Cover(words: nil)
+        case "gone":
+            Cover(words: "This thread was deleted.")
+        default:
+            EmptyView()
         }
-        .padding(.horizontal, 4)
-        .frame(height: 52)
+    }
+
+    private var placeholder: String {
+        guard let info else { return "Reply" }
+        let agent = info.agent ?? "the agent"
+        if let until = info.pausedUntilMs {
+            let at = Date(timeIntervalSince1970: Double(until) / 1000).formatted(date: .omitted, time: .shortened)
+            return "Reply, sent at \(at)"
+        }
+        if info.question { return "Answer \(agent)" }
+        return "Reply to \(agent)"
+    }
+
+    private var draft: Binding<String> {
+        Binding(get: { drafts[thread, default: ""] }, set: { drafts[thread] = $0 })
     }
 
     private var composer: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            TextField(
-                "",
-                text: $draft,
-                prompt: Text("Or answer in your own words").foregroundStyle(look.quiet),
-                axis: .vertical
-            )
-            .font(.reading)
-            .foregroundStyle(look.text)
-            .lineLimit(1...6)
-            .padding(.vertical, 11)
-            .padding(.leading, 14)
-            .named("Message")
-            Button {} label: {
+            TextField("", text: draft, prompt: Text(placeholder).foregroundStyle(look.quiet), axis: .vertical)
+                .font(.reading)
+                .foregroundStyle(look.text)
+                .lineLimit(1...6)
+                .focused($typing)
+                .padding(.vertical, 11)
+                .padding(.leading, 14)
+                .named("Message")
+            let empty = draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            Button(action: send) {
                 Image(systemName: "arrow.up")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(look.ink)
                     .frame(width: 32, height: 32)
-                    .background(draft.isEmpty ? look.bar : look.text, in: Circle())
+                    .background(empty ? look.bar : look.text, in: Circle())
             }
             .buttonStyle(.plain)
-            .disabled(draft.isEmpty)
+            .disabled(empty || sending)
             .accessibilityLabel("Send")
             .named("Send")
             .padding(6)
@@ -75,79 +104,112 @@ struct ThreadScreen: View {
         .padding(.top, 6)
         .padding(.bottom, 10)
     }
-}
 
-private struct ConversationPlaceholder: View {
-    let events: [Said]
-    @Environment(\.look) private var look
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            ForEach(Array(events.enumerated()), id: \.offset) { _, said in
-                switch said {
-                case .you(let words):
-                    HStack {
-                        Spacer(minLength: 48)
-                        Text(words)
-                            .font(.reading)
-                            .foregroundStyle(look.text)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 9)
-                            .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.frame))
-                    }
-                case .step(let words):
-                    HStack(spacing: 8) {
-                        Circle().fill(look.bar).frame(width: 5, height: 5)
-                        Text(words)
-                            .font(.code)
-                            .foregroundStyle(look.quiet)
-                    }
-                case .agent(let words):
-                    Text(words)
-                        .font(.reading)
-                        .lineSpacing(Size.body * 0.6 - 4)
-                        .foregroundStyle(look.text)
-                case .question(let words, let choices):
-                    Question(words: words, choices: choices)
-                }
-            }
+    private func sayForShot() async {
+        guard let words = Shot.asked?.say, !ShotMarks.answered else { return }
+        while gateway.pageWaiting[thread] != "no" || !host.loaded {
+            try? await Task.sleep(for: .milliseconds(200))
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        try? await Task.sleep(for: .seconds(1))
+        drafts[thread] = words
+        send()
+        while sending { try? await Task.sleep(for: .milliseconds(100)) }
+        try? await Task.sleep(for: .seconds(3))
+        ShotMarks.answered = true
+    }
+
+    private func send() {
+        let text = draft.wrappedValue
+        let here = thread
+        drafts[here] = ""
+        sending = true
+        Task {
+            do {
+                let said = try await gateway.askObject(["ask": "say", "thread": here, "text": text])
+                if said["answered"] as? Bool == true { answered.insert(here) }
+            } catch {
+                drafts[here] = text
+                gateway.trouble = error.localizedDescription
+            }
+            sending = false
+        }
     }
 }
 
-private struct Question: View {
-    let words: String
-    let choices: [String]
+private struct Cover: View {
+    let words: String?
     @Environment(\.look) private var look
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                MarkView(mark: .needsYou)
-                Text("Claude Code asks")
-                    .font(.sans(Size.note, .semibold))
+        ZStack {
+            look.ink
+            if let words {
+                Text(words)
+                    .font(.reading)
                     .foregroundStyle(look.quiet)
             }
-            Text(words)
-                .font(.reading)
-                .foregroundStyle(look.text)
-            VStack(spacing: 6) {
-                ForEach(choices, id: \.self) { choice in
-                    Button {} label: {
-                        Text(choice)
-                            .font(.control)
-                            .foregroundStyle(look.text)
-                            .frame(maxWidth: .infinity, minHeight: Size.row, alignment: .leading)
-                            .padding(.horizontal, 12)
-                            .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
-                    }
-                    .buttonStyle(.plain)
-                    .named(choice)
-                }
-            }
         }
-        .padding(14)
+        .allowsHitTesting(words != nil)
+        .transition(.opacity)
+    }
+}
+
+private struct NextBar: View {
+    let title: String
+    let action: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                MarkView(mark: .needsYou)
+                Text("Next")
+                    .font(.sans(Size.control, .semibold))
+                    .foregroundStyle(look.text)
+                Text(title)
+                    .font(.control)
+                    .foregroundStyle(look.quiet)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(look.quiet)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: Size.row)
+            .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.card))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
+        .named("Next")
+    }
+}
+
+private struct TroubleBar: View {
+    let words: String
+    let dismiss: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            MarkView(mark: .failed)
+            Text(words)
+                .font(.control)
+                .foregroundStyle(look.text)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button("Hide", action: dismiss)
+                .font(.control)
+                .foregroundStyle(look.quiet)
+                .buttonStyle(.plain)
+                .named("Hide")
+        }
+        .padding(12)
         .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.card))
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
+        .named("Trouble")
     }
 }
