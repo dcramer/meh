@@ -251,16 +251,6 @@ pub struct InWsl {
 #[serde(default)]
 pub struct AgentVersion {
     pub version: String,
-    pub is_own: bool,
-    pub yours: Option<OldAgent>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct OldAgent {
-    pub version: String,
-    pub too_old_for: Vec<String>,
-    pub update: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

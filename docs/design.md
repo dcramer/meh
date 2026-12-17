@@ -1512,8 +1512,7 @@ with numbers of their own.
   Profiles that use it, and accounts found on a worker, still work.
 - **Each device has a page,** with its group, GitHub sign-in, tags, and the versions of meh and its
   agents. The list says which are behind and why. There's no page for GitHub, and updates moved here
-  from General. A device lists your own agent beside meh's copy when yours is too old for a model, with
-  the command that updates it. Apps say their version when they connect, and the gateway keeps that and
+  from General. Apps say their version when they connect, and the gateway keeps that and
   when they left.
 - **The gateway moves** to one of its workers, or to a gateway you have already. For the second, the old
   one makes every connection, because the new one often can't reach it, as with WSL. Two gateways are
@@ -1550,10 +1549,11 @@ with numbers of their own.
 - **A turn with nothing for you** ends with the words “Nothing for you.”, which meh asks for when it
   wakes a thread. `mehd` then skips the notification, and the page shows its one line instead. A
   subthread isn't asked, because its last message goes to its parent.
-- **Agents** are yours first (this replaces ON8). mehd runs the one on the device, and gets its own
-  from npm only where that's missing or too old. Nobody chooses agents or copies per device. npm's
-  key is built in, so if npm ever changes it, meh's copies stay as they are until a release has
-  the new one.
+- **Agents** are meh's own copies, on every device (this replaces ON8). mehd gets the newest from npm or
+  Google and looks for a newer one once a day. For a while it ran the one already on the device, but
+  that one goes stale where nobody opens a terminal, and an old agent doesn't list new models, so
+  people had to know about them. npm's key is built in, so if npm ever changes it, meh's copies stay
+  as they are until a release has the new one.
 - **The oldest agents that work,** Claude Code 2.1.219 and Codex 0.150.0, are the oldest that were
   tried: a turn with a tool, hooks and a connector. What a Claude model needs is from Claude Code's
   own docs. Codex doesn't say what its models need, so there it's only what meh needs.

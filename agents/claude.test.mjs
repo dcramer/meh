@@ -40,7 +40,7 @@ async function given(env, params, method = 'inspect') {
     env: { PATH: process.env.PATH, ...env },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
-  const claude = { path: '/usr/bin/claude', is_own: true };
+  const claude = { path: '/usr/bin/claude' };
   sidecar.stdin.write(JSON.stringify({ id: 1, method, params: { claude, ...params } }) + '\n');
   for await (const line of createInterface({ input: sidecar.stdout })) {
     sidecar.stdin.end();
@@ -68,7 +68,8 @@ test('Claude Code runs just as the device has it set up', async () => {
   const own = { ...everyWay, CLAUDE_CODE_MAX_OUTPUT_TOKENS: '9' };
   const { env, pathToClaudeCodeExecutable } = await given(own, { as_it_is: true });
   assert.equal(pathToClaudeCodeExecutable, '/usr/bin/claude');
-  const { MCP_TIMEOUT, ...rest } = env;
+  const { MCP_TIMEOUT, DISABLE_AUTOUPDATER, ...rest } = env;
+  assert.equal(DISABLE_AUTOUPDATER, '1', 'meh updates it');
   assert.deepEqual(rest, { PATH: process.env.PATH, ...own });
 });
 
@@ -91,7 +92,7 @@ test('an account picked in meh is the only one used', async () => {
   }
 });
 
-const claude = { path: '/usr/bin/claude', is_own: true, takes_settings_on_stdin: true };
+const claude = { path: '/usr/bin/claude', takes_settings_on_stdin: true };
 
 test('settings on the device or in the repository cannot make another account pay', async () => {
   const plan = await given({}, { claude, on_plan: true });

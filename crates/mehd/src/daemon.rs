@@ -346,7 +346,6 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
     let mut wait = TRY_AGAIN;
     let mut looked = None;
     loop {
-        installer.look_around().await;
         let used = desk.used_agents();
         installer.expect(&used);
         desk.show_agents();

@@ -866,11 +866,6 @@ impl Actor {
                 Ok(running) => {
                     self.local.session = Some(running.0.session());
                     self.agent = Some(running);
-                    let launcher = &self.shared.launcher;
-                    let remark = launcher.remark(self.summary.profile, &self.summary.choice);
-                    if let Some(text) = remark {
-                        self.record(EventKind::Note { text });
-                    }
                 }
                 Err(error) => {
                     meh_telemetry::report!(

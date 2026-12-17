@@ -315,9 +315,9 @@ impl Shell {
         let harness = profile.harness;
         let mut all = index.state.profiles.iter();
         let is_last = !all.any(|(other, its)| *other != id && its.harness == harness);
-        let agent = if is_last && compose::has_mehs_copy(index, harness) {
+        let agent = if is_last && compose::is_anywhere(index, harness) {
             format!(
-                " It's your last profile for {}, so meh removes its own copy of that too.",
+                " It's your last profile for {}, so meh removes its copy of that too.",
                 harness.name()
             )
         } else {

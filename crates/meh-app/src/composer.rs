@@ -289,7 +289,7 @@ impl Shell {
         }
     }
 
-    fn too_old_for_the_model(&self, cx: &App) -> Option<String> {
+    fn updates_first(&self, cx: &App) -> Option<String> {
         let index = &self.hub.read(cx).index;
         let (worker, profile) = match self.at {
             At::Thread(thread) => {
@@ -306,7 +306,7 @@ impl Shell {
         let mut models = self.models_of(profile).iter();
         let model = models.find(|model| model.id == choice.model)?;
         let harness = index.state.profiles.get(&profile)?.harness;
-        compose::too_old(index, worker, harness, model)
+        compose::updates_first(index, worker, harness, model)
     }
 
     pub fn models_of(&self, profile: ProfileId) -> &[Model] {
@@ -897,7 +897,7 @@ impl Shell {
                 .or_else(|| self.why_no_agent_is_ready(cx)),
             _ => None,
         });
-        let notice = notice.or_else(|| self.too_old_for_the_model(cx));
+        let notice = notice.or_else(|| self.updates_first(cx));
         let joined = notice.is_none() && self.question(cx).is_some();
         self.joined = joined;
         let number = self.number_typed(cx);
