@@ -272,7 +272,7 @@ test("messages the agent hasn't taken wait in the tray, and can be changed there
   const tray = () => tab.run<string>("const t = document.querySelector('.tray'); return t.hidden ? '' : t.innerText");
   assert.doesNotMatch(await tab.run("return document.querySelector('.log').innerText"), /on a phone/);
   assert.match(await tray(), /^Also make it work on a phone\.\s+The billing[^]*From another thread\s+It should look like this\.\s+1 image$/);
-  assert.deepEqual(await tab.run("return [...document.querySelectorAll('.tray-said')].map((said) => said.title)"), Array(3).fill("Claude gets this after its current step"));
+  assert.deepEqual(await tab.run("return [...document.querySelectorAll('.tray .mark')].map((mark) => mark.title)"), Array(3).fill("Claude gets this after its current step"));
 
   await tab.run(`${button("Edit")}.click()`);
   await tab.key("x");
@@ -395,6 +395,18 @@ test("a message that's alone, being changed or on its way can't be dragged", asy
   assert.deepEqual(await sorts(tab), []);
 });
 
+test("queued messages are one line each, however long, and one alone has nothing to drag", async () => {
+  const { tab, scene } = await host.open("queue");
+  const tell = teller(tab, scene);
+  await tell({ kind: "message_edited", id: "q1", content: [{ type: "text", text: `${"One that goes on and on. ".repeat(20)}\nAnd on.` }] });
+  const heights = await tab.run<number[]>("return [...document.querySelectorAll('.tray li')].map((row) => row.offsetHeight)");
+  assert.equal(new Set(heights).size, 1, `${heights}`);
+  const grips = () => tab.run<number>("return [...document.querySelectorAll('.grip')].filter((grip) => grip.checkVisibility()).length");
+  assert.equal(await grips(), 3);
+  for (const id of ["q1", "q2"]) await tell({ kind: "message_removed", id });
+  assert.equal(await grips(), 0);
+});
+
 test("editing a message moves nothing, and a double click only counts once", async () => {
   const { tab } = await host.open("queue");
   const tops = () => tab.run<number[]>("return [...document.querySelectorAll('.tray li')].map((row) => row.getBoundingClientRect().top)");
@@ -417,7 +429,7 @@ test("what you were writing isn't lost when the agent takes the message first", 
   await tab.run(`${button("Edit")}.click(); document.activeElement.value = "Half a thought"`);
   await teller(tab, scene)({ kind: "delivered", messages: ["q1", "q2", "q3"] });
   assert.match(await tab.run("return document.querySelector('.tray').innerText"), /The agent took this before you saved it\./);
-  assert.equal(await tab.run("return document.querySelector('.tray [title^=Stop]').hidden"), true);
+  assert.equal(await tab.run("return document.querySelector('.tray [title^=Stop]')"), null);
   await tab.run("meh.dismiss(); document.querySelector('.tray textarea').focus()");
   await tab.key("Escape");
   await tab.run(`${button("Copy and close")}.click()`);
@@ -677,7 +689,7 @@ test("an answer waits above the composer while the agent finishes what it's sayi
   const tell = teller(tab, scene);
   await tell({ kind: "answered", id: "q1", answer: "Keep the macros on 0.8 for now", device: "phone", queued: true }, { question: null });
   const tray = () => tab.run<string>("const t = document.querySelector('.tray'); return t.hidden ? '' : t.innerText.replace(/\\s+/g, ' ').trim()");
-  assert.equal(await tray(), "How should I handle it? Keep the macros on 0.8 for now");
+  assert.equal(await tray(), "Keep the macros on 0.8 for now How should I handle it?");
   assert.deepEqual(await tab.run("return [...document.querySelectorAll('.tray button')].map((b) => b.title)"), ["Stop and send"]);
   assert.equal(await tab.run("return document.querySelectorAll('.log .asked').length"), 0);
   assert.match(await tab.run("return document.querySelector('.now-line').innerText"), /^Working for 13m \d\ds\.$/);

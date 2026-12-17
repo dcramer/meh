@@ -317,8 +317,8 @@ impl Page {
         self.tell_pr();
     }
 
-    pub fn set_inset(&mut self, bottom: Pixels, joined: bool) {
-        let inset = (f32::from(bottom).round(), joined);
+    pub fn set_inset(&mut self, bottom: Pixels, can_join: bool) {
+        let inset = (f32::from(bottom).round(), can_join);
         if self.inset != inset {
             self.inset = inset;
             self.call("inset", &[&inset.0, &inset.1]);
