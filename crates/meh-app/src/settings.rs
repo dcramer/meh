@@ -5,6 +5,7 @@ mod general;
 mod licenses;
 mod profiles;
 mod projects;
+mod search;
 mod trail;
 mod usage;
 
@@ -45,6 +46,7 @@ pub struct Fields {
     pub measure: Measure,
     pub check: Option<devices::Check>,
     pub turned: BTreeSet<String>,
+    searches: search::Searches,
 }
 
 struct Held {
@@ -63,6 +65,7 @@ impl Fields {
             load_reports: self.load_reports,
             measure: self.measure,
             archive: self.archive,
+            searches: self.searches,
             ..Self::default()
         }
     }
@@ -188,12 +191,12 @@ impl Shell {
         content.extend(match at {
             At::Settings(Page::General) => self.render_general(window, cx),
             At::Credits => self.render_credits(cx),
-            At::Settings(Page::Profiles) => self.render_profiles(cx),
+            At::Settings(Page::Profiles) => self.render_profiles(window, cx),
             At::Profile(id) => self.render_profile(id, cx),
-            At::Settings(Page::Projects) => self.render_projects(cx),
-            At::Settings(Page::Connectors) => self.render_connectors(cx),
+            At::Settings(Page::Projects) => self.render_projects(window, cx),
+            At::Settings(Page::Connectors) => self.render_connectors(window, cx),
             At::Connector(id) => self.render_connector(id, cx),
-            At::Settings(Page::Devices) => self.render_devices(self.room_on_a_page(window), cx),
+            At::Settings(Page::Devices) => self.render_devices(window, cx),
             At::Device(id) => self.render_device(id, cx),
             At::Project(project) => self.render_project(project, window, cx),
             _ => vec![],

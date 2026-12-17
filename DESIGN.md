@@ -130,6 +130,10 @@ such as a step or an item in a list, starts 22 further in.
 A page in settings goes from what's urgent to what you rarely read: what needs you, how it's doing, what you can change,
 then the details. The pages are in the order you set things up: devices, profiles, projects, connectors.
 
+A list stays as simple as what's in it. Up to eight things are a plain list. With more, it starts with a search, and a
+menu shows at most five: the one that's chosen, then what was used last. What adds another stays in sight below. `is_many`
+in [`find.rs`](crates/meh-client/src/find.rs) says when, for every menu, for the pages in settings and for the sidebar.
+
 ## Elevation & Depth
 
 No shadows. A lighter ground groups things, and a popup also gets a `line` around it. A toast is `text` with `ink` on

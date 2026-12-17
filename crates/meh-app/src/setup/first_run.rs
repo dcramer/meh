@@ -1,7 +1,9 @@
 use crate::{
     face::Face,
+    logos,
     look::{SLAB, look},
     names::{self, Named as _},
+    over::Line,
     setup::{Pick, Setup, Step, online, reach::NAME_OR_LINK},
     shell::Shell,
     ui::{self, Ring as _, Weight, busy, field, heading, sentence, text, trouble_line},
@@ -12,10 +14,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     compose,
+    find::is_many,
     setup::{self, Offer},
     words, wsl,
 };
 use meh_link::client;
+use meh_proto::id::DeviceId;
 
 const FACE_WIDTH: Pixels = px(440.);
 const ROOM_FOR_A_FACE: Pixels = px(900.);
@@ -479,6 +483,7 @@ impl Shell {
         else {
             return vec![];
         };
+        let which_device = self.which_device(*worker, cx);
         let hub = self.hub.read(cx);
         let later = setup
             .is_first_run()
@@ -490,17 +495,7 @@ impl Shell {
             .child(heading(title))
             .children(later);
         let mut content = vec![head.into_any_element()];
-        let devices = online(hub);
-        if devices.len() > 1 {
-            let places = devices.into_iter().enumerate().map(|(at, id)| {
-                let name = format!("On {}", hub.device_name(id));
-                ui::choice(("place", at), name, *worker == Some(id), cx).on_click(cx.listener(
-                    move |shell, _, window, cx| shell.look_for_projects_on(id, window, cx),
-                ))
-            });
-            let places = div().flex().flex_wrap().gap(px(4.)).children(places);
-            content.push(places.into_any_element());
-        }
+        content.extend(which_device);
         let box_name = "Search, or paste a GitHub URL or a folder's path";
         content.push(
             names::field(
@@ -573,6 +568,44 @@ impl Shell {
                 .into_any_element(),
         );
         content
+    }
+
+    fn which_device(&self, on: Option<DeviceId>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let hub = self.hub.read(cx);
+        let devices = online(hub);
+        if is_many(devices.len()) {
+            return Some(self.which_of_many_devices(on, cx));
+        }
+        let places = devices.iter().enumerate().map(|(at, &id)| {
+            let name = format!("On {}", hub.device_name(id));
+            ui::choice(("place", at), name, on == Some(id), cx).on_click(
+                cx.listener(move |shell, _, window, cx| shell.look_for_projects_on(id, window, cx)),
+            )
+        });
+        let places = div().flex().flex_wrap().gap(px(4.)).children(places);
+        (devices.len() > 1).then(|| places.into_any_element())
+    }
+
+    fn which_of_many_devices(&self, on: Option<DeviceId>, cx: &mut Context<Self>) -> AnyElement {
+        let name = on.map(|id| self.hub.read(cx).device_name(id));
+        let words = name.map_or_else(|| "Choose a device".into(), |name| format!("On {name}"));
+        let select = ui::select("place", None, words, &self.spots, cx).on_click(cx.listener(
+            move |shell, _, window, cx| {
+                let hub = shell.hub.read(cx);
+                let line = |id: DeviceId| Line {
+                    icon: Some(logos::device(hub, id)),
+                    on: on == Some(id),
+                    ..Line::new(hub.device_name(id), move |shell, window, cx| {
+                        shell.look_for_projects_on(id, window, cx)
+                    })
+                };
+                let mut lines: Vec<_> = online(hub).into_iter().map(line).collect();
+                lines.sort_by_key(|line| line.title.to_lowercase());
+                let at = shell.spots.menu_from_the_left("place");
+                shell.show_menu_of("devices", at, lines, window, cx);
+            },
+        ));
+        div().flex().child(select).into_any_element()
     }
 }
 

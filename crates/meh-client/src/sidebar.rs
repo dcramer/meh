@@ -1,4 +1,7 @@
-use crate::{project_name, words};
+use crate::{
+    find::{is_many, score},
+    project_name, words,
+};
 use meh_link::api::{Index, Listed, family};
 use meh_proto::{
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
@@ -153,9 +156,10 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
         let is_it = |id: &ThreadId| showing.open == Some(*id);
         is_it(top) || families[top].iter().any(is_it)
     };
+    let only_with_threads = is_many(index.state.projects.len());
     for (&project, shared) in &index.state.projects {
         let mut threads = by_project.remove(&project).unwrap_or_default();
-        if threads.is_empty() && with_threads.contains(&project) {
+        if threads.is_empty() && (only_with_threads || with_threads.contains(&project)) {
             continue;
         }
         threads.sort_by_key(|(urgency, _)| (urgency.is_none(), *urgency));
@@ -350,7 +354,6 @@ pub struct Gone {
 }
 
 pub fn archived(index: &Index, typed: &str) -> Vec<Archive> {
-    let typed = typed.trim().to_lowercase();
     let mut by_project: BTreeMap<ProjectId, Vec<Gone>> = BTreeMap::new();
     for top in families(index).into_keys() {
         let listed = &index.threads[&top];
@@ -363,7 +366,7 @@ pub fn archived(index: &Index, typed: &str) -> Vec<Archive> {
             title: summary.title.clone(),
             detail: project_name(index, listed.project),
         };
-        if score(&typed, &found).is_some() {
+        if score(typed, &found.title, &found.detail).is_some() {
             by_project.entry(listed.project).or_default().push(Gone {
                 thread: top,
                 title: found.title,
@@ -534,10 +537,11 @@ pub fn jump(index: &Index, typed: &str, now: u64) -> Vec<Found> {
         );
     }
 
-    let typed = typed.trim().to_lowercase();
     let mut matches: Vec<_> = all
         .into_iter()
-        .filter_map(|(recent, found)| Some((score(&typed, &found)?, recent, found)))
+        .filter_map(|(recent, found)| {
+            Some((score(typed, &found.title, &found.detail)?, recent, found))
+        })
         .collect();
     matches.sort_by_key(|found| std::cmp::Reverse((found.0, found.1)));
     matches
@@ -545,33 +549,6 @@ pub fn jump(index: &Index, typed: &str, now: u64) -> Vec<Found> {
         .map(|(_, _, found)| found)
         .take(MOST)
         .collect()
-}
-
-fn score(typed: &str, found: &Found) -> Option<u32> {
-    let title = found.title.to_lowercase();
-    let detail = found.detail.to_lowercase();
-    let starts = |text: &str, word: &str| {
-        text.match_indices(word).any(|(at, _)| {
-            text[..at]
-                .chars()
-                .next_back()
-                .is_none_or(|before| !before.is_alphanumeric())
-        })
-    };
-    let mut score = if !typed.is_empty() && title.starts_with(typed) {
-        10
-    } else {
-        0
-    };
-    for word in typed.split_whitespace() {
-        score += match () {
-            () if starts(&title, word) => 4,
-            () if title.contains(word) => 2,
-            () if starts(&detail, word) => 1,
-            () => return None,
-        };
-    }
-    Some(score)
 }
 
 #[cfg(test)]
@@ -818,6 +795,20 @@ pub(crate) mod tests {
             expected,
             "reading one doesn't bring it back"
         );
+    }
+
+    #[test]
+    fn with_many_projects_only_those_with_threads_show() {
+        let mut bench = Bench::new();
+        bench.thread("Fix race", |_| {});
+        for at in 2..=8 {
+            bench.another_project(&format!("new-{at}"));
+        }
+        let shown = |bench: &Bench| sections(&bench.index, &Showing::default()).len();
+        assert_eq!(shown(&bench), 8);
+        bench.another_project("one more");
+        let sections = sections(&bench.index, &Showing::default());
+        assert_eq!(lines(&sections), ["api-server", "  Fix race"]);
     }
 
     #[test]

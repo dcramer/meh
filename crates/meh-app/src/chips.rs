@@ -349,20 +349,10 @@ impl Shell {
     }
 
     pub fn open_picker(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
-        let state = &self.hub.read(cx).index.state;
-        let new = matches!(self.at, At::New(_));
-        let many = |count: usize| count > 6;
-        let search = match kind {
-            Kind::Projects if many(state.projects.len()) => Some("Search projects".into()),
-            Kind::Profiles if new && many(state.profiles.len()) => {
-                Some(self.search_profiles(cx).into())
-            }
-            _ => None,
-        };
         if matches!(kind, Kind::Profiles) {
             self.ask_past(window, cx);
         }
-        self.show_list(kind, search, window, cx);
+        self.show_list(kind, window, cx);
     }
 
     pub fn choice_lines(&self, cx: &App) -> Vec<Line> {

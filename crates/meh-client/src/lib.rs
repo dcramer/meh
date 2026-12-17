@@ -8,6 +8,7 @@ pub mod compose;
 pub mod connectors;
 pub mod crowd;
 pub mod devices;
+pub mod find;
 pub mod frames;
 pub mod installer;
 pub mod licenses;

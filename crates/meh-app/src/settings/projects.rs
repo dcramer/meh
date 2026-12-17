@@ -3,6 +3,7 @@ use crate::{
     look::look,
     over::{Answer, Line, Wait, then},
     rows::{Head, Row, group, section},
+    settings::search::Search,
     shell::{At, Shell},
     ui::{self, Weight, mono},
 };
@@ -13,10 +14,21 @@ use meh_proto::{id::ProjectId, pr::github_repository};
 use std::collections::BTreeMap;
 
 impl Shell {
-    pub fn render_projects(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub fn render_projects(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let add = ui::button("add-project-here", "Add project", Weight::Main, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.add_project(window, cx)));
         let projects = self.hub.read(cx).index.state.projects.clone();
+        let mut projects: Vec<_> = projects.into_iter().collect();
+        projects.sort_by_key(|(_, project)| project.name.to_lowercase());
+        let search = self.search_page(Page::Projects, projects.len(), window, cx);
+        projects.retain(|(_, project)| {
+            let also = [project.remote.as_deref(), project.group.as_deref()];
+            search.finds(&project.name, &also)
+        });
         let rows = projects.into_iter().enumerate().map(|(at, (id, project))| {
             let from = self.where_from(id, &project, cx);
             let row = Row::new(project.name.clone()).icon("folder", cx);
@@ -33,14 +45,20 @@ impl Shell {
                 .render(cx)
         });
         let rows: Vec<_> = rows.collect();
-        let list = if rows.is_empty() {
+        let list = if rows.is_empty() && search.is_on() {
+            Search::nothing(cx)
+        } else if rows.is_empty() {
             ui::quiet("A project is a git repository that agents work on.", cx)
                 .text_size(px(13.))
                 .into_any_element()
         } else {
             group(rows)
         };
-        vec![Head::new("Projects").action(add).render(), list]
+        let head = Head::new("Projects").action(add).render();
+        [Some(head), search.field, Some(list)]
+            .into_iter()
+            .flatten()
+            .collect()
     }
 
     fn where_from(&self, id: ProjectId, project: &Project, cx: &App) -> String {

@@ -1,7 +1,7 @@
 use crate::{
     logos,
     look::look,
-    over::{Line, then},
+    over::{Line, Sits, below, then},
     shell::{At, Shell},
     ui,
 };
@@ -19,15 +19,13 @@ use meh_proto::{
 };
 
 impl Shell {
-    pub fn project_lines(&self, typed: &str, cx: &App) -> Vec<Line> {
+    pub fn project_lines(&self, cx: &App) -> Vec<Line> {
         let At::New(chosen) = self.at else {
             return vec![];
         };
         let index = &self.hub.read(cx).index;
-        let typed = typed.to_lowercase();
-        let mut lines: Vec<_> = compose::projects(index)
+        let lines = compose::projects(index)
             .into_iter()
-            .filter(|project| project.name.to_lowercase().contains(typed.trim()))
             .map(|project| {
                 let id = project.id;
                 Line {
@@ -40,16 +38,13 @@ impl Shell {
                 }
             })
             .collect();
-        if !lines.is_empty() {
-            lines.push(Line::default());
-        }
-        lines.push(Line {
+        let add = Line {
             icon: Some("folder-plus"),
             ..Line::new("Add a project…", |shell, window, cx| {
                 shell.add_project(window, cx)
             })
-        });
-        lines
+        };
+        below(lines, [add])
     }
 
     pub fn computer_lines(&self, cx: &App) -> Vec<Line> {
@@ -82,27 +77,28 @@ impl Shell {
         let [anywhere, tags, computers] = compose::places(&hub.index, project, last);
         let mut lines = vec![Line::heading("Runs on")];
         lines.extend(computers.into_iter().map(line));
-        lines.push(Line::default());
         if !anywhere.is_empty() || !tags.is_empty() {
-            lines.extend(anywhere.into_iter().map(line));
+            let mut any = vec![Line::default()];
+            any.extend(anywhere.into_iter().map(line));
             if !tags.is_empty() {
-                lines.push(Line {
+                any.push(Line {
                     icon: Some("tag"),
                     ..Line::opens("With a tag", tags.into_iter().map(line).collect())
                 });
             }
-            lines.push(Line::default());
+            let any = any.into_iter();
+            lines.extend(any.map(|line| line.sits(Sits::BelowUntilYouSearch)));
         }
-        lines.push(Line {
+        let add = Line {
             icon: Some("plus"),
             ..Line::new("Add a device…", |shell, window, cx| {
                 shell.add_computer(window, cx)
             })
-        });
-        lines
+        };
+        below(lines, [add])
     }
 
-    pub fn profile_lines(&self, typed: &str, cx: &App) -> Vec<Line> {
+    pub fn profile_lines(&self, cx: &App) -> Vec<Line> {
         let At::New(Some(project)) = self.at else {
             return vec![];
         };
@@ -115,20 +111,13 @@ impl Shell {
             _ => "any device".to_owned(),
         };
         let (candidates, hidden) = compose::candidates(&hub.index, project, on, now);
-        let typed = typed.to_lowercase();
-        let matches = |c: &compose::Candidate| {
-            typed.split_whitespace().all(|word| {
-                format!("{} {}", c.name, c.account)
-                    .to_lowercase()
-                    .contains(word)
-            })
-        };
         let now_on = self.composer.start.profile;
         let mut lines = vec![];
-        for candidate in candidates.into_iter().filter(matches) {
+        for candidate in candidates {
             let (id, harness) = (candidate.profile, candidate.harness);
             let on = now_on == Some(id);
             let used_last = candidate.used_last.then(|| "used last here".to_owned());
+            let also = candidate.account.clone();
             let detail = [candidate.account, used_last.unwrap_or_default()]
                 .into_iter()
                 .filter(|part| !part.is_empty())
@@ -136,6 +125,7 @@ impl Shell {
             let line = Line {
                 harness: Some(harness),
                 detail: detail.join(", "),
+                also,
                 on,
                 ..Line::default()
             };
@@ -176,20 +166,17 @@ impl Shell {
                 }
             });
         }
-        if !lines.is_empty() {
-            lines.push(Line::default());
-        }
-        lines.push(Line {
+        let mut last = vec![Line {
             icon: Some("plus"),
             ..Line::new("Add a profile…", |shell, window, cx| {
                 shell.add_profile(window, cx)
             })
-        });
+        }];
         if hidden > 0 {
             let words = words::count(hidden as u64, "more profile");
             let are = if hidden == 1 { "is" } else { "are" };
-            lines.push(Line::default());
-            lines.push(Line {
+            last.push(Line::default());
+            last.push(Line {
                 note: true,
                 ..Line::new(
                     format!("{words} {are} in other groups."),
@@ -199,12 +186,7 @@ impl Shell {
                 )
             });
         }
-        lines
-    }
-
-    pub fn search_profiles(&self, cx: &App) -> String {
-        let count = self.hub.read(cx).index.state.profiles.len() as u64;
-        format!("Search {}", words::count(count, "profile"))
+        below(lines, last)
     }
 
     pub fn model_lines(&self, cx: &App) -> Vec<Line> {

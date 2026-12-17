@@ -1841,18 +1841,13 @@ pub fn room_for_lights(window: &Window, usual: Pixels) -> Pixels {
 impl Shell {
     pub fn show_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.setup.is_none() {
-            self.show_list(
-                Kind::Jump,
-                Some("Jump to a thread, a project or a setting".into()),
-                window,
-                cx,
-            );
+            self.show_list(Kind::Jump, window, cx);
         }
     }
 
     pub fn show_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.setup.is_none() {
-            self.show_list(Kind::Keys, None, window, cx);
+            self.show_list(Kind::Keys, window, cx);
         }
     }
 }

@@ -14,11 +14,12 @@ use gpui_kit::{
     component::input::{Input, InputState},
     *,
 };
+use meh_client::find::{is_many, score};
 use meh_client::link::Asked;
 use meh_client::pleasantries::{Moment, say};
 use meh_client::sidebar::State;
 use meh_proto::{id::ThreadId, profile::Harness};
-use std::{rc::Rc, time::Duration};
+use std::{cmp::Reverse, rc::Rc, time::Duration};
 
 pub type Then = Rc<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
 pub type Submit = Rc<dyn Fn(&mut Shell, String, &mut Window, &mut Context<Shell>) -> Answer>;
@@ -51,6 +52,14 @@ pub fn then(run: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static
     Rc::new(run)
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Sits {
+    #[default]
+    InTheList,
+    BelowUntilYouSearch,
+    Below,
+}
+
 #[derive(Clone, Default)]
 pub struct Line {
     pub icon: Option<&'static str>,
@@ -65,7 +74,9 @@ pub struct Line {
     pub on: bool,
     pub note: bool,
     pub about: String,
+    pub also: String,
     pub key: Option<char>,
+    pub sits: Sits,
     pub inside: Vec<Line>,
     pub then: Option<Then>,
 }
@@ -130,6 +141,23 @@ impl Line {
         }
     }
 
+    pub fn sits(self, sits: Sits) -> Self {
+        Self { sits, ..self }
+    }
+
+    fn and_inside(mut self) -> Vec<Self> {
+        if self.inside.is_empty() {
+            return vec![self];
+        }
+        for line in &mut self.inside {
+            line.also = format!("{} {}", line.also, self.title);
+            if line.detail.is_empty() {
+                line.detail.clone_from(&self.title);
+            }
+        }
+        self.inside
+    }
+
     fn can_be_chosen(&self) -> bool {
         self.then.is_some() || !self.inside.is_empty()
     }
@@ -137,7 +165,11 @@ impl Line {
 
 #[derive(Clone)]
 pub enum Kind {
-    Menu { at: Point<Pixels>, lines: Vec<Line> },
+    Menu {
+        at: Point<Pixels>,
+        of: Option<&'static str>,
+        lines: Vec<Line>,
+    },
     Jump,
     Keys,
     Projects,
@@ -172,6 +204,9 @@ enum Level {
     Inside,
 }
 
+const LIKELY: usize = 5;
+const FEW_ROWS: Pixels = px(165.);
+const FEW_TALL_ROWS: Pixels = px(286.);
 const OPENS_AFTER: Duration = Duration::from_millis(80);
 const WAITS_ON_THE_WAY_IN: Duration = Duration::from_millis(250);
 
@@ -205,15 +240,10 @@ pub enum Over {
 }
 
 impl Shell {
-    pub fn show_list(
-        &mut self,
-        kind: Kind,
-        placeholder: Option<SharedString>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn show_list(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
         self.let_go_of_page(cx);
-        let field = placeholder.map(|placeholder| self.new_field(placeholder, "", window, cx));
+        let search = kind.search(&self.all_lines(&kind, "", cx));
+        let field = search.map(|placeholder| self.new_field(placeholder, "", window, cx));
         match &field {
             Some(field) => field.update(cx, |field, cx| field.focus(window, cx)),
             None => self.list_focus.focus(window, cx),
@@ -242,7 +272,20 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.show_list(Kind::Menu { at, lines }, None, window, cx);
+        let of = None;
+        self.show_list(Kind::Menu { at, of, lines }, window, cx);
+    }
+
+    pub fn show_menu_of(
+        &mut self,
+        of: &'static str,
+        at: Point<Pixels>,
+        lines: Vec<Line>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let of = Some(of);
+        self.show_list(Kind::Menu { at, of, lines }, window, cx);
     }
 
     pub fn menu_is_of(&mut self, thread: ThreadId) {
@@ -401,8 +444,8 @@ impl Shell {
     }
 
     pub fn go_in(&mut self, cx: &mut Context<Self>) {
-        let Some(Over::List(list)) = &self.over else {
-            return;
+        let Some(list) = self.list_by_arrows(cx) else {
+            return cx.propagate();
         };
         let (chosen, lines) = (list.chosen, self.lines(cx));
         let is_in = list.inside.as_ref().is_some_and(|i| i.chosen.is_some());
@@ -414,7 +457,18 @@ impl Shell {
         }
     }
 
+    fn list_by_arrows(&self, cx: &App) -> Option<&List> {
+        let Some(Over::List(list)) = &self.over else {
+            return None;
+        };
+        let typed = list.field.as_ref().map(|field| field.read(cx).value());
+        typed.is_none_or(|typed| typed.is_empty()).then_some(list)
+    }
+
     pub fn go_out(&mut self, cx: &mut Context<Self>) {
+        if self.list_by_arrows(cx).is_none() {
+            return cx.propagate();
+        }
         if let Some(Over::List(list)) = &mut self.over
             && list.inside.take().is_some()
         {
@@ -587,13 +641,26 @@ impl Shell {
             .as_ref()
             .map(|field| field.read(cx).value().to_string())
             .unwrap_or_default();
-        match &list.kind {
+        let lines = self.all_lines(&list.kind, &typed, cx);
+        if list.field.is_none() || matches!(list.kind, Kind::Jump) {
+            return lines;
+        }
+        let mut lines = match typed.trim() {
+            "" => only_likely(lines),
+            typed => found(lines, typed),
+        };
+        lines.iter_mut().for_each(|line| line.key = None);
+        lines
+    }
+
+    fn all_lines(&self, kind: &Kind, typed: &str, cx: &App) -> Vec<Line> {
+        match kind {
             Kind::Menu { lines, .. } => lines.clone(),
-            Kind::Jump => self.jump_lines(&typed, cx),
+            Kind::Jump => self.jump_lines(typed, cx),
             Kind::Keys => key_lines(),
-            Kind::Projects => self.project_lines(&typed, cx),
+            Kind::Projects => self.project_lines(cx),
             Kind::Computers => self.computer_lines(cx),
-            Kind::Profiles => self.profile_lines(&typed, cx),
+            Kind::Profiles => self.profile_lines(cx),
             Kind::Models => self.model_lines(cx),
             Kind::Choices => self.choice_lines(cx),
         }
@@ -784,6 +851,14 @@ impl Shell {
             }
         };
         let tall = matches!(list.kind, Kind::Profiles);
+        let typed = list.field.as_ref().map(|field| field.read(cx).value());
+        let is_searching = typed.is_some_and(|typed| !typed.trim().is_empty());
+        let most = match list.kind {
+            Kind::Jump => most,
+            _ if !is_searching => most,
+            _ if tall => FEW_TALL_ROWS,
+            _ => FEW_ROWS,
+        };
         let boxed = !matches!(list.kind, Kind::Jump);
         let share = match list.kind {
             Kind::Keys => 0.8,
@@ -793,14 +868,21 @@ impl Shell {
             .then(|| self.render_limits(lines.is_empty(), cx))
             .flatten();
         let only_limits = limits.is_some() && lines.is_empty() && list.field.is_none();
-        let rows = lines.iter().enumerate().map(|(at, line)| {
-            let chosen = at == list.chosen;
-            self.render_line(Level::List, at, line, chosen, tall, cx)
-        });
+        let mut rows: Vec<_> = lines
+            .iter()
+            .enumerate()
+            .map(|(at, line)| {
+                let chosen = at == list.chosen;
+                self.render_line(Level::List, at, line, chosen, tall, cx)
+            })
+            .collect();
+        let above = lines.iter().take_while(|line| line.sits == Sits::InTheList);
+        let below = rows.split_off(above.count());
+        let nothing_found = rows.is_empty() && list.field.is_some();
         let rows = scrolling("lines", rows, &list.scroll, most.min(size.height * share));
         let box_ = ui::popup(cx)
             .key_context(if list.field.is_some() {
-                "List"
+                "List Searched"
             } else {
                 "List Menu"
             })
@@ -822,10 +904,11 @@ impl Shell {
                 )
             })
             .child(rows)
-            .when(lines.is_empty() && !only_limits, |popup| {
+            .when(nothing_found, |popup| {
                 let words = say(Moment::NothingFound, meh_client::now_ms());
                 popup.child(ui::quiet(words, cx).p(px(9.)))
             })
+            .children(below)
             .when(matches!(list.kind, Kind::Models), |popup| {
                 popup.children(self.render_model_notes(cx))
             })
@@ -1222,6 +1305,69 @@ fn scrolling(
         .child(div().absolute().inset_0().right(px(-5.)).child(bar))
 }
 
+impl Kind {
+    fn search(&self, lines: &[Line]) -> Option<String> {
+        let what = match self {
+            Self::Jump => return Some("Jump to a thread, a project or a setting".into()),
+            Self::Projects => "projects",
+            Self::Computers => "devices",
+            Self::Profiles => "profiles",
+            Self::Models => "models",
+            Self::Menu { of, .. } => (*of)?,
+            Self::Keys | Self::Choices => return None,
+        };
+        is_long(lines).then(|| format!("Search {what}"))
+    }
+}
+
+pub fn below(mut lines: Vec<Line>, below: impl IntoIterator<Item = Line>) -> Vec<Line> {
+    if !lines.is_empty() {
+        lines.push(Line::default().sits(Sits::Below));
+    }
+    lines.extend(below.into_iter().map(|line| line.sits(Sits::Below)));
+    lines
+}
+
+fn is_long(lines: &[Line]) -> bool {
+    let picks_by_key = lines.iter().any(|line| line.key.is_some());
+    let choices = |lines: &[Line]| {
+        let choices = lines.iter().filter(|line| line.can_be_chosen());
+        choices.filter(|line| line.sits == Sits::InTheList).count()
+    };
+    let inside = lines.iter().map(|line| choices(&line.inside)).max();
+    is_many(choices(lines)) || !picks_by_key && inside.is_some_and(is_many)
+}
+
+fn only_likely(mut lines: Vec<Line>) -> Vec<Line> {
+    let is_choice = |line: &Line| line.can_be_chosen() && line.sits == Sits::InTheList;
+    let before = lines.iter().take_while(|line| !is_choice(line)).count();
+    let choices = &mut lines[before..];
+    let count = choices.iter().take_while(|line| is_choice(line)).count();
+    choices[..count].sort_by_key(|line| (!line.on, line.off));
+    let usable = choices[..count].iter().filter(|line| line.on || !line.off);
+    let likely = match usable.count() {
+        0 => count,
+        usable => usable,
+    };
+    lines.drain(before + likely.min(LIKELY)..before + count);
+    lines
+}
+
+fn found(lines: Vec<Line>, typed: &str) -> Vec<Line> {
+    let (below, lines): (Vec<_>, Vec<_>) =
+        lines.into_iter().partition(|line| line.sits == Sits::Below);
+    let lines = lines.into_iter().flat_map(Line::and_inside);
+    let mut found: Vec<_> = lines
+        .filter(Line::can_be_chosen)
+        .filter_map(|line| Some((score(typed, &line.title, &line.also)?, line)))
+        .collect();
+    found.sort_by_key(|(score, _)| Reverse(*score));
+    let found = found
+        .into_iter()
+        .map(|(_, line)| line.sits(Sits::InTheList));
+    found.chain(below).collect()
+}
+
 fn first_on(lines: &[Line]) -> Option<usize> {
     lines
         .iter()
@@ -1251,6 +1397,72 @@ mod tests {
         assert_eq!(next(&lines, Some(1), -1), Some(3));
         assert_eq!(next(&[Line::heading("h")], None, 1), None);
         assert_eq!(next(&[], None, 1), None);
+    }
+
+    fn named(name: &str) -> Line {
+        Line::new(name, |_, _, _| {})
+    }
+
+    fn titles(lines: &[Line]) -> Vec<&str> {
+        lines.iter().map(|line| line.title.as_str()).collect()
+    }
+
+    #[test]
+    fn a_list_is_searched_only_once_its_long() {
+        let devices = |count: usize| {
+            let lines = (0..count).map(|at| named(&at.to_string())).collect();
+            below(lines, [named("Add a device…")])
+        };
+        assert_eq!(Kind::Computers.search(&devices(8)), None);
+        let words = Some("Search devices".to_owned());
+        assert_eq!(Kind::Computers.search(&devices(9)), words);
+        assert_eq!(Kind::Keys.search(&devices(9)), None);
+
+        let mut lines = vec![named("atlas"), Line::opens("With a tag", devices(9))];
+        assert!(is_long(&lines), "what a line opens is searched too");
+        lines[0].key = Some('1');
+        assert!(!is_long(&lines), "but not where a key picks a line");
+    }
+
+    #[test]
+    fn a_long_list_shows_only_whats_likely() {
+        let off = Line {
+            off: true,
+            ..named("offline")
+        };
+        let on = Line {
+            on: true,
+            ..named("chosen")
+        };
+        let mut lines = vec![Line::heading("Runs on"), off];
+        let few = below([lines.clone(), vec![on.clone()]].concat(), []);
+        assert_eq!(titles(&only_likely(few)), ["Runs on", "chosen", ""]);
+        assert_eq!(titles(&only_likely(lines.clone())), ["Runs on", "offline"]);
+
+        lines.extend(["1", "2", "3", "4", "5"].map(named));
+        lines.push(on);
+        let likely = only_likely(below(lines, [named("Add")]));
+        let expected = ["Runs on", "chosen", "1", "2", "3", "4", "", "Add"];
+        assert_eq!(titles(&likely), expected);
+    }
+
+    #[test]
+    fn a_search_looks_inside_and_leaves_whats_always_below() {
+        let tags = vec![named("Any gpu device"), named("Any mac device")];
+        let mut lines = vec![Line::heading("Runs on"), named("big gpu"), named("gpu-1")];
+        lines.push(Line::default().sits(Sits::BelowUntilYouSearch));
+        let tags = Line::opens("With a tag", tags);
+        lines.push(tags.sits(Sits::BelowUntilYouSearch));
+        let lines = below(lines, [named("Add a device…")]);
+
+        let gpu = found(lines.clone(), "gpu");
+        let expected = ["gpu-1", "big gpu", "Any gpu device", "", "Add a device…"];
+        assert_eq!(titles(&gpu), expected);
+        assert_eq!(gpu[2].detail, "With a tag");
+        let tagged = found(lines.clone(), "tag mac");
+        assert_eq!(titles(&tagged), ["Any mac device", "", "Add a device…"]);
+        let none = found(lines, "zzz");
+        assert_eq!(titles(&none), ["", "Add a device…"]);
     }
 
     #[test]

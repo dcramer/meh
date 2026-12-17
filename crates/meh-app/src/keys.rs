@@ -60,8 +60,10 @@ macro_rules! shortcuts {
                 all.push(KeyBinding::new("down", Down, Some(context)));
                 all.push(KeyBinding::new("enter", Confirm, Some(context)));
             }
-            all.push(KeyBinding::new("right", GoIn, Some("Menu")));
-            all.push(KeyBinding::new("left", GoOut, Some("Menu")));
+            for context in ["Menu", "Searched > Input"] {
+                all.push(KeyBinding::new("right", GoIn, Some(context)));
+                all.push(KeyBinding::new("left", GoOut, Some(context)));
+            }
             for (at, key) in PICKS.char_indices() {
                 all.push(KeyBinding::new(&PICKS[at..=at], Pick(key), Some("Menu")));
             }
@@ -165,6 +167,9 @@ mod tests {
             assert_eq!(runs(key, &search), [""; 0]);
         }
         assert_eq!(runs("down", &menu), ["meh::Down"]);
+        let searched = ["Root", "Shell", "List Searched", "Input"];
+        assert_eq!(runs("right", &searched), ["meh::GoIn"]);
+        assert_eq!(runs("3", &searched), [""; 0]);
     }
 
     #[test]

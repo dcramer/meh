@@ -45,7 +45,13 @@ pub enum Check {
 }
 
 impl Shell {
-    pub fn render_devices(&self, width: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub fn render_devices(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let listed = self.listed_devices(cx);
+        let search = self.search_page(Page::Devices, listed.len(), window, cx);
         let hub = self.hub.read(cx);
         let is_sending = hub.updates.builds.is_waiting();
         let ours = hub.prefs.tunnels.iter().map(|host| (host.clone(), None));
@@ -64,7 +70,9 @@ impl Shell {
             (false, None) => head,
         };
         let mut content = vec![head.action(add).render()];
-        content.push(self.device_list(width, cx));
+        let list = self.device_list(listed, &search, self.room_on_a_page(window), cx);
+        content.extend(search.field);
+        content.push(list);
         if !tunnels.is_empty() {
             let rows = tunnels.into_iter().enumerate();
             let rows: Vec<_> = rows
@@ -814,7 +822,7 @@ impl Shell {
                     shell.confirm_move(to, name.clone(), window, cx)
                 })
             });
-            shell.show_menu(at, lines.collect(), window, cx);
+            shell.show_menu_of("devices", at, lines.collect(), window, cx);
         }))
     }
 

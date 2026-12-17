@@ -1,6 +1,6 @@
 use crate::{
     look::look,
-    over::Line,
+    over::{Line, below},
     shell::Shell,
     ui::{self, sentence},
 };
@@ -84,9 +84,8 @@ impl Shell {
         let mut groups = place::groups(&self.hub.read(cx).index.state);
         groups.extend(now.cloned());
         lines.extend(groups.into_iter().map(|group| line(Some(group), "")));
-        lines.push(Line::default());
         let pick = pick.clone();
-        lines.push(Line::new("New group…", move |shell, window, cx| {
+        let new = Line::new("New group…", move |shell, window, cx| {
             let pick = pick.clone();
             shell.ask_for(
                 "What's the new group called? Such as Work or Personal.",
@@ -105,8 +104,8 @@ impl Shell {
                 window,
                 cx,
             );
-        }));
-        lines
+        });
+        below(lines, [new])
     }
 
     pub fn group_of_new(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -129,7 +128,7 @@ impl Shell {
             .on_click(cx.listener(move |shell, _, window, cx| {
                 let at = shell.spots.menu("new-group");
                 let lines = shell.group_lines(now.as_ref(), "For every project", &pick, cx);
-                shell.show_menu(at, lines, window, cx)
+                shell.show_menu_of("groups", at, lines, window, cx)
             }));
         let line = div()
             .flex()
@@ -148,7 +147,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let lines = self.group_lines_of(it, cx);
-        self.show_menu(at, lines, window, cx);
+        self.show_menu_of("groups", at, lines, window, cx);
     }
 }
 

@@ -3,6 +3,7 @@ use crate::{
     look::look,
     over::{Answer, Line, Wait, then},
     rows::{Head, Row, failed, group, needs_you, panel, section},
+    settings::search::Search,
     setup::Setup,
     shell::{At, Shell},
     ui::{self, Weight, field, mono, sentence},
@@ -72,18 +73,35 @@ impl Shell {
         }
     }
 
-    pub fn render_connectors(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub fn render_connectors(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let add = ui::button("add-connector", "Add connector", Weight::Main, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.add_connector(window, cx)));
         let index = &self.hub.read(cx).index;
-        let connectors = connectors::rows(index);
+        let mut connectors = connectors::rows(index);
         let found = connectors::to_import(index, &self.fields.connectors.found);
+        let search = self.search_page(Page::Connectors, connectors.len(), window, cx);
+        let state = &self.hub.read(cx).index.state;
+        connectors.retain(|it| {
+            let group = state
+                .connectors
+                .get(&it.id)
+                .and_then(|it| it.group.as_deref());
+            search.finds(&it.name, &[Some(&it.address), group])
+        });
         let rows = connectors.into_iter().enumerate();
         let rows: Vec<_> = rows
             .map(|(at, connector)| self.render_connector_line(at, connector, cx))
             .collect();
         let mut content = vec![Head::new("Connectors").action(add).render()];
-        content.push(if rows.is_empty() {
+        let is_searched = search.is_on();
+        content.extend(search.field);
+        content.push(if rows.is_empty() && is_searched {
+            Search::nothing(cx)
+        } else if rows.is_empty() {
             let words = "Give your agents more tools. A connector is an MCP server you add once.";
             ui::quiet(words, cx).text_size(px(13.)).into_any_element()
         } else {

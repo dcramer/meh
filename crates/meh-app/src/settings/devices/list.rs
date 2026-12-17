@@ -4,6 +4,7 @@ use crate::{
     look::look,
     names::Named as _,
     rows::{group, panel},
+    settings::search::Search,
     shell::{At, Shell},
     ui::{self, Ring as _},
 };
@@ -18,6 +19,7 @@ use meh_client::{
 use meh_link::{
     load::{Load, Short},
     pairing::DeviceKind,
+    place,
 };
 use meh_proto::id::DeviceId;
 use std::cmp::Reverse;
@@ -120,7 +122,7 @@ struct Line {
 }
 
 impl Shell {
-    pub(super) fn device_list(&self, width: f32, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn listed_devices(&self, cx: &App) -> Vec<DeviceId> {
         let hub = self.hub.read(cx);
         let gateway = self.gateway(cx);
         let mut all: Vec<_> = hub.index.state.devices.iter().collect();
@@ -130,14 +132,35 @@ impl Shell {
                 || hub.index.workers.contains_key(id)
         });
         all.sort_by_key(|(id, device)| (Some(**id) != gateway, device.name.to_lowercase()));
-        let all: Vec<_> = all.into_iter().map(|(id, _)| *id).collect();
+        all.into_iter().map(|(id, _)| *id).collect()
+    }
+
+    pub(super) fn device_list(
+        &self,
+        mut all: Vec<DeviceId>,
+        search: &Search,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let hub = self.hub.read(cx);
+        all.retain(|id| {
+            let device = &hub.index.state.devices[id];
+            let tags = place::tags(&hub.index, *id);
+            let tags = tags.iter().map(|tag| Some(tag.as_str()));
+            let also: Vec<_> = tags.chain([device.group.as_deref()]).collect();
+            search.finds(&device.name, &also)
+        });
+        if all.is_empty() && search.is_on() {
+            return Search::nothing(cx);
+        }
         let columns = Columns::in_a(width);
         let mut rows = vec![];
         for home in devices::by_pc(&hub.index, &all) {
             match home {
                 Home::Device(id) => rows.extend(self.device_row(id, None, columns, cx)),
                 Home::Pc { name, systems } => {
-                    let is_open = (systems.len() <= FEW) != self.fields.turned.contains(&name);
+                    let is_open = search.is_on()
+                        || (systems.len() <= FEW) != self.fields.turned.contains(&name);
                     rows.push(self.pc_row(&name, &systems, is_open, columns, cx));
                     if is_open {
                         let its = |id: &DeviceId| self.device_row(*id, Some(&name), columns, cx);

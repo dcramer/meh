@@ -60,6 +60,11 @@ impl Spots {
         point(bounds.right() - MENU, bounds.bottom() + px(4.))
     }
 
+    pub fn menu_from_the_left(&self, id: impl Into<ElementId>) -> Point<Pixels> {
+        let bounds = self.of(id);
+        point(bounds.left(), bounds.bottom() + px(4.))
+    }
+
     pub fn over_first(&self, ids: &[&'static str]) -> Point<Pixels> {
         let spots = self.0.borrow();
         let bounds = ids.iter().find_map(|id| spots.get(&ElementId::from(*id)));

@@ -5,7 +5,10 @@ use crate::{
     names::Named as _,
     over::{Line, then},
     rows::{Head, Row, chevron, group, needs_you, panel, section},
-    settings::usage::{DAYS, meters},
+    settings::{
+        search::Search,
+        usage::{DAYS, meters},
+    },
     shell::{At, Shell},
     ui::{self, Ring as _, Weight},
 };
@@ -26,18 +29,31 @@ fn big_logo(harness: Harness, cx: &App) -> Svg {
 }
 
 impl Shell {
-    pub fn render_profiles(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub fn render_profiles(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let add = ui::button("add-profile", "Add profile", Weight::Main, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.add_profile(window, cx)));
         let profiles = self.hub.read(cx).index.state.profiles.clone();
         let mut profiles: Vec<_> = profiles.into_iter().collect();
         profiles.sort_by_key(|(_, profile)| profile.name.to_lowercase());
+        let search = self.search_page(Page::Profiles, profiles.len(), window, cx);
+        profiles.retain(|(_, profile)| {
+            let account = words::account(profile.harness, &profile.account);
+            search.finds(&profile.name, &[Some(&account), profile.group.as_deref()])
+        });
         let cards: Vec<_> = profiles
             .into_iter()
             .map(|(id, profile)| self.render_card(id, profile, cx))
             .collect();
         let mut content = vec![Head::new("Profiles").action(add).render()];
-        content.push(if cards.is_empty() {
+        let is_searched = search.is_on();
+        content.extend(search.field);
+        content.push(if cards.is_empty() && is_searched {
+            Search::nothing(cx)
+        } else if cards.is_empty() {
             let words = "A profile is an agent and the account it uses, such as Claude with your work account.";
             ui::quiet(words, cx)
                 .text_size(px(13.))
