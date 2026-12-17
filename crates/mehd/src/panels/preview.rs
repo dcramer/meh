@@ -8,7 +8,7 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     event::EventKind,
-    ui::{Shown, View},
+    ui::{Shown, Tab, View},
 };
 use serde_json::Value;
 use std::{sync::OnceLock, time::Duration};
@@ -21,7 +21,21 @@ impl Panel for Preview {
     }
 
     fn name(&self) -> &'static str {
-        "Preview"
+        "Dev server"
+    }
+
+    fn icon(&self) -> &'static str {
+        "globe"
+    }
+
+    fn tab(&self, context: &Context<'_>, tab: Tab) -> Option<Tab> {
+        let port = context.desk.worker().local(context.thread).ok()?.port?;
+        let here = (std::net::Ipv4Addr::LOCALHOST, port).into();
+        std::net::TcpStream::connect_timeout(&here, Duration::from_millis(200)).ok()?;
+        Some(Tab {
+            url: Some(format!("http://localhost:{port}/")),
+            ..tab
+        })
     }
 
     fn act<'a>(&'a self, context: Context<'a>, _: Value) -> Reply<'a, Shown> {

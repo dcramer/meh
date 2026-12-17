@@ -5,7 +5,7 @@ use meh_link::api::family;
 use meh_proto::{
     event::Usage as Used,
     profile::Account,
-    ui::{Row, Shown, View},
+    ui::{Glance, Row, Shown, Tab, View},
 };
 use serde_json::Value;
 
@@ -18,6 +18,20 @@ impl Panel for Usage {
 
     fn name(&self) -> &'static str {
         "Usage"
+    }
+
+    fn icon(&self) -> &'static str {
+        "gauge"
+    }
+
+    fn tab(&self, context: &Context<'_>, tab: Tab) -> Option<Tab> {
+        let summary = context.desk.worker().summary(context.thread).ok();
+        let used = summary.map(|summary| total(&summary.usage));
+        let used = used.filter(|used| *used > 0);
+        Some(Tab {
+            glance: used.map(|used| Glance::new(short(used), "Tokens")),
+            ..tab
+        })
     }
 
     fn act<'a>(&'a self, context: Context<'a>, _: Value) -> Reply<'a, Shown> {

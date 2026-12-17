@@ -243,7 +243,7 @@ impl Shell {
             .map(|(id, name)| Tab {
                 id: id.into(),
                 name: name.into(),
-                badge: None,
+                ..Tab::default()
             })
             .to_vec()
     }
