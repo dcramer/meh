@@ -35,6 +35,8 @@ mod sidebar;
 mod terminal;
 mod tips;
 mod toasts;
+#[cfg(not(target_os = "macos"))]
+mod tray;
 mod tunnel;
 mod ui;
 mod updates;
@@ -42,6 +44,7 @@ mod web;
 
 use base64::prelude::*;
 use gpui_kit::*;
+use meh_client::claim::Openings;
 
 actions!(
     meh,
@@ -134,7 +137,7 @@ fn menus() -> Vec<Menu> {
     ]
 }
 
-fn start(cx: &mut App) -> anyhow::Result<()> {
+fn start(openings: Option<Openings>, cx: &mut App) -> anyhow::Result<()> {
     gpui_kit::init(cx);
     look::load_fonts(cx)?;
     #[cfg(debug_assertions)]
@@ -157,6 +160,12 @@ fn start(cx: &mut App) -> anyhow::Result<()> {
     cx.set_reduce_motion(prefs.system_less_motion);
     cx.on_action(|_: &Quit, cx| leaving::quit(cx));
     cx.set_menus(menus());
+    cx.on_system_notification_response(|response, cx| {
+        shell::come_back(response.tag.parse().ok(), cx);
+    });
+    follow_openings(openings, cx);
+    #[cfg(not(target_os = "macos"))]
+    tray::start(&hub, cx);
     let last = hub.clone();
     cx.on_app_quit(move |cx| {
         last.update(cx, |hub, cx| {
@@ -169,6 +178,52 @@ fn start(cx: &mut App) -> anyhow::Result<()> {
     shell::Shell::open(None, cx);
     cx.activate(true);
     Ok(())
+}
+
+fn follow_openings(openings: Option<Openings>, cx: &mut App) {
+    let Some(mut openings) = openings else {
+        return;
+    };
+    cx.spawn(async move |cx| {
+        while let Some(opening) = openings.next().await {
+            cx.update(|cx| shell::come_back(None, cx));
+            opening.answer();
+        }
+    })
+    .detach();
+}
+
+#[cfg(target_os = "macos")]
+fn only_one() -> Option<Option<Openings>> {
+    Some(None)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn only_one() -> Option<Option<Openings>> {
+    use meh_client::{
+        claim::{Claim, claim},
+        prefs::Folder,
+    };
+    #[cfg(debug_assertions)]
+    if std::env::args().any(|argument| argument == "--gallery") {
+        return Some(None);
+    }
+    #[cfg(windows)]
+    let_another_come_to_the_front();
+    match claim(&Folder::usual()) {
+        Ok(Claim::First(openings)) => Some(Some(openings)),
+        Ok(Claim::AlreadyOpen) => None,
+        Err(error) => {
+            tracing::warn!("exception.message" = %error, "couldn't tell if meh is open already");
+            Some(None)
+        }
+    }
+}
+
+#[cfg(windows)]
+fn let_another_come_to_the_front() {
+    use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
 }
 
 #[cfg(target_os = "linux")]
@@ -200,14 +255,18 @@ fn main() {
         let _ = std::env::set_current_dir(home);
     }
     let telemetry = meh_telemetry::start("meh-app");
-    gpui_kit::application()
-        .with_assets(logos::Assets)
-        .run(|cx| {
-            if let Err(error) = start(cx) {
-                let _kind = meh_telemetry::kind_of(error.root_cause());
-                tracing::error!("exception.message" = format!("{error:#}"), "couldn't start");
-                cx.quit();
-            }
-        });
+    let Some(openings) = only_one() else {
+        eprintln!("meh is open already. Quit it first to run this one.");
+        return;
+    };
+    let app = gpui_kit::application().with_assets(logos::Assets);
+    app.on_reopen(|cx| shell::come_back(None, cx));
+    app.run(|cx| {
+        if let Err(error) = start(openings, cx) {
+            let _kind = meh_telemetry::kind_of(error.root_cause());
+            tracing::error!("exception.message" = format!("{error:#}"), "couldn't start");
+            cx.quit();
+        }
+    });
     drop(telemetry);
 }

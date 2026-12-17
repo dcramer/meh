@@ -123,13 +123,6 @@ impl Hub {
             moves_to: None,
         });
         cx.set_global(Shared(hub.clone()));
-        let clicked = hub.downgrade();
-        cx.on_system_notification_response(move |response, cx| {
-            let Ok(thread) = response.tag.parse() else {
-                return;
-            };
-            let _ = clicked.update(cx, |_, cx| cx.emit(HubEvent::Open(thread)));
-        });
         hub.update(cx, |hub, cx| {
             if let Some(paired) = hub.prefs.paired.clone() {
                 hub.connect(paired, cx);

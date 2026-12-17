@@ -144,6 +144,31 @@ pub struct Shell {
     pub escape: Escape,
 }
 
+struct Opening;
+impl Global for Opening {}
+
+pub fn come_back(to: Option<ThreadId>, cx: &mut App) {
+    if cx.windows().is_empty() {
+        if let Some(thread) = to {
+            hub(cx).update(cx, |hub, cx| {
+                hub.remember(cx, |prefs| prefs.thread = Some(thread));
+            });
+        }
+        if !cx.has_global::<Opening>() {
+            Shell::open(None, cx);
+        }
+        return cx.activate(true);
+    }
+    if let Some(thread) = to {
+        return hub(cx).update(cx, |_, cx| cx.emit(HubEvent::Open(thread)));
+    }
+    let in_front = cx.window_stack().and_then(|all| all.first().copied());
+    let window = in_front.or_else(|| cx.windows().first().copied());
+    if let Some(window) = window {
+        let _ = window.update(cx, |_, window, _| window.activate_window());
+    }
+}
+
 impl Focusable for Shell {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -175,7 +200,19 @@ impl Shell {
         };
         let build =
             move |window: &mut Window, cx: &mut App| cx.new(|cx| Self::new(at, kept, window, cx));
-        gpui_kit::open_window(options, cx, build).detach_and_log_err(cx);
+        let is_main = at.is_none();
+        let opened = gpui_kit::open_window(options, cx, build);
+        if is_main {
+            cx.set_global(Opening);
+        }
+        cx.spawn(async move |cx| {
+            let opened = opened.await;
+            if is_main {
+                cx.update(|cx| cx.remove_global::<Opening>());
+            }
+            opened.map(drop)
+        })
+        .detach_and_log_err(cx);
     }
 
     fn new(

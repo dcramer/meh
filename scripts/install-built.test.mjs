@@ -96,7 +96,7 @@ test("the Windows installer runs from Windows' own disk, without questions", asy
 test("a Windows app that stays open is said to be in the way", async () => {
   const { ok, said } = await onWindows("exit 2");
   assert.ok(!ok);
-  assert.match(said, /still open on Windows, close it/);
+  assert.match(said, /still open on Windows, quit it/);
   assert.doesNotMatch(said, /Start menu/);
 });
 

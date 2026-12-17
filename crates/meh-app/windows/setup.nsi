@@ -46,7 +46,7 @@ UninstPage instfiles
     Sleep 500
     Goto again
   ask:
-    MessageBox MB_RETRYCANCEL|MB_ICONINFORMATION "Close meh first. Your threads keep running." /SD IDCANCEL IDRETRY again
+    MessageBox MB_RETRYCANCEL|MB_ICONINFORMATION "Quit meh first. If its window is closed, it's in the tray. Your threads keep running." /SD IDCANCEL IDRETRY again
     SetErrorLevel 2
     Quit
   closed:

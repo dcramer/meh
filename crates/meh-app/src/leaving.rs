@@ -4,7 +4,7 @@ use crate::{
     motion,
     names::Named as _,
     over::{Over, centred},
-    shell::Shell,
+    shell::{Shell, come_back},
     ui::{self, Weight},
 };
 use gpui_kit::*;
@@ -35,19 +35,23 @@ impl Leaving {
 pub fn quit(cx: &mut App) {
     let hub = hub(cx);
     let leaves = hub.update(cx, |hub, cx| hub.leave(Leaving::Quit, cx));
-    if leaves {
-        return;
-    }
-    match cx.active_window().or_else(|| cx.windows().first().copied()) {
-        Some(window) => {
-            let _ = window.update(cx, |_, window, _| window.activate_window());
-        }
-        None => Shell::open(None, cx),
+    if !leaves {
+        come_back(None, cx);
     }
 }
 
+#[cfg(target_os = "macos")]
+fn stays_without_windows(_: &App) -> bool {
+    true
+}
+
+#[cfg(not(target_os = "macos"))]
+fn stays_without_windows(cx: &App) -> bool {
+    crate::tray::is_there(cx)
+}
+
 pub fn may_close(cx: &mut App) -> bool {
-    let quits = cfg!(not(target_os = "macos")) && cx.windows().len() == 1;
+    let quits = cx.windows().len() == 1 && !stays_without_windows(cx);
     let hub = hub(cx);
     !quits || !hub.update(cx, |hub, cx| hub.wait_to_leave(Leaving::Quit, cx))
 }
