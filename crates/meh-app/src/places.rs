@@ -87,10 +87,6 @@ impl Places {
         kept.dropped = Some((key.into(), pointer.y.into(), Instant::now()));
     }
 
-    pub fn became(&self, key: &str, new: impl Into<SharedString>) {
-        self.0.borrow_mut().became(key, new.into());
-    }
-
     fn join(&self, key: &SharedString, label: bool, element: Div, cx: &App) -> AnyElement {
         let length = motion::paced(motion::USUAL, cx);
         if self.0.borrow_mut().join(key, label, length) {
@@ -118,15 +114,6 @@ impl Kept {
         self.compared = false;
         let there: HashSet<_> = self.before.iter().map(|name| &name.key).collect();
         self.rows.retain(|key, _| there.contains(key));
-    }
-
-    fn became(&mut self, key: &str, new: SharedString) {
-        if let Some(place) = self.rows.remove(key) {
-            self.rows.insert(new.clone(), place);
-        }
-        for name in self.order.iter_mut().filter(|name| name.key == key) {
-            name.key = new.clone();
-        }
     }
 
     fn join(&mut self, key: &SharedString, label: bool, length: Duration) -> bool {
@@ -402,15 +389,6 @@ mod tests {
         assert!(kept.join(&"b".into(), false, LENGTH));
         kept.next(start + Duration::from_millis(300));
         assert!(!kept.join(&"b".into(), false, LENGTH), "not for long");
-    }
-
-    #[test]
-    fn a_row_that_became_another_stays_where_it_is() {
-        let mut list = List::new();
-        list.draw(0, ["new", "a"]);
-        list.kept.became("new", "b".into());
-        assert_eq!(list.draw(10, ["b", "a"]), [None; 2]);
-        assert!(list.kept.rows["b"].came.is_none(), "it doesn't arrive");
     }
 
     #[test]

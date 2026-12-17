@@ -1,11 +1,11 @@
-use crate::engraving::{DAY, Engraving, LONG_RAY, NIGHT, Sky};
+use crate::engraving::{DAY, Engraving, LARGE, LONG_RAY, NIGHT, Sky};
 use gpui_kit::*;
 use meh_client::sky;
 use std::time::{Duration, Instant};
 
 const ROOM_FOR_WORD_AND_BUTTON: Pixels = px(172.);
 const WEBSITE_FRAMES_PER_SECOND: f32 = 60.;
-const BORED_AFTER: Duration = Duration::from_millis(1600);
+pub const BORED_AFTER: Duration = Duration::from_millis(1600);
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Eyes {
@@ -17,26 +17,38 @@ const AHEAD: Eyes = Eyes {
     gaze: [0., 0.01],
     lids_open: 0.,
 };
-const BORED: Eyes = Eyes {
+pub const BORED: Eyes = Eyes {
     gaze: [0., 0.014],
     lids_open: -0.12,
 };
 
+pub fn part_of_the_way(each_frame: f32, took: Duration) -> f32 {
+    let frames = took.as_secs_f32().min(0.1) * WEBSITE_FRAMES_PER_SECOND;
+    1. - (1. - each_frame).powf(frames)
+}
+
 impl Eyes {
-    fn towards(self, target: Self, took: Duration) -> Option<Self> {
+    pub fn looking_at([x, y]: [f32; 2], radius: f32) -> Self {
+        let far = x.hypot(y).max(1.);
+        let much = (far / radius).min(1.) / far;
+        Self {
+            gaze: [x * much * 0.075, 0.012 + y * much * 0.03],
+            lids_open: 0.32,
+        }
+    }
+
+    pub fn towards(self, target: Self, took: Duration) -> Option<Self> {
         let [x, y] = [target.gaze[0] - self.gaze[0], target.gaze[1] - self.gaze[1]];
         let lids = target.lids_open - self.lids_open;
         if x.abs() + y.abs() + lids.abs() < 0.0015 {
             return None;
         }
-        let frames = took.as_secs_f32().min(0.1) * WEBSITE_FRAMES_PER_SECOND;
-        let share = |each: f32| 1. - (1. - each).powf(frames);
         Some(Self {
             gaze: [
-                self.gaze[0] + x * share(0.045),
-                self.gaze[1] + y * share(0.045),
+                self.gaze[0] + x * part_of_the_way(0.045, took),
+                self.gaze[1] + y * part_of_the_way(0.045, took),
             ],
-            lids_open: self.lids_open + lids * share(0.05),
+            lids_open: self.lids_open + lids * part_of_the_way(0.05, took),
         })
     }
 }
@@ -125,16 +137,11 @@ impl Face {
         let Some(drawn) = self.drawn.as_ref().filter(|_| !cx.reduce_motion()) else {
             return;
         };
-        let [x, y] = [
+        let from_center = [
             f32::from(pointer.x) - drawn.center[0],
             f32::from(pointer.y) - drawn.center[1],
         ];
-        let far = x.hypot(y).max(1.);
-        let much = (far / drawn.radius).min(1.) / far;
-        self.target = Eyes {
-            gaze: [x * much * 0.075, 0.012 + y * much * 0.03],
-            lids_open: 0.32,
-        };
+        self.target = Eyes::looking_at(from_center, drawn.radius);
         self.getting_bored = cx.spawn(async |face, cx| {
             cx.background_executor().timer(BORED_AFTER).await;
             let _ = face.update(cx, |face, cx| {
@@ -171,7 +178,8 @@ impl Face {
                 self.sky(),
                 center,
                 radius.into(),
-                sky_bounds,
+                LARGE,
+                Some(sky_bounds),
             )
         });
         drawn.redraw_eyes(self.eyes);

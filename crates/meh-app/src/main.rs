@@ -27,6 +27,7 @@ mod names;
 mod over;
 mod page;
 mod panel;
+mod peek;
 mod pickers;
 mod places;
 mod preview;

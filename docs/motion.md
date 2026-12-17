@@ -6,6 +6,7 @@ this is when to use which.
 | | |
 | --- | --- |
 | `crates/meh-app/src/motion.rs` | The app's pieces |
+| `crates/meh-app/src/peek.rs` | The moon or sun on a new thread |
 | `crates/meh-app/src/places.rs` | Rows that change places in a list |
 | `web/conversation/src/motion.ts`, `style.css` | The conversation page's |
 | `crates/meh-client/src/pleasantries.rs` | Every greeting and quiet-moment line |
@@ -46,6 +47,10 @@ have a copy of the numbers, and a test fails if they differ.
 - **Only news moves.** Coming back to a screen isn't news, so nothing moves the first time
   you see it. In the app, `News::of` remembers what you've seen: give it a lasting key and
   what it shows now, and it answers only when that changed.
+- **The moon and the sun are the exception.** On a new thread, one of them looks over the edge of the
+  message box. It follows the pointer, reads along and falls asleep, and none of that is news. It's
+  the only thing that moves for company, on the one screen where nothing is going on yet, and it
+  has nothing to say. Don't add a second.
 - **IDs last.** An ID made from what's shown is a new thing at each change, and starts over
   instead of moving on. A menu is the opposite: it gets a new ID each time it opens.
 - **The one that moved goes on top.** When a list's order changes, every row slides from

@@ -10,11 +10,33 @@ const LINES_PER_RADIUS: f32 = 84.;
 pub const LONG_RAY: f32 = 1.5;
 const WAVY_RAY: f32 = 1.4;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Sky {
     pub ground: Rgba,
     pub ink: Rgba,
 }
+
+impl Sky {
+    fn is_dark(self) -> bool {
+        let brightness = |colour: Rgba| colour.r + colour.g + colour.b;
+        brightness(self.ground) < brightness(self.ink)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Grain {
+    line_gap: f32,
+    dot_gap: f32,
+}
+
+pub const LARGE: Grain = Grain {
+    line_gap: 3.6,
+    dot_gap: 2.5,
+};
+pub const SMALL: Grain = Grain {
+    line_gap: 2.6,
+    dot_gap: 1.6,
+};
 
 pub const NIGHT: Sky = Sky {
     ground: hex(0x191a1d),
@@ -64,7 +86,7 @@ impl Line {
 
 pub struct Engraving {
     pub is_moon: bool,
-    sky: Sky,
+    pub sky: Sky,
     pub center: [f32; 2],
     pub radius: f32,
     line_gap: f32,
@@ -81,9 +103,10 @@ impl Engraving {
         sky: Sky,
         center: [f32; 2],
         radius: f32,
-        sky_bounds: Bounds<Pixels>,
+        grain: Grain,
+        stars_over: Option<Bounds<Pixels>>,
     ) -> Self {
-        let line_gap = (radius / LINES_PER_RADIUS).max(3.6);
+        let line_gap = (radius / LINES_PER_RADIUS).max(grain.line_gap);
         let face = Face {
             is_moon,
             lids_open: 0.,
@@ -93,9 +116,9 @@ impl Engraving {
         while y < radius {
             let v = y / radius;
             let half = radius * (1. - v * v).max(0.).sqrt();
-            let count = (2. * half / 2.5) as usize;
+            let count = (2. * half / grain.dot_gap) as usize;
             let dot = |at: usize| {
-                let u = (at as f32 * 2.5 - half) / radius;
+                let u = (at as f32 * grain.dot_gap - half) / radius;
                 Dot {
                     u,
                     tone: face.tone(u, v),
@@ -124,7 +147,7 @@ impl Engraving {
 
         let mut behind_eyes = Pen::new(center);
         if is_moon {
-            for Star { x, y, size } in STARS {
+            for (sky_bounds, Star { x, y, size }) in stars_over.into_iter().flat_map(each_star) {
                 let [x, y] = [
                     f32::from(sky_bounds.left() + sky_bounds.size.width * x) - center[0],
                     f32::from(sky_bounds.top() + sky_bounds.size.height * y) - center[1],
@@ -156,7 +179,7 @@ impl Engraving {
     }
 
     fn dark(&self) -> Rgba {
-        if self.is_moon {
+        if self.sky.is_dark() {
             self.sky.ground
         } else {
             self.sky.ink
@@ -164,7 +187,7 @@ impl Engraving {
     }
 
     fn light(&self) -> Rgba {
-        if self.is_moon {
+        if self.sky.is_dark() {
             self.sky.ink
         } else {
             self.sky.ground
@@ -207,7 +230,7 @@ impl Engraving {
                 bottom.clear();
             };
             for dot in dots {
-                let weight = if self.is_moon {
+                let weight = if self.sky.is_dark() {
                     (dot.tone.brightness * 1.16 - 0.1).max(0.).powf(1.25)
                 } else {
                     ((1. - dot.tone.brightness) * 1.5 - 0.06).max(0.).powf(0.85)
@@ -336,6 +359,10 @@ impl EyeOpening {
         };
         (0..=8).map(on).filter(open).collect()
     }
+}
+
+fn each_star(over: Bounds<Pixels>) -> impl Iterator<Item = (Bounds<Pixels>, Star)> {
+    STARS.into_iter().map(move |star| (over, star))
 }
 
 fn circle([x, y]: [f32; 2], radius: f32) -> Vec<[f32; 2]> {

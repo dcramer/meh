@@ -130,6 +130,7 @@ function furnish({ agents, look, wsl, size: [width, height] }) {
 
 const environment = (display) => ({
   PATH: [join(base, 'bin'), dirname(process.execPath), process.env.PATH].join(delimiter),
+  ...(process.env.TZ && { TZ: process.env.TZ }),
   HOME: home,
   LANG: 'C.UTF-8',
   XDG_RUNTIME_DIR: join(base, 'run'),

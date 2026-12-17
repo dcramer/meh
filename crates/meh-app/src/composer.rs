@@ -1,7 +1,8 @@
 use crate::{
-    look::look,
+    look::{SLAB, look},
     names::{self, Named as _},
     over::{Kind, then},
+    peek,
     shell::{At, Shell, agent_name, sentence},
     ui::{self, Weight, shortcut},
 };
@@ -13,7 +14,9 @@ use gpui_kit::{
 };
 use meh_client::{
     compose::{self, Start},
-    limits, prefs,
+    limits,
+    pleasantries::{Moment, say},
+    prefs,
     sending::{self, is_starting},
     sidebar,
     words::{self, Room},
@@ -32,6 +35,7 @@ use std::{collections::BTreeSet, path::PathBuf};
 
 const MOST_BYTES: u64 = 20 * 1024 * 1024;
 const LONG_PASTE: usize = 2_000;
+const MOST_ROWS: usize = 14;
 
 pub struct Attached {
     name: String,
@@ -52,7 +56,7 @@ impl Composer {
     pub fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
         let field = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .auto_grow(1, 14)
+                .auto_grow(1, MOST_ROWS)
                 .submit_on_enter(true)
         });
         cx.subscribe_in(
@@ -83,10 +87,6 @@ impl Composer {
     }
 }
 
-fn new_row(project: ProjectId) -> String {
-    format!("new-{project}")
-}
-
 fn draft_key(at: At) -> Option<String> {
     match at {
         At::Thread(thread) => Some(thread.to_string()),
@@ -101,6 +101,9 @@ impl Shell {
             return;
         };
         let text = self.composer.field.read(cx).value().to_string();
+        if let Some(peek) = self.peek.as_ref().filter(|_| !text.is_empty()) {
+            peek.update(cx, |peek, cx| peek.read_along(cx));
+        }
         self.hub.update(cx, |hub, cx| {
             hub.remember(cx, |prefs| {
                 if text.trim().is_empty() {
@@ -125,7 +128,9 @@ impl Shell {
             let last = hub.prefs.last_place.get(&project);
             self.composer.start = Start::usual(&hub.index, project, last);
         }
+        let fewest_rows = if matches!(self.at, At::New(_)) { 3 } else { 1 };
         self.composer.field.update(cx, |field, cx| {
+            field.set_auto_grow(fewest_rows, MOST_ROWS, cx);
             field.set_value(draft, window, cx);
         });
         self.ask_for_models(window, cx);
@@ -493,7 +498,6 @@ impl Shell {
             }
             self.hub
                 .update(cx, |hub, _| hub.thread_starts(&start, listed));
-            self.places.became(&new_row(project), id.to_string());
             self.go(At::Thread(id), window, cx);
         }
         let asked = link.start_thread(start);
@@ -523,7 +527,6 @@ impl Shell {
             page.update(cx, |page, _| page.didnt_start(thread));
         }
         if self.at == At::Thread(thread) {
-            self.places.became(&thread.to_string(), new_row(project));
             self.go_back_to(At::New(project), window, cx);
             (self.composer.start, self.composer.choice) = (start, choice);
         }
@@ -823,42 +826,83 @@ impl Shell {
             .on_drop(cx.listener(|shell, paths: &ExternalPaths, window, cx| {
                 shell.attach_files(paths.paths().to_vec(), window, cx);
             }));
+        let notice = notice.map(|words| {
+            div()
+                .relative()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .w_full()
+                .max_w(widest)
+                .px(px(12.))
+                .py(px(6.))
+                .bg(look.ink)
+                .text_size(px(13.))
+                .text_color(look.quiet)
+                .child(div().min_w_0().child(words))
+                .when(offers, |line| {
+                    line.child(
+                        ui::button("pick-another", "Pick another", Weight::Quiet, cx).on_click(
+                            cx.listener(|shell, _, window, cx| {
+                                shell.open_picker(Kind::Profiles, window, cx)
+                            }),
+                        ),
+                    )
+                })
+                .child(self.holes.record())
+        });
+        let is_new = matches!(self.at, At::New(_));
         div()
             .flex()
-            .flex_none()
             .flex_col()
             .items_center()
+            .min_h_0()
+            .when(!is_new, |area| area.flex_none())
             .w_full()
             .px(margin)
             .pb(margin)
             .when(!joined, |area| area.pt(px(4.)))
-            .children(notice.map(|words| {
-                div()
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .w_full()
-                    .max_w(widest)
-                    .px(px(12.))
-                    .py(px(6.))
-                    .bg(look.ink)
-                    .text_size(px(13.))
-                    .text_color(look.quiet)
-                    .child(div().min_w_0().child(words))
-                    .when(offers, |line| {
-                        line.child(
-                            ui::button("pick-another", "Pick another", Weight::Quiet, cx).on_click(
-                                cx.listener(|shell, _, window, cx| {
-                                    shell.open_picker(Kind::Profiles, window, cx)
-                                }),
-                            ),
-                        )
-                    })
-                    .child(self.holes.record())
-            }))
-            .child(box_)
+            .map(|area| {
+                if is_new {
+                    area.child(self.render_greeting(notice).max_w(widest).px(bleed))
+                } else {
+                    area.children(notice)
+                }
+            })
+            .child(box_.flex_none())
             .into_any_element()
+    }
+
+    fn render_greeting(&self, notice: Option<Div>) -> Div {
+        let words_need = if notice.is_some() { 400. } else { 240. };
+        let has_room_to_peek = self.room.get() >= px(peek::WIDTH + words_need);
+        let peek = self.peek.clone().filter(|_| has_room_to_peek);
+        div()
+            .flex()
+            .items_end()
+            .gap(px(12.))
+            .w_full()
+            .min_h_0()
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .pb(px(16.))
+                    .child(
+                        div()
+                            .font_family(SLAB)
+                            .font_weight(FontWeight::EXTRA_BOLD)
+                            .text_size(px(32.))
+                            .line_height(relative(1.15))
+                            .child(say(Moment::NewThread, meh_client::now_ms())),
+                    )
+                    .children(notice.map(|notice| notice.px(px(0.)).py(px(0.)))),
+            )
+            .children(peek)
     }
 
     fn render_attached(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

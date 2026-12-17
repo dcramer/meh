@@ -77,6 +77,7 @@ been called done got it wrong.
 | Tall | `--size 1500x1300` | Is everything stuck at the top, with nothing below? |
 | Small | `--size 700x560` | Is anything cut off or on top of something else? |
 | Light and dark | `--look light` | Can you read it all? |
+| By day and at night | `TZ=Asia/Tokyo ./dev look start`, or another place where it's that time | Does the sun fit where the moon did? |
 | Empty, full and long | first thread, several, `long` | Does it still line up? |
 | Running, failed, waiting for you | `slow`, `fail`, any message | Can you tell which is which? |
 | Closed and opened again | `reopen` | Are you back where you were? |

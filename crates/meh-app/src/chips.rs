@@ -135,6 +135,10 @@ impl Shell {
                 .map(|(choice, profile)| say(choice, self.models_of(*profile)))
         };
         let model = said(words::choice);
+        let project = match self.at {
+            At::New(project) => Some(meh_client::project_name(&hub.index, project)),
+            _ => None,
+        };
 
         if fit == Fit::One {
             let lead = profile.map_or(Lead::None, |(_, profile)| Lead::Agent(profile.harness));
@@ -146,8 +150,11 @@ impl Shell {
                     "Sign in to an agent".into()
                 }
             });
+            let words = [project.clone(), Some(words)];
+            let words = words.into_iter().flatten().collect::<Vec<_>>().join(", ");
             let mut chip = Chip::new("choices", lead, words).opens(Kind::Choices);
             let known = [
+                project,
                 profile.map(|(_, profile)| profile.name.clone()),
                 limit.words.clone(),
                 model,
@@ -161,8 +168,7 @@ impl Shell {
         }
 
         let mut chips = vec![];
-        if let At::New(project) = self.at {
-            let name = meh_client::project_name(&hub.index, project);
+        if let Some(name) = project {
             chips.push(Chip::new("project", Lead::Icon("folder"), name).opens(Kind::Projects));
         }
         let place = match (self.at, &self.composer.start.on) {

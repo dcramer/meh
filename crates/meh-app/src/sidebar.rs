@@ -144,7 +144,7 @@ impl Shell {
             .any(|section| section.group == Group::Pinned);
         let empty = hub.index.state.projects.is_empty() && hub.status == Status::Online;
         let ready = matches!(hub.updates.standing, Standing::Ready(_));
-        let new = matches!(self.at, At::New(_)) && empty;
+        let new = matches!(self.at, At::New(_)) && !self.shows_trouble;
         let mut list = div()
             .id("threads")
             .role(Role::Navigation)
@@ -314,24 +314,9 @@ impl Shell {
                 )
             });
         let archived = section.archived;
-        let new = !self.shows_trouble && project.is_some_and(|it| self.at == At::New(it));
         div()
             .id(SharedString::from(format!("rows-{id}")))
             .child(self.places.label(format!("name-{id}"), name, cx))
-            .when(new, |rows| {
-                let row = div().child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .h(px(32.))
-                        .pl(px(29.))
-                        .rounded(px(6.))
-                        .bg(look.pick)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("New thread"),
-                );
-                rows.child(self.places.row(format!("new-{id}"), row, look.rail, cx))
-            })
             .children(
                 section
                     .rows

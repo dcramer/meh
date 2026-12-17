@@ -12,6 +12,7 @@ use crate::{
     over::{Kind, Over, Toast},
     page::{self, PageEvent, Said, Waiting},
     panel::{Region, Side},
+    peek::Peek,
     places::Places,
     settings::Fields,
     setup::{Settling, Setup},
@@ -37,6 +38,7 @@ use meh_proto::{
 use serde_json::json;
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
 
+const SPACE_BELOW_TO_ABOVE: f32 = 1.4;
 const PAUSE: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +83,7 @@ pub struct Shell {
     back: Vec<At>,
     forward: Vec<At>,
     pub composer: Composer,
+    pub peek: Option<Entity<Peek>>,
     pub over: Option<Over>,
     pub opened: usize,
     pub news: News,
@@ -232,6 +235,7 @@ impl Shell {
             back: vec![],
             forward: vec![],
             composer,
+            peek: None,
             over: None,
             opened: 0,
             news: News::default(),
@@ -499,6 +503,7 @@ impl Shell {
 
     fn arrive(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
         self.at = at;
+        self.peek = matches!(at, At::New(_)).then(|| cx.new(Peek::new));
         self.shows_trouble = false;
         self.over = None;
         let project = self.current_project(cx);
@@ -1160,38 +1165,6 @@ impl Shell {
             .into_any_element()
     }
 
-    fn render_new(&self, project: ProjectId, cx: &mut Context<Self>) -> AnyElement {
-        let name = meh_client::project_name(&self.hub.read(cx).index, project);
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_end()
-            .overflow_hidden()
-            .child(
-                div()
-                    .w_full()
-                    .px(self.margin())
-                    .max_w(px(700.) + self.margin() * 2.)
-                    .flex_none()
-                    .pb(px(20.))
-                    .child(heading("New thread"))
-                    .child(
-                        ui::quiet(
-                            format!(
-                                "{} Ask for a change, a fix or a question about {name}. Each thread gets its own worktree.",
-                                say(Moment::NewThread, meh_client::now_ms())
-                            ),
-                            cx,
-                        )
-                        .pt(px(6.))
-                        .line_height(relative(1.5)),
-                    ),
-            )
-            .into_any_element()
-    }
-
     fn render_unreachable(&self, why: &str, cx: &mut Context<Self>) -> AnyElement {
         let hub = self.hub.read(cx);
         let own = own_name();
@@ -1300,12 +1273,13 @@ impl Shell {
         let (content, composer) = match self.at {
             _ if refused || self.shows_trouble => (self.render_nothing(cx), false),
             At::Thread(thread) => (self.render_thread(thread, cx), true),
-            At::New(project) => (self.render_new(project, cx), true),
+            At::New(_) => (div().into_any_element(), true),
             At::Licenses => (self.render_licenses(), false),
             _ if self.at.page().is_some() => (self.render_settings(window, cx), false),
             _ => (self.render_nothing(cx), false),
         };
         let room = self.room.clone();
+        let is_centred = composer && matches!(self.at, At::New(_));
         div()
             .flex_1()
             .min_w_0()
@@ -1341,7 +1315,10 @@ impl Shell {
                         let under = self.under.clone();
                         main.child(
                             div()
-                                .flex_none()
+                                .flex()
+                                .flex_col()
+                                .min_h_0()
+                                .when(!is_centred, |bottom| bottom.flex_none())
                                 .w_full()
                                 .when(floats, |over| over.absolute().left_0().bottom_0())
                                 .child(
@@ -1360,6 +1337,9 @@ impl Shell {
                                 )
                                 .child(composer),
                         )
+                    })
+                    .when(is_centred, |main| {
+                        main.child(div().flex_grow(SPACE_BELOW_TO_ABOVE).flex_basis(px(0.)))
                     }),
             )
             .into_any_element()
