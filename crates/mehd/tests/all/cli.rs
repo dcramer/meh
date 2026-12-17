@@ -130,8 +130,12 @@ impl Place {
     }
 
     fn start(&mut self) {
+        self.start_with(&[]);
+    }
+
+    fn start_with(&mut self, more: &[(&str, &str)]) {
         let log = std::fs::File::create(self.folder.join("mehd.log")).unwrap();
-        let mut command = self.command("mehd", &[]);
+        let mut command = self.command("mehd", more);
         self.running = Some(command.stdout(Stdio::null()).stderr(log).spawn().unwrap());
     }
 
@@ -328,6 +332,34 @@ fn meh_alone_never_starts_or_makes_anything() {
         "error: this device isn't set up\n  Try: meh setup gateway, or meh setup join <address>\n"
     );
     assert!(!place.folder.join("home/.meh").exists());
+}
+
+#[tokio::test]
+async fn a_throwaway_mehd_has_a_pretend_name_and_only_this_computer_reaches_it() {
+    for (more, name) in [
+        (vec![("MEH_PRETEND", "atlas")], "atlas"),
+        (
+            vec![("MEH_PRETEND", "desk"), ("WSL_DISTRO_NAME", "Ubuntu")],
+            "Ubuntu on desk",
+        ),
+    ] {
+        let mut place = Place::new();
+        place.start_with(&more);
+        let file = place.folder.join("home/.meh/meh.json");
+        place.until("meh status", |_| file.exists()).await;
+        place.stop();
+        let mut settings: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(settings["name"], name);
+
+        settings["role"] = json!({"role": "gateway", "listen": [], "port": place.port});
+        std::fs::write(&file, settings.to_string()).unwrap();
+        place.start_with(&more);
+        let said = place
+            .until("meh status", |said| said.out.contains("Listening"))
+            .await;
+        let only = format!("Listening on 127.0.0.1:{}.", place.port);
+        assert!(said.out.lines().any(|line| line == only), "{}", said.out);
+    }
 }
 
 #[test]

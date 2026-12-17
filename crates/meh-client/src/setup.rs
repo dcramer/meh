@@ -54,10 +54,13 @@ pub fn port_of(link: &str) -> u16 {
 }
 
 pub fn own_name() -> String {
-    let named = ["/etc/hostname", "/proc/sys/kernel/hostname"]
-        .iter()
-        .find_map(|path| std::fs::read_to_string(path).ok());
-    let named = named
+    let read = || {
+        ["/etc/hostname", "/proc/sys/kernel/hostname"]
+            .iter()
+            .find_map(|path| std::fs::read_to_string(path).ok())
+    };
+    let named = meh_link::pretend::name()
+        .or_else(read)
         .or_else(|| std::env::var("COMPUTERNAME").ok())
         .or_else(|| {
             let mut hostname = std::process::Command::new("hostname");
