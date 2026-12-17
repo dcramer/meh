@@ -151,13 +151,14 @@ test("Claude Code's own prompt stays as it is, in threads and for titles", async
   assert.deepEqual(thread.systemPrompt, itsOwn);
   const title = await given({}, { claude, prompt: 'p', system: 'Be brief.' }, 'ask');
   assert.deepEqual(title.systemPrompt, itsOwn);
+  assert.deepEqual([title.tools, title.permissionMode], [undefined, 'dontAsk']);
 });
 
 test('an option nobody checked against the terms is refused', () => {
   const source = readFileSync(new URL('claude.mjs', import.meta.url), 'utf8');
   assert.equal(source.match(/\bquery\(/g).length, 1, 'only claudeCode() starts it');
   const [, listed] = /MAY_SET = new Set\(\[(.*?)\]\)/s.exec(source);
-  for (const option of ['systemPrompt', 'extraArgs', 'agent', 'agents', 'planModeInstructions']) {
+  for (const option of ['systemPrompt', 'tools', 'extraArgs', 'agent', 'agents', 'planModeInstructions']) {
     assert.equal(listed.includes(`'${option}'`), false, option);
   }
 });

@@ -162,7 +162,6 @@ const MAY_SET = new Set([
   'stderr',
   'strictMcpConfig',
   'title',
-  'tools',
 ]);
 const ITS_OWN_PROMPT = { type: 'preset', preset: 'claude_code' };
 
@@ -308,7 +307,7 @@ const methods = {
         pathToClaudeCodeExecutable: sign_in.claude.path,
         env: { ...environment(sign_in), ...env },
         model: 'haiku',
-        tools: [],
+        permissionMode: 'dontAsk',
         mcpServers: {},
         settingSources: sign_in.as_it_is ? ['user'] : [],
         settings: { ...quiet, ...settings },

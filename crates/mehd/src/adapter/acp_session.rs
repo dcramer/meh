@@ -245,10 +245,6 @@ fn session_id(opened: &Value) -> Result<String> {
     id.ok_or(SessionError::Unexpected("session/new"))
 }
 
-fn with_mehs_tools_at_hand() -> Value {
-    json!({"antigravity": {"eagerMcpServers": ["meh"]}})
-}
-
 pub async fn ask_once(
     peer: &Peer,
     mut incoming: mpsc::UnboundedReceiver<Incoming>,
@@ -333,7 +329,6 @@ impl Session {
         let mut asked = json!({
             "cwd": options.folder,
             "mcpServers": options.servers,
-            "_meta": with_mehs_tools_at_hand(),
         });
         let (mut opened, id) = match options.resume {
             Some(id) => {
@@ -746,15 +741,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_new_thread_gets_mehs_tools_and_your_model_and_nothing_in_its_prompt() {
+    async fn a_new_thread_gets_mehs_server_and_your_model_and_nothing_more() {
         let (mut agy, reader, writer) = wires();
         let start = Session::start(reader, writer, options(None, choice("pro", Some("high"))));
         let agys = async {
             let new = agy.opens().await;
             assert_eq!(new["params"]["cwd"], "/work/api");
             assert_eq!(new["params"]["mcpServers"], json!([{"name": "meh"}]));
-            let only_tools = json!({"antigravity": {"eagerMcpServers": ["meh"]}});
-            assert_eq!(new["params"]["_meta"], only_tools);
+            assert_eq!(new["params"].as_object().unwrap().len(), 2);
             let set = agy.hears("session/set_config_option").await;
             assert_eq!(set["params"]["configId"], "model");
             assert_eq!(set["params"]["value"], "pro");

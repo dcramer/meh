@@ -4,6 +4,17 @@ meh runs other companies' agents with people's own accounts. This is what their 
 it, and what makes sure. Read it before changing anything in `crates/mehd/src/adapter`, `crates/mehd/src/install`
 or `agents/claude.mjs`. It's our reading, not legal advice. Checked on 17 December 2026.
 
+## The short answer
+
+| | Allows | Doesn't allow | Expects |
+| --- | --- | --- | --- |
+| **Anthropic** | Running the unmodified Claude Code from another product. A person signing in to it with their own subscription. Settings, hooks and MCP servers are documented for that | Changing the program. Taking away a way to sign in. Passing on or storing a Claude sign-in. Paying for or reselling someone's use | API keys from products. "Ordinary, individual usage" of a plan. Approval before a product built on the Agent SDK offers claude.ai login. **meh isn't clearly fine here,** see [Open](#open) |
+| **OpenAI** | Building on `codex app-server`, "a deep integration inside your own product". Using a ChatGPT plan from an open-source app, through "Sign in with ChatGPT" | Getting around limits by switching or splitting accounts. Using one person's plan for another's work | The app says who it is, in `clientInfo`. The plan is only used by the app it was connected to |
+| **Google** | Running the unmodified `agy` through ACP, with MCP servers, hooks and plugins. It says so in as many words | Using its sign-in outside `agy`. Changing or bypassing it. Using it as a plain model behind another agent | One person per account |
+
+None of them says anything about system prompts or lists of tools. Those we leave alone because of the
+[cache](#the-cache).
+
 ## Our rules
 
 Some are stricter than the terms, so nobody has to argue about where the line is.
@@ -12,7 +23,8 @@ Some are stricter than the terms, so nobody has to argue about where the line is
 | --- | --- |
 | **The program is the maker's own.** meh gets it from them, checks their checksum, and never writes to it | `install/npm.rs`, `install/google.rs`. Nothing checks it again after that |
 | **Its prompt is its own.** meh adds nothing to it and replaces nothing, for threads or for titles | The lists below, and a look at what the real programs send |
-| **Only documented ways in.** The Agent SDK, `codex app-server` and `agy acp`, with options on a list | The lists below |
+| **Its list of tools is its own.** An MCP server and hooks are all meh brings. Where a program puts an MCP server's tools is up to it | The same |
+| **Only supported ways in.** The Agent SDK, `codex app-server` and `agy acp`, with options on a list | The lists below. Environment variables aren't on them |
 | **Signing in is the maker's own flow.** meh runs their command, or OpenAI's "Sign in with ChatGPT". It never reads Claude's or Google's sign-in | `Agents::sign_in`. Nothing at runtime |
 | **One person's account does that person's work.** No sharing, and no switching accounts to get past a limit. A thread keeps its profile and pauses | A thread's profile can't change |
 | **The agent says it's run by meh.** Codex and Antigravity get `clientInfo`, and Claude Code says it's run through the Agent SDK | `initialize` in both adapters |
@@ -25,7 +37,7 @@ here, not something that slips in.
 | | List | Refuses |
 | --- | --- | --- |
 | **Codex** | `CODEX` and `CODEX_SETTINGS` in `adapter/terms.rs` | Any other method, field or `-c` setting, such as `developerInstructions`, `baseInstructions` or `model_instructions_file` |
-| **Antigravity** | `ANTIGRAVITY` in `adapter/terms.rs` | Any other method or field, such as `_meta.antigravity.systemPrompt` |
+| **Antigravity** | `ANTIGRAVITY` in `adapter/terms.rs` | Any other method or field, such as `_meta`, which can change its prompt and which tools it lists |
 | **Claude Code** | `MAY_SET` in `agents/claude.mjs` | Any other option. `claudeCode()` is the only way to start it, and always asks for its own prompt |
 
 Before adding to a list: find the option in the maker's documentation, and check it against the terms below.
@@ -35,10 +47,31 @@ changing an adapter. They need `npm ci` in `agents/`:
 
 ```bash
 cargo nextest run --locked -p mehd --test all --run-ignored only -E \
-  'test(=claude::claude_code_keeps_its_own_prompt) or test(/^codex::/)'
+  'test(=claude::claude_code_keeps_its_own_prompt_and_tools) or test(/^codex::/)'
 ```
 
-Codex's prompt is compared with the one OpenAI publishes for that model. Nothing like it runs for Antigravity.
+Claude Code is compared with itself, run without meh. Codex's prompt is compared with the one OpenAI publishes for that
+model. Nothing like it runs for Antigravity.
+
+### The cache
+
+A maker keeps the start of each request ready, so it doesn't have to read it again on every turn. It holds the
+tools, then the system prompt, then the conversation, and a change to one throws away
+[everything after it](https://code.claude.com/docs/en/prompt-caching). That's slower, uses up a plan faster and
+costs the maker more. So a thread starts with exactly what the program sends without meh, and that never changes on
+the way.
+
+- **Claude Code:** its tools and its prompt are the same, byte for byte, as when it's run by itself. meh turns four of
+  its tools off, and adds its own. Neither shows up there, because of
+  [tool search](https://code.claude.com/docs/en/prompt-caching#denying-an-entire-tool). Without that, as on some
+  older cloud models or with it turned off, they would, but from the first turn on.
+- **Codex:** its prompt is the one OpenAI publishes. meh's tools come after its own, and stay the same for the
+  whole thread.
+- **Antigravity:** gets meh's MCP server like any other, so it only lists the tools' names. Not measured.
+- **Titles:** go to the program as it is, with its tools, which it isn't allowed to use. They're longer for it, but start
+  the same every time.
+
+Changing a thread's model halfway starts the cache again. That's the person's choice.
 
 ### How agents learn about meh
 
@@ -67,8 +100,13 @@ From [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance
 | Developers may not "offer Claude.ai login into their own applications, or … route requests through Free, Pro, Max, or Ultra plan credentials" | **Open,** below |
 | An end user may sign in "to the unmodified Claude Code binary with their own Claude subscription" | What meh relies on |
 
-They don't mention system prompts. The Agent SDK
-[documents](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts) both adding to one and replacing it.
+The [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) forbid using a plan "through automated or non-human
+means", unless with an API key or "where we otherwise explicitly permit it". Anthropic
+[says](https://support.claude.com/en/articles/15036540) that the Agent SDK, `claude -p` and third-party apps "still draw
+from your subscription limits". So they work with a plan, but that isn't the same as a permission for meh.
+
+The Agent SDK [documents](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts) both adding to a prompt and
+replacing it. So neither counts as changing the program.
 
 ### Codex
 
@@ -112,9 +150,12 @@ Only their makers, or the person who publishes meh, can settle these. Most impor
    names need no permission.
 3. **Commercial terms.** Anthropic asks whoever runs Claude Code in a product to agree to its
    [Commercial Terms](https://www.anthropic.com/legal/commercial-terms).
-4. **Artifacts.** Claude Code [turns them off](https://code.claude.com/docs/en/artifacts#availability) by default in
-   the Agent SDK. For subscriptions, meh turns them on with `CLAUDE_CODE_ARTIFACT`, which isn't documented.
+4. **Codex's hook.** Codex wants a person to [look at a hook](https://learn.chatgpt.com/docs/hooks) before it runs. meh
+   tells it that meh's own is fine, with `hooks.state`, which isn't documented. It never does that for others. The
+   documented way, `--dangerously-bypass-hook-trust`, would let all of them run.
 5. **A Gemini API key.** [Its terms](https://aistudio.google.com/docs/terms) say, for agentic services: "You will not
    automatically bypass any requests for human confirmation." meh runs `agy` with `--dangerously-skip-permissions`,
    which is Google's own option, and says yes to what it still asks.
 6. **Titles on a ChatGPT plan.** They use a little of the plan after a turn. meh doesn't say so when you connect it.
+7. **Antigravity's switches.** `--gemini-dir` and `AGY_CLI_DISABLE_AUTO_UPDATE` aren't in Google's documentation. They
+   say where its settings are and that meh updates it.

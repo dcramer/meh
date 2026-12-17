@@ -133,10 +133,11 @@ async fn run(way: Way, repository: Value) -> Vec<Asked> {
         openai: String::new(),
         installer: Arc::new(Installer::given(folder, "node".into())),
     };
+    let claude = programs.installer.ready(Harness::ClaudeCode).unwrap().path;
     let agents = Arc::new(Agents::new(programs, meh, door));
     let profile = ProfileId::made_at(1);
     let sign_in = SignIn {
-        home: Some(account),
+        home: Some(account.clone()),
         api_key: match way {
             Way::Key(key) => Some(key.to_owned()),
             _ => None,
@@ -162,7 +163,7 @@ async fn run(way: Way, repository: Value) -> Vec<Asked> {
             model: "sonnet".into(),
             effort: None,
         },
-        repo,
+        repo: repo.clone(),
         root: dir.join("trees"),
         from: "main".into(),
         parent: None,
@@ -184,6 +185,20 @@ async fn run(way: Way, repository: Value) -> Vec<Asked> {
     if matches!(way, Way::SetUpThere(_)) {
         let title = agents.title(profile, "<asked>\nGo\n</asked>").await;
         assert_eq!(title.unwrap(), "Done.");
+        let said = json!({"type": "user", "parent_tool_use_id": null,
+            "message": {"role": "user", "content": "On its own"}});
+        let streamed = "printf '%s\\n' \"$1\" | \"$0\" -p --verbose --model sonnet \
+                        --input-format stream-json --output-format stream-json";
+        let alone = Command::new("sh")
+            .args(["-c", streamed])
+            .arg(claude)
+            .arg(said.to_string())
+            .env_clear()
+            .envs(std::env::vars_os().filter(|(name, _)| name == "PATH" || name == "HOME"))
+            .env("CLAUDE_CONFIG_DIR", &account)
+            .current_dir(&repo)
+            .output();
+        assert!(alone.unwrap().status.success());
     }
 
     worker.delete(thread).await.unwrap();
@@ -195,9 +210,14 @@ async fn run(way: Way, repository: Value) -> Vec<Asked> {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs `npm ci` in agents/"]
-async fn claude_code_keeps_its_own_prompt() {
+async fn claude_code_keeps_its_own_prompt_and_tools() {
     let (first, _) = INSTRUCTIONS.split_once("\n\n").unwrap();
     let heard = run(Way::SetUpThere("picked"), json!({})).await;
+    let is_alone = |asked: &Asked| asked.request["messages"].to_string().contains("On its own");
+    let (alone, heard): (Vec<_>, Vec<_>) = heard.into_iter().partition(is_alone);
+    let mut alone = alone.iter().map(|asked| &asked.request);
+    let its_work = |it: &&Value| !it["tools"].as_array().unwrap().is_empty();
+    let alone = alone.find(its_work).unwrap();
     let mut titles = 0;
     for asked in &heard {
         let system = asked.request["system"].to_string();
@@ -212,6 +232,13 @@ async fn claude_code_keeps_its_own_prompt() {
         assert_eq!(messages.contains(first), !is_title, "{messages}");
     }
     assert_eq!(titles, 1, "Claude Code doesn't name what is itself a name");
+    for asked in &heard {
+        assert_eq!(asked.request["tools"], alone["tools"]);
+        if asked.request["model"] == alone["model"] {
+            let but_its_version = |it: &Value| it["system"].as_array().unwrap()[1..].to_vec();
+            assert_eq!(but_its_version(&asked.request), but_its_version(alone));
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

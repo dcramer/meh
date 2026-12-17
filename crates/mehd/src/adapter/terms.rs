@@ -43,19 +43,8 @@ pub const ANTIGRAVITY: Rules = &[
         &["protocolVersion", "clientInfo", "clientCapabilities"],
     ),
     ("authenticate", &["methodId"]),
-    (
-        "session/new",
-        &["cwd", "mcpServers", "_meta.antigravity.eagerMcpServers"],
-    ),
-    (
-        "session/resume",
-        &[
-            "sessionId",
-            "cwd",
-            "mcpServers",
-            "_meta.antigravity.eagerMcpServers",
-        ],
-    ),
+    ("session/new", &["cwd", "mcpServers"]),
+    ("session/resume", &["sessionId", "cwd", "mcpServers"]),
     (
         "session/set_config_option",
         &["sessionId", "configId", "value"],
@@ -135,7 +124,7 @@ mod tests {
             assert_eq!(unlisted(CODEX, "thread/start", &asked), Some(expected));
         }
         let asked = json!({"_meta": {"antigravity": {"systemPrompt": {"append": "Be brief."}}}});
-        let expected = "session/new with _meta.antigravity.systemPrompt".to_owned();
+        let expected = "session/new with _meta".to_owned();
         assert_eq!(unlisted(ANTIGRAVITY, "session/new", &asked), Some(expected));
     }
 
@@ -145,8 +134,8 @@ mod tests {
         assert_eq!(found.as_deref(), Some("thread/rewrite"));
         let found = unlisted(CODEX, "turn/interrupt", &json!("t1"));
         assert_eq!(found.as_deref(), Some("turn/interrupt with "));
-        let found = unlisted(ANTIGRAVITY, "session/new", &json!({"_meta": "more"}));
-        assert_eq!(found.as_deref(), Some("session/new with _meta"));
+        let found = unlisted(CODEX, "thread/start", &json!({"config": "more"}));
+        assert_eq!(found.as_deref(), Some("thread/start with config"));
     }
 
     #[test]

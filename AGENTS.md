@@ -79,9 +79,8 @@
   `crates/meh-proto` needs `#[serde(default)]`.
 - A change to a database is a new step at the end of its `STEPS`, with a test that takes old data
   through it. Never change or remove a step that's on `main`. `crates/mehd/src/migrate.rs` runs them.
-- Agents run unmodified, with their own prompt. Never add to a system prompt or replace one. What an agent should
-  know goes in `INSTRUCTIONS` or a tool's description. An option isn't sent unless `adapter/terms.rs` or `MAY_SET`
-  in `agents/claude.mjs` lists it. Read `docs/terms.md` before you add one.
+- Run agents as their makers ship them: it keeps us within their terms, and their cache working. Never change a
+  system prompt or tool list. Tell agents things through meh's MCP server. Read `docs/terms.md` before adding an option.
 - What meh needs from another service, only the gateway asks for. Write a `Source` and hold it in a `Kept`, as
   `gateway/github.rs` and `gateway/prs.rs` do. Workers ask with an `Ask`, clients hear `News`.
 - Anything clickable in the app gets a name: `.named("Remove")`.

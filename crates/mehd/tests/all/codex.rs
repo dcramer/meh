@@ -301,7 +301,9 @@ async fn try_with(plan: bool) {
         "meh's own tools show themselves"
     );
     let catalogue = model.models.lock().unwrap().clone();
+    let first_asked = asked[0].clone();
     for asked in &asked {
+        assert_eq!(asked["tools"], first_asked["tools"], "the cache stays good");
         assert_left_alone(asked, &catalogue);
         assert!(tools(asked).to_string().contains(&told()));
     }
