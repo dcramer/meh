@@ -93,6 +93,13 @@ pub fn shown(keys: &str) -> String {
         .join(if IS_MAC { "" } else { "+" })
 }
 
+pub fn that(does: &dyn Action) -> String {
+    let all = shortcuts();
+    let mut all = all.iter();
+    let found = all.find(|shortcut| shortcut.action.partial_eq(does));
+    found.map_or_else(String::new, |shortcut| shown(shortcut.keys))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

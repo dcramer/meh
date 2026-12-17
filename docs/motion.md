@@ -10,6 +10,7 @@ this is when to use which.
 | `crates/meh-app/src/places.rs` | Rows that change places in a list |
 | `web/conversation/src/motion.ts`, `style.css` | The conversation page's |
 | `crates/meh-client/src/pleasantries.rs` | Every greeting and quiet-moment line |
+| `crates/meh-app/src/tips.rs` | The tips under a new thread's message box |
 
 ## See them
 
@@ -51,6 +52,8 @@ have a copy of the numbers, and a test fails if they differ.
   message box. It follows the pointer, reads along and falls asleep, and none of that is news. It's
   the only thing that moves for company, on the one screen where nothing is going on yet, and it
   has nothing to say. Don't add a second.
+- **A tip takes its turn.** Under the same box, another one arrives every 15 seconds. It stays put while
+  you type, and with less motion until you come back.
 - **IDs last.** An ID made from what's shown is a new thing at each change, and starts over
   instead of moving on. A menu is the opposite: it gets a new ID each time it opens.
 - **The one that moved goes on top.** When a list's order changes, every row slides from
@@ -76,3 +79,13 @@ look at it.
 The voice is dry and brief. A line is true, never cheers and never asks for attention. It
 never replaces something you need to know, so errors and questions don't get one. A test
 checks the form: whole sentences, at most 60 characters, no exclamation marks.
+
+## Adding a tip
+
+Put it in `tips.rs`, between two about something else. They go round in that order, starting anywhere.
+
+A tip is for what meh does that an agent alone doesn't: threads on other devices, tags, agents that hand
+each other work. Leave out what any agent can do, what's for scripts, and what a button on the screen says
+already. Check in the code that it's true, and change it along with what it's about. Tags and code go in
+backticks, and keys come from `keys.rs`, as they differ on a Mac. A test checks the form: whole sentences, at most 100 characters, no exclamation
+marks.
