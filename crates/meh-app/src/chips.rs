@@ -162,18 +162,16 @@ impl Shell {
             chips.push(Chip::new("project", Lead::Icon("folder"), name).opens(Kind::Projects));
         }
         let place = match (self.at, &self.composer.start.on) {
-            (At::New(project), Some(on))
-                if compose::has_choice_of_computer(&hub.index, project) =>
-            {
-                Some(compose::where_name(&hub.index, on))
-            }
-            (At::New(_), _) => None,
+            (At::New(_), Some(on)) => Some(compose::where_name(&hub.index, on)),
+            (At::New(_), None) => Some("Choose a device".to_owned()),
             _ if hub.index.workers.len() > 1 => self.worker_name(cx),
             _ => None,
         };
         if let Some(name) = place {
             let mut chip = Chip::new("where", Lead::Icon("monitor"), name);
-            chip.name = format!("Runs on {}", chip.words);
+            if started || self.composer.start.on.is_some() {
+                chip.name = format!("Runs on {}", chip.words);
+            }
             if shorter(Fit::IconForPlace) {
                 chip.words.clear();
             }

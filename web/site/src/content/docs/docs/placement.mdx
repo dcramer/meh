@@ -6,7 +6,10 @@ description: How the gateway picks a worker for a new thread, and how tags and g
 import Picking from "../../../drawings/Picking.astro";
 import Source from "../../../drawings/Source.astro";
 
-You ask for one device, for a tag, or for anywhere. The [gateway](/docs/gateway/) picks the worker
+You ask for one device, for a tag, or for anywhere, in the device menu under a new thread's message.
+**Add a device…** is there too. With only one device, the menu has no tags or anywhere to choose.
+
+The [gateway](/docs/gateway/) picks the worker
 once, when the thread starts. The thread stays there, even if a better one comes online.
 
 <Picking />

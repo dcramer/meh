@@ -200,15 +200,6 @@ pub fn computers(index: &Index, project: ProjectId, last: Option<&Where>) -> Vec
     computers
 }
 
-pub fn has_choice_of_computer(index: &Index, project: ProjectId) -> bool {
-    let could = index
-        .workers
-        .keys()
-        .filter(|id| place::runs(index, **id, project).is_ok())
-        .filter(|id| place::can_have(index, **id, project).is_ok());
-    could.count() > 1
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProjectChoice {
     pub id: ProjectId,
@@ -311,7 +302,11 @@ pub fn places(index: &Index, project: ProjectId, last: Option<&Where>) -> [Vec<P
             .or_else(|| (!computer.online).then(|| "Offline".to_owned()));
         place(on, about, why)
     });
-    [vec![anywhere], tags.collect(), one.collect()]
+    let one = one.collect();
+    if index.workers.len() < 2 {
+        return [vec![], vec![], one];
+    }
+    [vec![anywhere], tags.collect(), one]
 }
 
 pub fn all_tags(index: &Index) -> BTreeSet<String> {
@@ -837,10 +832,9 @@ mod tests {
             ..WorkerInfo::default()
         };
         let atlas = add_computer(&mut bench, "atlas", info(true, &[project]));
-        assert!(
-            !has_choice_of_computer(&bench.index, project),
-            "one device is no choice"
-        );
+        let [anywhere, tags, only] = places(&bench.index, project, None);
+        assert_eq!((anywhere, tags), (vec![], vec![]), "it's all one device");
+        assert_eq!(only.len(), 1);
         let lab = add_computer(&mut bench, "lab-box", info(true, &[]));
         let gpu = add_computer(&mut bench, "gpu-01", info(false, &[]));
         bench
@@ -850,19 +844,13 @@ mod tests {
             .unwrap()
             .tags
             .insert("gpu".into());
-        assert!(
-            !has_choice_of_computer(&bench.index, project),
-            "the others can't clone it"
-        );
+        let [_, _, all] = places(&bench.index, project, None);
+        let refused: Vec<_> = all.into_iter().map(|p| p.refused.is_some()).collect();
+        assert_eq!(refused, [false, true, true], "the others can't clone it");
         bench.index.state.projects.get_mut(&project).unwrap().remote = Some("git@x:y.git".into());
-        assert!(has_choice_of_computer(&bench.index, project));
         let lab_box = bench.index.state.devices.get_mut(&lab).unwrap();
         lab_box.tags.insert("fast".into());
         lab_box.group = Some("Work".into());
-        assert!(
-            has_choice_of_computer(&bench.index, project),
-            "gpu-01 could still clone it"
-        );
 
         let of = |bench: &Bench, last: &Where| {
             let all = places(&bench.index, project, Some(last));

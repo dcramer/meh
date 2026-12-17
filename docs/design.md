@@ -435,13 +435,13 @@ short even with many accounts. The CC and CX tiles stand in for the agents' real
 
 ### Where a thread runs
 
-A computer, a tag, or anywhere. One chip, and it only shows when there's a choice. Profiles and
+A computer, a tag, or anywhere. One chip, on every new thread. Profiles and
 computers can also be kept to each other, for setups like a work account that may only use the
 work laptop.
 
 - **WR1** **Three kinds of answer.** The "where" chip lists Anywhere, then your tags, then
-  computers, then "Add a computer…". It shows only when more than one computer could run the
-  project.
+  computers, then "Add a computer…". It shows with a single computer too, so you can see where
+  to add another. The list then leaves out Anywhere and tags, which would all be that one.
 - **WR2** **Tags.** Every computer gets automatic ones: its system (mac, linux), its chip
   (arm64, x86-64), windows for WSL on a Windows PC, and gpu when it has one. You add your own,
   like work or big, in Settings, Devices. One word each; automatic tags can't be removed.
