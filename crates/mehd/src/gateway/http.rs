@@ -18,9 +18,9 @@ use axum::{
 use meh_link::{
     api::{
         BecomeWorker, BlobReply, ChatGptStarted, Expect, Expected, FinishChatGpt, FinishSignIn,
-        GitHubStarted, Linked, MoveGateway, Moved, News, OLDEST_API, PairFinish, PairStart,
-        Problem, Report, SetSecret, Settle, SignIn, SignInStarted, StartChatGpt, StartSignIn,
-        StartThread, TakeIn, TakeSecrets, ThreadCommand, WantCode, WorkerCommand,
+        Linked, MoveGateway, Moved, News, OLDEST_API, PairFinish, PairStart, Problem, Report,
+        SetSecret, Settle, SignIn, SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeIn,
+        TakeSecrets, ThreadCommand, WantCode, WorkerCommand,
     },
     client::{SYSTEM, USER_AGENT},
     listen::encrypt,
@@ -141,6 +141,7 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/chatgpt", post(begin_chatgpt))
         .route("/v1/chatgpt/finish", post(finish_chatgpt))
         .route("/v1/github", post(begin_github))
+        .route("/v1/github/finish", post(finish_github))
         .route("/v1/github/leave", post(leave_github))
         .route("/v1/pulls/{owner}/{repository}/{number}", get(pull_request))
         .route("/v1/terminals/{terminal}", get(terminal))
@@ -441,12 +442,21 @@ async fn finish_chatgpt(
 async fn begin_github(
     State(gateway): State<Gateway>,
     Caller(device): Caller,
-) -> Result<Json<GitHubStarted>> {
-    gateway.begin_github(device).await.map(Json)
+    Json(start): Json<StartSignIn>,
+) -> Result<Json<SignInStarted>> {
+    gateway.begin_github(device, start).map(Json)
+}
+
+async fn finish_github(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Json(finish): Json<FinishSignIn>,
+) -> Result<Json<()>> {
+    gateway.finish_github(device, finish).await.map(Json)
 }
 
 async fn leave_github(State(gateway): State<Gateway>, Caller(device): Caller) -> Result<Json<()>> {
-    gateway.leave_github(device).map(Json)
+    gateway.leave_github(device).await.map(Json)
 }
 
 #[derive(Deserialize)]

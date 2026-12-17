@@ -1,7 +1,11 @@
-use super::kept::{Result, Source, Trouble};
+use super::{
+    kept::{Result, Source, Trouble},
+    sign_in::{comes_back_to_this_device, random},
+};
 use crate::now_ms;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use meh_link::{
-    api::{GitHub as Account, GitHubStarted, Hidden},
+    api::{GitHub as Account, Hidden},
     build::hex,
 };
 use meh_proto::{
@@ -24,6 +28,7 @@ use std::{
 
 const NAME: &str = "GitHub";
 const CLIENT_ID: &str = "Ov23li0zPDiCabbw6SrG";
+const CLIENT_SECRET: &str = "";
 const SCOPE: &str = "repo workflow";
 const MARGIN_MS: u64 = 20 * 60 * 1000;
 const PEEKED_AT_ONCE: usize = 100;
@@ -92,24 +97,14 @@ impl Session {
         Account {
             who: Some(self.who.clone()),
             is_over: self.is_over,
-            trouble: None,
         }
     }
 }
 
 pub struct Attempt {
-    device: String,
-    every: Duration,
-    ends_ms: u64,
-}
-
-#[derive(Deserialize)]
-struct Begun {
-    device_code: String,
-    user_code: String,
-    verification_uri: String,
-    expires_in: u64,
-    interval: u64,
+    state: String,
+    verifier: String,
+    redirect: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -119,7 +114,6 @@ struct Granted {
     refresh_token: Option<String>,
     expires_in: Option<u64>,
     error: Option<String>,
-    interval: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -175,6 +169,11 @@ fn refused(why: impl Into<String>) -> Trouble {
     Trouble::Refused(why.into())
 }
 
+fn couldnt(code: &str) -> Trouble {
+    tracing::error!("error.type" = code, "GitHub refused a sign-in");
+    refused("GitHub couldn't sign you in. Try again")
+}
+
 fn unreachable<E>(_: E) -> Trouble {
     Trouble::Unreachable(NAME)
 }
@@ -223,69 +222,72 @@ impl GitHub {
             .body(body)
     }
 
-    pub async fn begin(&self) -> Result<(GitHubStarted, Attempt)> {
-        let fields = [("client_id", CLIENT_ID), ("scope", SCOPE)];
-        let begun: Begun = self.send(self.form("/login/device/code", &fields)).await?;
-        if begun.verification_uri != format!("{}/login/device", self.0.places.site) {
-            return Err(refused("GitHub's sign-in isn't where it should be"));
+    pub fn begin(&self, redirect: String) -> Result<(String, Attempt)> {
+        if !comes_back_to_this_device(&redirect) {
+            return Err(refused("that isn't an address sign-in can come back to"));
         }
-        let ends_ms = now_ms() + begun.expires_in * 1000;
-        let started = GitHubStarted {
-            page: begun.verification_uri,
-            code: begun.user_code,
-            ends_ms,
-        };
         let attempt = Attempt {
-            device: begun.device_code,
-            every: Duration::from_secs(begun.interval),
-            ends_ms,
+            state: random(),
+            verifier: random(),
+            redirect,
         };
-        Ok((started, attempt))
+        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(&attempt.verifier));
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        query.extend_pairs([
+            ("client_id", CLIENT_ID),
+            ("redirect_uri", &attempt.redirect),
+            ("scope", SCOPE),
+            ("state", &attempt.state),
+            ("code_challenge", &challenge),
+            ("code_challenge_method", "S256"),
+        ]);
+        let (site, query) = (&self.0.places.site, query.finish());
+        Ok((format!("{site}/login/oauth/authorize?{query}"), attempt))
     }
 
-    pub async fn finish(&self, mut attempt: Attempt) -> Result<Session> {
-        let grant = "urn:ietf:params:oauth:grant-type:device_code";
-        loop {
-            tokio::time::sleep(attempt.every).await;
-            let fields = [
-                ("client_id", CLIENT_ID),
-                ("device_code", &attempt.device),
-                ("grant_type", grant),
-            ];
-            let asked = self.form("/login/oauth/access_token", &fields);
-            let granted: Granted = match self.send(asked).await {
-                Ok(granted) => granted,
-                Err(Trouble::Unreachable(_)) if now_ms() < attempt.ends_ms => continue,
-                Err(error) => return Err(error),
-            };
-            match granted.error.as_deref() {
-                None => {
-                    let mut session = session(granted, None)?;
-                    session.who = self.who(&session.access).await?;
-                    return Ok(session);
-                }
-                Some("authorization_pending") if now_ms() < attempt.ends_ms => {}
-                Some("slow_down") if now_ms() < attempt.ends_ms => {
-                    let slower = attempt.every + Duration::from_secs(5);
-                    let asked = granted.interval.map(Duration::from_secs);
-                    attempt.every = asked.unwrap_or(slower).max(attempt.every);
-                }
-                Some("access_denied") => return Err(refused("you said no to GitHub's question")),
-                Some("authorization_pending" | "slow_down" | "expired_token") => {
-                    return Err(refused("that code is too old now. Sign in again"));
-                }
-                Some(code) => {
-                    tracing::error!("error.type" = code, "GitHub refused a sign-in");
-                    return Err(refused("GitHub couldn't sign you in. Try again"));
-                }
-            }
+    pub async fn finish(&self, attempt: Attempt, back: &str) -> Result<Session> {
+        let back = url::Url::parse(back).map_err(|_| {
+            refused("that isn't the address GitHub sent you back to. Copy all of it")
+        })?;
+        let said: BTreeMap<_, _> = back.query_pairs().collect();
+        let get = |name: &str| said.get(name).map(AsRef::<str>::as_ref);
+        if get("state") != Some(&attempt.state) {
+            return Err(refused(
+                "that answer belongs to another sign-in. Start again",
+            ));
         }
+        match get("error") {
+            Some("access_denied") => return Err(refused("you said no to GitHub's question")),
+            Some(code) => return Err(couldnt(code)),
+            None => {}
+        }
+        let code = get("code").ok_or_else(|| refused("GitHub's answer had no code in it"))?;
+        let fields = [
+            ("client_id", CLIENT_ID),
+            ("client_secret", CLIENT_SECRET),
+            ("code", code),
+            ("redirect_uri", &attempt.redirect),
+            ("code_verifier", &attempt.verifier),
+        ];
+        let asked = self.form("/login/oauth/access_token", &fields);
+        let granted: Granted = self.send(asked).await?;
+        match granted.error.as_deref() {
+            None => {}
+            Some("bad_verification_code") => {
+                return Err(refused("that sign-in took too long. Start again"));
+            }
+            Some(code) => return Err(couldnt(code)),
+        }
+        let mut session = session(granted, None)?;
+        session.who = self.who(&session.access).await?;
+        Ok(session)
     }
 
     pub async fn renew(&self, old: &mut Session) -> Result<()> {
         let refresh = old.refresh.clone().ok_or(Trouble::SignedOut(NAME))?;
         let fields = [
             ("client_id", CLIENT_ID),
+            ("client_secret", CLIENT_SECRET),
             ("grant_type", "refresh_token"),
             ("refresh_token", &refresh),
         ];
@@ -304,6 +306,20 @@ impl GitHub {
                 Err(Trouble::SignedOut(NAME))
             }
             Some(_) => Err(Trouble::Unreachable(NAME)),
+        }
+    }
+
+    pub async fn revoke(&self, session: &Session) -> Result<()> {
+        let path = format!("{}/applications/{CLIENT_ID}/grant", self.0.places.api);
+        let ask = self.0.http.delete(path);
+        let ask = ask
+            .basic_auth(CLIENT_ID, Some(CLIENT_SECRET))
+            .header("content-type", "application/json")
+            .body(json!({"access_token": session.access}).to_string());
+        let reply = ask.send().await.map_err(unreachable)?;
+        match reply.status().is_success() {
+            true => Ok(()),
+            false => Err(refused("GitHub didn't end the sign-in")),
         }
     }
 
