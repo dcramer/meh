@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +8,17 @@ import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const SEND = fileURLToPath(new URL("send.sh", import.meta.url));
+
+const PINNED = readFileSync(fileURLToPath(new URL("zig.sh", import.meta.url)), "utf8");
+const [, ZIG] = PINNED.match(/^version=(.+)$/m);
+const [, ZIGBUILD] = PINNED.match(/^builder=(.+)$/m);
+
+const TARGETS = [
+  "x86_64-unknown-linux-musl",
+  "aarch64-unknown-linux-musl",
+  "x86_64-apple-darwin",
+  "aarch64-apple-darwin",
+];
 
 const SSH = `
 while [ $# -gt 0 ]; do
@@ -23,6 +35,7 @@ exec sh -c "$1"`;
 const UNAME = `
 case "$1" in
   -s) echo Linux ;;
+  -m) echo x86_64 ;;
   *) echo "\${KIND:-Linux x86_64}" ;;
 esac`;
 
@@ -41,16 +54,22 @@ beforeEach(async () => {
   folder = await mkdtemp(join(tmpdir(), "meh-send-"));
   there = join(folder, "a home");
   const programs = join(folder, "programs");
-  const built = join(folder, "target/x86_64-unknown-linux-musl/release");
-  await Promise.all([there, programs, built].map((at) => mkdir(at, { recursive: true })));
-  await writeFile(join(built, "mehd"), MEHD);
+  const built = TARGETS.map((target) => join(folder, "target", target, "release"));
+  const zig = join(folder, "cache/meh-dev", `zig-${ZIG}`, "ziglang");
+  const tools = join(folder, "rust/bin");
+  const libraries = join(folder, "rust/lib");
+  await Promise.all([there, programs, zig, tools, libraries, ...built].map((at) => mkdir(at, { recursive: true })));
+  await Promise.all(built.map((at) => writeFile(join(at, "mehd"), MEHD)));
+  await writeFile(join(zig, "zig"), "", { mode: 0o755 });
+  await writeFile(join(tools, "rust-objcopy"), '#!/bin/sh\ncp "$2" "$3"\n', { mode: 0o755 });
   const pretend = {
     ssh: SSH,
     uname: UNAME,
     id: 'echo "${ID:-1000}"',
-    rustup: "echo x86_64-unknown-linux-musl",
-    cargo: `[ "$1" != metadata ] || echo '{"target_directory":"${folder}/target"}'`,
-    strip: 'cp "$4" "$3"',
+    rustup: `printf '%s\\n' ${TARGETS.join(" ")}`,
+    rustc: `echo "${folder}/rust/lib"`,
+    cargo: `[ "$1" = metadata ] && echo '{"target_directory":"${folder}/target"}' || echo "cargo $*"`,
+    "cargo-zigbuild": `echo "cargo-zigbuild ${ZIGBUILD}"`,
   };
   for (const [name, does] of Object.entries(pretend)) {
     await writeFile(join(programs, name), `#!/bin/sh\n${does}\n`);
@@ -66,6 +85,7 @@ const send = (asked, more = {}) =>
       PATH: `${join(folder, "programs")}:${process.env.PATH}`,
       THERE: there,
       CARGO_TARGET_DIR: join(folder, "target"),
+      XDG_CACHE_HOME: join(folder, "cache"),
       MEH_VERSION: "0.1.0-dev.1",
       ...more,
     };
@@ -89,6 +109,19 @@ test("a worker gets the new one and stays a worker", async () => {
   assert.doesNotMatch(said, /setup/);
   assert.deepEqual(await readdir(join(there, ".local/bin")), ["meh", "mehd"]);
   assert.equal(await readFile(join(there, ".local/bin/meh"), "utf8"), MEHD);
+});
+
+test("a device gets the kind it needs, whatever this computer is", async () => {
+  for (const [kind, target] of [
+    ["Linux x86_64", "x86_64-unknown-linux-musl"],
+    ["Linux aarch64", "aarch64-unknown-linux-musl"],
+    ["Darwin x86_64", "x86_64-apple-darwin"],
+    ["Darwin arm64", "aarch64-apple-darwin"],
+  ]) {
+    const { ok, said } = await send(["atlas"], { KIND: kind });
+    assert.ok(ok, said);
+    assert.match(said, new RegExp(`^cargo zigbuild --locked --release -p mehd --target ${target}$`, "m"));
+  }
 });
 
 test("a new device and a gateway both end with a link", async () => {

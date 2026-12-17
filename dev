@@ -29,8 +29,8 @@ usage() {
 The app is windows, linux or mac. Without one it's this computer's: on Linux in WSL,
 that's windows, and it opens on your Windows desktop.
 
-The app also gets a mehd of this build for other devices of this computer's kind: Add device puts it
-there, and the ones that have an older one get it by themselves, the gateway first.
+The app also gets a mehd of this build for every kind of device, or on a Mac only for this Mac's kind.
+Add device puts it there, and the ones that have an older one get it by themselves, the gateway first.
 --release builds it the way people get it. Anything after -- goes to the app:
 ./dev run windows -- --gallery
 USAGE
@@ -136,28 +136,21 @@ if [ "$command-$app" = install-windows ] && ! command -v wslpath > /dev/null; th
 fi
 [ "$app" != linux ] || [ -n "$only_mehd" ] || pkg-config --exists webkit2gtk-4.1 || fail 'run ./dev setup first'
 
-if [ "$command" != build ]; then
-  case "$app-$(uname -m)" in
-    windows-*) target=x86_64-unknown-linux-musl name=mehd-linux-x64 ;;
-    linux-x86_64) target=x86_64-unknown-linux-musl name=mehd-linux-x64 ;;
-    linux-*) target=aarch64-unknown-linux-musl name=mehd-linux-arm64 ;;
-    mac-x86_64) target=x86_64-apple-darwin name=mehd-darwin-x64 ;;
-    mac-*) target=aarch64-apple-darwin name=mehd-darwin-arm64 ;;
-  esac
-  rustup target list --installed | grep -qx "$target" || fail 'run ./dev setup first'
-  number=${MEH_VERSION:-$(scripts/version.sh)}
-  echo "building mehd $number"
-  profile=$release
-  case "$command" in install | package) profile=--release ;; esac
-  MEH_VERSION=$number cargo build --locked $profile -p mehd --target "$target"
-  built=${CARGO_TARGET_DIR:-target}/$target/$([ -n "$profile" ] && echo release || echo debug)/mehd
-fi
+number=''
+[ "$command" = build ] || number=${MEH_VERSION:-$(scripts/version.sh)}
 
 if [ "$command" = install ] || [ "$command" = package ]; then
   export MEH_VERSION="$number"
-  mkdir -p target/packages
-  trap 'rm -f "target/packages/$name"' EXIT
-  scripts/symbols.sh "$built" "target/packages/$name"
+  case "$app-$(uname -m)" in
+    windows-* | linux-x86_64) name=mehd-linux-x64 ;;
+    linux-*) name=mehd-linux-arm64 ;;
+    mac-x86_64) name=mehd-darwin-x64 ;;
+    mac-*) name=mehd-darwin-arm64 ;;
+  esac
+  trap 'rm -f target/packages/mehd-*' EXIT
+  only=''
+  [ -z "$only_mehd" ] || only=${name#mehd-}
+  scripts/mehd.sh --release target/packages $only
   [ "$app" != mac ] || scripts/mac-sign.sh --identifier tools.meh.mehd "target/packages/$name"
   if [ -z "$only_mehd" ]; then
     chip=${name##*-} windows=''
@@ -175,9 +168,8 @@ if [ "$command" = install ] || [ "$command" = package ]; then
 fi
 
 if [ "$command" = run ]; then
-  mkdir -p target/carried
-  scripts/symbols.sh "$built" "target/carried/$name"
-  export MEH_CARRIES="$PWD/target/carried/$name" MEH_CARRIES_VERSION="$number"
+  MEH_VERSION=$number scripts/mehd.sh $release target/carried
+  export MEH_CARRIES="$PWD/target/carried" MEH_CARRIES_VERSION="$number"
 fi
 
 [ "$command" != run ] || [ -n "$release" ] || node scripts/traces.mjs --receive

@@ -34,25 +34,18 @@ about=$(there -- "$host" 'uname -sm; id -u')
 kind=$(echo "$about" | sed -n 1p)
 [ "$(echo "$about" | sed -n 2p)" != 0 ] || fail "connect as yourself, not root: ./dev send you@$host"
 
-[ "${kind%% *}" = "$(uname -s)" ] || fail "$host has $kind, and mehd for that can't be built on $(uname -s)"
 case "$kind" in
-  'Linux x86_64') target=x86_64-unknown-linux-musl ;;
-  'Linux aarch64') target=aarch64-unknown-linux-musl ;;
-  'Darwin x86_64') target=x86_64-apple-darwin ;;
-  'Darwin arm64') target=aarch64-apple-darwin ;;
+  'Linux x86_64') kind=linux-x64 ;;
+  'Linux aarch64') kind=linux-arm64 ;;
+  'Darwin x86_64') kind=darwin-x64 ;;
+  'Darwin arm64') kind=darwin-arm64 ;;
   *) fail "there's no mehd for $kind" ;;
 esac
-[ "${kind%% *}" = Darwin ] || [ "$kind" = "$(uname -sm)" ] || fail "$host has $kind, so its mehd has to be built on one like it"
-rustup target list --installed | grep -qx "$target" || fail "run this first: rustup target add $target"
 
-MEH_VERSION=${MEH_VERSION:-$(scripts/version.sh)}
-export MEH_VERSION
-echo "building mehd $MEH_VERSION for $host"
-cargo build --locked --release -p mehd --target "$target"
-scripts/symbols.sh "${CARGO_TARGET_DIR:-target}/$target/release/mehd" "$folder/mehd"
+scripts/mehd.sh --release "$folder" "$kind"
 
 echo "copying it to $host"
-there -C -- "$host" 'mkdir -p "$HOME/.local/bin" && cat > "$HOME/.local/bin/mehd.new"' < "$folder/mehd"
+there -C -- "$host" 'mkdir -p "$HOME/.local/bin" && cat > "$HOME/.local/bin/mehd.new"' < "$folder/mehd-$kind"
 there -- "$host" 'cd "$HOME/.local/bin" && chmod 755 mehd.new && ./mehd.new --version && mv -f mehd.new mehd && ln -sf mehd meh'
 
 if [ $# = 0 ] || [ -n "$link" ]; then

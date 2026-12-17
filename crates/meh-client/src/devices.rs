@@ -224,7 +224,7 @@ impl Stuck {
                 "It doesn't update by itself, and this app has no mehd to send. One opened with ./dev run does."
             }
             Self::OtherKind => {
-                "It doesn't update by itself, and this app has no mehd for this kind of device. One opened with ./dev run on a computer like it does."
+                "It doesn't update by itself, and this app has no mehd for this kind of device. One opened with ./dev run on Linux or in WSL does."
             }
         }
     }

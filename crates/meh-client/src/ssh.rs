@@ -196,7 +196,7 @@ impl Ssh {
         ssh.env("SSH_ASKPASS", &self.asks_with)
             .env("SSH_ASKPASS_REQUIRE", "force")
             .env(ASKS, asks)
-            .args(["-T", "-o", "ConnectTimeout=15"])
+            .args(["-T", "-o", "ConnectTimeout=15", "-o", "Compression=yes"])
             .args(["-o", "ServerAliveInterval=15", "-o", "ControlMaster=no"])
             .args(["-o", "ClearAllForwardings=yes", "-o", "RemoteCommand=none"])
             .args(["--", &self.host, &remote_command()]);

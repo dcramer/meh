@@ -130,8 +130,8 @@ cargo test -p mehd --test all -- --ignored
 ```
 
 This builds mehd from this checkout, puts it on `atlas` through SSH, and starts it. `atlas` is whatever
-you'd type after `ssh`, and if that asks for a password, it asks once. It needs git there, and the same
-kind of system and processor as here.
+you'd type after `ssh`, and if that asks for a password, it asks once. It needs git there. From Linux or
+WSL, `atlas` can be Linux or a Mac, with either kind of processor. From a Mac, it has to be a Mac.
 
 A worker is updated and stays a worker. Anything else becomes a gateway, or stays one, and you get a new
 link to paste into the app. To have it join the gateway on this computer instead:
@@ -148,8 +148,8 @@ what you'd type after `meh` on it:
 ```
 
 A mehd built here doesn't update itself. After a change, send it again, or let the app do it. The one
-`./dev run` opens has a mehd of this build for devices of this computer's kind, and **Add device** puts it on
-new ones, through SSH or with a command. For another kind, run the app on a computer like it.
+`./dev run` opens has a mehd of this build for every kind of device, and **Add device** puts it on
+new ones, through SSH or with a command. Run on a Mac, it only has one for Macs with the same processor.
 In **Settings > Devices**, an arrow shows up on each device that runs an older build. Updating that way
 needs no SSH, waits for running turns, and goes back if the new build doesn't work.
 

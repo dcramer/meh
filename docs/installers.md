@@ -44,8 +44,12 @@ the Linux app and its menu entry.
   macOS remembers what people allowed by that signature.
 - **The app carries every kind of mehd,** so nothing it sets up needs meh.tools. It sends mehd through SSH or
   into WSL, or serves it to the command it shows, from [`installer.rs`](../crates/meh-client/src/installer.rs).
-  That command pins the app's key, so nobody else can answer it. An app you build yourself only has the kind
-  that its computer can build.
+  That command pins the app's key, so nobody else can answer it.
+- **An app you build yourself on Linux carries them all too.** [`mehd.sh`](../scripts/mehd.sh) builds them, with
+  [Zig](https://ziglang.org) as the C compiler and linker. Linking for macOS only takes the names of the
+  functions mehd uses from Apple's frameworks, and [`mac-frameworks`](../scripts/mac-frameworks) lists those.
+  If the linker says `undefined symbol`, add it to the framework it's from. An app built on a Mac only has a
+  mehd for that Mac's kind.
 - **mehd for macOS is signed where it's built,** before the apps pack it. Signing changes the file, and an
   app's copy needs the checksum that's in `release.txt`.
 - **The installer gets what the app can't open without,** or says what's missing: WebView2 on Windows,
@@ -78,7 +82,7 @@ The app's part is in [`updater.rs`](../crates/meh-client/src/updater.rs), and me
 
 ## Changing a file's name, or adding one
 
-These have to agree: `package.sh`, the names [`release.sh`](../scripts/release.sh) accepts, `package()`
+These have to agree: `mehd.sh`, `package.sh`, the names [`release.sh`](../scripts/release.sh) accepts, `package()`
 in `updater.rs`, `NAMES` in `carried.rs`, `file_name()` in `update.rs`, `install.sh`, and the redirects in
 [`vercel.json`](../web/site/vercel.json). Versions that are already out look for the old name, so
 renaming a file stops them from updating.

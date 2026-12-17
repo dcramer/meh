@@ -188,7 +188,7 @@ async function inside({ app, mehd, size, wsl, many, github: isOnGitHub }) {
     fs.rmSync(names, { force: true });
     const carries = join(base, `mehd-linux-${process.arch}`);
     if (!fs.existsSync(carries)) fs.symlinkSync(mehd, carries);
-    const own = { MEH_CARRIES: carries, MEH_CARRIES_VERSION: execFileSync(mehd, ['--version'], { encoding: 'utf8' }).trim().split(' ').pop() };
+    const own = { MEH_CARRIES: base, MEH_CARRIES_VERSION: execFileSync(mehd, ['--version'], { encoding: 'utf8' }).trim().split(' ').pop() };
     const { MEH_CARRIES, MEH_CARRIES_VERSION, MEH_PRETEND_LOAD } = process.env;
     const env = { ...environment(display), MEH_PRETEND: wsl ? 'desk' : 'atlas', MEH_GITHUB: itsGitHub, ...(!wsl && { MEHD: mehd }), ...own, ...(wsl && { MEH_PRETEND_WSL: '1' }), ...(many && { MEH_PRETEND_MANY: many }), ...(MEH_CARRIES && { MEH_CARRIES, MEH_CARRIES_VERSION }), ...(MEH_PRETEND_LOAD && { MEH_PRETEND_LOAD }) };
     running = spawn(app, { cwd: home, env, stdio: ['ignore', log('app'), log('app')] });

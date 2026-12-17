@@ -28,8 +28,8 @@ case "$(uname -s)" in
   Linux)
     packages='build-essential ca-certificates clang cmake curl git openssl pkg-config
       libgtk-3-dev libwayland-dev libwebkit2gtk-4.1-dev libx11-xcb-dev libxkbcommon-dev
-      libxkbcommon-x11-dev gcc-mingw-w64-x86-64 musl-tools nsis
-      iproute2 mesa-vulkan-drivers xdotool xvfb'
+      libxkbcommon-x11-dev gcc-mingw-w64-x86-64 nsis
+      iproute2 mesa-vulkan-drivers unzip xdotool xvfb'
     if has apt-get; then
       need=''
       for package in $packages; do
@@ -84,6 +84,14 @@ elif has cargo-nextest; then
 else
   lacks 'cargo-nextest'
   ! has cargo || get cargo install --locked cargo-nextest
+fi
+if [ -z "$web" ] || [ "$(uname -s)" != Linux ]; then
+  :
+elif scripts/zig.sh > /dev/null; then
+  ok 'Zig, for mehd on every kind of device'
+else
+  lacks 'Zig and cargo-zigbuild, for mehd on every kind of device'
+  ! has cargo || get scripts/zig.sh --install
 fi
 is_mbx_new_enough() {
   has mbx && printf '%s\n' "$mbx" "$(mbx --version | awk '{ print $2 }')" | sort -C -V

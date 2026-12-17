@@ -36,14 +36,14 @@ pub fn version() -> String {
 
 pub fn find(name: &str) -> Option<PathBuf> {
     match given() {
-        Some((path, _)) => Some(path).filter(|path| path.file_name().is_some_and(|it| it == name)),
+        Some((folder, _)) => Some(folder.join(name)).filter(|path| path.is_file()),
         None => crate::setup::brought(name),
     }
 }
 
 fn given() -> Option<(PathBuf, String)> {
-    let path = std::env::var_os("MEH_CARRIES").map(PathBuf::from);
-    path.zip(std::env::var("MEH_CARRIES_VERSION").ok())
+    let folder = std::env::var_os("MEH_CARRIES").map(PathBuf::from);
+    folder.zip(std::env::var("MEH_CARRIES_VERSION").ok())
 }
 
 pub fn prove(all: &mut [Carried], proof: Option<&Proof>) {

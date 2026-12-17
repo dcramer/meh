@@ -11,7 +11,7 @@ to=$2
 [ -f "$built" ] || fail "there's no $built"
 target=$(cargo metadata --format-version 1 --locked --no-deps | sed 's/.*"target_directory":"\([^"]*\)".*/\1/')
 symbols="$target/symbols"
-name=$(basename "$built")
+name=$(basename "$to")
 mkdir -p "$symbols"
 rm -rf "$symbols/$name" "$symbols/$name.dSYM"
 
@@ -20,7 +20,12 @@ if [ "$(uname)" = Darwin ]; then
   cp "$built" "$to"
   strip -S "$to"
 else
-  case "$name" in *.exe) strip=x86_64-w64-mingw32-strip ;; *) strip=strip ;; esac
   cp "$built" "$symbols/$name"
-  "$strip" --strip-debug -o "$to" "$built"
+  case "$name" in
+    *.exe) x86_64-w64-mingw32-strip --strip-debug -o "$to" "$built" ;;
+    *)
+      LD_LIBRARY_PATH=$(rustc --print sysroot)/lib \
+        "$(rustc --print target-libdir)/../bin/rust-objcopy" --strip-debug "$built" "$to"
+      ;;
+  esac
 fi
