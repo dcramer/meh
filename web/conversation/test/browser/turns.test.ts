@@ -608,8 +608,10 @@ test("a thread that waits for an update says how far that is, until its turn sta
   const hold = (held: object | null, thread = scene.thread) => tab.run(`meh.held(${JSON.stringify(thread)}, ${JSON.stringify(held)}); ${frame}`);
   const shown = () => tab.run<[boolean, string, string]>(`return [!${line}.hidden, ${line}.innerText, ${line}.querySelector(".so-far").style.strokeDashoffset]`);
   const [isShown, said, left] = await shown();
-  assert.match(said, /^Waiting for linux-02 to update, until \d\d:\d\d( tomorrow)? at most\. 2 threads still running\.$/);
+  assert.match(said, /^Waiting for linux-02 to update, until \d\d:\d\d( tomorrow)? at most\. 2 threads still running\. Update now$/);
   assert.deepEqual([isShown, Number(left)], [true, 0.4]);
+  await tab.run(`${button("Update now")}.click()`);
+  assert.deepEqual((await calls(tab)).map((call) => call.call), ["updateNow"]);
   await hold(null, "another");
   assert.equal((await shown())[0], false, "that's about another thread");
   await hold({ ...scene.held!, left: 0 });

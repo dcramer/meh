@@ -70,6 +70,7 @@ pub enum Said {
     CancelWait {
         wait: WaitId,
     },
+    UpdateNow,
     StopTask {
         task: String,
     },

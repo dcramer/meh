@@ -11,6 +11,7 @@ use meh_link::{
     release::{Version, name as version_name},
 };
 use meh_proto::id::DeviceId;
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
@@ -81,6 +82,13 @@ pub fn to_send<'a>(
     let first = first.map(|gateway| index.workers.get(&gateway).and_then(|it| read(&it.release)));
     let mut fits = that_fit(index, id, carried);
     fits.find(|it| first.is_none_or(|first| first >= it.build.version()))
+}
+
+const RESTARTS_WITHIN: Duration = Duration::from_secs(30);
+
+pub fn is_restarting(index: &Index, id: DeviceId, gone_for: Duration) -> bool {
+    let info = index.workers.get(&id);
+    info.is_some_and(|info| info.is_restarting) && gone_for < RESTARTS_WITHIN
 }
 
 pub fn unpacks(index: &Index, id: DeviceId) -> bool {
@@ -528,6 +536,19 @@ pub(crate) mod tests {
     use meh_proto::id::ProjectId;
 
     const NOW: u64 = 1_790_000_000_000;
+
+    #[test]
+    fn a_device_that_went_to_update_is_only_missed_when_it_stays_away() {
+        let mut bench = Bench::new();
+        let first = bench.first;
+        let is_restarting = |bench: &Bench, seconds| {
+            super::is_restarting(&bench.index, first, Duration::from_secs(seconds))
+        };
+        assert!(!is_restarting(&bench, 1), "it didn't say so");
+        bench.at(first).is_restarting = true;
+        assert!(is_restarting(&bench, 1));
+        assert!(!is_restarting(&bench, 30));
+    }
 
     #[test]
     fn an_app_says_when_it_was_last_open() {

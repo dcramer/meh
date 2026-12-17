@@ -244,6 +244,8 @@ pub struct WorkerInfo {
     #[serde(default)]
     pub hold: Option<Hold>,
     #[serde(default)]
+    pub is_restarting: bool,
+    #[serde(default)]
     pub is_proving: bool,
     #[serde(default)]
     pub branches: BTreeMap<ThreadId, String>,

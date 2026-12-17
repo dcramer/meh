@@ -87,6 +87,7 @@ export type Call =
   | { call: "moveMessage"; message: Id; before: Id | null }
   | { call: "stopAndSend" }
   | { call: "cancelWait"; wait: Id }
+  | { call: "updateNow" }
   | { call: "stopTask"; task: string }
   | { call: "broke"; kind: string; error: string; stack: string }
   | { call: "state"; text: string }

@@ -924,6 +924,12 @@ impl Shell {
             Said::CancelWait { wait } => {
                 self.tell(thread, ThreadCommand::CancelWait { wait: *wait }, cx)
             }
+            Said::UpdateNow => {
+                let threads = &self.hub.read(cx).index.threads;
+                if let Some(worker) = threads.get(&thread).map(|it| it.worker) {
+                    self.update_devices(vec![worker], window, cx);
+                }
+            }
             Said::StopTask { task } => {
                 self.tell(thread, ThreadCommand::StopTask { task: task.clone() }, cx)
             }
@@ -1190,8 +1196,11 @@ impl Shell {
 
     pub fn trouble(&self, cx: &App) -> Option<String> {
         let hub = self.hub.read(cx);
-        matches!(hub.status, Status::Offline(_))
-            .then(|| format!("Can't reach {}", hub.gateway_name()))
+        let name = hub.gateway_name();
+        matches!(hub.status, Status::Offline(_)).then(|| match hub.is_gateway_updating() {
+            true => format!("Updating {name}"),
+            false => format!("Can't reach {name}"),
+        })
     }
 
     pub fn show_trouble(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -24,7 +24,10 @@ use meh_proto::{
     thread::Mark,
 };
 use serde::Deserialize as _;
-use std::{collections::BTreeSet, time::Duration};
+use std::{
+    collections::BTreeSet,
+    time::{Duration, Instant},
+};
 
 const NEWS_FOLLOWS_WITHIN: Duration = Duration::from_secs(5);
 
@@ -68,6 +71,7 @@ pub struct Hub {
     pub start_failed: Option<String>,
     pub hosted_here: bool,
     tried: bool,
+    gone_since: Option<Instant>,
     here: Option<DeviceId>,
     awake_for: BTreeSet<DeviceId>,
     answered: bool,
@@ -116,6 +120,7 @@ impl Hub {
             leaving: None,
             starting: false,
             start_failed: None,
+            gone_since: None,
             hosted_here: false,
             tried: false,
             here: None,
@@ -140,6 +145,13 @@ impl Hub {
 
     pub fn runtime(&self) -> tokio::runtime::Handle {
         self.network.handle()
+    }
+
+    pub fn is_gateway_updating(&self) -> bool {
+        let gateway = self.link.as_ref().map(|link| link.paired().gateway);
+        gateway.zip(self.gone_since).is_some_and(|(id, since)| {
+            meh_client::devices::is_restarting(&self.index, id, since.elapsed())
+        })
     }
 
     pub fn cut_off(&self) -> Option<String> {
@@ -332,7 +344,7 @@ impl Hub {
             Told::News(news) => {
                 let settings = matches!(news, News::All { .. } | News::State { .. });
                 self.status = Status::Online;
-                self.start_failed = None;
+                (self.start_failed, self.gone_since) = (None, None);
                 self.tried = true;
                 let (new_threads, crowd) = (&mut self.new_threads, &self.crowd);
                 self.index.beneath(|index| {
@@ -350,6 +362,7 @@ impl Hub {
             }
             Told::Offline(_) if self.starting => {}
             Told::Offline(why) => {
+                self.gone_since.get_or_insert_with(Instant::now);
                 self.status = Status::Offline(why);
                 self.start_here(cx);
             }

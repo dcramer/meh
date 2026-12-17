@@ -367,6 +367,7 @@ impl Updates {
                     tokio::select! {
                         () = self.quiet(desk, end, &mut holding) => {
                             holding.until_it_restarts();
+                            desk.set_info(|info| info.is_restarting = true);
                             return Ready { program, version, sent };
                         }
                         _ = wanted.changed() => hold = Some(holding),

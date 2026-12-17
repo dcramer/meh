@@ -262,7 +262,11 @@ impl Shell {
 
     fn render_trouble_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let words = self.trouble(cx).filter(|_| self.at != At::Nothing)?;
-        let line = line("trouble", "unplug", words, "", self.shows_trouble, cx)
+        let icon = match self.hub.read(cx).is_gateway_updating() {
+            true => "refresh-cw",
+            false => "unplug",
+        };
+        let line = line("trouble", icon, words, "", self.shows_trouble, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.show_trouble(window, cx)));
         Some(div().px(px(8.)).pt(px(6.)).child(line).into_any_element())
     }

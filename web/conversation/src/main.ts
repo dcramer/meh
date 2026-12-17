@@ -112,7 +112,7 @@ const conversation = new Conversation(context);
 const onItsWay = new SendingView(context);
 
 const waits = new Waits(send);
-const heldLine = new HeldLine();
+const heldLine = new HeldLine(send);
 const background = new Background(context);
 const tray = new Tray(send, tellClosable, (on) => send({ call: "queues", on }));
 const aloud = new Aloud();
@@ -197,7 +197,7 @@ function drawSending() {
 
 function drawHeld() {
   const isWaiting = turns.last?.state !== "running" && held?.of === thread;
-  heldLine.update(isWaiting ? held!.now : null, !opening);
+  heldLine.update(isWaiting ? held!.now : null, !opening, capabilities.device === "desktop");
 }
 
 function isGone(number: number) {
