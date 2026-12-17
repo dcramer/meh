@@ -88,6 +88,14 @@ pub struct Row {
     pub branch_goes_on: bool,
 }
 
+impl Row {
+    pub fn project_beside_title(&self) -> Option<&str> {
+        let has_time = self.background.is_some_and(|it| it.since_ms.is_some());
+        let has_room = self.detail.is_empty() && !has_time;
+        self.project.as_deref().filter(|_| has_room)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InBackground {
     pub since_ms: Option<u64>,
@@ -860,6 +868,36 @@ pub(crate) mod tests {
                 "api-server",
                 "  Other",
                 "web-app"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_pinned_thread_names_its_project_unless_it_has_more_to_say() {
+        let mut bench = Bench::new();
+        bench.another_project("web-app");
+        bench.thread("Tests", |s| {
+            s.pinned = true;
+            s.background = vec![BackgroundTask {
+                id: "1".into(),
+                subject: "Tests".into(),
+                since_ms: Some(1),
+            }];
+        });
+        bench.thread("Notes", |s| (s.pinned, s.pr) = (true, Some(pr(7))));
+        bench.thread("Hunt", |s| s.pinned = true);
+        let pinned = sections(&bench.index, &Showing::default()).remove(0);
+        let beside: Vec<_> = pinned
+            .rows
+            .iter()
+            .map(|row| (row.title.as_str(), row.project_beside_title()))
+            .collect();
+        assert_eq!(
+            beside,
+            [
+                ("Hunt", Some("api-server")),
+                ("Notes", None),
+                ("Tests", None)
             ]
         );
     }
