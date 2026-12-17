@@ -17,7 +17,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    id::{BlobId, DeviceId, ProjectId, ThreadId},
+    id::{BlobId, DeviceId, MessageId, ProjectId, ThreadId},
     thread::Summary,
 };
 use rand::RngExt as _;
@@ -613,10 +613,12 @@ impl Actor {
         let Some(summary) = self.summary_of(thread) else {
             return self.reply(id, Err("That thread isn't there any more".into()));
         };
-        let number = self.page.sends(thread, &summary, text.clone());
+        let message = MessageId::made_at(meh_client::now_ms());
+        let number = self.page.sends(thread, &summary, message, text.clone());
         let asked = link.tell_thread(
             thread,
             ThreadCommand::Send {
+                id: Some(message),
                 content: vec![Block::Text { text }],
             },
         );

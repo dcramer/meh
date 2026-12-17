@@ -41,6 +41,45 @@ struct IconButton: View {
     }
 }
 
+struct StateMark: View {
+    let state: RowState
+    @Environment(\.look) private var look
+    @State private var breathing = false
+
+    var body: some View {
+        Group {
+            switch state {
+            case .needsYou: dot(look.needsYou)
+            case .failed: dot(look.failed)
+            case .unread: dot(look.news)
+            case .working:
+                ZStack {
+                    Circle().stroke(look.faint, lineWidth: 1.5).frame(width: 10, height: 10)
+                    Circle()
+                        .fill(look.quiet)
+                        .frame(width: 4, height: 4)
+                        .opacity(breathing ? 0.25 : 1)
+                        .onAppear {
+                            guard !Motion.still else { return }
+                            withAnimation(.easeInOut(duration: 1.2).repeatForever()) { breathing = true }
+                        }
+                }
+            case .later:
+                Circle()
+                    .stroke(look.faint, style: StrokeStyle(lineWidth: 1.5, dash: [2, 2]))
+                    .frame(width: 10, height: 10)
+            case .quiet: Color.clear
+            }
+        }
+        .frame(width: 16, height: 16)
+        .accessibilityHidden(true)
+    }
+
+    private func dot(_ colour: Color) -> some View {
+        Circle().fill(colour).frame(width: 8, height: 8)
+    }
+}
+
 struct MarkView: View {
     let mark: Mark
     @Environment(\.look) private var look
@@ -54,7 +93,7 @@ struct MarkView: View {
             case .running:
                 Circle()
                     .trim(from: 0, to: 0.75)
-                    .stroke(look.running, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                    .stroke(look.news, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                     .frame(width: 11, height: 11)
                     .rotationEffect(.degrees(turned ? 360 : 0))
                     .onAppear {

@@ -24,15 +24,32 @@ enum Mark: String, Codable, Sendable {
     }
 }
 
+enum RowState: String, Codable, Sendable {
+    case needsYou = "needs_you"
+    case failed
+    case unread
+    case working
+    case later
+    case quiet
+
+    var isForYou: Bool { [.needsYou, .failed, .unread].contains(self) }
+}
+
 struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
     let thread: String
     let title: String
-    let mark: Mark
+    let state: RowState
+    let says: String
     let subthread: Bool
+    let project: String?
     let detail: String
-    let news: String?
-    let folded: Int
+    let lasted: String?
     var id: String { thread }
+
+    var said: String {
+        let within = project.map { ", in \($0)" } ?? ""
+        return title + within + (says.isEmpty ? "" : ", \(says)")
+    }
 }
 
 struct SidebarSection: Codable, Identifiable, Sendable {
@@ -40,7 +57,7 @@ struct SidebarSection: Codable, Identifiable, Sendable {
     let name: String
     let group: String
     let project: String?
-    let archived: Int
+    let folded: Bool
     let rows: [SidebarRow]
 }
 
