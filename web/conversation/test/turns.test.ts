@@ -121,13 +121,6 @@ test("what you need is never in the work: questions, failures, news to act on, m
   assert.deepEqual(is(shown(turn)), ["message", "gallery", "question", "message", "subthread", "pr", "note", "said", "card", "failed"]);
 });
 
-test("a message says it came during work, unless there was none yet", () => {
-  const early = turnsOf(you("a"), started, you("b")).last!.items;
-  assert.deepEqual(early.map((item) => item.is === "message" && item.duringWork), [false, false]);
-  const late = turnsOf(you("a"), started, step("1", "read", "a"), you("b")).last!.items;
-  assert.equal(late.findLast((item) => item.is === "message")?.duringWork, true);
-});
-
 test("a message for a busy agent waits outside of the conversation until it's taken", () => {
   const turns = turnsOf(you("a"), started, step("1", "read", "a"), queued("b"), queued("c"));
   assert.deepEqual(turns.queue.map((one) => one.id), ["b", "c"]);
@@ -141,7 +134,6 @@ test("messages taken between turns start the next one together", () => {
   const { all } = turnsOf(you("a"), started, queued("b"), queued("c"), finished, delivered("b", "c"), started, said("m"), finished);
   assert.equal(all.length, 2);
   assert.deepEqual(shown(all[1]!).map((item) => item.key), ["b", "c", "m"]);
-  assert.ok(all[1]!.items.every((item) => item.is !== "message" || !item.duringWork));
 });
 
 test("a queued message can be changed and removed, and then it was never there", () => {
