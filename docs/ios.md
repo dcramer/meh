@@ -1,0 +1,123 @@
+# The iPhone app
+
+How the iPhone app is meant to look, and how agents build and check it. What it's for is on
+[its page](../web/site/src/content/docs/docs/phone.mdx). The app isn't written yet, so this is the plan
+to build it by. Change it when the code proves it wrong.
+
+## What it is
+
+A client, like the desktop app. It pairs with a gateway, shows the same threads and sends what you type.
+It's a SwiftUI app in `ios/`, with one target for iPhone and one for Mac Catalyst.
+
+| | Native | Shared |
+| --- | --- | --- |
+| **Sidebar, top bar, composer, panel, pairing, settings** | SwiftUI | |
+| **The conversation** | | [`conversation.html`](../crates/meh-app/assets/conversation.html), in a `WKWebView` |
+| **Colours, type, words** | | [`DESIGN.md`](../DESIGN.md) and [`look.rs`](../crates/meh-app/src/look.rs) |
+| **What it says to the gateway** | | [`api.rs`](../crates/meh-link/src/api.rs), and its `#[serde(default)]` rule |
+
+## How it looks
+
+The first design was made as screenshots in December 2026. These are its decisions:
+
+- **Threads are in a sidebar on the left,** as on the desktop: Now first, then each project. The app opens
+  with it out. The button at the top left of every screen, or a swipe from the left, brings it back.
+- **Jump to anything** is the field at the top of the sidebar. It narrows the list in place, and finds
+  archived threads too.
+- **Next:** once you answer, a bar above the composer offers the oldest thread that needs you, as Shift+N
+  does on the desktop. It goes only to threads with a question or a sign-in, as `sidebar::waiting` does.
+- **The panel** is a sheet from the button at the top right of a thread. It has the desktop's tools in
+  the same order. Terminal adds esc, tab, ctrl and arrows above the keyboard. Info also has Pin and Archive.
+- **Notifications** have at most four actions, which is Apple's limit: the first three choices, plus a
+  text action for your own words. One per question, never repeated. With previews hidden they say only
+  "A thread needs you". The badge counts threads that need you.
+- **The same scale as the desktop:** Geist at 22, 15, 13 and 12. Rows grow to 44 points so they're easy
+  to tap, but the type stays the same size.
+- **No tab bar, no sideways swipe between threads, no pull to refresh.** The sidebar is the only top
+  level. Since iOS 26, Back works from anywhere on the screen, and the conversation scrolls code sideways.
+- **Sentence case everywhere,** notification actions too, though Apple asks for title case there.
+
+Not decided: the push relay that [phone.mdx](../web/site/src/content/docs/docs/phone.mdx) describes.
+Without it an iPhone doesn't ring.
+
+## Where agents work: the Mac build
+
+Agents look at screens and run flows on the Mac Catalyst build. It builds and starts in seconds. A
+simulator takes minutes and gigabytes. Use the simulator only for what the Mac can't show: the keyboard
+and the keys above it, the edge swipe, safe areas, notifications, and iPhone-sized screenshots.
+
+- **Every platform difference sits in `ios/Platform`.** That's every `#if targetEnvironment(macCatalyst)`,
+  and a lint rule rejects them anywhere else. Few differences mean the Mac build tells the truth about
+  the phone.
+- **A Developer menu, Ctrl-Cmd-D,** stands in for the shake gesture.
+
+## Checking a screen
+
+`./dev look` does it for the desktop app, on Linux. On a Mac it will also start the iPhone app, against
+the same throwaway mehd and the same [pretend agents](../scripts/look). The same message gives the same
+thread on both, so one script checks both apps.
+
+- **The app drives itself.** Debug builds read JSON commands from a folder. The app finds the control by
+  its accessibility identifier and acts on it in-process. Identifiers are the names that the desktop gives
+  with `.named(...)`, so `click:Message` means the same on both. It works with the screen locked, and
+  needs no permission.
+- **Don't use XCUITest for the Mac build.** On macOS 27 with Xcode 27, its taps report success and reach
+  nothing. It still works on the simulator, for Apple's accessibility audit.
+- **The app takes its own screenshots.** A debug build saves its key window as a PNG once two frames
+  300 ms apart match, then exits. That needs no screen recording permission.
+- **On the simulator** the same commands work, once the device's accessibility runtime is on: SwiftUI
+  only builds the elements the driver needs while it is. Wait for an element, never for `simctl launch`
+  to return. The first frames after launch are blank.
+- **A failure saves what an agent needs to explain it:** the window, the command log, visible identifiers
+  and the tree, in one folder.
+
+## Builds in worktrees
+
+Every thread has its own worktree, so none may build from nothing.
+
+- **One compilation cache for every checkout.** Xcode's compilation cache, with one shared store under the
+  main checkout, and the checkout's path mapped out of cache keys. Packages are resolved once, keyed by
+  `Package.resolved`. DerivedData stays per checkout.
+- **Build Swift macro plugins without debug info.** With it, each plugin holds its checkout's path, and
+  nothing that uses a macro is ever shared between checkouts.
+- **Build folders end in `.noindex`,** so Spotlight skips them.
+- **Prune before space runs out.** Below 30 GiB free, a build deletes stale DerivedData first. A broken
+  cache gets deleted and rebuilt, never worked around.
+
+## Nothing may wait for a click
+
+Nobody sits at the Mac, and one dialog stalls every run behind it.
+
+- **One signer.** Every build and test runner is signed with the Apple Development certificate in the
+  keychain, never ad hoc. macOS ties permissions to the signature, so a new one asks again.
+- **In the background.** Runs start with `open -g -n -W` and `-ApplePersistenceIgnoreState YES`, so they
+  never take the keyboard or ask to reopen windows.
+- **A name per checkout,** so the privacy lists in System Settings tell them apart.
+
+## Several agents on one Mac
+
+A Mac has pools of slots, shared by every checkout. When the process that held a slot dies, the slot
+is free again.
+
+| Pool | Slots |
+| --- | --- |
+| Builds | 3 |
+| Mac app runs | 6 |
+| Simulators | 2, and only with 10 GiB free |
+
+Nothing holds a build slot and a run slot at once. An app opened for a person holds a run slot until it
+closes, so close it when they're done.
+
+## Agents use `./dev`, never `xcodebuild`
+
+`./dev` carries the cache, the signer, the slots and the cleanup. Calling `xcodebuild`, `codesign` or the
+app directly is how cold builds and dialogs come back. Each run that starts the app also gets a timer of
+5 to 10 minutes, so a hung run wakes the agent instead of stalling it.
+
+## Once per Mac, by a person
+
+- An Apple Development certificate in the login keychain.
+- `sudo automationmodetool enable-automationmode-without-authentication`.
+- In **System Settings > Privacy & Security**, the list macOS 27 calls Device Control and Data Access:
+  add the program that agents run under.
+- Xcode, and `gh` for pull requests.
