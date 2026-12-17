@@ -1,7 +1,7 @@
 use crate::{
     groups::Grouped,
     look::look,
-    over::{Line, Over, then},
+    over::{Answer, Line, Wait, then},
     rows::{Head, Row, failed, group, needs_you, panel, section},
     setup::Setup,
     shell::{At, Shell},
@@ -124,7 +124,7 @@ impl Shell {
             (None, None) => row.icon("plug", cx).code(it.address),
         };
         let row = row
-            .state(if is_trying { "Trying it" } else { "" }, cx)
+            .show_some(is_trying.then(|| ui::busy("Trying it", cx)))
             .show_some(group.map(|group| ui::tag(group, true, cx)));
         let row = match it.wants_sign_in {
             Some(_) => row.control(self.connector_sign_in(id, cx)),
@@ -200,7 +200,7 @@ impl Shell {
         if it.tools.is_empty() && (is_trying || rows.len() == 1) {
             let row = Row::new("Tools");
             let row = if is_trying {
-                row.state("Trying it", cx)
+                row.show(ui::busy("Trying it", cx))
             } else {
                 row.control(self.try_button("Look for them", id, cx))
             };
@@ -500,23 +500,23 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.ask_for(
+        self.ask_for_secret(
             format!("What's {name}? Your gateway keeps it, for every device that needs it."),
-            "",
-            "Save it",
-            move |shell, value, window, cx| {
-                let Some(link) = shell.link(cx) else { return };
-                let set = link.set_connector_secret(id, name.clone(), value);
-                shell.try_connector_after(id, set, window, cx);
+            move |shell, value, _, cx| {
+                let Some(link) = shell.link(cx) else {
+                    return Answer::Done;
+                };
+                Answer::Waits(Wait {
+                    on: link.set_connector_secret(id, name.clone(), value),
+                    to: format!("save {name}"),
+                    then: then(move |shell, window, cx| {
+                        shell.try_connector_after(id, std::future::ready(Ok(())), window, cx)
+                    }),
+                })
             },
             window,
             cx,
         );
-        if let Some(Over::Dialog(dialog)) = &self.over
-            && let Some(field) = &dialog.field
-        {
-            field.update(cx, |field, cx| field.set_masked(true, window, cx));
-        }
     }
 }
 

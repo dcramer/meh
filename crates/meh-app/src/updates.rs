@@ -6,13 +6,22 @@ use crate::{
 use gpui_kit::*;
 use meh_client::{
     carried::{self, Carried},
+    devices::Asked,
     updater::{Prepared, Then, UpdateError, Updater},
 };
-use meh_link::release::{LOOK, Version};
+use meh_link::{
+    api::Index,
+    release::{LOOK, Version},
+};
 use meh_proto::id::DeviceId;
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    time::Duration,
+};
 
 const DOWNLOAD: &str = "https://meh.tools";
+const STARTS_WITHIN: Duration = Duration::from_mins(5);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Standing {
@@ -33,6 +42,7 @@ pub struct AppUpdates {
     pub knows_carried: bool,
     pub sending: BTreeSet<DeviceId>,
     pub wants: BTreeSet<DeviceId>,
+    asked: BTreeMap<DeviceId, (Asked, Task<()>)>,
     prepared: Option<Prepared>,
     work: Option<Task<()>>,
 }
@@ -51,13 +61,42 @@ impl AppUpdates {
             knows_carried: false,
             sending: BTreeSet::new(),
             wants: BTreeSet::new(),
+            asked: BTreeMap::new(),
             prepared: None,
             work: None,
         }
     }
 }
 
+impl AppUpdates {
+    pub fn is_asked(&self, id: DeviceId) -> bool {
+        self.asked.contains_key(&id)
+    }
+
+    pub fn follow(&mut self, index: &Index) {
+        self.asked
+            .retain(|id, (asked, _)| asked.goes_on(index.workers.get(id)));
+    }
+}
+
 impl Hub {
+    pub fn asked_to_start(&mut self, id: DeviceId, cx: &mut Context<Self>) {
+        let Some(asked) = self.index.workers.get(&id).and_then(Asked::to_start) else {
+            return;
+        };
+        let gives_up = cx.spawn(async move |hub, cx| {
+            cx.background_executor().timer(STARTS_WITHIN).await;
+            let _ = hub.update(cx, |hub, cx| hub.didnt_start(id, cx));
+        });
+        self.updates.asked.insert(id, (asked, gives_up));
+        cx.notify();
+    }
+
+    pub fn didnt_start(&mut self, id: DeviceId, cx: &mut Context<Self>) {
+        self.updates.asked.remove(&id);
+        cx.notify();
+    }
+
     pub fn find_carried(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |hub, cx| {
             let carried = cx.background_executor().spawn(async { carried::all() });

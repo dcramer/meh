@@ -4,7 +4,7 @@ use crate::{
     names::{self, Named as _},
     setup::Setup,
     shell::Shell,
-    ui::{self, Weight},
+    ui::{self, Weight, sentence},
 };
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -12,13 +12,38 @@ use gpui_kit::{
     component::input::{Input, InputState},
     *,
 };
+use meh_client::link::Asked;
 use meh_client::pleasantries::{Moment, say};
 use meh_client::sidebar::State;
 use meh_proto::{id::ThreadId, profile::Harness};
 use std::{rc::Rc, time::Duration};
 
 pub type Then = Rc<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
-pub type Submit = Rc<dyn Fn(&mut Shell, String, &mut Window, &mut Context<Shell>)>;
+pub type Submit = Rc<dyn Fn(&mut Shell, String, &mut Window, &mut Context<Shell>) -> Answer>;
+
+pub enum Answer {
+    Done,
+    Not(String),
+    Waits(Wait),
+}
+
+pub struct Wait {
+    pub on: Asked<()>,
+    pub to: String,
+    pub then: Then,
+}
+
+impl From<()> for Answer {
+    fn from((): ()) -> Self {
+        Self::Done
+    }
+}
+
+impl From<Result<(), String>> for Answer {
+    fn from(result: Result<(), String>) -> Self {
+        result.map_or_else(Self::Not, |()| Self::Done)
+    }
+}
 
 pub fn then(run: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static) -> Then {
     Rc::new(run)
@@ -158,6 +183,8 @@ pub struct Dialog {
     removes: bool,
     pub button: String,
     pub then: Submit,
+    trouble: Option<String>,
+    waits: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -248,9 +275,13 @@ impl Shell {
     }
 
     fn typed(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.over, Some(Over::List(_))) {
-            let first = next(&self.lines(cx), None, 1).unwrap_or(0);
-            self.choose(first);
+        match &mut self.over {
+            Some(Over::List(_)) => {
+                let first = next(&self.lines(cx), None, 1).unwrap_or(0);
+                self.choose(first);
+            }
+            Some(Over::Dialog(dialog)) => dialog.trouble = None,
+            None => {}
         }
         cx.notify();
     }
@@ -442,7 +473,12 @@ impl Shell {
             other: Other::Cancel,
             removes: false,
             button: button.into(),
-            then: Rc::new(move |shell, _, window, cx| run(shell, window, cx)),
+            then: Rc::new(move |shell, _, window, cx| {
+                run(shell, window, cx);
+                Answer::Done
+            }),
+            trouble: None,
+            waits: false,
         }));
         cx.notify();
     }
@@ -478,12 +514,27 @@ impl Shell {
         }
     }
 
-    pub fn ask_for(
+    pub fn ask_for_secret(
+        &mut self,
+        title: impl Into<String>,
+        run: impl Fn(&mut Self, String, &mut Window, &mut Context<Self>) -> Answer + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ask_for(title, "", "Save it", run, window, cx);
+        if let Some(Over::Dialog(Dialog { field, .. })) = &self.over
+            && let Some(field) = field
+        {
+            field.update(cx, |field, cx| field.set_masked(true, window, cx));
+        }
+    }
+
+    pub fn ask_for<A: Into<Answer>>(
         &mut self,
         title: impl Into<String>,
         value: &str,
         button: &str,
-        run: impl Fn(&mut Self, String, &mut Window, &mut Context<Self>) + 'static,
+        run: impl Fn(&mut Self, String, &mut Window, &mut Context<Self>) -> A + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -502,7 +553,9 @@ impl Shell {
             other: Other::Cancel,
             removes: false,
             button: button.into(),
-            then: Rc::new(run),
+            then: Rc::new(move |shell, typed, window, cx| run(shell, typed, window, cx).into()),
+            trouble: None,
+            waits: false,
         }));
         cx.notify();
     }
@@ -596,14 +649,59 @@ impl Shell {
             .field
             .as_ref()
             .map(|field| field.read(cx).value().trim().to_owned());
-        if typed.as_ref().is_some_and(String::is_empty) {
+        if dialog.waits || typed.as_ref().is_some_and(String::is_empty) {
             return;
         }
-        let run = dialog.then.clone();
-        self.over = None;
+        let Some(Over::Dialog(mut dialog)) = self.over.take() else {
+            return;
+        };
         self.focus_main(window, cx);
-        run(self, typed.unwrap_or_default(), window, cx);
+        let run = dialog.then.clone();
+        match run(self, typed.unwrap_or_default(), window, cx) {
+            Answer::Done => {}
+            Answer::Not(why) => {
+                dialog.trouble = Some(why);
+                self.ask_again(dialog, window, cx);
+            }
+            Answer::Waits(wait) => {
+                dialog.waits = true;
+                let opened = dialog.opened;
+                self.ask_again(dialog, window, cx);
+                self.close_after(wait, opened, window, cx);
+            }
+        }
         cx.notify();
+    }
+
+    fn ask_again(&mut self, dialog: Dialog, window: &mut Window, cx: &mut Context<Self>) {
+        self.let_go_of_page(cx);
+        self.over = Some(Over::Dialog(dialog));
+        self.point_top(window, cx);
+    }
+
+    fn close_after(&self, wait: Wait, opened: usize, window: &Window, cx: &mut Context<Self>) {
+        let Wait { on, to, then } = wait;
+        self.ask_either(on, window, cx, move |shell, answer, window, cx| {
+            let dialog = match &mut shell.over {
+                Some(Over::Dialog(dialog)) if dialog.opened == opened => Some(dialog),
+                _ => None,
+            };
+            match (answer, dialog) {
+                (Ok(()), dialog) => {
+                    if dialog.is_some() {
+                        shell.dismiss(window, cx);
+                    }
+                    then(shell, window, cx);
+                }
+                (Err(why), Some(dialog)) => {
+                    dialog.trouble = Some(sentence(&why));
+                    dialog.waits = false;
+                }
+                (Err(why), None) => {
+                    shell.failed(format!("Couldn't {to}. {}", sentence(&why)), cx);
+                }
+            }
+        });
     }
 
     pub fn render_over(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1037,8 +1135,10 @@ impl Shell {
                 )
             })
             .when_some(dialog.field.as_ref(), |popup, field| {
-                popup.child(names::field(dialog.title.clone(), Input::new(field)).py(px(4.)))
+                let input = Input::new(field).disabled(dialog.waits);
+                popup.child(names::field(dialog.title.clone(), input).py(px(4.)))
             })
+            .children(dialog.trouble.as_ref().map(|why| ui::trouble_line(why, cx)))
             .child(
                 div()
                     .flex()
@@ -1046,10 +1146,12 @@ impl Shell {
                     .gap(px(8.))
                     .pt(px(8.))
                     .child(match dialog.other {
-                        Other::Cancel => ui::button("cancel", "Cancel", Weight::Plain, cx)
-                            .on_click(
+                        Other::Cancel => {
+                            let leave = if dialog.waits { "Close" } else { "Cancel" };
+                            ui::button("cancel", leave, Weight::Plain, cx).on_click(
                                 cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)),
-                            ),
+                            )
+                        }
                         Other::Page { name, url } => ui::button("page", name, Weight::Plain, cx)
                             .on_click(cx.listener(move |shell, _, window, cx| {
                                 cx.open_url(url);
@@ -1058,6 +1160,9 @@ impl Shell {
                     })
                     .child(
                         ui::button("agree", dialog.button.clone(), Weight::Main, cx)
+                            .when(dialog.waits, |button| button.opacity(0.5))
+                            .children(names::off(dialog.waits))
+                            .children(ui::working(dialog.waits, Weight::Main, cx))
                             .on_click(cx.listener(|shell, _, window, cx| shell.agree(window, cx))),
                     ),
             )

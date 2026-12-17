@@ -1158,7 +1158,7 @@ impl Shell {
         ui::button("next", label, Weight::Main, cx)
             .when(waiting || !ready, |button| button.opacity(0.5))
             .children(names::off(waiting || !ready))
-            .children(working(waiting && is_its_own, cx))
+            .children(working(waiting && is_its_own, Weight::Main, cx))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 if ready {
                     shell.setup_next(window, cx);

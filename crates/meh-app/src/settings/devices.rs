@@ -150,6 +150,7 @@ impl Shell {
         let hub = self.hub.read(cx);
         let sending = match hub.updates.sending.contains(&id) {
             true => Some(Sending::Now),
+            false if hub.updates.is_asked(id) => Some(Sending::Asked),
             false => hub
                 .updates
                 .wants
@@ -178,9 +179,11 @@ impl Shell {
         }
         let icon = ui::icon(icon);
         let icon = match sign.shows {
-            Shows::Updating => {
-                ui::turning(icon, SharedString::from(format!("turning-{id}")), &look)
-            }
+            Shows::Updating => ui::turning(
+                icon,
+                SharedString::from(format!("turning-{id}")),
+                look.quiet,
+            ),
             _ => icon.text_color(colour).into_any_element(),
         };
         div()
@@ -219,6 +222,19 @@ impl Shell {
         let hub = self.hub.read(cx);
         let known = hub.updates.knows_carried;
         known.then(|| devices::stuck(&hub.index, id, &hub.updates.carried))?
+    }
+
+    fn moves_the_gateway(&self, id: DeviceId, cx: &App) -> Option<AnyElement> {
+        let hub = self.hub.read(cx);
+        let to = hub.moves_to?;
+        let words = if to == id {
+            "Becoming your gateway".to_owned()
+        } else if self.gateway(cx) == Some(id) {
+            format!("Moving the gateway to {}", hub.device_name(to))
+        } else {
+            return None;
+        };
+        Some(ui::busy(words, cx))
     }
 
     fn needs_github(&self, id: DeviceId, cx: &App) -> bool {
@@ -402,6 +418,7 @@ impl Shell {
             false => head.about(ui::quiet(about, cx).text_size(px(13.))),
         };
         let mut content = vec![head.render()];
+        content.extend(self.moves_the_gateway(id, cx));
         let waiting = self.what_needs_you(id, &info, &update, cx);
         content.extend((!waiting.is_empty()).then(|| group(waiting)));
         content.extend(self.render_load(id, &info, cx));
@@ -752,10 +769,15 @@ impl Shell {
     ) {
         let Some(link) = self.link(cx) else { return };
         for id in ids {
-            let name = self.hub.read(cx).device_name(*id);
-            let asked = link.ask_worker::<()>(*id, WorkerCommand::Update);
-            self.ask(asked, window, cx, move |shell, (), _, cx| {
-                shell.mention(format!("{name} is starting its new version."), cx);
+            let id = *id;
+            let asked = link.ask_worker::<()>(id, WorkerCommand::Update);
+            self.hub.update(cx, |hub, cx| hub.asked_to_start(id, cx));
+            self.ask_either(asked, window, cx, move |shell, started, _, cx| {
+                if let Err(why) = started {
+                    let name = shell.hub.read(cx).device_name(id);
+                    shell.hub.update(cx, |hub, cx| hub.didnt_start(id, cx));
+                    shell.failed(format!("Couldn't update {name}. {}", sentence(&why)), cx);
+                }
             });
         }
     }
@@ -797,10 +819,7 @@ impl Shell {
                     })),
             )
         });
-        let (title, has) = (
-            format!("Add a tag to {name}"),
-            (automatic.clone(), name.to_owned()),
-        );
+        let (title, has) = (format!("Add a tag to {name}"), automatic.clone());
         let add = ui::button("add-tag", "Add", Weight::Quiet, cx)
             .h(px(20.))
             .px(px(7.))
@@ -811,17 +830,18 @@ impl Shell {
             .text_size(px(12.))
             .text_color(look(cx).faint)
             .on_click(cx.listener(move |shell, _, window, cx| {
-                let (automatic, name) = has.clone();
+                let automatic = has.clone();
                 shell.ask_for(
                     title.clone(),
                     "",
                     "Add tag",
-                    move |shell, typed, _, cx| match place::tag(&typed) {
-                        Ok(tag) if automatic.contains(&tag) => {
-                            shell.mention(format!("{name} is tagged {tag} already."), cx)
+                    move |shell, typed, _, cx| {
+                        let tag = place::tag(&typed).map_err(|why| sentence(&why))?;
+                        if automatic.contains(&tag) {
+                            return Err(format!("It's tagged {tag} already."));
                         }
-                        Ok(tag) => shell.change(Op::DeviceTag { id, tag, on: true }, cx),
-                        Err(why) => shell.mention(sentence(&why), cx),
+                        shell.change(Op::DeviceTag { id, tag, on: true }, cx);
+                        Ok(())
                     },
                     window,
                     cx,
@@ -850,9 +870,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let Some(link) = self.link(cx) else { return };
-        self.mention(format!("Moving your gateway to {name}…"), cx);
+        self.hub.update(cx, |hub, cx| {
+            hub.moves_to = Some(to);
+            cx.notify();
+        });
         let asked = link.move_gateway(to, name);
         self.ask_either(asked, window, cx, |shell, moved, _, cx| {
+            shell.hub.update(cx, |hub, cx| {
+                hub.moves_to = None;
+                cx.notify();
+            });
             if let Err(error) = moved {
                 shell.failed(sentence(&error), cx);
             }

@@ -666,7 +666,7 @@ impl Shell {
         let accept = ui::button("accept", "Let it in", Weight::Plain, cx)
             .when(setup.waiting, |button| button.opacity(0.5))
             .children(names::off(setup.waiting))
-            .children(working(setup.waiting, cx))
+            .children(working(setup.waiting, Weight::Plain, cx))
             .on_click(cx.listener(|shell, _, window, cx| shell.setup_next(window, cx)));
         let command = self.view_button("new-command", "New command", || View::Command, cx);
         let rows = [

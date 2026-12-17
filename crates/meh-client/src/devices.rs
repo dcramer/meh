@@ -111,6 +111,35 @@ fn after_its_gateway<'a>(
 pub enum Sending {
     Now,
     InItsTurn,
+    Asked,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked {
+    version: String,
+    problem: Option<String>,
+}
+
+impl Asked {
+    pub fn to_start(info: &WorkerInfo) -> Option<Self> {
+        let new = info.update.as_ref().filter(|_| info.online)?;
+        Some(Self {
+            version: new.version.clone(),
+            problem: new.problem.clone(),
+        })
+    }
+
+    pub fn goes_on(&mut self, info: Option<&WorkerInfo>) -> bool {
+        let now = info
+            .filter(|info| !info.is_proving)
+            .and_then(Self::to_start);
+        let Some(now) = now.filter(|now| now.version == self.version) else {
+            return false;
+        };
+        let has_failed = now.problem.is_some() && now.problem != self.problem;
+        self.problem = now.problem;
+        !has_failed
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,6 +169,7 @@ pub fn sign(update: &Update, sending: Option<Sending>, name: &str) -> Option<Sig
         _ if update.is_proving => {
             return still(Shows::Updating, "Updating. It's making sure it works.");
         }
+        Some(Sending::Asked) => return still(Shows::Updating, "Updating. It restarts by itself."),
         Some(Sending::InItsTurn) => {
             return still(
                 Shows::Waiting,
@@ -697,6 +727,44 @@ mod tests {
         bench.at(first).is_proving = true;
         let (shows, act, _) = shown(&bench, first).unwrap();
         assert_eq!((shows, act), (Shows::Updating, None));
+    }
+
+    #[test]
+    fn a_device_asked_to_start_its_new_version_shows_it_until_something_comes_of_it() {
+        let mut bench = Bench::new();
+        let first = bench.first;
+        assert_eq!(Asked::to_start(bench.at(first)), None, "nothing is new");
+        let crashed = Some("It went back, because it crashed");
+        bench.offer(first, None, crashed);
+        let asked = Asked::to_start(bench.at(first)).unwrap();
+        let sign = sign(&bench.says(first), Some(Sending::Asked), "linux-01").unwrap();
+        assert_eq!((sign.shows, sign.act), (Shows::Updating, None));
+
+        let after = |bench: &mut Bench, steps: &[(Option<u64>, Option<&str>)]| {
+            let mut asked = asked.clone();
+            let step = |(by, problem): &(Option<u64>, Option<&str>)| {
+                bench.offer(first, *by, *problem);
+                asked.goes_on(Some(bench.at(first)))
+            };
+            steps.iter().map(step).collect::<Vec<_>>()
+        };
+        let getting_it = [(None, crashed), (None, None), (Some(NOW), None)];
+        assert_eq!(after(&mut bench, &getting_it), [true, true, true]);
+        let again = [(None, None), (None, crashed)];
+        assert_eq!(after(&mut bench, &again), [true, false], "it failed again");
+        let otherwise = [(None, Some("Couldn't get it: the disk is full"))];
+        assert_eq!(after(&mut bench, &otherwise), [false]);
+
+        bench.offer(first, None, None);
+        bench.at(first).is_proving = true;
+        assert!(!asked.clone().goes_on(Some(bench.at(first))), "it started");
+        bench.at(first).is_proving = false;
+        bench.at(first).online = false;
+        assert!(!asked.clone().goes_on(Some(bench.at(first))), "it restarts");
+        bench.at(first).online = true;
+        bench.at(first).update = None;
+        assert!(!asked.clone().goes_on(Some(bench.at(first))), "it has it");
+        assert!(!asked.clone().goes_on(None));
     }
 
     #[test]

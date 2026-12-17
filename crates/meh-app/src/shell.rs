@@ -731,7 +731,7 @@ impl Shell {
         }
     }
 
-    fn point_top(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn point_top(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let field = match &self.over {
             None => return self.point_main(window, cx),
             Some(Over::List(list)) => list.field.clone(),
@@ -1277,9 +1277,14 @@ impl Shell {
         }
         if let notes::Note::Restarting { device, .. } = note {
             let now = ui::button("restart-now", "Update now", Weight::Quiet, cx);
-            row = row.child(now.on_click(cx.listener(move |shell, _, window, cx| {
-                shell.update_devices(vec![device], window, cx);
-            })));
+            row = row.child(match hub.updates.is_asked(device) {
+                true => ui::busy("Updating", cx),
+                false => now
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.update_devices(vec![device], window, cx);
+                    }))
+                    .into_any_element(),
+            });
         }
         if let notes::Note::Archived { day, .. } = note {
             row = row.child(div().flex_1()).child(

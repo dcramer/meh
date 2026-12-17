@@ -196,6 +196,7 @@ impl Shell {
         let beside = beside
             .into_iter()
             .chain(group.map(IntoElement::into_any_element))
+            .chain(self.moves_the_gateway(id, cx))
             .chain(sign.map(IntoElement::into_any_element));
 
         let line = Line {
@@ -229,7 +230,7 @@ impl Shell {
         for problem in info.iter().flat_map(|info| &info.problems) {
             warnings.add(Tone::Failed, capital(problem));
         }
-        if update.went_wrong {
+        if self.has_failed_to_update(id, &update, cx) {
             warnings.add(Tone::Failed, update.words);
         }
         if self.needs_github(id, cx) {

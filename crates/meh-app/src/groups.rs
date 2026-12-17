@@ -95,8 +95,11 @@ impl Shell {
                 move |shell, typed, _, cx| {
                     let state = &shell.hub.read(cx).index.state;
                     match place::group(state, &typed) {
-                        Ok(group) => pick(shell, Some(group), cx),
-                        Err(why) => shell.mention(sentence(&why), cx),
+                        Ok(group) => {
+                            pick(shell, Some(group), cx);
+                            Ok(())
+                        }
+                        Err(why) => Err(sentence(&why)),
                     }
                 },
                 window,

@@ -65,6 +65,7 @@ pub struct Hub {
     saving: Option<Task<()>>,
     notified: BTreeSet<ThreadId>,
     pub last_used: Option<WindowId>,
+    pub moves_to: Option<DeviceId>,
 }
 
 impl EventEmitter<HubEvent> for Hub {}
@@ -113,6 +114,7 @@ impl Hub {
             saving: None,
             notified: BTreeSet::new(),
             last_used: None,
+            moves_to: None,
         });
         cx.set_global(Shared(hub.clone()));
         let clicked = hub.downgrade();
@@ -335,6 +337,7 @@ impl Hub {
                 if settings {
                     self.follow_settings(cx);
                 }
+                self.updates.follow(&self.index);
                 self.learn_addresses(cx);
                 self.clear_answered(cx);
             }
@@ -351,6 +354,7 @@ impl Hub {
             Told::Moved(paired) => {
                 let name = paired.gateway_name.clone();
                 self.pair(*paired, cx);
+                self.moves_to = None;
                 cx.emit(HubEvent::Moved(name));
             }
         }
