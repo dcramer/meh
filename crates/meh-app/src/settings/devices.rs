@@ -625,14 +625,14 @@ impl Shell {
         }
         let hub = self.hub.read(cx);
         let names: Vec<_> = ids.iter().map(|id| hub.device_name(*id)).collect();
-        let (verb, turns) = match running {
-            1 => ("is", "its turn"),
-            _ => ("are", "their turns"),
+        let (verb, they_stop) = match running {
+            1 => ("is", "It stops, and goes"),
+            _ => ("are", "They stop, and go"),
         };
         self.confirm(
             format!("Update {} now?", words::all(&names)),
             format!(
-                "{} {verb} running there. This stops {turns}. Send a message to go on from there.",
+                "{} {verb} running there. {they_stop} on after the update.",
                 words::count(running, "thread")
             ),
             "Update now",

@@ -170,7 +170,7 @@ async fn once_it_knows_its_build(link: &Link, own: DeviceId) -> Result<Index, Cl
 fn why_not_now(index: &Index, own: DeviceId, name: &str) -> Option<String> {
     if index.workers.get(&own).is_some_and(|info| info.is_proving) {
         return Some(
-            "it just updated, and is making sure that works. Try again in a few minutes".into(),
+            "it just updated, and is making sure that works. Try again in a moment".into(),
         );
     }
     let mut threads = index.threads.values();

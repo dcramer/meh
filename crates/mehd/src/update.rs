@@ -255,7 +255,7 @@ impl Updates {
         if !*self.proven.borrow() {
             let own = Version::own();
             return Err(format!(
-                "It just updated to {own}, and is making sure that works. Try again in a few minutes"
+                "It just updated to {own}, and is making sure that works. Try again in a moment"
             ));
         }
         self.now.send_replace(true);
@@ -403,10 +403,13 @@ impl Updates {
 
     pub async fn prove(&self, trial: Option<&Trial>, home: &Home) -> String {
         if let Some(trial) = trial {
-            tokio::time::sleep(trial::TIME).await;
-            if !*self.reached.borrow() {
+            let mut reached = self.reached.subscribe();
+            let reaches = reached.wait_for(|reached| *reached);
+            let in_time = tokio::time::timeout(trial::REACHES_WITHIN, reaches).await;
+            if in_time.is_err() {
                 return "it couldn't reach the gateway".to_owned();
             }
+            tokio::time::sleep(trial::STAYS_UP).await;
             trial.pass(home);
         }
         self.proven.send_replace(true);
@@ -793,17 +796,22 @@ mod tests {
         trial::begin(&home, &own, Version::own(), None).unwrap();
         let trial = Trial::resume(&home);
         let updates = Updates::default();
+        let began = Instant::now();
         let why = updates.prove(trial.as_ref(), &home).await;
         assert_eq!(why, "it couldn't reach the gateway");
+        assert_eq!(began.elapsed(), trial::REACHES_WITHIN);
 
         updates.reached_gateway();
-        let almost = trial::TIME - Duration::from_secs(1);
+        let almost = trial::STAYS_UP - Duration::from_secs(1);
         let on_trial = tokio::time::timeout(almost, updates.prove(trial.as_ref(), &home));
         assert!(on_trial.await.is_err());
         assert!(!*updates.proven.borrow(), "reaching it isn't enough");
         assert!(Trial::resume(&home).is_some());
 
-        let goes_on = tokio::time::timeout(trial::TIME * 2, updates.prove(trial.as_ref(), &home));
+        let goes_on = tokio::time::timeout(
+            trial::STAYS_UP + Duration::from_secs(1),
+            updates.prove(trial.as_ref(), &home),
+        );
         assert!(goes_on.await.is_err(), "it works, so nothing ends it");
         assert!(*updates.proven.borrow());
         assert_eq!(Trial::resume(&home), None);

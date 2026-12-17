@@ -9,7 +9,8 @@ use std::{
     time::Duration,
 };
 
-pub const TIME: Duration = Duration::from_secs(5 * 60);
+pub const REACHES_WITHIN: Duration = Duration::from_secs(5 * 60);
+pub const STAYS_UP: Duration = Duration::from_secs(10);
 const STARTS: u32 = 3;
 const REST: Duration = Duration::from_secs(24 * 60 * 60);
 const BACKUP: Duration = Duration::from_secs(7 * 24 * 60 * 60);
