@@ -2,8 +2,11 @@ use crate::{
     config::{Config, Role},
     gateway::{Gateway, GatewayError},
     home::Home,
-    machine, moving,
-    moving_out::{refuse, those_that_answer},
+    machine,
+    moving::{
+        self,
+        moving_out::{refuse, those_that_answer},
+    },
     now_ms,
 };
 use meh_link::{

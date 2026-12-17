@@ -1,22 +1,26 @@
+mod accounts;
+mod clones;
+mod elsewhere;
+mod follow;
+mod found_servers;
+mod janitor;
+mod prs;
+mod tags;
+mod waits;
+
 use crate::{
-    adapter::{Cloud, Launcher, SignIn},
-    clones::{self, Spot},
+    adapter::{Cloud, Launcher},
     connectors::{self, Connectors, Serving, Source},
-    doctor,
-    found_servers::{Found, Places},
-    github,
+    doctor, github,
     home::{Home, home_folder},
-    install, log_error, machine, moving, now_ms,
+    log_error, machine, moving, now_ms,
     panels::{self, preview},
     pc,
     processes::Environment,
     proxy::{self, Proxy},
     reporting,
-    secrets::{
-        chatgpt_name, cloud_name, connector_secret, connector_sign_in, is_chatgpt, key_name,
-        key_of, secret_name, server_secrets,
-    },
-    service, tags,
+    secrets::{connector_secret, connector_sign_in, key_of, secret_name, server_secrets},
+    service,
     terminal::{Start, Terminals},
     tools,
     update::Updates,
@@ -24,11 +28,14 @@ use crate::{
     worker::{NewThread, Update, Worker, WorkerError},
     worktree,
 };
+use accounts::Place;
+use clones::Spot;
+use found_servers::{Found, Places};
 use meh_link::{
     api::{
-        BlobReply, CloneFolders, Commits, FoundAccount, FoundRepository, KnownProject, Lent, Order,
-        Report, StartThread, TerminalAction, TerminalChunk, ThreadCommand, UsageReport, UsedTurn,
-        What, Why, WorkerCommand, WorkerInfo,
+        BlobReply, CloneFolders, Commits, FoundRepository, KnownProject, Lent, Order, Report,
+        StartThread, TerminalAction, TerminalChunk, ThreadCommand, UsageReport, UsedTurn, What,
+        Why, WorkerCommand, WorkerInfo,
     },
     pairing::Bytes,
     place,
@@ -37,11 +44,10 @@ use meh_link::{
 use meh_proto::{
     event::{Archived, EventKind, TurnEnd},
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
-    profile::{Account, Harness, Model},
+    profile::Harness,
     quota::Reading,
     thread::Summary,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -57,56 +63,6 @@ use tracing::{Instrument, Span, field::Empty};
 const MEHS_COPIES: &str = "mehs-copies";
 const CLONES_TO: &str = "clones-to";
 const KNOWN_PROFILES: &str = "profiles";
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct Place {
-    harness: Harness,
-    folder: Option<PathBuf>,
-    account: Option<Account>,
-    models: Vec<Model>,
-    #[serde(default)]
-    refused: bool,
-    #[serde(default)]
-    as_it_is: bool,
-}
-
-impl Place {
-    fn new(harness: Harness, folder: Option<PathBuf>) -> Self {
-        Self {
-            harness,
-            folder,
-            account: None,
-            models: vec![],
-            refused: false,
-            as_it_is: false,
-        }
-    }
-
-    fn is_usual(&self, of: Harness) -> bool {
-        self.harness == of && self.folder.is_none() && !self.as_it_is
-    }
-
-    fn is_same(&self, other: &Self) -> bool {
-        self.harness == other.harness
-            && self.folder == other.folder
-            && self.as_it_is == other.as_it_is
-    }
-
-    fn is_for(&self, profile: &Profile) -> bool {
-        let account = self.account.as_ref();
-        self.harness == profile.harness && account.is_some_and(|found| found.is(&profile.account))
-    }
-
-    fn sign_in(&self) -> SignIn {
-        SignIn {
-            home: self.folder.clone(),
-            cloud: self.account.as_ref().and_then(Cloud::of),
-            as_it_is: self.as_it_is,
-            on_plan: self.account.as_ref().is_some_and(|its| !its.pays_per_use()),
-            ..SignIn::default()
-        }
-    }
-}
 
 #[derive(Clone)]
 pub struct Desk(Arc<Inner>);
@@ -727,296 +683,8 @@ impl Desk {
         self.set_info(|info| info.branches = branches);
     }
 
-    pub async fn look_for_accounts(&self) -> Vec<FoundAccount> {
-        let mut places = {
-            let held = self.0.held.lock().unwrap();
-            let here = self.0.launcher.agents().map(|agents| agents.installed);
-            let asks = |place: &&Place| {
-                here.as_ref()
-                    .is_none_or(|here| here.contains(&place.harness))
-                    && held.chosen.get(&place.harness) != Some(&false)
-            };
-            held.places.iter().filter(asks).cloned().collect::<Vec<_>>()
-        };
-        for place in &mut places {
-            match self
-                .0
-                .launcher
-                .inspect(place.harness, &place.sign_in())
-                .await
-            {
-                Ok((account, models)) => (place.account, place.models) = (account, models),
-                Err(error) => tracing::warn!(
-                    "exception.message" = %error,
-                    "gen_ai.agent.name" = place.harness.name(),
-                    "couldn't ask an agent who's signed in"
-                ),
-            }
-        }
-        let mut held = self.0.held.lock().unwrap();
-        let signed_in = self.take_finished_sign_ins(&mut held);
-        for place in &mut places {
-            let same = |held: &&mut Place| held.is_same(place);
-            if let Some(held) = held.places.iter_mut().find(same) {
-                let is_new =
-                    place.as_it_is || signed_in.contains(&(place.harness, place.folder.clone()));
-                place.refused = held.refused && !is_new;
-                held.clone_from(place);
-            }
-        }
-        log_error(
-            "couldn't save accounts",
-            self.0.worker.set_setting("places", &held.places),
-        );
-        self.match_up(&mut held);
-        let found = places.into_iter().filter_map(|place| {
-            let account = place.account?;
-            if place.refused || matches!(account, Account::ApiKey { .. }) {
-                return None;
-            }
-            Some(FoundAccount {
-                harness: place.harness,
-                account,
-                models: place.models,
-            })
-        });
-        found.collect()
-    }
-
-    pub fn used_agents(&self) -> BTreeSet<Harness> {
-        self.used(&self.0.held.lock().unwrap())
-    }
-
-    fn runs_threads(&self, state: &State) -> bool {
-        let own = state.devices.get(&self.0.own);
-        own.is_none_or(|device| !device.no_threads)
-    }
-
-    fn used(&self, held: &Held) -> BTreeSet<Harness> {
-        if !self.runs_threads(&held.state) {
-            return BTreeSet::new();
-        }
-        let signed_in = |of: Harness| {
-            let place = |place: &Place| place.harness == of && place.account.is_some();
-            let lent = |profile: &Profile| {
-                profile.harness == of
-                    && key_of(profile).is_some()
-                    && self.sign_in(&held.places, profile).is_some()
-            };
-            held.places.iter().any(place)
-                || held.state.profiles.values().any(lent)
-                || install::seems_signed_in(of)
-        };
-        let used = |of: &Harness| {
-            held.chosen
-                .get(of)
-                .copied()
-                .unwrap_or_else(|| signed_in(*of))
-        };
-        Harness::ALL.into_iter().filter(used).collect()
-    }
-
-    pub fn mehs_copies(&self) -> BTreeSet<Harness> {
-        self.0.held.lock().unwrap().mehs_copies.clone()
-    }
-
-    pub fn use_agent(&self, harness: Harness, on: bool) {
-        let mut held = self.0.held.lock().unwrap();
-        if held.chosen.insert(harness, on) != Some(on) {
-            let saved = self.0.worker.set_setting("agents", &held.chosen);
-            log_error("couldn't save which agents are used", saved);
-        }
-        self.match_up(&mut held);
-        self.0.agents.notify_one();
-    }
-
-    pub fn used_agent(&self, harness: Harness) {
-        let mut held = self.0.held.lock().unwrap();
-        if held.chosen.contains_key(&harness) {
-            return;
-        }
-        held.chosen.insert(harness, true);
-        let saved = self.0.worker.set_setting("agents", &held.chosen);
-        log_error("couldn't save which agents are used", saved);
-    }
-
-    async fn need_agent(&self, harness: Harness) -> Result<(), String> {
-        self.use_agent(harness, true);
-        self.0.launcher.install(harness).await
-    }
-
-    pub async fn agents_changed(&self) {
-        self.0.agents.notified().await;
-    }
-
-    pub fn is_working(&self, harness: Harness) -> bool {
-        let all = self.0.worker.all().unwrap_or_default();
-        all.values().any(|(_, summary)| {
-            summary.running && self.0.launcher.harness(summary.profile) == Some(harness)
-        })
-    }
-
-    pub fn show_agents(&self) {
-        self.match_up(&mut self.0.held.lock().unwrap());
-    }
-
     pub fn info(&self) -> WorkerInfo {
         self.0.held.lock().unwrap().info.clone()
-    }
-
-    pub fn set_trouble(&self, trouble: Vec<String>) {
-        let mut held = self.0.held.lock().unwrap();
-        held.trouble = trouble;
-        self.match_up(&mut held);
-    }
-
-    fn sign_in(&self, places: &[Place], profile: &Profile) -> Option<SignIn> {
-        if let Some(name) = key_of(profile) {
-            let lent = self.0.lent.lock().unwrap().0.get(&name)?.clone();
-            let (api_key, plan) = if is_chatgpt(&name) {
-                (None, Some(self.0.launcher.plan(&name)))
-            } else {
-                (Some(lent), None)
-            };
-            return Some(SignIn {
-                home: Some(self.0.home.accounts().join(name)),
-                api_key,
-                plan,
-                ..SignIn::default()
-            });
-        }
-        let place = places.iter().find(|place| place.is_for(profile))?;
-        Some(place.sign_in())
-    }
-
-    fn is_refused(&self, held: &Held, profile: &Profile) -> bool {
-        match key_of(profile) {
-            Some(name) => held.refused_keys.contains_key(&name),
-            None => {
-                let place = held.places.iter().find(|place| place.is_for(profile));
-                place.is_some_and(|place| place.refused)
-            }
-        }
-    }
-
-    pub fn sign_in_changed(&self, id: ProfileId, works: bool) {
-        let mut held = self.0.held.lock().unwrap();
-        let Some(profile) = held.state.profiles.get(&id).cloned() else {
-            return;
-        };
-        if let Some(name) = key_of(&profile) {
-            let lent = self.0.lent.lock().unwrap().0.get(&name).cloned();
-            match lent.filter(|_| !works) {
-                Some(key) => held.refused_keys.insert(name, key),
-                None => held.refused_keys.remove(&name),
-            };
-        } else if let Some(place) = held.places.iter_mut().find(|place| place.is_for(&profile)) {
-            place.refused = !works;
-            let saved = self.0.worker.set_setting("places", &held.places);
-            log_error("couldn't save accounts", saved);
-        }
-        self.match_up(&mut held);
-    }
-
-    fn take_finished_sign_ins(&self, held: &mut Held) -> Vec<(Harness, Option<PathBuf>)> {
-        let terminals = self.terminals();
-        let mut done = vec![];
-        held.signing_in.retain(|(id, harness, folder)| {
-            if terminals.take_success(id) {
-                done.push((*harness, folder.clone()));
-                return false;
-            }
-            terminals.is_open(id)
-        });
-        done
-    }
-
-    fn match_up(&self, held: &mut Held) {
-        let (mut profiles, mut sign_outs) = (BTreeSet::new(), BTreeMap::new());
-        for (id, profile) in &held.state.profiles {
-            if let Some(sign_in) = self.sign_in(&held.places, profile) {
-                let is_its_own =
-                    key_of(profile).is_none() && sign_in.cloud.is_none() && !sign_in.as_it_is;
-                if is_its_own {
-                    let folder = sign_in.home.as_deref();
-                    let command = self.0.launcher.sign_out(profile.harness, folder);
-                    sign_outs.extend(command.map(|command| (*id, command)));
-                }
-                if let Some(folder) = &sign_in.home
-                    && let Err(error) = std::fs::create_dir_all(folder)
-                {
-                    tracing::error!("exception.message" = %error, "couldn't make a profile's folder");
-                    continue;
-                }
-                self.0.launcher.set_profile(*id, profile.harness, sign_in);
-                if !self.is_refused(held, profile) {
-                    profiles.insert(*id);
-                }
-            }
-        }
-        let here = |id: &&ProjectId| held.checkouts.get(id).is_some_and(|path| path.is_dir());
-        let projects: BTreeSet<_> = held.state.projects.keys().filter(here).copied().collect();
-        let unknown = projects
-            .iter()
-            .filter(|id| held.state.projects[id].remote.is_none());
-        let remotes = unknown
-            .filter_map(|id| Some((*id, worktree::remote(&held.checkouts[id])?)))
-            .collect();
-        let mut info = WorkerInfo {
-            projects,
-            remotes,
-            profiles,
-            sign_outs,
-            ..held.info.clone()
-        };
-        if let Some(agents) = self.0.launcher.agents() {
-            let used = self.used(held);
-            let names = |some: &BTreeSet<Harness>| {
-                some.intersection(&used)
-                    .map(|of| of.name().to_owned())
-                    .collect()
-            };
-            info.agents = names(&agents.installed);
-            let versions = agents.versions.iter().filter(|(of, _)| used.contains(of));
-            info.versions = versions
-                .map(|(of, version)| (of.name().to_owned(), version.clone()))
-                .collect();
-            let coming = used.difference(&agents.installed).copied().collect();
-            info.installing = Some(names(&coming));
-            let failed = agents.failed.iter().filter(|(of, _)| used.contains(of));
-            info.problems = failed
-                .map(|(of, error)| {
-                    format!(
-                        "{} isn't installed yet: {error}. It keeps trying",
-                        of.name()
-                    )
-                })
-                .chain(held.trouble.iter().cloned())
-                .collect();
-        }
-        let back = info.profiles.difference(&held.info.profiles);
-        let back: BTreeSet<_> = back.copied().collect();
-        if info != held.info {
-            held.info = info.clone();
-            self.report(Report::Info { info });
-        }
-        if !back.is_empty() {
-            self.0.worker.signed_in(back);
-        }
-    }
-
-    pub fn forget_lent(&self) {
-        self.set_lent(Lent::default());
-    }
-
-    fn set_lent(&self, lent: Lent) {
-        let mut held = self.0.held.lock().unwrap();
-        held.refused_keys
-            .retain(|name, key| lent.0.get(name) == Some(key));
-        *self.0.lent.lock().unwrap() = lent;
-        self.match_up(&mut held);
-        drop(held);
-        self.0.agents.notify_one();
     }
 
     pub fn set_info(&self, change: impl FnOnce(&mut WorkerInfo)) {
@@ -1294,160 +962,6 @@ impl Desk {
         }
     }
 
-    async fn try_key(&self, harness: Harness, key: &str) -> Answer {
-        let Account::ApiKey { ends, .. } = Account::key(key) else {
-            unreachable!()
-        };
-        if ends.len() < 4 {
-            return Err("that isn't an API key".to_owned());
-        }
-        self.0.launcher.check_key(harness, key).await?;
-        self.need_agent(harness).await?;
-        let home = self.0.home.accounts().join(key_name(harness, &ends));
-        std::fs::create_dir_all(&home).map_err(say)?;
-        let sign_in = SignIn {
-            home: Some(home),
-            api_key: Some(key.to_owned()),
-            ..SignIn::default()
-        };
-        let (_, models) = self.0.launcher.inspect(harness, &sign_in).await?;
-        Ok(json!(FoundAccount {
-            harness,
-            account: Account::key(key),
-            models
-        }))
-    }
-
-    async fn try_agent_platform(&self, cloud: Cloud) -> Answer {
-        let harness = Harness::Antigravity;
-        self.need_agent(harness).await?;
-        let folder = self.0.home.accounts().join(cloud_name(&cloud));
-        std::fs::create_dir_all(&folder).map_err(say)?;
-        let sign_in = SignIn {
-            home: Some(folder.clone()),
-            cloud: Some(cloud),
-            ..SignIn::default()
-        };
-        let asked = self.0.launcher.inspect(harness, &sign_in).await;
-        let refused = |error: String| {
-            format!(
-                "Google Cloud didn't let this device in: {error}. Run gcloud auth \
-                 application-default login on it, then try again"
-            )
-        };
-        let (account, models) = asked.map_err(refused)?;
-        let account = account.ok_or_else(|| refused("it isn't signed in".to_owned()))?;
-        let mut held = self.0.held.lock().unwrap();
-        held.places
-            .retain(|place| place.folder.as_ref() != Some(&folder));
-        held.places.push(Place {
-            harness,
-            folder: Some(folder),
-            account: Some(account.clone()),
-            models: models.clone(),
-            ..Place::new(harness, None)
-        });
-        let saved = self.0.worker.set_setting("places", &held.places);
-        log_error("couldn't save accounts", saved);
-        self.match_up(&mut held);
-        Ok(json!(FoundAccount {
-            harness,
-            account,
-            models
-        }))
-    }
-
-    async fn try_chatgpt(&self, account: Account, lent: Lent) -> Answer {
-        let Account::ChatGpt { id, .. } = &account else {
-            return Err("that isn't a ChatGPT plan".to_owned());
-        };
-        let name = chatgpt_name(id);
-        self.0.lent.lock().unwrap().0.extend(lent.0);
-        let home = self.0.home.accounts().join(&name);
-        std::fs::create_dir_all(&home).map_err(say)?;
-        let sign_in = SignIn {
-            home: Some(home),
-            plan: Some(self.0.launcher.plan(&name)),
-            ..SignIn::default()
-        };
-        let harness = Harness::Codex;
-        self.need_agent(harness).await?;
-        let (_, models) = self.0.launcher.inspect(harness, &sign_in).await?;
-        Ok(json!(FoundAccount {
-            harness,
-            account,
-            models
-        }))
-    }
-
-    pub fn chatgpt_token(&self, name: &str) -> Option<String> {
-        let lent = self.0.lent.lock().unwrap();
-        is_chatgpt(name).then(|| lent.0.get(name).cloned())?
-    }
-
-    async fn begin_sign_in(
-        &self,
-        harness: Harness,
-        profile: Option<ProfileId>,
-    ) -> Result<String, String> {
-        let agents = self.0.launcher.agents();
-        let is_new = agents.is_some_and(|agents| !agents.installed.contains(&harness));
-        self.need_agent(harness).await?;
-        if is_new {
-            self.look_for_accounts().await;
-        }
-        let id = format!("sign-in-{}", now_ms());
-        self.run_sign_in(harness, profile, &id)?;
-        Ok(id)
-    }
-
-    fn run_sign_in(
-        &self,
-        harness: Harness,
-        profile: Option<ProfileId>,
-        id: &str,
-    ) -> Result<(), String> {
-        let mut held = self.0.held.lock().unwrap();
-        let again = profile.and_then(|id| held.state.profiles.get(&id));
-        let own = again.and_then(|profile| held.places.iter().find(|place| place.is_for(profile)));
-        let is_free = |place: &&Place| place.is_usual(harness) && place.account.is_none();
-        let known = own.or_else(|| held.places.iter().find(is_free));
-        let has_one_account_a_device = harness == Harness::Antigravity;
-        let usual = |place: &&Place| place.is_usual(harness);
-        let known = known.or_else(|| {
-            let mut places = held.places.iter();
-            places.find(usual).filter(|_| has_one_account_a_device)
-        });
-        let folder = if let Some(place) = known {
-            place.folder.clone()
-        } else {
-            let name = format!(
-                "{}-{}",
-                key_name(harness, "").trim_end_matches("-key-"),
-                now_ms()
-            );
-            let folder = self.0.home.accounts().join(name);
-            std::fs::create_dir_all(&folder).map_err(say)?;
-            held.places.push(Place::new(harness, Some(folder.clone())));
-            self.0
-                .worker
-                .set_setting("places", &held.places)
-                .map_err(say)?;
-            Some(folder)
-        };
-        held.signing_in
-            .push((id.to_owned(), harness, folder.clone()));
-        drop(held);
-        let (command, environment) = self.0.launcher.sign_in(harness, folder.as_deref())?;
-        let at = home_folder();
-        let start = Start {
-            command: &command,
-            folder: &at,
-            environment: &environment,
-        };
-        self.terminals().start(id, &start)
-    }
-
     pub fn proxy(&self) -> &Proxy {
         &self.0.proxy
     }
@@ -1609,38 +1123,6 @@ impl Desk {
             self.0.worker.set_setting(&name, &held)?;
         }
         Ok(())
-    }
-
-    pub fn model_name(&self, harness: Harness, id: &str) -> String {
-        let held = self.0.held.lock().unwrap();
-        let mut its = held.places.iter().filter(|place| place.harness == harness);
-        its.find_map(|place| place.models.iter().find(|model| model.id == id))
-            .map_or_else(|| id.to_owned(), |model| model.name.clone())
-    }
-
-    pub async fn models_of(&self, id: ProfileId) -> Vec<Model> {
-        let models = self.models(id).await.ok();
-        let models = models.and_then(|models| serde_json::from_value(models).ok());
-        models.unwrap_or_default()
-    }
-
-    async fn models(&self, id: ProfileId) -> Answer {
-        let (profile, sign_in) = {
-            let held = self.0.held.lock().unwrap();
-            let profile = held
-                .state
-                .profiles
-                .get(&id)
-                .ok_or("no such profile")?
-                .clone();
-            let sign_in = self.sign_in(&held.places, &profile);
-            (
-                profile,
-                sign_in.ok_or("this profile isn't signed in on this device")?,
-            )
-        };
-        let (_, models) = self.0.launcher.inspect(profile.harness, &sign_in).await?;
-        Ok(json!(models))
     }
 }
 

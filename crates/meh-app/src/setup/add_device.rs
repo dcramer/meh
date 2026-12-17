@@ -1,10 +1,9 @@
 use crate::{
-    first_run::own_name,
     groups::Grouped,
     look::look,
     names::{self, Named as _},
     rows::{self, Row, group},
-    setup::{Agents, Pick, Setup, Step},
+    setup::{Agents, Pick, Setup, Step, first_run::own_name},
     shell::{At, Shell},
     ui::{self, Weight, busy, done, failed, field, sentence, text, working},
 };

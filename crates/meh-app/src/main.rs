@@ -1,29 +1,18 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-mod about;
-mod add_device;
-mod bring;
 mod chips;
-mod clones;
 mod composer;
-mod connectors;
-mod devices;
 mod engraving;
 mod escape;
 mod face;
 mod fence;
-mod first_run;
 #[cfg(debug_assertions)]
 mod gallery;
-mod general;
 mod groups;
-mod handoff;
 mod hub;
-mod installer;
 mod jump;
 mod keys;
 mod large;
-mod licenses;
 mod logos;
 mod look;
 mod motion;
@@ -35,10 +24,6 @@ mod peek;
 mod pickers;
 mod places;
 mod preview;
-mod profile;
-mod profiles;
-mod projects;
-mod reach;
 mod relief;
 mod rows;
 mod settings;
@@ -50,9 +35,7 @@ mod tips;
 mod tunnel;
 mod ui;
 mod updates;
-mod usage;
 mod web;
-mod welcome;
 
 use base64::prelude::*;
 use gpui_kit::*;

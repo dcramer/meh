@@ -2,8 +2,7 @@ use crate::{
     face::Face,
     look::{SLAB, look},
     names::{self, Named as _},
-    reach::NAME_OR_LINK,
-    setup::{Pick, Setup, Step, online},
+    setup::{Pick, Setup, Step, online, reach::NAME_OR_LINK},
     shell::Shell,
     ui::{self, Ring as _, Weight, busy, field, heading, sentence, text, trouble_line},
 };

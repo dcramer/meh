@@ -2,9 +2,9 @@ use mehd::{
     cli::{self, Begin, Run},
     config::{self, Config},
     daemon::Daemon,
-    moving, moving_out, ports, service,
-    trial::Trial,
-    update,
+    moving::{self, moving_out},
+    ports, service,
+    update::{self, trial::Trial},
 };
 use std::{process::ExitCode, time::Duration};
 use tokio::signal::unix::{SignalKind, signal};

@@ -1,9 +1,13 @@
+pub mod moving_out;
+pub(crate) mod stepping_in;
+
 use crate::{
     config::{self, Before, Config, PORTS, Role},
     desk::Desk,
     gateway::{Gateway, GatewayError},
     home::Home,
-    log_error, ports, trial,
+    log_error, ports,
+    update::trial,
     words::say,
 };
 use meh_link::{

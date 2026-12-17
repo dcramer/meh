@@ -1,8 +1,10 @@
 use crate::{
-    first_run::{answer, chevron, group},
     hub::Status,
     look::look,
-    setup::{Setup, Step},
+    setup::{
+        Setup, Step,
+        first_run::{answer, chevron, group},
+    },
     shell::Shell,
     ui::{self, Weight, sentence, text},
 };

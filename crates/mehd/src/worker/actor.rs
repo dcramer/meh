@@ -1,0 +1,1106 @@
+pub(super) mod folder;
+
+use super::{Ask, Command, MOST_WAITS, Over, Result, Shared, Update, WorkerError};
+use crate::{
+    adapter::{Agent, Launch, Output, Running},
+    now_ms,
+    panics::{Panics, panicked},
+    processes,
+    store::{Local, Store, StoreError},
+    traced::Traced,
+    worktree,
+};
+use folder::{Cleaning, SettingUp, finished};
+use meh_proto::{
+    content::Block,
+    event::{Event, EventKind, StepStatus, TurnEnd, Usage, WaitEnd},
+    id::{MessageId, QuestionId, ThreadId},
+    thread::Summary,
+};
+use std::{
+    collections::{BTreeSet, VecDeque},
+    future::Future,
+    pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::Duration,
+};
+use tokio::sync::{OwnedSemaphorePermit, mpsc};
+use tracing::Instrument;
+
+pub(super) const MOST_WAKES: u32 = 3;
+pub(super) const WRITE_AGAIN: Duration = Duration::from_secs(5);
+pub(super) const NOBODY_ASKED: &str = "The person didn't ask for this turn. If there's nothing in it for them, \
+     end with only \"Nothing for you.\"";
+
+struct Queued {
+    content: Vec<Block>,
+    waiting: Vec<MessageId>,
+    last: u64,
+    from_a_person: bool,
+}
+
+fn texts(content: &[Block]) -> impl Iterator<Item = String> {
+    content.iter().filter_map(|block| match block {
+        Block::Text { text } => Some(text.clone()),
+        _ => None,
+    })
+}
+
+fn sentence(error: &str) -> String {
+    let mut letters = error.chars();
+    let first = letters.next().map(|first| first.to_ascii_uppercase());
+    let end = error.ends_with(char::is_alphanumeric).then_some('.');
+    first.into_iter().chain(letters).chain(end).collect()
+}
+
+pub(super) fn cut_off() -> TurnEnd {
+    TurnEnd::Failed {
+        error: "meh stopped while this was running.".to_owned(),
+    }
+}
+
+pub(super) fn crashed() -> TurnEnd {
+    TurnEnd::Failed {
+        error: "Something went wrong in meh while this was running.".to_owned(),
+    }
+}
+
+impl Shared {
+    fn trace(&self, thread: ThreadId, traceparent: Option<String>) {
+        let mut traces = self.traces.lock().unwrap();
+        match traceparent {
+            Some(traceparent) => traces.insert(thread, traceparent),
+            None => traces.remove(&thread),
+        };
+    }
+
+    pub(super) fn actor(self: &Arc<Self>, thread: ThreadId) -> Result<Actor> {
+        let (summary, local) = self
+            .store
+            .with(|store| Ok::<_, StoreError>((store.summary(thread)?, store.local(thread)?)))?;
+        let summary = summary.ok_or(StoreError::NoThread)?;
+        Ok(Actor {
+            outlived: summary.question.is_some() && !summary.running,
+            shared: self.clone(),
+            thread,
+            summary,
+            local,
+            agent: None,
+            native: None,
+            setup: None,
+            cleaning: None,
+            slot: None,
+            waiting: None,
+            traced: Traced::default(),
+            tries_again: false,
+            unwritten: VecDeque::new(),
+            is_unsaved: false,
+            out_of_room: false,
+        })
+    }
+
+    async fn after_a_panic(self: &Arc<Self>, thread: ThreadId, goes_on: bool) -> Result<Actor> {
+        processes::stop_soon(thread).await;
+        self.trace(thread, None);
+        let mut actor = self.actor(thread)?;
+        if actor.summary.running {
+            actor.record(EventKind::TurnFinished {
+                end: crashed(),
+                usage: Usage::default(),
+            });
+        }
+        actor.forget_background();
+        if !goes_on {
+            let text = "Something in this thread keeps going wrong in meh, so it's stopped until \
+                        meh restarts.";
+            actor.record(EventKind::Note { text: text.into() });
+        }
+        Ok(actor)
+    }
+
+    pub(super) async fn run(
+        self: Arc<Self>,
+        mut actor: Actor,
+        commands: mpsc::UnboundedReceiver<Ask>,
+    ) {
+        let thread = actor.thread;
+        let commands = Arc::new(tokio::sync::Mutex::new(commands));
+        let mut panics = Panics::default();
+        loop {
+            let commands = commands.clone();
+            let running = tokio::spawn(async move { actor.run(&mut *commands.lock().await).await });
+            if !panicked(running).await || self.store.is_poisoned() {
+                return;
+            }
+            let goes_on = panics.can_go_on();
+            tracing::warn!("gen_ai.conversation.id" = %thread, goes_on, "a thread crashed");
+            match self.after_a_panic(thread, goes_on).await {
+                Ok(again) if goes_on => actor = again,
+                Ok(_) => return,
+                Err(error) => {
+                    tracing::error!("exception.message" = %error, "gen_ai.conversation.id" = %thread, "couldn't start a thread again");
+                    return;
+                }
+            }
+        }
+    }
+}
+
+type WaitingForSlot = Pin<Box<dyn Future<Output = Option<OwnedSemaphorePermit>> + Send>>;
+
+pub(super) struct Actor {
+    shared: Arc<Shared>,
+    thread: ThreadId,
+    pub(super) summary: Summary,
+    local: Local,
+    agent: Option<(Box<dyn Agent>, mpsc::UnboundedReceiver<Output>)>,
+    native: Option<QuestionId>,
+    outlived: bool,
+    setup: Option<SettingUp>,
+    cleaning: Option<Cleaning>,
+    slot: Option<OwnedSemaphorePermit>,
+    waiting: Option<WaitingForSlot>,
+    traced: Traced,
+    tries_again: bool,
+    unwritten: VecDeque<(u64, EventKind)>,
+    is_unsaved: bool,
+    out_of_room: bool,
+}
+
+impl Actor {
+    async fn run(mut self, commands: &mut mpsc::UnboundedReceiver<Ask>) {
+        self.deliver().await;
+        loop {
+            self.stop_if_full().await;
+            let is_behind = !self.unwritten.is_empty() || self.is_unsaved;
+            let resume = self.resume_in().filter(|_| !is_behind);
+            tokio::select! {
+                command = commands.recv() => {
+                    let Some((command, reply)) = command else { return };
+                    if matches!(command, Command::Send { .. } | Command::Restore | Command::Delete | Command::Quit) {
+                        self.stop_cleaning().await;
+                    }
+                    if matches!(command, Command::Delete) {
+                        let _ = reply.send(self.delete().await);
+                        return;
+                    }
+                    if matches!(command, Command::Quit) {
+                        if self.summary.running {
+                            self.stop(cut_off()).await;
+                        }
+                        let _ = reply.send(Ok(()));
+                        return;
+                    }
+                    if matches!(command, Command::Ask { .. } | Command::Record(_)) {
+                        self.catch_up().await;
+                    }
+                    let result = self.command(command).await;
+                    let _ = reply.send(result);
+                    self.deliver().await;
+                }
+                output = next_output(&mut self.agent) => self.output(output).await,
+                () = sleep(resume), if resume.is_some() => self.resume(self.why_now()).await,
+                () = tokio::time::sleep(WRITE_AGAIN), if is_behind => {
+                    if self.write_rest().is_ok() {
+                        self.deliver().await;
+                    }
+                }
+                result = finished(self.setup.as_mut()) => {
+                    self.set_up(result);
+                    self.deliver().await;
+                }
+                result = finished(self.cleaning.as_mut().map(|it| &mut it.running)) => self.cleaned_up(result).await,
+                slot = turn_came(&mut self.waiting) => {
+                    (self.slot, self.waiting) = (slot, None);
+                    self.deliver().await;
+                }
+            }
+        }
+    }
+
+    fn log(&mut self, kind: EventKind) -> Result<u64> {
+        self.write_rest()?;
+        let (thread, at_ms) = (self.thread, now_ms());
+        let written = self
+            .shared
+            .store
+            .with(|store| store.append(thread, at_ms, kind))?;
+        Ok(self.logged(written))
+    }
+
+    fn write_rest(&mut self) -> std::result::Result<(), StoreError> {
+        let thread = self.thread;
+        while let Some((at_ms, kind)) = self.unwritten.front().cloned() {
+            let written = self.shared.store.with(|store| {
+                store.at_all_costs(|store| store.append(thread, at_ms, kind.clone()))
+            });
+            match written {
+                Err(error) if error.may_pass() => return Err(error),
+                Err(error) => self.couldnt_log(&error),
+                Ok(written) => drop(self.logged(written)),
+            }
+            self.unwritten.pop_front();
+        }
+        if self.is_unsaved {
+            self.save();
+        }
+        Ok(())
+    }
+
+    fn at_all_costs<T>(
+        &mut self,
+        write: impl Fn(&mut Store) -> std::result::Result<T, StoreError>,
+    ) -> std::result::Result<T, StoreError> {
+        let store = &self.shared.store;
+        match store.with(|store| write(store)) {
+            Err(StoreError::Full) => {
+                self.out_of_room = true;
+                store.with(|store| store.at_all_costs(write))
+            }
+            written => written,
+        }
+    }
+
+    async fn stop_if_full(&mut self) {
+        let has_ended = self
+            .unwritten
+            .iter()
+            .any(|(_, kind)| matches!(kind, EventKind::TurnFinished { .. }));
+        if !std::mem::take(&mut self.out_of_room) || has_ended {
+            return;
+        }
+        let queued = self.queued().ok().flatten();
+        let was_running = self.summary.running;
+        if !was_running && queued.is_none() && self.local.nudge.is_none() {
+            return;
+        }
+        self.hold(queued.as_ref());
+        let name = self.shared.name.lock().unwrap().clone();
+        let error = format!(
+            "The disk on {name} is full. Make some room there, then send a message to go on."
+        );
+        self.stop(TurnEnd::Failed {
+            error: error.clone(),
+        })
+        .await;
+        if !was_running {
+            self.fail(error);
+        }
+        self.out_of_room = false;
+    }
+
+    fn logged(&mut self, (event, summary): (Event, Summary)) -> u64 {
+        let seq = event.seq;
+        self.summary = summary.clone();
+        if event.kind == EventKind::TurnStarted {
+            self.begin_trace(&[]);
+            if self.slot.is_none() {
+                self.slot = self.shared.slots.clone().try_acquire_owned().ok();
+            }
+        }
+        if matches!(event.kind, EventKind::Asked { .. }) {
+            self.outlived = false;
+        }
+        self.traced.saw(&event.kind);
+        self.shared.trace(self.thread, self.traced.here());
+        if matches!(
+            event.kind,
+            EventKind::TurnFinished { .. } | EventKind::Paused { .. }
+        ) {
+            self.slot = None;
+        }
+        let summary = Box::new(summary);
+        let thread = self.thread;
+        match self.shared.store.with(|store| store.project(thread)) {
+            Ok(project) => {
+                let _ = self.shared.updates.send(Update::Event {
+                    thread,
+                    project,
+                    event,
+                    summary,
+                });
+            }
+            Err(error) => self.couldnt_log(&error),
+        }
+        seq
+    }
+
+    async fn command(&mut self, command: Command) -> Result<()> {
+        match command {
+            Command::Send {
+                content,
+                device,
+                traceparent,
+            } => {
+                if content.is_empty() {
+                    return Err(WorkerError::Empty);
+                }
+                self.traced.asked_by(traceparent);
+                let needs_sign_in = self.summary.sign_in.is_some();
+                if device.is_some() && (needs_sign_in || self.summary.goes_on_when_told()) {
+                    self.log(EventKind::Resumed)?;
+                    self.tries_again |= needs_sign_in;
+                }
+                let id = MessageId::made_at(now_ms());
+                let queued = self.summary.running
+                    || self.summary.paused_until_ms.is_some()
+                    || self.summary.sign_in.is_some()
+                    || self.waiting.is_some();
+                if device.is_none() && !queued && self.local.wakes >= MOST_WAKES {
+                    let said = texts(&content).collect::<Vec<_>>().join("\n\n");
+                    self.wake(said.clone(), &said);
+                    return Ok(());
+                }
+                self.log(EventKind::UserMessage {
+                    id,
+                    content,
+                    device,
+                    queued,
+                })?;
+                if device.is_some() {
+                    self.local.wakes = 0;
+                }
+            }
+            Command::Edit { message, content } => {
+                if content.is_empty() {
+                    return Err(WorkerError::Empty);
+                }
+                self.still_queued(message)?;
+                let id = message;
+                self.log(EventKind::MessageEdited { id, content })?;
+            }
+            Command::Remove(id) => {
+                self.still_queued(id)?;
+                self.log(EventKind::MessageRemoved { id })?;
+            }
+            Command::ToolDone => self.hand_over(true).await,
+            Command::Interrupt if self.setup.is_some() => {
+                let queued = self.queued()?;
+                self.hold(queued.as_ref());
+                self.stop(TurnEnd::Interrupted).await;
+            }
+            Command::Interrupt => {
+                self.write_rest()?;
+                let Some((agent, _)) = self.agent.as_ref().filter(|_| self.summary.running) else {
+                    return Err(WorkerError::NotRunning);
+                };
+                agent.interrupt().await.map_err(WorkerError::Agent)?;
+            }
+            Command::Answer {
+                question,
+                answer,
+                device,
+            } => {
+                if self.summary.question != Some(question) {
+                    return Err(WorkerError::NoQuestion);
+                }
+                let native = self.native.take() == Some(question) && !self.outlived;
+                if native {
+                    let (agent, _) = self.agent.as_ref().ok_or(WorkerError::NoQuestion)?;
+                    agent
+                        .answer(question, &answer)
+                        .map_err(WorkerError::Agent)?;
+                } else {
+                    let asked = self
+                        .shared
+                        .store
+                        .with(|store| store.question(self.thread))?;
+                    let asked = asked.unwrap_or_default();
+                    self.nudge(format!(
+                        "The person answered your question \"{asked}\": {answer}"
+                    ));
+                    self.local.wakes = 0;
+                    self.local.next_turn_is_free = true;
+                    self.save();
+                }
+                self.log(EventKind::Answered {
+                    id: question,
+                    answer,
+                    device,
+                })?;
+            }
+            Command::Choose(choice) if choice != self.summary.choice => {
+                self.log(EventKind::ModelChanged { choice })?;
+            }
+            Command::Choose(_) => {}
+            Command::Rename(title) => {
+                let title = title.trim().to_owned();
+                if title.is_empty() {
+                    return Err(WorkerError::Empty);
+                }
+                self.log(EventKind::Renamed { title })?;
+                self.local.titled = true;
+                self.save();
+            }
+            Command::Suggest(title) => {
+                if !self.local.titled {
+                    self.local.titled = true;
+                    self.save();
+                    if title != self.summary.title {
+                        self.log(EventKind::Renamed { title })?;
+                    }
+                }
+            }
+            Command::Wake(why) => self.wake(why.clone(), &why),
+            Command::Wait(wait) => {
+                if self.summary.waits.len() >= MOST_WAITS {
+                    return Err(WorkerError::TooManyWaits);
+                }
+                self.log(EventKind::Waiting(wait))?;
+            }
+            Command::WaitsOver(mut over) => {
+                over.retain(|over| self.summary.waits.iter().any(|wait| wait.id == over.id));
+                let (mut notes, mut details) = (vec![], vec![]);
+                for Over {
+                    id,
+                    end,
+                    note,
+                    detail,
+                } in over
+                {
+                    let kind = EventKind::WaitOver {
+                        id,
+                        end,
+                        note: note.clone(),
+                    };
+                    self.log(kind)?;
+                    notes.push(note);
+                    details.push(detail);
+                }
+                if !notes.is_empty() {
+                    self.wake(details.join("\n\n"), &notes.join(" "));
+                }
+            }
+            Command::CancelWait(id) => {
+                let found = self.summary.waits.iter().find(|wait| wait.id == id);
+                let text = &found.ok_or(WorkerError::NoWait)?.text;
+                let note = format!("Stopped waiting for {text}.");
+                self.local.notes.push(format!(
+                    "The person doesn't want you to wait for {text} anymore."
+                ));
+                self.save();
+                let end = WaitEnd::Cancelled;
+                self.log(EventKind::WaitOver { id, end, note })?;
+            }
+            Command::DontResume => {
+                let Some(until_ms) = self.summary.paused_until_ms else {
+                    return Err(WorkerError::NotRunning);
+                };
+                let window = String::new();
+                self.log(EventKind::Paused {
+                    window,
+                    until_ms,
+                    auto_resume: false,
+                    tries_again: self.summary.tries_again,
+                })?;
+            }
+            Command::SignedIn => {
+                if self.summary.sign_in.is_some() {
+                    self.tries_again = true;
+                    self.resume("You're signed in again.").await;
+                }
+            }
+            Command::Ask {
+                question,
+                choices,
+                pick,
+            } => {
+                if self.summary.question.is_some() && !self.outlived {
+                    return Err(WorkerError::AlreadyAsking);
+                }
+                let id = QuestionId::made_at(now_ms());
+                self.log(EventKind::Asked {
+                    id,
+                    question,
+                    choices,
+                    pick,
+                })?;
+            }
+            Command::Record(kind) => {
+                self.log(kind)?;
+            }
+            Command::Note(text) => {
+                self.local.notes.push(text);
+                self.save();
+            }
+            Command::Context { from, text } => {
+                self.local.contexts.insert(from, text);
+                self.save();
+            }
+            Command::Pin(pinned) if pinned != self.summary.pinned => {
+                self.log(EventKind::Pinned { pinned })?;
+            }
+            Command::Pin(_) => {}
+            Command::Archive(why) if self.summary.archived.is_none() => {
+                self.stop(TurnEnd::Interrupted).await;
+                self.log(EventKind::Archived { why })?;
+            }
+            Command::Archive(_) => {}
+            Command::Restore if self.summary.archived.is_some() => {
+                self.unpack().await?;
+                self.log(EventKind::Restored)?;
+            }
+            Command::Restore => {}
+            Command::Clean {
+                cleanup,
+                merged_at,
+                done,
+            } => self.clean(cleanup, merged_at, done).await,
+            Command::Forget => self.forget_folder().await?,
+            Command::Delete | Command::Quit => unreachable!("handled by the loop, which they end"),
+        }
+        Ok(())
+    }
+
+    async fn stop(&mut self, end: TurnEnd) {
+        if let Some((agent, _)) = self.agent.take()
+            && self.summary.running
+        {
+            let _ = tokio::time::timeout(Duration::from_secs(5), agent.interrupt()).await;
+        }
+        self.setup = None;
+        self.native = None;
+        (self.slot, self.waiting) = (None, None);
+        if self.summary.running {
+            self.record(EventKind::TurnFinished {
+                end,
+                usage: Usage::default(),
+            });
+        }
+        self.forget_background();
+        processes::stop_soon(self.thread).await;
+    }
+
+    async fn delete(&mut self) -> Result<()> {
+        self.stop(TurnEnd::Interrupted).await;
+        let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
+        meh_telemetry::blocking(move || worktree::discard(&repo, &tree)).await??;
+        if let Some(session) = self.local.session.clone() {
+            let (launcher, profile) = (self.shared.launcher.clone(), self.summary.profile);
+            meh_telemetry::blocking(move || launcher.forget(profile, &session)).await?;
+        }
+        self.shared.store.with(|store| store.delete(self.thread))?;
+        let _ = self.shared.updates.send(Update::Gone {
+            thread: self.thread,
+        });
+        Ok(())
+    }
+
+    fn save(&mut self) {
+        let (thread, local) = (self.thread, self.local.clone());
+        let saved = self.at_all_costs(|store| store.set_local(thread, &local));
+        self.is_unsaved = saved.as_ref().is_err_and(StoreError::may_pass);
+        if let Err(error) = saved {
+            tracing::error!("exception.message" = %error, "gen_ai.conversation.id" = %self.thread, "couldn't save a thread");
+        }
+    }
+
+    async fn deliver(&mut self) {
+        self.hand_over(false).await;
+    }
+
+    async fn hand_over(&mut self, between: bool) {
+        let working = self.summary.running && self.agent.is_some();
+        let is_held = self.summary.paused_until_ms.is_some() || self.summary.sign_in.is_some();
+        let at_once = |(agent, _): &Running| agent.capabilities().steers_at_once;
+        let between = between || self.agent.as_ref().is_some_and(at_once);
+        let has_no_room = self.out_of_room || !self.unwritten.is_empty();
+        if is_held || has_no_room || (working && !between) {
+            return;
+        }
+        let queued = match self.queued() {
+            Ok(None) if self.local.nudge.is_none() => return,
+            Ok(queued) => queued,
+            Err(error) => return self.fail(error.to_string()),
+        };
+        let is_new = |queued: &Queued| queued.last > self.local.held_at;
+        if self.local.nudge.is_none() && !queued.as_ref().is_some_and(is_new) {
+            return;
+        }
+        let from_a_person = queued.as_ref().is_some_and(|queued| queued.from_a_person);
+        let nobody_asked = !from_a_person && !self.local.next_turn_is_free;
+        if nobody_asked && !working && self.local.wakes >= MOST_WAKES {
+            return self.set_aside(queued.as_ref());
+        }
+        let is_first_turn = queued.is_some() && self.local.session.is_none();
+        if !self.summary.running && !self.has_slot() {
+            return;
+        }
+        if let Err(error) = self.unpack().await {
+            self.hold(queued.as_ref());
+            return self.fail(error.to_string());
+        }
+        if self.begin_setup() {
+            return;
+        }
+        if working && let Some((agent, _)) = &self.agent {
+            let mut content = queued
+                .as_ref()
+                .map_or_else(Vec::new, |queued| queued.content.clone());
+            content.extend(self.local.nudge.as_deref().map(note));
+            if agent.capabilities().steer && agent.steer(&content).await.is_ok() {
+                self.local.nudge = None;
+                self.local.next_turn_is_free = false;
+                self.save();
+                self.handed(queued.as_ref());
+            }
+            return;
+        }
+        self.local.wakes += u32::from(nobody_asked && !is_first_turn);
+        self.local.next_turn_is_free = false;
+        let nudge = self.local.nudge.take();
+        let content = match (&queued, nudge) {
+            (None, nudge) => nudge
+                .map(|news| Block::text(self.with_a_quiet_end(news)))
+                .into_iter()
+                .collect(),
+            (Some(queued), nudge) => {
+                self.local.notes.extend(nudge);
+                queued.content.clone()
+            }
+        };
+        self.save();
+        self.start_turn(&content, queued).await;
+    }
+
+    fn has_slot(&mut self) -> bool {
+        if self.slot.is_some() {
+            return true;
+        }
+        if self.waiting.is_some() {
+            return false;
+        }
+        let slots = self.shared.slots.clone();
+        if let Ok(slot) = slots.clone().try_acquire_owned() {
+            self.slot = Some(slot);
+            return true;
+        }
+        let place = InLine::new(&self.shared.line);
+        let ahead = place.ahead;
+        self.waiting = Some(Box::pin(async move {
+            let slot = slots.acquire_owned().await.ok();
+            drop(place);
+            slot
+        }));
+        let (name, most) = (self.shared.name.lock().unwrap().clone(), self.shared.most);
+        let ahead = match ahead {
+            0 => String::new(),
+            ahead => format!(", {ahead} ahead"),
+        };
+        let text = format!("Waiting for {name}{ahead}. It runs {most} at once.");
+        self.record(EventKind::Note { text });
+        false
+    }
+
+    fn queued(&self) -> Result<Option<Queued>> {
+        self.shared.store.with(|store| self.queued_in(store))
+    }
+
+    fn queued_in(&self, store: &Store) -> Result<Option<Queued>> {
+        let mut messages = vec![];
+        let mut last = 0;
+        let mut people = BTreeSet::new();
+        let mut after = self.local.delivered;
+        loop {
+            let page = store.after(self.thread, after, 500)?;
+            let Some(end) = page.last() else { break };
+            after = end.seq;
+            for event in page {
+                match event.kind {
+                    EventKind::UserMessage {
+                        id,
+                        content,
+                        queued,
+                        device,
+                    } => {
+                        if device.is_some() {
+                            people.insert(id);
+                        }
+                        messages.push((id, content, queued));
+                        last = event.seq;
+                    }
+                    EventKind::MessageEdited { id, content } => {
+                        let edited = messages.iter_mut().find(|(its, ..)| *its == id);
+                        if let Some((_, old, _)) = edited {
+                            *old = content;
+                        }
+                    }
+                    EventKind::MessageRemoved { id } => messages.retain(|(its, ..)| *its != id),
+                    _ => {}
+                }
+            }
+        }
+        if messages.is_empty() {
+            return Ok(None);
+        }
+        let from_a_person = messages.iter().any(|(id, ..)| people.contains(id));
+        let shown = messages.iter().filter(|(.., queued)| *queued);
+        let waiting = shown.map(|(id, ..)| *id).collect();
+        let mut content: Vec<_> = messages.into_iter().flat_map(|(_, c, _)| c).collect();
+        store.whole(self.thread, &mut content)?;
+        Ok(Some(Queued {
+            content,
+            waiting,
+            last,
+            from_a_person,
+        }))
+    }
+
+    fn still_queued(&self, message: MessageId) -> Result<()> {
+        let queued = self.queued()?;
+        let found = queued.is_some_and(|queued| queued.waiting.contains(&message));
+        found.then_some(()).ok_or(WorkerError::Taken)
+    }
+
+    fn begin_trace(&mut self, content: &[Block]) {
+        let harness = self.shared.launcher.harness(self.summary.profile);
+        let choice = &self.summary.choice;
+        self.traced.begin(self.thread, harness, choice, content);
+        self.shared.trace(self.thread, self.traced.here());
+    }
+
+    async fn start_turn(&mut self, content: &[Block], queued: Option<Queued>) {
+        self.begin_trace(content);
+        let span = self.traced.span();
+        self.launch_and_send(content, queued).instrument(span).await;
+    }
+
+    async fn launch_and_send(&mut self, content: &[Block], queued: Option<Queued>) {
+        let model = &self.summary.choice.model;
+        self.agent.take_if(|(agent, _)| !agent.can_run(model));
+        if self.agent.is_none() {
+            let launch = Launch {
+                thread: self.thread,
+                profile: self.summary.profile,
+                folder: self.local.worktree.path.clone(),
+                resume: self.local.session.clone(),
+                choice: self.summary.choice.clone(),
+                port: self.local.port,
+            };
+            match self.shared.launcher.launch(launch).await {
+                Ok((agent, _)) if !agent.is_signed_in() => {
+                    return self.start_unheard(content, queued.as_ref());
+                }
+                Ok(running) => {
+                    self.local.session = Some(running.0.session());
+                    self.agent = Some(running);
+                    let launcher = &self.shared.launcher;
+                    let remark = launcher.remark(self.summary.profile, &self.summary.choice);
+                    if let Some(text) = remark {
+                        self.record(EventKind::Note { text });
+                    }
+                }
+                Err(error) => {
+                    tracing::error!(
+                        "exception.message" = error,
+                        "gen_ai.conversation.id" = %self.thread,
+                        "couldn't start an agent"
+                    );
+                    if queued.is_none() {
+                        self.local.notes.extend(texts(content));
+                    }
+                    self.hold(queued.as_ref());
+                    return self.fail(error);
+                }
+            }
+        }
+        self.handed(queued.as_ref());
+        let choice = self.summary.choice.clone();
+        let content = self.with_notes(content, queued.is_none());
+        let Some((agent, _)) = &mut self.agent else {
+            return;
+        };
+        if let Err(error) = agent.send(&content, &choice).await {
+            self.fail(error);
+        }
+    }
+
+    fn start_unheard(&mut self, content: &[Block], queued: Option<&Queued>) {
+        self.tries_again = false;
+        if queued.is_none() {
+            self.local.notes.extend(texts(content));
+            self.save();
+        }
+        self.record(EventKind::TurnStarted);
+        self.signed_out();
+        self.record(EventKind::TurnFinished {
+            end: TurnEnd::Interrupted,
+            usage: Usage::default(),
+        });
+    }
+
+    fn with_notes(&mut self, content: &[Block], first: bool) -> Vec<Block> {
+        let mut content = content.to_vec();
+        let mut notes = std::mem::take(&mut self.local.notes);
+        notes.extend(std::mem::take(&mut self.local.contexts).into_values());
+        if !notes.is_empty() {
+            let notes = notes.join("\n\n");
+            content.insert(if first { 0 } else { content.len() }, note(&notes));
+            self.save();
+        }
+        content
+    }
+
+    fn hold(&mut self, queued: Option<&Queued>) {
+        self.local.notes.extend(self.local.nudge.take());
+        if let Some(queued) = queued {
+            self.local.held_at = queued.last;
+        }
+        self.save();
+    }
+
+    fn handed(&mut self, queued: Option<&Queued>) {
+        let Some(queued) = queued else { return };
+        self.local.delivered = queued.last;
+        self.save();
+        if !queued.waiting.is_empty() {
+            self.record(EventKind::Delivered {
+                messages: queued.waiting.clone(),
+            });
+        }
+    }
+
+    fn wake(&mut self, why: String, note: &str) {
+        if self.summary.archived.is_some() {
+            self.local.notes.push(why);
+        } else if self.summary.running || self.local.wakes < MOST_WAKES {
+            self.nudge(why);
+        } else {
+            self.local.notes.push(why);
+            self.wait_for_you(format!("{note} {}", waits_for_you()));
+        }
+        self.save();
+    }
+
+    fn set_aside(&mut self, queued: Option<&Queued>) {
+        let said = queued.into_iter().flat_map(|queued| texts(&queued.content));
+        self.local.notes.extend(said);
+        self.local.notes.extend(self.local.nudge.take());
+        self.handed(queued);
+        self.save();
+        self.wait_for_you(waits_for_you());
+    }
+
+    fn wait_for_you(&mut self, text: String) {
+        self.record(EventKind::Note { text: text.clone() });
+        let thread = self.thread;
+        let _ = self
+            .shared
+            .updates
+            .send(Update::WaitsForYou { thread, text });
+    }
+
+    fn fail(&mut self, error: String) {
+        let end = TurnEnd::Failed {
+            error: sentence(&error),
+        };
+        self.record(EventKind::TurnFinished {
+            end,
+            usage: Usage::default(),
+        });
+    }
+
+    pub(super) fn forget_background(&mut self) {
+        if !self.summary.background.is_empty() {
+            self.record(EventKind::Background { tasks: vec![] });
+        }
+    }
+
+    pub(super) fn record(&mut self, kind: EventKind) {
+        let (thread, at_ms) = (self.thread, now_ms());
+        let written = self
+            .write_rest()
+            .and_then(|()| self.at_all_costs(|store| store.append(thread, at_ms, kind.clone())));
+        match written {
+            Ok(written) => drop(self.logged(written)),
+            Err(error) => {
+                self.couldnt_log(&error);
+                if error.may_pass() {
+                    self.out_of_room |= matches!(error, StoreError::Full);
+                    self.unwritten.push_back((at_ms, kind));
+                }
+            }
+        }
+    }
+
+    fn couldnt_log(&self, error: &StoreError) {
+        tracing::error!("exception.message" = %error, "gen_ai.conversation.id" = %self.thread, "couldn't log an event");
+    }
+
+    async fn catch_up(&mut self) {
+        while let Some(output) = self
+            .agent
+            .as_mut()
+            .and_then(|(_, outputs)| outputs.try_recv().ok())
+        {
+            self.output(Some(output)).await;
+        }
+    }
+
+    async fn output(&mut self, output: Option<Output>) {
+        match output {
+            Some(Output::Event(kind)) => {
+                let ended = matches!(kind, EventKind::TurnFinished { .. });
+                let went_well = matches!(
+                    &kind,
+                    EventKind::TurnFinished {
+                        end: TurnEnd::Finished,
+                        ..
+                    }
+                );
+                let done = matches!(&kind, EventKind::Step(step)
+                    if step.status != StepStatus::Running && step.helper.is_none());
+                if let EventKind::Asked { id, .. } = &kind {
+                    self.native = Some(*id);
+                }
+                self.record(kind);
+                if done {
+                    self.hand_over(true).await;
+                }
+                if ended {
+                    self.native = None;
+                    self.outlived = self.summary.question.is_some();
+                    if std::mem::take(&mut self.tries_again) && went_well {
+                        self.sign_in_works(true);
+                    }
+                    if self.summary.sign_in.is_some() {
+                        self.agent = None;
+                        self.forget_background();
+                    }
+                    self.deliver().await;
+                }
+            }
+            Some(Output::Live(live)) => {
+                let _ = self.shared.updates.send(Update::Live {
+                    thread: self.thread,
+                    live,
+                });
+            }
+            Some(Output::Quota(readings)) => {
+                let profile = self.summary.profile;
+                let _ = self
+                    .shared
+                    .updates
+                    .send(Update::Quota { profile, readings });
+            }
+            Some(Output::SignedOut) => self.signed_out(),
+            None => {
+                self.agent = None;
+                self.native = None;
+                self.forget_background();
+                if self.summary.running {
+                    self.traced.span().in_scope(|| {
+                        tracing::error!(
+                            "gen_ai.conversation.id" = %self.thread,
+                            "an agent stopped unexpectedly"
+                        );
+                    });
+                    self.fail("the agent stopped unexpectedly".to_owned());
+                }
+            }
+        }
+    }
+
+    fn resume_in(&self) -> Option<Duration> {
+        let until = self
+            .summary
+            .paused_until_ms
+            .filter(|_| self.summary.auto_resume)?;
+        Some(Duration::from_millis(until.saturating_sub(now_ms())))
+    }
+
+    fn why_now(&self) -> &'static str {
+        if self.summary.tries_again {
+            return "Your usage limit may have reset.";
+        }
+        "Your usage limit has reset."
+    }
+
+    fn signed_out(&mut self) {
+        let profile = self.summary.profile;
+        let name = self.shared.name.lock().unwrap().clone();
+        let text = self.shared.launcher.sign_in_words(profile, &name);
+        let told = !self.shared.signed_out.lock().unwrap().insert(profile);
+        self.record(EventKind::SignInNeeded { text, told });
+        self.sign_in_works(false);
+    }
+
+    fn sign_in_works(&self, works: bool) {
+        let profile = self.summary.profile;
+        let update = Update::SignIn { profile, works };
+        let _ = self.shared.updates.send(update);
+    }
+
+    async fn resume(&mut self, why: &str) {
+        self.record(EventKind::Resumed);
+        self.local.next_turn_is_free = true;
+        if self.local.nudge.is_none() && matches!(self.queued(), Ok(None)) {
+            self.nudge(format!("{why} Carry on where you left off."));
+        }
+        self.save();
+        self.deliver().await;
+    }
+
+    fn with_a_quiet_end(&self, news: String) -> String {
+        if self.local.wakes == 0 || self.summary.parent.is_some() {
+            return news;
+        }
+        format!("{news}\n\n{NOBODY_ASKED}")
+    }
+
+    fn nudge(&mut self, text: String) {
+        let before = self.local.nudge.take();
+        let all: Vec<_> = before.into_iter().chain([text]).collect();
+        self.local.nudge = Some(all.join("\n\n"));
+    }
+}
+
+pub(super) fn waits_for_you() -> String {
+    format!("This thread has carried on {MOST_WAKES} times without you, so now it waits for you.")
+}
+
+fn note(text: &str) -> Block {
+    Block::text(format!("<meh-note>\n{text}\n</meh-note>"))
+}
+
+struct InLine {
+    line: Arc<AtomicU32>,
+    ahead: u32,
+}
+
+impl InLine {
+    fn new(line: &Arc<AtomicU32>) -> Self {
+        let ahead = line.fetch_add(1, Ordering::Relaxed);
+        let line = line.clone();
+        Self { line, ahead }
+    }
+}
+
+impl Drop for InLine {
+    fn drop(&mut self) {
+        self.line.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+async fn next_output(
+    agent: &mut Option<(Box<dyn Agent>, mpsc::UnboundedReceiver<Output>)>,
+) -> Option<Output> {
+    match agent {
+        Some((_, outputs)) => outputs.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn turn_came(waiting: &mut Option<WaitingForSlot>) -> Option<OwnedSemaphorePermit> {
+    match waiting {
+        Some(waiting) => waiting.await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn sleep(duration: Option<Duration>) {
+    tokio::time::sleep(duration.unwrap_or_default()).await;
+}
