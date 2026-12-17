@@ -99,10 +99,6 @@ function environment({ claude, config_dir, as_it_is, api_key, env }) {
   }
   if (api_key) {
     result.ANTHROPIC_API_KEY = api_key;
-  } else if (!as_it_is) {
-    result.CLAUDE_CODE_ARTIFACT = '1';
-    result.CLAUDE_CODE_ARTIFACT_AUTO_OPEN = '0';
-    result.CLAUDE_CODE_ARTIFACT_COMMENTS_AUTOREACT = '0';
   }
   if (config_dir) result.CLAUDE_CONFIG_DIR = config_dir;
   result.MCP_TIMEOUT ??= '120000';

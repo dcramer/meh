@@ -162,3 +162,9 @@ test('an option nobody checked against the terms is refused', () => {
     assert.equal(listed.includes(`'${option}'`), false, option);
   }
 });
+
+test('a subscription gets no switches but how long to wait for servers and who updates it', async () => {
+  const { env } = await given(session, { config_dir: '/work' });
+  const own = { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: '/work' };
+  assert.deepEqual(env, { ...own, MCP_TIMEOUT: '120000', DISABLE_AUTOUPDATER: '1' });
+});
