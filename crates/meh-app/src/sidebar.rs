@@ -673,8 +673,10 @@ impl Shell {
                 shell.tell(thread, ThreadCommand::Restore, cx)
             })
         } else {
-            Line::new("Archive", move |shell, window, cx| {
-                shell.put_away(thread, ThreadCommand::Archive, window, cx)
+            let asks = sidebar::archiving_stops(&hub.index, thread).is_some();
+            let name = if asks { "Archive…" } else { "Archive" };
+            Line::new(name, move |shell, window, cx| {
+                shell.archive_or_ask(thread, window, cx);
             })
         };
         lines.push(away.by_key('a'));
@@ -712,6 +714,19 @@ impl Shell {
         });
         self.show_menu(at, lines, window, cx);
         self.menu_is_of(thread);
+    }
+
+    fn archive_or_ask(&mut self, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        let index = &self.hub.read(cx).index;
+        let Some(stops) = sidebar::archiving_stops(index, thread) else {
+            return self.put_away(thread, ThreadCommand::Archive, window, cx);
+        };
+        let title = index.threads.get(&thread).map(|it| &it.summary.title);
+        let title = format!("Archive “{}”?", title.map_or("", String::as_str));
+        let archive = then(move |shell, window, cx| {
+            shell.put_away(thread, ThreadCommand::Archive, window, cx)
+        });
+        self.confirm(title, stops, "Stop and archive", archive, window, cx);
     }
 }
 

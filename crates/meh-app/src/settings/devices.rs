@@ -73,6 +73,7 @@ impl Shell {
                 .collect();
             content.push(section("Connected through SSH", rows));
         }
+        content.push(self.render_clients(cx));
         content.push(self.render_updates(cx));
         content
     }
@@ -431,7 +432,6 @@ impl Shell {
         if gateway == Some(id) {
             let addresses = device.gateway.map(|its| its.addresses).unwrap_or_default();
             content.push(self.render_addresses(id, addresses, cx));
-            content.push(self.render_who_connects(cx));
         }
         content
     }
@@ -551,7 +551,7 @@ impl Shell {
         )
     }
 
-    fn render_who_connects(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_clients(&self, cx: &mut Context<Self>) -> AnyElement {
         let hub = self.hub.read(cx);
         let mut apps: Vec<_> = hub.index.state.devices.iter().collect();
         apps.retain(|(id, device)| {
