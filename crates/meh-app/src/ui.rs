@@ -94,21 +94,23 @@ pub fn mark(mark: Mark, id: impl Into<ElementId>, look: &Look) -> AnyElement {
             .rounded_full()
             .bg(look.needs_you)
             .into_any_element(),
-        Mark::Running => icon("loader-circle")
-            .size(px(13.))
-            .text_color(look.running)
-            .with_animation(
-                id,
-                Animation::new(Duration::from_millis(1600)).repeat(),
-                |ring, at| ring.with_transformation(Transformation::rotate(percentage(at))),
-            )
-            .into_any_element(),
+        Mark::Running => turning(icon("loader-circle").size(px(13.)), id, look),
         Mark::Failed => small("x", look.failed),
         Mark::Done => small("check", look.faint),
         Mark::Paused => small("pause", look.faint),
         Mark::Waiting => small("clock", look.faint),
         Mark::Idle => div().into_any_element(),
     }
+}
+
+pub fn turning(icon: Svg, id: impl Into<ElementId>, look: &Look) -> AnyElement {
+    icon.text_color(look.running)
+        .with_animation(
+            id,
+            Animation::new(Duration::from_millis(1600)).repeat(),
+            |icon, at| icon.with_transformation(Transformation::rotate(percentage(at))),
+        )
+        .into_any_element()
 }
 
 pub fn live_mark(
@@ -300,6 +302,17 @@ pub fn icon_button(
     holes: &Holes,
     cx: &App,
 ) -> Stateful<Div> {
+    icon_button_in(look(cx).quiet, id, name, label, holes, cx)
+}
+
+pub fn icon_button_in(
+    colour: Rgba,
+    id: impl Into<ElementId>,
+    name: &'static str,
+    label: impl Into<SharedString>,
+    holes: &Holes,
+    cx: &App,
+) -> Stateful<Div> {
     let look = look(cx);
     let label = label.into();
     div()
@@ -319,7 +332,7 @@ pub fn icon_button(
         .active(|style| style.opacity(PRESSED))
         .ring(look.focus)
         .tooltip(tip(label, holes))
-        .child(icon(name).text_color(look.quiet))
+        .child(icon(name).text_color(colour))
 }
 
 pub fn more(id: impl Into<ElementId>, spots: &Spots, holes: &Holes, cx: &App) -> Stateful<Div> {
