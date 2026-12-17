@@ -36,6 +36,7 @@ export class QuestionCard {
   #send: Send;
   #changed: () => void;
   #pick: number | null;
+  #chosen = -1;
   #agent = "";
   #options: { button: HTMLButtonElement; about: HTMLElement }[];
   #sent = el("p", { class: "hint", hidden: true }, "Sending your answer.");
@@ -100,6 +101,12 @@ export class QuestionCard {
     this.#warning.querySelector<HTMLButtonElement>(".main")!.focus();
   }
 
+  choose(number: number | null): boolean {
+    this.#chosen = number !== null && number <= this.choices.length ? number - 1 : -1;
+    if (!this.#sending) this.#label(null);
+    return this.#chosen >= 0;
+  }
+
   get #sending() {
     return this.el.classList.contains("sending");
   }
@@ -125,10 +132,12 @@ export class QuestionCard {
   }
 
   #label(sending: string | null) {
-    const chosen = sending === null ? -1 : this.choices.indexOf(sending);
-    this.#sent.hidden = sending === null || chosen >= 0;
-    for (const [i, { about }] of this.#options.entries()) {
-      about.textContent = i === chosen ? "Sending your answer." : i === this.#pick ? `${this.#agent}'s pick` : "";
+    const sent = sending === null ? -1 : this.choices.indexOf(sending);
+    this.#sent.hidden = sending === null || sent >= 0;
+    for (const [i, { button, about }] of this.#options.entries()) {
+      const chosen = sending === null && i === this.#chosen;
+      button.classList.toggle("chosen", chosen);
+      about.textContent = i === sent ? "Sending your answer." : chosen ? "Enter sends this" : i === this.#pick ? `${this.#agent}'s pick` : "";
     }
   }
 }

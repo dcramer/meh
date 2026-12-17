@@ -17,6 +17,7 @@ export class Dock {
   #fold = el("button", { class: "dock-fold", title: "Fold the question", onclick: () => this.#hold(false) }, icon("opens"));
   #following = true;
   #held = false;
+  #number: number | null = null;
   #sizes = new ResizeObserver(() => this.#measure());
 
   constructor(send: Send, resized: (full: number, seen: number) => void) {
@@ -40,6 +41,7 @@ export class Dock {
       this.#choices.textContent = asked.choices.length ? count(asked.choices.length, "choice") : "";
       this.el.replaceChildren(this.#line, this.#card.el, this.#fold);
       this.#sizes.observe(this.#card.el);
+      this.choose(this.#number);
       if (news) arrive(this.#card.el);
     } else this.el.replaceChildren();
     this.#show();
@@ -53,15 +55,13 @@ export class Dock {
   }
 
   answer(text: string) {
-    this.#card?.answer(text);
+    const choice = /^[1-9]$/.test(text) ? this.#card?.choices[Number(text) - 1] : undefined;
+    this.#card?.answer(choice ?? text);
   }
 
-  choose(number: number): boolean {
-    const choice = this.#card?.choices[number - 1];
-    if (choice === undefined) return false;
-    if (this.#isFolded) this.#hold(true);
-    else this.answer(choice);
-    return true;
+  choose(number: number | null) {
+    this.#number = number;
+    if (this.#card?.choose(number)) this.#hold(true);
   }
 
   get #isFolded(): boolean {

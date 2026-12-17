@@ -400,7 +400,6 @@ document.addEventListener("keydown", (event) => {
   }
   if (!typing) {
     const plain = !ctrl && !meta && !alt;
-    if (plain && !event.repeat && /^[1-9]$/.test(key) && dock.choose(Number(key))) return event.preventDefault();
     if (OWN_KEYS.test(key)) return;
     if (plain && (key === " " || key === "Enter")) return;
     if ((ctrl || meta) && !shift && !alt && /^[ac]$/i.test(key)) return;

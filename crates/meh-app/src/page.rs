@@ -152,6 +152,7 @@ pub struct Page {
     following: Option<Task<()>>,
     setup: Value,
     inset: (f32, bool),
+    number: Option<usize>,
     state: String,
     elsewhere: Option<String>,
     only: Option<(BlockRef, Block)>,
@@ -205,6 +206,7 @@ impl Page {
             following: None,
             setup: Value::Null,
             inset: (0., false),
+            number: None,
             state: String::new(),
             elsewhere: None,
             only: None,
@@ -270,6 +272,7 @@ impl Page {
         self.call("inset", &[&self.inset.0, &self.inset.1]);
         self.call("round", &[&true]);
         self.call("place", &[&self.elsewhere]);
+        self.call("choose", &[&self.number]);
     }
 
     pub fn set_inset(&mut self, bottom: Pixels, joined: bool) {
@@ -539,8 +542,11 @@ impl Page {
         self.call("reply", &[&text]);
     }
 
-    pub fn choose(&self, number: usize) {
-        self.call("choose", &[&number]);
+    pub fn set_number(&mut self, number: Option<usize>) {
+        if self.number != number {
+            self.number = number;
+            self.call("choose", &[&number]);
+        }
     }
 
     pub fn latest(&self) {

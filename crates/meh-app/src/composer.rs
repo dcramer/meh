@@ -411,21 +411,14 @@ impl Shell {
         });
     }
 
-    fn choose_answer(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let empty =
-            self.composer.field.read(cx).value().is_empty() && self.composer.attached.is_empty();
-        if !empty || event.is_held || event.keystroke.modifiers.modified() {
-            return;
+    fn number_typed(&self, cx: &App) -> Option<usize> {
+        if !self.composer.attached.is_empty() {
+            return None;
         }
-        let Ok(number) = event.keystroke.key.parse() else {
-            return;
-        };
-        if let Some(page) = &self.page
-            && self.has_choice(number, cx)
-        {
-            page.read(cx).choose(number);
-            cx.stop_propagation();
-        }
+        let value = self.composer.field.read(cx).value();
+        let typed = Some(value.trim()).filter(|text| text.len() == 1)?;
+        let number = typed.parse().ok()?;
+        self.has_choice(number, cx).then_some(number)
     }
 
     fn question(&self, cx: &App) -> Option<QuestionId> {
@@ -714,6 +707,10 @@ impl Shell {
         let notice = notice.or_else(|| self.too_old_for_the_model(cx));
         let joined = notice.is_none() && self.question(cx).is_some();
         self.joined = joined;
+        let number = self.number_typed(cx);
+        if let Some(page) = &self.page {
+            page.update(cx, |page, _| page.set_number(number));
+        }
         let send_at = match left {
             Some((_, Room::Out { until_ms })) => Some(until_ms),
             _ => None,
@@ -798,7 +795,6 @@ impl Shell {
             .child(send);
         let box_ = div()
             .id("composer")
-            .capture_key_down(cx.listener(|shell, event, _, cx| shell.choose_answer(event, cx)))
             .flex()
             .flex_col()
             .gap(px(10.))

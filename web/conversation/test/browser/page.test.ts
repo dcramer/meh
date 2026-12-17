@@ -21,10 +21,17 @@ test("the page asks the network for nothing but itself", async () => {
   assert.deepEqual(tab.errors, []);
 });
 
-test("a number key answers, and the answer folds when the log has it", async () => {
+test("a number shows what Enter sends, and the answer folds when the log has it", async () => {
   const { tab, scene } = await host.open("question");
+  const chosen = () => tab.run<string[]>("return [...document.querySelectorAll('.option')].filter((o) => o.innerText.includes('Enter sends this')).map((o) => o.querySelector('kbd').innerText)");
   await tab.key("2");
-  await tab.key("1");
+  assert.deepEqual((await calls(tab)).map(({ call }) => call).filter((call) => call === "answer" || call === "key"), ["key"]);
+  await tab.run("meh.choose(2)");
+  assert.deepEqual(await chosen(), ["2"]);
+  await tab.run("meh.choose(null)");
+  assert.deepEqual(await chosen(), []);
+  await tab.run("meh.choose(2); meh.reply('2')");
+  assert.deepEqual(await chosen(), []);
   const answers = (await calls(tab)).filter((call) => call.call === "answer");
   assert.deepEqual(answers, [{ token: TOKEN, thread: scene.thread, call: "answer", question: "q1", text: "Keep the macros on 0.8 for now" }]);
   assert.match(await tab.run(text(".question")), /Sending your answer\./);

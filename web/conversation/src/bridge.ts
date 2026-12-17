@@ -59,7 +59,7 @@ export interface Page {
   round(corners: boolean): void;
   place(computer: string | null): void;
   reply(text: string): void;
-  choose(number: number): void;
+  choose(number: number | null): void;
   latest(): void;
   appReply(id: number, reply: AppReply): void;
 }

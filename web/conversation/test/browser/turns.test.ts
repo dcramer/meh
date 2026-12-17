@@ -415,15 +415,13 @@ test("you're still at the end when the thread gets shorter just before it grows"
   assert.equal(await tab.run(atEnd), true);
 });
 
-test("a number key never answers a question you can't see", async () => {
+test("a number typed while a question is folded opens it", async () => {
   const { tab } = await host.open("asksInLong");
-  const answers = () => tab.run<string[]>("return posted.filter((m) => m.call === 'answer').map((m) => m.text)");
   await tab.run(back(400));
-  await tab.key("2");
-  assert.deepEqual(await answers(), []);
+  await tab.run("meh.choose(9)");
+  assert.equal(await tab.run(folded), true);
+  await tab.run("meh.choose(2)");
   assert.equal(await tab.run(folded), false);
-  await tab.key("2");
-  assert.deepEqual(await answers(), ["Keep them unchecked"]);
 });
 
 test("the composer's number and words answer too, and a key it warns about is in sight", async () => {
@@ -434,7 +432,7 @@ test("the composer's number and words answer too, and a key it warns about is in
   assert.deepEqual(await answers(), []);
   assert.equal(await tab.run(folded), false);
   assert.equal(await tab.run("return document.querySelector('.warning').checkVisibility()"), true);
-  await tab.run("document.querySelector('.warning .main').click(); meh.choose(9); meh.choose(3)");
+  await tab.run("document.querySelector('.warning .main').click(); meh.reply('3')");
   assert.deepEqual(await answers(), ["Leave `billing` on 0.8"]);
 });
 

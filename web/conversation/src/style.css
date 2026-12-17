@@ -307,7 +307,7 @@ figcaption code { font-size: 12px; }
 .hint { padding: 0 8px; font-size: 12px; color: var(--quiet); }
 .options { display: flex; flex-direction: column; }
 .option { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 10px; align-items: center; width: 100%; padding: 7px 8px; border-radius: 8px; color: var(--text); line-height: 1.4; }
-.option:hover:enabled { background: var(--raise-3); }
+.option:hover:enabled, .option.chosen { background: var(--raise-3); }
 .option:disabled { cursor: default; color: var(--quiet); }
 kbd { font: 600 12px/20px var(--mono); color: var(--quiet); background: var(--key); border-radius: 5px; text-align: center; }
 .pick { font-size: 12px; color: var(--quiet); }
