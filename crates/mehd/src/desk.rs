@@ -851,7 +851,7 @@ impl Desk {
     pub fn is_working(&self, harness: Harness) -> bool {
         let all = self.0.worker.all().unwrap_or_default();
         all.values().any(|(_, summary)| {
-            summary.running && self.0.launcher.harness(summary.profile) == Some(harness)
+            summary.is_busy() && self.0.launcher.harness(summary.profile) == Some(harness)
         })
     }
 
@@ -1718,7 +1718,13 @@ fn alert(kind: &EventKind, summary: &Summary) -> Option<(Why, String)> {
         EventKind::TurnFinished {
             end: TurnEnd::Finished,
             ..
-        } if summary.question.is_none() => Some((Why::Finished, format!("{title} is done"))),
+        } if summary.question.is_none() => {
+            let text = match summary.background.first() {
+                Some(task) => format!("{title} still has something running: {}", task.subject),
+                None => format!("{title} is done"),
+            };
+            Some((Why::Finished, text))
+        }
         _ => None,
     }
 }

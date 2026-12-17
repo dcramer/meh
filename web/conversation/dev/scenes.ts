@@ -316,6 +316,16 @@ export function scenes(now: number): Record<string, Scene> {
       [8.2, { kind: "turn_finished", outcome: "finished", usage }],
     ] as Line[], now, { background: [{ id: "b1", subject: "Run the whole test suite" }] }),
 
+    backgroundBeside: scene("Faster test runs", [
+      [9, { kind: "user_message", id: "m1", device: DESK, content: text("Run the whole test suite, and look at why it's slow meanwhile.") }],
+      [9, { kind: "turn_started" }],
+      [8.5, { kind: "step", id: "s1", action: "run", subject: "./dev test", status: "done" }],
+      [8.4, { kind: "background", tasks: [{ id: "b1", subject: "Run the whole test suite" }] }],
+      [8.3, { kind: "agent_message", id: "m2", content: text("It's running. Meanwhile I'll look at what takes longest.") }],
+      [0.6, { kind: "background", tasks: [{ id: "b1", subject: "Run the whole test suite" }, { id: "b2", subject: "Time every test in crates/mehd, one at a time, and sort them by how long they took" }] }],
+      [0.5, { kind: "step", id: "s2", action: "read", subject: "scripts/checks.mjs", status: "running" }],
+    ] as Line[], now, { running: true, background: [{ id: "b1", subject: "Run the whole test suite" }, { id: "b2", subject: "Time every test in crates/mehd, one at a time, and sort them by how long they took" }] }),
+
     gallery: scene("New settings page", [
       [40, { kind: "user_message", id: "m1", device: DESK, content: [...text("Make it look like this one."), shot(1)] }],
       [40, { kind: "turn_started" }],

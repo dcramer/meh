@@ -27,6 +27,8 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "queue", scene: "queue", height: 900, inset: 96 },
   { name: "editing", scene: "queue", height: 900, inset: 96, do: `[...document.querySelectorAll(".tray button")].find((b) => b.textContent === "Edit").click()` },
   { name: "waiting", scene: "waiting", height: 760 },
+  { name: "background", scene: "background", height: 560 },
+  { name: "background-beside", scene: "backgroundBeside", height: 560, do: `document.querySelector(".background button").click()` },
   { name: "paused", scene: "paused", height: 560 },
   { name: "plan-used-up", scene: "planUsedUp", height: 560 },
   { name: "signed-out", scene: "signedOut", height: 560 },

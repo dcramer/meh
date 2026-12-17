@@ -269,10 +269,26 @@ test("what you were writing isn't lost when the agent takes the message first", 
 
 test("what still runs in the background is shown under the conversation until it ends", async () => {
   const { tab, scene } = await host.open("background");
-  const below = () => tab.run<string>("const b = document.querySelector('[aria-label=\"Running in the background\"]'); return b.hidden ? '' : b.innerText");
-  assert.equal(await below(), "In the background: Run the whole test suite");
+  const below = () => tab.run<string>("const b = document.querySelector('[aria-label=\"Running in the background\"]'); return b.hidden ? '' : b.innerText.replace(/\\s+/g, ' ')");
+  assert.match(await below(), /^Run the whole test suite 8m 2\ds$/);
+  const before = await below();
+  await tab.until(`return document.querySelector(".background").innerText !== ${JSON.stringify(before)}`);
   await teller(tab, scene)({ kind: "background", tasks: [] });
   assert.equal(await below(), "");
+});
+
+test("several things in the background are one line that opens to a list, also while the agent works", async () => {
+  const { tab, scene } = await host.open("backgroundBeside");
+  const shown = () => tab.run<string[]>("return [...document.querySelectorAll('.background .act')].filter((line) => line.checkVisibility()).map((line) => line.innerText.replace(/\\s+/g, ' '))");
+  assert.match((await shown()).join(), /^2 running in the background 8m \d\ds$/);
+  await tab.run("document.querySelector('.background button').click()");
+  const [all, first, second, ...more] = await shown();
+  assert.match(all!, /^2 running/);
+  assert.match(first!, /^Run the whole test suite 8m \d\ds$/);
+  assert.match(second!, /^Time every test.* 3\ds$/);
+  assert.deepEqual(more, []);
+  await teller(tab, scene)({ kind: "background", tasks: [{ id: "b1", subject: "Run the whole test suite" }] });
+  assert.match((await shown()).join(), /^Run the whole test suite 8m \d\ds$/);
 });
 
 test("what it waits for can be cancelled", async () => {

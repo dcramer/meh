@@ -207,7 +207,7 @@ impl Summary {
             EventKind::Delivered { .. } | EventKind::MessageRemoved { .. } => self.due = false,
             EventKind::Waiting(wait) => self.waits.push(wait.clone()),
             EventKind::WaitOver { id, .. } => self.waits.retain(|wait| wait.id != *id),
-            EventKind::Background { tasks } => self.background.clone_from(tasks),
+            EventKind::Background { tasks } => self.runs_behind(tasks, event.at_ms),
             EventKind::Restored => {
                 self.restore();
                 self.restored = true;
@@ -231,6 +231,25 @@ impl Summary {
         Ok(())
     }
 
+    fn runs_behind(&mut self, tasks: &[BackgroundTask], now: u64) {
+        let known = std::mem::take(&mut self.background);
+        let since = |task: &BackgroundTask| {
+            let known = known.iter().find(|known| known.id == task.id);
+            known.and_then(|known| known.since_ms).unwrap_or(now)
+        };
+        self.background = tasks
+            .iter()
+            .map(|task| BackgroundTask {
+                since_ms: Some(since(task)),
+                ..task.clone()
+            })
+            .collect();
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.running || !self.background.is_empty()
+    }
+
     pub fn goes_on_when_told(&self) -> bool {
         self.paused_until_ms.is_some() && (self.tries_again || !self.auto_resume)
     }
@@ -239,7 +258,7 @@ impl Summary {
         if self.question.is_some() || self.sign_in.is_some() {
             return Mark::NeedsYou;
         }
-        if self.running || !self.background.is_empty() {
+        if self.is_busy() {
             return Mark::Running;
         }
         if self.paused_until_ms.is_some() {
@@ -623,14 +642,16 @@ mod tests {
                 .map(|subject| BackgroundTask {
                     id: (*subject).into(),
                     subject: (*subject).into(),
+                    since_ms: None,
                 })
                 .collect(),
         };
         log.push(EventKind::TurnStarted);
         log.push(tasks(&["Run the tests"]));
         assert_eq!(log.push(finished(TurnEnd::Finished)), Mark::Running);
-        assert!(!log.0.running);
+        assert!(!log.0.running && log.0.is_busy());
         assert_eq!(log.push(tasks(&[])), Mark::Idle);
+        assert!(!log.0.is_busy());
         log.push(tasks(&["Run the tests"]));
         let why = Archived::ByHand;
         assert_eq!(log.push(EventKind::Archived { why }), Mark::Idle);

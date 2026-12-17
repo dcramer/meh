@@ -49,7 +49,7 @@ pub async fn run(what: Option<Thread>, out: Out) -> Result<()> {
         Some(Thread::Answer { thread, answer }) => answer_it(&reach, &thread, answer, out).await,
         Some(Thread::Stop { thread }) => {
             let (thread, name) = find(&reach, &thread)?;
-            let is_running = thread.summary().running;
+            let is_running = thread.summary().is_busy();
             if is_running {
                 reach.tell(thread.id, &ThreadCommand::Interrupt).await?;
             }
@@ -64,7 +64,7 @@ pub async fn run(what: Option<Thread>, out: Out) -> Result<()> {
         Some(Thread::Archive { thread, yes }) => {
             let (thread, name) = find(&reach, &thread)?;
             let question = format!("{name} is running. Archiving it stops that");
-            if thread.summary().running && !confirm(&question, yes)? {
+            if thread.summary().is_busy() && !confirm(&question, yes)? {
                 return Ok(());
             }
             reach.tell(thread.id, &ThreadCommand::Archive).await?;
@@ -99,6 +99,7 @@ pub fn state(summary: &Summary, now: u64) -> String {
         Mark::Idle | Mark::Failed | Mark::Done if summary.due => "about to start".to_owned(),
         Mark::NeedsYou if summary.sign_in.is_some() => "needs you to sign in".to_owned(),
         Mark::NeedsYou => "needs you".to_owned(),
+        Mark::Running if !summary.running => "running in the background".to_owned(),
         Mark::Running => "running".to_owned(),
         Mark::Failed => "failed".to_owned(),
         Mark::Paused => match summary.paused_until_ms {

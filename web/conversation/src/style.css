@@ -119,6 +119,10 @@ h1, h2, h3 { color: var(--text); }
 .is-opens { stroke: currentColor; opacity: 0.7; transition: rotate var(--quick) var(--curve); }
 [aria-expanded="true"] > .is-opens { rotate: 90deg; }
 .act code, .step-line code { font-size: 12px; color: inherit; }
+.background .act { display: flex; }
+.background .act[hidden], .background .steps[hidden] { display: none; }
+.background .said { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.background .inside { margin-top: 4px; }
 .now-line { font-variant-numeric: tabular-nums; }
 .now-line .act > span:first-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
@@ -130,7 +134,7 @@ h1, h2, h3 { color: var(--text); }
 
 .icon { flex: none; fill: none; stroke: var(--faint); stroke-linecap: round; stroke-linejoin: round; }
 .icon.is-failed { stroke: var(--failed); }
-.icon.is-running { stroke: var(--running); }
+.icon:is(.is-running, .is-background) { stroke: var(--running); }
 .needs-you { position: relative; width: 9px; height: 9px; border-radius: 50%; background: var(--needs-you); flex: none; }
 
 code { font-family: var(--mono); font-size: 13px; }

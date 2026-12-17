@@ -207,7 +207,7 @@ test("only a pull request that's open can need fixing", () => {
 test("the line under the title follows meh-proto's order of states", () => {
   const base = { question: null, waiting_since_ms: null, running: false, paused_until_ms: null, auto_resume: true, failed: false, pr: null } as unknown as Summary;
   const now = at(14, 0);
-  const times = { created: at(13, 46), started: at(13, 46) };
+  const times = { created: at(13, 46), started: at(13, 46), background: at(13, 41) };
   assert.equal(stateLine(base, times, now), "Started at 13:46.");
   assert.equal(stateLine({ ...base, running: true }, times, now), "Running for 14 minutes.");
   assert.equal(stateLine({ ...base, running: true, question: "q", waiting_since_ms: at(13, 54) }, times, now), "Waiting for you since 13:54.");
@@ -216,8 +216,9 @@ test("the line under the title follows meh-proto's order of states", () => {
   assert.equal(stateLine({ ...base, sign_in: "Sign in to Claude again", waiting_since_ms: at(13, 54) }, times, now), "Waiting for you to sign in.");
   assert.equal(stateLine({ ...base, failed: true }, times, now), "The last turn failed. Started at 13:46.");
   const tests = { id: "b1", subject: "Run the tests" };
-  assert.equal(stateLine({ ...base, background: [tests] }, times, now), "Running something in the background.");
-  assert.equal(stateLine({ ...base, background: [tests, { ...tests, id: "b2" }] }, times, now), "Running 2 things in the background.");
+  assert.equal(stateLine({ ...base, background: [tests] }, times, now), "Running something in the background for 19 minutes.");
+  assert.equal(stateLine({ ...base, background: [tests] }, { ...times, background: null }, now), "Running something in the background.");
+  assert.equal(stateLine({ ...base, background: [tests, { ...tests, id: "b2" }] }, times, now), "Running 2 things in the background for 19 minutes.");
 });
 
 test("small sentences", () => {

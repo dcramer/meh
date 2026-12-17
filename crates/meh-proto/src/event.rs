@@ -119,6 +119,8 @@ pub enum Awaited {
 pub struct BackgroundTask {
     pub id: String,
     pub subject: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since_ms: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -397,6 +399,7 @@ mod tests {
                 tasks: vec![BackgroundTask {
                     id: text(),
                     subject: text(),
+                    since_ms: None,
                 }],
             },
             EventKind::Shown {

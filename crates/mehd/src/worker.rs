@@ -1,7 +1,7 @@
 use crate::{
     adapter::{Agent, Launch, Launcher, Output, Running},
     aside::Aside,
-    now_ms,
+    log_error, now_ms,
     panics::{Panics, panicked},
     processes,
     store::{Local, Store, StoreError},
@@ -19,6 +19,7 @@ use meh_proto::{
     id::{BlobId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
     quota::Reading,
     thread::Summary,
+    words,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
@@ -75,6 +76,7 @@ type Result<T> = std::result::Result<T, WorkerError>;
 
 const MOST_WAKES: u32 = 3;
 const MOST_WAITS: usize = 8;
+const CLOSES_WITHIN: Duration = Duration::from_secs(10);
 const SETUP_LIMIT: Duration = Duration::from_secs(30 * 60);
 const CLEANUP_LIMIT: Duration = Duration::from_secs(5 * 60);
 const CLEAN_AGAIN_MS: u64 = 24 * 60 * 60 * 1000;
@@ -284,7 +286,7 @@ impl Shared {
                 usage: Usage::default(),
             });
         }
-        actor.forget_background();
+        actor.cut_off_background("Something went wrong in meh while this ran in the background");
         if !goes_on {
             let text = "Something in this thread keeps going wrong in meh, so it's stopped until \
                         meh restarts.";
@@ -357,7 +359,7 @@ impl Worker {
                     usage: Usage::default(),
                 });
             }
-            actor.forget_background();
+            actor.cut_off_background("mehd restarted while this ran in the background");
             worker.run(thread, actor);
         }
         Ok(worker)
@@ -368,11 +370,22 @@ impl Worker {
     }
 
     pub fn hold_turns(&self) -> bool {
-        self.shared
-            .slots
-            .try_acquire_many(self.shared.most)
-            .map(SemaphorePermit::forget)
-            .is_ok()
+        let slots = self.shared.slots.try_acquire_many(self.shared.most);
+        if slots.map(SemaphorePermit::forget).is_err() {
+            return false;
+        }
+        let is_busy = self.runs_in_the_background();
+        if is_busy {
+            self.let_turns();
+        }
+        !is_busy
+    }
+
+    fn runs_in_the_background(&self) -> bool {
+        let all = log_error("couldn't look for what's in the background", self.all());
+        let all = all.unwrap_or_default();
+        all.values()
+            .any(|(_, summary)| !summary.background.is_empty())
     }
 
     pub fn let_turns(&self) {
@@ -962,6 +975,9 @@ impl Actor {
                 self.hold(queued.as_ref());
                 self.stop(TurnEnd::Interrupted).await;
             }
+            Command::Interrupt if !self.summary.running && self.summary.is_busy() => {
+                self.stop_background().await;
+            }
             Command::Interrupt => {
                 self.write_rest()?;
                 let Some((agent, _)) = self.agent.as_ref().filter(|_| self.summary.running) else {
@@ -1144,14 +1160,24 @@ impl Actor {
         self.setup = None;
         self.native = None;
         (self.slot, self.waiting) = (None, None);
+        self.forget_background();
         if self.summary.running {
             self.record(EventKind::TurnFinished {
                 end,
                 usage: Usage::default(),
             });
         }
-        self.forget_background();
         processes::stop_soon(self.thread).await;
+    }
+
+    async fn stop_background(&mut self) {
+        if let Some((agent, _)) = self.agent.take() {
+            let stopped = tokio::time::timeout(CLOSES_WITHIN, agent.close()).await;
+            if !matches!(stopped, Ok(Ok(()))) {
+                tracing::warn!("gen_ai.conversation.id" = %self.thread, "an agent didn't close");
+            }
+        }
+        self.cut_off_background("Stopped this in the background");
     }
 
     async fn delete(&mut self) -> Result<()> {
@@ -1669,6 +1695,16 @@ impl Actor {
         }
     }
 
+    fn cut_off_background(&mut self, why: &str) {
+        let tasks = self.summary.background.iter();
+        let what: Vec<_> = tasks.map(|task| task.subject.clone()).collect();
+        self.forget_background();
+        if !what.is_empty() {
+            let text = format!("{why}: {}.", words::all(&what));
+            self.record(EventKind::Note { text });
+        }
+    }
+
     fn record(&mut self, kind: EventKind) {
         let (thread, at_ms) = (self.thread, now_ms());
         let written = self
@@ -1750,7 +1786,7 @@ impl Actor {
             None => {
                 self.agent = None;
                 self.native = None;
-                self.forget_background();
+                self.cut_off_background("The agent stopped while this ran in the background");
                 if self.summary.running {
                     self.traced.span().in_scope(|| {
                         tracing::error!(
@@ -2216,6 +2252,7 @@ mod tests {
         let tests = BackgroundTask {
             id: "b1".into(),
             subject: "Run the tests".into(),
+            since_ms: None,
         };
         bench.fake.say(EventKind::Background {
             tasks: vec![tests.clone()],
@@ -2224,15 +2261,22 @@ mod tests {
         let summary = bench
             .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
             .await;
-        assert_eq!(
-            (summary.mark(), summary.background),
-            (Mark::Running, vec![tests.clone()])
-        );
+        assert_eq!(summary.mark(), Mark::Running);
+        assert_eq!(summary.background[0].subject, "Run the tests");
+        assert!(summary.background[0].since_ms.is_some());
         bench.fake.0.lock().unwrap().say = None;
         let summary = bench
             .until(|kind| *kind == EventKind::Background { tasks: vec![] })
             .await;
         assert_eq!(summary.mark(), Mark::Idle);
+        bench
+            .until(|kind| {
+                says(
+                    kind,
+                    "The agent stopped while this ran in the background: Run",
+                )
+            })
+            .await;
 
         bench.tell(thread, "two").await;
         bench.started().await;
@@ -2242,6 +2286,58 @@ mod tests {
             .await;
         bench.restart();
         assert!(bench.worker.summary(thread).unwrap().background.is_empty());
+        let log = bench.worker.after(thread, 0, 100).unwrap();
+        let told = |event: &Event| says(&event.kind, "mehd restarted while this ran");
+        assert!(log.iter().any(told), "{log:?}");
+    }
+
+    async fn leaves_tests_running(bench: &mut Bench) -> ThreadId {
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        let tests = BackgroundTask {
+            id: "b1".into(),
+            subject: "Run the tests".into(),
+            since_ms: None,
+        };
+        bench.fake.say(EventKind::Background { tasks: vec![tests] });
+        bench.fake.say(finished(TurnEnd::Finished));
+        bench
+            .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+            .await;
+        thread
+    }
+
+    #[tokio::test]
+    async fn stopping_a_thread_also_stops_what_it_left_in_the_background() {
+        let mut bench = Bench::new();
+        let thread = leaves_tests_running(&mut bench).await;
+        bench.worker.interrupt(thread).await.unwrap();
+        bench
+            .until(|kind| says(kind, "Stopped this in the background: Run the tests."))
+            .await;
+        assert_eq!(
+            bench.worker.summary(thread).unwrap().mark(),
+            Mark::Idle,
+            "and it didn't fail"
+        );
+        assert!(bench.worker.interrupt(thread).await.is_err());
+
+        bench.tell(thread, "two").await;
+        bench.started().await;
+        let launches = bench.fake.0.lock().unwrap().launches.clone();
+        assert_eq!(launches, [None, Some("session-1".to_owned())]);
+    }
+
+    #[tokio::test]
+    async fn an_update_waits_for_what_runs_in_the_background() {
+        let mut bench = Bench::new();
+        leaves_tests_running(&mut bench).await;
+        assert!(!bench.worker.hold_turns());
+        bench.fake.say(EventKind::Background { tasks: vec![] });
+        bench
+            .until(|kind| *kind == EventKind::Background { tasks: vec![] })
+            .await;
+        assert!(bench.worker.hold_turns(), "it gave its places back");
     }
 
     #[tokio::test]

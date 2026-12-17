@@ -171,7 +171,7 @@ fn why_not_now(index: &Index, own: DeviceId, name: &str) -> Option<String> {
         );
     }
     let mut threads = index.threads.values();
-    let is_running = threads.any(|it| it.worker == own && it.summary.running);
+    let is_running = threads.any(|it| it.worker == own && it.summary.is_busy());
     is_running.then(|| format!("{name} is running a thread. Wait for it to finish, or stop it"))
 }
 
