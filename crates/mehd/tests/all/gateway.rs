@@ -5,7 +5,7 @@ use meh_link::{
     },
     client::{self, Client, ClientError, Paired, Stream},
     keys::DeviceKey,
-    load::{Load, Room},
+    load::{Load, LoadReport, Moment, Room, ThreadLoad},
     pairing::{Bytes, DeviceKind, Introduction},
     shared::{Change, McpServer, Op, Signed, State, Where},
 };
@@ -1020,6 +1020,32 @@ async fn how_busy_a_device_is_reaches_apps_and_is_forgotten_when_it_leaves() {
     ));
     index.loads.clear();
     until(&mut news, &mut index, knows).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_can_ask_a_device_for_its_day_and_what_its_threads_use() {
+    let remote = remote().await;
+    let moment = Moment {
+        at_ms: 900_000,
+        cpu_percent: 40,
+        memory_bytes: 61 << 30,
+        threads_bytes: 44 << 30,
+    };
+    let (thread, memory_bytes) = (ThreadId::made_at(1), 9 << 30);
+    let memory = [(thread, memory_bytes)].into();
+    remote.desk.set_day(vec![moment], memory);
+    let path = format!("/v1/workers/{}", remote.worker);
+    let report: LoadReport = remote
+        .client
+        .post(&path, &WorkerCommand::Load)
+        .await
+        .unwrap();
+    let its = ThreadLoad {
+        thread,
+        memory_bytes,
+        disk_bytes: 0,
+    };
+    assert_eq!((report.moments, report.threads), (vec![moment], vec![its]));
 }
 
 #[tokio::test(flavor = "multi_thread")]

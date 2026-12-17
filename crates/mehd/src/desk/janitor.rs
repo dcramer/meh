@@ -6,8 +6,9 @@ use meh_proto::{
     thread::{Mark, Summary},
 };
 use std::{
-    collections::BTreeSet,
-    path::Path,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    os::unix::fs::MetadataExt as _,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -89,14 +90,23 @@ impl Desk {
             );
             if measured.is_none_or(|at| at.elapsed() >= MEASURE) {
                 measured = Some(Instant::now());
-                let folder = self.home().worktrees();
-                let bytes = meh_telemetry::blocking(move || size(&folder))
-                    .await
-                    .unwrap_or(0);
-                self.set_info(|info| info.disk_bytes = bytes);
+                log_error("couldn't measure the folders", self.measure_folders().await);
             }
             tokio::time::sleep(EVERY).await;
         }
+    }
+
+    async fn measure_folders(&self) -> Result<(), WorkerError> {
+        let mut owners = HashMap::new();
+        for thread in self.worker().all()?.into_keys() {
+            owners.insert(self.worker().local(thread)?.worktree.path, thread);
+        }
+        let folder = self.home().worktrees();
+        let sizes = meh_telemetry::blocking(move || sizes(&folder, &owners)).await;
+        let (all, each) = sizes.unwrap_or_default();
+        self.set_folders(each);
+        self.set_info(|info| info.disk_bytes = all);
+        Ok(())
     }
 
     fn find_stale(&self) -> Result<(), WorkerError> {
@@ -187,19 +197,30 @@ impl Desk {
     }
 }
 
-fn size(folder: &Path) -> u64 {
-    let mut total = 0;
-    let mut folders = vec![folder.to_owned()];
-    while let Some(folder) = folders.pop() {
+fn sizes(folder: &Path, owners: &HashMap<PathBuf, ThreadId>) -> (u64, BTreeMap<ThreadId, u64>) {
+    const BLOCK: u64 = 512;
+    let (mut all, mut each) = (0, BTreeMap::new());
+    let mut linked = HashSet::new();
+    let mut folders = vec![(folder.to_owned(), None)];
+    while let Some((folder, within)) = folders.pop() {
+        let owner = within.or_else(|| owners.get(&folder).copied());
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-            match entry.metadata() {
-                Ok(info) if info.is_dir() => folders.push(entry.path()),
-                Ok(info) => total += info.len(),
-                Err(_) => {}
+            let Ok(info) = entry.metadata() else { continue };
+            if info.is_dir() {
+                folders.push((entry.path(), owner));
+                continue;
+            }
+            if info.nlink() > 1 && !linked.insert((info.dev(), info.ino())) {
+                continue;
+            }
+            let bytes = info.blocks() * BLOCK;
+            all += bytes;
+            if let Some(owner) = owner {
+                *each.entry(owner).or_default() += bytes;
             }
         }
     }
-    total
+    (all, each)
 }
 
 #[cfg(test)]
@@ -211,6 +232,27 @@ mod tests {
     };
 
     const HOUR: u64 = 60 * 60 * 1000;
+
+    #[test]
+    fn a_folder_counts_for_its_thread_and_a_file_linked_twice_counts_once() {
+        let folder = std::env::temp_dir().join(format!("meh-sizes-{:x}", rand::random::<u64>()));
+        let (tree, other) = (folder.join("meh/fix"), folder.join("meh/left-behind"));
+        std::fs::create_dir_all(tree.join("target/deps")).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let big = vec![7; 1_000_000];
+        std::fs::write(tree.join("target/deps/app"), &big).unwrap();
+        std::fs::hard_link(tree.join("target/deps/app"), tree.join("target/app")).unwrap();
+        std::fs::write(other.join("notes"), &big).unwrap();
+
+        let thread = ThreadId::made_at(1);
+        let owners = HashMap::from([(tree, thread)]);
+        let (all, each) = sizes(&folder, &owners);
+        std::fs::remove_dir_all(&folder).unwrap();
+        let about = |bytes: u64, wanted: u64| bytes.abs_diff(wanted) < 100_000;
+        assert!(about(all, 2_000_000), "{all}");
+        assert_eq!(each.len(), 1);
+        assert!(about(each[&thread], 1_000_000), "{each:?}");
+    }
 
     fn a_wait() -> Wait {
         Wait {
