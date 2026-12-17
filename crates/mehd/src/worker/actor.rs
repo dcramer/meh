@@ -470,13 +470,7 @@ impl Actor {
                 self.save();
             }
             Command::Suggest(title) => {
-                if !self.local.titled {
-                    self.local.titled = true;
-                    self.save();
-                    if title != self.summary.title {
-                        self.log(EventKind::Renamed { title })?;
-                    }
-                }
+                self.suggest(title)?;
             }
             Command::Wake(why) => self.wake(why.clone(), &why),
             Command::Wait(wait) => {
@@ -872,8 +866,10 @@ impl Actor {
         let model = &self.summary.choice.model;
         self.agent.take_if(|(agent, _)| !agent.can_run(model));
         if self.agent.is_none() {
+            let title = self.summary.title.clone();
             let launch = Launch {
                 thread: self.thread,
+                title: self.local.titled.then_some(title),
                 profile: self.summary.profile,
                 folder: self.local.worktree.path.clone(),
                 resume: self.local.session.clone(),
@@ -908,9 +904,25 @@ impl Actor {
         let Some((agent, _)) = &mut self.agent else {
             return;
         };
+        let names_threads = agent.capabilities().names_threads;
         if let Err(error) = agent.send(&content, &choice).await {
-            self.fail(error);
+            return self.fail(error);
         }
+        if !self.local.titled && !names_threads {
+            let thread = self.thread;
+            let _ = self.shared.updates.send(Update::NeedsTitle { thread });
+        }
+    }
+
+    fn suggest(&mut self, title: String) -> Result<()> {
+        if !self.local.titled {
+            self.local.titled = true;
+            self.save();
+            if title != self.summary.title {
+                self.log(EventKind::Renamed { title })?;
+            }
+        }
+        Ok(())
     }
 
     fn start_unheard(&mut self, content: &[Block], queued: Option<&Queued>) {
@@ -1108,6 +1120,11 @@ impl Actor {
                     .shared
                     .updates
                     .send(Update::Quota { profile, readings });
+            }
+            Some(Output::Title(title)) => {
+                if let Err(error) = self.suggest(title) {
+                    meh_telemetry::report!(error, "gen_ai.conversation.id" = %self.thread, "couldn't name a thread");
+                }
             }
             Some(Output::SignedOut) => self.signed_out(),
             Some(Output::CutOff(error)) => self.agent_died(Some(error)).await,

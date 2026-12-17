@@ -33,6 +33,8 @@ struct Script {
     panics: usize,
     wont_stop: bool,
     has_no_accounts: bool,
+    names_threads: bool,
+    titles: Vec<Option<String>>,
 }
 
 #[derive(Clone, Default)]
@@ -85,6 +87,7 @@ impl Agent for Fake {
         Capabilities {
             steer: script.steerable,
             steers_at_once: script.steers_at_once,
+            names_threads: script.names_threads,
             ..crate::adapter::codex::CAPABILITIES
         }
     }
@@ -126,6 +129,7 @@ impl Launcher for Fake {
     fn launch(&self, launch: Launch) -> Reply<'_, Running> {
         let mut script = self.0.lock().unwrap();
         script.launches.push(launch.resume);
+        script.titles.push(launch.title);
         if script.broken {
             return Box::pin(async { Err("Codex isn't signed in here".to_owned()) });
         }
@@ -854,6 +858,49 @@ async fn a_name_from_a_person_beats_one_from_a_model() {
         .await
         .unwrap();
     assert_eq!(title(thread), "Mine");
+}
+
+#[tokio::test]
+async fn a_name_is_only_asked_for_when_the_agent_gives_none() {
+    let mut bench = Bench::new();
+    let asks = async |bench: &mut Bench, thread| {
+        let (mut asked, person) = (false, Some(DeviceId::made_at(1)));
+        bench.finish().await;
+        let mut updates = bench.worker.updates();
+        let said = vec![Block::text("more")];
+        bench.worker.send(thread, said, person).await.unwrap();
+        bench.finish().await;
+        while let Ok(update) = updates.try_recv() {
+            asked |= matches!(update, Update::NeedsTitle { .. });
+        }
+        asked
+    };
+    let thread = bench.thread("one").await;
+    assert!(asks(&mut bench, thread).await);
+    bench.worker.rename(thread, "Mine".into()).await.unwrap();
+    assert!(!asks(&mut bench, thread).await, "it has a name");
+    bench.fake.0.lock().unwrap().names_threads = true;
+    let thread = bench.thread("two").await;
+    assert!(!asks(&mut bench, thread).await, "the agent gives it one");
+}
+
+#[tokio::test]
+async fn an_agent_names_a_thread_unless_it_has_a_name() {
+    let mut bench = Bench::new();
+    let named = |bench: &Bench, title: &str| {
+        let say = bench.fake.0.lock().unwrap().say.clone().unwrap();
+        say.send(Output::Title(title.into())).unwrap();
+    };
+    bench.thread("one").await;
+    named(&bench, "Theirs");
+    assert_eq!(bench.finish().await.title, "Theirs");
+    let mut new = bench.new_thread("two");
+    new.title = Some("Mine".into());
+    bench.worker.create(new).await.unwrap();
+    named(&bench, "Theirs");
+    assert_eq!(bench.finish().await.title, "Mine");
+    let told = bench.fake.0.lock().unwrap().titles.clone();
+    assert_eq!(told, [None, Some("Mine".into())]);
 }
 
 fn step(id: &str, status: StepStatus) -> EventKind {

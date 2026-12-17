@@ -18,6 +18,9 @@ const library = (name, files) => {
 };
 library('@anthropic-ai/claude-agent-sdk', './sdk.js');
 put('node_modules/@anthropic-ai/claude-agent-sdk/sdk.js', `
+  export const getSessionInfo = async (session, { dir }) => ({
+    customTitle: [session, dir, process.env.CLAUDE_CONFIG_DIR].join(' '),
+  });
   export const query = ({ options }) => ({
     accountInfo: async () => {
       if (options.resume === 'gone') throw new Error('no such session');
@@ -35,18 +38,18 @@ put('node_modules/@modelcontextprotocol/sdk/none.js',
   'export const Server = 0, CallToolRequestSchema = 0, ListToolsRequestSchema = 0;');
 copyFileSync(new URL('claude.mjs', import.meta.url), join(folder, 'claude.mjs'));
 
-async function given(env, params, method = 'inspect') {
+async function given(env, params) {
   const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], {
     env: { PATH: process.env.PATH, ...env },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
   const claude = { path: '/usr/bin/claude' };
-  sidecar.stdin.write(JSON.stringify({ id: 1, method, params: { claude, ...params } }) + '\n');
+  sidecar.stdin.write(JSON.stringify({ id: 1, method: 'inspect', params: { claude, ...params } }) + '\n');
   for await (const line of createInterface({ input: sidecar.stdout })) {
     sidecar.stdin.end();
     const { result, error } = JSON.parse(line);
     assert.equal(error, undefined);
-    return method === 'ask' ? JSON.parse(result) : result.account;
+    return result.account;
   }
 }
 
@@ -136,22 +139,45 @@ test('a key is never put on the command line of an older Claude Code', async () 
   assert.equal(env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST, '1');
 });
 
-test('a title is written with the sign-in in your settings, but without your hooks', async () => {
-  const own = await given({}, { as_it_is: true, prompt: 'p' }, 'ask');
-  assert.deepEqual([own.settingSources, own.settings], [['user'], { disableAllHooks: true }]);
-  const picked = await given({}, { claude, api_key: 'picked', prompt: 'p' }, 'ask');
-  assert.deepEqual([picked.settingSources, picked.settings.env.ANTHROPIC_API_KEY], [[], 'picked']);
-  assert.equal(picked.settings.disableAllHooks, undefined);
+async function titles(...threads) {
+  const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], {
+    env: { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: '/usual' },
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  for (const params of threads) {
+    sidecar.stdin.write(JSON.stringify({ id: 1, method: 'start', params: { claude, folder: '/repo', ...params } }) + '\n');
+  }
+  const found = {};
+  let closed = 0;
+  for await (const line of createInterface({ input: sidecar.stdout })) {
+    const { method, params } = JSON.parse(line);
+    if (method === 'title') found[params.thread] = params.title;
+    if (method === 'closed') closed += 1;
+    if (closed === threads.length) setTimeout(() => sidecar.stdin.end(), 100);
+  }
+  return found;
+}
+
+test("a thread gets the name Claude Code gave it, from its own account's folder", async () => {
+  const found = await titles(
+    { thread: 'one', session: 's1', config_dir: '/work' },
+    { thread: 'two', resume: 's2' },
+    { thread: 'three', session: 's3', config_dir: '/home' },
+  );
+  assert.deepEqual(found, { one: 's1 /repo /work', two: 's2 /repo /usual', three: 's3 /repo /home' });
+});
+
+test("a thread that has a name doesn't have Claude Code make one", async () => {
+  assert.deepEqual(await titles({ thread: 'one', session: 's1', title: 'Mine' }), {});
+  assert.equal((await given({}, { title: 'Mine' })).title, 'Mine');
+  assert.equal((await given({}, {})).title, undefined);
 });
 
 const itsOwn = { type: 'preset', preset: 'claude_code' };
 
-test("Claude Code's own prompt stays as it is, in threads and for titles", async () => {
+test("Claude Code's own prompt stays as it is", async () => {
   const thread = await given({}, { claude, instructions: 'Be brief.', system: 'Be brief.' });
   assert.deepEqual(thread.systemPrompt, itsOwn);
-  const title = await given({}, { claude, prompt: 'p', system: 'Be brief.' }, 'ask');
-  assert.deepEqual(title.systemPrompt, itsOwn);
-  assert.deepEqual([title.tools, title.permissionMode], [undefined, 'dontAsk']);
 });
 
 test('an option nobody checked against the terms is refused', () => {

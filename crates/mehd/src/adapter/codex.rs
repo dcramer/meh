@@ -22,6 +22,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     subthreads: true,
     quotas: true,
     inline_apps: true,
+    names_threads: false,
 };
 
 fn server_name(call: &Value) -> &str {

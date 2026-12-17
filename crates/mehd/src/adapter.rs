@@ -10,6 +10,7 @@ mod plan;
 mod process;
 mod sessions;
 pub mod terms;
+mod title;
 
 use crate::{
     install,
@@ -36,6 +37,7 @@ pub enum Output {
     Event(EventKind),
     Live(Live),
     Quota(Vec<Reading>),
+    Title(String),
     SignedOut,
     CutOff(String),
 }
@@ -58,6 +60,7 @@ pub struct Capabilities {
     pub subthreads: bool,
     pub quotas: bool,
     pub inline_apps: bool,
+    pub names_threads: bool,
 }
 
 pub type Reply<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
@@ -127,6 +130,7 @@ impl Agent for NotSignedIn {
 
 pub struct Launch {
     pub thread: ThreadId,
+    pub title: Option<String>,
     pub profile: ProfileId,
     pub folder: PathBuf,
     pub resume: Option<String>,

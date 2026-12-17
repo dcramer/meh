@@ -22,7 +22,7 @@ Some are stricter than the terms, so nobody has to argue about where the line is
 | Rule | What makes sure |
 | --- | --- |
 | **The program is the maker's own.** meh gets it from them, checks their checksum, and never writes to it | `install/npm.rs`, `install/google.rs`. Nothing checks it again after that |
-| **Its prompt is its own.** meh adds nothing to it and replaces nothing, for threads or for titles | The lists below, and a look at what the real programs send |
+| **Its prompt is its own.** meh adds nothing to it and replaces nothing, for threads or for their names | The lists below, and a look at what the real programs send |
 | **Its list of tools is its own.** An MCP server and a hook are all meh adds. The hook only tells meh that a tool is done, so what you say mid-turn gets through. It never says anything to the agent. meh's tools only come from the MCP server, never from an option that adds tools, such as Codex's `dynamicTools`. Where a program puts an MCP server's tools is up to it | The same |
 | **Only supported ways in.** The Agent SDK, `codex app-server` and `agy acp`, with options on a list | The lists below. Environment variables aren't on them |
 | **Signing in is the maker's own flow.** meh runs their command, or OpenAI's "Sign in with ChatGPT". It never reads Claude's or Google's tokens | `Agents::sign_in`. Nothing at runtime |
@@ -68,8 +68,7 @@ the way.
 - **Codex:** its prompt is the one OpenAI publishes. meh's tools come after its own, and stay the same for the
   whole thread.
 - **Antigravity:** gets meh's MCP server like any other, so it only lists the tools' names. Not measured.
-- **Titles:** go to the program as it is, with its tools, which it isn't allowed to use. They're longer for it, but start
-  the same every time.
+- **Names of threads:** [below](#what-names-a-thread). A request of its own, which doesn't touch the thread's cache.
 
 Changing a thread's model halfway starts the cache again. That's the person's choice.
 
@@ -85,7 +84,16 @@ other. It also says what meh is, in the `instructions` that MCP has for this. Ea
 | **Codex** | [With meh's tools](https://learn.chatgpt.com/docs/extend/mcp), as their description. It counts on the first 512 characters |
 | **Antigravity** | [In a file the agent can read](https://antigravity.google/docs/mcp). So what matters most is in the tools' descriptions too |
 
-A title is asked for in an ordinary message.
+### What names a thread
+
+The agent does, if it names its threads itself. Otherwise meh asks it once, when the thread starts, from what you asked.
+`names_threads` in the adapter's `CAPABILITIES` says which. A thread that already has a name costs nothing.
+
+| | |
+| --- | --- |
+| **Claude Code** | Names each session by itself. meh reads that with the Agent SDK's [`getSessionInfo()`](https://code.claude.com/docs/en/agent-sdk/typescript#getsessioninfo) and asks for nothing. What's too short to name, such as "Fix it", it leaves until you say more. Until then, or if you turned names off in Claude Code, the thread keeps the start of what you asked |
+| **Codex** | `app-server` doesn't name threads. meh asks in an ordinary message, to the program as it is, without meh's tools |
+| **Antigravity** | The same. Nobody has looked whether `agy acp` can name them |
 
 ## What the terms say
 
@@ -135,7 +143,7 @@ From the [Sign in with ChatGPT terms](https://openai.com/policies/sign-in-with-c
 | Requests come from "the user's local runtime or a remote runtime only that user controls" | Your own devices |
 | Tokens are kept "local and under the user's control" | On your gateway. Workers get one for an hour, in memory |
 | "Use the user's plan only for the application they connected" | Only Codex, in meh's threads |
-| "Obtain express consent before background use" | You start every thread. **Open** for titles, below |
+| "Obtain express consent before background use" | You start every thread. **Open** for their names, below |
 
 meh starts it [the way OpenAI describes](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server).
 It also turns off `supports_search_tool` in the list of models, because
@@ -151,7 +159,7 @@ From the [Antigravity terms](https://antigravity.google/terms):
 | "Running the unmodified Antigravity harness through its supported interfaces", such as "a third-party user interface (e.g., via agent client protocol)", "is permitted" | Does that |
 | So is setting it up through "MCP servers, skills, rules, hooks, plugins, or supported prompt extensions" | An MCP server and a small plugin |
 | Its sign-in isn't used "directly within third-party software" | Stays with `agy` |
-| It isn't "a raw model proxy for an external agent loop" | It runs its own loop. A title is one question about a thread it ran |
+| It isn't "a raw model proxy for an external agent loop" | It runs its own loop. A thread's name is one question about a thread it runs |
 
 ## Open
 
@@ -169,7 +177,8 @@ Only their makers, or the person who publishes meh, can settle these. Most impor
 4. **A Gemini API key.** [Its terms](https://aistudio.google.com/docs/terms) say, for agentic services: "You will not
    automatically bypass any requests for human confirmation." meh runs `agy` with `--dangerously-skip-permissions`,
    which is Google's own option, and says yes to what it still asks.
-5. **Titles on a ChatGPT plan.** They use a little of the plan after a turn. meh doesn't say so when you connect it.
+5. **Names of threads on a ChatGPT plan.** Each uses a little of the plan when a thread starts. meh doesn't say so when
+   you connect it.
 6. **Antigravity's switches.** `--gemini-dir` and `AGY_CLI_DISABLE_AUTO_UPDATE` aren't in Google's documentation. They
    say where its settings are and that meh updates it.
 7. **Claude subscriptions, in writing.** The [Agent SDK's page](https://code.claude.com/docs/en/agent-sdk/overview) still

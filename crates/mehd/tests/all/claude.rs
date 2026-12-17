@@ -42,6 +42,10 @@ struct Asked {
 
 type Heard = Arc<Mutex<Vec<Asked>>>;
 
+fn is_for_a_name(request: &Value) -> bool {
+    request["output_config"]["format"]["type"] == "json_schema"
+}
+
 async fn respond(
     State(heard): State<Heard>,
     headers: HeaderMap,
@@ -50,13 +54,18 @@ async fn respond(
     let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
     let with = header("x-api-key").or_else(|| header(AUTHORIZATION.as_str()));
     let paid_with = with.unwrap_or("nothing").to_owned();
+    let said = if is_for_a_name(&request) {
+        r#"{"title":"Token refresh race"}"#
+    } else {
+        "Done."
+    };
     heard.lock().unwrap().push(Asked { paid_with, request });
     let usage = json!({"input_tokens": 3, "output_tokens": 1});
     let events = [
         json!({"type": "message_start", "message": {"id": "msg_1", "type": "message", "role": "assistant",
             "model": "claude-sonnet-5-5", "content": [], "stop_reason": null, "usage": usage}}),
         json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
-        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Done."}}),
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": said}}),
         json!({"type": "content_block_stop", "index": 0}),
         json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 2}}),
         json!({"type": "message_stop"}),
@@ -167,11 +176,18 @@ async fn run(way: Way, repository: Value) -> Vec<Asked> {
         root: dir.join("trees"),
         from: "main".into(),
         parent: None,
-        content: vec![Block::text("Go")],
+        content: vec![Block::text("Fix the token refresh race")],
         device: None,
     };
     let thread = worker.create(new).await.unwrap();
     finished(&mut updates).await;
+    let named = async {
+        while worker.summary(thread).unwrap().title != "Token refresh race" {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let named = tokio::time::timeout(Duration::from_secs(20), named).await;
+    named.expect("the thread has the name Claude Code gave it");
 
     let tree = worker.local(thread).unwrap().worktree.path;
     let later = json!({"env": {"ANTHROPIC_API_KEY": "added-later"}});
@@ -183,8 +199,6 @@ async fn run(way: Way, repository: Value) -> Vec<Asked> {
     finished(&mut updates).await;
 
     if matches!(way, Way::SetUpThere(_)) {
-        let title = agents.title(profile, "<asked>\nGo\n</asked>").await;
-        assert_eq!(title.unwrap(), "Done.");
         let said = json!({"type": "user", "parent_tool_use_id": null,
             "message": {"role": "user", "content": "On its own"}});
         let streamed = "printf '%s\\n' \"$1\" | \"$0\" -p --verbose --model sonnet \
@@ -214,11 +228,15 @@ async fn claude_code_keeps_its_own_prompt_and_tools() {
     let (first, _) = INSTRUCTIONS.split_once("\n\n").unwrap();
     let heard = run(Way::SetUpThere("picked"), json!({})).await;
     let is_alone = |asked: &Asked| asked.request["messages"].to_string().contains("On its own");
+    let (names, heard): (Vec<_>, Vec<_>) = heard
+        .into_iter()
+        .partition(|asked| is_for_a_name(&asked.request));
     let (alone, heard): (Vec<_>, Vec<_>) = heard.into_iter().partition(is_alone);
+    let of_mehs = names.iter().filter(|asked| !is_alone(asked));
+    assert_eq!(of_mehs.count(), 1, "a thread is named once");
     let mut alone = alone.iter().map(|asked| &asked.request);
     let its_work = |it: &&Value| !it["tools"].as_array().unwrap().is_empty();
     let alone = alone.find(its_work).unwrap();
-    let mut titles = 0;
     for asked in &heard {
         let system = asked.request["system"].to_string();
         assert!(
@@ -227,11 +245,8 @@ async fn claude_code_keeps_its_own_prompt_and_tools() {
         );
         assert!(!system.contains(first), "{system}");
         let messages = asked.request["messages"].to_string();
-        let is_title = messages.contains("Name this conversation");
-        titles += usize::from(is_title);
-        assert_eq!(messages.contains(first), !is_title, "{messages}");
+        assert!(messages.contains(first), "{messages}");
     }
-    assert_eq!(titles, 1, "Claude Code doesn't name what is itself a name");
     for asked in &heard {
         assert_eq!(asked.request["tools"], alone["tools"]);
         if asked.request["model"] == alone["model"] {

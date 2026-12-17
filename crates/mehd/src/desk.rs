@@ -507,7 +507,7 @@ impl Desk {
                 );
                 vec![Report::Quota { profile, readings }]
             }
-            Update::SignIn { .. } => vec![],
+            Update::SignIn { .. } | Update::NeedsTitle { .. } => vec![],
             Update::WaitsForYou { thread, text } => {
                 let why = Why::Failed;
                 vec![Report::Alert { thread, why, text }]
