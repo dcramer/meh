@@ -66,6 +66,31 @@ impl Spots {
         point(bounds.left(), bounds.top() - px(8.))
     }
 
+    pub fn beside(
+        &self,
+        row: impl Into<ElementId>,
+        list: &'static str,
+        width: Pixels,
+        room: Pixels,
+    ) -> (Anchor, Point<Pixels>) {
+        let (row, list) = (self.of(row), self.of(list));
+        let (gap, edge) = (px(4.), px(8.));
+        let top = row.top() - px(6.);
+        if list.right() + gap + width + edge <= room {
+            (Anchor::TopLeft, point(list.right() + gap, top))
+        } else {
+            (Anchor::TopRight, point(list.left() - gap, top))
+        }
+    }
+
+    pub fn is_on(&self, id: &'static str, at: Point<Pixels>) -> bool {
+        self.of(id).contains(&at)
+    }
+
+    pub fn is_right_of(&self, id: &'static str, other: &'static str) -> bool {
+        self.of(id).left() > self.of(other).left()
+    }
+
     pub fn forget(&self, ids: &[&'static str]) {
         let mut spots = self.0.borrow_mut();
         for id in ids {
@@ -94,21 +119,23 @@ pub fn mark(mark: Mark, id: impl Into<ElementId>, look: &Look) -> AnyElement {
             .rounded_full()
             .bg(look.needs_you)
             .into_any_element(),
-        Mark::Running => icon("loader-circle")
-            .size(px(13.))
-            .text_color(look.running)
-            .with_animation(
-                id,
-                Animation::new(Duration::from_millis(1600)).repeat(),
-                |ring, at| ring.with_transformation(Transformation::rotate(percentage(at))),
-            )
-            .into_any_element(),
+        Mark::Running => turning(icon("loader-circle").size(px(13.)), id, look),
         Mark::Failed => small("x", look.failed),
         Mark::Done => small("check", look.faint),
         Mark::Paused => small("pause", look.faint),
         Mark::Waiting => small("clock", look.faint),
         Mark::Idle => div().into_any_element(),
     }
+}
+
+pub fn turning(icon: Svg, id: impl Into<ElementId>, look: &Look) -> AnyElement {
+    icon.text_color(look.running)
+        .with_animation(
+            id,
+            Animation::new(Duration::from_millis(1600)).repeat(),
+            |icon, at| icon.with_transformation(Transformation::rotate(percentage(at))),
+        )
+        .into_any_element()
 }
 
 pub fn live_mark(
@@ -155,9 +182,45 @@ pub trait Ring: StatefulInteractiveElement + Styled + Sized {
             .border_color(transparent_black())
             .focus_visible(move |style| style.border_color(color))
     }
+
+    fn ring_outside(self, look: &Look) -> Self {
+        let edge = |color: Rgba, spread: f32| {
+            BoxShadow::new(px(0.), px(0.), color.into()).spread_radius(px(spread))
+        };
+        let ring = vec![edge(look.focus, 3.), edge(look.ink, 1.5)];
+        self.focus_visible(move |style| style.shadow(ring))
+    }
 }
 
 impl Ring for Stateful<Div> {}
+
+pub trait Lit: InteractiveElement + Styled + Sized {
+    fn lit(self, chosen: Option<Rgba>, pointed: Rgba) -> Self {
+        match chosen {
+            Some(chosen) => self.bg(chosen),
+            None => self.hover(|style| style.bg(pointed)),
+        }
+    }
+}
+
+impl Lit for Stateful<Div> {}
+
+pub fn steady(label: SharedString, on: bool) -> Div {
+    let widest = div().invisible().font_weight(FontWeight::SEMIBOLD);
+    div()
+        .relative()
+        .flex_none()
+        .child(widest.child(label.clone()))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .justify_center()
+                .when(on, |label| label.font_weight(FontWeight::SEMIBOLD))
+                .child(label),
+        )
+}
 
 const PRESSED: f32 = 0.7;
 
@@ -190,21 +253,23 @@ pub fn button(
         .text_size(px(13.))
         .cursor_pointer()
         .active(|style| style.opacity(PRESSED))
-        .ring(look.focus)
         .child(label);
     match weight {
         Weight::Main => base
-            .px(px(11.))
+            .ring_outside(&look)
+            .px(px(12.))
             .bg(look.text)
             .text_color(look.ink)
             .font_weight(FontWeight::SEMIBOLD)
             .hover(|style| style.opacity(0.9)),
         Weight::Plain => base
+            .ring(look.focus)
             .px(px(11.))
             .bg(look.raise_2)
             .text_color(look.text)
             .hover(|style| style.bg(look.raise_3)),
         Weight::Quiet => base
+            .ring(look.focus)
             .h(px(24.))
             .px(px(3.))
             .text_color(look.text)
@@ -300,6 +365,17 @@ pub fn icon_button(
     holes: &Holes,
     cx: &App,
 ) -> Stateful<Div> {
+    icon_button_in(look(cx).quiet, id, name, label, holes, cx)
+}
+
+pub fn icon_button_in(
+    colour: Rgba,
+    id: impl Into<ElementId>,
+    name: &'static str,
+    label: impl Into<SharedString>,
+    holes: &Holes,
+    cx: &App,
+) -> Stateful<Div> {
     let look = look(cx);
     let label = label.into();
     div()
@@ -319,7 +395,7 @@ pub fn icon_button(
         .active(|style| style.opacity(PRESSED))
         .ring(look.focus)
         .tooltip(tip(label, holes))
-        .child(icon(name).text_color(look.quiet))
+        .child(icon(name).text_color(colour))
 }
 
 pub fn more(id: impl Into<ElementId>, spots: &Spots, holes: &Holes, cx: &App) -> Stateful<Div> {
@@ -333,7 +409,20 @@ pub fn tip(
     text: impl Into<SharedString>,
     holes: &Holes,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    let (text, holes) = (text.into(), holes.clone());
+    tip_with(text.into(), holes.clone())
+}
+
+pub fn tip_in_list(
+    text: impl Into<SharedString>,
+    holes: &Holes,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    tip_with(text.into(), Holes(holes.0.clone(), Rc::default()))
+}
+
+fn tip_with(
+    text: SharedString,
+    holes: Holes,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |_, cx| {
         cx.new(|_| Tip {
             text: text.clone(),
@@ -407,7 +496,6 @@ pub fn item(id: impl Into<ElementId>, chosen: bool, cx: &App) -> Stateful<Div> {
         .rounded(px(6.))
         .cursor_pointer()
         .when(chosen, |row| row.bg(look.raise_3))
-        .hover(|style| style.bg(look.raise_3))
 }
 
 pub fn mono(text: impl Into<SharedString>) -> Div {
@@ -564,9 +652,9 @@ pub fn switch(
         .h(px(20.))
         .rounded_full()
         .cursor_pointer()
-        .ring(look.focus)
+        .ring_outside(&look)
         .child(motion::follow(
-            div().size_full().rounded_full().p(px(1.)),
+            div().size_full().rounded_full().p(px(2.)),
             (id, "knob"),
             share,
             move |track, on| {
@@ -602,12 +690,9 @@ pub fn choice(
         .text_size(px(13.))
         .cursor_pointer()
         .text_color(if on { look.text } else { look.quiet })
-        .when(on, |choice| {
-            choice.bg(look.raise_3).font_weight(FontWeight::SEMIBOLD)
-        })
-        .hover(|style| style.bg(look.raise_3))
+        .lit(on.then_some(look.raise_3), look.raise_2)
         .ring(look.focus)
-        .child(label)
+        .child(steady(label, on))
 }
 
 pub fn shortcut(key: &str) -> String {

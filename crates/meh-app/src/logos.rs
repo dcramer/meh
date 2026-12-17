@@ -1,7 +1,7 @@
 use crate::hub::Hub;
 use gpui_kit::{AssetSource, Result, SharedString, assets::AllAssets};
 use meh_client::system::System;
-use meh_link::pairing::DeviceKind;
+use meh_link::{pairing::DeviceKind, shared::Where};
 use meh_proto::{id::DeviceId, profile::Harness};
 use std::borrow::Cow;
 
@@ -54,6 +54,14 @@ fn system(system: System) -> &'static str {
         System::Mac => "system-mac",
         System::Linux => "system-linux",
         System::Windows => "system-windows",
+    }
+}
+
+pub fn place(hub: &Hub, on: &Where) -> &'static str {
+    match on {
+        Where::Anywhere => "globe",
+        Where::Tag { .. } => "tag",
+        Where::Computer { id } => device(hub, *id),
     }
 }
 

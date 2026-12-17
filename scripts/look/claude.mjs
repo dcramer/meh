@@ -147,6 +147,24 @@ async function turn(thread, words) {
   }
 }
 
+const every = ['low', 'medium', 'high', 'xhigh', 'max'];
+const model = (value, displayName, description, supportedEffortLevels = every) => ({
+  value, displayName, description, ...(supportedEffortLevels.length && { supportsEffort: true, supportedEffortLevels }),
+});
+const [complex, simple, tough] = ['For complex work and everyday tasks', 'Most efficient for simpler tasks', 'For your toughest challenges'];
+const models = [
+  model('default', 'Opus 5.5', complex),
+  model('fable', 'Fable 5.2', tough),
+  model('sonnet', 'Sonnet 5.5', simple),
+  model('haiku', 'Haiku 5.5', 'Fastest for quick answers', []),
+  model('claude-sonnet-5', 'Sonnet 5', simple),
+  model('claude-opus-5', 'Opus 5', complex),
+  model('claude-fable-5', 'Fable 5', tough),
+  model('claude-opus-4-8', 'Opus 4.8', complex),
+  model('claude-opus-4-7', 'Opus 4.7', complex, every.slice(0, 3)),
+  model('claude-sonnet-4-6', 'Sonnet 4.6', simple, every.slice(0, 3)),
+];
+
 const methods = {
   start({ thread, folder }) {
     folders.set(thread, folder);
@@ -169,10 +187,7 @@ const methods = {
   ask: ({ prompt }) => title(prompt),
   inspect: () => ({
     account: existsSync(join(homedir(), '.claude/.credentials.json')) ? { email: 'you@example.com', subscriptionType: 'max' } : {},
-    models: [
-      { value: 'default', displayName: 'Opus', description: 'Most capable', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high'] },
-      { value: 'haiku', displayName: 'Haiku', description: 'Fastest' },
-    ],
+    models,
   }),
 };
 

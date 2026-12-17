@@ -1,6 +1,7 @@
 use crate::{
-    Back, CloseWindow, Confirm, Dismiss, Down, Forward, Jump, NewThread, NextThread, NextWaiting,
-    OpenSettings, PreviousThread, Quit, ShowKeys, ToggleSidebar, ToggleTerminal, Up,
+    Back, CloseWindow, Confirm, Dismiss, Down, Forward, GoIn, GoOut, Jump, NewThread, NextThread,
+    NextWaiting, OpenSettings, Pick, PreviousThread, Quit, ShowKeys, ToggleSidebar, ToggleTerminal,
+    Up,
 };
 use gpui_kit::*;
 
@@ -57,6 +58,14 @@ macro_rules! shortcuts {
                 all.push(KeyBinding::new("up", Up, Some(context)));
                 all.push(KeyBinding::new("down", Down, Some(context)));
                 all.push(KeyBinding::new("enter", Confirm, Some(context)));
+            }
+            all.push(KeyBinding::new("right", GoIn, Some("Menu")));
+            all.push(KeyBinding::new("left", GoOut, Some("Menu")));
+            for (at, key) in ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
+                .into_iter()
+                .enumerate()
+            {
+                all.push(KeyBinding::new(key, Pick(at + 1), Some("Menu")));
             }
             all
         }
@@ -143,6 +152,17 @@ mod tests {
         assert_eq!(runs(close, &["Root", "Shell"]), ["meh::CloseWindow"]);
         assert_eq!(runs(jump, &["Root", "Shell", "Input"])[0], "meh::Jump");
         assert_eq!(runs("escape", &["Root", "Shell"]), ["meh::Dismiss"]);
+    }
+
+    #[test]
+    fn numbers_and_arrows_only_pick_where_nobody_types() {
+        let menu = ["Root", "Shell", "List Menu"];
+        let search = ["Root", "Shell", "List", "Input"];
+        for (key, does) in [("3", "meh::Pick"), ("right", "meh::GoIn")] {
+            assert_eq!(runs(key, &menu), [does]);
+            assert_eq!(runs(key, &search), [""; 0]);
+        }
+        assert_eq!(runs("down", &menu), ["meh::Down"]);
     }
 
     #[test]

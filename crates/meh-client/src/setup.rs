@@ -1,4 +1,4 @@
-use crate::now_ms;
+use crate::{carried::BUILT_HERE, now_ms};
 use meh_link::{
     api::{FoundAccount, FoundRepository},
     client::{self, ClientError, Paired},
@@ -54,10 +54,13 @@ pub fn port_of(link: &str) -> u16 {
 }
 
 pub fn own_name() -> String {
-    let named = ["/etc/hostname", "/proc/sys/kernel/hostname"]
-        .iter()
-        .find_map(|path| std::fs::read_to_string(path).ok());
-    let named = named
+    let read = || {
+        ["/etc/hostname", "/proc/sys/kernel/hostname"]
+            .iter()
+            .find_map(|path| std::fs::read_to_string(path).ok())
+    };
+    let named = meh_link::pretend::name()
+        .or_else(read)
         .or_else(|| std::env::var("COMPUTERNAME").ok())
         .or_else(|| {
             let mut hostname = std::process::Command::new("hostname");
@@ -108,17 +111,7 @@ fn find_mehd() -> Result<PathBuf, LocalError> {
     }
     let home = std::env::home_dir().ok_or(LocalError::Missing)?;
     let installed = home.join(".local/bin/mehd");
-    let system = if cfg!(target_os = "macos") {
-        "darwin"
-    } else {
-        "linux"
-    };
-    let chip = if cfg!(target_arch = "aarch64") {
-        "arm64"
-    } else {
-        "x64"
-    };
-    if let Some(brought) = brought(&format!("mehd-{system}-{chip}"))
+    if let Some(brought) = brought(BUILT_HERE)
         && version_of(&installed) < version_of(&brought)
     {
         install(&brought, &installed).map_err(|error| LocalError::Install {

@@ -58,14 +58,23 @@ test("failures are said in words", () => {
 
 test("a command's exit code is said as it is", () => {
   const missing = (id: string) => step(id, "run", "ls x", { status: "failed", ...result("Exit code 2\nls: x: No such file") });
-  assert.equal(sentence(missing("1")), "Ran `ls x`. It ended with exit code 2.");
-  assert.equal(sentence(step("1", "read", "a"), missing("2")), "Read `a`, ran `ls x`. 1 command ended with exit code 2.");
+  assert.equal(sentence(missing("1")), "Ran `ls x`. It ended with exit code\u00a02.");
+  assert.equal(sentence(step("1", "read", "a"), missing("2")), "Read `a`, ran `ls x`. 1 command ended with exit code\u00a02.");
   assert.equal(sentence(missing("1"), missing("2"), step("3", "run", "b", { status: "failed" })), "Ran 3 commands. 2 commands ended with an exit code. 1 step failed.");
 });
 
 test("a long or many-line command is cut to fit the sentence", () => {
   assert.equal(sentence(step("1", "run", "cat <<E\nhello\nE")), "Ran `cat <<E…`");
   assert.ok(sentence(step("1", "run", "x".repeat(500))).length < 100);
+  assert.equal(sentence(step("1", "run", "cat <<E\nhello\nE", { status: "failed" })), "Ran `cat <<E…` It failed.");
+  assert.equal(line("run", "cat <<E\nhello\nE", { status: "failed" }), "Ran `cat <<E…` It failed.");
+});
+
+test("only what changed is counted", () => {
+  const edited = (added: number, removed: number) => sentence(step("1", "edit", "a", { files: [{ path: "a", added, removed }] }));
+  assert.equal(edited(9, 0), "Edited `a` +9");
+  assert.equal(edited(0, 3), "Edited `a` −3");
+  assert.equal(edited(0, 0), "Edited `a`");
 });
 
 test("other tools are named for people, and a description isn't shown as code", () => {

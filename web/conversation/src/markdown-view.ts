@@ -1,5 +1,5 @@
 import type { Call } from "./bridge.ts";
-import { patchInto, el, grows, patch } from "./dom.ts";
+import { patchInto, el, grows, icon, patch } from "./dom.ts";
 import { type Inline, type Md, type Options, type Target, inline, parse } from "./markdown.ts";
 import { whose } from "./place.ts";
 
@@ -65,12 +65,10 @@ function drawBlock(block: Md, send: Send): HTMLElement {
       for (const item of block.items) {
         const li = el("li", {}, ...item.of.map((inner) => drawBlock(inner, send)));
         if (item.done !== null) {
-          const box = el("input", { label: item.done ? "Done" : "Not done" });
-          box.type = "checkbox";
-          box.checked = item.done;
-          box.disabled = true;
+          const mark = el("span", { class: "mark", label: item.done ? "Done" : "Not done" }, icon(item.done ? "done" : "pending"));
+          mark.setAttribute("role", "img");
           li.className = "task";
-          li.prepend(box);
+          li.prepend(mark);
         }
         list.append(li);
       }

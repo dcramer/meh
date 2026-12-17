@@ -64,6 +64,10 @@ export class Conversation {
     for (const { view } of this.#shown) view.rename();
   }
 
+  fit() {
+    for (const { view } of this.#shown) view.fit();
+  }
+
   find(key: string): HTMLElement | null {
     const at = this.#turns?.all.findLastIndex((turn) => turn.key === key || turn.items.some((item) => item.key === key)) ?? -1;
     if (at < 0) return null;
@@ -149,6 +153,7 @@ export class Conversation {
     if (width === this.#width) return false;
     this.#width = width;
     this.#heights = this.#turns!.all.map((turn) => guess(turn, width));
+    this.fit();
     this.#place();
     return true;
   }

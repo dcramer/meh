@@ -25,6 +25,7 @@ export interface ItemView {
   readonly el: HTMLElement;
   update(item: Item, turn: Turn): void;
   placed?(): void;
+  fit?(): void;
   tick?(now: number): void;
 }
 
@@ -38,11 +39,11 @@ export function row(item: { key: string; at: number }, ...what: (Node | false)[]
 export function drawParts(parts: words.Part[], send: Send): Node[] {
   return parts.flatMap((part): Node[] => {
     if (typeof part === "string") return part ? [document.createTextNode(part)] : [];
-    if ("code" in part) return [el("code", { ...(part.title && { title: part.title }) }, part.code)];
+    if ("code" in part) return [el("code", { ...(part.title && { title: part.title }) }, part.code, part.end && el("span", { class: "end" }, part.end))];
     if ("strong" in part) return [el("strong", {}, ...drawSaid(part.strong, send))];
     if ("added" in part) return [el("span", { class: "added" }, `+${part.added}`)];
     if ("removed" in part) return [el("span", { class: "removed" }, `−${part.removed}`)];
-    return drawSaid(part.said, send);
+    return [el("span", { class: "told" }, ...drawSaid(part.said, send))];
   });
 }
 
