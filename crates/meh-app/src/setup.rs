@@ -844,12 +844,18 @@ impl Shell {
             {
                 return Ok(paired);
             }
-            let mut unreachable = vec![];
+            let (mut unreachable, mut refused) = (vec![], None);
             for address in addresses {
                 match pair(address).await {
+                    Ok(paired) => return Ok(paired),
                     Err(ClientError::Unreachable { address }) => unreachable.push(address),
-                    done => return done.map_err(|error| error.to_string()),
+                    Err(error) => {
+                        refused.get_or_insert(error.to_string());
+                    }
                 }
+            }
+            if let Some(refused) = refused {
+                return Err(refused);
             }
             let tried = unreachable.join(" or ");
             Err(format!(
