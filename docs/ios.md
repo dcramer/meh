@@ -114,6 +114,15 @@ closes, so close it when they're done.
 app directly is how cold builds and dialogs come back. Each run that starts the app also gets a timer of
 5 to 10 minutes, so a hung run wakes the agent instead of stalling it.
 
+| | |
+| --- | --- |
+| `./dev ios build` | Build the Mac version |
+| `./dev ios run` | Build it and open it in the background, for a person. Quit it when they're done |
+| `./dev ios shot sidebar dark` | Build it, save one screen in `target/ios-shots`, and quit. Screens are in `Screen`, in `Shot.swift` |
+
+The shared cache is `target/ios-cache.noindex` in the main checkout, and the slots are files in
+`target/ios-slots` there, held with `lockf`.
+
 ## Once per Mac, by a person
 
 - An Apple Development certificate in the login keychain.

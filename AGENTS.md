@@ -13,6 +13,7 @@
 | Site and docs: test, links | `npm test` and `npm run build` in `web/site` |
 | See the app | `./dev look` |
 | What it did, how long that took and what it logged | `./dev trace` |
+| See the iPhone app, on a Mac | `./dev ios shot sidebar dark`, and `docs/ios.md` |
 | Lint | `cargo clippy --locked -p <crate> --all-targets` |
 | Look for comments | `web/conversation/node_modules/.bin/ast-grep scan --no-ignore hidden` |
 
