@@ -900,7 +900,7 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(10.))
-            .children(self.agent_lines(worker, &info, agents, true, cx))
+            .children(self.agent_lines(worker, &info, agents, cx))
             .into_any_element();
         let mut rows = vec![self.group_row(Grouped::Device(worker), cx)];
         rows.extend(self.clones_row(worker, &info, cx));
@@ -974,17 +974,6 @@ impl Shell {
                     id: new,
                     tag,
                     on: true,
-                },
-                cx,
-            );
-        }
-        for harness in old.mehs_copies {
-            let mehs_copy = true;
-            self.change(
-                Op::DeviceAgent {
-                    id: new,
-                    harness,
-                    mehs_copy,
                 },
                 cx,
             );

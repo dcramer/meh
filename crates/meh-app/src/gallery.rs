@@ -181,7 +181,7 @@ impl Gallery {
         let look = look(cx);
         let (mark, name) = MARKS[self.mark];
         let all = MARKS.map(|(mark, name)| {
-            let mark = ui::mark(mark, &look);
+            let mark = ui::mark(mark, &look, cx);
             row().gap(px(7.)).child(mark).child(ui::quiet(name, cx))
         });
         let live = ui::live_mark(mark, "live", &self.news, &look, cx);
@@ -333,7 +333,7 @@ impl Render for Gallery {
             ),
             part(
                 "Marks",
-                "live_mark: only what needs you moves, once",
+                "live_mark: what needs you moves once, and work going on breathes",
                 self.marks(cx),
             ),
             part(

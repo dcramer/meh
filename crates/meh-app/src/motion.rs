@@ -11,6 +11,7 @@ pub const QUICK: Duration = Duration::from_millis(120);
 pub const USUAL: Duration = Duration::from_millis(200);
 pub const SLOW: Duration = Duration::from_millis(480);
 pub const STEP: Duration = Duration::from_millis(40);
+const BREATH: Duration = Duration::from_millis(2400);
 const IN_TURN: usize = 6;
 pub const RISE: f32 = 6.;
 const CURVE: [f32; 4] = [0.2, 0.8, 0.2, 1.];
@@ -119,6 +120,18 @@ pub fn ripple(dot: Div, colour: Rgba, id: impl Into<ElementId>, cx: &App) -> Any
         .child(dot)
         .when(!cx.reduce_motion(), |place| place.child(ring))
         .into_any_element()
+}
+
+pub fn breathe(core: Svg, cx: &App) -> Svg {
+    const FRAMES_A_SECOND: f32 = 15.;
+    let gone = Transformation::scale(size(0.3, 0.3)).with_alpha(0.);
+    let breath = TimedTransformation::new(paced(BREATH, cx))
+        .from(gone)
+        .with_scale_easing(gpui_kit::Easing::EaseInOut)
+        .with_alpha_easing(gpui_kit::Easing::EaseOutQuint)
+        .alternate()
+        .with_max_fps(FRAMES_A_SECOND);
+    core.with_timed_transformation(breath)
 }
 
 #[derive(Clone, Default)]

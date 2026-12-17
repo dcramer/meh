@@ -42,11 +42,6 @@ pub enum Op {
         id: DeviceId,
         on: bool,
     },
-    DeviceAgent {
-        id: DeviceId,
-        harness: Harness,
-        mehs_copy: bool,
-    },
 
     Diagnostics {
         diagnostics: Diagnostics,
@@ -129,8 +124,7 @@ impl State {
             | Op::DeviceTag { id, .. }
             | Op::DeviceGroup { id, .. }
             | Op::Gateway { id, .. }
-            | Op::DeviceThreads { id, .. }
-            | Op::DeviceAgent { id, .. } => self.devices.contains_key(id),
+            | Op::DeviceThreads { id, .. } => self.devices.contains_key(id),
             Op::Diagnostics { .. } | Op::AutomaticUpdates { .. } => true,
             Op::Connector { id, .. } | Op::ConnectorGone { id } | Op::ConnectorGroup { id, .. } => {
                 self.connectors.contains_key(id)
@@ -287,9 +281,6 @@ impl Op {
             Self::DeviceGroup { id, .. } => format!("device/{id}/group"),
             Self::Gateway { id, .. } => format!("device/{id}/gateway"),
             Self::DeviceThreads { id, .. } => format!("device/{id}/threads"),
-            Self::DeviceAgent { id, harness, .. } => {
-                format!("device/{id}/agent/{}", harness.name())
-            }
             Self::Diagnostics { .. } => "diagnostics".to_owned(),
             Self::AutomaticUpdates { .. } => "automatic-updates".to_owned(),
             Self::Connector { id, .. } => format!("connector/{id}"),
@@ -362,18 +353,6 @@ impl Op {
             Self::DeviceThreads { id, on: true } => format!("let threads run on {}", device(id)),
             Self::DeviceThreads { id, on: false } => {
                 format!("stopped threads from running on {}", device(id))
-            }
-            Self::DeviceAgent {
-                id,
-                harness,
-                mehs_copy,
-            } => {
-                let whose = if *mehs_copy {
-                    "meh's copy"
-                } else {
-                    "your own copy"
-                };
-                format!("chose {whose} of {} on {}", harness.name(), device(id))
             }
 
             Self::Diagnostics { diagnostics } => {
@@ -472,8 +451,6 @@ pub struct Device {
     pub group: Option<String>,
     #[serde(default)]
     pub no_threads: bool,
-    #[serde(default)]
-    pub mehs_copies: BTreeSet<Harness>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -702,7 +679,6 @@ fn apply(state: &mut State, op: Op) {
                     tags: BTreeSet::new(),
                     group: None,
                     no_threads: false,
-                    mehs_copies: BTreeSet::new(),
                 },
             );
         }
@@ -728,17 +704,6 @@ fn apply(state: &mut State, op: Op) {
             with!(devices, id, |it| it.gateway = gateway);
         }
         Op::DeviceThreads { id, on } => with!(devices, id, |it| it.no_threads = !on),
-        Op::DeviceAgent {
-            id,
-            harness,
-            mehs_copy,
-        } => with!(devices, id, |it| {
-            if mehs_copy {
-                it.mehs_copies.insert(harness);
-            } else {
-                it.mehs_copies.remove(&harness);
-            }
-        }),
         Op::Diagnostics { diagnostics } => state.diagnostics = diagnostics,
         Op::AutomaticUpdates { on } => state.no_updates = !on,
         Op::Connector { id, name, server } => {
@@ -907,11 +872,6 @@ mod tests {
             tag: "gpu".into(),
             on,
         };
-        let copy = |mehs_copy| Op::DeviceAgent {
-            id: own,
-            harness: Harness::ClaudeCode,
-            mehs_copy,
-        };
         let board = |server| Op::ProjectServer {
             id: project,
             name: "board".into(),
@@ -953,8 +913,6 @@ mod tests {
             },
             tag(true),
             tag(false),
-            copy(true),
-            copy(false),
             board(Some(server.clone())),
             board(None),
             named("site"),

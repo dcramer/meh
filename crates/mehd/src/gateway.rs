@@ -1,5 +1,6 @@
 mod chatgpt;
 mod connectors;
+mod git;
 pub mod github;
 pub mod http;
 pub mod kept;
@@ -42,6 +43,7 @@ use meh_proto::{
     quota::Reading,
 };
 use serde_json::{Value, json};
+pub(crate) use sign_in::random;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
@@ -134,8 +136,7 @@ struct Core {
     secrets: Secrets,
     new_secrets: BTreeMap<String, String>,
     chatgpts: HashMap<DeviceId, chatgpt::Attempt>,
-    github_attempt: u64,
-    github_waits: Option<tokio::task::AbortHandle>,
+    githubs: HashMap<DeviceId, github::Attempt>,
     signing_in: HashMap<(DeviceId, ConnectorId), sign_in::Attempt>,
     moving: Moving,
     expecting: Option<Expecting>,
@@ -375,8 +376,7 @@ impl Gateway {
             secrets,
             new_secrets: BTreeMap::new(),
             chatgpts: HashMap::new(),
-            github_attempt: 0,
-            github_waits: None,
+            githubs: HashMap::new(),
             signing_in: HashMap::new(),
             moving: Moving::No,
             expecting: None,
@@ -1710,7 +1710,7 @@ impl Gateway {
             }
             Ask::OpenPr { new } => Ok(json!(self.open_pr(worker, *new).await?)),
             Ask::ChangePr { pr, change } => Ok(json!(self.change_pr(worker, &pr, change).await?)),
-            Ask::GitHubToken => Ok(json!(self.github_token()?)),
+            Ask::GitHubToken => Ok(Value::Null),
         }
     }
 

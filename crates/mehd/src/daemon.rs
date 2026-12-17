@@ -346,27 +346,20 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
     let mut wait = TRY_AGAIN;
     let mut looked = None;
     loop {
-        let mehs_copies = desk.mehs_copies();
-        installer.prefer_mehs(mehs_copies.clone());
-        installer.look_around().await;
         let used = desk.used_agents();
         installer.expect(&used);
         desk.show_agents();
         let mut installing = JoinSet::new();
         for of in used.iter().copied() {
             let installer = installer.clone();
-            installing.spawn(async move {
-                let done = installer.need(of, oldest(of)).await;
-                (of, done, installer.bring_preferred(of).await)
-            });
+            installing.spawn(async move { (of, installer.need(of, oldest(of)).await) });
         }
         let mut ready = true;
-        for (of, done, preferred) in installing.join_all().await {
+        for (of, done) in installing.join_all().await {
             match log_error("couldn't install an agent", done) {
                 Some(_) => desk.used_agent(of),
                 None => ready = false,
             }
-            ready &= log_error("couldn't install meh's copy of an agent", preferred).is_some();
         }
         let mut keep = desk.used_agents();
         keep.extend(Harness::ALL.into_iter().filter(|of| desk.is_working(*of)));
@@ -402,7 +395,7 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
             tokio::select! {
                 () = &mut sleep => break,
                 () = desk.agents_changed() => {
-                    if desk.used_agents() != used || desk.mehs_copies() != mehs_copies {
+                    if desk.used_agents() != used {
                         break;
                     }
                 }

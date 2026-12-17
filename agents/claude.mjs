@@ -106,7 +106,7 @@ function environment({ claude, config_dir, as_it_is, api_key, env }) {
   }
   if (config_dir) result.CLAUDE_CONFIG_DIR = config_dir;
   result.MCP_TIMEOUT ??= '120000';
-  if (!claude.is_own) result.DISABLE_AUTOUPDATER = '1';
+  result.DISABLE_AUTOUPDATER = '1';
   return result;
 }
 

@@ -340,7 +340,7 @@ impl Shell {
                 .flex()
                 .items_center()
                 .gap(px(7.))
-                .child(ui::mark(State::Working, &look))
+                .child(ui::mark(State::Working, &look, cx))
                 .child(small(line.running.to_string(), cx))
         });
         let running = div()

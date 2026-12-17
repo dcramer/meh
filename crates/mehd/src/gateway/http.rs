@@ -1,6 +1,7 @@
 use super::{Gateway, GatewayError};
 use crate::{
     moving::{self, moving_out, stepping_in},
+    passage::Errand,
     ports,
 };
 use axum::{
@@ -13,14 +14,14 @@ use axum::{
         IntoResponse, Response,
         sse::{Event as Sent, KeepAlive, Sse},
     },
-    routing::{get, post},
+    routing::{any, get, post},
 };
 use meh_link::{
     api::{
         BecomeWorker, BlobReply, ChatGptStarted, Expect, Expected, FinishChatGpt, FinishSignIn,
-        GitHubStarted, Linked, MoveGateway, Moved, News, OLDEST_API, PairFinish, PairStart,
-        Problem, Report, SetSecret, Settle, SignIn, SignInStarted, StartChatGpt, StartSignIn,
-        StartThread, TakeIn, TakeSecrets, ThreadCommand, WantCode, WorkerCommand,
+        Linked, MoveGateway, Moved, News, OLDEST_API, PairFinish, PairStart, Problem, Report,
+        SetSecret, Settle, SignIn, SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeIn,
+        TakeSecrets, ThreadCommand, WantCode, WorkerCommand,
     },
     client::{SYSTEM, USER_AGENT},
     listen::encrypt,
@@ -141,11 +142,14 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/chatgpt", post(begin_chatgpt))
         .route("/v1/chatgpt/finish", post(finish_chatgpt))
         .route("/v1/github", post(begin_github))
+        .route("/v1/github/finish", post(finish_github))
         .route("/v1/github/leave", post(leave_github))
         .route("/v1/pulls/{owner}/{repository}/{number}", get(pull_request))
         .route("/v1/terminals/{terminal}", get(terminal))
         .route("/link/orders", get(orders))
         .route("/link/reports", post(reports))
+        .route("/link/git/{owner}/{repository}", get(carries))
+        .route("/link/git/{owner}/{repository}/{*rest}", any(carry))
         .layer(DefaultBodyLimit::max(LARGE));
     open.merge(members)
         .fallback(nothing_here)
@@ -441,12 +445,47 @@ async fn finish_chatgpt(
 async fn begin_github(
     State(gateway): State<Gateway>,
     Caller(device): Caller,
-) -> Result<Json<GitHubStarted>> {
-    gateway.begin_github(device).await.map(Json)
+    Json(start): Json<StartSignIn>,
+) -> Result<Json<SignInStarted>> {
+    gateway.begin_github(device, start).map(Json)
+}
+
+async fn finish_github(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Json(finish): Json<FinishSignIn>,
+) -> Result<Json<()>> {
+    gateway.finish_github(device, finish).await.map(Json)
 }
 
 async fn leave_github(State(gateway): State<Gateway>, Caller(device): Caller) -> Result<Json<()>> {
-    gateway.leave_github(device).map(Json)
+    gateway.leave_github(device).await.map(Json)
+}
+
+async fn carries(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path((owner, repository)): Path<(String, String)>,
+) -> Json<bool> {
+    Json(gateway.carries(device, &format!("{owner}/{repository}")))
+}
+
+async fn carry(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path((owner, repository, rest)): Path<(String, String, String)>,
+    request: Request,
+) -> Result<Response> {
+    let (parts, body) = request.into_parts();
+    let errand = Errand {
+        method: parts.method,
+        repository: format!("{owner}/{repository}"),
+        rest,
+        query: parts.uri.query().map(str::to_owned),
+        headers: parts.headers,
+        body,
+    };
+    gateway.carry(device, errand).await
 }
 
 #[derive(Deserialize)]

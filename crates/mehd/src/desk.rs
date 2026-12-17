@@ -16,6 +16,7 @@ use crate::{
     home::{Home, home_folder},
     log_error, machine, moving, now_ms,
     panels::{self, preview},
+    passage::Way,
     pc,
     processes::Environment,
     proxy::{self, Proxy},
@@ -27,7 +28,7 @@ use crate::{
     update::Updates,
     words::say,
     worker::{NewThread, Update, Worker, WorkerError},
-    worktree,
+    worktree::{self, Toward},
 };
 use accounts::Place;
 use clones::Spot;
@@ -62,7 +63,6 @@ use std::{
 use tokio::sync::{Notify, broadcast, mpsc, oneshot};
 use tracing::{Instrument, Span, field::Empty};
 
-const MEHS_COPIES: &str = "mehs-copies";
 const CLONES_TO: &str = "clones-to";
 const KNOWN_PROFILES: &str = "profiles";
 
@@ -88,6 +88,7 @@ struct Inner {
     heard_prs: tokio::sync::Mutex<HashMap<ThreadId, u64>>,
     agents: Notify,
     cloning: tokio::sync::Mutex<()>,
+    way: Mutex<Option<Way>>,
 }
 
 #[derive(Default)]
@@ -109,7 +110,6 @@ struct Held {
     listed_profiles: BTreeSet<ProfileId>,
     places: Vec<Place>,
     chosen: BTreeMap<Harness, bool>,
-    mehs_copies: BTreeSet<Harness>,
     trouble: Vec<String>,
     refused_keys: BTreeMap<String, String>,
     signing_in: Vec<(String, Harness, Option<PathBuf>)>,
@@ -200,7 +200,6 @@ impl Desk {
             listed_profiles: BTreeSet::new(),
             places,
             chosen: worker.setting("agents")?,
-            mehs_copies: worker.setting(MEHS_COPIES)?,
             trouble: vec![],
             refused_keys: BTreeMap::new(),
             signing_in: vec![],
@@ -235,6 +234,7 @@ impl Desk {
             heard_prs: tokio::sync::Mutex::default(),
             agents: Notify::new(),
             cloning: tokio::sync::Mutex::default(),
+            way: Mutex::default(),
         };
         let desk = Self(Arc::new(inner));
         desk.show_branches();
@@ -559,12 +559,14 @@ impl Desk {
         }
         let folder = chosen.unwrap_or_else(|| self.0.home.repositories());
         let own_name = clones::repository_name(&remote, name);
-        let token = self.github_token().await;
+        let passage = self
+            .passage(&home_folder(), Toward::Url(remote.clone()))
+            .await;
         let cloned = meh_telemetry::blocking(move || {
             let spot = clones::spot(&folder, &own_name, &remote);
             match spot.ok_or("every name for it is taken")? {
                 Spot::Here(path) => Ok(path),
-                Spot::Free(path) => match worktree::clone(&remote, &path, token.as_ref()) {
+                Spot::Free(path) => match worktree::clone(&remote, &path, passage.as_ref()) {
                     Ok(()) => Ok(path),
                     Err(error) => Err(format!("{error}. Does this device have access to it?")),
                 },
@@ -656,8 +658,8 @@ impl Desk {
             (Some(Ok(parent)), _) => parent.worktree.branch,
             (Some(Err(_)), Some(commits)) => {
                 let commit = commits.commit.clone();
-                let token = self.github_token().await;
-                let receive = move || worktree::receive(&at, &commits, None, token.as_ref());
+                let passage = self.passage(&at, Toward::Fetching).await;
+                let receive = move || worktree::receive(&at, &commits, None, passage.as_ref());
                 meh_telemetry::blocking(receive)
                     .await
                     .map_err(say)?
@@ -666,8 +668,8 @@ impl Desk {
             }
             (Some(Err(error)), None) => return Err(say(error)),
             (None, _) => {
-                let token = self.github_token().await;
-                meh_telemetry::blocking(move || worktree::start_point(&at, token.as_ref()))
+                let passage = self.passage(&at, Toward::Fetching).await;
+                meh_telemetry::blocking(move || worktree::start_point(&at, passage.as_ref()))
                     .await
                     .map_err(say)?
                     .map_err(say)?
@@ -725,11 +727,6 @@ impl Desk {
         let mut held = self.0.held.lock().unwrap();
         if let Some(own) = state.devices.get(&self.0.own) {
             self.0.worker.set_name(own.name.clone());
-            if own.mehs_copies != held.mehs_copies {
-                held.mehs_copies.clone_from(&own.mehs_copies);
-                let saved = self.0.worker.set_setting(MEHS_COPIES, &held.mehs_copies);
-                log_error("couldn't save whose agents are used", saved);
-            }
         }
         state.apply_to_reports();
         if (&state.diagnostics, state.install) != (&held.state.diagnostics, held.state.install) {

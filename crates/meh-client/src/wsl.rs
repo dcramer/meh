@@ -1,4 +1,7 @@
-use crate::setup::{Joining, LocalError, brought, complaint, link_in};
+use crate::{
+    carried,
+    setup::{Joining, LocalError, complaint, link_in},
+};
 use meh_link::{client, pairing::Code};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -148,9 +151,9 @@ fn bring_if(system: &str, asks: &str) -> Result<(), LocalError> {
     if std::env::var_os("MEHD").is_some() {
         return Ok(());
     }
-    let wants = ask(system, asks, meh_link::release::VERSION)?;
+    let wants = ask(system, asks, &carried::version())?;
     let wants = String::from_utf8_lossy(&wants.stdout);
-    let Some(brought) = brought(wants.trim()) else {
+    let Some(brought) = carried::find(wants.trim()) else {
         return Ok(());
     };
     let size = brought.metadata().map_err(failed)?.len();

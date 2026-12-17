@@ -83,7 +83,6 @@ class Row {
   #task: Task;
   #heard: Heard | null = null;
   #time = el("span", { class: "took" });
-  #silence = el("span", { class: "took" });
   #button: HTMLButtonElement;
   #output = el("div");
   #last = el("span");
@@ -93,7 +92,7 @@ class Row {
     this.#task = task;
     this.#context = context;
     const said = el("span", { class: "said", title: task.subject }, task.subject);
-    this.#button = el("button", { class: "act", onclick: () => this.#toggle() }, said, this.#time, this.#silence, icon("opens"));
+    this.#button = el("button", { class: "act", onclick: () => this.#toggle() }, said, this.#time, icon("opens"));
     this.#button.disabled = true;
     const stop = el("button", { class: "button", title: `Stop ${task.subject}`, onclick: () => {
       context.send({ call: "stopTask", task: task.id });
@@ -116,10 +115,9 @@ class Row {
   }
 
   tick(now: number) {
-    this.#time.textContent = spent(now - this.#task.since);
-    if (!this.#heard) return;
-    const last = this.#heard.last_output_ms;
-    this.#silence.textContent = silence(last ?? this.#task.since, now);
+    const last = this.#heard?.last_output_ms ?? null;
+    const silent = this.#heard && silence(last ?? this.#task.since, now);
+    this.#time.textContent = [spent(now - this.#task.since), silent].filter(Boolean).join(" · ");
     this.#last.textContent = lastOutput(last, now);
   }
 

@@ -1,66 +1,93 @@
 use super::{Setup, Step};
 use crate::{
     shell::Shell,
-    ui::{self, Weight, busy, text},
+    ui::{self, Weight, busy, field, text},
 };
 use gpui_kit::*;
-use meh_link::api::{GitHub, GitHubStarted};
+use meh_client::browser::Door;
+use meh_link::client::ClientError;
 
-pub struct SigningIn {
-    started: Option<GitHubStarted>,
-    last_trouble: Option<String>,
-}
-
-#[derive(Debug, PartialEq)]
-pub enum Went {
-    On,
-    Well,
-    Wrong(String),
-}
-
-impl SigningIn {
-    fn new(github: &GitHub) -> Self {
-        Self {
-            started: None,
-            last_trouble: github.trouble.clone(),
-        }
-    }
-
-    pub fn github_changed(&mut self, github: &GitHub) -> Went {
-        let is_new = self.last_trouble != github.trouble;
-        self.last_trouble.clone_from(&github.trouble);
-        match &github.trouble {
-            _ if self.started.is_none() => Went::On,
-            Some(trouble) if is_new => {
-                self.started = None;
-                Went::Wrong(trouble.clone())
-            }
-            _ if github.is_signed_in() => Went::Well,
-            _ => Went::On,
-        }
-    }
+pub enum SigningIn {
+    Browser {
+        page: Option<String>,
+        _waiting: Task<()>,
+    },
+    Checking,
+    Failed,
 }
 
 impl Shell {
     pub fn sign_in_to_github(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
-        let signing_in = SigningIn::new(&self.hub.read(cx).index.github);
-        self.setup = Some(Setup::new(Step::GitHub(signing_in), "", window, cx));
-        let asked = link.begin_github();
-        self.ask_either(asked, window, cx, |shell, begun, _, cx| match begun {
-            Ok(begun) => {
-                if let Some(Setup {
-                    step: Step::GitHub(signing_in),
-                    ..
-                }) = &mut shell.setup
-                {
-                    cx.open_url(&begun.page);
-                    signing_in.started = Some(begun);
-                }
+        let waiting = cx.spawn_in(window, async move |shell, cx| {
+            let say = |error: ClientError| error.to_string();
+            let lost = |error: std::io::Error| format!("couldn't wait for your browser: {error}");
+            let work = async {
+                let door = link.run(async { Ok(Door::open().await) }).await;
+                let door = door.map_err(say)?.map_err(lost)?;
+                let begun = link.begin_github(door.redirect()).await;
+                let url = begun.map_err(say)?.url;
+                let _ = shell.update(cx, |shell, cx| {
+                    cx.open_url(&url);
+                    if let Some(SigningIn::Browser { page, .. }) = shell.signing_in_to_github() {
+                        *page = Some(url);
+                    }
+                    cx.notify();
+                });
+                let back = link.run(async { Ok(door.wait().await) }).await;
+                back.map_err(say)?.map_err(lost)
+            };
+            let back = work.await;
+            let _ = shell.update_in(cx, |shell, window, cx| match back {
+                Ok(back) => shell.back_from_github(back, window, cx),
+                Err(error) => shell.github_failed(error, cx),
+            });
+        });
+        let signing_in = SigningIn::Browser {
+            page: None,
+            _waiting: waiting,
+        };
+        let step = Step::GitHub(signing_in);
+        self.setup = Some(Setup::new(step, "http://127.0.0.1:…", window, cx));
+        cx.notify();
+    }
+
+    fn signing_in_to_github(&mut self) -> Option<&mut SigningIn> {
+        match &mut self.setup.as_mut()?.step {
+            Step::GitHub(signing_in) => Some(signing_in),
+            _ => None,
+        }
+    }
+
+    pub(super) fn back_from_github(
+        &mut self,
+        back: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(link) = self.link(cx) else { return };
+        let Some(signing_in) = self.signing_in_to_github() else {
+            return;
+        };
+        *signing_in = SigningIn::Checking;
+        let asked = link.finish_github(back);
+        self.ask_either(asked, window, cx, |shell, finished, window, cx| {
+            if shell.signing_in_to_github().is_none() {
+                return;
             }
-            Err(error) => shell.setup_failed(error, cx),
+            match finished {
+                Ok(()) => shell.close_setup(window, cx),
+                Err(error) => shell.github_failed(error, cx),
+            }
         });
         cx.notify();
+    }
+
+    fn github_failed(&mut self, error: String, cx: &mut Context<Self>) {
+        if let Some(signing_in) = self.signing_in_to_github() {
+            *signing_in = SigningIn::Failed;
+            self.setup_failed(error, cx);
+        }
     }
 
     pub(super) fn render_github(
@@ -68,61 +95,45 @@ impl Shell {
         signing_in: &SigningIn,
         cx: &mut Context<Self>,
     ) -> (String, Vec<AnyElement>) {
-        let has_failed = self.setup.as_ref().is_some_and(|it| it.trouble.is_some());
-        let content = match &signing_in.started {
-            None if has_failed => {
+        let setup = self.setup.as_ref();
+        let content = match signing_in {
+            SigningIn::Failed => {
                 let again = self.next_button("Try again", true, cx);
                 vec![self.foot(None, vec![again], cx)]
             }
-            None => vec![
-                busy("Getting a code from GitHub", cx),
-                self.foot(None, vec![], cx),
-            ],
-            Some(GitHubStarted { page, code, .. }) => {
+            SigningIn::Browser { page: None, .. } => {
+                vec![
+                    busy("Opening your browser", cx),
+                    self.foot(None, vec![], cx),
+                ]
+            }
+            SigningIn::Browser {
+                page: Some(page), ..
+            } => {
                 let page = page.clone();
                 let open = ui::button("open-page", "Open the page again", Weight::Quiet, cx)
                     .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&page)))
                     .into_any_element();
-                let words = "Enter this code on the page that just opened in your browser. Only ever \
-                             enter a code you asked for yourself.";
+                let words = "Sign in on the page that just opened in your browser. meh carries on by \
+                             itself when you're done.";
+                let mut content = vec![text(words, cx).into_any_element()];
+                let mut next = vec![];
+                if let Some(typed) = setup.map(|setup| &setup.field) {
+                    let ready = !typed.read(cx).value().trim().is_empty();
+                    next.push(self.next_button("Continue", ready, cx));
+                    let label = "If the last page won't load, paste its address here";
+                    content.push(field(label, typed, cx));
+                }
+                content.push(self.foot(Some(open), next, cx));
+                content
+            }
+            SigningIn::Checking => {
                 vec![
-                    text(words, cx).into_any_element(),
-                    self.command_box(code.clone(), cx),
-                    busy("Waiting for you to finish there", cx),
-                    self.foot(Some(open), vec![], cx),
+                    busy("Checking who's signed in", cx),
+                    self.foot(None, vec![], cx),
                 ]
             }
         };
         ("Sign in to GitHub".to_owned(), content)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{GitHub, GitHubStarted, SigningIn, Went};
-
-    #[test]
-    fn an_earlier_attempts_trouble_isnt_this_ones() {
-        let went_wrong = GitHub {
-            trouble: Some("you said no to GitHub's question".into()),
-            ..GitHub::default()
-        };
-        let mut signing_in = SigningIn::new(&went_wrong);
-        signing_in.started = Some(GitHubStarted {
-            page: "https://github.com/login/device".into(),
-            code: "5C4E-1234".into(),
-            ends_ms: 1,
-        });
-        assert_eq!(signing_in.github_changed(&went_wrong), Went::On);
-        assert_eq!(signing_in.github_changed(&GitHub::default()), Went::On);
-        let who = Some("dana".to_owned());
-        let signed_in = GitHub {
-            who,
-            ..GitHub::default()
-        };
-        assert_eq!(signing_in.github_changed(&signed_in), Went::Well);
-        let trouble = went_wrong.trouble.clone().unwrap();
-        assert_eq!(signing_in.github_changed(&went_wrong), Went::Wrong(trouble));
-        assert_eq!(signing_in.github_changed(&signed_in), Went::On);
     }
 }

@@ -1,18 +1,16 @@
 pub(crate) mod agent_versions;
 mod google;
 mod npm;
-pub(crate) mod own_agents;
 
 use crate::{adapter::agents::Programs, home::Home, update::trial};
-use agent_versions::{needed_for_all, oldest, too_old_for};
+use agent_versions::oldest;
 use google::{Downloads, GoogleError};
 use meh_link::{
-    api::{AgentVersion, OldAgent},
+    api::AgentVersion,
     release::{FetchError, Version, download},
 };
 use meh_proto::profile::Harness;
 use npm::{NpmError, Registry};
-use own_agents::{Own, OwnAgents};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -189,7 +187,7 @@ pub fn programs(home: &Home) -> Programs {
     let node = given("MEH_NODE").unwrap_or_else(|| all.join(node_name()).join("bin/node"));
     let installer = match given("MEH_AGENTS") {
         Some(folder) => Installer::given(folder, node),
-        None => Installer::new(all, node, OwnAgents::default(), Sources::default()),
+        None => Installer::new(all, node, Sources::default()),
     };
     Programs {
         openai: std::env::var("MEH_OPENAI_API")
@@ -210,7 +208,6 @@ pub struct Agents {
 pub struct Program {
     pub path: PathBuf,
     pub version: Option<Version>,
-    pub is_own: bool,
     _in_use: Arc<()>,
 }
 
@@ -225,14 +222,10 @@ pub struct Installer {
     all: PathBuf,
     node: PathBuf,
     given: bool,
-    own: OwnAgents,
     sources: Sources,
     now: watch::Sender<Agents>,
-    yours: std::sync::Mutex<BTreeMap<Harness, Own>>,
     in_use: std::sync::Mutex<BTreeMap<String, Weak<()>>>,
     most: std::sync::Mutex<BTreeMap<Harness, Version>>,
-    prefers_mehs: std::sync::Mutex<BTreeSet<Harness>>,
-    no_copy: std::sync::Mutex<BTreeMap<Harness, String>>,
     sidecar_turn: Mutex<()>,
     claude_turn: Mutex<Option<Instant>>,
     codex_turn: Mutex<Option<Instant>>,
@@ -240,19 +233,15 @@ pub struct Installer {
 }
 
 impl Installer {
-    pub fn new(all: PathBuf, node: PathBuf, own: OwnAgents, sources: Sources) -> Self {
+    pub fn new(all: PathBuf, node: PathBuf, sources: Sources) -> Self {
         let installer = Self {
             all,
             node,
             given: false,
-            own,
             sources,
             now: watch::Sender::default(),
-            yours: std::sync::Mutex::default(),
             in_use: std::sync::Mutex::default(),
             most: std::sync::Mutex::default(),
-            prefers_mehs: std::sync::Mutex::default(),
-            no_copy: std::sync::Mutex::default(),
             sidecar_turn: Mutex::default(),
             claude_turn: Mutex::default(),
             codex_turn: Mutex::default(),
@@ -263,8 +252,7 @@ impl Installer {
     }
 
     pub fn given(folder: PathBuf, node: PathBuf) -> Self {
-        let nobodys = OwnAgents::among(vec![]);
-        let mut installer = Self::new(folder, node, nobodys, Sources::default());
+        let mut installer = Self::new(folder, node, Sources::default());
         installer.given = true;
         installer.settle();
         installer
@@ -292,19 +280,6 @@ impl Installer {
 
     pub fn sidecar(&self) -> PathBuf {
         self.sidecar_folder().join("claude.mjs")
-    }
-
-    pub fn yours(&self, of: Harness) -> Option<Own> {
-        self.yours.lock().unwrap().get(&of).cloned()
-    }
-
-    pub fn prefer_mehs(&self, of: BTreeSet<Harness>) {
-        *self.prefers_mehs.lock().unwrap() = of;
-        self.settle();
-    }
-
-    pub fn prefers_mehs(&self, of: Harness) -> bool {
-        self.prefers_mehs.lock().unwrap().contains(&of)
     }
 
     fn turn(&self, of: Harness) -> &Mutex<Option<Instant>> {
@@ -345,50 +320,23 @@ impl Installer {
         Some(Program {
             path,
             version: Some(version),
-            is_own: false,
             _in_use: held,
         })
     }
 
-    fn all_there_are(&self, of: Harness) -> Vec<Program> {
-        if self.given {
-            return given(&self.all, of).into_iter().collect();
-        }
-        let yours = self.yours(of).map(|own| Program {
-            path: own.path,
-            version: Some(own.version),
-            is_own: true,
-            _in_use: Arc::default(),
-        });
-        let mut all: Vec<_> = yours.into_iter().chain(self.copy(of)).collect();
-        if self.prefers_mehs(of) {
-            all.reverse();
-        }
-        all
-    }
-
     fn find(&self, of: Harness, needed: Version) -> Option<Program> {
-        let mut all = self.all_there_are(of).into_iter();
-        all.find(|program| program.is_at_least(needed))
+        let program = if self.given {
+            given(&self.all, of)
+        } else {
+            self.copy(of)
+        };
+        program
+            .filter(|program| program.is_at_least(needed))
             .filter(|_| of != Harness::ClaudeCode || self.sidecar().is_file())
     }
 
     pub fn ready(&self, of: Harness) -> Option<Program> {
-        self.find(of, needed_for_all(of)).or_else(|| {
-            let newest = self.all_there_are(of).into_iter();
-            let newest = newest.filter_map(|program| program.version).max()?;
-            self.find(of, newest.max(oldest(of)))
-        })
-    }
-
-    fn old_one_of_yours(&self, of: Harness) -> Option<OldAgent> {
-        let own = self.yours(of).filter(|_| !self.prefers_mehs(of))?;
-        let too_old_for = too_old_for(of, own.version);
-        (!too_old_for.is_empty()).then(|| OldAgent {
-            version: own.version.to_string(),
-            too_old_for: too_old_for.into_iter().map(str::to_owned).collect(),
-            update: own_agents::how_to_update(of, &own.path),
-        })
+        self.find(of, oldest(of))
     }
 
     fn settle(&self) {
@@ -398,15 +346,7 @@ impl Installer {
         let ready: BTreeMap<_, _> = ready.collect();
         let versions = ready.iter().filter_map(|(of, program)| {
             let version = program.version?.to_string();
-            let about = AgentVersion {
-                version,
-                is_own: program.is_own,
-                yours: self.old_one_of_yours(*of),
-                can_choose: self
-                    .yours(*of)
-                    .is_some_and(|own| own.version >= oldest(*of)),
-                problem: self.no_copy.lock().unwrap().get(of).cloned(),
-            };
+            let about = AgentVersion { version };
             Some((*of, about))
         });
         let versions: BTreeMap<_, _> = versions.collect();
@@ -436,23 +376,6 @@ impl Installer {
         Ok(newest.min(most))
     }
 
-    pub async fn look_around(&self) {
-        self.own.ask_again();
-        for of in Harness::ALL {
-            self.look_for_yours(of).await;
-        }
-        self.settle();
-    }
-
-    async fn look_for_yours(&self, of: Harness) {
-        let found = self.own.find(of).await;
-        let mut yours = self.yours.lock().unwrap();
-        match found {
-            Some(own) => yours.insert(of, own),
-            None => yours.remove(&of),
-        };
-    }
-
     pub fn expect(&self, wanted: &BTreeSet<Harness>) {
         self.now.send_if_modified(|now| {
             let more: Vec<_> = wanted.difference(&now.installed).copied().collect();
@@ -463,7 +386,6 @@ impl Installer {
     }
 
     pub async fn need(&self, of: Harness, needed: Version) -> Result<Program> {
-        self.look_for_yours(of).await;
         if let Some(program) = self.find(of, needed) {
             self.settle();
             return Ok(program);
@@ -504,31 +426,6 @@ impl Installer {
         program.ok_or_else(|| InstallError::Broken(of.name().to_owned()))
     }
 
-    pub async fn bring_preferred(&self, of: Harness) -> Result<()> {
-        let done = self.bring_copy(of).await;
-        {
-            let mut no_copy = self.no_copy.lock().unwrap();
-            match &done {
-                Err(error) => drop(no_copy.insert(of, error.to_string())),
-                Ok(()) => drop(no_copy.remove(&of)),
-            }
-        }
-        self.settle();
-        done
-    }
-
-    async fn bring_copy(&self, of: Harness) -> Result<()> {
-        let is_missing = || self.prefers_mehs(of) && self.copy(of).is_none();
-        if self.given || !is_missing() {
-            return Ok(());
-        }
-        let mut looked = self.turn(of).lock().await;
-        if !is_missing() {
-            return Ok(());
-        }
-        self.get_newest(of, oldest(of), &mut looked).await
-    }
-
     async fn get_newest(
         &self,
         of: Harness,
@@ -554,7 +451,7 @@ impl Installer {
         self.put(name, async |folder| {
             self.sources.unpack(of, version, folder).await?;
             let says = match program_in(of, folder) {
-                Some(program) => own_agents::version(&program).await,
+                Some(program) => agent_versions::version(&program).await,
                 None => None,
             };
             let starts = says == Some(version);
@@ -648,12 +545,8 @@ impl Installer {
         };
         let mut names = self.all.parent().map(trial::agents).unwrap_or_default();
         for of in used {
-            let yours = self.yours(*of);
-            let is_yours_enough = yours.is_some_and(|own| own.version >= needed_for_all(*of));
-            if self.prefers_mehs(*of) || !is_yours_enough {
-                let copies = self.newest_copy(*of).into_iter().chain(self.waiting(*of));
-                names.extend(copies.map(|(_, name)| name));
-            }
+            let copies = self.newest_copy(*of).into_iter().chain(self.waiting(*of));
+            names.extend(copies.map(|(_, name)| name));
             if *of == Harness::ClaudeCode {
                 names.extend([sidecar_name(), node_name()]);
             }
@@ -685,7 +578,6 @@ fn given(folder: &Path, of: Harness) -> Option<Program> {
         return Some(Program {
             path: program_in(of, &folder)?,
             version: version.trim().parse().ok(),
-            is_own: false,
             _in_use: Arc::default(),
         });
     };
@@ -708,7 +600,6 @@ fn given(folder: &Path, of: Harness) -> Option<Program> {
     Some(Program {
         path,
         version: about[field].as_str().and_then(|text| text.parse().ok()),
-        is_own: false,
         _in_use: Arc::default(),
     })
 }
@@ -726,15 +617,59 @@ pub fn settings_folder(of: Harness) -> PathBuf {
     }
 }
 
+const OTHER_WAYS_INTO_CLAUDE: [&str; 12] = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_PROFILE",
+    "ANTHROPIC_FEDERATION_RULE_ID",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+    "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+    "CLAUDE_CODE_USE_MANTLE",
+    "CLAUDE_CODE_USE_GATEWAY",
+];
+
+const OTHER_WAYS_INTO_CODEX: [&str; 2] = ["model_provider", "cli_auth_credentials_store"];
+
 pub fn seems_signed_in(of: Harness) -> bool {
+    let folder = settings_folder(of);
     match of {
-        Harness::ClaudeCode if cfg!(target_os = "macos") => folder_from("CLAUDE_CONFIG_DIR", "")
-            .join(".claude.json")
-            .is_file(),
-        Harness::ClaudeCode => settings_folder(of).join(".credentials.json").is_file(),
-        Harness::Codex => settings_folder(of).join("auth.json").is_file(),
-        Harness::Antigravity => settings_folder(of).join("antigravity-cli").is_dir(),
+        Harness::ClaudeCode => {
+            let kept = if cfg!(target_os = "macos") {
+                folder_from("CLAUDE_CONFIG_DIR", "").join(".claude.json")
+            } else {
+                folder.join(".credentials.json")
+            };
+            let settings = std::fs::read(folder.join("settings.json")).unwrap_or_default();
+            kept.is_file()
+                || has_another_way_into_claude(&settings, |name| std::env::var(name).ok())
+        }
+        Harness::Codex => {
+            let config = std::fs::read_to_string(folder.join("config.toml")).unwrap_or_default();
+            folder.join("auth.json").is_file() || has_another_way_into_codex(&config)
+        }
+        Harness::Antigravity => folder.join("antigravity-cli").is_dir(),
     }
+}
+
+fn has_another_way_into_claude(settings: &[u8], shell: impl Fn(&str) -> Option<String>) -> bool {
+    let settings: Value = serde_json::from_slice(settings).unwrap_or_default();
+    let is_set = |name: &str| {
+        let in_settings = settings["env"][name].as_str().map(str::to_owned);
+        in_settings
+            .or_else(|| shell(name))
+            .is_some_and(|value| !["", "0", "false"].contains(&value.as_str()))
+    };
+    settings["apiKeyHelper"].is_string() || OTHER_WAYS_INTO_CLAUDE.iter().any(|name| is_set(name))
+}
+
+fn has_another_way_into_codex(config: &str) -> bool {
+    let top = config.lines().take_while(|line| !line.starts_with('['));
+    let mut names = top.filter_map(|line| Some(line.split_once('=')?.0.trim()));
+    names.any(|name| OTHER_WAYS_INTO_CODEX.contains(&name))
 }
 
 async fn unpack_node(node: &Path) -> Result<()> {
@@ -811,7 +746,7 @@ async fn finish(mut command: Command, doing: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::install::own_agents::tests::pretend;
+    use crate::install::agent_versions::tests::pretend;
     use aws_lc_rs::{
         digest,
         rand::SystemRandom,
@@ -856,6 +791,30 @@ mod tests {
                 assert!(found, "{path} needs {name}");
             }
         }
+    }
+
+    #[test]
+    fn an_agent_thats_set_up_without_its_own_sign_in_is_noticed() {
+        let claude = |settings: &str, shell: Option<(&str, &str)>| {
+            has_another_way_into_claude(settings.as_bytes(), |name| {
+                shell
+                    .filter(|(set, _)| *set == name)
+                    .map(|(_, value)| value.to_owned())
+            })
+        };
+        assert!(claude(r#"{"env": {"CLAUDE_CODE_USE_BEDROCK": "1"}}"#, None));
+        assert!(claude(r#"{"apiKeyHelper": "vault read claude"}"#, None));
+        assert!(claude("", Some(("CLAUDE_CODE_USE_VERTEX", "1"))));
+        assert!(!claude("", Some(("CLAUDE_CODE_USE_VERTEX", "0"))));
+        assert!(!claude(r#"{"env": {"EDITOR": "vim"}}"#, None));
+
+        let codex = has_another_way_into_codex;
+        assert!(codex("model = \"gpt\"\nmodel_provider = \"azure\"\n"));
+        assert!(codex("cli_auth_credentials_store = \"keyring\"\n"));
+        assert!(!codex(
+            "model = \"gpt\"\n[profiles.work]\nmodel_provider = \"azure\"\n"
+        ));
+        assert!(!codex(""));
     }
 
     const GOOGLES: &str = "1.5.99";
@@ -1006,24 +965,18 @@ mod tests {
     impl Bench {
         async fn new() -> Self {
             let (home, npm) = (scratch("installer"), Npm::start().await);
-            let own = OwnAgents::among(vec![home.join("bin")]);
             let all = home.join("agents");
             std::fs::create_dir_all(&all).unwrap();
             let sources = Sources {
                 npm: npm.registry(),
                 google: Downloads { at: npm.at.clone() },
             };
-            let installer = Installer::new(all, home.join("node"), own, sources);
+            let installer = Installer::new(all, home.join("node"), sources);
             Self {
                 home,
                 npm,
                 installer,
             }
-        }
-
-        fn yours(&self, version: Version) {
-            let says = format!("echo codex-cli {version}");
-            pretend(&self.home.join("bin"), "codex", &says);
         }
 
         fn folders(&self) -> Vec<String> {
@@ -1046,120 +999,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn yours_comes_first_and_nothing_is_downloaded() {
+    async fn a_missing_one_is_installed_and_stays() {
         let bench = Bench::new().await;
-        bench.yours(oldest(CODEX));
-        let codex = bench.need(oldest(CODEX)).await;
-        assert!(codex.is_own);
-        assert_eq!(codex.path, bench.home.join("bin/codex"));
-        assert!(bench.npm.asked.lock().unwrap().is_empty());
-        assert!(bench.folders().is_empty());
-        let now = bench.installer.now();
-        assert_eq!(now.installed, [CODEX].into());
-        assert!(now.versions[&CODEX].is_own);
-        assert!(now.installing.is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_missing_one_is_installed_and_kept_until_you_have_your_own() {
-        let bench = Bench::new().await;
-        let codex = bench.need(oldest(CODEX)).await;
-        assert!(!codex.is_own);
-        assert_eq!(codex.version, Some(NEW));
+        assert_eq!(bench.need(oldest(CODEX)).await.version, Some(NEW));
         assert_eq!(bench.folders(), ["codex-0.200.0"]);
         assert_eq!(bench.installer.now().installed, [CODEX].into());
 
         let asked = bench.npm.asked.lock().unwrap().len();
         drop(bench.need(oldest(CODEX)).await);
         assert_eq!(bench.npm.asked.lock().unwrap().len(), asked);
-
-        bench.yours(NEWER);
-        bench.installer.look_around().await;
         bench.installer.keep_only(&[CODEX].into()).await;
-        assert_eq!(bench.folders(), ["codex-0.200.0"], "a thread still runs it");
-        drop(codex);
-        bench.installer.keep_only(&[CODEX].into()).await;
-        assert!(bench.folders().is_empty());
-        assert!(bench.need(oldest(CODEX)).await.is_own);
-    }
-
-    #[tokio::test]
-    async fn mehs_copy_can_be_chosen_over_yours_and_back() {
-        let bench = Bench::new().await;
-        let installer = &bench.installer;
-        bench.yours(oldest(CODEX));
-        assert!(bench.need(oldest(CODEX)).await.is_own);
-        installer.bring_preferred(CODEX).await.unwrap();
-        assert!(bench.folders().is_empty(), "nobody asked for it");
-
-        installer.prefer_mehs([CODEX].into());
-        assert!(bench.need(oldest(CODEX)).await.is_own, "until it's here");
-        installer.bring_preferred(CODEX).await.unwrap();
-        installer.keep_only(&[CODEX].into()).await;
         assert_eq!(bench.folders(), ["codex-0.200.0"]);
-        let codex = bench.need(oldest(CODEX)).await;
-        assert_eq!((codex.is_own, codex.version), (false, Some(NEW)));
-        drop(codex);
-        let about = installer.now().versions[&CODEX].clone();
-        assert!(!about.is_own && about.can_choose);
-
-        *bench.npm.newest.lock().unwrap() = NEWER;
-        *installer.codex_turn.lock().await = None;
-        installer.update(CODEX, true, true).await.unwrap();
-        assert_eq!(bench.need(oldest(CODEX)).await.version, Some(NEWER));
-
-        installer.prefer_mehs(BTreeSet::new());
-        assert!(bench.need(oldest(CODEX)).await.is_own);
-        installer.keep_only(&[CODEX].into()).await;
-        assert!(bench.folders().is_empty());
     }
 
     #[tokio::test]
-    async fn yours_keeps_running_when_mehs_copy_cant_be_installed() {
+    async fn a_model_that_needs_a_newer_one_doesnt_wait_for_the_daily_look() {
         let bench = Bench::new().await;
-        let installer = &bench.installer;
-        bench.yours(oldest(CODEX));
-        installer.look_around().await;
-        installer.prefer_mehs([CODEX].into());
-        *bench.npm.forged.lock().unwrap() = true;
-        installer.bring_preferred(CODEX).await.unwrap_err();
-        assert!(bench.need(oldest(CODEX)).await.is_own);
-        let about = installer.now().versions[&CODEX].clone();
-        assert!(about.is_own && about.can_choose);
-        assert!(about.problem.unwrap().contains("isn't signed"));
-
-        *bench.npm.forged.lock().unwrap() = false;
-        installer.bring_preferred(CODEX).await.unwrap();
-        let about = installer.now().versions[&CODEX].clone();
-        assert_eq!((about.is_own, about.problem), (false, None));
-    }
-
-    #[tokio::test]
-    async fn one_of_yours_thats_too_old_is_left_alone_and_not_used() {
-        let bench = Bench::new().await;
-        bench.yours(oldest(CODEX));
-        assert!(bench.need(oldest(CODEX)).await.is_own);
-        let codex = bench.need(NEW).await;
-        assert_eq!((codex.is_own, codex.version), (false, Some(NEW)));
-        assert!(bench.home.join("bin/codex").is_file());
-        assert_eq!(
-            bench.installer.yours(CODEX).unwrap().version,
-            oldest(CODEX),
-            "it's still yours to update"
-        );
-        assert_eq!(bench.installer.old_one_of_yours(CODEX), None);
-        let ancient = Version::new(0, 149, 0);
-        bench.yours(ancient);
-        bench.installer.look_around().await;
-        let now = bench.installer.now();
-        let codex = &now.versions[&CODEX];
-        assert_eq!((codex.is_own, &*codex.version), (false, "0.200.0"));
-        let yours = codex.yours.as_ref().unwrap();
-        assert_eq!(
-            (&*yours.version, &*yours.update),
-            ("0.149.0", "codex update")
-        );
-        assert_eq!(yours.too_old_for, ["meh"]);
+        drop(bench.need(oldest(CODEX)).await);
         let more = bench.installer.need(CODEX, NEWER).await.unwrap_err();
         assert_eq!(
             more.to_string(),
@@ -1167,10 +1023,15 @@ mod tests {
         );
         let now = bench.installer.now();
         assert!(now.failed.is_empty(), "the others still work: {now:?}");
+
+        *bench.npm.newest.lock().unwrap() = NEWER;
+        assert_eq!(bench.need(NEWER).await.version, Some(NEWER));
+        bench.installer.keep_only(&[CODEX].into()).await;
+        assert_eq!(bench.folders(), ["codex-0.201.0"]);
     }
 
     #[tokio::test]
-    async fn mehs_copy_is_updated_once_nothing_runs_on_it() {
+    async fn it_is_updated_once_nothing_runs_on_it() {
         let bench = Bench::new().await;
         let installer = &bench.installer;
         let running = bench.need(NEW).await;
@@ -1274,13 +1135,6 @@ mod tests {
             asked.iter().all(|name| name.ends_with(".json")),
             "{asked:?}"
         );
-
-        pretend(&bench.home.join("bin"), "agy", "echo 1.5.20");
-        let program = bench.installer.need(of, oldest(of)).await.unwrap();
-        assert!(!program.is_own, "yours is too old");
-        pretend(&bench.home.join("bin"), "agy", "echo 1.5.40");
-        let program = bench.installer.need(of, oldest(of)).await.unwrap();
-        assert_eq!(program.path, bench.home.join("bin/agy"));
     }
 
     #[tokio::test]

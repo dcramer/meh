@@ -11,10 +11,7 @@ use super::{
 };
 use crate::{
     door::Door,
-    install::{
-        self, Installer, Program, agent_versions,
-        own_agents::{Own, how_to_update, program_name},
-    },
+    install::{self, Installer, Program, agent_versions},
     processes::Environment,
     rpc::{Incoming, Peer, RpcError},
 };
@@ -27,7 +24,7 @@ use meh_proto::{
 };
 use reqwest::StatusCode;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -44,30 +41,13 @@ impl Programs {
     async fn need(&self, of: Harness, model: Option<&str>) -> Result<Program, String> {
         let needed = agent_versions::needed(of, model);
         let done = self.installer.need(of, needed).await;
-        done.map_err(|error| match self.installer.yours(of) {
-            Some(own) if own.version < needed => format!(
-                "{} Installing meh's own copy didn't work: {error}. To update yours, run: {}",
-                too_old(of, model, &own),
-                how_to_update(of, &own.path)
-            ),
-            _ => format!("couldn't install {}: {error}", of.name()),
-        })
+        done.map_err(|error| format!("couldn't install {}: {error}", of.name()))
     }
 
     fn ready(&self, of: Harness) -> Result<Program, String> {
         let ready = self.installer.ready(of);
         ready.ok_or_else(|| format!("{} isn't installed on this device yet", of.name()))
     }
-}
-
-fn too_old(of: Harness, model: Option<&str>, own: &Own) -> String {
-    format!(
-        "Your {} is {}, and {} needs {} or newer.",
-        of.name(),
-        own.version,
-        agent_versions::name(of, model),
-        agent_versions::needed(of, model),
-    )
 }
 
 struct Started {
@@ -148,7 +128,6 @@ pub struct Agents {
     profiles: Mutex<HashMap<ProfileId, (Harness, SignIn)>>,
     sidecar: tokio::sync::Mutex<Option<Arc<Sidecar>>>,
     vouched: tokio::sync::Mutex<Option<Vouched>>,
-    told: Mutex<BTreeSet<(Harness, Version, Version)>>,
 }
 
 impl Agents {
@@ -160,7 +139,6 @@ impl Agents {
             profiles: Mutex::default(),
             sidecar: Default::default(),
             vouched: Default::default(),
-            told: Mutex::default(),
         }
     }
 
@@ -495,25 +473,6 @@ impl Launcher for Agents {
         }
     }
 
-    fn remark(&self, profile: ProfileId, choice: &ModelChoice) -> Option<String> {
-        let of = self.harness(profile)?;
-        if self.programs.installer.prefers_mehs(of) {
-            return None;
-        }
-        let own = self.programs.installer.yours(of)?;
-        let model = Some(choice.model.as_str());
-        let needed = agent_versions::needed(of, model);
-        let is_news =
-            own.version < needed && self.told.lock().unwrap().insert((of, own.version, needed));
-        is_news.then(|| {
-            format!(
-                "{} This thread uses meh's own copy. To update yours, run: {}",
-                too_old(of, model, &own),
-                how_to_update(of, &own.path)
-            )
-        })
-    }
-
     fn forget(&self, profile: ProfileId, session: &str) {
         if let Ok((harness, sign_in)) = self.profile(profile) {
             forget_session(harness, &sign_in, session);
@@ -547,12 +506,7 @@ impl Launcher for Agents {
 
     fn sign_out(&self, harness: Harness, home: Option<&Path>) -> Option<String> {
         let program = self.programs.ready(harness).ok()?;
-        let own = program.is_own.then(|| Path::new(program_name(harness)));
-        Some(sign_out_command(
-            harness,
-            own.unwrap_or(&program.path),
-            home,
-        ))
+        Some(sign_out_command(harness, &program.path, home))
     }
 
     fn agents(&self) -> Option<install::Agents> {

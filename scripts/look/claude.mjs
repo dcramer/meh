@@ -141,6 +141,13 @@ async function turn(thread, words) {
       await say(!said || said.isError ? "I couldn't open a pull request." : "I've opened a pull request.");
       return end();
     }
+    if (what === 'split') {
+      await tool('thread_start', { title: 'Look for other callers', prompt: 'A slow look at who calls add' });
+      await tool('thread_start', { title: 'Check the docs', prompt: 'A quick look at the docs' });
+      await tool('thread_start', { title: 'Write a test for numbers below zero', prompt: 'Test add with numbers below zero' });
+      await say('Three subthreads are on it.');
+      return end();
+    }
     if (what === 'long') {
       for (const text of long) {
         await step('Read', { file_path: 'calc.py' }, 'def add(a, b):\n    return a - b\n', 100);

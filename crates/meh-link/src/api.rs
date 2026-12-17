@@ -166,20 +166,12 @@ pub struct Index {
 pub struct GitHub {
     pub who: Option<String>,
     pub is_over: bool,
-    pub trouble: Option<String>,
 }
 
 impl GitHub {
     pub fn is_signed_in(&self) -> bool {
         self.who.is_some() && !self.is_over
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GitHubStarted {
-    pub page: String,
-    pub code: String,
-    pub ends_ms: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -259,18 +251,6 @@ pub struct InWsl {
 #[serde(default)]
 pub struct AgentVersion {
     pub version: String,
-    pub is_own: bool,
-    pub yours: Option<OldAgent>,
-    pub can_choose: bool,
-    pub problem: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct OldAgent {
-    pub version: String,
-    pub too_old_for: Vec<String>,
-    pub update: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

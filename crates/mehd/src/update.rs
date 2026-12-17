@@ -115,7 +115,7 @@ impl Updates {
 
     pub fn look_at_itself(&self) -> Option<Running> {
         let own = std::env::current_exe().ok()?.canonicalize().ok()?;
-        if Version::own().is_local() || !can_replace(&own) {
+        if !can_replace(&own) {
             return None;
         }
         let running = Running {
@@ -129,7 +129,7 @@ impl Updates {
 
     pub fn take_build(&self, home: &Home, build: Build) -> Result<(), String> {
         let running = self.running.borrow().clone();
-        let running = running.ok_or("this meh was built on its own device, so update it there")?;
+        let running = running.ok_or("this meh can't replace its own file, so update it there")?;
         let say = |error: Unfit| error.to_string();
         build.fits(&running, Version::own()).map_err(say)?;
         if let (Some(keys), Some(notices)) = (self.keys, &self.notices) {
