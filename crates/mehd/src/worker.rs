@@ -31,7 +31,10 @@ use std::{
     },
     time::Duration,
 };
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, SemaphorePermit, broadcast, mpsc, oneshot};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt},
+    sync::{OwnedSemaphorePermit, Semaphore, SemaphorePermit, broadcast, mpsc, oneshot},
+};
 use tracing::Instrument;
 
 #[derive(Debug, thiserror::Error)]
@@ -66,6 +69,11 @@ type Result<T> = std::result::Result<T, WorkerError>;
 
 const MOST_WAKES: u32 = 3;
 const MOST_WAITS: usize = 8;
+const SETUP_LIMIT: Duration = Duration::from_secs(30 * 60);
+const CLEANUP_LIMIT: Duration = Duration::from_secs(5 * 60);
+const CLEAN_AGAIN_MS: u64 = 24 * 60 * 60 * 1000;
+const LAST_WORDS: Duration = Duration::from_secs(1);
+const MOST_SAID: usize = 64 * 1024;
 const NOTHING_FOR_YOU: &str = "Nothing for you.";
 const NOBODY_ASKED: &str = "The person didn't ask for this turn. If there's nothing in it for them, \
                             end with only \"Nothing for you.\"";
@@ -164,7 +172,7 @@ enum Command {
     Clean {
         cleanup: Option<String>,
         merged_at: Option<String>,
-        done: oneshot::Sender<Cleanup>,
+        done: oneshot::Sender<Result<Cleanup>>,
     },
     Forget,
     Delete,
@@ -248,6 +256,7 @@ impl Shared {
             agent: None,
             native: None,
             setup: None,
+            cleaning: None,
             slot: None,
             waiting: None,
             traced: Traced::default(),
@@ -670,7 +679,7 @@ impl Worker {
             done,
         };
         self.ask(thread, clean).await?;
-        result.await.map_err(|_| WorkerError::Gone)
+        result.await.map_err(|_| WorkerError::Gone)?
     }
 
     pub async fn forget_folder(&self, thread: ThreadId) -> Result<()> {
@@ -704,6 +713,13 @@ type WaitingForSlot = Pin<Box<dyn Future<Output = Option<OwnedSemaphorePermit>> 
 
 type SettingUp = Pin<Box<dyn Future<Output = std::result::Result<(), String>> + Send>>;
 
+struct Cleaning {
+    script: String,
+    running: SettingUp,
+    merged_at: Option<String>,
+    done: oneshot::Sender<Result<Cleanup>>,
+}
+
 struct Actor {
     shared: Arc<Shared>,
     thread: ThreadId,
@@ -713,6 +729,7 @@ struct Actor {
     native: Option<QuestionId>,
     outlived: bool,
     setup: Option<SettingUp>,
+    cleaning: Option<Cleaning>,
     slot: Option<OwnedSemaphorePermit>,
     waiting: Option<WaitingForSlot>,
     traced: Traced,
@@ -727,6 +744,9 @@ impl Actor {
             tokio::select! {
                 command = commands.recv() => {
                     let Some((command, reply)) = command else { return };
+                    if matches!(command, Command::Send { .. } | Command::Restore | Command::Delete | Command::Quit) {
+                        self.stop_cleaning().await;
+                    }
                     if matches!(command, Command::Delete) {
                         let _ = reply.send(self.delete().await);
                         return;
@@ -747,10 +767,11 @@ impl Actor {
                 }
                 output = next_output(&mut self.agent) => self.output(output).await,
                 () = sleep(resume), if resume.is_some() => self.resume("Your usage limit has reset.").await,
-                result = finished(&mut self.setup) => {
+                result = finished(self.setup.as_mut()) => {
                     self.set_up(result);
                     self.deliver().await;
                 }
+                result = finished(self.cleaning.as_mut().map(|it| &mut it.running)) => self.cleaned_up(result).await,
                 slot = turn_came(&mut self.waiting) => {
                     (self.slot, self.waiting) = (slot, None);
                     self.deliver().await;
@@ -1012,9 +1033,7 @@ impl Actor {
                 cleanup,
                 merged_at,
                 done,
-            } => {
-                let _ = done.send(self.clean(cleanup, merged_at).await?);
-            }
+            } => self.clean(cleanup, merged_at, done).await,
             Command::Forget => self.forget_folder().await?,
             Command::Delete | Command::Quit => unreachable!("handled by the loop, which they end"),
         }
@@ -1069,36 +1088,92 @@ impl Actor {
         &mut self,
         cleanup: Option<String>,
         merged_at: Option<String>,
-    ) -> Result<Cleanup> {
-        if self.local.removed {
-            return Ok(Cleanup::Removed);
-        }
-        let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
-        if self.summary.archived.is_none() || self.summary.running {
-            return Ok(Cleanup::Kept);
-        }
-        let saved = {
-            let tree = tree.clone();
-            async || blocking(move || worktree::unsaved(&tree)).await
-        };
-        let merged = self
-            .summary
-            .pr
-            .as_ref()
-            .is_some_and(|pr| pr.state == PrState::Merged);
-        let nothing_lost =
-            move |unsaved: Unsaved| !unsaved.uncommitted && (unsaved.unpushed == 0 || merged);
-        if !nothing_lost(saved().await??) {
-            return Ok(Cleanup::Kept);
+        done: oneshot::Sender<Result<Cleanup>>,
+    ) {
+        match self.can_clean(cleanup.as_deref()).await {
+            Ok(None) => {}
+            Ok(Some(cleanup)) => return drop(done.send(Ok(cleanup))),
+            Err(error) => return drop(done.send(Err(error))),
         }
         self.stop(TurnEnd::Interrupted).await;
-        if let Some(script) = cleanup {
-            run_script(&script, &tree.path, self.thread, self.local.port)
-                .await
-                .map_err(WorkerError::Agent)?;
+        let Some(script) = cleanup else {
+            return drop(done.send(self.remove_folder(merged_at).await));
+        };
+        let (folder, thread, port) = (
+            self.local.worktree.path.clone(),
+            self.thread,
+            self.local.port,
+        );
+        let runs = script.clone();
+        self.cleaning = Some(Cleaning {
+            script,
+            running: Box::pin(async move {
+                run_script(&runs, &folder, thread, port, CLEANUP_LIMIT).await
+            }),
+            merged_at,
+            done,
+        });
+    }
+
+    async fn can_clean(&mut self, cleanup: Option<&str>) -> Result<Option<Cleanup>> {
+        if self.local.removed {
+            return Ok(Some(Cleanup::Removed));
         }
+        let failed = self.local.cleanup_failed.as_ref();
+        let just_failed = failed.is_some_and(|(at_ms, script)| {
+            cleanup == Some(script) && now_ms().saturating_sub(*at_ms) < CLEAN_AGAIN_MS
+        });
+        let is_used = self.summary.archived.is_none() || self.summary.running;
+        if just_failed || is_used || self.cleaning.is_some() {
+            return Ok(Some(Cleanup::Kept));
+        }
+        let (tree, merged) = (self.local.worktree.clone(), self.is_merged());
+        let unsaved = blocking(move || worktree::unsaved(&tree)).await??;
+        Ok((!nothing_lost(&unsaved, merged)).then_some(Cleanup::Kept))
+    }
+
+    async fn cleaned_up(&mut self, result: std::result::Result<(), String>) {
+        let Some(cleaning) = self.cleaning.take() else {
+            return;
+        };
+        processes::stop_soon(self.thread).await;
+        let Err(error) = result else {
+            self.local.cleanup_failed = None;
+            let removed = self.remove_folder(cleaning.merged_at).await;
+            return drop(cleaning.done.send(removed));
+        };
+        let before = self.local.cleanup_failed.take();
+        if before.is_none_or(|(_, script)| script != cleaning.script) {
+            self.record(EventKind::Note {
+                text: format!(
+                    "The project's cleanup script failed, so this thread's folder is still here. \
+                     meh tries again once a day.\n{error}"
+                ),
+            });
+        }
+        self.local.cleanup_failed = Some((now_ms(), cleaning.script));
+        self.save();
+        let _ = cleaning.done.send(Ok(Cleanup::Kept));
+    }
+
+    async fn stop_cleaning(&mut self) {
+        if let Some(cleaning) = self.cleaning.take() {
+            drop(cleaning.running);
+            processes::stop_soon(self.thread).await;
+            let _ = cleaning.done.send(Ok(Cleanup::Kept));
+        }
+    }
+
+    fn is_merged(&self) -> bool {
+        let pr = self.summary.pr.as_ref();
+        pr.is_some_and(|pr| pr.state == PrState::Merged)
+    }
+
+    async fn remove_folder(&mut self, merged_at: Option<String>) -> Result<Cleanup> {
+        let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
+        let merged = self.is_merged();
         blocking(move || {
-            if !nothing_lost(worktree::unsaved(&tree)?) {
+            if !nothing_lost(&worktree::unsaved(&tree)?, merged) {
                 return Ok::<_, worktree::GitError>(Cleanup::Kept);
             }
             worktree::remove(&repo, &tree)?;
@@ -1150,7 +1225,7 @@ impl Actor {
                 .map_err(|e| e.to_string())?
                 .map_err(|e| format!("couldn't copy the project's files: {e}"))?;
             match setup.script {
-                Some(script) => run_script(&script, &folder, thread, port).await,
+                Some(script) => run_script(&script, &folder, thread, port, SETUP_LIMIT).await,
                 None => Ok(()),
             }
         }));
@@ -1626,6 +1701,10 @@ impl Actor {
     }
 }
 
+fn nothing_lost(unsaved: &Unsaved, merged: bool) -> bool {
+    !unsaved.uncommitted && (unsaved.unpushed == 0 || merged)
+}
+
 fn waits_for_you() -> String {
     format!("This thread has carried on {MOST_WAKES} times without you, so now it waits for you.")
 }
@@ -1662,9 +1741,9 @@ async fn next_output(
     }
 }
 
-async fn finished(setup: &mut Option<SettingUp>) -> std::result::Result<(), String> {
-    match setup {
-        Some(setup) => setup.await,
+async fn finished(script: Option<&mut SettingUp>) -> std::result::Result<(), String> {
+    match script {
+        Some(script) => script.await,
         None => std::future::pending().await,
     }
 }
@@ -1701,6 +1780,7 @@ async fn run_script(
     folder: &Path,
     thread: ThreadId,
     port: Option<u16>,
+    limit: Duration,
 ) -> std::result::Result<(), String> {
     let mut command = tokio::process::Command::new("sh");
     command
@@ -1708,20 +1788,53 @@ async fn run_script(
         .current_dir(folder)
         .envs(processes::environment(thread, port))
         .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
         .process_group(0)
         .kill_on_drop(true);
-    let output = command.output().await.map_err(|e| e.to_string())?;
-    if output.status.success() {
-        return Ok(());
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
+    let mut running = command.spawn().map_err(|e| e.to_string())?;
+    let said = Arc::<Mutex<Vec<u8>>>::default();
+    let listening = running
+        .stdout
+        .take()
+        .map(|output| tokio::spawn(listen(output, said.clone())));
+    let ended = tokio::time::timeout(limit, running.wait()).await;
+    let (why, was_stopped) = match ended {
+        Ok(Ok(status)) if status.success() => return Ok(()),
+        Ok(Ok(status)) => {
+            if let Some(listening) = listening {
+                let _ = tokio::time::timeout(LAST_WORDS, listening).await;
+            }
+            (status.to_string(), false)
+        }
+        Ok(Err(error)) => return Err(error.to_string()),
+        Err(_) => {
+            processes::stop_soon(thread).await;
+            let minutes = limit.as_secs() / 60;
+            let why = format!("It wasn't done after {minutes} minutes, so meh stopped it.");
+            (why, true)
+        }
+    };
+    let said = said.lock().unwrap().clone();
+    let text = String::from_utf8_lossy(&said);
     let lines = text.lines().collect::<Vec<_>>();
     let end = lines[lines.len().saturating_sub(40)..].join("\n");
     Err(if end.trim().is_empty() {
-        output.status.to_string()
+        why
+    } else if was_stopped {
+        format!("{why} The end of what it said:\n{end}")
     } else {
         end
     })
+}
+
+async fn listen(mut output: impl AsyncRead + Unpin, said: Arc<Mutex<Vec<u8>>>) {
+    let mut heard = [0; 8 * 1024];
+    while let Ok(read @ 1..) = output.read(&mut heard).await {
+        let mut said = said.lock().unwrap();
+        said.extend_from_slice(&heard[..read]);
+        let extra = said.len().saturating_sub(MOST_SAID);
+        said.drain(..extra);
+    }
 }
 
 fn free_port() -> Option<u16> {
@@ -2932,6 +3045,112 @@ mod tests {
             .await;
         bench.started().await;
         assert_eq!(bench.fake.heard(), ["send one+two"]);
+    }
+
+    async fn appears(file: &Path) {
+        for _ in 0..500 {
+            if file.exists() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("{} never appeared", file.display());
+    }
+
+    async fn passes(time: Duration) {
+        tokio::time::pause();
+        tokio::time::advance(time).await;
+        tokio::time::resume();
+    }
+
+    fn says(kind: &EventKind, words: &str) -> bool {
+        matches!(kind, EventKind::Note { text } if text.contains(words))
+    }
+
+    #[tokio::test]
+    async fn a_setup_script_that_hangs_is_stopped_and_the_agent_starts() {
+        let mut bench = Bench::new();
+        bench.setup.script = Some("echo fetching; touch began; sleep 600".into());
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        let folder = bench.worker.local(thread).unwrap().worktree.path;
+        appears(&folder.join("began")).await;
+        passes(SETUP_LIMIT).await;
+        bench
+            .until(
+                |kind| matches!(kind, EventKind::Step(step) if step.status == StepStatus::Failed),
+            )
+            .await;
+        bench.started().await;
+        let heard = bench.fake.heard();
+        assert!(heard[0].contains("after 30 minutes"), "{heard:?}");
+        assert!(heard[0].contains("fetching"), "{heard:?}");
+    }
+
+    #[tokio::test]
+    async fn a_setup_script_can_leave_something_running() {
+        let mut bench = Bench::new();
+        bench.setup.script = Some("sleep 600 & echo $! > left".into());
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        bench.started().await;
+        assert_eq!(bench.fake.heard(), ["send one"]);
+        let folder = bench.worker.local(thread).unwrap().worktree.path;
+        let left = std::fs::read_to_string(folder.join("left")).unwrap();
+        let signal = Process::new("kill").args(["-0", left.trim()]).status();
+        assert!(signal.unwrap().success(), "it's still running");
+        bench.worker.delete(thread).await.unwrap();
+    }
+
+    async fn archived(bench: &mut Bench) -> (ThreadId, PathBuf) {
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        bench.finish().await;
+        let archive = bench.worker.archive(thread, Archived::ByHand);
+        archive.await.unwrap();
+        let folder = bench.worker.local(thread).unwrap().worktree.path;
+        (thread, folder)
+    }
+
+    #[tokio::test]
+    async fn a_cleanup_script_that_hangs_is_stopped_and_not_run_again_at_once() {
+        let mut bench = Bench::new();
+        let (thread, folder) = archived(&mut bench).await;
+        let began = bench.dir.join("began");
+        let hangs = format!("echo x >> {}; sleep 600", began.display());
+        let worker = bench.worker.clone();
+        let script = Some(hangs.clone());
+        let cleaning = tokio::spawn(async move { worker.clean(thread, script, None).await });
+        appears(&began).await;
+        passes(CLEANUP_LIMIT).await;
+        assert_eq!(cleaning.await.unwrap().unwrap(), Cleanup::Kept);
+        bench
+            .until(|kind| says(kind, "cleanup script failed") && says(kind, "after 5 minutes"))
+            .await;
+        assert!(folder.exists());
+
+        let again = bench.worker.clean(thread, Some(hangs), None).await;
+        assert_eq!(again.unwrap(), Cleanup::Kept);
+        assert_eq!(std::fs::read_to_string(&began).unwrap(), "x\n", "ran once");
+        let fixed = bench.worker.clean(thread, Some("true".into()), None).await;
+        assert_eq!(fixed.unwrap(), Cleanup::Removed, "a new script is tried");
+        assert!(!folder.exists());
+    }
+
+    #[tokio::test]
+    async fn a_message_doesnt_wait_for_a_cleanup_script() {
+        let mut bench = Bench::new();
+        let (thread, folder) = archived(&mut bench).await;
+        let began = bench.dir.join("began");
+        let hangs = format!("touch {}; sleep 600", began.display());
+        let worker = bench.worker.clone();
+        let cleaning = tokio::spawn(async move { worker.clean(thread, Some(hangs), None).await });
+        appears(&began).await;
+        bench.tell(thread, "two").await;
+        bench.started().await;
+        assert_eq!(cleaning.await.unwrap().unwrap(), Cleanup::Kept);
+        assert_eq!(bench.fake.heard(), ["send one", "send two"]);
+        assert!(folder.exists());
     }
 
     #[tokio::test]

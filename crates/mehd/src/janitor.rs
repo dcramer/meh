@@ -63,6 +63,17 @@ fn kept_name(thread: ThreadId) -> String {
 
 impl Desk {
     pub async fn tidy(self) {
+        tokio::join!(self.tidy_threads(), self.tidy_folders());
+    }
+
+    async fn tidy_folders(&self) {
+        loop {
+            log_error("couldn't clean up old folders", self.clean_folders().await);
+            tokio::time::sleep(EVERY).await;
+        }
+    }
+
+    async fn tidy_threads(&self) {
         let (started, mut measured) = (Instant::now(), None::<Instant>);
         loop {
             if started.elapsed() >= EVERY {
@@ -71,7 +82,6 @@ impl Desk {
                     self.archive_finished().await,
                 );
             }
-            log_error("couldn't clean up old folders", self.clean_folders().await);
             log_error("couldn't look for old threads", self.find_stale());
             log_error(
                 "couldn't tell a thread its subthread finished",
