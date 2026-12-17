@@ -18,8 +18,16 @@ usage() {
 ./dev ios build                  build the Mac version of the iPhone app
 ./dev ios build --phone          only compile the iPhone version, for the simulator, to see that it still does
 ./dev ios run                    build it and open it in the background. It holds a run slot until you quit it
-./dev ios shot <screen> <look>   build it, render one screen to target/ios-shots and quit.
-                                 The screen is sidebar or thread, the look dark or light
+./dev ios look start             start a throwaway gateway with pretend agents and threads, for shots.
+                                 It never touches your own meh. ./dev ios look stop ends it
+./dev ios shot <screen> <look>   build it, render one screen to target/ios-shots and quit. The screen is
+                                 pair, sidebar, jump, thread, panel, new, settings or devices, the look
+                                 dark or light. All but pair need ./dev ios look start first
+  --thread words                 the thread whose title has these words, for thread and panel
+  --typed words                  what's typed in Jump to anything, or in a new thread
+  --tab id                       the panel's tab: changes, terminal, preview, files, usage or info
+  --say words                    send these in the thread first, as if typed, then take the shot
+  --name name                    the picture's name, instead of <screen>-<look>
 USAGE
 }
 
@@ -92,11 +100,22 @@ compile() {
     DEVELOPMENT_TEAM="$team" \
     PRODUCT_BUNDLE_IDENTIFIER="$bundle" \
     INFOPLIST_KEY_CFBundleDisplayName="meh $checkout" \
+    MEH_PHONE_LIBRARY="$library" \
     > "$log" 2>&1
+}
+
+rust_for() {
+  target=$1
+  rustup target list --installed | grep -qx "$target" || fail "this needs Rust for the iPhone: rustup target add $target"
+  mkdir -p "$built"
+  IPHONEOS_DEPLOYMENT_TARGET=26.0 cargo build --locked --quiet -p meh-phone --lib --target "$target" \
+    > "$built/rust.log" 2>&1 || { cat "$built/rust.log" >&2; fail "meh-phone doesn't build for $target"; }
+  library=${CARGO_TARGET_DIR:-$repo/target}/$target/debug
 }
 
 build() {
   signer
+  rust_for aarch64-apple-ios-macabi
   prune
   mkdir -p "$built"
   xcodegen generate --quiet --spec ios/project.yml
@@ -138,12 +157,12 @@ case "$command" in
   build)
     if [ "${1:-}" = --phone ]; then
       [ $# = 1 ] || fail 'build --phone takes nothing else'
+      rust_for aarch64-apple-ios-sim
       xcodegen generate --quiet --spec ios/project.yml
-      mkdir -p "$built"
       take_slot builds 3 xcodebuild build -quiet -project ios/Meh.xcodeproj -scheme Meh -configuration Debug \
         -destination 'generic/platform=iOS Simulator' -derivedDataPath "$built" \
         COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$cache" \
-        SWIFT_ENABLE_PREFIX_MAPPING=YES CLANG_ENABLE_PREFIX_MAPPING=YES CODE_SIGNING_ALLOWED=NO \
+        SWIFT_ENABLE_PREFIX_MAPPING=YES CLANG_ENABLE_PREFIX_MAPPING=YES CODE_SIGNING_ALLOWED=NO ARCHS=arm64 MEH_PHONE_LIBRARY="$library" \
         > "$built/phone.log" 2>&1 || { grep -E 'error:' "$built/phone.log" >&2; fail "it doesn't compile. All of it is in $built/phone.log"; }
       ! grep -E '\bwarning:' "$built/phone.log" | grep -vE 'Metal\.xctoolchain' >&2 || fail 'it has warnings. Fix them'
       echo 'the iPhone version compiles'
@@ -159,15 +178,56 @@ case "$command" in
     echo "opened $app, in the background. Quit it when you're done"
     launch 720
     ;;
+  look)
+    case "${1:-}" in
+      start)
+        [ $# = 1 ] || fail 'look start takes nothing else'
+        cargo build --locked --quiet -p mehd -p meh-phone --bin mehd --bin meh-phone-look
+        host=${CARGO_TARGET_DIR:-$repo/target}/debug
+        exec node scripts/ios-look.mjs start "$host/mehd" "$host/meh-phone-look"
+        ;;
+      stop) exec node scripts/ios-look.mjs stop ;;
+      *) fail 'look takes start or stop' ;;
+    esac
+    ;;
   shot)
-    [ $# = 2 ] || fail 'shot takes a screen and a look: ./dev ios shot sidebar dark'
+    [ $# -ge 2 ] || fail 'shot takes a screen and a look: ./dev ios shot sidebar dark'
     screen=$1 look=$2
+    shift 2
     case "$look" in dark | light) ;; *) fail "the look is dark or light, not $look" ;; esac
+    name=$screen-$look
+    count=$#
+    while [ "$count" -gt 0 ]; do
+      case "$1" in
+        --thread | --typed | --tab | --say | --name) [ "$count" -ge 2 ] || fail "$1 needs words after it" ;;
+        *) fail "don't know $1. ./dev ios says what there is" ;;
+      esac
+      flag=$1 value=$2
+      shift 2
+      count=$((count - 2))
+      case "$flag" in
+        --thread) set -- "$@" -MehShotThread "$value" ;;
+        --typed) set -- "$@" -MehShotTyped "$value" ;;
+        --tab) set -- "$@" -MehShotTab "$value" ;;
+        --say) set -- "$@" -MehShotSay "$value" ;;
+        --name) name=$value ;;
+      esac
+    done
+    set -- -MehShot "$screen" -MehLook "$look" "$@"
+    look_at=$(node scripts/ios-look.mjs where)
+    if [ "$screen" = pair ]; then
+      phone=$look_at/unpaired
+      rm -rf "$phone"
+    else
+      [ -s "$look_at/invitation" ] || fail 'start a gateway to look at first: ./dev ios look start'
+      phone=$look_at/phone
+      set -- "$@" -MehPair "$(cat "$look_at/invitation")"
+    fi
     build
     mkdir -p "$shots"
-    picture=$shots/$screen-$look.png
+    picture=$shots/$name.png
     rm -f "$picture"
-    launch "$run_minutes" -MehShot "$screen" -MehLook "$look" -MehShotTo "$picture"
+    launch "$run_minutes" -MehHome "$phone" -MehShotTo "$picture" "$@"
     [ -s "$picture" ] || fail "no shot. The app said: $(grep -vE '^$|ApplePersistenceIgnoreState' "$said" | tail -5)"
     echo "$picture"
     ;;

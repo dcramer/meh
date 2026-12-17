@@ -12,6 +12,15 @@ enum Platform {
         #endif
     }
 
+    static var deviceName: String {
+        #if targetEnvironment(macCatalyst)
+            let host = ProcessInfo.processInfo.hostName
+            return host.split(separator: ".").first.map(String.init) ?? host
+        #else
+            UIDevice.current.name
+        #endif
+    }
+
     static func fit(_ scene: UIWindowScene) {
         #if targetEnvironment(macCatalyst)
             scene.sizeRestrictions?.minimumSize = phoneSize

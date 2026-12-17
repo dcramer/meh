@@ -1,0 +1,301 @@
+import Foundation
+import MehPhone
+import Observation
+
+enum Mark: String, Codable, Sendable {
+    case needsYou = "needs_you"
+    case running
+    case waiting
+    case paused
+    case failed
+    case done
+    case idle
+
+    var said: String {
+        switch self {
+        case .needsYou: ", needs you"
+        case .running: ", running"
+        case .waiting: ", waiting"
+        case .paused: ", paused"
+        case .failed: ", failed"
+        case .done: ", done"
+        case .idle: ""
+        }
+    }
+}
+
+struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
+    let thread: String
+    let title: String
+    let mark: Mark
+    let subthread: Bool
+    let detail: String
+    let news: String?
+    let folded: Int
+    var id: String { thread }
+}
+
+struct SidebarSection: Codable, Identifiable, Sendable {
+    let id: String
+    let name: String
+    let group: String
+    let project: String?
+    let archived: Int
+    let rows: [SidebarRow]
+}
+
+struct ThreadInfo: Codable, Sendable {
+    let title: String
+    let mark: Mark
+    let project: String
+    let projectName: String
+    let worker: String
+    let workerName: String
+    let online: Bool
+    let agent: String?
+    let profileName: String?
+    let model: String
+    let pinned: Bool
+    let archived: Bool
+    let question: Bool
+    let running: Bool
+    let pausedUntilMs: UInt64?
+    let signIn: String?
+    let pr: Int?
+    let parent: String?
+    let lastActiveMs: UInt64
+}
+
+struct ProjectInfo: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+}
+
+struct DeviceInfo: Codable, Identifiable, Sendable {
+    let id: String
+    let name: String
+    let kind: String
+    let gateway: Bool
+    let you: Bool
+    let online: Bool
+    let system: String
+    let release: String
+}
+
+struct ProfileInfo: Codable, Identifiable, Sendable {
+    let id: String
+    let name: String
+    let agent: String
+}
+
+private struct ViewHeard: Codable {
+    let sections: [SidebarSection]
+    let waiting: [String]
+    let threads: [String: ThreadInfo]
+    let projects: [ProjectInfo]
+    let devices: [DeviceInfo]
+    let profiles: [ProfileInfo]
+}
+
+struct Alert: Sendable {
+    let thread: String
+    let why: String
+    let text: String
+    let title: String?
+    let choices: [String]
+}
+
+struct Trouble: Error, LocalizedError, Sendable {
+    let text: String
+    var errorDescription: String? { text }
+}
+
+enum Standing: Equatable, Sendable {
+    case starting
+    case unpaired
+    case connecting
+    case online
+    case offline(String)
+    case removed(String)
+    case tooOld(String)
+}
+
+private final class Listener: @unchecked Sendable {
+    weak var gateway: Gateway?
+}
+
+private let hear: MehHear = { context, said in
+    guard let context, let said else { return }
+    let text = String(cString: said)
+    let listener = Unmanaged<Listener>.fromOpaque(context).takeUnretainedValue()
+    DispatchQueue.main.async {
+        MainActor.assumeIsolated { listener.gateway?.heard(text) }
+    }
+}
+
+@MainActor
+@Observable
+final class Gateway {
+    var standing: Standing = .starting
+    var gatewayName: String?
+    var you: String?
+    var sections: [SidebarSection] = []
+    var waiting: [String] = []
+    var threads: [String: ThreadInfo] = [:]
+    var projects: [ProjectInfo] = []
+    var devices: [DeviceInfo] = []
+    var profiles: [ProfileInfo] = []
+    var hasView = false
+    var pageWaiting: [String: String] = [:]
+    var trouble: String?
+    var open: String?
+
+    @ObservationIgnored var runPage: ((String) -> Void)?
+    @ObservationIgnored var pageSaid: (([String: Any]) -> Void)?
+    @ObservationIgnored var alerted: ((Alert) -> Void)?
+
+    @ObservationIgnored private var phone: OpaquePointer?
+    @ObservationIgnored private let listener = Listener()
+    @ObservationIgnored private var replies: [UInt64: CheckedContinuation<Data, any Error>] = [:]
+    @ObservationIgnored private var asked: UInt64 = 0
+
+    init(home: URL) {
+        listener.gateway = self
+        let context = Unmanaged.passRetained(listener).toOpaque()
+        try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        phone = meh_phone_start(home.path, hear, context)
+        if phone == nil {
+            standing = .offline("This phone couldn't start its connection")
+        }
+    }
+
+    static var home: URL {
+        if let asked = UserDefaults.standard.string(forKey: "MehHome") {
+            return URL(fileURLWithPath: asked)
+        }
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return support.appendingPathComponent(Bundle.main.bundleIdentifier ?? "tools.meh.phone", isDirectory: true)
+    }
+
+    func tell(_ what: [String: Any]) {
+        send(what)
+    }
+
+    @discardableResult
+    func ask(_ what: [String: Any]) async throws -> Data {
+        asked += 1
+        let id = asked
+        var what = what
+        what["id"] = id
+        return try await withCheckedThrowingContinuation { answer in
+            replies[id] = answer
+            send(what)
+        }
+    }
+
+    func askObject(_ what: [String: Any]) async throws -> [String: Any] {
+        let data = try await ask(what)
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    }
+
+    func passOn(pageSaid raw: String) {
+        guard let phone else { return }
+        let asked = "{\"ask\":\"page_said\",\"said\":\(raw)}"
+        meh_phone_ask(phone, asked)
+    }
+
+    private func send(_ what: [String: Any]) {
+        guard let phone,
+            let data = try? JSONSerialization.data(withJSONObject: what),
+            let text = String(data: data, encoding: .utf8)
+        else { return }
+        meh_phone_ask(phone, text)
+    }
+
+    func heard(_ text: String) {
+        guard let data = text.data(using: .utf8),
+            let said = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+            let kind = said["heard"] as? String
+        else { return }
+        switch kind {
+        case "standing": hearStanding(said)
+        case "view": hearView(data)
+        case "page":
+            if let js = said["js"] as? String { runPage?(js) }
+        case "waiting":
+            if let thread = said["thread"] as? String, let waiting = said["waiting"] as? String {
+                pageWaiting[thread] = waiting
+            }
+        case "reply": hearReply(said)
+        case "said":
+            if let call = said["said"] as? [String: Any] { pageSaid?(call) }
+        case "alert":
+            guard let thread = said["thread"] as? String else { return }
+            alerted?(
+                Alert(
+                    thread: thread,
+                    why: said["why"] as? String ?? "",
+                    text: said["text"] as? String ?? "",
+                    title: said["title"] as? String,
+                    choices: said["choices"] as? [String] ?? []
+                ))
+        case "trouble":
+            trouble = said["text"] as? String
+        default: break
+        }
+    }
+
+    private func hearStanding(_ said: [String: Any]) {
+        gatewayName = said["gateway"] as? String
+        you = said["you"] as? String
+        let why = said["why"] as? String ?? ""
+        switch said["standing"] as? String {
+        case "unpaired":
+            standing = .unpaired
+            hasView = false
+            sections = []
+            threads = [:]
+        case "connecting": standing = .connecting
+        case "online": standing = .online
+        case "offline": standing = .offline(why)
+        case "removed": standing = .removed(why)
+        case "too_old": standing = .tooOld(why)
+        default: break
+        }
+    }
+
+    private func hearView(_ data: Data) {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        guard let view = try? decoder.decode(ViewHeard.self, from: data) else { return }
+        sections = view.sections
+        waiting = view.waiting
+        threads = view.threads
+        projects = view.projects
+        devices = view.devices
+        profiles = view.profiles
+        hasView = true
+    }
+
+    private func hearReply(_ said: [String: Any]) {
+        guard let id = (said["id"] as? NSNumber)?.uint64Value, let answer = replies.removeValue(forKey: id) else {
+            if let error = said["error"] as? String { trouble = error }
+            return
+        }
+        if let error = said["error"] as? String {
+            answer.resume(throwing: Trouble(text: error))
+            return
+        }
+        let ok = said["ok"] ?? NSNull()
+        let data = (try? JSONSerialization.data(withJSONObject: ok, options: .fragmentsAllowed)) ?? Data("null".utf8)
+        answer.resume(returning: data)
+    }
+
+    var needsYou: [String] {
+        waiting.filter { threads[$0] != nil }
+    }
+
+    func nextAfter(_ thread: String) -> String? {
+        needsYou.first { $0 != thread }
+    }
+}
