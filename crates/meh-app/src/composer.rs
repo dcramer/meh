@@ -581,6 +581,7 @@ impl Shell {
     }
 
     fn clear_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer.focus(window, cx);
         self.composer
             .field
             .update(cx, |field, cx| field.set_value("", window, cx));
@@ -719,6 +720,34 @@ impl Shell {
             .filter(|_| self.is_composer_empty(cx) && (here || !is_typing))
     }
 
+    fn render_stop(&self, thread: ThreadId, cx: &mut Context<Self>) -> AnyElement {
+        let look = look(cx);
+        div()
+            .id("stop")
+            .role(Role::Button)
+            .named("Stop")
+            .tab_index(0)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(28.))
+            .rounded(px(6.))
+            .bg(look.text)
+            .ring_outside(&look)
+            .cursor_pointer()
+            .tooltip(ui::tip("Stop. Or press Esc twice", &self.holes))
+            .child(div().size(px(10.)).rounded(px(2.)).bg(look.ink))
+            .on_click(cx.listener(move |shell, click: &ClickEvent, window, cx| {
+                shell.composer.focus(window, cx);
+                let is_the_rest_of_a_double_click_on_send = click.click_count() > 1;
+                if !is_the_rest_of_a_double_click_on_send {
+                    shell.tell(thread, ThreadCommand::Interrupt, cx);
+                }
+            }))
+            .into_any_element()
+    }
+
     pub fn render_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         self.ask_for_models(window, cx);
@@ -816,21 +845,28 @@ impl Shell {
             .on_click(cx.listener(|shell, _, window, cx| shell.send(window, cx)));
         let attach = ui::icon_button("attach", "paperclip", "Attach files", &self.holes, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.choose_files(window, cx)));
-        let stop = running.map(|thread| {
-            let (words, color) = if asks_to_stop {
-                ("Esc again to stop", look.text)
-            } else {
-                ("Stop", look.quiet)
-            };
-            ui::button("stop", words, Weight::Quiet, cx)
-                .text_color(color)
-                .when(empty, |stop| {
-                    stop.tooltip(ui::tip("Or press Esc twice", &self.holes))
-                })
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.tell(thread, ThreadCommand::Interrupt, cx)
-                }))
-        });
+        let (beside, main) = match running {
+            Some(thread) if empty => {
+                let asks = asks_to_stop.then(|| {
+                    div()
+                        .flex_none()
+                        .px(px(6.))
+                        .child("Esc again to stop")
+                        .into_any_element()
+                });
+                (asks, self.render_stop(thread, cx))
+            }
+            Some(thread) => {
+                let stop = ui::button("stop-beside", "Stop", Weight::Quiet, cx)
+                    .text_color(look.quiet)
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        shell.tell(thread, ThreadCommand::Interrupt, cx)
+                    }))
+                    .into_any_element();
+                (Some(stop), send.into_any_element())
+            }
+            None => (None, send.into_any_element()),
+        };
         let place = self.chips.clone();
         let bleed = self.bleed();
         let margin = self.margin() - bleed;
@@ -862,9 +898,9 @@ impl Shell {
                     )
                     .children(self.render_chips(window, cx)),
             )
-            .children(stop)
+            .children(beside)
             .child(attach)
-            .child(send);
+            .child(main);
         let box_ = div()
             .id("composer")
             .flex()
