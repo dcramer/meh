@@ -49,7 +49,8 @@ there -- "$host" 'cd "$HOME/.local/bin" && chmod 755 mehd.new && ./mehd.new --ve
 
 meh='"$HOME/.local/bin/meh"'
 if [ $# = 0 ]; then
-  todo="said=\$($meh start 2>&1) && echo \"\$said\" && exit
+  hint="If it's a gateway, this makes a link for the app: ssh $host .local/bin/meh setup code"
+  todo="said=\$($meh start 2>&1) && echo \"\$said\" && echo $(quote "$hint") && exit
 case \"\$said\" in
   *\"isn't set up\"*) exec $meh setup gateway ;;
   *) echo \"\$said\" >&2; exit 1 ;;

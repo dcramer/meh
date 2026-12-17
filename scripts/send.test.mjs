@@ -78,6 +78,7 @@ test("a device that has meh gets the new one and starts it", async () => {
   const { ok, said } = await send(["atlas"]);
   assert.ok(ok, said);
   assert.match(said, /^started$/m);
+  assert.match(said, /^If it's a gateway, .*: ssh atlas \.local\/bin\/meh setup code$/m);
   assert.doesNotMatch(said, /asked/);
   assert.deepEqual(await readdir(join(there, ".local/bin")), ["meh", "mehd"]);
   assert.equal(await readFile(join(there, ".local/bin/meh"), "utf8"), MEHD);
