@@ -1,10 +1,19 @@
-use crate::{carried::Carried, devices, link::Link};
+use crate::{
+    carried::Carried,
+    devices,
+    link::Link,
+    setup::{self, LocalError},
+    wsl,
+};
 use meh_link::{
     api::{Index, WorkerCommand, WorkerInfo},
     client::ClientError,
 };
 use meh_proto::id::DeviceId;
-use std::{collections::BTreeSet, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 use tokio::sync::mpsc::UnboundedSender;
 
 const LONGEST: Duration = Duration::from_secs(5 * 60);
@@ -34,7 +43,23 @@ impl From<Stuck> for ClientError {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Here {
+    ThisComputer,
+    Wsl(String),
+}
+
+impl Here {
+    fn start_the_newest(&self) -> Result<(), LocalError> {
+        match self {
+            Self::ThisComputer => setup::start_here(),
+            Self::Wsl(system) => wsl::renew(system),
+        }
+    }
+}
+
 pub struct CatchUp {
+    pub here: BTreeMap<DeviceId, Here>,
     pub carried: Vec<Carried>,
     pub updating: UnboundedSender<Option<String>>,
 }
@@ -62,7 +87,7 @@ impl CatchUp {
                 return Err(stuck.into());
             };
             let _ = self.updating.send(Some(name.clone()));
-            let caught_up = catch_up(link, name, &self.carried).await;
+            let caught_up = catch_up(link, name, &self.carried, self.here.get(gateway)).await;
             let _ = self.updating.send(None);
             caught_up.map_err(|error| {
                 refused(format!(
@@ -77,20 +102,53 @@ fn refused(message: String) -> ClientError {
     ClientError::Refused { status: 0, message }
 }
 
-async fn catch_up(link: &Link, name: &str, carried: &[Carried]) -> Result<(), ClientError> {
+async fn catch_up(
+    link: &Link,
+    name: &str,
+    carried: &[Carried],
+    here: Option<&Here>,
+) -> Result<(), ClientError> {
     let own = link.paired().gateway;
     let index = once_it_knows_its_build(link, own).await?;
     if let Some(why) = why_not_now(&index, own, name) {
         return Err(refused(why));
     }
     let before = index.workers.get(&own).cloned().unwrap_or_default();
-    match devices::to_send(&index, Some(own), own, carried) {
-        Some(newer) => link.send_build(own, newer.clone()).await?,
-        None => start_what_is_out(link, own).await?,
+    let is_updating = match devices::to_send(&index, Some(own), own, carried) {
+        Some(newer) => link.send_build(own, newer.clone()).await.map(|()| true)?,
+        None => match (start_what_is_out(link, own).await, here) {
+            (Err(error), None) => return Err(error),
+            (started, _) => started.unwrap_or(false),
+        },
+    };
+    if is_updating {
+        return in_time(changed(link, own, &before)).await;
     }
-    let changes = tokio::time::timeout(LONGEST, changed(link, own, &before));
-    let late = || Err(refused("it took too long to start again".into()));
-    changes.await.unwrap_or_else(|_| late())
+    let Some(here) = here else {
+        let why = "this app has no newer one that fits it. Update it there, then try again";
+        return Err(refused(why.into()));
+    };
+    start_here(here.clone()).await?;
+    in_time(answers(link, own)).await
+}
+
+async fn in_time(back: impl Future<Output = Result<(), ClientError>>) -> Result<(), ClientError> {
+    let back = tokio::time::timeout(LONGEST, back).await;
+    back.unwrap_or_else(|_| Err(refused("it took too long to start again".into())))
+}
+
+async fn start_here(here: Here) -> Result<(), ClientError> {
+    let started = tokio::task::spawn_blocking(move || here.start_the_newest()).await;
+    let started = started.map_err(|error| refused(error.to_string()))?;
+    started.map_err(|error| refused(error.to_string()))
+}
+
+async fn answers(link: &Link, own: DeviceId) -> Result<(), ClientError> {
+    let is_online = |index: Index| index.workers.get(&own).is_some_and(|info| info.online);
+    while !link.index().await.is_ok_and(is_online) {
+        tokio::time::sleep(BETWEEN).await;
+    }
+    Ok(())
 }
 
 async fn once_it_knows_its_build(link: &Link, own: DeviceId) -> Result<Index, ClientError> {
@@ -117,13 +175,13 @@ fn why_not_now(index: &Index, own: DeviceId, name: &str) -> Option<String> {
     is_running.then(|| format!("{name} is running a thread. Wait for it to finish, or stop it"))
 }
 
-async fn start_what_is_out(link: &Link, own: DeviceId) -> Result<(), ClientError> {
+async fn start_what_is_out(link: &Link, own: DeviceId) -> Result<bool, ClientError> {
     let found = link.ask_worker::<Option<String>>(own, WorkerCommand::LookForUpdate);
     if found.await?.is_none() {
-        let why = "this app has no newer one that fits it. Update it there, then try again";
-        return Err(refused(why.into()));
+        return Ok(false);
     }
-    link.ask_worker(own, WorkerCommand::Update).await
+    link.ask_worker::<()>(own, WorkerCommand::Update).await?;
+    Ok(true)
 }
 
 async fn changed(link: &Link, own: DeviceId, before: &WorkerInfo) -> Result<(), ClientError> {
@@ -234,6 +292,7 @@ mod tests {
         let gateway = gateways[0].paired().gateway;
         let (updating, mut told) = unbounded_channel();
         let catches_up = CatchUp {
+            here: BTreeMap::new(),
             carried: vec![],
             updating,
         };

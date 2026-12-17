@@ -7,13 +7,17 @@ use crate::{
     ui::{self, Weight},
 };
 use gpui_kit::*;
-use meh_client::{catching_up::CatchUp, devices, link, words, wsl};
+use meh_client::{
+    catching_up::{CatchUp, Here},
+    devices, link, setup, words, wsl,
+};
 use meh_link::{
     api::Index,
     client::{ClientError, Paired},
     keys::DeviceKey,
 };
-use meh_proto::thread::Mark;
+use meh_proto::{id::DeviceId, thread::Mark};
+use std::collections::BTreeMap;
 
 pub struct Bring {
     there: Paired,
@@ -135,7 +139,22 @@ impl Shell {
             }
         })
         .detach();
-        CatchUp { carried, updating }
+        CatchUp {
+            here: self.those_here(cx),
+            carried,
+            updating,
+        }
+    }
+
+    fn those_here(&self, cx: &App) -> BTreeMap<DeviceId, Here> {
+        let new = match self.setup.as_ref().map(|setup| &setup.step) {
+            Some(Step::Bring(bring)) => bring.wsl.as_ref(),
+            _ => None,
+        };
+        let in_wsl = new.into_iter().chain(self.hub.read(cx).prefs.wsl.as_ref());
+        let in_wsl = in_wsl.map(|it| (it.gateway, Here::Wsl(it.system.clone())));
+        let own = setup::worker_here().map(|own| (own, Here::ThisComputer));
+        in_wsl.chain(own).collect()
     }
 
     fn ask_next(&mut self, asks: Asks, cx: &mut Context<Self>) {

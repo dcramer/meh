@@ -131,11 +131,24 @@ pub fn worth_keeping(
     all
 }
 
+pub fn renew(system: &str) -> Result<(), LocalError> {
+    bring_if(system, "renew")?;
+    let output = ask(system, "again", "-")?;
+    match output.status.success() {
+        true => Ok(()),
+        false => Err(complaint(&output)),
+    }
+}
+
 fn bring(system: &str) -> Result<(), LocalError> {
+    bring_if(system, "wants")
+}
+
+fn bring_if(system: &str, asks: &str) -> Result<(), LocalError> {
     if std::env::var_os("MEHD").is_some() {
         return Ok(());
     }
-    let wants = ask(system, "wants", meh_link::release::VERSION)?;
+    let wants = ask(system, asks, meh_link::release::VERSION)?;
     let wants = String::from_utf8_lossy(&wants.stdout);
     let Some(brought) = brought(wants.trim()) else {
         return Ok(());
@@ -416,11 +429,29 @@ echo "Joined atlas""#;
         assert!(!is_running());
         std::fs::write(&pid, another.id().to_string()).unwrap();
         assert!(is_running());
+        let anyway = run_in(&home, "renew", "-", "0.9.0").stdout;
+        assert!(anyway.starts_with(b"mehd-linux-"));
 
         another.kill().unwrap();
         another.wait().unwrap();
         assert!(!is_running());
         std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn one_that_should_run_a_newer_mehd_is_started_again() {
+        let home = new_home();
+        let program = home.join("built/mehd");
+        write_program(&program, r#"echo "$1" >> "$HOME/asked""#);
+        let output = run_in(&home, "again", program.to_str().unwrap(), "-");
+        assert!(output.status.success());
+        let asked = std::fs::read_to_string(home.join("asked")).unwrap();
+        assert_eq!(asked, "start\n");
+        write_program(&program, "echo 'error: it is stuck' >&2; exit 1");
+        let output = run_in(&home, "again", program.to_str().unwrap(), "-");
+        assert!(!output.status.success());
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
