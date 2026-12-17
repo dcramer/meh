@@ -66,6 +66,31 @@ impl Spots {
         point(bounds.left(), bounds.top() - px(8.))
     }
 
+    pub fn beside(
+        &self,
+        row: impl Into<ElementId>,
+        list: &'static str,
+        width: Pixels,
+        room: Pixels,
+    ) -> (Anchor, Point<Pixels>) {
+        let (row, list) = (self.of(row), self.of(list));
+        let (gap, edge) = (px(4.), px(8.));
+        let top = row.top() - px(6.);
+        if list.right() + gap + width + edge <= room {
+            (Anchor::TopLeft, point(list.right() + gap, top))
+        } else {
+            (Anchor::TopRight, point(list.left() - gap, top))
+        }
+    }
+
+    pub fn is_on(&self, id: &'static str, at: Point<Pixels>) -> bool {
+        self.of(id).contains(&at)
+    }
+
+    pub fn is_right_of(&self, id: &'static str, other: &'static str) -> bool {
+        self.of(id).left() > self.of(other).left()
+    }
+
     pub fn forget(&self, ids: &[&'static str]) {
         let mut spots = self.0.borrow_mut();
         for id in ids {
@@ -333,7 +358,20 @@ pub fn tip(
     text: impl Into<SharedString>,
     holes: &Holes,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    let (text, holes) = (text.into(), holes.clone());
+    tip_with(text.into(), holes.clone())
+}
+
+pub fn tip_in_list(
+    text: impl Into<SharedString>,
+    holes: &Holes,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    tip_with(text.into(), Holes(holes.0.clone(), Rc::default()))
+}
+
+fn tip_with(
+    text: SharedString,
+    holes: Holes,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |_, cx| {
         cx.new(|_| Tip {
             text: text.clone(),

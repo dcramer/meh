@@ -9,6 +9,7 @@ pub mod installer;
 pub mod licenses;
 pub mod limits;
 pub mod link;
+pub mod models;
 pub mod notes;
 pub mod pleasantries;
 pub mod prefs;
