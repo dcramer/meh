@@ -4,6 +4,7 @@
 | Task | Command |
 | --- | --- |
 | Test one module | `cargo test --locked -p mehd worker::` |
+| How long each test takes | `cargo nextest run --locked --workspace --status-level all` |
 | All checks, and the tests that need no accounts | `./dev test` |
 | The same, for exactly what's staged | `./dev test --staged` |
 | What a release checks first, as on GitHub | `./dev test --clean` |
@@ -32,6 +33,8 @@
 - Nothing there for what you need to know? Add a span or a log line, and leave it in.
 
 ## Builds
+- `./dev test` runs Rust tests with [nextest](https://nexte.st), each in a process of its own. It stops
+  one after 3 minutes and names it. `.config/nextest.toml` has the limits.
 - `cargo` runs through [mbx](https://mr-boxington.jdx.dev), which shares compiled packages between worktrees
   and deletes old builds by itself. `target` is a link into its cache.
 - `output file … is not writeable` means this shell's `cargo` isn't mbx's. `./dev setup --check` says why.

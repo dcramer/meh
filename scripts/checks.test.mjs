@@ -2,22 +2,19 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import test from 'node:test';
-import { affected, cratesHere } from './checks.mjs';
+import { andWhatUsesThem, changedBy, cratesHere } from './checks.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const crates = cratesHere();
-const all = [...crates.keys()].sort();
+const all = [...crates].sort();
 const tested = (...changes) => {
-  const { crates: names, browser } = affected(changes, crates);
+  const { crates: names, browser } = changedBy(changes, crates);
   return [...names].sort().concat(browser ? 'browser' : []);
 };
 
 test('a crate is tested with everything that uses it', () => {
   assert.deepEqual(tested('crates/meh-app/src/shell.rs'), ['meh-app']);
-  assert.deepEqual(tested('crates/meh-client/src/setup.rs'), ['meh-app', 'meh-client']);
-  assert.deepEqual(tested('crates/mehd/src/desk.rs'), ['meh-client', 'mehd']);
-  assert.deepEqual(tested('crates/meh-version/src/lib.rs'), all.filter((name) => name !== 'meh-proto'));
-  assert.deepEqual(tested('crates/meh-proto/src/id.rs'), all.filter((name) => !['meh-telemetry', 'meh-version'].includes(name)));
+  assert.equal(andWhatUsesThem(['mehd', 'meh-link']), 'rdeps(=mehd) | rdeps(=meh-link)');
 });
 
 test('a crate has its folder\'s name, the shared lints, and is never published', () => {
@@ -42,7 +39,7 @@ test('everything is tested when it could be anything, or nobody says what change
   for (const file of ['Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'rust-toolchain.toml', 'dev', 'scripts/checks.mjs', 'crates/gone/src/lib.rs', 'something/new']) {
     assert.deepEqual(tested('README.md', file), [...all, 'browser'], file);
   }
-  assert.deepEqual([...affected(undefined, crates).crates].sort(), all);
+  assert.deepEqual([...changedBy(undefined, crates).crates].sort(), all);
 });
 
 test('a crate is tested when a file it reads from elsewhere changes', () => {

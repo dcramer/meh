@@ -39,7 +39,7 @@ pub struct Line {
     pub on: bool,
     pub note: bool,
     pub about: String,
-    pub key: Option<usize>,
+    pub key: Option<char>,
     pub inside: Vec<Line>,
     pub then: Option<Then>,
 }
@@ -53,6 +53,13 @@ impl Line {
             title: title.into(),
             then: Some(then(run)),
             ..Self::default()
+        }
+    }
+
+    pub fn by_key(self, key: char) -> Self {
+        Self {
+            key: Some(key),
+            ..self
         }
     }
 
@@ -390,7 +397,7 @@ impl Shell {
         }
     }
 
-    pub fn pick_by_key(&mut self, key: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn pick_by_key(&mut self, key: char, window: &mut Window, cx: &mut Context<Self>) {
         let lines = self.lines(cx);
         let line = lines.into_iter().find(|line| line.key == Some(key));
         if let Some(run) = line.and_then(|line| line.then) {
@@ -930,8 +937,9 @@ impl Shell {
             Some(icon.text_color(look.quiet).into_any_element())
         } else {
             line.key.map(|key| {
-                let number = div().text_size(px(12.)).text_color(look.faint);
-                number.child(key.to_string()).into_any_element()
+                let hint = div().text_size(px(12.)).text_color(look.faint);
+                let shown = key.to_ascii_uppercase().to_string();
+                hint.child(shown).into_any_element()
             })
         };
         let run = line.then.clone();
