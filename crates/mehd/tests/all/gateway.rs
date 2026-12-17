@@ -2680,3 +2680,28 @@ async fn you_hear_of_failed_checks_once_the_agent_gives_up() {
         "told neither twice nor while a fix is on its way: {gave_up}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_newer_commit_that_fails_wakes_the_agent_again() {
+    let remote = remote().await;
+    remote.ready().await;
+    let thread = remote.idle_with_a_pull_request().await;
+    let failed_at = |commit: &str| PrDetail {
+        head: commit.repeat(40),
+        ..pull_request(CheckState::Failed)
+    };
+    for (commit, wakes) in [("b", 1), ("c", 2)] {
+        let pr = failed_at(commit);
+        remote.desk.heard(thread, &pr).await.unwrap();
+        remote.idle_after(thread, wakes).await;
+        let seen_again = PrDetail {
+            mergeable: Mergeable::Blocked,
+            ..pr
+        };
+        remote.desk.heard(thread, &seen_again).await.unwrap();
+        remote.idle_after(thread, wakes).await;
+    }
+    let log = remote.desk.worker().after(thread, 0, 100).unwrap();
+    let is_news = |kind: &EventKind| matches!(kind, EventKind::PrChanged { note, .. } if note == "Checks failed: test.");
+    assert_eq!(log.iter().filter(|event| is_news(&event.kind)).count(), 2);
+}

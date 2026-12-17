@@ -104,6 +104,12 @@ impl PrDetail {
         failed.map(|check| check.name.as_str()).collect()
     }
 
+    pub fn has_new_results_since(&self, old: &Self) -> bool {
+        let (before, now) = (old.checks_state(), self.checks_state());
+        let is_newer_commit = !old.head.is_empty() && old.head != self.head;
+        before != now || (now == Checks::Failing && is_newer_commit)
+    }
+
     pub fn asks_for_changes_since(&self, old: &Self) -> bool {
         self.reviews.iter().any(|review| {
             review.verdict == Verdict::ChangesRequested && !old.reviews.contains(review)
@@ -152,14 +158,13 @@ impl PrDetail {
             );
             news.push(format!("{} left a comment on {on}.", comment.author));
         }
-        let (before, now) = (old.checks_state(), self.checks_state());
-        if before != now {
+        if self.has_new_results_since(old) {
             let passed = self
                 .checks
                 .iter()
                 .filter(|check| check.state == CheckState::Passed)
                 .count();
-            match now {
+            match self.checks_state() {
                 Checks::Failing => {
                     news.push(format!(
                         "Checks failed: {}.",
@@ -259,6 +264,22 @@ mod tests {
         assert_eq!(new.short().checks, Checks::Failing);
         new.checks = vec![check("lint", CheckState::Skipped)];
         assert_eq!(new.short().checks, Checks::None);
+    }
+
+    #[test]
+    fn a_failure_on_a_newer_commit_is_news() {
+        let at = |head: &str, state| PrDetail {
+            checks: vec![check("lint", state)],
+            head: head.into(),
+            ..pr()
+        };
+        let (failed, passed) = (CheckState::Failed, CheckState::Passed);
+        let old = at("a", failed);
+        assert_eq!(at("b", failed).news(Some(&old)), ["Checks failed: lint."]);
+        assert_eq!(at("a", failed).news(Some(&old)), [""; 0]);
+        assert_eq!(at("b", passed).news(Some(&at("a", passed))), [""; 0]);
+        let before_heads_were_kept = at("", failed);
+        assert_eq!(at("b", failed).news(Some(&before_heads_were_kept)), [""; 0]);
     }
 
     #[test]

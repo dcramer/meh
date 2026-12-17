@@ -118,7 +118,7 @@ impl Desk {
         {
             self.tell_you(thread, news.clone());
         }
-        let checks = pr.checks_state() != old.checks_state();
+        let checks = pr.has_new_results_since(&old);
         if waits.iter().any(|wait| match wait.what {
             Awaited::Checks => checks,
             Awaited::Review => !checks,
@@ -126,7 +126,7 @@ impl Desk {
         }) {
             return Ok(());
         }
-        if failing(pr) && !failing(&old) {
+        if failing(pr) && (checks || !failing(&old)) {
             let how = "Fix only the failures this pull request caused, and never skip a check.";
             self.worker().wake(thread, format!("{news} {how}")).await?;
         } else if !self.worker().summary(thread)?.running {
@@ -161,7 +161,8 @@ impl Desk {
                 "couldn't check a pull request after a turn"
             );
         }
-        let Some(pr) = self.untold_failure(thread)? else {
+        let now = self.untold_failure(thread)?;
+        let Some(pr) = now.filter(|now| !now.has_new_results_since(&pr)) else {
             return Ok(());
         };
         let tree = self.worker().local(thread)?.worktree;
