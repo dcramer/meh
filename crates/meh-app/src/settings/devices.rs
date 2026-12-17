@@ -166,7 +166,7 @@ impl Shell {
         let (icon, colour) = match sign.shows {
             Shows::Ready => ("circle-arrow-up", look.text),
             Shows::Waiting => ("clock", look.faint),
-            Shows::Updating => ("refresh-cw", look.running),
+            Shows::Updating => ("refresh-cw", look.quiet),
         };
         if let Some(act) = sign.act {
             return ui::icon_button_in(colour, key, icon, sign.words, &self.holes, cx)

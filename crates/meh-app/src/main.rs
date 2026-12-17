@@ -103,7 +103,10 @@ fn menus() -> Vec<Menu> {
         Menu::new("Thread").items([
             item("New thread", Box::new(NewThread)),
             item("Jump to anything", Box::new(Jump)),
-            item("Next thread that needs you", Box::new(NextWaiting)),
+            item(
+                "Next thread that needs you, or is unread",
+                Box::new(NextWaiting),
+            ),
             item("Next thread", Box::new(NextThread)),
             item("Previous thread", Box::new(PreviousThread)),
             MenuItem::Separator,

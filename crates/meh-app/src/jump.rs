@@ -4,7 +4,7 @@ use crate::{
     shell::{At, Shell},
 };
 use gpui_kit::App;
-use meh_client::sidebar::{self, Place};
+use meh_client::sidebar::{self, Place, State};
 
 impl Shell {
     pub fn jump_lines(&self, typed: &str, cx: &App) -> Vec<Line> {
@@ -19,7 +19,7 @@ impl Shell {
                     Place::Thread(thread) => index
                         .threads
                         .get(&thread)
-                        .map(|listed| listed.summary.mark()),
+                        .map(|listed| State::of(&listed.summary)),
                     _ => None,
                 };
                 let icon = match place {

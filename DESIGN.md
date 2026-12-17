@@ -22,7 +22,7 @@ colors:
     text: "#f1efeb"
     quiet: "#a3a19c"
     needs-you: "#f0b341"
-    running: "#7cc4dc"
+    news: "#7cc4dc"
     failed: "#ef7b62"
     added: "#7fb2ee"
     removed: "#efa06a"
@@ -37,7 +37,7 @@ colors:
     text: "#1b1c1e"
     quiet: "#5e5c57"
     needs-you: "#b87503"
-    running: "#1b7a99"
+    news: "#1b7a99"
     failed: "#c4412a"
     added: "#1c5fa8"
     removed: "#a04e0c"
@@ -103,7 +103,11 @@ thing at most that catches your eye. All the character is in the drawings, and t
   grey underline.
 - **`dark` and `light`** are for the app. There, colour means something happened, and amber only ever means that
   something needs you. Don't use it to decorate, or for a button.
-- **The colour goes on the mark, not the words.** Each mark has a shape of its own too.
+- **A mark says whose turn it is.** Filled is yours: `needs-you` when an agent is stuck without you, `failed` when it
+  stopped, and `news` when there's something you haven't read. An outline is the agent's. It's grey and stays still,
+  because work going on isn't news. Nothing means that nobody has to do anything.
+- **The colour goes on the mark, not the words.** The mark says it, so the row doesn't say it again. What needs you is
+  first in its project, then what failed, then what's unread, and a screen reader hears which it is.
 - The main button is `text` with `ink` on it.
 
 The app has a few more greys, in [`look.rs`](crates/meh-app/src/look.rs).

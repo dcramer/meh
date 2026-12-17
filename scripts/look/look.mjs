@@ -173,6 +173,7 @@ async function inside({ app, mehd, size, wsl }) {
   });
 
   let running;
+  let focused;
   const open = () => {
     fs.rmSync(names, { force: true });
     const carries = join(base, `mehd-linux-${process.arch}`);
@@ -283,6 +284,9 @@ async function inside({ app, mehd, size, wsl }) {
     for (const end = Date.now() + 30_000; !spots().length; await sleep(120)) {
       if (Date.now() > end) throw new Error(`the app drew nothing. Its log is ${join(base, 'app.log')}`);
     }
+    if (focused === running) return;
+    mouse('search', '--onlyvisible', '--all', '--pid', String(running.pid), '--name', '.', 'windowfocus');
+    focused = running;
   }
 
   async function run(all) {

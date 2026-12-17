@@ -14,7 +14,8 @@ use gpui_kit::{
     *,
 };
 use meh_client::pleasantries::{Moment, say};
-use meh_proto::{id::ThreadId, profile::Harness, thread::Mark};
+use meh_client::sidebar::State;
+use meh_proto::{id::ThreadId, profile::Harness};
 use std::{rc::Rc, time::Duration};
 
 pub type Then = Rc<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
@@ -28,7 +29,7 @@ pub fn then(run: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static
 pub struct Line {
     pub icon: Option<&'static str>,
     pub harness: Option<Harness>,
-    pub mark: Option<Mark>,
+    pub mark: Option<State>,
     pub title: String,
     pub detail: String,
     pub right: String,
@@ -862,7 +863,7 @@ impl Shell {
                 line.harness
                     .map(|harness| ui::agent(harness, &look).into_any_element())
             })
-            .or_else(|| line.mark.map(|mark| ui::mark(mark, ("mark", at), &look)));
+            .or_else(|| line.mark.map(|mark| ui::mark(mark, &look)));
         let lead = lead.map(|lead| {
             div()
                 .flex()

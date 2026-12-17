@@ -34,6 +34,10 @@ impl Out {
         }
     }
 
+    pub fn is_for_a_person(&self) -> bool {
+        self.is_terminal && !self.json
+    }
+
     pub fn say(&self, text: impl Display) {
         if !self.json {
             put(text);

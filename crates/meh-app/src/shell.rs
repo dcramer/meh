@@ -26,7 +26,7 @@ use meh_client::{
     notes,
     pleasantries::{Moment, say},
     prefs::{self, Look},
-    sidebar::{self, Page, Showing},
+    sidebar::{self, Page, Showing, State},
 };
 use meh_link::api::{ThreadCommand, UsageReport};
 use meh_proto::{
@@ -62,6 +62,13 @@ pub enum At {
 }
 
 impl At {
+    pub fn thread(self) -> Option<ThreadId> {
+        match self {
+            Self::Thread(thread) => Some(thread),
+            _ => None,
+        }
+    }
+
     pub fn page(self) -> Option<Page> {
         match self {
             Self::Settings(page) => Some(page),
@@ -113,6 +120,7 @@ pub struct Shell {
     pub past: Vec<UsageReport>,
     wanted: Option<At>,
     pub shows_trouble: bool,
+    left_unread: Option<ThreadId>,
     _watching: Vec<Subscription>,
     _ticking: Task<()>,
     taking_keys: Task<()>,
@@ -187,6 +195,9 @@ impl Shell {
                     .focus_lost_restore_target(cx)
                     .unwrap_or_else(|| shell.focus.clone());
                 next.focus(window, cx);
+            }),
+            cx.observe_window_activation(window, |shell, window, cx| {
+                shell.read_open(window, cx);
             }),
             cx.observe_window_appearance(window, |shell, _, cx| {
                 if shell.hub.read(cx).prefs.look == Look::System {
@@ -277,6 +288,7 @@ impl Shell {
             past: vec![],
             wanted: at.or(last),
             shows_trouble: false,
+            left_unread: None,
             _watching: watching,
             _ticking: ticking,
             taking_keys: Task::ready(()),
@@ -377,12 +389,42 @@ impl Shell {
             let step = setup.hub_changed(&self.hub, cx);
             self.setup_moved(step, window, cx);
         }
+        self.read_open(window, cx);
         self.settle(window, cx);
         self.send_wanted(window, cx);
         self.complete_start(window, cx);
         self.tell_page_names(cx);
         self.side_changed(window, cx);
         cx.notify();
+    }
+
+    fn read_open(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let held = self.showing.held;
+        if window.is_window_active() && self.read_shown(cx) {
+            self.showing.held = held.or(self.at.thread().map(|thread| (thread, State::Working)));
+        }
+    }
+
+    fn read_shown(&mut self, cx: &mut Context<Self>) -> bool {
+        let At::Thread(thread) = self.at else {
+            return false;
+        };
+        let is_hidden = self.shows_trouble || self.is_covered();
+        !is_hidden && self.left_unread != Some(thread) && self.read(thread, cx)
+    }
+
+    pub fn read(&mut self, thread: ThreadId, cx: &mut Context<Self>) -> bool {
+        let was = self.hub.update(cx, |hub, cx| hub.read(thread, cx));
+        if let Some(was) = was.filter(|_| self.at == At::Thread(thread)) {
+            self.showing.held = Some((thread, was));
+            cx.notify();
+        }
+        was.is_some()
+    }
+
+    pub fn leave_unread(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
+        self.left_unread = Some(thread);
+        self.tell(thread, ThreadCommand::Unread, cx);
     }
 
     pub fn tell_page_names(&self, cx: &mut Context<Self>) {
@@ -530,6 +572,7 @@ impl Shell {
 
     fn arrive(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
         self.at = at;
+        (self.showing.held, self.left_unread) = (None, None);
         let is_new = matches!(at, At::New(_));
         self.peek = is_new.then(|| cx.new(Peek::new));
         self.tips.update(cx, |tips, cx| match is_new {
@@ -558,6 +601,7 @@ impl Shell {
         self.fill_composer(window, cx);
         self.fields = std::mem::take(&mut self.fields).start_over();
         self.arrive_at_settings(window, cx);
+        self.read_shown(cx);
         self.side_opened(window, cx);
         self.tell_page_names(cx);
         self.focus_main(window, cx);
@@ -646,7 +690,9 @@ impl Shell {
     }
 
     fn next_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let waiting = sidebar::waiting(&self.hub.read(cx).index);
+        let index = &self.hub.read(cx).index;
+        let mut waiting = sidebar::waiting(index);
+        waiting.extend(sidebar::unread(index));
         let here = waiting
             .iter()
             .position(|thread| self.at == At::Thread(*thread));
@@ -1046,15 +1092,17 @@ impl Shell {
             Some(device) => format!("{project} on {device}"),
             None => project,
         };
-        let waits = sidebar::need_you(index, thread).filter(|_| hidden);
-        let waits = waits.map(|words| {
+        let unread = || {
+            let unread = sidebar::unread(index);
+            let others = unread.iter().filter(|it| Some(**it) != thread).count();
+            (others > 0).then(|| (State::Unread, format!("{others} unread")))
+        };
+        let waits = sidebar::need_you(index, thread).map(|words| (State::NeedsYou, words));
+        let waits = waits.or_else(unread).filter(|_| hidden);
+        let waits = waits.map(|(state, words)| {
             ui::button("waiting", words, Weight::Quiet, cx)
                 .flex_row_reverse()
-                .child(ui::mark(
-                    meh_proto::thread::Mark::NeedsYou,
-                    "waiting-mark",
-                    &look,
-                ))
+                .child(ui::mark(state, &look))
                 .on_click(cx.listener(|shell, _, window, cx| shell.next_waiting(window, cx)))
         });
         let left = if hidden { px(10.) } else { px(20.) };
