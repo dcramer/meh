@@ -141,6 +141,7 @@ pub enum Moved {
     Installed,
     AskRepositories(DeviceId),
     Joined(DeviceId),
+    Paired,
 }
 
 fn new_field(
@@ -322,6 +323,7 @@ impl Setup {
                 Status::Connecting | Status::TooOld => Moved::No,
             },
             Step::Profile(adding) if adding.has_its_agent(hub) => Moved::Installed,
+            Step::Computer(new) if new.has_paired(hub.index.state.devices.keys()) => Moved::Paired,
             Step::Computer(new) => new
                 .has_joined(&hub.index.workers, self.reaching.is_some())
                 .map_or(Moved::No, Moved::Joined),
@@ -358,6 +360,7 @@ impl Shell {
                 self.say_it_shares_anyway(cx);
                 self.close_setup(window, cx);
             }
+            Moved::Paired => self.close_setup(window, cx),
             Moved::Connected(gateway) => {
                 self.say_it_shares_anyway(cx);
                 self.settling = Some(Settling {

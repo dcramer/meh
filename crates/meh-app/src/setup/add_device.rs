@@ -46,6 +46,7 @@ pub struct NewDevice {
 
 pub enum View {
     Start,
+    Phone,
     Command,
     NothingYet,
     Failed(Failed),
@@ -108,7 +109,7 @@ impl NewDevice {
         let has_a_command = match &self.view {
             View::Command | View::NothingYet => true,
             View::Failed(failed) => failed.next == Next::Command,
-            View::Start | View::Systems | View::Adding => false,
+            View::Start | View::Systems | View::Adding | View::Phone => false,
         };
         let may_be_back = |id: &DeviceId| match self.again {
             Some(again) => again == *id,
@@ -122,6 +123,10 @@ impl NewDevice {
 
     pub fn knew(&self, device: DeviceId) -> bool {
         self.known.contains(&device)
+    }
+
+    pub fn has_paired<'a>(&self, devices: impl IntoIterator<Item = &'a DeviceId>) -> bool {
+        matches!(self.view, View::Phone) && devices.into_iter().any(|id| !self.known.contains(id))
     }
 }
 
@@ -229,6 +234,7 @@ impl Shell {
             _ => "forge, or you@192.168.1.30",
         };
         let needs_a_code = match &view {
+            View::Phone => true,
             View::Command => !is_shut_in,
             View::Failed(failed) => failed.next == Next::Command,
             _ => false,
@@ -610,6 +616,7 @@ impl Shell {
         };
         match &new.view {
             View::Start => (title, self.render_start(cx)),
+            View::Phone => ("Add a phone or iPad".into(), self.render_phone(new, cx)),
             View::Command if self.hub.read(cx).is_shut_in() => {
                 let title = "Set up your new gateway".to_owned();
                 (title, self.render_gateway_command(new, cx))
@@ -685,8 +692,9 @@ impl Shell {
             return vec![];
         };
         let hub = self.hub.read(cx);
+        let hub_is_shut_in = hub.is_shut_in();
         let mut content = vec![];
-        if hub.is_shut_in() {
+        if hub_is_shut_in {
             let title = format!("Another computer can't reach {}", hub.gateway_name());
             let words = "It's in WSL, which only this PC can connect to. So the other computer becomes your gateway. Your settings can move there, and this PC keeps running threads.";
             content.push(notice(title, words, cx));
@@ -697,6 +705,9 @@ impl Shell {
             .adds_a_device()
             .is_some_and(|(_, new)| new.again.is_some());
         content.extend((!is_again).then(|| self.render_here(cx)).flatten());
+        if !hub_is_shut_in && !is_again {
+            content.push(self.render_phone_row(cx));
+        }
         let command = ui::button("command", "No SSH? Use a command", Weight::Quiet, cx)
             .text_color(look(cx).quiet)
             .on_click(
@@ -704,6 +715,54 @@ impl Shell {
             );
         content.push(self.foot(Some(command.into_any_element()), vec![], cx));
         content
+    }
+
+    fn render_phone_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let show = ui::button("phone", "Show a code", Weight::Plain, cx)
+            .on_click(cx.listener(|shell, _, window, cx| shell.show_view(View::Phone, window, cx)));
+        let row = Row::new("iPhone or iPad").detail("It scans a code with its camera");
+        let row = row.icon("smartphone", cx).control(show).render(cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(ui::label("Phone", cx))
+            .child(group([row]))
+            .into_any_element()
+    }
+
+    fn render_phone(&self, new: &NewDevice, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let back = self.view_button("by-name", "Back", || View::Start, cx);
+        let Some(code) = &new.code else {
+            return vec![busy("Getting a code", cx), self.foot(None, vec![back], cx)];
+        };
+        if code.expires_ms <= meh_client::now_ms() {
+            let fresh = ui::button("fresh", "Get a new one", Weight::Plain, cx)
+                .on_click(cx.listener(|shell, _, window, cx| shell.fresh_code(window, cx)));
+            let line = div().flex().items_center().gap(px(10.));
+            let line = line.child(text("That code ran out.", cx)).child(fresh);
+            return vec![line.into_any_element(), self.foot(None, vec![back], cx)];
+        }
+        let link = client::phone_invitation(&code.addresses, &code.code);
+        let words =
+            "Point the phone's camera at this, or open meh on it. Pairing starts by itself.";
+        let waits = div()
+            .flex()
+            .flex_wrap()
+            .justify_between()
+            .gap(px(8.))
+            .child(busy("Waiting for it to pair", cx))
+            .child(ui::quiet("Works once, for 10 minutes", cx));
+        vec![
+            text(words, cx).into_any_element(),
+            div()
+                .flex()
+                .justify_center()
+                .child(scannable(&link))
+                .into_any_element(),
+            waits.into_any_element(),
+            self.foot(None, vec![back], cx),
+        ]
     }
 
     fn render_command(&self, new: &NewDevice, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1156,4 +1215,43 @@ pub fn steps(all: Vec<(String, bool)>, now: Option<&'static str>, cx: &App) -> A
         .children(past)
         .children(now.map(|now| busy(now, cx)))
         .into_any_element()
+}
+
+const QUIET_CELLS: usize = 4;
+
+fn scannable(link: &str) -> AnyElement {
+    let Ok(code) = qrcode::QrCode::new(link.as_bytes()) else {
+        return div().child(link.to_owned()).into_any_element();
+    };
+    let width = code.width();
+    let dark: Vec<bool> = code
+        .to_colors()
+        .into_iter()
+        .map(|colour| colour == qrcode::Color::Dark)
+        .collect();
+    let cells = (width + 2 * QUIET_CELLS) as f32;
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            window.paint_quad(fill(bounds, rgb(0xffffff)).corner_radii(px(8.)));
+            let cell = bounds.size.width / cells;
+            for (at, _) in dark.iter().enumerate().filter(|(_, is_dark)| **is_dark) {
+                let (x, y) = (
+                    (at % width + QUIET_CELLS) as f32,
+                    (at / width + QUIET_CELLS) as f32,
+                );
+                let origin = point(bounds.origin.x + cell * x, bounds.origin.y + cell * y);
+                let square = Bounds::new(
+                    origin,
+                    Size {
+                        width: cell,
+                        height: cell,
+                    },
+                );
+                window.paint_quad(fill(square, rgb(0x111214)));
+            }
+        },
+    )
+    .size(px(232.))
+    .into_any_element()
 }
