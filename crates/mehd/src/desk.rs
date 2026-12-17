@@ -6,6 +6,7 @@ use crate::{
     found_servers::{Found, Places},
     github, install, machine, moving, now_ms,
     panels::{self, preview},
+    pc,
     processes::Environment,
     proxy::{self, Proxy},
     reporting,
@@ -13,7 +14,7 @@ use crate::{
         chatgpt_name, cloud_name, connector_secret, connector_sign_in, is_chatgpt, key_name,
         key_of, secret_name, server_secrets,
     },
-    tags,
+    service, tags,
     terminal::{Start, Terminals},
     tools,
     update::Updates,
@@ -232,6 +233,8 @@ impl Desk {
             system: std::env::consts::OS.to_owned(),
             tags: tags::automatic(),
             machine: machine::id(&home),
+            wsl: pc::here(),
+            to_stay_on: service::to_stay_on(),
             ..WorkerInfo::default()
         };
         let (state, checkouts) = (State::default(), worker.setting("checkouts")?);

@@ -1959,6 +1959,37 @@ async fn a_second_install_on_the_same_device_is_turned_away() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_device_thats_set_up_again_gets_in_once_the_old_one_is_gone() {
+    let remote = remote_in(Net::new().await).await;
+    let (mut news, mut index) = remote.ready().await;
+    let machine = Some("the same one".to_owned());
+    remote
+        .desk
+        .set_info(|info| info.machine.clone_from(&machine));
+    until(&mut news, &mut index, |index| {
+        index.workers[&remote.worker].machine == machine
+    })
+    .await;
+    remote.link.abort();
+    until(&mut news, &mut index, |index| {
+        !index.workers[&remote.worker].online
+    })
+    .await;
+
+    let code = remote.net.gateway.new_code().code.parse().unwrap();
+    let introduction = Introduction {
+        id: DeviceId::made_at(1),
+        key: DeviceKey::generate().public(),
+        name: "gpu-01".into(),
+        kind: DeviceKind::Computer,
+    };
+    let address = &remote.net.address;
+    let joined = client::pair_machine(address, &code, false, introduction, machine).await;
+    let (_, name) = joined.unwrap();
+    assert_eq!(name.as_deref(), Some("gpu-01 2"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_device_hears_whose_copy_of_an_agent_to_run() {
     let remote = remote_in(Net::new().await).await;
     let (mut news, mut index) = remote.ready().await;

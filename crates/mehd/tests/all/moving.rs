@@ -640,7 +640,9 @@ async fn a_gateway_becomes_a_worker_of_another_and_brings_no_settings() {
     net.app.get::<Index>("/v1/index").await.unwrap();
 
     let code: Value = other.app.post("/v1/codes", &json!({})).await.unwrap();
-    let joined = asks(ask(&there, code["code"].as_str().unwrap()))
+    let its_own = net.app.paired().addresses.iter().cloned();
+    let with_its_own: Vec<_> = its_own.chain(there).collect();
+    let joined = asks(ask(&with_its_own, code["code"].as_str().unwrap()))
         .await
         .unwrap();
     assert_ne!(joined, before);

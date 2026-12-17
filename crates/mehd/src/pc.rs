@@ -1,0 +1,114 @@
+use crate::config::addresses;
+use meh_link::{
+    api::{DEFAULT_PORT, InWsl},
+    client,
+};
+use std::{
+    net::{IpAddr, SocketAddr},
+    process::Command,
+    sync::LazyLock,
+};
+
+pub fn is_wsl() -> bool {
+    let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+    kernel.to_lowercase().contains("microsoft")
+}
+
+pub fn system() -> Option<String> {
+    if !is_wsl() {
+        return None;
+    }
+    let named = std::env::var("WSL_DISTRO_NAME").ok();
+    let named = named.filter(|name| !name.is_empty());
+    named.or_else(|| system_in(&said("wslpath", &["-w", "/"])?))
+}
+
+pub fn here() -> Option<InWsl> {
+    Some(InWsl {
+        system: system()?,
+        pc: host_name(),
+        is_shut_in: is_shut_in(&[], &addresses(&[], DEFAULT_PORT)),
+    })
+}
+
+pub fn is_shut_in(listen: &[IpAddr], own: &[SocketAddr]) -> bool {
+    static BY_ITS_NETWORK: LazyLock<bool> = LazyLock::new(|| {
+        let mode = || said("wslinfo", &["--networking-mode"]).unwrap_or_default();
+        is_wsl() && shuts_in(mode().trim())
+    });
+    *BY_ITS_NETWORK && !can_be_reached(listen, own)
+}
+
+fn can_be_reached(listen: &[IpAddr], addresses: &[SocketAddr]) -> bool {
+    let is_tailnet = |address: &SocketAddr| client::is_on_a_tailnet(&address.to_string());
+    !listen.is_empty() || addresses.iter().any(is_tailnet)
+}
+
+pub fn host_name() -> String {
+    let name = said("hostname", &[]).unwrap_or_default();
+    let name = name.trim();
+    match name.split('.').next().filter(|name| !name.is_empty()) {
+        Some(name) => name.to_owned(),
+        None => "device".to_owned(),
+    }
+}
+
+pub fn own_name() -> String {
+    named(system(), host_name())
+}
+
+fn named(system: Option<String>, host: String) -> String {
+    match system {
+        Some(system) => format!("{system} on {host}"),
+        None => host,
+    }
+}
+
+fn shuts_in(mode: &str) -> bool {
+    !["mirrored", "bridged"].contains(&mode)
+}
+
+fn system_in(root: &str) -> Option<String> {
+    let mut parts = root.trim().trim_start_matches('\\').split('\\');
+    let share = parts.next()?;
+    let system = parts.next().filter(|system| !system.is_empty())?;
+    share
+        .to_lowercase()
+        .starts_with("wsl")
+        .then(|| system.to_owned())
+}
+
+fn said(program: &str, arguments: &[&str]) -> Option<String> {
+    let output = Command::new(program).args(arguments).output().ok()?;
+    let is_fine = output.status.success();
+    is_fine.then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_system_in_wsl_is_named_after_itself_and_its_pc() {
+        let new = "\\\\wsl.localhost\\Ubuntu-24.04\\\n";
+        assert_eq!(system_in(new).as_deref(), Some("Ubuntu-24.04"));
+        assert_eq!(system_in("\\\\wsl$\\Debian\\").as_deref(), Some("Debian"));
+        assert_eq!(system_in("C:\\"), None);
+        assert_eq!(system_in(""), None);
+        assert_eq!(named(system_in(new), "desk".into()), "Ubuntu-24.04 on desk");
+        assert_eq!(named(None, "forge".into()), "forge");
+    }
+
+    #[test]
+    fn only_some_networks_let_others_into_wsl() {
+        assert!(shuts_in("nat"));
+        assert!(shuts_in("virtioproxy"));
+        assert!(shuts_in(""));
+        assert!(!shuts_in("mirrored"));
+        let own = ["172.22.16.4:7433", "127.0.0.1:7433"].map(|it| it.parse().unwrap());
+        assert!(!can_be_reached(&[], &own));
+        assert!(can_be_reached(&["172.22.16.4".parse().unwrap()], &own));
+        let tailnet = ["172.22.16.4:7433", "100.101.2.3:7433"].map(|it| it.parse().unwrap());
+        assert!(can_be_reached(&[], &tailnet));
+    }
+}

@@ -69,7 +69,15 @@ async fn cut_off(gateway: &Gateway, app: DeviceId, addresses: &[String]) -> Vec<
     all(asked).await.into_iter().flatten().collect()
 }
 
-pub(crate) async fn nearest_first(addresses: Vec<String>) -> Vec<String> {
+pub(crate) async fn those_that_answer(addresses: &[String]) -> Vec<String> {
+    let tried = addresses.iter().cloned().map(|address| async move {
+        let answers = can_reach(std::slice::from_ref(&address)).await;
+        answers.then_some(address)
+    });
+    all(tried).await.into_iter().flatten().collect()
+}
+
+async fn nearest_first(addresses: Vec<String>) -> Vec<String> {
     let tried = addresses.into_iter().map(|address| async move {
         let answers = can_reach(std::slice::from_ref(&address)).await;
         (address, answers)

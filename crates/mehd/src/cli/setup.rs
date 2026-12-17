@@ -19,7 +19,11 @@ use meh_link::{
 };
 use meh_proto::id::DeviceId;
 use serde_json::{Value, json};
-use std::{os::unix::fs::PermissionsExt, time::Duration};
+use std::{
+    net::{IpAddr, SocketAddr},
+    os::unix::fs::PermissionsExt,
+    time::Duration,
+};
 
 pub async fn run(what: Setup, out: Out) -> Result<()> {
     let home = config::home();
@@ -44,8 +48,11 @@ pub async fn run(what: Setup, out: Out) -> Result<()> {
         } => {
             let given = address.as_deref().and_then(client::read_invitation);
             let code = code.or_else(|| given.as_ref().and_then(|(_, code)| code.clone()));
+            if script.is_some() && code.is_none() {
+                return Err(no_code());
+            }
             let address = match given {
-                Some((addresses, _)) => the_one_that_answers(addresses).await,
+                Some((addresses, _)) => Some(the_one_that_answers(addresses).await?),
                 None => None,
             };
             if let Some(name) = script {
@@ -69,6 +76,14 @@ fn taken(error: JoinError) -> Problem {
             .hint("meh setup reset, to leave it first"),
         other => other.to_string().into(),
     }
+}
+
+async fn leave_to_join(home: &Home, config: &mut Config, leave: bool) -> Result<()> {
+    if leave && who_it_cuts_off(&config.role, now_ms()).is_none() {
+        service::remove(home)?;
+        return Ok(config.leave(home)?);
+    }
+    leave_if_lost(home, config, leave).await
 }
 
 async fn leave_if_lost(home: &Home, config: &mut Config, leave: bool) -> Result<()> {
@@ -100,20 +115,59 @@ fn lost(gateway: &str) -> Problem {
     .hint("meh setup reset, to leave it, and then this again")
 }
 
-fn cant_reach(address: &str) -> Problem {
-    Problem::unreachable(format!("can't reach {address}"))
-        .detail("Put this device on your tailnet, or connect it through SSH from the app.")
+fn cant_reach(tried: &[String]) -> Problem {
+    let own = config::addresses(&[], 0);
+    Problem::unreachable(format!("can't reach {}", tried.join(" or "))).detail(why_not(
+        tried,
+        &own,
+        cfg!(target_os = "macos"),
+    ))
 }
 
-async fn the_one_that_answers(mut addresses: Vec<String>) -> Option<String> {
-    if addresses.len() > 1 {
-        for at in 0..addresses.len() {
-            if client::can_reach(&addresses[at..=at]).await {
-                return Some(addresses.swap_remove(at));
-            }
+fn why_not(tried: &[String], own: &[SocketAddr], is_mac: bool) -> String {
+    let is_tailnet = |address: &String| client::is_on_a_tailnet(address);
+    let only = |of: &dyn Fn(&IpAddr) -> bool| {
+        let read = |address: &String| address.parse::<SocketAddr>().ok();
+        tried
+            .iter()
+            .all(|it| read(it).is_some_and(|it| of(&it.ip())))
+    };
+    if only(&IpAddr::is_loopback) {
+        return "That gateway only answers on its own device. Put both on one network, or on Tailscale."
+            .to_owned();
+    }
+    match (
+        tried.iter().any(is_tailnet),
+        own.iter().any(|it| is_tailnet(&it.to_string())),
+    ) {
+        (true, false) => {
+            "Your gateway is on Tailscale and this device isn't. Install Tailscale here, then try again."
+        }
+        (true, true) => {
+            "Both are on Tailscale, so check that your gateway is on, and that Tailscale lets this device connect to it."
+        }
+        (false, _) if is_mac => {
+            "Put both on one network, or on Tailscale. If they are, see if macOS lets mehd use your network: System Settings, Privacy & Security, Local Network."
+        }
+        (false, _) => {
+            "Put both on one network, or on Tailscale. If they are, a firewall may be in the way."
         }
     }
-    addresses.into_iter().next()
+    .to_owned()
+}
+
+async fn the_one_that_answers(mut addresses: Vec<String>) -> Result<String> {
+    for at in 0..addresses.len() {
+        if client::can_reach(&addresses[at..=at]).await {
+            return Ok(addresses.swap_remove(at));
+        }
+    }
+    Err(cant_reach(&addresses).hint("the same command again, once it's there"))
+}
+
+fn no_code() -> Problem {
+    Problem::usage("a script needs a code to join with")
+        .hint("meh setup code, on your gateway, or Settings, Devices in the app")
 }
 
 fn which_gateway() -> Problem {
@@ -124,14 +178,10 @@ async fn show_gateway(home: &Home, config: &Config, code: Option<Code>, out: Out
     let status = wait_for(home).await?;
     let addresses = status["gateway"].as_array().into_iter().flatten();
     let addresses: Vec<_> = addresses.filter_map(Value::as_str).collect();
-    let outside = addresses.iter().find(|a| !a.starts_with("127."));
-    let shown = outside.or(addresses.first());
-    let shown = shown.ok_or("mehd is running, but isn't listening anywhere")?;
-    let host = shown.rsplit_once(':').map_or(*shown, |(host, _)| host);
-    out.say(format!(
-        "meh: {} is your gateway, listening on {host}",
-        config.name
-    ));
+    if addresses.is_empty() {
+        return Err("mehd is running, but isn't listening anywhere".into());
+    }
+    let is_alone = addresses.iter().all(|a| a.starts_with("127."));
     let ways: Vec<_> = addresses.iter().map(ToString::to_string).collect();
     let link = match code {
         Some(known_to_the_app) => {
@@ -144,10 +194,20 @@ async fn show_gateway(home: &Home, config: &Config, code: Option<Code>, out: Out
             client::invitation(&ways, new["code"].as_str().unwrap_or_default())
         }
     };
-    out.say(format!(
-        "meh: to connect, paste this link into meh:\n\n  {link}\n"
-    ));
-    out.say("meh: it works once, for 10 minutes. For another one, run: meh setup code");
+    let name = &config.name;
+    if is_alone {
+        out.say(format!("{name} is a gateway now, but only an app on this device can connect. It isn't on a private network"));
+        out.say("To let others in, install Tailscale here, then run: meh setup code");
+        out.say("To use a public address anyway, run: meh setup gateway --listen <address>");
+        out.say(format!(
+            "\nFor an app on this device, paste this link into it:\n\n  {link}\n"
+        ));
+    } else {
+        out.say(format!(
+            "{name} is a gateway now. Paste this link into meh:\n\n  {link}\n"
+        ));
+        out.say("It works once, for 10 minutes. For a new one, run: meh setup code");
+    }
     out.data(&json!({"gateway": config.name, "addresses": addresses, "link": link}));
     Ok(())
 }
@@ -168,14 +228,14 @@ async fn join_as_computer(
     let address = address.or(tried).ok_or_else(which_gateway)?;
     if matches!(config.role, Role::Worker { .. }) {
         if !client::can_reach(&[client::read_address(&address)]).await {
-            return Err(cant_reach(&address));
+            return Err(cant_reach(&[client::read_address(&address)]));
         }
-        leave_if_lost(home, &mut config, leave).await?;
+        leave_to_join(home, &mut config, leave).await?;
     }
     join(home, &mut config, &address, code.as_ref()).await?;
     start_service(home, out)?;
     let gateway = config.belongs_to().unwrap_or_default();
-    out.say(format!("meh: joined {gateway} as {}", config.name));
+    out.say(format!("Joined {gateway} as {}", config.name));
     out.data(&json!({"gateway": gateway, "name": config.name, "device": config.device}));
     Ok(())
 }
@@ -187,13 +247,14 @@ pub async fn join(
     code: Option<&Code>,
 ) -> Result<()> {
     let show = |code: &str| {
-        eprintln!("meh: in the app, choose Add a device, then enter this code: {code}");
-        eprintln!("meh: waiting. The code works once, for 10 minutes");
+        eprintln!("In meh, go to Settings, Devices, Add device, and enter this code: {code}");
+        eprintln!("Waiting. The code works once, for 10 minutes");
     };
     let joined = config.join(home, address, code, show).await;
     joined.map_err(|error| match error {
         JoinError::Client(ClientError::Unreachable { .. }) => {
-            cant_reach(address).hint("meh setup join, once it's there")
+            let tried = [client::read_address(address)];
+            cant_reach(&tried).hint("meh setup join, once it's there")
         }
         other => taken(other),
     })
@@ -208,10 +269,6 @@ async fn join_as_script(address: &str, code: Option<Code>, name: &str, out: Out)
             .detail("A script needs a folder of its own, for its key.")
             .hint("the same command with MEH_APP_HOME set to a new folder"));
     }
-    let no_code = || {
-        Problem::usage("a script needs a code to join with")
-            .hint("meh setup code, on your gateway, or Settings, Devices in the app")
-    };
     let code = code.ok_or_else(no_code)?;
     std::fs::create_dir_all(&folder)?;
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700))?;
@@ -384,17 +441,18 @@ fn start_service(home: &Home, out: Out) -> Result<()> {
     let started = service::start(&service::program()?, home);
     match started.map_err(|error| format!("couldn't start mehd: {error}"))? {
         service::Started::Service => {
-            out.say(format!("meh: installed as a service for {user}"));
-            out.say("meh: set to keep running after you log out");
+            out.say(format!(
+                "Installed as a service for {user}, which starts by itself"
+            ));
         }
         service::Started::UntilLogout { command } => {
-            out.say(format!("meh: installed as a service for {user}"));
+            out.say(format!("Installed as a service for {user}"));
             out.say(format!(
-                "meh: it stops when you log out. To keep it running, run: {command}"
+                "It stops when you log out. To keep it running, run: {command}"
             ));
         }
         service::Started::ByItself => {
-            out.say("meh: started. This system has no systemd, so after a restart run: meh start");
+            out.say("Started. This system has no systemd, so after a restart run: meh start");
         }
     }
     Ok(())
@@ -525,6 +583,25 @@ mod tests {
             asked.starts_with("Reset this device? It's your gateway"),
             "{asked}"
         );
+    }
+
+    #[test]
+    fn says_why_a_gateway_cant_be_reached() {
+        let at = |all: &[&str]| all.iter().map(|it| (*it).to_owned()).collect::<Vec<_>>();
+        let own = |all: &[&str]| all.iter().map(|it| it.parse().unwrap()).collect::<Vec<_>>();
+        let tailnet = at(&["100.101.2.3:7433", "192.168.1.24:7433"]);
+        let home = own(&["192.168.7.2:0", "127.0.0.1:0"]);
+        let why = why_not(&tailnet, &home, false);
+        assert!(why.contains("Install Tailscale here"), "{why}");
+        let why = why_not(&tailnet, &own(&["100.101.2.9:0"]), false);
+        assert!(why.starts_with("Both are on Tailscale"), "{why}");
+        let lan = at(&["192.168.1.24:7433"]);
+        assert!(why_not(&lan, &home, false).contains("firewall"));
+        assert!(why_not(&lan, &home, true).contains("Local Network"));
+        let named = at(&["maximus:7433"]);
+        assert!(why_not(&named, &home, false).contains("one network"));
+        let itself = at(&["127.0.0.1:7433"]);
+        assert!(why_not(&itself, &home, false).contains("only answers on its own device"));
     }
 
     struct NoTools;

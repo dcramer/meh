@@ -7,7 +7,7 @@ use crate::{
     door::{Door, Owner},
     gateway::{Gateway, http},
     install::{self, Installer},
-    link, moving, moving_out, now_ms, processes, reporting, stepping_in,
+    link, moving, moving_out, now_ms, pc, processes, reporting, stepping_in,
     store::Store,
     tools::Tools,
     trial::{self, Trial},
@@ -26,7 +26,7 @@ use meh_proto::profile::Harness;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -123,6 +123,16 @@ impl Daemon {
             ) => {
                 listen_on(gateway, &config::addresses(listen, *port), &listening).await?;
                 updates.reached_gateway();
+                let telling = desk.clone();
+                let say_who_can_reach_it = move |listen: &[IpAddr], own: &[SocketAddr]| {
+                    let is_shut_in = pc::is_shut_in(listen, own);
+                    telling.set_info(|info| {
+                        info.wsl
+                            .iter_mut()
+                            .for_each(|it| it.is_shut_in = is_shut_in);
+                    });
+                };
+                say_who_can_reach_it(listen, &config::addresses(listen, *port));
                 let (gateway, listen, port) = (gateway.clone(), listen.clone(), *port);
                 tokio::spawn(link::stay_here(gateway.clone(), desk.clone()));
                 tokio::spawn(http::drop_silent(gateway.clone()));
@@ -151,6 +161,7 @@ impl Daemon {
                     loop {
                         tokio::time::sleep(NETWORK).await;
                         let now = config::addresses(&listen, port);
+                        say_who_can_reach_it(&listen, &now);
                         let moved = listen_on(&gateway, &now, &listening).await;
                         log_error("couldn't listen on a new network", moved);
                     }

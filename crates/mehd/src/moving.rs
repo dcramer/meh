@@ -1,11 +1,11 @@
 use crate::{
-    config::{self, Before, Config, Role},
+    config::{self, Before, Config, PORTS, Role},
     desk::{Desk, Home, log_error},
     gateway::{Gateway, GatewayError},
     secrets::write_private,
 };
 use meh_link::{
-    api::{DEFAULT_PORT, Index, Lent, Moved, WorkerCommand},
+    api::{Index, Lent, Moved, WorkerCommand},
     client::{Client, ClientError, Paired, can_reach},
     keys::DeviceKey,
     pairing::Bytes,
@@ -30,7 +30,6 @@ const ASK: Duration = Duration::from_secs(5);
 const HAND: Duration = Duration::from_secs(10);
 const START: Duration = Duration::from_secs(15);
 const POINT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-const PORTS: std::ops::Range<u16> = DEFAULT_PORT..DEFAULT_PORT + 10;
 
 static AGAIN: Notify = Notify::const_new();
 
@@ -441,7 +440,7 @@ mod tests {
             });
             Role::Gateway {
                 listen: vec![],
-                port: DEFAULT_PORT,
+                port: PORTS.start,
                 from: before.clone(),
                 to: None,
             }
@@ -465,7 +464,7 @@ mod tests {
         let home = home();
         save(&home, |device| Role::Gateway {
             listen: vec![],
-            port: DEFAULT_PORT,
+            port: PORTS.start,
             from: None,
             to: Some(Box::new(paired(device, "gpu"))),
         });

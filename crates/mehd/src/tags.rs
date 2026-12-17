@@ -1,3 +1,4 @@
+use crate::pc::is_wsl;
 use std::{collections::BTreeSet, path::Path, process::Command};
 
 pub fn automatic() -> BTreeSet<String> {
@@ -18,11 +19,6 @@ pub fn automatic() -> BTreeSet<String> {
         tags.push("gpu");
     }
     tags.into_iter().map(str::to_owned).collect()
-}
-
-fn is_wsl() -> bool {
-    let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
-    kernel.to_lowercase().contains("microsoft")
 }
 
 fn has_gpu() -> bool {

@@ -81,8 +81,8 @@ A thread goes by its branch, with or without `meh/` in front: `fix-the-race`. It
 | `meh setup uninstall` | Remove meh from this device. Your threads stay unless you say otherwise. [Take it off your list](/docs/pairing/#removing-a-device) too |
 
 `meh setup gateway` and `meh setup join` take `--code K7Q4M2`, the code the app shows. If this device
-belongs to a gateway that doesn't answer any more, they ask whether to leave it. `--leave` says yes. One
-that still answers is only left with `meh setup reset`.
+belongs to a gateway that doesn't answer any more, they ask whether to leave it. `--leave` says yes. With
+`meh setup join`, `--leave` also leaves one that still answers. Otherwise, run `meh setup reset` first.
 
 ## Completions
 

@@ -1028,7 +1028,16 @@ impl Gateway {
         core.sessions.remove(&device);
         core.links.remove(&device);
         core.store.remove_worker(device)?;
-        core.index.workers.remove(&device);
+        let gone = core.index.workers.remove(&device);
+        if let Some(machine) = gone.and_then(|gone| gone.machine) {
+            let took_its_place = core.index.workers.iter();
+            let took_its_place = took_its_place
+                .filter(|(_, info)| info.machine.as_ref() == Some(&machine))
+                .map(|(id, _)| *id);
+            for id in took_its_place.collect::<Vec<_>>() {
+                core.links.remove(&id);
+            }
+        }
         core.store.remove_app(device)?;
         core.index.apps.remove(&device);
         let its = |(id, listed): (&ThreadId, &Listed)| (listed.worker == device).then_some(*id);
@@ -1910,7 +1919,7 @@ impl Drop for Watching {
 
 fn already_there(index: &Index, machine: Option<&str>) -> Option<String> {
     let machine = machine?;
-    let same = |info: &WorkerInfo| info.machine.as_deref() == Some(machine);
+    let same = |info: &WorkerInfo| info.online && info.machine.as_deref() == Some(machine);
     let (id, _) = index.workers.iter().find(|(_, info)| same(info))?;
     index
         .state

@@ -213,6 +213,16 @@ pub struct WorkerInfo {
     pub sign_outs: BTreeMap<ProfileId, String>,
     pub build: Option<Running>,
     pub clones_to: Option<String>,
+    pub wsl: Option<InWsl>,
+    pub to_stay_on: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InWsl {
+    pub pc: String,
+    pub system: String,
+    pub is_shut_in: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

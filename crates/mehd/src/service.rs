@@ -1,4 +1,7 @@
-use crate::desk::{Home, home_folder};
+use crate::{
+    desk::{Home, home_folder},
+    pc,
+};
 use std::{
     fs, io,
     os::unix::process::CommandExt,
@@ -164,9 +167,8 @@ pub fn start(program: &Path, home: &Home) -> io::Result<Started> {
             if ok(Command::new("loginctl").arg("enable-linger")) {
                 return Ok(Started::Service);
             }
-            let user = std::env::var("USER").unwrap_or_default();
             Ok(Started::UntilLogout {
-                command: format!("sudo loginctl enable-linger {user}"),
+                command: to_linger(),
             })
         }
         Manager::None => {
@@ -208,6 +210,38 @@ pub fn remove(home: &Home) -> io::Result<()> {
         let _ = run(Command::new("systemctl").args(["--user", "daemon-reload"]));
     }
     Ok(())
+}
+
+pub fn to_stay_on() -> Option<String> {
+    if cfg!(target_os = "macos") || pc::is_wsl() {
+        return None;
+    }
+    let lingers = || {
+        let asked = Command::new("loginctl")
+            .args(["show-user", &user_name(), "--property=Linger"])
+            .output();
+        asked.is_ok_and(|asked| asked.stdout.starts_with(b"Linger=yes"))
+    };
+    match manager() {
+        Manager::Launchd => None,
+        Manager::Systemd if !is_installed() || lingers() => None,
+        Manager::Systemd => Some(format!(
+            "It stops when you log out there. To keep it running, run: {}",
+            to_linger()
+        )),
+        Manager::None => Some(
+            "There's no systemd, so mehd doesn't start by itself. After each restart, run this there: meh start"
+                .to_owned(),
+        ),
+    }
+}
+
+fn user_name() -> String {
+    std::env::var("USER").unwrap_or_default()
+}
+
+fn to_linger() -> String {
+    format!("sudo loginctl enable-linger {}", user_name())
 }
 
 pub fn is_installed() -> bool {

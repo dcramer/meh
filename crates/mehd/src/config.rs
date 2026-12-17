@@ -1,4 +1,4 @@
-use crate::{desk::Home, machine, moving, secrets::write_private};
+use crate::{desk::Home, machine, moving, pc, secrets::write_private};
 use meh_link::{
     api::{DEFAULT_PORT, Index},
     client::{self, Client, ClientError, Paired},
@@ -10,14 +10,14 @@ use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsString,
     io,
-    net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
+    net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, UdpSocket},
     os::unix::fs::PermissionsExt,
     path::PathBuf,
-    process::Command,
     time::{Duration, Instant},
 };
 
 const ANSWERS: Duration = Duration::from_secs(15);
+pub const PORTS: std::ops::Range<u16> = DEFAULT_PORT..DEFAULT_PORT + 10;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Config {
@@ -102,6 +102,14 @@ fn home_from(named: Option<OsString>) -> Home {
 }
 
 impl Config {
+    pub fn own_addresses(&self) -> Vec<String> {
+        let Role::Gateway { listen, port, .. } = &self.role else {
+            return vec![];
+        };
+        let own = addresses(listen, *port);
+        own.iter().map(ToString::to_string).collect()
+    }
+
     pub fn load(home: &Home) -> io::Result<Self> {
         let path = home.0.join("meh.json");
         match std::fs::read(&path) {
@@ -115,7 +123,7 @@ impl Config {
                 let device = DeviceId::made_at(crate::now_ms());
                 let config = Self {
                     device,
-                    name: host_name(),
+                    name: pc::own_name(),
                     role: Role::default(),
                     taken: None,
                     calls_off: vec![],
@@ -185,9 +193,13 @@ impl Config {
                 return Ok(());
             }
             role => {
+                let held = match role {
+                    Role::Gateway { port, .. } => Some(*port),
+                    _ => None,
+                };
                 *role = Role::Gateway {
+                    port: held.unwrap_or_else(|| free_port(&listen)),
                     listen,
-                    port: DEFAULT_PORT,
                     from: None,
                     to: None,
                 }
@@ -255,14 +267,12 @@ impl Config {
     }
 }
 
-fn host_name() -> String {
-    let output = Command::new("hostname").output().ok();
-    let name = output.map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned());
-    let name = name.filter(|name| !name.is_empty());
-    name.map_or_else(
-        || "device".to_owned(),
-        |n| n.split('.').next().unwrap_or(&n).to_owned(),
-    )
+fn free_port(listen: &[IpAddr]) -> u16 {
+    let is_free = |port: &u16| {
+        let addresses = addresses(listen, *port);
+        addresses.iter().all(|at| TcpListener::bind(at).is_ok())
+    };
+    PORTS.into_iter().find(is_free).unwrap_or(DEFAULT_PORT)
 }
 
 pub fn addresses(listen: &[IpAddr], port: u16) -> Vec<SocketAddr> {
@@ -338,11 +348,21 @@ mod tests {
     }
 
     #[test]
+    fn a_second_gateway_on_one_network_gets_another_port() {
+        let own = [Ipv4Addr::LOCALHOST.into()];
+        let first = free_port(&own);
+        let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, first));
+        assert_ne!(free_port(&own), first);
+        drop(taken);
+    }
+
+    #[test]
     fn one_gateway_at_a_time() {
         let dir = std::env::temp_dir().join(format!("meh-config-{:x}", rand::random::<u64>()));
         let home = Home(dir.clone());
         let mut config = Config::load(&home).unwrap();
         config.become_gateway(&home, vec![]).unwrap();
+        assert!(matches!(&config.role, Role::Gateway { port, .. } if PORTS.contains(port)));
         assert_eq!(Config::load(&home).unwrap(), config);
         assert_eq!(
             std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,

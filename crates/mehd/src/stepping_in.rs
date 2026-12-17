@@ -3,12 +3,12 @@ use crate::{
     desk::Home,
     gateway::{Gateway, GatewayError},
     machine, moving,
-    moving_out::{nearest_first, refuse},
+    moving_out::{refuse, those_that_answer},
     now_ms,
 };
 use meh_link::{
     api::BecomeWorker,
-    client::{self, can_reach},
+    client,
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction},
 };
@@ -32,9 +32,12 @@ pub async fn become_worker(
     if ask.of == gateway.id() {
         return Err(refuse(format!("{own} is the gateway already")));
     }
-    let addresses = nearest_first(ask.addresses).await;
-    let nearest = addresses.get(..1).unwrap_or_default();
-    if nearest.is_empty() || !can_reach(nearest).await {
+    let home = Home(gateway.folder().to_owned());
+    let own_addresses = Config::load(&home)?.own_addresses();
+    let mut addresses = ask.addresses;
+    addresses.retain(|address| !own_addresses.contains(address));
+    let answers = those_that_answer(&addresses).await;
+    if answers.is_empty() {
         let at = addresses.join(" or ");
         return Err(refuse(format!("{own} can't reach that gateway at {at}")));
     }
@@ -46,8 +49,13 @@ pub async fn become_worker(
             "{own} is running a thread. Wait for it to finish, or stop it"
         )));
     }
-    let home = Home(gateway.folder().to_owned());
-    let joined = join(&home, &nearest[0], &ask.code, ask.of).await;
+    let mut joined = Err(refuse(format!("{own} can't reach that gateway")));
+    for address in &answers {
+        joined = join(&home, address, &ask.code, ask.of).await;
+        if joined.is_ok() {
+            break;
+        }
+    }
     if joined.is_err() {
         moving::remove(&next_key(&home));
         gateway.carry_on();

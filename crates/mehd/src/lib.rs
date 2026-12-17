@@ -26,6 +26,7 @@ pub mod names;
 pub mod npm;
 pub mod own_agents;
 pub mod panels;
+pub mod pc;
 pub mod problem;
 pub mod processes;
 pub mod proxy;

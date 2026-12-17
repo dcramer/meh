@@ -304,7 +304,7 @@ pub fn invitation(addresses: &[String], code: &str) -> String {
     format!("https://{first}/#{code}{others}")
 }
 
-fn is_on_a_tailnet(address: &str) -> bool {
+pub fn is_on_a_tailnet(address: &str) -> bool {
     let address = address.parse::<std::net::SocketAddrV4>();
     address.is_ok_and(|address| {
         let [a, b, ..] = address.ip().octets();

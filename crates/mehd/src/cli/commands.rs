@@ -272,7 +272,7 @@ pub enum Setup {
         )]
         script: Option<String>,
         #[arg(
-            help = "First leave the gateway this device belongs to, if that doesn't answer",
+            help = "First leave the gateway this device belongs to. Its threads stay on this device",
             long,
             conflicts_with = "script"
         )]

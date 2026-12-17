@@ -1,4 +1,7 @@
-use crate::desk::{Home, home_folder};
+use crate::{
+    desk::{Home, home_folder},
+    pc,
+};
 use sha2::{Digest, Sha256};
 use std::{fmt::Write, path::Path, process::Command};
 
@@ -12,7 +15,14 @@ pub fn id(home: &Home) -> Option<String> {
     } else {
         from_linux(Path::new("/etc/machine-id"))
     };
-    raw.map(|raw| disguised(&raw))
+    raw.map(|raw| disguised(&with_system(raw, pc::system())))
+}
+
+fn with_system(raw: String, system: Option<String>) -> String {
+    match system {
+        Some(system) => format!("{raw} {system}"),
+        None => raw,
+    }
 }
 
 fn from_linux(path: &Path) -> Option<String> {
@@ -54,6 +64,14 @@ mod tests {
         assert_eq!(sent.len(), 32);
         assert_ne!(sent, raw);
         assert_eq!(sent, disguised(raw));
+    }
+
+    #[test]
+    fn a_copied_wsl_system_is_a_device_of_its_own() {
+        let raw = || "0123456789abcdef0123456789abcdef".to_owned();
+        let of = |system: &str| with_system(raw(), Some(system.to_owned()));
+        assert_ne!(of("Ubuntu"), of("client-a"));
+        assert_eq!(with_system(raw(), None), raw());
     }
 
     #[test]
