@@ -191,6 +191,22 @@ pub fn can_update(index: &Index) -> Vec<DeviceId> {
     ready.map(|(id, _)| *id).collect()
 }
 
+pub fn could_be_gateway(index: &Index, gateway: DeviceId) -> Option<Vec<(DeviceId, String)>> {
+    let others = index.workers.iter().filter(|(id, _)| **id != gateway);
+    let others: Vec<_> = others
+        .filter_map(|(id, info)| Some((*id, info.online, index.state.devices.get(id)?)))
+        .collect();
+    if others.is_empty() {
+        return None;
+    }
+    let online = others.into_iter().filter(|(_, online, _)| *online);
+    let mut could: Vec<_> = online
+        .map(|(id, _, device)| (id, device.name.clone()))
+        .collect();
+    could.sort_by_key(|(_, name)| name.to_lowercase());
+    Some(could)
+}
+
 pub fn uses_github(index: &Index) -> bool {
     let mut projects = index.state.projects.values();
     projects.any(|project| {
@@ -315,6 +331,17 @@ mod tests {
         fn says(&self, id: DeviceId) -> Update {
             update(&self.index, Some(self.first), id, NOW)
         }
+    }
+
+    #[test]
+    fn only_another_device_thats_online_could_be_the_gateway() {
+        let mut bench = Bench::new();
+        let could = |bench: &Bench| could_be_gateway(&bench.index, bench.first);
+        assert_eq!(could(&bench), Some(vec![(bench.second, "linux-02".into())]));
+        bench.at(bench.second).online = false;
+        assert_eq!(could(&bench), Some(vec![]));
+        bench.index.workers.remove(&bench.second);
+        assert_eq!(could(&bench), None);
     }
 
     #[test]

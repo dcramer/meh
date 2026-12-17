@@ -27,6 +27,7 @@ use meh_proto::{id::DeviceId, profile::Harness, thread::Mark};
 use std::collections::BTreeSet;
 
 const GITHUB_SIGN_OUT: &str = "gh auth logout --hostname github.com";
+const UNINSTALL: &str = "meh setup uninstall";
 
 pub enum Check {
     Looking,
@@ -581,6 +582,50 @@ impl Shell {
         });
     }
 
+    fn confirm_move(
+        &mut self,
+        to: DeviceId,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let now = self.hub.read(cx).gateway_name();
+        self.confirm(
+            format!("Make {name} your gateway?"),
+            format!(
+                "Your clients and other devices connect to {name} instead of {now}, so it has to stay on. What {now} keeps for them moves there: settings, API keys, sign-ins and secrets. Threads stay where they are."
+            ),
+            "Make it the gateway",
+            then(move |shell, window, cx| shell.move_gateway(to, name.clone(), window, cx)),
+            window,
+            cx,
+        );
+    }
+
+    fn move_line(&self, gateway: DeviceId, at: Point<Pixels>, cx: &App) -> Option<Line> {
+        let could = devices::could_be_gateway(&self.hub.read(cx).index, gateway)?;
+        let title = "Move the gateway…";
+        if could.is_empty() {
+            let why = "No other device is online. Turn on the one it should move to.";
+            return Some(Line {
+                detail: "None online".into(),
+                off: true,
+                ..Line::new(title, move |shell, _, cx| shell.toast(why, None, cx))
+            });
+        }
+        Some(Line::new(title, move |shell, window, cx| {
+            if let [(to, name)] = &could[..] {
+                return shell.confirm_move(*to, name.clone(), window, cx);
+            }
+            let lines = could.iter().cloned().map(|(to, name)| {
+                Line::new(format!("To {name}…"), move |shell, window, cx| {
+                    shell.confirm_move(to, name.clone(), window, cx)
+                })
+            });
+            shell.show_menu(at, lines.collect(), window, cx);
+        }))
+    }
+
     fn show_device_menu(
         &mut self,
         id: DeviceId,
@@ -617,23 +662,14 @@ impl Shell {
             ));
         }
         let info = hub.index.workers.get(&id);
-        if !is_gateway && info.is_some_and(|info| info.online) {
-            let (name, now) = (name.clone(), hub.gateway_name());
-            lines.push(Line::new("Make it the gateway…", move |shell, window, cx| {
-                let making = name.clone();
-                shell.confirm(
-                    format!("Make {name} your gateway?"),
-                    format!(
-                        "Your clients and other devices connect to {name} instead of {now}, so it has to stay on. What {now} keeps for them moves there: settings, API keys, sign-ins and secrets. Threads stay where they are."
-                    ),
-                    "Make it the gateway",
-                    then(move |shell, window, cx| {
-                        shell.move_gateway(id, making.clone(), window, cx)
-                    }),
-                    window,
-                    cx,
-                );
-            }));
+        if is_gateway {
+            lines.extend(self.move_line(id, at, cx));
+        } else if info.is_some_and(|info| info.online) {
+            let name = name.clone();
+            lines.push(Line::new(
+                "Make it the gateway…",
+                move |shell, window, cx| shell.confirm_move(id, name.clone(), window, cx),
+            ));
         }
         if !is_gateway {
             let what = if own {
@@ -642,13 +678,14 @@ impl Shell {
             } else if device.kind == DeviceKind::App {
                 "It's cut off right away. You can add it again later.".to_owned()
             } else {
-                "It's cut off right away, and forgets the keys your gateway lent it. You can add it again later. Its threads stay on it, and so do its own sign-ins. To sign out there, run these on it:"
+                "It's cut off right away, and forgets the keys your gateway lent it. You can add it again later. meh stays on it, with its threads and its own sign-ins. To sign out and remove meh there too, run these on it, in this order:"
                     .to_owned()
             };
             let mut sign_outs = vec![];
             if device.kind == DeviceKind::Computer {
                 sign_outs = compose::sign_outs_on(&hub.index, id);
                 sign_outs.push(("GitHub".to_owned(), GITHUB_SIGN_OUT.to_owned()));
+                sign_outs.push(("meh".to_owned(), UNINSTALL.to_owned()));
             }
             lines.push(Line {
                 danger: true,

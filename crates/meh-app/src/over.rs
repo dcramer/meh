@@ -397,7 +397,7 @@ impl Shell {
     pub fn render_over(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let element = match self.over.as_ref()? {
             Over::List(list) => self.render_list(list, window, cx),
-            Over::Dialog(dialog) => self.render_dialog(dialog, cx),
+            Over::Dialog(dialog) => self.render_dialog(dialog, window, cx),
         };
         Some(deferred(element).with_priority(10).into_any_element())
     }
@@ -663,8 +663,14 @@ impl Shell {
             .into_any_element()
     }
 
-    fn render_dialog(&self, dialog: &Dialog, cx: &mut Context<Self>) -> AnyElement {
+    fn render_dialog(
+        &self,
+        dialog: &Dialog,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let look = look(cx);
+        let commands_height = (window.viewport_size().height - px(400.)).clamp(px(140.), px(460.));
         let box_ = ui::popup(cx)
             .id("over")
             .key_context("List")
@@ -704,7 +710,7 @@ impl Shell {
                         .flex_col()
                         .gap(px(10.))
                         .pt(px(4.))
-                        .max_h(px(360.))
+                        .max_h(commands_height)
                         .overflow_y_scroll()
                         .children(commands),
                 )
