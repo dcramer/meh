@@ -14,6 +14,7 @@ mod hub;
 mod jump;
 mod keys;
 mod large;
+mod leaving;
 mod logos;
 mod look;
 mod motion;
@@ -153,7 +154,7 @@ fn start(cx: &mut App) -> anyhow::Result<()> {
     look::apply(hub.read(cx).prefs.look, cx);
     let prefs = hub.read(cx).prefs.clone();
     cx.set_reduce_motion(prefs.system_less_motion);
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Quit, cx| leaving::quit(cx));
     cx.set_menus(menus());
     let last = hub.clone();
     cx.on_app_quit(move |cx| {

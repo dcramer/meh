@@ -333,6 +333,7 @@ mod tests {
             by_ms,
             problem: problem.map(str::to_owned),
             was_sent: false,
+            sum: String::new(),
         };
         assert!(!needs_a_word(&update(Some(5), None), true));
         assert!(!needs_a_word(&update(None, None), true));

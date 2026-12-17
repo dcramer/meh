@@ -26,7 +26,7 @@ The app is windows, linux or mac. Without one it's this computer's: on Linux in 
 that's windows, and it opens on your Windows desktop.
 
 The app also gets a mehd of this build for other devices of this computer's kind: Add device puts it
-there, and Settings > Devices updates the ones that have an older one.
+there, and the ones that have an older one get it by themselves, the gateway first.
 --release builds it the way people get it. Anything after -- goes to the app:
 ./dev run windows -- --gallery
 USAGE

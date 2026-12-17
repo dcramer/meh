@@ -1,16 +1,22 @@
 use crate::{
-    hub::{Hub, HubEvent},
+    hub::{Hub, HubEvent, Status},
+    leaving::Leaving,
     shell::Shell,
     ui::{self, Weight, sentence},
 };
 use gpui_kit::*;
 use meh_client::{
+    builds::{Builds, By},
     carried::{self, Carried},
     updater::{Prepared, Then, UpdateError, Updater},
 };
-use meh_link::release::{LOOK, Version};
+use meh_link::{
+    client::ClientError,
+    release::{LOOK, Version},
+};
 use meh_proto::id::DeviceId;
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
+use tokio::sync::mpsc::unbounded_channel;
 
 const DOWNLOAD: &str = "https://meh.tools";
 
@@ -31,8 +37,7 @@ pub struct AppUpdates {
     pub standing: Standing,
     pub carried: Vec<Carried>,
     pub knows_carried: bool,
-    pub sending: BTreeSet<DeviceId>,
-    pub wants: BTreeSet<DeviceId>,
+    pub builds: Builds,
     prepared: Option<Prepared>,
     work: Option<Task<()>>,
 }
@@ -49,8 +54,7 @@ impl AppUpdates {
             standing,
             carried: vec![],
             knows_carried: false,
-            sending: BTreeSet::new(),
-            wants: BTreeSet::new(),
+            builds: Builds::default(),
             prepared: None,
             work: None,
         }
@@ -66,10 +70,80 @@ impl Hub {
                 hub.updates.carried = carried;
                 hub.updates.knows_carried = true;
                 hub.prove_carried(cx);
+                hub.send_builds(cx);
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    pub fn update_from_here(
+        &mut self,
+        to: impl IntoIterator<Item = DeviceId>,
+        cx: &mut Context<Self>,
+    ) {
+        self.updates.builds.ask(to);
+        self.send_builds(cx);
+        cx.notify();
+    }
+
+    pub fn send_builds(&mut self, cx: &mut Context<Self>) {
+        let is_ready = self.status == Status::Online && self.leaving.is_none();
+        let Some(link) = self.link.clone().filter(|_| is_ready) else {
+            return;
+        };
+        let gateway = link.paired().gateway;
+        let AppUpdates {
+            builds, carried, ..
+        } = &mut self.updates;
+        let now = meh_client::now_ms();
+        builds.look(&self.index, Some(gateway), carried, now);
+        for (id, carried) in builds.next(&self.index, Some(gateway), carried) {
+            let version = carried.build.version.clone();
+            tracing::info!(%id, version, "sending a device its new mehd");
+            let (tells, mut told) = unbounded_channel();
+            let sent = link.send_build(id, carried, move |percent| {
+                let _ = tells.send(percent);
+            });
+            cx.spawn(async move |hub, cx| {
+                while let Some(percent) = told.recv().await {
+                    let _ = hub.update(cx, |hub, cx| {
+                        if hub.updates.builds.has_taken(id, percent) {
+                            cx.notify();
+                        }
+                    });
+                }
+                let sent = sent.await;
+                let _ = hub.update(cx, |hub, cx| {
+                    hub.build_ended(id, gateway == id, sent.err(), cx);
+                });
+            })
+            .detach();
+        }
+    }
+
+    fn build_ended(
+        &mut self,
+        id: DeviceId,
+        is_gateway: bool,
+        error: Option<ClientError>,
+        cx: &mut Context<Self>,
+    ) {
+        let now = meh_client::now_ms();
+        let builds = &mut self.updates.builds;
+        let by = builds.ended(id, error.is_none(), is_gateway, now);
+        if let Some(error) = error {
+            tracing::warn!("exception.message" = %error, %id, "couldn't send a device its new mehd");
+            if by == Some(By::You) {
+                let name = self.device_name(id);
+                cx.emit(HubEvent::Problem(format!(
+                    "Couldn't update {name}: {error}."
+                )));
+            }
+        }
+        self.leave_if_done(cx);
+        self.send_builds(cx);
+        cx.notify();
     }
 
     fn prove_carried(&self, cx: &mut Context<Self>) {
@@ -81,6 +155,7 @@ impl Hub {
             let proof = network.spawn(async move { updater.proof().await }).await;
             let _ = hub.update(cx, |hub, cx| {
                 carried::prove(&mut hub.updates.carried, proof.ok().flatten().as_ref());
+                hub.send_builds(cx);
                 cx.notify();
             });
         })
@@ -278,7 +353,9 @@ impl Shell {
             ui::button("app-update", name, weight, cx).on_click(cx.listener(
                 move |shell, _, _, cx| match standing {
                     Standing::ByHand(..) => cx.open_url(DOWNLOAD),
-                    Standing::Ready(_) => shell.hub.update(cx, Hub::restart_to_update),
+                    Standing::Ready(_) => shell.hub.update(cx, |hub, cx| {
+                        hub.leave(Leaving::RestartToUpdate, cx);
+                    }),
                     _ => shell.hub.update(cx, Hub::update_app),
                 },
             ))

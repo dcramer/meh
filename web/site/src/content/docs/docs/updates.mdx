@@ -11,7 +11,7 @@ import Steps from "../../../drawings/Steps.astro";
 | | Looks for a new version | Changes over |
 | --- | --- | --- |
 | **The app** | When it starts, then every 6 hours | When you restart or quit it |
-| **mehd on the gateway** | Every 6 hours | Once no turn is running there |
+| **mehd on the gateway** | Every 6 hours, or when an app connects that comes with a newer one | Once no turn is running there |
 | **mehd on workers** | They follow the gateway | The same, on each |
 | **Agents** | Once a day, on each device | Once no turn is running on that agent |
 
@@ -28,6 +28,11 @@ Your agents depend on mehd, so it takes its time.
     ["Passed on", "Only then do workers take it"],
   ]}
 />
+
+**The app brings one too.** Each app comes with a mehd, and sends it to every device that has an older one: the gateway
+first, the others once it runs there. If you close the app while it's sending, it shows how far it is and closes when
+that's done, or right away if you choose **Close anyway**. A device that didn't get all of it keeps what it has, and gets
+it the next time the app is open.
 
 After a day it stops whatever is still running. The app warns you an hour before, and the threads
 [pick up by themselves](/docs/threads/#when-a-turn-is-cut-off) once mehd is back.
@@ -70,8 +75,9 @@ In **Settings > Devices**, a device shows an icon when there's something to say.
 The versions are on each device's own page. Turn off **Update automatically** to decide each time, or use
 [`meh update`](/docs/command/#running-a-device).
 
-- **A device that can't reach meh.tools** can take the mehd that came with your app. It has the same arrow. If
-  several need it, **Update all** does the gateway first, then the others.
+- **A device that can't reach meh.tools** gets the mehd that came with your app. If you turned off **Update
+  automatically**, it has the same arrow. If several need it, **Update all** does the gateway first, then the others.
 - **A closed network** can have a mirror. Put its address in `MEH_RELEASES`, for the app and for mehd's service: on
   Linux with `systemctl --user edit mehd`. Agents still come from their makers.
-- **A build of your own** never updates by itself.
+- **A build of your own** doesn't look for updates, but takes any newer one from an app you built. An app with another
+  build of the same number sends it once, when it first sees the device. One that went back isn't sent again.

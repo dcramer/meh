@@ -195,6 +195,7 @@ mod tests {
                 by_ms,
                 problem: None,
                 was_sent: false,
+                sum: String::new(),
             });
         };
         due(&mut bench, Some(NOW + SOON_MS + 1));

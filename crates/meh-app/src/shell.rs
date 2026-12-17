@@ -5,7 +5,7 @@ use crate::{
     decode,
     escape::Escape,
     hub::{Hub, HubEvent, Status, hub},
-    logos,
+    leaving, logos,
     look::{SLAB, look},
     motion::{News, pace},
     names,
@@ -230,6 +230,7 @@ impl Shell {
                 shell.keep(cx, |kept| kept.bounds = Some(bounds));
             }));
         }
+        window.on_window_should_close(cx, |_, cx| leaving::may_close(cx));
         let (page, page_failed) =
             match page::Page::new(window, cx) {
                 Ok(page) => {
@@ -408,7 +409,7 @@ impl Shell {
         }
         self.read_open(window, cx);
         self.settle(window, cx);
-        self.send_wanted(window, cx);
+        self.show_leaving(window, cx);
         self.complete_start(window, cx);
         self.tell_page_names(cx);
         self.side_changed(window, cx);
@@ -693,6 +694,7 @@ impl Shell {
             None => return self.point_main(window, cx),
             Some(Over::List(list)) => list.field.clone(),
             Some(Over::Dialog(dialog)) => dialog.field.clone(),
+            Some(Over::Leaving { .. }) => None,
         };
         match field {
             Some(field) => field.update(cx, |field, cx| field.focus(window, cx)),
@@ -1658,7 +1660,11 @@ impl Render for Shell {
                 shell.toggle_terminal(window, cx)
             }))
             .on_action(cx.listener(|shell, _: &ShowKeys, window, cx| shell.show_keys(window, cx)))
-            .on_action(cx.listener(|_, _: &CloseWindow, window, _| window.remove_window()))
+            .on_action(cx.listener(|_, _: &CloseWindow, window, cx| {
+                if leaving::may_close(cx) {
+                    window.remove_window();
+                }
+            }))
             .on_action(
                 cx.listener(|shell, _: &Dismiss, window, cx| shell.escape("window", window, cx)),
             )

@@ -288,6 +288,8 @@ pub struct NewVersion {
     pub problem: Option<String>,
     #[serde(default)]
     pub was_sent: bool,
+    #[serde(default)]
+    pub sum: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -1,4 +1,4 @@
-use crate::{look, setup::Pick, tunnel::Tunnels, updates::AppUpdates};
+use crate::{leaving::Leaving, look, setup::Pick, tunnel::Tunnels, updates::AppUpdates};
 use gpui_kit::*;
 use meh_client::sidebar::State;
 use meh_client::{
@@ -50,6 +50,7 @@ pub struct Hub {
     pub status: Status,
     pub tunnels: Tunnels,
     pub updates: AppUpdates,
+    pub leaving: Option<Leaving>,
     pub starting: bool,
     pub start_failed: Option<String>,
     pub hosted_here: bool,
@@ -96,6 +97,7 @@ impl Hub {
             status: Status::Connecting,
             tunnels,
             updates,
+            leaving: None,
             starting: false,
             start_failed: None,
             hosted_here: false,
@@ -328,6 +330,7 @@ impl Hub {
                 }
                 self.learn_addresses(cx);
                 self.clear_answered(cx);
+                self.send_builds(cx);
             }
             Told::Offline(_) if self.starting => {}
             Told::Offline(why) => {

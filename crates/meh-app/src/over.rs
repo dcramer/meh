@@ -1,5 +1,7 @@
 use crate::{
-    chips, keys,
+    chips,
+    hub::Hub,
+    keys,
     look::look,
     motion,
     names::{self, Named as _},
@@ -173,6 +175,7 @@ enum Other {
 pub enum Over {
     List(List),
     Dialog(Dialog),
+    Leaving { opened: usize },
 }
 
 pub struct Toast {
@@ -412,7 +415,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn next_opened(&mut self) -> usize {
+    pub fn next_opened(&mut self) -> usize {
         self.opened += 1;
         self.opened
     }
@@ -517,7 +520,10 @@ impl Shell {
     }
 
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.over.take().is_some() {
+        if let Some(over) = self.over.take() {
+            if matches!(over, Over::Leaving { .. }) {
+                self.hub.update(cx, Hub::stay);
+            }
             self.focus_main(window, cx);
             cx.notify();
         } else if let Some(large) = self.side.large.as_mut().filter(|large| large.wide) {
@@ -620,6 +626,7 @@ impl Shell {
                     self.agree(window, cx);
                 }
             }
+            Some(Over::Leaving { .. }) => cx.propagate(),
             None => {}
         }
     }
@@ -656,6 +663,7 @@ impl Shell {
                     .into_any_element()
             }
             Over::Dialog(dialog) => self.render_dialog(dialog, window, cx),
+            Over::Leaving { opened } => self.render_leaving(*opened, cx)?,
         };
         Some(deferred(element).with_priority(10).into_any_element())
     }
@@ -1160,7 +1168,7 @@ fn key_lines() -> Vec<Line> {
     keys::shortcuts().into_iter().map(line).collect()
 }
 
-fn centred(top: Pixels, child: impl IntoElement) -> Div {
+pub fn centred(top: Pixels, child: impl IntoElement) -> Div {
     div()
         .absolute()
         .top(top)
