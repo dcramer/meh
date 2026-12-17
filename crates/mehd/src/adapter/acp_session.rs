@@ -544,6 +544,14 @@ impl Agent for Antigravity {
         Box::pin(async { self.session.interrupt().map_err(|e| e.to_string()) })
     }
 
+    fn close(&self) -> Reply<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
+        super::runs_nothing_in_the_background()
+    }
+
     fn answer(&self, _: QuestionId, _: &str) -> std::result::Result<(), String> {
         Err("that question was already answered or withdrawn".to_owned())
     }

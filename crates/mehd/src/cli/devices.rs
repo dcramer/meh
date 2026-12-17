@@ -98,7 +98,7 @@ pub async fn run(what: Option<Device>, out: Out) -> Result<()> {
 
 pub fn running(reach: &Reach, id: DeviceId) -> usize {
     let all = reach.index.threads.values();
-    all.filter(|it| it.worker == id && it.summary.running)
+    all.filter(|it| it.worker == id && it.summary.is_busy())
         .count()
 }
 

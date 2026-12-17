@@ -74,6 +74,7 @@ export type Call =
   | { call: "removeMessage"; message: Id }
   | { call: "stopAndSend" }
   | { call: "cancelWait"; wait: Id }
+  | { call: "stopTask"; task: string }
   | { call: "broke"; kind: string; error: string; stack: string }
   | { call: "state"; text: string }
   | { call: "system"; lessMotion: boolean }

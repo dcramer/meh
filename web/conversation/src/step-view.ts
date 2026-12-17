@@ -152,7 +152,7 @@ const LINES_AT_FIRST = 20;
 function drawDetails(step: PlacedStep, context: ViewContext): HTMLElement {
   const { send } = context;
   const code = words.exitCode(step);
-  const text = words.output(step).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/^Exit code \d+\n?/, code === null ? "$&" : "").trimEnd();
+  const text = words.withoutColours(words.output(step)).replace(/^Exit code \d+\n?/, code === null ? "$&" : "").trimEnd();
   const values = (step.result ?? []).flatMap((block) => (block.type === "structured" ? [drawValue(block.value)] : []));
   const files = (step.files ?? []).map((file, _, all) => {
     const open = el("button", { class: "link", title: file.path, onclick: () => send({ call: "openPanel", name: "changes", detail: file.path }) }, "Open changes");

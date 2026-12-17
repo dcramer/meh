@@ -242,7 +242,11 @@ async fn linked(app: &Client, computers: &[&Computer]) -> Index {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     };
-    let index = timeout(Duration::from_secs(30), all).await;
+    let waits_for_the_other_gateway = Duration::from_secs(15);
+    let slowest_retry = Duration::from_secs(30);
+    let spare = Duration::from_secs(15);
+    let longest = waits_for_the_other_gateway + slowest_retry + spare;
+    let index = timeout(longest, all).await;
     index.unwrap_or_else(|_| {
         let logs: Vec<_> = computers.iter().map(|computer| computer.log()).collect();
         panic!("not everyone connected: {logs:#?}")

@@ -2,6 +2,7 @@ use meh_link::release::Version;
 use meh_proto::profile::Harness;
 
 pub const TAKES_SERVERS_ON_STDIN: Version = Version::new(2, 1, 326);
+pub const TAKES_SETTINGS_ON_STDIN: Version = Version::new(2, 1, 327);
 const ONE_PROCESS_LEAVES_ANOTHERS_THREADS_ALONE: Version = Version::new(1, 5, 28);
 
 struct Needs {

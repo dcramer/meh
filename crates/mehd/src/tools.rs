@@ -8,8 +8,8 @@ use crate::{
     new_thread, now_ms,
     problem::{self, Exit, Problem},
     proxy::Refusal,
-    traced, words,
-    words::say,
+    traced,
+    words::{self, say},
 };
 use definitions::definitions;
 use meh_link::{
@@ -93,6 +93,7 @@ pub fn state(summary: &Summary) -> &'static str {
         Mark::Idle | Mark::Failed | Mark::Done if summary.due => "about to start",
         Mark::NeedsYou if summary.sign_in.is_some() => "held until the person signs in again",
         Mark::NeedsYou => "waiting for the person",
+        Mark::Running if !summary.running => "running something in the background",
         Mark::Running => "running",
         Mark::Failed => "failed",
         Mark::Paused => "paused until its usage limit resets",
@@ -560,7 +561,7 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
     let going = all
         .values()
         .filter(|child| child.summary.parent == Some(parent))
-        .filter(|child| child.summary.running || child.summary.due);
+        .filter(|child| child.summary.is_busy() || child.summary.due);
     if going.count() >= MOST_AT_ONCE {
         let why = format!("you already have {MOST_AT_ONCE} threads running, the most there can be");
         return Err(Problem::refused(why).hint("wait, for one of them"));

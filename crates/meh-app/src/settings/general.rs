@@ -1,7 +1,7 @@
 use crate::{
-    about::CHANGELOG,
     names,
     rows::{Head, Row, section, segment, segments},
+    settings::about::CHANGELOG,
     shell::{At, Shell},
     ui::{self, Weight, sentence},
 };

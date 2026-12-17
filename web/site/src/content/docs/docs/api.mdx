@@ -140,7 +140,7 @@ from 1 with no gaps, so ask again with `after` set to the last `seq` you have. Y
 | `type` | Means |
 | --- | --- |
 | `event` | `event`: the next one, in order, with none missing |
-| `live` | `live`: text as it's written. It isn't kept: the whole message comes as an event |
+| `live` | `live`: text as it's written, and the latest output of what runs in the background. It isn't kept: a whole message comes as an event |
 | `caught_up` | You have everything so far |
 | `offline` | The device is offline. The stream stays open, and still has no gaps after |
 | `gone` | The thread was deleted |
@@ -158,12 +158,13 @@ A blob never changes. Agents make them, so never trust one as a page of your own
 | --- | --- | --- |
 | `send` | `content` | A message. If the agent is working, it gets it on the way |
 | `edit`, `remove` | `message`, and `content` to edit | Change or take back a message the agent hasn't got yet |
-| `interrupt` | | Stop this turn |
+| `interrupt` | | Stop this turn or, between turns, what runs in the background |
 | `answer` | `question`, `answer` | Answer what it asked |
 | `choose` | `choice` | Change model or effort, from the next turn |
 | `rename` | `title` | |
 | `dont_resume` | | Stay paused when the limit is over, until someone sends a message |
 | `cancel_wait` | `wait` | Stop waiting for something |
+| `stop_task` | `task` | Stop one thing that runs in the background |
 | `pin` | `pinned` | |
 | `archive`, `restore` | | |
 | `keep` | | Don't ask about archiving it for a week |

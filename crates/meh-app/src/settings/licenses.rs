@@ -1,8 +1,8 @@
 use crate::{
     Confirm, Down, Up,
-    about::LICENSES,
     look::look,
     names::{self, Named as _},
+    settings::about::LICENSES,
     shell::{At, Shell},
     ui::{self, Lit as _, heading},
 };

@@ -82,6 +82,20 @@ impl Account {
         }
     }
 
+    pub fn way_name(way: &str) -> String {
+        let name = match way {
+            "bedrock" => "Amazon Bedrock",
+            "vertex" => "Google Cloud",
+            "foundry" => "Microsoft Foundry",
+            "anthropicAws" => "Claude Platform on AWS",
+            "gateway" => "your organization's gateway",
+            "/login managed key" => "Anthropic Console",
+            "apiKey" => "Codex's own API key",
+            variable => return format!("{variable} on the device"),
+        };
+        name.to_owned()
+    }
+
     pub fn pays_per_use(&self) -> bool {
         match self {
             Self::ApiKey { .. } | Self::AgentPlatform { .. } => true,

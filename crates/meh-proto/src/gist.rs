@@ -43,7 +43,7 @@ pub fn said(content: &[Block]) -> Option<String> {
     content.iter().rev().find_map(text).map(|one| short(&one))
 }
 
-pub fn error(text: &str) -> Option<String> {
+pub fn line(text: &str) -> Option<String> {
     let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
     Some(short(line))
 }

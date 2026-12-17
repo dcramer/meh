@@ -10,10 +10,11 @@ use super::{
     sessions,
 };
 use crate::{
-    agent_versions,
     door::Door,
-    install::{self, Installer, Program},
-    own_agents::{Own, how_to_update, program_name},
+    install::{
+        self, Installer, Program, agent_versions,
+        own_agents::{Own, how_to_update, program_name},
+    },
     processes::Environment,
     rpc::{Incoming, Peer, RpcError},
 };
@@ -99,6 +100,14 @@ impl Agent for Started {
 
     fn interrupt(&self) -> Reply<'_, ()> {
         self.agent.interrupt()
+    }
+
+    fn close(&self) -> Reply<'_, ()> {
+        self.agent.close()
+    }
+
+    fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()> {
+        self.agent.stop_task(task)
     }
 
     fn answer(&self, question: QuestionId, answer: &str) -> Result<(), String> {
@@ -295,8 +304,7 @@ impl Agents {
                         INSTRUCTIONS,
                         &self.door.program,
                     )
-                    .await
-                    .map_err(|e| e.to_string())?;
+                    .await?;
                 (Box::new(claude), outputs)
             }
             Harness::Codex => {

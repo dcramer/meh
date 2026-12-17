@@ -47,6 +47,15 @@ pub fn span(ms: u64) -> String {
     }
 }
 
+pub fn lasted(ms: u64) -> String {
+    match ms {
+        _ if ms < MINUTE => "<1m".into(),
+        _ if ms < HOUR => format!("{}m", ms / MINUTE),
+        _ if ms < DAY => format!("{}h {:02}m", ms / HOUR, ms % HOUR / MINUTE),
+        _ => format!("{}d {}h", ms / DAY, ms % DAY / HOUR),
+    }
+}
+
 pub fn bytes(n: u64) -> String {
     let (mut size, mut unit) = (n as f64, "bytes");
     for next in ["KB", "MB", "GB", "TB"] {
@@ -97,7 +106,7 @@ pub fn account(harness: Harness, account: &Account) -> String {
         Account::AgentPlatform { project, location } => {
             format!("Agent Platform, {project} in {location}")
         }
-        Account::OnDevice { way } => way_name(way),
+        Account::OnDevice { way } => Account::way_name(way),
         Account::ApiKey { organization, ends } => {
             let key = if ends.is_empty() {
                 "API key".into()
@@ -119,23 +128,9 @@ pub fn signed_in(harness: Harness, found: &Account) -> String {
         Account::Subscription { email: None, .. } if harness == Harness::Antigravity => {
             "Signed in with Google".to_owned()
         }
-        Account::OnDevice { way } => format!("Uses {}", way_name(way)),
+        Account::OnDevice { way } => format!("Uses {}", Account::way_name(way)),
         other => format!("Signed in as {}", account(harness, other)),
     }
-}
-
-fn way_name(way: &str) -> String {
-    let name = match way {
-        "bedrock" => "Amazon Bedrock",
-        "vertex" => "Google Cloud",
-        "foundry" => "Microsoft Foundry",
-        "anthropicAws" => "Claude Platform on AWS",
-        "gateway" => "your organization's gateway",
-        "/login managed key" => "Anthropic Console",
-        "apiKey" => "Codex's own API key",
-        variable => return format!("{variable} on the device"),
-    };
-    name.to_owned()
 }
 
 fn plan_name(plan: &str) -> String {

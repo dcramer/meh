@@ -138,8 +138,16 @@ pub fn turning(icon: Svg, id: impl Into<ElementId>, look: &Look) -> AnyElement {
         .into_any_element()
 }
 
+pub fn background_mark(look: &Look) -> AnyElement {
+    icon("activity")
+        .size(px(13.))
+        .text_color(look.running)
+        .into_any_element()
+}
+
 pub fn live_mark(
     mark: Mark,
+    only_in_background: bool,
     id: impl Into<SharedString>,
     news: &News,
     look: &Look,
@@ -163,6 +171,7 @@ pub fn live_mark(
         Some(news) if !name.is_empty() => {
             motion::pop(icon(name).size(px(13.)).text_color(colour), news, cx)
         }
+        _ if only_in_background => background_mark(look),
         _ => self::mark(mark, id, look),
     }
 }

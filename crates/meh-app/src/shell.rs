@@ -1,10 +1,8 @@
 use crate::{
     Back, CloseWindow, Confirm, Dismiss, Down, Forward, GoIn, GoOut, Jump, NewThread, NextThread,
     NextWaiting, OpenSettings, Pick, PreviousThread, ShowKeys, ToggleSidebar, ToggleTerminal, Up,
-    add_device::Added,
     composer::Composer,
     decode,
-    first_run::own_name,
     hub::{Hub, HubEvent, Status, hub},
     look::{SLAB, look},
     motion::{News, pace},
@@ -15,7 +13,7 @@ use crate::{
     peek::Peek,
     places::Places,
     settings::Fields,
-    setup::{Settling, Setup},
+    setup::{Settling, Setup, add_device::Added, first_run::own_name},
     tips::Tips,
     ui::{self, Holes, Spots, Weight, heading, sentence},
 };
@@ -707,6 +705,9 @@ impl Shell {
             Said::StopAndSend => self.tell(thread, ThreadCommand::Interrupt, cx),
             Said::CancelWait { wait } => {
                 self.tell(thread, ThreadCommand::CancelWait { wait: *wait }, cx)
+            }
+            Said::StopTask { task } => {
+                self.tell(thread, ThreadCommand::StopTask { task: task.clone() }, cx)
             }
             Said::Broke { kind, error, stack } => tracing::error!(
                 "exception.type" = kind,

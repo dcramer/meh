@@ -493,6 +493,14 @@ impl Agent for Codex {
         Box::pin(async { self.session.interrupt().await.map_err(|e| e.to_string()) })
     }
 
+    fn close(&self) -> Reply<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
+        super::runs_nothing_in_the_background()
+    }
+
     fn answer(&self, question: QuestionId, answer: &str) -> std::result::Result<(), String> {
         self.session
             .answer(question, answer)

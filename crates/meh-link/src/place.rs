@@ -205,7 +205,7 @@ pub fn pick(
         index
             .threads
             .values()
-            .filter(|listed| listed.worker == worker && listed.summary.running)
+            .filter(|listed| listed.worker == worker && listed.summary.is_busy())
             .count()
     };
     let best = left.into_iter().min_by_key(|id| {
@@ -240,7 +240,7 @@ pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
             let info = &index.workers[&id];
             let ready = info.profiles.iter();
             let ready = ready.filter(|its| allows(&index.state, project, **its));
-            let running = |l: &&crate::api::Listed| l.worker == id && l.summary.running;
+            let running = |l: &&crate::api::Listed| l.worker == id && l.summary.is_busy();
             Computer {
                 id,
                 name: index.state.devices[&id].name.clone(),

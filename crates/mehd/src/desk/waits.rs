@@ -296,6 +296,7 @@ async fn changed(updates: &mut Receiver<Update>) -> bool {
                 | EventKind::Archived { .. }
                 | EventKind::PrChanged { .. }
                 | EventKind::WaitOver { .. }
+                | EventKind::Background { .. }
                 | EventKind::Waiting(_) => return true,
                 _ => {}
             },

@@ -1,8 +1,10 @@
 use crate::{
-    first_run::{answer, group},
     names::Named as _,
     rows::Row,
-    setup::{Setup, Step},
+    setup::{
+        Setup, Step,
+        first_run::{answer, group},
+    },
     shell::Shell,
     ui::{self, Weight, busy, field, text},
 };

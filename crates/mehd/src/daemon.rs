@@ -1,20 +1,23 @@
 use crate::{
     adapter::{acp_session, agents::Agents},
-    agent_versions::oldest,
     config::{Config, Hosted, Role},
     desk::Desk,
     doctor,
     door::{Door, Owner},
     gateway::{Gateway, http},
     home::Home,
-    install::{self, Installer},
-    link, log_error, moving, moving_out, now_ms,
+    install::{self, Installer, agent_versions::oldest},
+    link, log_error,
+    moving::{self, moving_out, stepping_in},
+    now_ms,
     panics::{self, keep},
-    pc, ports, processes, reporting, stepping_in,
+    pc, ports, processes, reporting,
     store::Store,
     tools::Tools,
-    trial::{self, Trial},
-    update::{Ready, Updates},
+    update::{
+        Ready, Updates,
+        trial::{self, Trial},
+    },
     worker::Worker,
 };
 use meh_link::{
@@ -513,7 +516,7 @@ fn owner(
                     "linked": desk.is_linked(),
                     "agents": desk.info(),
                     "running": desk.worker().all().map_err(|error| error.to_string())?
-                        .values().filter(|(_, summary)| summary.running).count(),
+                        .values().filter(|(_, summary)| summary.is_busy()).count(),
                 })),
                 "accounts" => Ok(json!(desk.look_for_accounts().await)),
                 "token" => {

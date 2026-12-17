@@ -1,8 +1,10 @@
 use crate::{
-    add_device::{Failed, LATE_WORDS, Next, View, steps},
     look::look,
     names,
-    setup::{Setup, Step},
+    setup::{
+        Setup, Step,
+        add_device::{Failed, LATE_WORDS, Next, View, steps},
+    },
     shell::{At, Shell},
     ui::{self, Weight, mono, sentence, text, trouble_line},
 };

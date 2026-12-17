@@ -1,10 +1,11 @@
-use super::{Capabilities, Output};
+use super::{Capabilities, Output, background::Job};
 use meh_proto::{
     content::{Block, Data},
     event::{
         BackgroundTask, EventKind, FileChange, Live, PlanItem, PlanStatus, Step, StepKind,
         StepStatus, TurnEnd, Usage,
     },
+    gist,
     id::MessageId,
     quota::Reading,
 };
@@ -37,6 +38,9 @@ pub struct Translator {
     full: Option<(String, u64)>,
     signed_out: bool,
     background: Vec<BackgroundTask>,
+    jobs: Vec<Job>,
+    has_asked: bool,
+    just_ended: bool,
 }
 
 impl Translator {
@@ -54,6 +58,9 @@ impl Translator {
             full: None,
             signed_out: false,
             background: vec![],
+            jobs: vec![],
+            has_asked: false,
+            just_ended: false,
         }
     }
 
@@ -72,7 +79,31 @@ impl Translator {
         vec![Output::Event(EventKind::TurnStarted)]
     }
 
+    pub fn jobs(&self) -> Vec<Job> {
+        let runs = |job: &&Job| self.background.iter().any(|task| task.id == job.task);
+        self.jobs.iter().filter(runs).cloned().collect()
+    }
+
+    pub fn may_go_on(&self) -> bool {
+        self.just_ended
+    }
+
+    pub fn did_not_go_on(&mut self) -> Vec<Output> {
+        if !std::mem::take(&mut self.just_ended) {
+            return vec![];
+        }
+        vec![Output::Event(EventKind::Background { tasks: vec![] })]
+    }
+
     pub fn message(&mut self, message: &Value, now_ms: u64) -> Vec<Output> {
+        let mut out = self.read(message, now_ms);
+        if self.in_turn {
+            out.extend(self.did_not_go_on());
+        }
+        out
+    }
+
+    fn read(&mut self, message: &Value, now_ms: u64) -> Vec<Output> {
         let helper = message["parent_tool_use_id"].as_str();
         match message["type"].as_str() {
             Some("stream_event") if helper.is_none() => self.live(&message["event"], now_ms),
@@ -82,7 +113,7 @@ impl Translator {
             }
             Some("assistant") => {
                 let mut out = if helper.is_none() {
-                    self.begin()
+                    self.asks()
                 } else {
                     vec![]
                 };
@@ -99,6 +130,7 @@ impl Translator {
                 self.plan().into_iter().collect()
             }
             Some("user") => {
+                self.jobs.extend(self.left_running(message));
                 let blocks = message["message"]["content"]
                     .as_array()
                     .into_iter()
@@ -106,6 +138,11 @@ impl Translator {
                 blocks
                     .filter_map(|b| self.step_done(b, &message["tool_use_result"]))
                     .collect()
+            }
+            Some("system")
+                if message["subtype"] == "status" && message["status"] == "requesting" =>
+            {
+                self.asks()
             }
             Some("system") if message["subtype"] == "compact_boundary" => {
                 vec![Output::Event(EventKind::Compacted)]
@@ -118,9 +155,29 @@ impl Translator {
                 vec![Output::Live(Live::Trouble { text })]
             }
             Some("rate_limit_event") => self.limits(&message["rate_limit_info"], now_ms),
+            Some("result") if self.only_heard_what_ended(message) => vec![],
             Some("result") => self.turn_finished(message, now_ms),
             _ => vec![],
         }
+    }
+
+    fn asks(&mut self) -> Vec<Output> {
+        self.has_asked = true;
+        self.begin()
+    }
+
+    fn only_heard_what_ended(&self, result: &Value) -> bool {
+        !self.has_asked && result["origin"]["kind"] == "task-notification"
+    }
+
+    fn left_running(&self, message: &Value) -> Option<Job> {
+        let left = &message["tool_use_result"];
+        let id = message["message"]["content"][0]["tool_use_id"].as_str()?;
+        Some(Job {
+            task: left["backgroundTaskId"].as_str()?.to_owned(),
+            command: self.steps.get(id)?.subject.clone(),
+            output: left["backgroundOutputPath"].as_str()?.into(),
+        })
     }
 
     fn background(&mut self, tasks: &Value) -> Vec<Output> {
@@ -132,7 +189,9 @@ impl Translator {
             .filter_map(|task| {
                 Some(BackgroundTask {
                     id: task["task_id"].as_str()?.to_owned(),
-                    subject: task["description"].as_str().unwrap_or_default().to_owned(),
+                    subject: gist::line(task["description"].as_str().unwrap_or_default())
+                        .unwrap_or_else(|| "something".to_owned()),
+                    since_ms: None,
                 })
             })
             .collect();
@@ -140,6 +199,11 @@ impl Translator {
             return vec![];
         }
         self.background.clone_from(&tasks);
+        self.jobs = self.jobs();
+        self.just_ended = tasks.is_empty() && !self.in_turn;
+        if self.just_ended {
+            return vec![];
+        }
         vec![Output::Event(EventKind::Background { tasks })]
     }
 
@@ -379,8 +443,9 @@ impl Translator {
         let usage = since(total, self.total);
         self.total = total;
         self.in_turn = false;
+        self.has_asked = false;
         self.writing = None;
-        self.steps.clear();
+        self.steps.retain(|_, step| step.helper.is_some());
         self.planning.clear();
 
         let full = self.full.take().filter(|(_, at)| *at > now_ms);
@@ -710,6 +775,7 @@ mod tests {
         let running = BackgroundTask {
             id: "b1".into(),
             subject: "Run the tests".into(),
+            since_ms: None,
         };
         assert_eq!(
             events(claude.message(&changed(json!([tests, watcher])), NOW)),
@@ -718,10 +784,149 @@ mod tests {
             }]
         );
         assert_eq!(claude.message(&changed(json!([tests])), NOW), []);
+        claude.message(&asking(), NOW);
         assert_eq!(
             events(claude.message(&changed(json!([watcher])), NOW)),
             [EventKind::Background { tasks: vec![] }]
         );
+    }
+
+    #[test]
+    fn knows_where_a_command_it_left_running_writes_until_that_ends() {
+        let mut claude = Translator::new("/work");
+        let command = json!({"type": "tool_use", "id": "t1", "name": "Bash",
+            "input": {"command": "./dev test", "run_in_background": true}});
+        claude.message(
+            &json!({"type": "assistant", "message": {"content": [command]}}),
+            NOW,
+        );
+        claude.message(&runs(&["b1", "helper"]), NOW);
+        let result = json!({"type": "tool_result", "tool_use_id": "t1", "content": "It runs."});
+        claude.message(
+            &json!({"type": "user", "message": {"content": [result]}, "tool_use_result":
+                {"backgroundTaskId": "b1", "backgroundOutputPath": "/tmp/b1.output"}}),
+            NOW,
+        );
+        let tests = Job {
+            task: "b1".into(),
+            command: "./dev test".into(),
+            output: "/tmp/b1.output".into(),
+        };
+        assert_eq!(claude.jobs(), [tests]);
+        claude.message(&runs(&["helper"]), NOW);
+        assert_eq!(claude.jobs(), []);
+    }
+
+    fn asking() -> Value {
+        json!({"type": "system", "subtype": "status", "status": "requesting"})
+    }
+
+    fn says(text: &str) -> Value {
+        json!({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}})
+    }
+
+    fn over(origin: &str) -> Value {
+        json!({"type": "result", "subtype": "success", "origin": {"kind": origin}})
+    }
+
+    fn runs(subjects: &[&str]) -> Value {
+        let task = |subject: &&str| json!({"task_id": subject, "description": subject});
+        let tasks: Vec<_> = subjects.iter().map(task).collect();
+        json!({"type": "system", "subtype": "background_tasks_changed", "tasks": tasks})
+    }
+
+    fn kinds(events: &[EventKind]) -> Vec<&str> {
+        let kind = |kind: &EventKind| match kind {
+            EventKind::TurnStarted => "started",
+            EventKind::TurnFinished { .. } => "finished",
+            EventKind::Background { tasks } if tasks.is_empty() => "nothing runs",
+            EventKind::Background { .. } => "runs",
+            EventKind::AgentMessage { .. } => "says",
+            _ => "?",
+        };
+        events.iter().map(kind).collect()
+    }
+
+    #[test]
+    fn a_thread_never_looks_finished_while_claude_goes_on_with_what_ended() {
+        let mut claude = Translator::new("/work");
+        claude.begin();
+        for message in [asking(), runs(&["tests"]), says("They run."), over("human")] {
+            claude.message(&message, NOW);
+        }
+        assert_eq!(claude.message(&runs(&[]), NOW), []);
+        assert!(claude.may_go_on());
+        let thinks = events(claude.message(&asking(), NOW));
+        assert_eq!(kinds(&thinks), ["started", "nothing runs"]);
+        assert!(!claude.may_go_on());
+        assert_eq!(
+            kinds(&events(claude.message(&says("Pass."), NOW))),
+            ["says"]
+        );
+        let ends = events(claude.message(&over("task-notification"), NOW));
+        assert_eq!(kinds(&ends), ["finished"]);
+    }
+
+    #[test]
+    fn a_whole_script_in_the_background_goes_by_its_first_line() {
+        let script = "cd web && npm ci\npython3 - <<'EOF'\nprint('hi')\nEOF";
+        let said = events(Translator::new("/work").message(&runs(&[script]), NOW));
+        let [EventKind::Background { tasks }] = &said[..] else {
+            panic!("{said:?}")
+        };
+        assert_eq!(tasks[0].subject, "cd web && npm ci");
+    }
+
+    #[test]
+    fn what_ends_without_a_word_from_claude_is_over_too() {
+        let mut claude = Translator::new("/work");
+        claude.message(&runs(&["tests"]), NOW);
+        claude.message(&runs(&[]), NOW);
+        assert_eq!(kinds(&events(claude.did_not_go_on())), ["nothing runs"]);
+        assert_eq!(claude.did_not_go_on(), []);
+        claude.message(&runs(&["tests"]), NOW);
+        claude.message(&runs(&[]), NOW);
+        let more = events(claude.message(&runs(&["build"]), NOW));
+        assert_eq!(kinds(&more), ["runs"]);
+        assert_eq!(claude.did_not_go_on(), []);
+    }
+
+    #[test]
+    fn hearing_that_something_was_cut_off_is_not_the_answer_to_your_message() {
+        let mut claude = Translator::new("/work");
+        claude.begin();
+        assert_eq!(claude.message(&over("task-notification"), NOW), []);
+        assert!(claude.in_turn());
+        let answers = [asking(), says("It was cut off."), over("human")];
+        let said: Vec<_> = answers
+            .iter()
+            .flat_map(|m| claude.message(m, NOW))
+            .collect();
+        assert_eq!(kinds(&events(said)), ["says", "finished"]);
+    }
+
+    #[test]
+    fn a_helper_in_the_background_finishes_its_step_after_the_turn() {
+        let mut claude = Translator::new("/work");
+        let call = |id: &str, helper: Option<&str>| {
+            let run =
+                json!({"type": "tool_use", "id": id, "name": "Bash", "input": {"command": id}});
+            json!({"type": "assistant", "parent_tool_use_id": helper, "message": {"content": [run]}})
+        };
+        let done = |id: &str, helper: Option<&str>| {
+            let result = json!({"type": "tool_result", "tool_use_id": id, "content": "ok"});
+            json!({"type": "user", "parent_tool_use_id": helper, "message": {"content": [result]}})
+        };
+        claude.message(&call("own", None), NOW);
+        claude.message(&call("its", Some("helper")), NOW);
+        claude.message(&over("human"), NOW);
+        assert_eq!(claude.message(&done("own", None), NOW), []);
+        let ended = events(claude.message(&done("its", Some("helper")), NOW));
+        assert!(
+            matches!(&ended[..], [EventKind::Step(step)] if step.status == StepStatus::Done),
+            "{ended:?}"
+        );
+        assert!(!claude.in_turn());
     }
 
     fn failed() -> Value {
