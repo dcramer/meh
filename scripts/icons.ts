@@ -169,6 +169,8 @@ try {
   await save("brand/ios/icon.png", await solid(moon));
   await save("brand/ios/icon-dark.png", moon);
   await save("brand/ios/icon-tinted.png", await sharp(moon).greyscale().toColourspace("srgb").png().toBuffer());
+  const appIcon = "ios/Meh/Assets.xcassets/AppIcon.appiconset";
+  for (const name of ["icon.png", "icon-dark.png", "icon-tinted.png"]) await save(`${appIcon}/${name}`, await readFile(new URL(`brand/ios/${name}`, root)));
   await save("brand/android/foreground.png", await png("layer(432, 290)"));
   await save("brand/android/monochrome.svg", svg(108, 108, `<path fill="#fff" fill-rule="evenodd" d="${simpleFace(54, 28, false)}"/>`));
   await save("brand/android/notification.svg", svg(24, 24, `<path fill="#fff" fill-rule="evenodd" d="${simpleFace(12, 11, true)}"/>`));
