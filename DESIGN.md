@@ -104,8 +104,9 @@ thing at most that catches your eye. All the character is in the drawings, and t
 - **`dark` and `light`** are for the app. There, colour means something happened, and amber only ever means that
   something needs you. Don't use it to decorate, or for a button.
 - **A mark says whose turn it is.** Filled is yours: `needs-you` when an agent is stuck without you, `failed` when it
-  stopped, and `news` when there's something you haven't read. An outline is the agent's. It's grey and stays still,
-  because work going on isn't news. Nothing means that nobody has to do anything.
+  stopped, and `news` when there's something you haven't read. An outline is the agent's. It's grey,
+  because work going on isn't news. While it works, a small dot breathes inside. What goes on later stays still.
+  Nothing means that nobody has to do anything.
 - **The colour goes on the mark, not the words.** The mark says it, so the row doesn't say it again. What needs you is
   first in its project, then what failed, then what's unread, and a screen reader hears which it is. One word is
   coloured: a pull request's status on its card, as on GitHub.
