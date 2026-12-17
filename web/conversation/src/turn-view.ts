@@ -57,6 +57,10 @@ export class TurnView {
     this.#fresh = [];
   }
 
+  fit() {
+    for (const { view } of this.#items.values()) view.fit?.();
+  }
+
   #toggle(fold: Fold, key: string) {
     const { opened, keep } = this.#context;
     keep(fold.el, () => {

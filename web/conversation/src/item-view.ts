@@ -25,6 +25,7 @@ export interface ItemView {
   readonly el: HTMLElement;
   update(item: Item, turn: Turn): void;
   placed?(): void;
+  fit?(): void;
   tick?(now: number): void;
 }
 

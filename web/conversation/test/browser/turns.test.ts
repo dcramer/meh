@@ -544,3 +544,34 @@ test("a screen reader hears turns end, questions and failures, and no steps", as
   await tell({ kind: "turn_finished", outcome: "failed", error: "It broke.", usage }, { running: false });
   assert.equal(await aloud(), "The turn failed. It broke.");
 });
+
+test("your message is as wide as its longest line, also after the window changes size", async () => {
+  const long = "Add a search field to the settings page. It should find a setting by its name and by what it does, and keep the search in the address.";
+  const { tab } = await host.open("queue", {
+    edit: (scene) => {
+      const first = scene.events.find((event) => event.kind === "user_message")!;
+      Object.assign(first, { content: [{ type: "text", text: long }] });
+    },
+  });
+  const sides = `
+    const what = document.querySelector(".you .what");
+    const range = document.createRange();
+    range.selectNodeContents(what.querySelector("p"));
+    const lines = [...range.getClientRects()];
+    const box = what.getBoundingClientRect();
+    return { lines: new Set(lines.map(({ top }) => top)).size, left: Math.min(...lines.map(({ left }) => left)) - box.left, right: box.right - Math.max(...lines.map(({ right }) => right)) };`;
+  for (const width of [900, 420, 900]) {
+    await tab.size(width, 800);
+    await tab.run(`${frame}`);
+    const { lines, left, right } = await tab.run<{ lines: number; left: number; right: number }>(sides);
+    assert.ok(lines > 1, `${width}: ${lines} line`);
+    assert.ok(right >= left && right - left <= 1, `${width}: ${left} on the left, ${right} on the right`);
+  }
+});
+
+test("what's done and what isn't in a list are told apart, also to someone who can't see it", async () => {
+  const { tab } = await host.open("everything", { height: 5000 });
+  const marks = await tab.run<string[]>(`return [...document.querySelectorAll(".agent .task .mark")].map((mark) => mark.getAttribute("role") + " " + mark.getAttribute("aria-label"))`);
+  assert.deepEqual([...new Set(marks)].sort(), ["img Done", "img Not done"]);
+  assert.equal(await tab.run(`return document.querySelectorAll(".md input").length`), 0);
+});
