@@ -190,6 +190,11 @@ impl Core {
         device.map_or_else(|| "that device".to_owned(), |d| d.name.clone())
     }
 
+    fn is_worker(&self, id: DeviceId) -> bool {
+        let device = self.shared.state().devices.get(&id);
+        device.is_some_and(|device| device.kind == DeviceKind::Computer)
+    }
+
     fn only_an_app(&self, id: DeviceId) -> Result<()> {
         let device = self.shared.state().devices.get(&id);
         if device.is_some_and(|device| device.kind == DeviceKind::App) {
@@ -597,7 +602,12 @@ impl Gateway {
     }
 
     fn admits(&self, device: DeviceId, link: bool) -> Result<()> {
-        match &self.core().moving {
+        let core = self.core();
+        if link && !core.is_worker(device) {
+            let why = "only a worker can take orders";
+            return Err(GatewayError::Worker(why.into()));
+        }
+        match &core.moving {
             Moving::From(before) if *before == device => Ok(()),
             Moving::To(_) if link => Ok(()),
             moving => self.stays(moving),
@@ -631,8 +641,14 @@ impl Gateway {
         self.core().offer = Some(Offer::from_device(code, now_ms()));
     }
 
-    fn asked_for_code(&self, device: DeviceId) {
-        self.audit(&mut self.core(), device, "asked to add a device", false);
+    fn asked_for_code(&self, device: DeviceId) -> Result<()> {
+        let mut core = self.core();
+        if core.is_worker(device) {
+            let why = "only a client can add a device. Open meh, then Settings, Devices";
+            return Err(GatewayError::Worker(why.into()));
+        }
+        self.audit(&mut core, device, "asked to add a device", false);
+        Ok(())
     }
 
     pub fn new_code(&self) -> NewCode {
@@ -825,15 +841,29 @@ impl Gateway {
         (core.index.clone(), self.0.news.subscribe())
     }
 
+    fn may_send(&self, change: &Change) -> Result<()> {
+        let why = match &change.op {
+            Op::Device { .. } => "a device can only be added with a code",
+            Op::DeviceGone { id } if *id == self.0.own => {
+                "that's your gateway. Make another device the gateway first"
+            }
+            _ => return Ok(()),
+        };
+        Err(GatewayError::Worker(why.into()))
+    }
+
     pub fn change(&self, device: DeviceId, changes: &[Signed]) -> Result<()> {
         let mut core = self.changing()?;
         for signed in changes {
             let before = core.index.state.clone();
+            let change = serde_json::from_str::<Change>(&signed.change);
+            if let Ok(change) = &change {
+                self.may_send(change)?;
+            }
             self.accept(&mut core, signed)?;
             if core.index.state == before {
                 continue;
             }
-            let change = serde_json::from_str::<Change>(&signed.change);
             let what = change.map_or_else(
                 |_| "changed settings".into(),
                 |change| change.op.describe(&before),
@@ -1025,6 +1055,8 @@ impl Gateway {
 
     fn cut_off(&self, core: &mut Core, device: DeviceId) -> Result<()> {
         core.tokens.retain(|_, (holder, _)| *holder != device);
+        core.offer = None;
+        core.attempts.clear();
         core.sessions.remove(&device);
         core.links.remove(&device);
         core.store.remove_worker(device)?;

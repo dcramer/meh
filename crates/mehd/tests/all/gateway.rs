@@ -415,7 +415,7 @@ async fn remote_in(net: Net) -> Remote {
     }
 }
 
-async fn change(app: &Client, ops: impl IntoIterator<Item = Op>) {
+async fn signed(app: &Client, ops: impl IntoIterator<Item = Op>) -> Vec<Signed> {
     let index: Index = app.get("/v1/index").await.unwrap();
     let newest = index.newest.unwrap();
     let mut clock = Clock::new(app.paired().device);
@@ -424,7 +424,11 @@ async fn change(app: &Client, ops: impl IntoIterator<Item = Op>) {
         let stamp = clock.tick(newest.ms);
         Signed::new(&Change { stamp, op }, app.key())
     };
-    let changes: Vec<_> = ops.into_iter().map(&mut sign).collect();
+    ops.into_iter().map(&mut sign).collect()
+}
+
+async fn change(app: &Client, ops: impl IntoIterator<Item = Op>) {
+    let changes = signed(app, ops).await;
     app.post::<()>("/v1/changes", &changes).await.unwrap();
 }
 
@@ -2459,4 +2463,84 @@ async fn threads_join_the_project_a_new_gateway_has_for_the_same_repository() {
     until(&mut news, &mut index, moved).await;
     assert!(!index.state.projects.contains_key(&remote.project));
     assert_eq!(remote.desk.worker().project(thread).unwrap(), theirs);
+}
+
+fn refusal(result: Result<Value, ClientError>) -> String {
+    match result.unwrap_err() {
+        ClientError::Refused {
+            status: 409,
+            message,
+        } => message,
+        other => panic!("{other}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_can_remove_the_gateway() {
+    let net = Net::new().await;
+    let own = net.gateway.id();
+    for kind in [DeviceKind::App, DeviceKind::Script, DeviceKind::Computer] {
+        let member = net.join("one", kind).await;
+        let gone = signed(&member, [Op::DeviceGone { id: own }]).await;
+        let why = refusal(member.post("/v1/changes", &gone).await);
+        assert!(why.contains("your gateway"), "{why}");
+    }
+    assert!(net.gateway.index().state.devices.contains_key(&own));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_workers_are_lent_keys() {
+    let net = Net::new().await;
+    for kind in [DeviceKind::App, DeviceKind::Script] {
+        let client = net.join("one", kind).await;
+        let refused = client.stream::<Value>("/link/orders").await.err();
+        assert!(
+            matches!(refused, Some(ClientError::Refused { status: 409, .. })),
+            "{kind:?}"
+        );
+    }
+    let worker = net.join("two", DeviceKind::Computer).await;
+    assert!(worker.stream::<Value>("/link/orders").await.is_ok());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_cant_add_a_device() {
+    let net = Net::new().await;
+    let worker = net.join("gpu-01", DeviceKind::Computer).await;
+    for want in [json!({}), json!({"code": "K7Q4M2"})] {
+        let why = refusal(worker.post("/v1/codes", &want).await);
+        assert!(why.contains("only a client"), "{why}");
+    }
+    let device = Introduction {
+        id: DeviceId::made_at(1),
+        key: DeviceKey::generate().public(),
+        name: "twin".into(),
+        kind: DeviceKind::App,
+    };
+    let twin = signed(&worker, [Op::Device { device }]).await;
+    let why = refusal(worker.post("/v1/changes", &twin).await);
+    assert!(why.contains("with a code"), "{why}");
+    assert_eq!(net.gateway.index().state.devices.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_device_cant_use_a_code_it_asked_for() {
+    let net = Net::new().await;
+    let app = net.join("laptop", DeviceKind::App).await;
+    let code: Value = app.post("/v1/codes", &json!({})).await.unwrap();
+    net.gateway
+        .set(Op::DeviceGone {
+            id: app.paired().device,
+        })
+        .unwrap();
+    let introduction = Introduction {
+        id: DeviceId::made_at(1),
+        key: DeviceKey::generate().public(),
+        name: "laptop".into(),
+        kind: DeviceKind::App,
+    };
+    let code = code["code"].as_str().unwrap().parse().unwrap();
+    let again = client::pair(&net.address, &code, false, introduction).await;
+    assert!(again.is_err());
+    assert_eq!(net.gateway.index().state.devices.len(), 1);
 }
