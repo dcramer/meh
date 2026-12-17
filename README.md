@@ -34,6 +34,8 @@ Ubuntu, Debian or macOS. `--check` only says what's missing:
 ./dev setup
 ```
 
+It also has Git check each commit for comments and format, with [a hook](.githooks/pre-commit).
+
 In a new worktree it also links the packages another folder of this repo has compiled, so only meh's own
 code is left to build.
 

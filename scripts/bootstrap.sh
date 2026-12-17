@@ -96,6 +96,16 @@ else
   lacks "Node ${node%%.*}, for the web pages. Get it from https://nodejs.org, then run this again"
 fi
 
+if [ -n "$web" ] && git rev-parse --git-dir > /dev/null 2>&1; then
+  echo 'Git'
+  if [ "$(git config core.hooksPath)" = .githooks ]; then
+    ok 'checks before each commit'
+  else
+    lacks 'checks before each commit'
+    get git config core.hooksPath .githooks
+  fi
+fi
+
 echo
 if [ -n "$check" ]; then
   [ -z "$missing" ] || { echo 'To install what it can, run: ./dev setup'; exit 1; }

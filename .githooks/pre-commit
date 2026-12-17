@@ -1,0 +1,19 @@
+#!/bin/sh
+
+set -eu
+main=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+scanner=web/conversation/node_modules/.bin/ast-grep
+[ -x "$scanner" ] && scanner=$PWD/$scanner || scanner=$main/$scanner
+[ -x "$scanner" ] || { echo 'run ./dev setup first, so this commit can be checked' >&2; exit 1; }
+
+staged=$(mktemp -d "${TMPDIR:-/tmp}/meh-commit.XXXXXX")
+trap 'rm -rf "$staged"' EXIT
+trap 'exit 1' INT TERM
+git checkout-index --all --prefix="$staged/"
+unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_PREFIX
+cd "$staged"
+
+failed=''
+"$scanner" scan --no-ignore hidden >&2 || failed="$failed comments"
+cargo fmt --all --check >&2 || failed="$failed format"
+[ -z "$failed" ] || { echo "not committed. What to fix:$failed" >&2; exit 1; }
