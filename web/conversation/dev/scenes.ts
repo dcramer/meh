@@ -101,6 +101,8 @@ export const card: PrCard = {
   size: { files: 4, added: 182, removed: 40 },
 };
 
+const DOCS_ARE_LIVE = 'until curl -sL https://example.com/docs/threads/ | grep -q "under the thread that started them, in the order they started"; do sleep 10; done';
+
 export function scenes(now: number): Record<string, Scene> {
   const pr = { number: 482, url: "https://github.com/acme/api-server/pull/482", state: "draft", checks: "passing", changes_requested: false } as const;
   const half = Math.ceil(now / (30 * MINUTE)) * 30 * MINUTE;
@@ -348,6 +350,14 @@ export function scenes(now: number): Record<string, Scene> {
       [8.3, { kind: "agent_message", id: "m2", content: text("It's running. I'll look at what fails when it's done.") }],
       [8.2, { kind: "turn_finished", outcome: "finished", usage }],
     ] as Line[], now, { background: [{ id: "b1", subject: "Run the whole test suite" }] }),
+
+    backgroundLong: scene("Docs for threads", [
+      [9, { kind: "user_message", id: "m1", device: DESK, content: text("Push it, and check that the docs are live.") }],
+      [9, { kind: "turn_started" }],
+      [8.4, { kind: "background", tasks: [{ id: "b1", subject: DOCS_ARE_LIVE }] }],
+      [8.3, { kind: "agent_message", id: "m2", content: text("It's pushed. I'll say when the page is there.") }],
+      [8.2, { kind: "turn_finished", outcome: "finished", usage }],
+    ] as Line[], now, { background: [{ id: "b1", subject: DOCS_ARE_LIVE }] }),
 
     backgroundBeside: scene("Faster test runs", [
       [9, { kind: "user_message", id: "m1", device: DESK, content: text("Run the whole test suite, and look at why it's slow meanwhile.") }],
