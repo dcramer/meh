@@ -287,6 +287,12 @@ test("keys the page has no use for go to the host", async () => {
   await tab.run("document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");
   await tab.key("ArrowDown");
   assert.equal((await sent()).length, 4);
+  const press = (options: object) => tab.run(`document.body.dispatchEvent(new KeyboardEvent("keydown", ${JSON.stringify({ bubbles: true, ...options })}))`);
+  await press({ key: "Tab" });
+  await press({ key: "Escape", repeat: true });
+  assert.equal((await sent()).length, 4);
+  await press({ key: "Tab", ctrlKey: true });
+  assert.equal((await sent()).at(-1), "Tab");
 });
 
 test("the thread's state is told once each time it changes", async () => {

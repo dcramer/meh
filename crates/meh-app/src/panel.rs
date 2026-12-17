@@ -100,6 +100,7 @@ impl Shell {
         self.side = Side {
             thread,
             preview,
+            quiet: true,
             ..Side::default()
         };
         let threads = &self.hub.read(cx).index.threads;
@@ -216,6 +217,18 @@ impl Shell {
         self.open_tool(&id, Value::Null, window, cx);
     }
 
+    pub fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.side.thread.is_none() || self.over.is_some() || self.setup.is_some() {
+            return;
+        }
+        let is_shown = self.kept.panel.as_deref() == Some("terminal") && self.side.large.is_none();
+        if is_shown {
+            self.close_side(window, cx);
+        } else {
+            self.open_tool("terminal", Value::Null, window, cx);
+        }
+    }
+
     fn close_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.keep(cx, |kept| kept.last_panel = kept.panel.take());
         self.side.view = None;
@@ -315,10 +328,14 @@ impl Shell {
                     .is_some_and(|open| open.read(cx).id == *terminal);
                 if !same {
                     let open = cx.new(|cx| Terminal::new(link, worker, terminal.clone(), cx));
-                    if !std::mem::take(&mut self.side.quiet) {
-                        open.focus_handle(cx).focus(window, cx);
-                    }
                     self.side.terminal = Some(open);
+                }
+                let opened = !same || self.side.view.is_none();
+                if opened
+                    && !std::mem::take(&mut self.side.quiet)
+                    && let Some(open) = &self.side.terminal
+                {
+                    open.focus_handle(cx).focus(window, cx);
                 }
             }
             View::Page { url } => {

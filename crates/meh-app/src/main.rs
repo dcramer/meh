@@ -18,6 +18,7 @@ mod groups;
 mod handoff;
 mod hub;
 mod jump;
+mod keys;
 mod large;
 mod licenses;
 mod logos;
@@ -63,6 +64,10 @@ actions!(
         Forward,
         Dismiss,
         NextWaiting,
+        NextThread,
+        PreviousThread,
+        ToggleTerminal,
+        ShowKeys,
         CloseWindow,
         Quit,
         Up,
@@ -77,41 +82,6 @@ pub fn decode(text: &str) -> Option<Vec<u8>> {
         .filter(|c| !c.is_whitespace() && *c != '=')
         .collect();
     BASE64_STANDARD_NO_PAD.decode(text).ok()
-}
-
-fn bindings() -> Vec<KeyBinding> {
-    let mut all = vec![];
-    macro_rules! bind {
-        ($($key:literal => $action:expr),* $(,)?) => {$(
-            let key = if cfg!(target_os = "macos") { concat!("cmd-", $key) } else { concat!("ctrl-", $key) };
-            all.push(KeyBinding::new(key, $action, Some("Shell")));
-            all.push(KeyBinding::new(key, $action, Some("Shell > Input")));
-            if !cfg!(target_os = "macos") {
-                all.push(KeyBinding::new(key, NoAction, Some("Terminal")));
-            }
-        )*};
-    }
-    bind! {
-        "n" => NewThread,
-        "k" => Jump,
-        "," => OpenSettings,
-        "\\" => ToggleSidebar,
-        "[" => Back,
-        "]" => Forward,
-        "w" => CloseWindow,
-        "q" => Quit,
-        "shift-n" => NextWaiting,
-    }
-    all.push(KeyBinding::new("escape", Dismiss, Some("Shell")));
-    for key in ["escape", "tab", "shift-tab", "ctrl-c"] {
-        all.push(KeyBinding::new(key, NoAction, Some("Terminal")));
-    }
-    for context in ["List", "List > Input"] {
-        all.push(KeyBinding::new("up", Up, Some(context)));
-        all.push(KeyBinding::new("down", Down, Some(context)));
-        all.push(KeyBinding::new("enter", Confirm, Some(context)));
-    }
-    all
 }
 
 fn menus() -> Vec<Menu> {
@@ -140,6 +110,8 @@ fn menus() -> Vec<Menu> {
             item("New thread", Box::new(NewThread)),
             item("Jump to anything", Box::new(Jump)),
             item("Next thread that needs you", Box::new(NextWaiting)),
+            item("Next thread", Box::new(NextThread)),
+            item("Previous thread", Box::new(PreviousThread)),
             MenuItem::Separator,
             item("Close window", Box::new(CloseWindow)),
         ]),
@@ -154,8 +126,11 @@ fn menus() -> Vec<Menu> {
         ]),
         Menu::new("View").items([
             item("Show or hide the sidebar", Box::new(ToggleSidebar)),
+            item("Show or hide the terminal", Box::new(ToggleTerminal)),
             item("Back", Box::new(Back)),
             item("Forward", Box::new(Forward)),
+            MenuItem::Separator,
+            item("Keyboard shortcuts", Box::new(ShowKeys)),
         ]),
     ]
 }
@@ -176,7 +151,7 @@ fn start(cx: &mut App) -> anyhow::Result<()> {
         }
     }
     web::start(cx)?;
-    cx.bind_keys(bindings());
+    cx.bind_keys(keys::bindings());
     let hub = hub::Hub::start(cx)?;
     look::apply(hub.read(cx).prefs.look, cx);
     let prefs = hub.read(cx).prefs.clone();
@@ -238,50 +213,4 @@ fn main() {
             }
         });
     drop(telemetry);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::prelude::v1::test;
-
-    fn runs(key: &'static str, inside: &[&str]) -> Vec<String> {
-        let mut keymap = Keymap::default();
-        keymap.add_bindings([
-            KeyBinding::new("tab", Down, Some("Root")),
-            KeyBinding::new("ctrl-c", Down, Some("Root")),
-        ]);
-        keymap.add_bindings(bindings());
-        let stack: Vec<_> = inside
-            .iter()
-            .map(|name| KeyContext::parse(name).unwrap())
-            .collect();
-        let (found, _) = keymap.bindings_for_input(&[Keystroke::parse(key).unwrap()], &stack);
-        found
-            .iter()
-            .map(|binding| binding.action().name().to_owned())
-            .collect()
-    }
-
-    #[test]
-    fn a_terminal_gets_the_keys_a_shell_uses() {
-        let terminal = ["Root", "Shell", "Terminal"];
-        for key in [
-            "ctrl-w", "ctrl-n", "ctrl-k", "ctrl-q", "ctrl-[", "ctrl-]", "escape", "tab", "ctrl-c",
-        ] {
-            assert_eq!(runs(key, &terminal), [""; 0], "{key}");
-        }
-    }
-
-    #[test]
-    fn the_rest_of_the_app_keeps_them() {
-        let (close, jump) = if cfg!(target_os = "macos") {
-            ("cmd-w", "cmd-k")
-        } else {
-            ("ctrl-w", "ctrl-k")
-        };
-        assert_eq!(runs(close, &["Root", "Shell"]), ["meh::CloseWindow"]);
-        assert_eq!(runs(jump, &["Root", "Shell", "Input"])[0], "meh::Jump");
-        assert_eq!(runs("escape", &["Root", "Shell"]), ["meh::Dismiss"]);
-    }
 }

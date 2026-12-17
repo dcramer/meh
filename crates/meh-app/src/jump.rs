@@ -28,6 +28,7 @@ impl Shell {
                     Place::NewThread => Some("square-pen"),
                     Place::AddProject => Some("folder-plus"),
                     Place::AddComputer => Some("server"),
+                    Place::Keys => Some("keyboard"),
                     Place::Connector(_) => Some("plug"),
                     Place::Device(id) => Some(logos::device(hub, id)),
                     Place::Settings(_) | Place::Profile(_) | Place::ProjectSettings(_) => {
@@ -44,6 +45,7 @@ impl Shell {
                         Place::NewThread => shell.new_thread(window, cx),
                         Place::AddProject => shell.add_project(window, cx),
                         Place::AddComputer => shell.add_computer(window, cx),
+                        Place::Keys => shell.show_keys(window, cx),
                         Place::Profile(id) => shell.go(At::Profile(id), window, cx),
                         Place::Connector(id) => shell.go(At::Connector(id), window, cx),
                         Place::Device(id) => shell.go(At::Device(id), window, cx),

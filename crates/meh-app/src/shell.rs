@@ -1,6 +1,6 @@
 use crate::{
-    Back, CloseWindow, Confirm, Dismiss, Down, Forward, Jump, NewThread, NextWaiting, OpenSettings,
-    ToggleSidebar, Up,
+    Back, CloseWindow, Confirm, Dismiss, Down, Forward, Jump, NewThread, NextThread, NextWaiting,
+    OpenSettings, PreviousThread, ShowKeys, ToggleSidebar, ToggleTerminal, Up,
     add_device::Added,
     composer::Composer,
     decode,
@@ -606,6 +606,29 @@ impl Shell {
             self.dismiss(window, cx);
         } else if !last.is_some_and(|last| now.duration_since(last) < HELD_DOWN) {
             self.stop_by_key(window, cx);
+        }
+    }
+
+    fn next_thread(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.setup.is_some() {
+            return;
+        }
+        let sections = sidebar::sections(&self.hub.read(cx).index, &self.showing);
+        let threads: Vec<_> = sections
+            .into_iter()
+            .flat_map(|section| section.rows)
+            .map(|row| row.thread)
+            .collect();
+        let here = threads
+            .iter()
+            .position(|thread| self.at == At::Thread(*thread));
+        let next = match here {
+            Some(at) => (at as isize + by).rem_euclid(threads.len() as isize) as usize,
+            None if by > 0 => 0,
+            None => threads.len().saturating_sub(1),
+        };
+        if let Some(thread) = threads.get(next) {
+            self.go(At::Thread(*thread), window, cx);
         }
     }
 
@@ -1485,6 +1508,16 @@ impl Render for Shell {
             .on_action(
                 cx.listener(|shell, _: &NextWaiting, window, cx| shell.next_waiting(window, cx)),
             )
+            .on_action(
+                cx.listener(|shell, _: &NextThread, window, cx| shell.next_thread(1, window, cx)),
+            )
+            .on_action(cx.listener(|shell, _: &PreviousThread, window, cx| {
+                shell.next_thread(-1, window, cx)
+            }))
+            .on_action(cx.listener(|shell, _: &ToggleTerminal, window, cx| {
+                shell.toggle_terminal(window, cx)
+            }))
+            .on_action(cx.listener(|shell, _: &ShowKeys, window, cx| shell.show_keys(window, cx)))
             .on_action(cx.listener(|_, _: &CloseWindow, window, _| window.remove_window()))
             .on_action(cx.listener(|shell, _: &Dismiss, window, cx| shell.escape(window, cx)))
             .on_action(cx.listener(|shell, _: &Up, _, cx| shell.move_choice(-1, cx)))
@@ -1552,6 +1585,12 @@ impl Shell {
                 window,
                 cx,
             );
+        }
+    }
+
+    pub fn show_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.setup.is_none() {
+            self.show_list(Kind::Keys, None, window, cx);
         }
     }
 

@@ -1,5 +1,5 @@
 use crate::{
-    chips,
+    chips, keys,
     look::look,
     motion,
     names::{self, Named as _},
@@ -79,6 +79,7 @@ impl Line {
 pub enum Kind {
     Menu { at: Point<Pixels>, lines: Vec<Line> },
     Jump,
+    Keys,
     Projects,
     Computers,
     Profiles,
@@ -357,6 +358,7 @@ impl Shell {
         match &list.kind {
             Kind::Menu { lines, .. } => lines.clone(),
             Kind::Jump => self.jump_lines(&typed, cx),
+            Kind::Keys => key_lines(),
             Kind::Projects => self.project_lines(&typed, cx),
             Kind::Computers => self.computer_lines(cx),
             Kind::Profiles => self.profile_lines(&typed, cx),
@@ -439,10 +441,15 @@ impl Shell {
         let (width, most) = match list.kind {
             Kind::Menu { .. } => (ui::MENU, px(420.)),
             Kind::Jump => (px(560.), px(400.)),
+            Kind::Keys => (px(400.), px(560.)),
             Kind::Projects | Kind::Computers | Kind::Profiles => (px(400.), px(420.)),
             Kind::Models | Kind::Choices => (px(360.), px(420.)),
         };
-        let tall = !matches!(list.kind, Kind::Menu { .. } | Kind::Jump);
+        let tall = !matches!(list.kind, Kind::Menu { .. } | Kind::Jump | Kind::Keys);
+        let share = match list.kind {
+            Kind::Keys => 0.8,
+            _ => 0.65,
+        };
         let limits = matches!(list.kind, Kind::Profiles)
             .then(|| self.render_limits(cx))
             .flatten();
@@ -455,7 +462,7 @@ impl Shell {
             .id("lines")
             .flex()
             .flex_col()
-            .max_h(most.min(size.height * 0.65))
+            .max_h(most.min(size.height * share))
             .overflow_y_scroll()
             .track_scroll(&list.scroll)
             .children(rows);
@@ -499,7 +506,7 @@ impl Shell {
                 .snap_to_window_with_margin(px(8.))
                 .child(box_)
                 .into_any_element(),
-            Kind::Jump => centred(px(80.), box_).into_any_element(),
+            Kind::Jump | Kind::Keys => centred(px(80.), box_).into_any_element(),
             kind => {
                 let chip = match kind {
                     Kind::Projects => "project",
@@ -822,6 +829,16 @@ impl Shell {
             .child(box_);
         Some(deferred(place).with_priority(20).into_any_element())
     }
+}
+
+fn key_lines() -> Vec<Line> {
+    let line = |shortcut: keys::Shortcut| Line {
+        right: keys::shown(shortcut.keys),
+        ..Line::new(shortcut.name, move |_, window, cx| {
+            window.dispatch_action(shortcut.action.boxed_clone(), cx)
+        })
+    };
+    keys::shortcuts().into_iter().map(line).collect()
 }
 
 fn centred(top: Pixels, child: impl IntoElement) -> Div {

@@ -280,6 +280,7 @@ pub enum Place {
     NewThread,
     AddProject,
     AddComputer,
+    Keys,
     Settings(Page),
     Profile(ProfileId),
     Connector(ConnectorId),
@@ -362,6 +363,7 @@ pub fn jump(index: &Index, typed: &str, now: u64) -> Vec<Found> {
     add(Place::NewThread, "New thread".into(), "");
     add(Place::AddProject, "Add a project".into(), "");
     add(Place::AddComputer, "Add a device".into(), "");
+    add(Place::Keys, "Keyboard shortcuts".into(), "");
     for &id in index.workers.keys() {
         if let Some(device) = index.state.devices.get(&id) {
             add(Place::Device(id), device.name.clone(), "Device");

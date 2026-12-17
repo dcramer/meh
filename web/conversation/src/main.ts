@@ -401,7 +401,7 @@ document.addEventListener("keydown", (event) => {
   if (key === "Escape" && event.repeat) return event.preventDefault();
   if (!typing) {
     const plain = !ctrl && !meta && !alt;
-    if (OWN_KEYS.test(key)) return;
+    if (OWN_KEYS.test(key) && !(ctrl && key === "Tab")) return;
     if (plain && (key === " " || key === "Enter")) return;
     if ((ctrl || meta) && !shift && !alt && /^[ac]$/i.test(key)) return;
   }

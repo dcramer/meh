@@ -1,0 +1,167 @@
+use crate::{
+    Back, CloseWindow, Confirm, Dismiss, Down, Forward, Jump, NewThread, NextThread, NextWaiting,
+    OpenSettings, PreviousThread, Quit, ShowKeys, ToggleSidebar, ToggleTerminal, Up,
+};
+use gpui_kit::*;
+
+pub struct Shortcut {
+    pub name: &'static str,
+    pub keys: &'static str,
+    pub action: Box<dyn Action>,
+}
+
+const IS_MAC: bool = cfg!(target_os = "macos");
+
+macro_rules! pressed {
+    (main $key:literal) => {
+        if IS_MAC {
+            concat!("cmd-", $key)
+        } else {
+            concat!("ctrl-", $key)
+        }
+    };
+    (ctrl $key:literal) => {
+        concat!("ctrl-", $key)
+    };
+    (alone $key:literal) => {
+        $key
+    };
+}
+
+macro_rules! shortcuts {
+    ($($with:ident $key:literal => $action:expr, $name:literal;)*) => {
+        pub fn shortcuts() -> Vec<Shortcut> {
+            vec![$(Shortcut {
+                name: $name,
+                keys: pressed!($with $key),
+                action: Box::new($action),
+            }),*]
+        }
+
+        pub fn bindings() -> Vec<KeyBinding> {
+            let mut all = vec![];
+            $(
+                let keys = pressed!($with $key);
+                all.push(KeyBinding::new(keys, $action, Some("Shell")));
+                if stringify!($with) != "alone" {
+                    all.push(KeyBinding::new(keys, $action, Some("Shell > Input")));
+                }
+                if stringify!($with) == "alone" || stringify!($with) == "main" && !IS_MAC {
+                    all.push(KeyBinding::new(keys, NoAction, Some("Terminal")));
+                }
+            )*
+            for keys in ["tab", "shift-tab", "ctrl-c"] {
+                all.push(KeyBinding::new(keys, NoAction, Some("Terminal")));
+            }
+            for context in ["List", "List > Input"] {
+                all.push(KeyBinding::new("up", Up, Some(context)));
+                all.push(KeyBinding::new("down", Down, Some(context)));
+                all.push(KeyBinding::new("enter", Confirm, Some(context)));
+            }
+            all
+        }
+    };
+}
+
+shortcuts! {
+    main "n" => NewThread, "New thread";
+    main "k" => Jump, "Jump to anything";
+    main "shift-n" => NextWaiting, "Next thread that needs you";
+    ctrl "tab" => NextThread, "Next thread";
+    ctrl "shift-tab" => PreviousThread, "Previous thread";
+    alone "escape" => Dismiss, "Close what's open, or stop the agent";
+    ctrl "`" => ToggleTerminal, "Show or hide the terminal";
+    main "b" => ToggleSidebar, "Show or hide the sidebar";
+    main "[" => Back, "Back";
+    main "]" => Forward, "Forward";
+    main "," => OpenSettings, "Settings";
+    main "/" => ShowKeys, "Keyboard shortcuts";
+    main "w" => CloseWindow, "Close window";
+    main "q" => Quit, "Quit";
+}
+
+pub fn shown(keys: &str) -> String {
+    let names = keys.split('-').map(|key| match (key, IS_MAC) {
+        ("cmd", _) => "⌘".to_owned(),
+        ("ctrl", true) => "⌃".to_owned(),
+        ("shift", true) => "⇧".to_owned(),
+        ("escape", _) => "Esc".to_owned(),
+        (key, _) => key[..1].to_uppercase() + &key[1..],
+    });
+    names
+        .collect::<Vec<_>>()
+        .join(if IS_MAC { "" } else { "+" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    fn runs(key: &'static str, inside: &[&str]) -> Vec<String> {
+        let mut keymap = Keymap::default();
+        keymap.add_bindings([
+            KeyBinding::new("tab", Down, Some("Root")),
+            KeyBinding::new("ctrl-c", Down, Some("Root")),
+        ]);
+        keymap.add_bindings(bindings());
+        let stack: Vec<_> = inside
+            .iter()
+            .map(|name| KeyContext::parse(name).unwrap())
+            .collect();
+        let (found, _) = keymap.bindings_for_input(&[Keystroke::parse(key).unwrap()], &stack);
+        found
+            .iter()
+            .map(|binding| binding.action().name().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn a_terminal_gets_the_keys_a_shell_uses() {
+        let terminal = ["Root", "Shell", "Terminal"];
+        for key in [
+            "ctrl-w", "ctrl-n", "ctrl-k", "ctrl-b", "ctrl-[", "ctrl-/", "escape", "tab", "ctrl-c",
+        ] {
+            assert_eq!(runs(key, &terminal), [""; 0], "{key}");
+        }
+    }
+
+    #[test]
+    fn the_rest_of_the_app_keeps_them() {
+        let (close, jump) = if cfg!(target_os = "macos") {
+            ("cmd-w", "cmd-k")
+        } else {
+            ("ctrl-w", "ctrl-k")
+        };
+        assert_eq!(runs(close, &["Root", "Shell"]), ["meh::CloseWindow"]);
+        assert_eq!(runs(jump, &["Root", "Shell", "Input"])[0], "meh::Jump");
+        assert_eq!(runs("escape", &["Root", "Shell"]), ["meh::Dismiss"]);
+    }
+
+    #[test]
+    fn a_terminal_can_still_be_left_by_key() {
+        let terminal = ["Root", "Shell", "Terminal"];
+        assert_eq!(runs("ctrl-`", &terminal), ["meh::ToggleTerminal"]);
+        assert_eq!(runs("ctrl-tab", &terminal), ["meh::NextThread"]);
+        assert_eq!(runs("ctrl-shift-tab", &terminal), ["meh::PreviousThread"]);
+    }
+
+    #[test]
+    fn every_shortcut_does_what_the_list_says() {
+        for shortcut in shortcuts() {
+            let does = runs(shortcut.keys, &["Root", "Shell"]);
+            assert_eq!(does, [shortcut.action.name()], "{}", shortcut.keys);
+        }
+    }
+
+    #[test]
+    fn keys_are_written_as_this_system_does() {
+        let written = if IS_MAC {
+            "⌃⇧Tab"
+        } else {
+            "Ctrl+Shift+Tab"
+        };
+        assert_eq!(shown("ctrl-shift-tab"), written);
+        assert_eq!(shown("escape"), "Esc");
+    }
+}
