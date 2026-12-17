@@ -15,12 +15,13 @@ use std::{
     collections::{BTreeMap, HashMap},
     path::Path,
     process::Stdio,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError},
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     process::{Child, Command},
     sync::{mpsc, oneshot},
+    task::JoinHandle,
 };
 
 type Routes = Arc<Mutex<HashMap<ThreadId, mpsc::UnboundedSender<Note>>>>;
@@ -35,6 +36,7 @@ pub struct Sidecar {
     peer: Peer,
     routes: Routes,
     host: Arc<dyn Host>,
+    routing: JoinHandle<()>,
     _process: Option<Child>,
 }
 
@@ -88,17 +90,18 @@ impl Sidecar {
     ) -> Self {
         let (peer, incoming) = rpc::connect(reader, writer);
         let routes = Routes::default();
-        tokio::spawn(route(incoming, peer.clone(), routes.clone(), host.clone()));
+        let routing = route(incoming, peer.clone(), routes.clone(), host.clone());
         Self {
             peer,
             routes,
             host,
+            routing: tokio::spawn(routing),
             _process: None,
         }
     }
 
     pub fn is_closed(&self) -> bool {
-        self.peer.is_closed()
+        self.peer.is_closed() || self.routing.is_finished()
     }
 
     pub async fn inspect(
@@ -187,12 +190,22 @@ impl Sidecar {
     }
 }
 
+struct EndsWithRouting(Routes);
+
+impl Drop for EndsWithRouting {
+    fn drop(&mut self) {
+        let routes = self.0.lock();
+        routes.unwrap_or_else(PoisonError::into_inner).clear();
+    }
+}
+
 async fn route(
     mut incoming: mpsc::UnboundedReceiver<Incoming>,
     peer: Peer,
     routes: Routes,
     host: Arc<dyn Host>,
 ) {
+    let _ends = EndsWithRouting(routes.clone());
     while let Some(message) = incoming.recv().await {
         match message {
             Incoming::Reply { .. } => {}
@@ -250,7 +263,6 @@ async fn route(
             }
         }
     }
-    routes.lock().unwrap().clear();
 }
 
 async fn pump(
@@ -480,6 +492,42 @@ mod tests {
         }
         fn steer(&self, _: ThreadId, _: Value) -> crate::adapter::Work<Value> {
             Box::pin(async { json!({}) })
+        }
+    }
+
+    struct Panics;
+
+    impl Host for Panics {
+        fn tools(&self) -> Value {
+            json!([])
+        }
+        fn call(&self, _: ThreadId, _: String, _: Value) -> crate::adapter::Work<Value> {
+            panic!("on purpose")
+        }
+        fn steer(&self, _: ThreadId, _: Value) -> crate::adapter::Work<Value> {
+            panic!("on purpose")
+        }
+    }
+
+    #[tokio::test]
+    async fn a_panic_ends_every_claude_thread_instead_of_leaving_them_waiting() {
+        let (ours, mut theirs) = tokio::io::duplex(4096);
+        let (reader, writer) = tokio::io::split(ours);
+        let sidecar = Sidecar::connect(reader, writer, Arc::new(Panics));
+        let (notes, mut inbox) = mpsc::unbounded_channel();
+        let other = ThreadId::made_at(2);
+        sidecar.routes.lock().unwrap().insert(other, notes);
+        assert!(!sidecar.is_closed());
+
+        let thread = ThreadId::made_at(1);
+        let asks = json!({"id": 1, "method": "tool", "params": {"thread": thread, "name": "x"}});
+        let line = format!("{asks}\n");
+        tokio::io::AsyncWriteExt::write_all(&mut theirs, line.as_bytes())
+            .await
+            .unwrap();
+        assert!(inbox.recv().await.is_none());
+        while !sidecar.is_closed() {
+            tokio::task::yield_now().await;
         }
     }
 
