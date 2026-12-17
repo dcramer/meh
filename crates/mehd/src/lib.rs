@@ -29,6 +29,7 @@ mod own_agents;
 mod panels;
 mod panics;
 mod pc;
+pub mod ports;
 pub mod problem;
 mod processes;
 mod proxy;

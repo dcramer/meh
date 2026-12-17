@@ -9,7 +9,7 @@ use crate::{
     install::{self, Installer},
     link, moving, moving_out, now_ms,
     panics::{self, keep},
-    pc, processes, reporting, stepping_in,
+    pc, ports, processes, reporting, stepping_in,
     store::Store,
     tools::Tools,
     trial::{self, Trial},
@@ -196,6 +196,7 @@ impl Daemon {
                 let old = log_error("couldn't point to the gateway", opened).flatten();
                 if let (Some(hosted), Some(old)) = (hosted, &old) {
                     old.point_to(paired.moved());
+                    ports::keep(&listen::addresses(&hosted.listen, hosted.port));
                     let (old, home, hosted) = (old.clone(), home.clone(), hosted.clone());
                     keep("pointing to the new gateway", move || {
                         point(old.clone(), home.clone(), hosted.clone())
