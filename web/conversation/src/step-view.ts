@@ -154,9 +154,9 @@ function drawDetails(step: PlacedStep, context: ViewContext): HTMLElement {
   const code = words.exitCode(step);
   const text = words.output(step).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/^Exit code \d+\n?/, code === null ? "$&" : "").trimEnd();
   const values = (step.result ?? []).flatMap((block) => (block.type === "structured" ? [drawValue(block.value)] : []));
-  const files = (step.files ?? []).map((file) => {
+  const files = (step.files ?? []).map((file, _, all) => {
     const open = el("button", { class: "link", title: file.path, onclick: () => send({ call: "openPanel", name: "changes", detail: file.path }) }, "Open changes");
-    return el("p", {}, el("code", {}, file.path), ` `, el("span", { class: "added" }, `+${file.added}`), ` `, el("span", { class: "removed" }, `−${file.removed}`), ` `, open);
+    return el("p", { class: "file" }, el("code", {}, file.path), ...(all.length > 1 ? drawParts(words.lines([file]), send) : []), " ", open);
   });
   const shown = step.action === "run" ? drawOutput(`$ ${step.subject.trim()}`, text, step.id, context)
     : !text ? null
