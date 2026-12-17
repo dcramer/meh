@@ -18,6 +18,17 @@ pub fn mark(mark: Mark) -> &'static str {
     }
 }
 
+fn state(state: sidebar::State) -> &'static str {
+    match state {
+        sidebar::State::NeedsYou => "needs_you",
+        sidebar::State::Failed => "failed",
+        sidebar::State::Unread => "unread",
+        sidebar::State::Working => "working",
+        sidebar::State::Later => "later",
+        sidebar::State::Quiet => "quiet",
+    }
+}
+
 fn kind(kind: DeviceKind) -> &'static str {
     match kind {
         DeviceKind::Computer => "computer",
@@ -52,7 +63,6 @@ pub fn build(index: &Index, own: DeviceId, open: Option<ThreadId>) -> Value {
         .into_iter()
         .map(|section| {
             let (group, project) = match section.group {
-                sidebar::Group::Now => ("now", None),
                 sidebar::Group::Pinned => ("pinned", None),
                 sidebar::Group::Project(project) => ("project", Some(project)),
             };
@@ -63,11 +73,12 @@ pub fn build(index: &Index, own: DeviceId, open: Option<ThreadId>) -> Value {
                     json!({
                         "thread": row.thread,
                         "title": row.title,
-                        "mark": mark(row.mark),
+                        "state": state(row.state),
+                        "says": row.says,
                         "subthread": row.subthread,
+                        "project": row.project,
                         "detail": row.detail,
-                        "news": row.news,
-                        "folded": row.folded,
+                        "lasted": row.background.and_then(|it| it.lasted(meh_client::now_ms())),
                     })
                 })
                 .collect();
@@ -76,7 +87,7 @@ pub fn build(index: &Index, own: DeviceId, open: Option<ThreadId>) -> Value {
                 "name": section.name,
                 "group": group,
                 "project": project,
-                "archived": section.archived,
+                "folded": section.is_folded,
                 "rows": rows,
             })
         })

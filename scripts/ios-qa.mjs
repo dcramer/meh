@@ -153,7 +153,7 @@ async function flow() {
   });
   await step('typed-answer', async () => {
     await tap('Send');
-    await page('You chose');
+    await page('Write it again');
   });
   await step('jump', async () => {
     await showSidebar();
@@ -204,7 +204,7 @@ async function flow() {
   });
   await step('light-thread', async () => {
     await tap('Add a subtract function');
-    await page('You chose');
+    await page('Write it again');
   });
   await step('back-to-dark', async () => {
     simctl('ui', udid, 'appearance', 'dark');

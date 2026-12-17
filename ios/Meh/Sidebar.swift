@@ -244,24 +244,27 @@ private struct RowView: View {
     @Environment(\.look) private var look
 
     var body: some View {
+        let strong = isOpen || row.state.isForYou
         Button(action: action) {
-            HStack(alignment: row.news == nil ? .center : .firstTextBaseline, spacing: 8) {
-                MarkView(mark: row.mark)
+            HStack(alignment: row.project == nil ? .center : .firstTextBaseline, spacing: 8) {
+                StateMark(state: row.state)
                     .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 6) {
                         Text(row.title)
-                            .font(.sans(Size.control, isOpen ? .semibold : .regular))
-                            .foregroundStyle(!isOpen && (row.subthread || row.mark == .done) ? look.quiet : look.text)
+                            .font(.sans(Size.control, strong ? .semibold : .regular))
+                            .foregroundStyle(strong ? look.text : look.quiet)
                             .lineLimit(1)
                         Spacer(minLength: 0)
-                        Text(row.detail)
-                            .font(.note)
-                            .foregroundStyle(look.faint)
-                            .lineLimit(1)
+                        ForEach([row.detail, row.lasted ?? ""].filter { !$0.isEmpty }, id: \.self) { words in
+                            Text(words)
+                                .font(.note)
+                                .foregroundStyle(look.faint)
+                                .lineLimit(1)
+                        }
                     }
-                    if let news = row.news {
-                        Text(news)
+                    if let project = row.project {
+                        Text(project)
                             .font(.note)
                             .foregroundStyle(look.quiet)
                             .lineLimit(1)
@@ -270,13 +273,13 @@ private struct RowView: View {
             }
             .padding(.leading, row.subthread ? 25 : 6)
             .padding(.trailing, 6)
-            .padding(.vertical, row.news == nil ? 0 : 6)
+            .padding(.vertical, row.project == nil ? 0 : 6)
             .frame(minHeight: Size.row)
             .background(isOpen ? look.pick : .clear, in: RoundedRectangle(cornerRadius: Rounded.control))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(row.title + row.mark.said)
+        .accessibilityLabel(row.said)
         .named(row.title)
     }
 }

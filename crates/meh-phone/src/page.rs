@@ -7,7 +7,7 @@ use meh_link::api::ThreadNews;
 use meh_proto::{
     content::Block,
     event::{Event, EventKind},
-    id::{DeviceId, ThreadId},
+    id::{DeviceId, MessageId, ThreadId},
     thread::Summary,
 };
 use serde_json::{Value, json};
@@ -195,11 +195,17 @@ impl Page {
         }
     }
 
-    pub fn sends(&mut self, thread: ThreadId, summary: &Summary, text: String) -> u64 {
+    pub fn sends(
+        &mut self,
+        thread: ThreadId,
+        summary: &Summary,
+        id: MessageId,
+        text: String,
+    ) -> u64 {
         let content = vec![Block::Text { text }];
         let message = self
             .sending
-            .add(thread, summary, content, meh_client::now_ms())
+            .add(thread, summary, Some(id), content, meh_client::now_ms())
             .clone();
         if self.thread == Some(thread) {
             self.call("sending", &[Self::json(&message)]);

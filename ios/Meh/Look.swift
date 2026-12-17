@@ -5,6 +5,7 @@ struct Look: Sendable {
     let ink: Color
     let rail: Color
     let panel: Color
+    let hover: Color
     let pick: Color
     let raise: Color
     let raise2: Color
@@ -18,7 +19,7 @@ struct Look: Sendable {
     let faint: Color
     let code: Color
     let needsYou: Color
-    let running: Color
+    let news: Color
     let failed: Color
     let added: Color
     let removed: Color
@@ -31,6 +32,7 @@ struct Look: Sendable {
         ink: Color(hex: 0x191a1d),
         rail: Color(hex: 0x0c0d0e),
         panel: Color(hex: 0x1e1f22),
+        hover: Color(hex: 0x16171a),
         pick: Color(hex: 0x202125),
         raise: Color(hex: 0x232428),
         raise2: Color(hex: 0x2c2d32),
@@ -44,7 +46,7 @@ struct Look: Sendable {
         faint: Color(hex: 0x8f8d88),
         code: Color(hex: 0xcfcdc8),
         needsYou: Color(hex: 0xf0b341),
-        running: Color(hex: 0x7cc4dc),
+        news: Color(hex: 0x7cc4dc),
         failed: Color(hex: 0xef7b62),
         added: Color(hex: 0x7fb2ee),
         removed: Color(hex: 0xefa06a),
@@ -58,6 +60,7 @@ struct Look: Sendable {
         ink: Color(hex: 0xffffff),
         rail: Color(hex: 0xebe9e5),
         panel: Color(hex: 0xf8f7f5),
+        hover: Color(hex: 0xe5e3de),
         pick: Color(hex: 0xdedcd6),
         raise: Color(hex: 0xf4f3f0),
         raise2: Color(hex: 0xe8e6e1),
@@ -71,7 +74,7 @@ struct Look: Sendable {
         faint: Color(hex: 0x65635d),
         code: Color(hex: 0x333438),
         needsYou: Color(hex: 0xb87503),
-        running: Color(hex: 0x1b7a99),
+        news: Color(hex: 0x1b7a99),
         failed: Color(hex: 0xc4412a),
         added: Color(hex: 0x1c5fa8),
         removed: Color(hex: 0xa04e0c),
