@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -137,9 +137,27 @@ test('a key is never put on the command line of an older Claude Code', async () 
 });
 
 test('a title is written with the sign-in in your settings, but without your hooks', async () => {
-  const own = await given({}, { as_it_is: true, system: 's', prompt: 'p' }, 'ask');
+  const own = await given({}, { as_it_is: true, prompt: 'p' }, 'ask');
   assert.deepEqual([own.settingSources, own.settings], [['user'], { disableAllHooks: true }]);
-  const picked = await given({}, { claude, api_key: 'picked', system: 's', prompt: 'p' }, 'ask');
+  const picked = await given({}, { claude, api_key: 'picked', prompt: 'p' }, 'ask');
   assert.deepEqual([picked.settingSources, picked.settings.env.ANTHROPIC_API_KEY], [[], 'picked']);
   assert.equal(picked.settings.disableAllHooks, undefined);
+});
+
+const itsOwn = { type: 'preset', preset: 'claude_code' };
+
+test("Claude Code's own prompt stays as it is, in threads and for titles", async () => {
+  const thread = await given({}, { claude, instructions: 'Be brief.', system: 'Be brief.' });
+  assert.deepEqual(thread.systemPrompt, itsOwn);
+  const title = await given({}, { claude, prompt: 'p', system: 'Be brief.' }, 'ask');
+  assert.deepEqual(title.systemPrompt, itsOwn);
+});
+
+test('an option nobody checked against the terms is refused', () => {
+  const source = readFileSync(new URL('claude.mjs', import.meta.url), 'utf8');
+  assert.equal(source.match(/\bquery\(/g).length, 1, 'only claudeCode() starts it');
+  const [, listed] = /MAY_SET = new Set\(\[(.*?)\]\)/s.exec(source);
+  for (const option of ['systemPrompt', 'extraArgs', 'agent', 'agents', 'planModeInstructions']) {
+    assert.equal(listed.includes(`'${option}'`), false, option);
+  }
 });

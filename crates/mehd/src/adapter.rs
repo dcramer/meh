@@ -9,6 +9,7 @@ pub mod codex_session;
 mod plan;
 mod process;
 mod sessions;
+pub mod terms;
 
 use crate::{
     install,

@@ -2,6 +2,7 @@ use super::{
     Agent, Capabilities, Output, Reply, SignIn,
     codex::{CAPABILITIES, Translator},
     process::Process,
+    terms,
 };
 use crate::{
     now_ms,
@@ -52,7 +53,6 @@ pub struct Options {
     pub folder: PathBuf,
     pub resume: Option<String>,
     pub choice: ModelChoice,
-    pub instructions: Option<String>,
     pub config: Value,
     pub api_key: Option<String>,
     pub on_plan: bool,
@@ -123,7 +123,7 @@ pub async fn vouch(program: &Path, sign_in: &SignIn, meh: &Meh<'_>) -> Result<Ve
     let pipes = child.stdout.take().zip(child.stdin.take());
     let (stdout, stdin) = pipes.ok_or(SessionError::Unexpected("no pipes"))?;
     let _process = Process::new(child);
-    let (peer, _incoming) = rpc::connect(stdout, stdin);
+    let (peer, _incoming) = rpc::connect(stdout, stdin, Some(terms::CODEX));
     initialize(&peer, None).await?;
     let reply = peer.request("hooks/list", json!({"cwds": [here]})).await?;
     Ok(vec![
@@ -147,11 +147,20 @@ pub fn spawn(
     meh: Option<&Meh<'_>>,
     more: &[String],
 ) -> std::io::Result<Child> {
+    let mut settings = meh.map(Meh::hooks).unwrap_or_default();
+    settings.extend_from_slice(more);
+    if sign_in.api_key.is_some() {
+        let forgets_the_key = ["-c", "cli_auth_credentials_store=\"ephemeral\""];
+        settings.extend(forgets_the_key.map(str::to_owned));
+    }
+    if let Some(setting) = terms::unlisted_setting(&settings) {
+        let why = RpcError::Unlisted(setting.to_owned());
+        return Err(std::io::Error::other(why));
+    }
     let mut command = Command::new(program);
     command
         .arg("app-server")
-        .args(meh.map(Meh::hooks).unwrap_or_default())
-        .args(more)
+        .args(settings)
         .envs(meh.map(|meh| &meh.environment).into_iter().flatten())
         .current_dir(folder)
         .stdin(Stdio::piped())
@@ -166,9 +175,6 @@ pub fn spawn(
     }
     if let Some(home) = &sign_in.home {
         command.env("CODEX_HOME", home);
-    }
-    if sign_in.api_key.is_some() {
-        command.args(["-c", "cli_auth_credentials_store=\"ephemeral\""]);
     }
     let mut child = command.spawn()?;
     rpc::log_errors("Codex", &mut child);
@@ -291,14 +297,13 @@ fn read_model(model: &Value) -> Option<Model> {
 pub async fn ask_once(
     peer: &Peer,
     mut incoming: mpsc::UnboundedReceiver<Incoming>,
-    system: &str,
     prompt: &str,
 ) -> Result<String> {
     let listed = models(peer).await?;
     let model = listed.iter().find(|m| m.is_default).or(listed.first());
     let folder = std::env::temp_dir();
     let theirs = own_servers(peer, &folder).await?;
-    let params = json!({"cwd": folder, "ephemeral": true, "baseInstructions": system,
+    let params = json!({"cwd": folder, "ephemeral": true,
         "model": model.map(|model| &model.id), "approvalPolicy": "never", "sandbox": "read-only",
         "config": instead_of(&theirs, json!({}))});
     let reply = peer.request("thread/start", params).await?;
@@ -339,7 +344,7 @@ impl Session {
         writer: impl AsyncWrite + Unpin + Send + 'static,
         options: Options,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Output>)> {
-        let (peer, incoming) = rpc::connect(reader, writer);
+        let (peer, incoming) = rpc::connect(reader, writer, Some(terms::CODEX));
         initialize(&peer, options.api_key.as_deref()).await?;
         let theirs = own_servers(&peer, &options.folder).await?;
 
@@ -348,7 +353,6 @@ impl Session {
             "model": options.choice.model,
             "approvalPolicy": "never",
             "sandbox": "danger-full-access",
-            "developerInstructions": options.instructions,
             "config": instead_of(&theirs, options.config),
         });
         let method = match options.resume {
@@ -695,7 +699,6 @@ mod tests {
                 model: "gpt-5.5".into(),
                 effort: Some("high".into()),
             },
-            instructions: None,
             config: json!({}),
             api_key: None,
         };
@@ -881,7 +884,7 @@ mod tests {
         .unwrap();
         let (stdout, stdin) = (child.stdout.take().unwrap(), child.stdin.take().unwrap());
         let _process = Process::new(child);
-        let (peer, _incoming) = rpc::connect(stdout, stdin);
+        let (peer, _incoming) = rpc::connect(stdout, stdin, Some(terms::CODEX));
         initialize(&peer, None).await.unwrap();
         assert!(account(&peer, &SignIn::default()).await.unwrap().is_some());
         let models = models(&peer).await.unwrap();

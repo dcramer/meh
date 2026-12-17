@@ -1,6 +1,7 @@
 use crate::{
     door,
     problem::{Problem, Result},
+    tools::definitions::INSTRUCTIONS,
 };
 use serde_json::{Value, json};
 use std::{
@@ -96,6 +97,7 @@ fn mcp(server: Option<String>) -> Result<()> {
                 "initialize" => Ok(json!({
                     "protocolVersion": params["protocolVersion"],
                     "capabilities": {"tools": {}},
+                    "instructions": INSTRUCTIONS,
                     "serverInfo": {"name": "meh", "version": meh_link::release::VERSION},
                 })),
                 "ping" => Ok(json!({})),

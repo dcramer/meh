@@ -2,6 +2,7 @@ use super::{
     Agent, Capabilities, Cloud, Output, Reply, SignIn,
     acp::{CAPABILITIES, SIGN_IN_NEEDED, Translator},
     process::Process,
+    terms,
 };
 use crate::{
     install::Program,
@@ -244,21 +245,17 @@ fn session_id(opened: &Value) -> Result<String> {
     id.ok_or(SessionError::Unexpected("session/new"))
 }
 
-fn instructed(instructions: &str) -> Value {
-    json!({"antigravity": {
-        "systemPrompt": {"append": instructions},
-        "eagerMcpServers": ["meh"],
-    }})
+fn with_mehs_tools_at_hand() -> Value {
+    json!({"antigravity": {"eagerMcpServers": ["meh"]}})
 }
 
 pub async fn ask_once(
     peer: &Peer,
     mut incoming: mpsc::UnboundedReceiver<Incoming>,
-    system: &str,
     prompt: &str,
 ) -> Result<(String, String)> {
     let folder = std::env::temp_dir();
-    let asked = json!({"cwd": folder, "mcpServers": [], "_meta": instructed(system)});
+    let asked = json!({"cwd": folder, "mcpServers": []});
     let opened = peer.request("session/new", asked).await?;
     let session = session_id(&opened)?;
     let prompt = json!({"sessionId": session, "prompt": input(&[Block::text(prompt)])});
@@ -300,7 +297,6 @@ pub struct Options {
     pub folder: PathBuf,
     pub resume: Option<String>,
     pub choice: ModelChoice,
-    pub instructions: &'static str,
     pub servers: Vec<Value>,
     pub sign_in: SignIn,
 }
@@ -332,12 +328,12 @@ impl Session {
         writer: impl AsyncWrite + Unpin + Send + 'static,
         options: Options,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Output>)> {
-        let (peer, incoming) = rpc::connect(reader, writer);
+        let (peer, incoming) = rpc::connect(reader, writer, Some(terms::ANTIGRAVITY));
         initialize(&peer, &options.sign_in).await?;
         let mut asked = json!({
             "cwd": options.folder,
             "mcpServers": options.servers,
-            "_meta": instructed(options.instructions),
+            "_meta": with_mehs_tools_at_hand(),
         });
         let (mut opened, id) = match options.resume {
             Some(id) => {
@@ -702,7 +698,6 @@ mod tests {
             folder: "/work/api".into(),
             resume: resume.map(str::to_owned),
             choice,
-            instructions: "Be brief.",
             servers: vec![json!({"name": "meh"})],
             sign_in: SignIn::default(),
         }
@@ -751,15 +746,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_new_thread_gets_mehs_tools_instructions_and_your_model() {
+    async fn a_new_thread_gets_mehs_tools_and_your_model_and_nothing_in_its_prompt() {
         let (mut agy, reader, writer) = wires();
         let start = Session::start(reader, writer, options(None, choice("pro", Some("high"))));
         let agys = async {
             let new = agy.opens().await;
             assert_eq!(new["params"]["cwd"], "/work/api");
             assert_eq!(new["params"]["mcpServers"], json!([{"name": "meh"}]));
-            let meta = &new["params"]["_meta"]["antigravity"];
-            assert_eq!(meta["systemPrompt"]["append"], "Be brief.");
+            let only_tools = json!({"antigravity": {"eagerMcpServers": ["meh"]}});
+            assert_eq!(new["params"]["_meta"], only_tools);
             let set = agy.hears("session/set_config_option").await;
             assert_eq!(set["params"]["configId"], "model");
             assert_eq!(set["params"]["value"], "pro");
@@ -902,7 +897,7 @@ mod tests {
     #[tokio::test]
     async fn models_come_with_the_efforts_each_one_has() {
         let (mut agy, reader, writer) = wires();
-        let (peer, _incoming) = rpc::connect(reader, writer);
+        let (peer, _incoming) = rpc::connect(reader, writer, Some(terms::ANTIGRAVITY));
         let agys = async {
             let new = agy.hears("session/new").await;
             agy.answer(
@@ -944,7 +939,7 @@ mod tests {
     async fn nobody_signed_in_is_no_account_and_a_cloud_that_refuses_says_why() {
         let look = async |sign_in: SignIn| {
             let (mut agy, reader, writer) = wires();
-            let (peer, _incoming) = rpc::connect(reader, writer);
+            let (peer, _incoming) = rpc::connect(reader, writer, Some(terms::ANTIGRAVITY));
             let agys = async {
                 let new = agy.hears("session/new").await;
                 agy.refuse(&new, SIGN_IN_NEEDED, "Authentication required")

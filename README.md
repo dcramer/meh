@@ -287,6 +287,7 @@ And before anybody uses it:
   say about running Claude Code: the program is unmodified, every way of signing in works, and signing
   in is Anthropic's own flow. But the Agent SDK's page says that apps need approval to offer claude.ai
   login. API keys work either way.
+- Settle the rest of what's [open in the makers' terms](docs/terms.md#open), such as showing their logos.
 
 What can be built where:
 

@@ -44,11 +44,6 @@ restart, a pause or a week.
 | **A sign-in per device** | A Claude subscription, or [any other way it has](/docs/profiles/#kinds-of-account) | Its own | A Google account, or Agent Platform |
 | **Limits** | Shown | Shown, except with ChatGPT's sign-in for every device | Only once one is reached |
 
-:::caution[Antigravity with a Google account]
-Google's forum has told people that using a Google account's quota in other software risks a suspension. A
-Gemini API key and Agent Platform don't have that risk.
-:::
-
 ## What meh changes
 
 | | |
@@ -64,6 +59,20 @@ hooks, only do with the sign-in you use outside meh. An API key or a second acco
 
 Antigravity bends two of these. It keeps the tools in its own settings, and it gets a small plugin of meh's in
 `~/.gemini`, which does nothing when you use `agy` yourself.
+
+## What meh leaves alone
+
+| | |
+| --- | --- |
+| **The program** | It comes straight from its maker, and meh never changes it |
+| **Its system prompt** | meh adds nothing to it and replaces nothing. Agents hear about meh from [its MCP server](/docs/agent-tools/), like from any other |
+| **Its sign-in** | You sign in on the maker's own page. meh never reads a Claude or Google sign-in, and never switches accounts to get past a limit |
+
+meh can only use options on a fixed list, and refuses to send an agent anything else. That's how it keeps to the
+makers' terms. Google's [allow](https://antigravity.google/terms) running Antigravity from another app this way. What
+they don't allow is taking its sign-in out to use elsewhere. Anthropic's
+[let you sign in](https://code.claude.com/docs/en/legal-and-compliance) to an unmodified Claude Code with your own
+subscription, but are less clear about apps that use its Agent SDK, as meh does. An API key is fine either way.
 
 meh installs the agents and [keeps them up to date](/docs/updates/#agents), on every device.
 

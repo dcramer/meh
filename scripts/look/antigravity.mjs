@@ -73,7 +73,7 @@ function serve() {
       const content = [{ type: 'content', content: { type: 'text', text: output } }];
       update({ sessionUpdate: 'tool_call_update', toolCallId, status: over() ? 'failed' : status, content });
     };
-    if (session.names) return say(title(words));
+    if (words.includes('<asked>')) return say(title(words));
     const what = kind(words);
     update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Hm.' } });
     await say("I'll run the tests first.");
@@ -90,11 +90,10 @@ function serve() {
     await say('Done. `add` adds now, and the tests pass.');
   }
 
-  const open = ({ cwd, sessionId, _meta }) => {
+  const open = ({ cwd, sessionId }) => {
     if (!isSignedIn()) throw Object.assign(new Error('Authentication required'), { code: -32000 });
     const id = sessionId ?? crypto.randomUUID();
-    const names = _meta?.antigravity?.systemPrompt?.append?.startsWith('You name conversations');
-    const session = { cwd, names, model: 'flash', level: 'medium' };
+    const session = { cwd, model: 'flash', level: 'medium' };
     sessions.set(id, session);
     return { sessionId: id, configOptions: configOptions(session), _meta: { antigravity: { tier: 'Google AI Pro' } } };
   };

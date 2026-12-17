@@ -46,8 +46,8 @@ class Inbox {
   }
 }
 
-function mehTools(thread, tools) {
-  const server = new Server({ name: 'meh', version: '1' }, { capabilities: { tools: {} } });
+function mehTools({ thread, tools, instructions }) {
+  const server = new Server({ name: 'meh', version: '1' }, { capabilities: { tools: {} }, instructions });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     try {
@@ -139,10 +139,43 @@ function paying(params) {
   return { settings: { apiKeyHelper: '', env }, settingsDelivery };
 }
 
+const MAY_SET = new Set([
+  'allowDangerouslySkipPermissions',
+  'cwd',
+  'disallowedTools',
+  'effort',
+  'env',
+  'hooks',
+  'includePartialMessages',
+  'maxTurns',
+  'mcpServers',
+  'mcpServersDelivery',
+  'model',
+  'pathToClaudeCodeExecutable',
+  'permissionMode',
+  'persistSession',
+  'resume',
+  'sessionId',
+  'settingSources',
+  'settings',
+  'settingsDelivery',
+  'stderr',
+  'strictMcpConfig',
+  'title',
+  'tools',
+]);
+const ITS_OWN_PROMPT = { type: 'preset', preset: 'claude_code' };
+
+function claudeCode({ prompt, options }) {
+  const unlisted = Object.keys(options).filter((name) => !MAY_SET.has(name));
+  if (unlisted.length) throw new Error(`meh may not set ${unlisted} in Claude Code. docs/terms.md says why`);
+  return query({ prompt, options: { ...options, systemPrompt: ITS_OWN_PROMPT } });
+}
+
 function open(params) {
   const { env, ...account } = paying(params);
   const inbox = new Inbox();
-  const claude = query({
+  const claude = claudeCode({
     prompt: inbox,
     options: {
       pathToClaudeCodeExecutable: params.claude.path,
@@ -156,17 +189,12 @@ function open(params) {
       sessionId: params.session ?? undefined,
       settingSources: ['user', 'project', 'local'],
       strictMcpConfig: true,
-      systemPrompt: {
-        type: 'preset',
-        preset: 'claude_code',
-        append: params.instructions ?? undefined,
-      },
       permissionMode: 'bypassPermissions',
       allowDangerouslySkipPermissions: true,
       disallowedTools: ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'EnterWorktree'],
       includePartialMessages: true,
       mcpServers: params.tools
-        ? { ...servers(params), meh: mehTools(params.thread, params.tools) }
+        ? { ...servers(params), meh: mehTools(params) }
         : {},
       hooks: params.tools ? steering(params.thread) : {},
       stderr: (text) => process.stderr.write(text),
@@ -271,16 +299,15 @@ const methods = {
     return {};
   },
 
-  async ask({ system, prompt, ...sign_in }) {
+  async ask({ prompt, ...sign_in }) {
     const { env, settings, settingsDelivery } = paying(sign_in);
     const quiet = sign_in.as_it_is ? { disableAllHooks: true } : {};
-    const claude = query({
+    const claude = claudeCode({
       prompt,
       options: {
         pathToClaudeCodeExecutable: sign_in.claude.path,
         env: { ...environment(sign_in), ...env },
         model: 'haiku',
-        systemPrompt: system,
         tools: [],
         mcpServers: {},
         settingSources: sign_in.as_it_is ? ['user'] : [],
@@ -288,6 +315,7 @@ const methods = {
         settingsDelivery,
         strictMcpConfig: true,
         maxTurns: 1,
+        title: 'meh',
         persistSession: false,
         stderr: (text) => process.stderr.write(text),
       },

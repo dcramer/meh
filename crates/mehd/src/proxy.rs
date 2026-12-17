@@ -609,7 +609,7 @@ fn run(
     let pipes = child.stdout.take().zip(child.stdin.take());
     let (stdout, stdin) = pipes.ok_or("it has no pipes")?;
     rpc::log_errors(name, &mut child);
-    let (peer, mut incoming) = rpc::connect(stdout, stdin);
+    let (peer, mut incoming) = rpc::connect(stdout, stdin, None);
     let answering = peer.clone();
     let changed = peer.news();
     tokio::spawn(async move {
@@ -647,6 +647,7 @@ impl Link {
                             "it stopped. Its last words are in mehd's log".into()
                         }
                         rpc::RpcError::Refused(code, message) => Refusal { code, message },
+                        error @ rpc::RpcError::Unlisted(_) => error.to_string().into(),
                     })
             }
             Self::Web(web) => web.request(method, params).await,

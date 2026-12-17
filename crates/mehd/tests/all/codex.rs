@@ -23,6 +23,7 @@ use mehd::{
     door::Door,
     install::Installer,
     store::Store,
+    tools::definitions::INSTRUCTIONS,
     worker::{NewThread, Update, Worker},
 };
 use serde_json::{Value, json};
@@ -182,7 +183,11 @@ async fn try_with(plan: bool) {
         ..SignIn::default()
     };
     agents.set_profile(profile, Harness::Codex, sign_in);
-    let worker = Worker::start(Store::open(&dir.join("threads.db")).unwrap(), agents).unwrap();
+    let worker = Worker::start(
+        Store::open(&dir.join("threads.db")).unwrap(),
+        agents.clone(),
+    )
+    .unwrap();
 
     let shell = |command: &str| call(None, "exec_command", &json!({"cmd": command}));
     *model.script.lock().unwrap() = VecDeque::from([
@@ -295,6 +300,19 @@ async fn try_with(plan: bool) {
             .into(),
         "meh's own tools show themselves"
     );
+    let catalogue = model.models.lock().unwrap().clone();
+    for asked in &asked {
+        assert_left_alone(asked, &catalogue);
+        assert!(tools(asked).to_string().contains(&told()));
+    }
+    model.asked.lock().unwrap().clear();
+    agents
+        .title(profile, "<asked>\nGo\n</asked>")
+        .await
+        .unwrap();
+    for asked in &*model.asked.lock().unwrap() {
+        assert_left_alone(asked, &catalogue);
+    }
     worker.delete(thread).await.unwrap();
     let mut kinds = BTreeMap::new();
     for about in model.models.lock().unwrap()["models"].as_array().unwrap() {
@@ -376,6 +394,33 @@ async fn try_with(plan: bool) {
         worker.delete(thread).await.unwrap();
     }
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn told() -> String {
+    let told = json!(INSTRUCTIONS).to_string();
+    told.trim_matches('"').to_owned()
+}
+
+fn tools(asked: &Value) -> Value {
+    let input = asked["input"].as_array().unwrap().iter();
+    let later = input.filter(|item| item["type"] == "additional_tools");
+    later
+        .chain([asked])
+        .map(|from| from["tools"].clone())
+        .collect()
+}
+
+fn assert_left_alone(asked: &Value, catalogue: &Value) {
+    let input = asked["input"].as_array().unwrap().iter();
+    let said: Vec<_> = input
+        .filter(|item| item["type"] != "additional_tools")
+        .collect();
+    assert!(!json!(said).to_string().contains(&told()), "{said:#?}");
+    let mut listed = catalogue["models"].as_array().unwrap().iter();
+    if let Some(about) = listed.find(|about| about["slug"] == asked["model"]) {
+        let first = &said[0]["content"][0]["text"];
+        assert_eq!(*first, about["base_instructions"], "{}", asked["model"]);
+    }
 }
 
 fn assert_allowed(asked: &[Value]) {
