@@ -8,6 +8,7 @@ use meh_link::{
 use meh_proto::id::DeviceId;
 use serde::{Deserialize, Serialize};
 use std::{
+    ffi::OsString,
     io,
     net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
     os::unix::fs::PermissionsExt,
@@ -75,7 +76,12 @@ pub enum JoinError {
 }
 
 pub fn home() -> Home {
-    let folder = std::env::var_os("MEH_HOME").map(PathBuf::from);
+    home_from(std::env::var_os("MEH_HOME"))
+}
+
+fn home_from(named: Option<OsString>) -> Home {
+    let named = named.filter(|folder| !folder.is_empty());
+    let folder = named.map(PathBuf::from);
     Home(folder.unwrap_or_else(|| crate::desk::home_folder().join(".meh")))
 }
 
@@ -282,6 +288,14 @@ fn is_private(address: IpAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_home_that_is_named_but_empty_is_the_usual_one() {
+        let usual = crate::desk::home_folder().join(".meh");
+        assert_eq!(home_from(None).0, usual);
+        assert_eq!(home_from(Some("".into())).0, usual);
+        assert_eq!(home_from(Some("/a".into())).0, PathBuf::from("/a"));
+    }
 
     #[test]
     fn never_listens_on_a_public_address_by_itself() {

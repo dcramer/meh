@@ -208,6 +208,9 @@ mod tests {
             .args(["-s", "--", action, mehd, more])
             .env("SHELL", &shell)
             .env("HOME", folder)
+            .env("MEH_HOME", "")
+            .env("MEH_APP_HOME", "")
+            .env("XDG_RUNTIME_DIR", folder)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -331,10 +334,65 @@ mod tests {
 
     #[test]
     #[cfg(unix)]
+    fn a_mehd_that_was_removed_is_no_gateway_and_says_so() {
+        let home = new_home();
+        let mehd = home.join("mehd");
+        let settings = home.join(".meh/meh.json");
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        std::fs::write(&settings, r#"{"role": {"role": "gateway"}}"#).unwrap();
+        let run = |action| run_in(&home, action, mehd.to_str().unwrap(), "-");
+        let is_gateway = || run("is-gateway").status.success();
+
+        assert!(!is_gateway());
+        let gone = complaint(&run("keep")).to_string();
+        assert_eq!(gone, "mehd isn't in WSL any more");
+
+        write_program(&mehd, "exit 0");
+        assert!(is_gateway());
+        assert_eq!(run("keep").stdout, b"running\n");
+
+        std::fs::remove_file(&settings).unwrap();
+        assert!(!is_gateway());
+        let left = complaint(&run("keep")).to_string();
+        assert_eq!(left, "meh isn't set up in WSL any more");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn an_empty_folder_from_windows_counts_as_none() {
+        let home = new_home();
+        let mehd = home.join("mehd");
+        write_program(&mehd, r#"echo "${MEH_HOME-none} ${MEH_APP_HOME-none}""#);
+        let output = run_in(&home, "up", mehd.to_str().unwrap(), "K7Q4M2");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "none none\n");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
     fn what_mehd_says_is_wrong_is_passed_on() {
         let code: Code = "K7Q4M2".parse().unwrap();
         let output = run(r#"echo "error: this device belongs to atlas ($2)" >&2; exit 1"#);
         let error = read_set_up(&output, &code).unwrap_err().to_string();
         assert_eq!(error, "this device belongs to atlas (gateway)");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn wsls_own_warnings_are_left_out_unless_they_are_all_there_is() {
+        let code: Code = "K7Q4M2".parse().unwrap();
+        let warning = "echo 'wsl: Processing /etc/fstab with mount -a failed.' >&2";
+        let error = |mehd: &str| read_set_up(&run(mehd), &code).unwrap_err().to_string();
+        assert_eq!(
+            error(&format!(
+                "{warning}; echo 'error: no room left' >&2; exit 1"
+            )),
+            "no room left"
+        );
+        assert_eq!(
+            error(&format!("{warning}; exit 1")),
+            "wsl: Processing /etc/fstab with mount -a failed"
+        );
     }
 }

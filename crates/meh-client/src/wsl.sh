@@ -3,6 +3,10 @@ running() {
   [ -n "$pid" ] && [ "$(cat "/proc/$pid/comm" 2> /dev/null)" = mehd ]
 }
 
+is_gateway() {
+  grep -q '"role": *"gateway"' "${MEH_HOME:-$HOME/.meh}/meh.json" 2> /dev/null
+}
+
 ordered() { echo "$1" | sed 's/+.*//; s/-/~/'; }
 
 wants() {
@@ -31,10 +35,13 @@ place() {
 
 run() {
   what=$1 mehd=$2 more=$3
+  [ -n "${MEH_HOME:-}" ] || unset MEH_HOME
+  [ -n "${MEH_APP_HOME:-}" ] || unset MEH_APP_HOME
   cd || exit 1
   own=$HOME/.local/bin/mehd
+  [ "$mehd" != - ] || mehd=$own
   if [ "$what" = is-gateway ]; then
-    grep -q '"role": *"gateway"' "${MEH_HOME:-$HOME/.meh}/meh.json" 2> /dev/null
+    [ -x "$mehd" ] && is_gateway
     return
   fi
   case $what in
@@ -45,7 +52,6 @@ run() {
   path=$(timeout 10 "$shell" -lic 'printf "\nmeh-path:%s\n" "$PATH"' 2> /dev/null |
     sed -n 's/^meh-path://p' | tail -n 1)
   [ -z "$path" ] || PATH=$path
-  [ "$mehd" != - ] || mehd=$own
   meh=${mehd%/*}/meh
   [ ! -x "$mehd" ] || [ -e "$meh" ] || ln -s "${mehd##*/}" "$meh"
 
@@ -64,7 +70,16 @@ run() {
       "$meh" setup code 2> /dev/null || "$meh" setup gateway --code "$more" $leave
       ;;
     keep)
-      running || "$meh" start > /dev/null || exit 1
+      if ! running; then
+        if [ ! -x "$mehd" ]; then
+          echo "mehd isn't in WSL any more" >&2
+          exit 1
+        elif ! is_gateway; then
+          echo "meh isn't set up in WSL any more" >&2
+          exit 1
+        fi
+        "$meh" start > /dev/null || exit 1
+      fi
       echo running
       exec 9> "${XDG_RUNTIME_DIR:-/tmp}/meh-awake-$(id -u)"
       flock -n 9 || exit 0

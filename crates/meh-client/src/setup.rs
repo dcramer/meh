@@ -158,6 +158,7 @@ pub fn address_here(gateway: DeviceId) -> Option<String> {
 
 fn config_here() -> Option<Vec<u8>> {
     let home = std::env::var_os("MEH_HOME")
+        .filter(|folder| !folder.is_empty())
         .map(PathBuf::from)
         .or_else(|| Some(std::env::home_dir()?.join(".meh")))?;
     std::fs::read(home.join("meh.json")).ok()
@@ -221,8 +222,13 @@ fn run(mehd: &Path, arguments: &[&str]) -> Result<std::process::Output, LocalErr
 }
 
 pub(crate) fn complaint(output: &std::process::Output) -> LocalError {
-    let complaint = String::from_utf8_lossy(&output.stderr);
-    let complaint = complaint.trim();
+    let said = String::from_utf8_lossy(&output.stderr);
+    let without_warnings = without_wsls_warnings(&said);
+    let complaint = if without_warnings.trim().is_empty() {
+        said.trim()
+    } else {
+        without_warnings.trim()
+    };
     let complaint = complaint
         .strip_prefix("error: ")
         .or_else(|| complaint.strip_prefix("meh: "))
@@ -232,6 +238,11 @@ pub(crate) fn complaint(output: &std::process::Output) -> LocalError {
     } else {
         on_one_line(complaint)
     })
+}
+
+fn without_wsls_warnings(said: &str) -> String {
+    let lines = said.lines().filter(|line| !line.starts_with("wsl: "));
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 fn on_one_line(complaint: &str) -> String {
