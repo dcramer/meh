@@ -128,6 +128,10 @@ enum Command {
         content: Vec<Block>,
     },
     Remove(MessageId),
+    Move {
+        message: MessageId,
+        before: Option<MessageId>,
+    },
     ToolDone,
     Interrupt,
     Answer {
@@ -484,6 +488,15 @@ impl Worker {
 
     pub async fn remove(&self, thread: ThreadId, message: MessageId) -> Result<()> {
         self.ask(thread, Command::Remove(message)).await
+    }
+
+    pub async fn move_before(
+        &self,
+        thread: ThreadId,
+        message: MessageId,
+        before: Option<MessageId>,
+    ) -> Result<()> {
+        self.ask(thread, Command::Move { message, before }).await
     }
 
     pub async fn tool_done(&self, thread: ThreadId) -> Result<()> {

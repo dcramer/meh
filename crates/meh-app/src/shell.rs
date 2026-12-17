@@ -130,7 +130,7 @@ pub struct Shell {
     pub list_focus: FocusHandle,
     region: Region,
     under: Rc<Cell<Pixels>>,
-    pub joined: bool,
+    pub can_join: bool,
     pub chips: Rc<Cell<Bounds<Pixels>>>,
     pub past: Vec<UsageReport>,
     wanted: Option<At>,
@@ -299,7 +299,7 @@ impl Shell {
             list_focus: cx.focus_handle(),
             region: Rc::default(),
             under: Rc::default(),
-            joined: false,
+            can_join: false,
             chips: Rc::default(),
             past: vec![],
             wanted: at.or(last),
@@ -763,7 +763,7 @@ impl Shell {
                     cx,
                 );
             }
-            Said::State { .. } => cx.notify(),
+            Said::State { .. } | Said::Queues { .. } => cx.notify(),
             Said::OpenPanel { name, detail } => self.open_from_page(name, detail, window, cx),
             Said::OpenLink { url } => self.open_link(url, window, cx),
             Said::DontResume => self.tell(thread, ThreadCommand::DontResume, cx),
@@ -790,6 +790,10 @@ impl Shell {
             }
             Said::RemoveMessage { message } => {
                 self.tell(thread, ThreadCommand::Remove { message: *message }, cx)
+            }
+            Said::MoveMessage { message, before } => {
+                let (message, before) = (*message, *before);
+                self.tell(thread, ThreadCommand::Move { message, before }, cx)
             }
             Said::StopAndSend => self.tell(thread, ThreadCommand::Interrupt, cx),
             Said::CancelWait { wait } => {
@@ -1556,14 +1560,14 @@ impl Render for Shell {
         let place = {
             let (region, holes) = (self.region.clone(), self.holes.clone());
             let (page, under) = (self.page.clone(), self.under.clone());
-            let joined = self.joined;
+            let can_join = self.can_join;
             let side = self.side.webs(cx);
             move |_: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
                 window.defer(cx, move |window, cx| {
                     let holes = holes.0.borrow();
                     if let Some(page) = page {
                         page.update(cx, |page, _| {
-                            page.set_inset(under.get(), joined);
+                            page.set_inset(under.get(), can_join);
                         });
                         let web = page.read(cx).web();
                         web.place(region.get(), &holes, window.scale_factor());

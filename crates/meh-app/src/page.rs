@@ -59,6 +59,10 @@ pub enum Said {
     RemoveMessage {
         message: MessageId,
     },
+    MoveMessage {
+        message: MessageId,
+        before: Option<MessageId>,
+    },
     StopAndSend,
     CancelWait {
         wait: WaitId,
@@ -98,6 +102,9 @@ pub enum Said {
     },
     ReleasedEscape,
     Closable {
+        on: bool,
+    },
+    Queues {
         on: bool,
     },
     State {
@@ -170,6 +177,7 @@ pub struct Page {
     number: Option<usize>,
     state: String,
     closable: bool,
+    queues: bool,
     elsewhere: Option<String>,
     pr: Option<ThreadsPr>,
     only: Option<(BlockRef, Block)>,
@@ -239,6 +247,7 @@ impl Page {
             number: None,
             state: String::new(),
             closable: false,
+            queues: false,
             elsewhere: None,
             pr: None,
             only: None,
@@ -308,8 +317,8 @@ impl Page {
         self.tell_pr();
     }
 
-    pub fn set_inset(&mut self, bottom: Pixels, joined: bool) {
-        let inset = (f32::from(bottom).round(), joined);
+    pub fn set_inset(&mut self, bottom: Pixels, can_join: bool) {
+        let inset = (f32::from(bottom).round(), can_join);
         if self.inset != inset {
             self.inset = inset;
             self.call("inset", &[&inset.0, &inset.1]);
@@ -477,6 +486,7 @@ impl Page {
         self.waiting = Waiting::No;
         self.state.clear();
         self.closable = false;
+        self.queues = false;
         let (thread, events) = {
             let mut served = self.lock();
             served.link = None;
@@ -575,6 +585,7 @@ impl Page {
             Posted::Ready => {
                 self.ready = true;
                 self.closable = false;
+                self.queues = false;
                 if !self.setup.is_null() {
                     self.begin();
                 }
@@ -603,6 +614,9 @@ impl Page {
                 if let Said::Closable { on } = &said {
                     self.closable = *on;
                 }
+                if let Said::Queues { on } = &said {
+                    self.queues = *on;
+                }
                 if let Said::State { text } = &said {
                     self.state.clone_from(text);
                 }
@@ -628,6 +642,10 @@ impl Page {
 
     pub fn has_something_open(&self) -> bool {
         self.is_shown() && self.closable
+    }
+
+    pub fn has_a_queue(&self) -> bool {
+        self.is_shown() && self.queues
     }
 
     pub fn dismiss(&self) {

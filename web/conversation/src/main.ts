@@ -109,7 +109,7 @@ const onItsWay = new SendingView(context);
 
 const waits = new Waits(send);
 const background = new Background(context);
-const tray = new Tray(send, tellClosable);
+const tray = new Tray(send, tellClosable, (on) => send({ call: "queues", on }));
 const aloud = new Aloud();
 const catchingUp = el("div", { class: "entry line", hidden: true }, el("span"), el("div", {}, "Catching up."));
 const column = el("main", {}, conversation.el, onItsWay.el, background.el, waits.el, catchingUp);
@@ -138,7 +138,7 @@ const scroll = new Scroll(box, column, {
   },
 });
 new ResizeObserver(() => {
-  const height = tray.el.hidden ? 0 : tray.el.offsetHeight + 8;
+  const height = tray.el.offsetHeight;
   scroll.resize(() => root.style.setProperty("--tray", `${height}px`));
 }).observe(tray.el);
 
@@ -222,13 +222,13 @@ function tellState() {
 function dismiss(): boolean {
   if (viewer.open) viewer.close();
   else if (dock.isWarning) dock.dontSend();
-  else if (tray.isEditing) tray.cancelEdit();
+  else if (tray.isBusy) tray.cancel();
   else return false;
   return true;
 }
 
 function tellClosable() {
-  const on = viewer.open || dock.isWarning || tray.isEditing;
+  const on = viewer.open || dock.isWarning || tray.isBusy;
   if (on === toldClosable) return;
   toldClosable = on;
   send({ call: "closable", on });

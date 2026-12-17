@@ -94,6 +94,9 @@ function received(message: Posted) {
     case "removeMessage":
       push({ kind: "message_removed", id: message.message });
       break;
+    case "moveMessage":
+      push({ kind: "message_moved", id: message.message, before: message.before });
+      break;
     case "stopAndSend":
       push({ kind: "turn_finished", outcome: "interrupted", usage: scene.summary.usage });
       push({ kind: "delivered", messages: waiting() });

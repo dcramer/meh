@@ -10,7 +10,7 @@ before(async () => void (host = await start()));
 after(() => host.close());
 
 const frame = "await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame);";
-const button = (words: string) => `[...document.querySelectorAll("button")].find((b) => b.textContent.endsWith(${JSON.stringify(words)}))`;
+const button = (words: string) => `[...document.querySelectorAll("button")].find((b) => (b.textContent || b.title).endsWith(${JSON.stringify(words)}))`;
 
 function teller(tab: Tab, scene: { events: Event[]; summary: Summary }) {
   let seq = scene.events.length;
@@ -271,15 +271,16 @@ test("messages the agent hasn't taken wait in the tray, and can be changed there
   const tell = teller(tab, scene);
   const tray = () => tab.run<string>("const t = document.querySelector('.tray'); return t.hidden ? '' : t.innerText");
   assert.doesNotMatch(await tab.run("return document.querySelector('.log').innerText"), /on a phone/);
-  assert.match(await tray(), /Claude gets these after its current step\.[^]*Also make it work on a phone\.[^]*From another thread[^]*With 1 image\./);
+  assert.match(await tray(), /^Also make it work on a phone\.\s+The billing[^]*From another thread\s+It should look like this\.\s+1 image$/);
+  assert.deepEqual(await tab.run("return [...document.querySelectorAll('.tray .mark')].map((mark) => mark.title)"), Array(3).fill("Claude gets this after its current step"));
 
   await tab.run(`${button("Edit")}.click()`);
   await tab.key("x");
   await tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", windowsVirtualKeyCode: 27 });
   await tab.run(`${button("Edit")}.click(); document.activeElement.value = "Make it work on a phone, too."`);
   await tab.key("Enter");
-  await tab.run(`[...document.querySelectorAll("button")].filter((b) => b.textContent === "Remove")[1].click(); ${button("Stop and send")}.click()`);
-  const made = (await calls(tab)).filter((call) => call.call !== "closable").map(({ token: _t, thread: _h, ...call }) => call);
+  await tab.run(`[...document.querySelectorAll("button")].filter((b) => b.title === "Remove")[1].click(); ${button("Stop and send all")}.click()`);
+  const made = (await calls(tab)).filter((call) => call.call !== "closable" && call.call !== "queues").map(({ token: _t, thread: _h, ...call }) => call);
   assert.deepEqual(made, [
     { call: "editMessage", message: "q1", text: "Make it work on a phone, too." },
     { call: "removeMessage", message: "q2" },
@@ -333,11 +334,102 @@ test("the end of the conversation clears the tray, however tall it gets", async 
   assert.ok((await clear()) > 0);
 });
 
+const waiting = "return [...document.querySelectorAll('.tray-said')].map((said) => said.textContent.split(' ')[0])";
+const sorts = async (tab: Tab) => (await calls(tab)).flatMap((call) => (call.call === "moveMessage" ? [[call.message, call.before]] : []));
+
+async function drag(tab: Tab, from: number, to: number, before = "") {
+  await sleep(250);
+  const tops = await tab.run<{ x: number; y: number }[]>("return [...document.querySelectorAll('.tray li')].map((row) => { const at = row.getBoundingClientRect(); return { x: at.x + 60, y: at.y + 14 } })");
+  const mouse = (type: string, { x, y }: { x: number; y: number }) => tab.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+  const [start, end] = [tops[from]!, tops[to]!];
+  await mouse("mousePressed", start);
+  for (const part of [0.3, 0.7, 1]) await mouse("mouseMoved", { x: start.x, y: start.y + (end.y - start.y) * part });
+  if (before) await tab.run(before);
+  await mouse("mouseReleased", end);
+}
+
+test("queued messages go in the order you drag them to, before the log says so", async () => {
+  const { tab, scene } = await host.open("queue");
+  const tell = teller(tab, scene);
+  await drag(tab, 2, 0);
+  assert.deepEqual(await tab.run(waiting), ["It", "Also", "The"]);
+  await drag(tab, 0, 1);
+  assert.deepEqual(await tab.run(waiting), ["Also", "It", "The"]);
+  assert.deepEqual(await sorts(tab), [["q3", "q1"], ["q3", "q2"]]);
+  await tell({ kind: "message_moved", id: "q3", before: "q1" });
+  assert.deepEqual(await tab.run(waiting), ["Also", "It", "The"], "the second move is still on its way");
+  await tell({ kind: "message_moved", id: "q3", before: "q2" });
+  await tell({ kind: "message_moved", id: "q1" });
+  assert.deepEqual(await tab.run(waiting), ["It", "The", "Also"], "and another device can move them too");
+  await tell({ kind: "delivered", messages: ["q3", "q2", "q1"] });
+  assert.match(await tab.run("return document.querySelector('.log').innerText"), /It should look like this\.[^]*The billing[^]*Also make it work/);
+});
+
+test("Esc puts a dragged message back, and so does the agent taking one", async () => {
+  const { tab, scene } = await host.open("queue");
+  await drag(tab, 0, 2, "return meh.dismiss()");
+  await drag(tab, 0, 2, `const seq = ${scene.events.length + 1}; meh.append({ seq, at_ms: Date.now(), kind: "message_removed", id: "q2" }, { ...${JSON.stringify(scene.summary)}, seq }); ${frame}`);
+  assert.deepEqual(await sorts(tab), []);
+  assert.deepEqual(await tab.run(waiting), ["Also", "It"]);
+  assert.equal(await tab.run("return document.querySelectorAll('.lifted, .sorting, .tray li[style*=px]').length"), 0);
+  assert.deepEqual((await calls(tab)).flatMap((call) => (call.call === "closable" ? [call.on] : [])), [true, false, true, false]);
+});
+
+test("the arrow keys move a queued message, and it keeps the focus", async () => {
+  const { tab } = await host.open("queue");
+  await tab.run("document.querySelectorAll('.grip')[1].focus()");
+  for (const key of ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowDown"]) await tab.key(key);
+  assert.deepEqual(await sorts(tab), [["q2", "q1"], ["q2", "q3"], ["q2", null]]);
+  assert.deepEqual(await tab.run(waiting), ["Also", "It", "The"]);
+  assert.match(await tab.run("return document.activeElement.closest('li').innerText"), /^The billing/);
+});
+
+test("a message that's alone, being changed or on its way can't be dragged", async () => {
+  const { tab, scene } = await host.open("queue");
+  await tab.run("document.querySelector('.tray [title=Edit]').click()");
+  await drag(tab, 0, 2);
+  const tell = teller(tab, scene);
+  await tab.run("meh.dismiss()");
+  for (const id of ["q2", "q3"]) await tell({ kind: "message_removed", id });
+  assert.equal(await tab.run("return getComputedStyle(document.querySelector('.grip')).display"), "none");
+  assert.deepEqual(await sorts(tab), []);
+});
+
+test("queued messages are one line each, however long, and one alone has nothing to drag", async () => {
+  const { tab, scene } = await host.open("queue");
+  const tell = teller(tab, scene);
+  await tell({ kind: "message_edited", id: "q1", content: [{ type: "text", text: `${"One that goes on and on. ".repeat(20)}\nAnd on.` }] });
+  const heights = await tab.run<number[]>("return [...document.querySelectorAll('.tray li')].map((row) => row.offsetHeight)");
+  assert.equal(new Set(heights).size, 1, `${heights}`);
+  const grips = () => tab.run<number>("return [...document.querySelectorAll('.grip')].filter((grip) => grip.checkVisibility()).length");
+  assert.equal(await grips(), 3);
+  for (const id of ["q1", "q2"]) await tell({ kind: "message_removed", id });
+  assert.equal(await grips(), 0);
+});
+
+test("editing a message moves nothing, and a double click only counts once", async () => {
+  const { tab } = await host.open("queue");
+  const tops = () => tab.run<number[]>("return [...document.querySelectorAll('.tray li')].map((row) => row.getBoundingClientRect().top)");
+  const twice = async (title: string) => {
+    const { x, y } = await tab.run<{ x: number; y: number }>(`const at = document.querySelector('.tray [title="${title}"]').getBoundingClientRect(); return { x: at.x + 14, y: at.y + 14 }`);
+    for (const clickCount of [1, 2]) for (const type of ["mousePressed", "mouseReleased"]) await tab.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount });
+    await tab.run(frame);
+  };
+  const before = await tops();
+  await twice("Edit");
+  assert.equal(await tab.run("return document.querySelectorAll('.tray textarea').length"), 1);
+  assert.deepEqual(await tops(), before);
+  await twice("Cancel");
+  assert.equal(await tab.run("return document.querySelectorAll('.tray textarea').length"), 0);
+  assert.ok(!(await calls(tab)).some((call) => call.call === "removeMessage"));
+});
+
 test("what you were writing isn't lost when the agent takes the message first", async () => {
   const { tab, scene } = await host.open("queue");
   await tab.run(`${button("Edit")}.click(); document.activeElement.value = "Half a thought"`);
   await teller(tab, scene)({ kind: "delivered", messages: ["q1", "q2", "q3"] });
   assert.match(await tab.run("return document.querySelector('.tray').innerText"), /The agent took this before you saved it\./);
+  assert.equal(await tab.run("return document.querySelector('.tray [title^=Stop]')"), null);
   await tab.run("meh.dismiss(); document.querySelector('.tray textarea').focus()");
   await tab.key("Escape");
   await tab.run(`${button("Copy and close")}.click()`);
@@ -597,7 +689,8 @@ test("an answer waits above the composer while the agent finishes what it's sayi
   const tell = teller(tab, scene);
   await tell({ kind: "answered", id: "q1", answer: "Keep the macros on 0.8 for now", device: "phone", queued: true }, { question: null });
   const tray = () => tab.run<string>("const t = document.querySelector('.tray'); return t.hidden ? '' : t.innerText.replace(/\\s+/g, ' ').trim()");
-  assert.equal(await tray(), "Claude gets this after its current step. How should I handle it? Keep the macros on 0.8 for now Stop and send");
+  assert.equal(await tray(), "Keep the macros on 0.8 for now How should I handle it?");
+  assert.deepEqual(await tab.run("return [...document.querySelectorAll('.tray button')].map((b) => b.title)"), ["Stop and send"]);
   assert.equal(await tab.run("return document.querySelectorAll('.log .asked').length"), 0);
   assert.match(await tab.run("return document.querySelector('.now-line').innerText"), /^Working for 13m \d\ds\.$/);
   await tell(said("m9", "I'd keep 0.8."));
@@ -742,8 +835,9 @@ test("what's beside a question and a queued message lines up with it, and never 
 
   const { tab } = await host.open("queue");
   const rows = await tab.run<number[]>(`
-    const bottom = (node) => { const range = document.createRange(); range.selectNodeContents(node); return range.getClientRects()[0].bottom };
-    return [...document.querySelectorAll(".tray-line")].map((line) => Math.abs(bottom(line.querySelector(".tray-said")) - bottom(line.querySelector(".tray-actions .link"))));`);
+    const middle = ({ top, bottom }) => (top + bottom) / 2;
+    const words = (node) => { const range = document.createRange(); range.selectNodeContents(node); return range.getClientRects()[0] };
+    return [...document.querySelectorAll(".tray li")].map((row) => Math.abs(middle(words(row.querySelector(".tray-said"))) - middle(row.querySelector(".tray-actions button").getBoundingClientRect())));`);
   assert.equal(rows.length, 3);
   assert.ok(rows.every((off) => off < 1), `${rows}`);
 });

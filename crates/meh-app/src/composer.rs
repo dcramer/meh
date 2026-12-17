@@ -2,6 +2,7 @@ use crate::{
     look::{SLAB, look},
     names::{self, Named as _},
     over::{Kind, then},
+    page::Page,
     peek,
     shell::{At, Shell},
     ui::{self, Ring as _, Weight, sentence, shortcut},
@@ -821,8 +822,18 @@ impl Shell {
             .filter(|_| self.is_composer_empty(cx) && (here || !is_typing))
     }
 
+    fn has_a_queue(&self, cx: &App) -> bool {
+        let page = self.page.as_ref().map(|page| page.read(cx));
+        matches!(self.at, At::Thread(_)) && page.is_some_and(Page::has_a_queue)
+    }
+
     fn render_stop(&self, thread: ThreadId, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
+        let tip = if self.has_a_queue(cx) {
+            "Stop and send what's waiting. Or press Esc twice"
+        } else {
+            "Stop. Or press Esc twice"
+        };
         div()
             .id("stop")
             .role(Role::Button)
@@ -837,7 +848,7 @@ impl Shell {
             .bg(look.text)
             .ring_outside(&look)
             .cursor_pointer()
-            .tooltip(ui::tip("Stop. Or press Esc twice", &self.holes))
+            .tooltip(ui::tip(tip, &self.holes))
             .child(div().size(px(10.)).rounded(px(2.)).bg(look.ink))
             .on_click(cx.listener(move |shell, click: &ClickEvent, window, cx| {
                 shell.composer.focus(window, cx);
@@ -898,8 +909,8 @@ impl Shell {
             _ => None,
         });
         let notice = notice.or_else(|| self.updates_first(cx));
-        let joined = notice.is_none() && self.question(cx).is_some();
-        self.joined = joined;
+        self.can_join = notice.is_none();
+        let joined = self.can_join && (self.has_a_queue(cx) || self.question(cx).is_some());
         let number = self.number_typed(cx);
         if let Some(page) = &self.page {
             page.update(cx, |page, _| page.set_number(number));
@@ -1066,7 +1077,7 @@ impl Shell {
             .w_full()
             .px(margin)
             .pb(margin)
-            .when(!joined, |area| area.pt(px(4.)))
+            .when(is_new || !self.can_join, |area| area.pt(px(4.)))
             .map(|area| {
                 if is_new {
                     area.child(self.render_greeting(notice).max_w(widest).px(bleed))

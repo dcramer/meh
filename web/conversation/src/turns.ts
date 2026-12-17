@@ -10,6 +10,19 @@ export interface Queued {
   answers?: Pick<Answers, "question" | "device">;
 }
 
+export interface Move {
+  message: Id;
+  before: Id | null;
+}
+
+export function moved(queue: readonly Queued[], { message, before }: Move): Queued[] {
+  const one = queue.find(({ id }) => id === message);
+  if (!one || before === message) return [...queue];
+  const others = queue.filter((other) => other !== one);
+  const at = others.findIndex(({ id }) => id === before);
+  return others.toSpliced(at < 0 ? others.length : at, 0, one);
+}
+
 const NOTHING_FOR_YOU = /^\W*nothing for you\W*$/i;
 
 const ARCHIVED: Record<string, string> = {
@@ -82,6 +95,10 @@ export class Turns {
       }
       case "message_removed":
         this.#unqueue(event.id);
+        break;
+      case "message_moved":
+        this.queue.splice(0, this.queue.length, ...moved(this.queue, { message: event.id, before: event.before ?? null }));
+        this.asideRev++;
         break;
       case "turn_started":
         this.#start(at, seq);
