@@ -12,7 +12,8 @@ export default defineConfig({
       title: "meh",
       description: "How meh works, and how to use it.",
       customCss: ["./src/docs.css"],
-      expressiveCode: { defaultProps: { frame: "none" } },
+      components: { PageTitle: "./src/docs/Title.astro", Sidebar: "./src/docs/Sidebar.astro" },
+      expressiveCode: { defaultProps: { frame: "none" }, styleOverrides: { borderRadius: "12px", borderWidth: "0px" } },
       head: [{ tag: "link", attrs: { rel: "icon", href: "data:," } }],
       plugins: [linksValidator()],
       sidebar: [

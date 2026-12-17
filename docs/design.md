@@ -1535,6 +1535,9 @@ with numbers of their own.
   titles are semibold, not bold. It's still one family with a matching mono. In Geist a capital I and
   a small l look nearly the same, so only machine text, in Geist Mono, tells them apart. The site
   and its docs use them too.
+- **The docs look like the splash page.** Each page opens with a band in its colours: amber with the
+  sun when it's light, near-black with the moon when it's dark. The docs follow the reader's system,
+  not the time of day. On a phone, only the first page has the face.
 - **An open question sits on the composer** (this changes NY2), so it's always in reach. It folds to one
   line while you scroll back, and a number key then opens it before it answers. Once answered, its line
   is in the conversation where it was asked. A thread has one open question at a time.
