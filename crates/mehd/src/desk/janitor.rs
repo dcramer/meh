@@ -13,8 +13,8 @@ use std::{
 };
 
 const EVERY: Duration = Duration::from_secs(60);
-const KEEP_FOLDER_MS: u64 = 24 * 60 * 60 * 1000;
-const KEEP_SNAPSHOT_MS: u64 = 30 * KEEP_FOLDER_MS;
+const KEEP_FOLDER_MS: u64 = 5 * 60 * 1000;
+const KEEP_SNAPSHOT_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 const STALE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const MEASURE: Duration = Duration::from_secs(60 * 60);
 
@@ -51,6 +51,14 @@ fn stale(summary: &Summary, kept_ms: u64, now_ms: u64) -> bool {
         && summary.parent.is_none()
         && summary.pr.is_none()
         && now_ms.saturating_sub(since) >= STALE_MS
+}
+
+fn folder_can_go(archived_at_ms: u64, now_ms: u64) -> bool {
+    now_ms.saturating_sub(archived_at_ms) >= KEEP_FOLDER_MS
+}
+
+fn snapshot_can_go(archived_at_ms: u64, now_ms: u64) -> bool {
+    now_ms.saturating_sub(archived_at_ms) >= KEEP_SNAPSHOT_MS
 }
 
 fn kept_name(thread: ThreadId) -> String {
@@ -167,7 +175,7 @@ impl Desk {
             if local.removed {
                 let since = summary.archived_at_ms.unwrap_or(summary.last_active_ms);
                 if !local.forgotten
-                    && now_ms().saturating_sub(since) >= KEEP_SNAPSHOT_MS
+                    && snapshot_can_go(since, now_ms())
                     && let Err(error) = self.worker().forget_folder(thread).await
                 {
                     meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't delete a thread's snapshot");
@@ -180,7 +188,7 @@ impl Desk {
         }
         archived.sort_unstable();
         for (at_ms, thread, project) in archived {
-            if now_ms().saturating_sub(at_ms) < KEEP_FOLDER_MS {
+            if !folder_can_go(at_ms, now_ms()) {
                 break;
             }
             let cleanup = state
@@ -322,6 +330,15 @@ mod tests {
             due(&thread(Some(PrState::Merged)), &off, 1000 * HOUR, || true),
             None
         );
+    }
+
+    #[test]
+    fn a_folder_goes_in_minutes_and_its_snapshot_stays_a_month() {
+        let (minute, archived) = (HOUR / 60, HOUR);
+        assert!(!folder_can_go(archived, archived + 5 * minute - 1));
+        assert!(folder_can_go(archived, archived + 5 * minute));
+        assert!(!snapshot_can_go(archived, archived + 30 * 24 * HOUR - 1));
+        assert!(snapshot_can_go(archived, archived + 30 * 24 * HOUR));
     }
 
     #[test]
