@@ -1,7 +1,7 @@
 import { drawCard } from "./cards.ts";
 import { el } from "./dom.ts";
 import { Tiles } from "./gallery.ts";
-import { type ItemView, type ViewContext, row } from "./item-view.ts";
+import { type ItemView, type ViewContext, drawSender, row } from "./item-view.ts";
 import { type Item, type ItemOf, type Placed, answersOf, isPicture } from "./items.ts";
 import { MarkdownView, copyButton, drawSaid } from "./markdown-view.ts";
 import { clock, fully } from "./time.ts";
@@ -25,8 +25,9 @@ export class MessageView implements ItemView {
     this.#key = item.key;
     this.#yours = item.is === "message";
     const answers = answersOf(item);
-    this.el = row(item, ...from(item), answers !== null && this.#asked(answers.question), this.#words);
+    this.el = row(item, item.is === "message" && item.from === "thread" && el("p", { class: "from" }, ...drawSender(item.sender, context.send)), answers !== null && this.#asked(answers.question), this.#words);
     this.el.classList.add(item.is === "message" ? "you" : "agent");
+    this.el.classList.toggle("theirs", item.is === "message" && item.from === "thread");
     this.el.firstElementChild!.append(copyButton(context.send, () => this.#said, "Copy message"));
     this.update(item);
   }
@@ -124,8 +125,4 @@ export class MessageView implements ItemView {
     } }, "Show all");
     this.#words.after(all);
   }
-}
-
-function from(item: ItemOf<"message" | "said" | "reply">): Node[] {
-  return item.is === "message" && item.from === "thread" ? [el("p", { class: "from" }, "From another thread")] : [];
 }

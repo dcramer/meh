@@ -1,5 +1,5 @@
 import type { BlockRef } from "./bridge.ts";
-import type { Block, CutOff, Id, ModelChoice, PlanItem, PrCard, PullRequest, Step, SubthreadEnd, SubthreadNow } from "./proto.ts";
+import type { Block, CutOff, Id, ModelChoice, PlanItem, PrCard, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow } from "./proto.ts";
 
 export type Placed = { block: Block; ref: BlockRef };
 export type PlacedStep = Step & { seq: number; began: number | null; took: number | null; cutOff?: boolean };
@@ -9,7 +9,7 @@ export type SubthreadState = "needs-you" | "running" | "later" | SubthreadEnd;
 export type Picture = Placed & { key: string; by: Step | string };
 
 export type Item = { key: string; at: number; rev: number } & (
-  | { is: "message"; from: "you" | "thread"; content: Placed[]; answers?: Answers }
+  | { is: "message"; from: "you" | "thread"; sender?: Sender; content: Placed[]; answers?: Answers }
   | { is: "said"; content: Placed[]; live: boolean }
   | { is: "reply"; content: Placed[] }
   | { is: "steps"; helper: string | null; steps: PlacedStep[] }
@@ -23,6 +23,7 @@ export type Item = { key: string; at: number; rev: number } & (
   | { is: "model"; choice: ModelChoice }
   | { is: "note"; text: string }
   | { is: "quiet"; text: string }
+  | { is: "contact"; did: "told" | "read" | "stopped"; thread: Id; title: string; message: string }
   | { is: "stopped"; canResume: boolean }
   | { is: "failed"; error: string }
 );

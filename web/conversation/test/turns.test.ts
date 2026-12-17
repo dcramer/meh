@@ -130,6 +130,23 @@ test("a subthread that's over is back in sight when it goes on or needs you", ()
   assert.deepEqual(rows(shown(turns.last!)), []);
 });
 
+test("what it told, read or stopped is a line in the work, and reading again adds none", () => {
+  const read: EventKind = { kind: "thread_read", thread: "t", title: "T" };
+  const told: EventKind = { kind: "thread_told", thread: "t", title: "T", message: "Go on." };
+  const turn = turnsOf(you("a"), started, read, read, told, read, { kind: "thread_stopped", thread: "t", title: "T" }, said("m"), finished).last!;
+  assert.deepEqual(turn.items.flatMap((item) => (item.is === "contact" ? [item.did] : [])), ["read", "told", "read", "stopped"]);
+  assert.deepEqual(is(shown(turn)), ["message", "said"]);
+});
+
+test("a message from a thread names it, without the words that tell the agent so", () => {
+  const from = { thread: "t", title: 'A "good" one' };
+  const words = 'From the thread "A "good" one", not the person:\n\nIs it ready?\n\nI need it.';
+  const message = only(items(you("a", words, { device: null, from })), "message");
+  assert.deepEqual([message.sender, message.content[0]!.block], [from, { type: "text", text: "Is it ready?\n\nI need it." }]);
+  const queue = turnsOf(started, you("a", words, { device: null, from, queued: true }), { kind: "message_edited", id: "a", content: [{ type: "text", text: "Is it?\n\nYes?" }] }).queue;
+  assert.deepEqual(queue[0]!.content, [{ type: "text", text: "Is it?\n\nYes?" }]);
+});
+
 test("subthreads started together are one card, and stay until the last one is done", () => {
   assert.deepEqual(rows(items(you("a"), started, begin("s"), begin("t"), step("1", "read", "a"), begin("u"))), [["s", "t"], ["u"]]);
   const one = turnsOf(you("a"), started, begin("s"), begin("t"), end("s"), said("m"), finished).last!;

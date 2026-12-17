@@ -271,6 +271,18 @@ test("a card says which subthread needs you and what it asks, until it's answere
   assert.deepEqual(await rows(), [windows, linux, "Running Install on macOS mac-mini, 9m"]);
 });
 
+test("a message from a thread names it and opens it, and an edit keeps who it's from", async () => {
+  const { tab } = await host.open("messages");
+  const words = (selector: string) => tab.run<string[]>(`return [...document.querySelectorAll('${selector}')].map((node) => node.innerText.replace(/\\s+/g, ' '))`);
+  assert.deepEqual(await words(".theirs .what"), ["From Install on macOS The build isn't notarized. Is that expected?"]);
+  assert.deepEqual((await words(".turn .entry.line")).slice(0, 3), ["Told Install on Linux, “Use the .deb, not the tarball.”", "Read Install on Windows", "Stopped Install on macOS"]);
+  await tab.run("document.querySelector('.theirs .link').click(); document.querySelector('.turn .entry.line .link').click()");
+  const opened = (await calls(tab)).flatMap((call) => (call.call === "openPanel" ? [call.detail] : []));
+  assert.deepEqual(opened, ["01JTHREADINSTALLMACOS00000", "01JTHREADINSTALLLINUX00000"]);
+  await tab.run(`${button("Edit")}.click(); document.activeElement.value = "Check it too?"; ${button("Save")}.click()`);
+  assert.deepEqual((await calls(tab)).findLast((call) => call.call === "editMessage"), { token: "the-token", thread: "01JTHREADRELEASE0000000000", call: "editMessage", message: "t2", text: 'From the thread "Install on Linux", not the person:\n\nCheck it too?' });
+});
+
 test("a card tells a subthread that failed or was stopped from one that finished", async () => {
   const { tab } = await host.open("cutShort");
   const rows = await tab.run<string[]>("return [...document.querySelectorAll('.subthreads li')].map((row) => `${row.querySelector('.mark [aria-label]')?.getAttribute('aria-label') ?? ''} ${row.innerText.replace(/\\s+/g, ' ')}`.trim())");

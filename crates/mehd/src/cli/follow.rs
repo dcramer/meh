@@ -182,6 +182,9 @@ fn say(kind: &EventKind, name: &str) -> Option<String> {
             SubthreadEnd::Stopped => "  a subthread was stopped".to_owned(),
             SubthreadEnd::Failed => format!("  a subthread didn't finish. {summary}"),
         },
+        EventKind::ThreadTold { title, message, .. } => format!("  told \"{title}\": {message}"),
+        EventKind::ThreadRead { title, .. } => format!("  read \"{title}\""),
+        EventKind::ThreadStopped { title, .. } => format!("  stopped \"{title}\""),
         EventKind::Paused {
             cut_off: Some(by), ..
         } => match by {

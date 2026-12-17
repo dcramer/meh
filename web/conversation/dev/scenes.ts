@@ -275,6 +275,15 @@ export function scenes(now: number): Record<string, Scene> {
       },
     },
 
+    messages: scene("Release 2.5", [...handedOut,
+      [7, { kind: "thread_told", thread: INSTALLS.linux, title: "Install on Linux", message: "Use the .deb, not the tarball.\n\nIt has the updater." }],
+      [6, { kind: "user_message", id: "t1", device: null, from: { thread: INSTALLS.macos, title: "Install on macOS" }, content: text('From the thread "Install on macOS", not the person:\n\nThe build isn\'t notarized. Is that expected?') }],
+      [5, { kind: "thread_read", thread: INSTALLS.windows, title: "Install on Windows" }],
+      [4, { kind: "thread_stopped", thread: INSTALLS.macos, title: "Install on macOS" }],
+      [4, { kind: "subthread_finished", thread: INSTALLS.macos, summary: "Stopped.", end: "stopped" }],
+      [3, { kind: "user_message", id: "t2", device: null, queued: true, from: { thread: INSTALLS.linux, title: "Install on Linux" }, content: text('From the thread "Install on Linux", not the person:\n\nThe .deb installs. Do you want the tarball checked too?') }],
+    ], now, { running: true }),
+
     cutShort: scene("Release 2.5", [...handedOut,
       [6, { kind: "subthread_finished", thread: INSTALLS.windows, summary: "Installs and updates. SmartScreen warns once." }],
       [4, { kind: "subthread_finished", thread: INSTALLS.linux, summary: "Failed: No space left on device", end: "failed" }],

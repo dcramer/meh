@@ -8,7 +8,7 @@ use crate::{
 };
 use meh_proto::{
     content::Block,
-    event::{Event, Live, ModelChoice, SubthreadEnd},
+    event::{Event, Live, ModelChoice, Sender, SubthreadEnd},
     hlc::Stamp,
     id::{
         BlobId, ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId,
@@ -386,6 +386,8 @@ pub enum ThreadCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<MessageId>,
         content: Vec<Block>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<Sender>,
     },
     Edit {
         message: MessageId,
@@ -1015,7 +1017,14 @@ mod tests {
     fn an_older_apps_message_has_no_id() {
         let command: ThreadCommand = serde_json::from_str(r#"{"do":"send","content":[]}"#).unwrap();
         let content = vec![];
-        assert_eq!(command, ThreadCommand::Send { id: None, content });
+        assert_eq!(
+            command,
+            ThreadCommand::Send {
+                id: None,
+                content,
+                from: None
+            }
+        );
     }
 
     #[test]

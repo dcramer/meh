@@ -645,6 +645,12 @@ async fn agents_reach_meh_through_mcp_and_people_through_the_command() {
     let heard = |said: &Said| said.out.contains("  a subthread was stopped\n");
     let follow = "meh thread follow race --deadline 1s";
     place.until(follow, heard).await;
+
+    let message = json!({"thread": "test", "message": "Test the refresh too"});
+    place.use_tool(&own, "thread_send", message);
+    let told = "  told \"Test\": Test the refresh too\n";
+    let said = place.run(follow).out;
+    assert!(said.contains(told), "{said}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

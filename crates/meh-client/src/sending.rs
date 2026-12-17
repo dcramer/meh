@@ -243,6 +243,7 @@ mod tests {
                 content: vec![Block::text("hi")],
                 device,
                 queued: false,
+                from: None,
             },
         }
     }

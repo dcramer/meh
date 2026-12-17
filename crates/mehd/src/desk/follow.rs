@@ -317,6 +317,7 @@ mod tests {
             content: vec![Block::text("And this")],
             device: None,
             queued: true,
+            from: None,
         };
         let is_told = |before: &[EventKind]| {
             let start = EventKind::Created {

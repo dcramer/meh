@@ -5,7 +5,7 @@ import { type ItemOf, type Turn, needsFix, stretches } from "../src/items.ts";
 import type { Block, EventKind, PullRequest, Step, Summary } from "../src/proto.ts";
 import { spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
-import { asks, gallery, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, repository, stateLine, status, stepLine, stepsSentence, testResult, took, unanswered, waiting, worked } from "../src/words.ts";
+import { asks, gallery, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, repository, stateLine, status, stepLine, stepsSentence, testResult, took, unanswered, waiting, worked } from "../src/words.ts";
 import { MINUTE, finished, log, said, started, step, turnsOf, words, you } from "./log-of.ts";
 
 const names: Names = {
@@ -153,6 +153,12 @@ test("a subthread's time is in minutes, or seconds once it's done", () => {
   const thread = { thread: "t", title: "T", began: 0, ended: null, end: "finished" as const, said: "", now: null };
   const times = [[null, 40_000], [null, 4.5 * MINUTE], [40_000, 0], [72 * MINUTE, 0]] as const;
   assert.deepEqual(times.map(([ended, now]) => took({ ...thread, ended }, now)), ["", "4m", "40s", "1h 12m"]);
+});
+
+test("what it told another thread is quoted, up to a line", () => {
+  assert.equal(quoted("\nUse the .deb.\n\nIt has the updater."), "“Use the .deb.”");
+  const long = quoted("word ".repeat(60));
+  assert.ok(long.endsWith("word…”") && long.length < 125, long);
 });
 
 test("a pull request's repository is in its address", () => {

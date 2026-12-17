@@ -4,7 +4,7 @@ import { drawCard } from "./cards.ts";
 import { type IconName, el, patch, setIcon } from "./dom.ts";
 import { type Item, type ItemOf, type Picture, type Turn, needsFix } from "./items.ts";
 import { type Send, drawSaid } from "./markdown-view.ts";
-import type { PullRequest } from "./proto.ts";
+import type { PullRequest, Sender } from "./proto.ts";
 import { clock, clockOn, fully } from "./time.ts";
 import * as words from "./words.ts";
 
@@ -47,6 +47,14 @@ export function drawParts(parts: words.Part[], send: Send): Node[] {
   });
 }
 
+export function drawThread({ thread, title }: Sender, send: Send): HTMLElement {
+  return el("button", { class: "link", title: "Open this thread", onclick: () => send({ call: "openPanel", name: "thread", detail: thread }) }, title);
+}
+
+export function drawSender(sender: Sender | undefined, send: Send): (Node | string)[] {
+  return sender ? ["From ", drawThread(sender, send)] : ["From another thread"];
+}
+
 export function drawNumbered(said: string, pr: PullRequest, send: Send): Node[] {
   const number = `#${pr.number}`;
   const at = said.indexOf(number);
@@ -57,7 +65,7 @@ export function drawNumbered(said: string, pr: PullRequest, send: Send): Node[] 
 
 const TRY_AGAIN_MS = 10_000;
 
-type Line = "question" | "pause" | "pr" | "model" | "note" | "quiet" | "stopped" | "failed";
+type Line = "question" | "pause" | "pr" | "model" | "note" | "quiet" | "contact" | "stopped" | "failed";
 
 export class LineView implements ItemView {
   readonly el: HTMLElement;
@@ -101,6 +109,11 @@ export class LineView implements ItemView {
       case "note":
       case "quiet":
         return ["note", ...drawSaid(item.text, send)];
+      case "contact": {
+        const open = drawThread(item, send);
+        if (item.did === "told") return ["told", "Told ", open, ", ", ...drawSaid(words.quoted(item.message), send)];
+        return item.did === "read" ? ["steps", "Read ", open] : ["stopped", "Stopped ", open];
+      }
       case "stopped":
         return ["note", `Stopped at ${clockOn(item.at, now)}.`, ...(item.canResume ? [" ", this.#resume()] : [])];
       case "failed": {

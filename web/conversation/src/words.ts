@@ -1,6 +1,6 @@
 import type { Names } from "./bridge.ts";
 import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Subthread, type Turn, canFold, elapsed, isRunning, stateOf } from "./items.ts";
-import type { Action, ModelChoice, PlanItem, PullRequest, Step, Summary, Wait } from "./proto.ts";
+import type { Action, ModelChoice, PlanItem, PullRequest, Sender, Step, Summary, Wait } from "./proto.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
 
 export type Part =
@@ -304,6 +304,18 @@ export function status(turn: Turn, mood: Mood, now: number): string {
 export function asks(question: string): string {
   const all = question.split(/\n+|(?<=[.?!][)"”*_`]*)\s+/).map((one) => one.replace(/^\s*(?:[#>*-]+|\d+\.)\s+/, "").trim()).filter(Boolean);
   return all.findLast((one) => /\?[)"”*_`]*$/.test(one)) ?? all[0] ?? "";
+}
+
+export function introduction({ title }: Sender): string {
+  return `From the thread "${title}", not the person:\n\n`;
+}
+
+const MOST_QUOTED = 120;
+
+export function quoted(message: string): string {
+  const line = message.split("\n").map((one) => one.trim()).find(Boolean) ?? "";
+  if (line.length <= MOST_QUOTED) return `“${line}”`;
+  return `“${line.slice(0, MOST_QUOTED).replace(/\s+\S*$/, "")}…”`;
 }
 
 export function progress(items: PlanItem[]): string {

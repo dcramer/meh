@@ -27,6 +27,7 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "delegated", scene: "delegated", height: 760 },
   { name: "handed-out", scene: "handedOut", height: 560 },
   { name: "needs-you-elsewhere", scene: "needsYou", height: 560 },
+  { name: "messages", scene: "messages", height: 760 },
   { name: "cut-short", scene: "cutShort", height: 620 },
   { name: "handed-back", scene: "handedBack", height: 760 },
   { name: "handed-back-open", scene: "handedBack", height: 860, do: `[...document.querySelectorAll(".made [aria-expanded]")].forEach((b) => b.click())` },

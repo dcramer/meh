@@ -1,9 +1,11 @@
 import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Subthread, type Turn, hasEnded, isNews, isPicture, isRunning, needsFix, standsAlone } from "./items.ts";
-import type { BackgroundTask, Block, Event, Id, Live, PrCard, PullRequest, Step, SubthreadNow, Wait } from "./proto.ts";
+import type { BackgroundTask, Block, Event, Id, Live, PrCard, PullRequest, Sender, Step, SubthreadNow, Wait } from "./proto.ts";
+import { introduction } from "./words.ts";
 
 export interface Queued {
   id: Id;
   from: "you" | "thread";
+  sender?: Sender;
   content: Block[];
   seq: number;
   isSending?: boolean;
@@ -82,7 +84,8 @@ export class Turns {
     const key = String(seq);
     switch (event.kind) {
       case "user_message": {
-        const message: Queued = { id: event.id, from: event.device === null ? "thread" : "you", content: event.content, seq };
+        const { id, device, from: sender } = event;
+        const message: Queued = { id, from: device === null ? "thread" : "you", ...(sender && { sender }), content: withoutIntroduction(event.content, sender), seq };
         if (event.queued) {
           this.queue.push(message);
           this.asideRev++;
@@ -94,7 +97,7 @@ export class Turns {
         break;
       case "message_edited": {
         const queued = this.queue.find((message) => message.id === event.id);
-        if (queued) Object.assign(queued, { content: event.content, seq });
+        if (queued) Object.assign(queued, { content: withoutIntroduction(event.content, queued.sender), seq });
         this.asideRev++;
         break;
       }
@@ -201,6 +204,17 @@ export class Turns {
         Object.assign(subthread.is, { ended: at, end: event.end ?? "finished", said: event.summary });
         for (const { turn, item } of subthread.shown) this.#touch(turn, item);
         if (this.last?.state === "done" || this.last?.state === "ahead") this.#showSubthread(subthread, this.#between(seq), key, at);
+        break;
+      }
+      case "thread_told":
+        this.#say({ key, is: "contact", did: "told", thread: event.thread, title: event.title, message: event.message }, at);
+        break;
+      case "thread_read":
+      case "thread_stopped": {
+        const did = event.kind === "thread_read" ? "read" : "stopped";
+        const last = this.last?.items.at(-1);
+        const isAgain = last?.is === "contact" && last.did === did && last.thread === event.thread;
+        if (!isAgain) this.#say({ key, is: "contact", did, thread: event.thread, title: event.title, message: "" }, at);
         break;
       }
       case "model_changed": {
@@ -320,8 +334,8 @@ export class Turns {
     if (!messages.length) return;
     this.#goesOn();
     const turn = this.#taking(messages[0]!.seq);
-    for (const { id, from, content, seq, answers } of messages) {
-      const message = { key: answers ? `answer ${id}` : id, is: "message", from, content: place(content, seq) } as const;
+    for (const { id, from, sender, content, seq, answers } of messages) {
+      const message = { key: answers ? `answer ${id}` : id, is: "message", from, ...(sender && { sender }), content: place(content, seq) } as const;
       if (!answers) {
         this.#say(message, at, turn);
         continue;
@@ -589,6 +603,12 @@ export class Turns {
     }
     this.#questions.clear();
   }
+}
+
+function withoutIntroduction(content: Block[], sender: Sender | undefined): Block[] {
+  if (!sender) return content;
+  const known = introduction(sender);
+  return content.map((block, i) => (i === 0 && block.type === "text" && block.text.startsWith(known) ? { ...block, text: block.text.slice(known.length) } : block));
 }
 
 const place = (content: Block[], seq: number): Placed[] => content.map((block, index) => ({ block, ref: { seq, index } }));
