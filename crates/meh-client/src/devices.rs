@@ -172,7 +172,6 @@ pub fn sign(update: &Update, sending: Option<Sending>, name: &str) -> Option<Sig
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stuck {
-    BuiltThere,
     NothingToSend,
     OtherKind,
 }
@@ -180,7 +179,6 @@ pub enum Stuck {
 impl Stuck {
     pub fn words(self) -> &'static str {
         match self {
-            Self::BuiltThere => "You built it on the device itself, so update it there.",
             Self::NothingToSend => {
                 "It doesn't update by itself, and this app has no mehd to send. One opened with ./dev run does."
             }
@@ -195,9 +193,6 @@ pub fn stuck(index: &Index, id: DeviceId, carried: &[Carried]) -> Option<Stuck> 
     let info = index.workers.get(&id).filter(|info| info.online)?;
     if info.is_proving || info.update.is_some() {
         return None;
-    }
-    if read(&info.release)?.is_local() {
-        return Some(Stuck::BuiltThere);
     }
     let running = info.build.as_ref().filter(|build| build.takes_any)?;
     if carried.iter().any(|it| it.build.file == running.file) {
@@ -268,7 +263,7 @@ fn after_the_gateway(
     };
     let offered = coming(first);
     let updates_itself = !info.build.as_ref().is_some_and(|build| build.takes_any);
-    let (own, its) = (numbered(&info.release), read(&first.release));
+    let (own, its) = (read(&info.release), read(&first.release));
     let is_behind = own.is_some() && own < its.max(offered);
     let has_to_wait = first.is_proving || own >= its;
     let words = match (is_behind, info.online) {
@@ -288,10 +283,6 @@ fn after_the_gateway(
 
 fn read(version: &str) -> Option<Version> {
     version.parse().ok()
-}
-
-fn numbered(version: &str) -> Option<Version> {
-    read(version).filter(|version| !version.is_local())
 }
 
 fn new_version(new: &NewVersion, is_automatic: bool, now: u64) -> String {
@@ -320,12 +311,12 @@ fn new_version(new: &NewVersion, is_automatic: bool, now: u64) -> String {
 fn newest(index: &Index) -> Option<Version> {
     let workers = || index.workers.values();
     let offered = workers().filter_map(coming);
-    let running = workers().filter_map(|info| numbered(&info.release));
+    let running = workers().filter_map(|info| read(&info.release));
     offered.chain(running).max()
 }
 
 pub fn is_old_app(index: &Index, release: &str) -> bool {
-    let own = numbered(release);
+    let own = read(release);
     own.is_some() && own < newest(index)
 }
 
@@ -744,27 +735,6 @@ mod tests {
         bench.at(first).is_proving = false;
         bench.at(first).online = false;
         assert_eq!(says(&bench, &[]), None);
-
-        *bench.at(first) = WorkerInfo {
-            online: true,
-            release: "0.5.0-dev.0".into(),
-            ..WorkerInfo::default()
-        };
-        assert_eq!(says(&bench, &[]), Some(Stuck::BuiltThere));
-    }
-
-    #[test]
-    fn a_local_build_is_never_called_older() {
-        let mut bench = Bench::new();
-        let (first, second) = (bench.first, bench.second);
-        bench.takes(first, "0.5.0-dev.153", true);
-        bench.at(second).release = "0.5.0-dev.0".into();
-        assert_eq!(bench.says(second), Update::default());
-        bench.at(second).online = false;
-        assert_eq!(bench.says(second), Update::default());
-        assert!(!is_old_app(&bench.index, "0.5.0-dev.0"));
-        bench.at(second).release = "0.6.0-dev.0".into();
-        assert!(!is_old_app(&bench.index, "0.5.0-dev.153"));
     }
 
     #[test]

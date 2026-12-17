@@ -1,9 +1,6 @@
 use std::{fmt, str::FromStr};
 
-pub const VERSION: &str = match option_env!("MEH_VERSION") {
-    Some(version) => version,
-    None => concat!(env!("CARGO_PKG_VERSION"), "-dev.0"),
-};
+pub const VERSION: &str = env!("MEH_VERSION");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Stage {
@@ -26,14 +23,8 @@ impl Version {
     }
 
     pub fn own() -> Self {
-        VERSION.parse().unwrap_or(Self {
-            numbers: [0; 3],
-            stage: Stage::Build(0),
-        })
-    }
-
-    pub fn is_local(self) -> bool {
-        self.stage == Stage::Build(0)
+        let own = VERSION.parse();
+        own.unwrap_or_else(|()| panic!("{VERSION} isn't a version"))
     }
 
     pub fn four_numbers(self) -> [u32; 4] {
@@ -48,7 +39,6 @@ impl Version {
     pub fn name(self) -> String {
         match self.stage {
             Stage::Release => self.to_string(),
-            Stage::Build(0) => "local build".to_owned(),
             Stage::Build(build) => format!("build {build}"),
         }
     }
@@ -56,7 +46,6 @@ impl Version {
     pub fn title(self) -> String {
         match self.stage {
             Stage::Release => format!("Version {self}"),
-            Stage::Build(0) => "Local build".to_owned(),
             Stage::Build(build) => format!("Build {build}"),
         }
     }
@@ -157,7 +146,6 @@ mod tests {
             name_and_commit("0.1.0-dev.114+e3a62bd"),
             "build 114 (e3a62bd)"
         );
-        assert_eq!(name("0.1.0-dev.0"), "local build");
         assert_eq!(name_and_commit("0.4.2"), "0.4.2");
         assert_eq!(name("something else"), "something else");
         assert_eq!(version("0.4.2").title(), "Version 0.4.2");

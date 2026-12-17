@@ -61,10 +61,6 @@ echo "built $target/windows/meh-app.exe"
 [ -n "$run" ] || exit 0
 
 [ -d "$SYSTEM32" ] || fail "to run it, copy that folder to a Windows PC"
-if [ -z "${MEHD:-}" ]; then
-  cargo build --locked -p mehd
-  export MEHD="$target/debug/mehd"
-fi
 folder=$(wslpath "$(cd "$SYSTEM32" && powershell -Command '[Environment]::GetFolderPath("LocalApplicationData")')")/meh-dev
 mkdir -p "$folder"
 cp "$target/windows/WebView2Loader.dll" "$folder/" 2> /dev/null || true

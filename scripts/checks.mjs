@@ -15,6 +15,7 @@ const ALSO_READ_BY = [
   { files: /^agents\//, crates: ['mehd'] },
   { files: /^web\/conversation\//, crates: [APP], browser: true },
   { files: /^crates\/meh-app\/assets\/licenses\.json$/, crates: ['meh-client'] },
+  { files: /^scripts\/version\.sh$/, crates: ['meh-version'] },
 ];
 
 export const cratesHere = () => readdirSync(resolve(root, 'crates'));
