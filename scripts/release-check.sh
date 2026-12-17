@@ -8,7 +8,7 @@ if grep -q 'CLIENT_SECRET: &str = ""' crates/mehd/src/gateway/github.rs; then
   exit 1
 fi
 
-npm --prefix web/conversation ci
+scripts/packages.sh web/conversation
 npm --prefix web/conversation test
 web/conversation/node_modules/.bin/ast-grep scan --no-ignore hidden
 node --test scripts/licenses/licenses.test.mjs scripts/install.test.mjs

@@ -7,7 +7,11 @@ import test from 'node:test';
 
 const root = resolve(import.meta.dirname, '..');
 const packages = resolve(root, 'web/conversation/node_modules');
+const npm = fs.mkdtempSync(join(tmpdir(), 'meh-hook-npm-'));
+fs.writeFileSync(join(npm, 'npm'), `#!/bin/sh\nln -s '${packages}' "$2/node_modules"\n`, { mode: 0o755 });
+test.after(() => fs.rmSync(npm, { recursive: true }));
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+env.PATH = `${npm}:${env.PATH}`;
 
 function repository(context) {
   const folder = fs.mkdtempSync(join(tmpdir(), 'meh-hook-'));
@@ -17,14 +21,13 @@ function repository(context) {
     fs.mkdirSync(join(folder, file, '..'), { recursive: true });
     fs.writeFileSync(join(folder, file), text);
   };
-  for (const file of ['.githooks', 'rules', 'sgconfig.yml', 'rust-toolchain.toml']) {
+  for (const file of ['.githooks', 'rules', 'sgconfig.yml', 'rust-toolchain.toml', 'scripts/packages.sh', 'scripts/packages-to-install.mjs', 'web/conversation/package-lock.json']) {
     fs.cpSync(join(root, file), join(folder, file), { recursive: true });
   }
   write('Cargo.toml', '[package]\nname = "tried"\nedition = "2024"\n');
   write('.gitignore', 'node_modules\n');
   write('src/lib.rs', 'pub fn one() {}\n');
   write('src/other.rs', 'pub fn two() {}\n');
-  fs.mkdirSync(join(folder, 'web/conversation'), { recursive: true });
   fs.symlinkSync(packages, join(folder, 'web/conversation/node_modules'));
   git('init', '--quiet');
   for (const [name, value] of [['user.name', 'Test'], ['user.email', 'test@example.com'], ['commit.gpgSign', 'false'], ['core.hooksPath', '.githooks']]) {
@@ -62,7 +65,7 @@ test('only what is being committed counts', (context) => {
   assert.equal(commit().status, 1);
 });
 
-test('a worktree without packages is checked with the ones in the main folder', (context) => {
+test('a worktree without packages gets them, and is checked', (context) => {
   const { folder, git } = repository(context);
   git('worktree', 'add', '--quiet', 'tree');
   const tree = join(folder, 'tree');
@@ -70,4 +73,5 @@ test('a worktree without packages is checked with the ones in the main folder', 
   const commit = spawnSync('git', ['commit', '--quiet', '-am', 'Try it'], { cwd: tree, env, encoding: 'utf8' });
   assert.equal(commit.status, 1);
   assert.match(commit.stderr, /What to fix: comments$/m);
+  assert.ok(fs.existsSync(join(tree, 'web/conversation/node_modules')));
 });

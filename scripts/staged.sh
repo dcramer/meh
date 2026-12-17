@@ -16,7 +16,7 @@ fi
 changes=$repo/target/staged/changes
 git -c core.quotePath=false diff --cached --name-only --no-renames > "$changes"
 if [ $# != 0 ]; then
-  :
+  set -- sh -c 'scripts/packages.sh && exec "$@"' sh "$@"
 elif [ -s "$changes" ]; then
   set -- ./dev test --changes "$changes"
 else
@@ -33,15 +33,6 @@ if [ ! -d "$copy/.git" ]; then
 fi
 git -C "$copy" read-tree --reset -u "$tree"
 git -C "$copy" clean --force -d --quiet
-
-for folder in web/conversation web/site; do
-  installed=node_modules/.package-lock.json
-  [ -f "$repo/$folder/$installed" ] || continue
-  if ! cmp -s "$repo/$folder/$installed" "$copy/$folder/$installed"; then
-    rm -rf "$copy/$folder/node_modules"
-    cp -R "$repo/$folder/node_modules" "$copy/$folder/node_modules"
-  fi
-done
 
 unset CARGO_TARGET_DIR
 export MEH_VERSION=0.1.0-dev.1+staged

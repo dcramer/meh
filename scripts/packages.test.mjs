@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import { execFile, spawnSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import test from 'node:test';
+import { promisify } from 'node:util';
+
+const root = resolve(import.meta.dirname, '..');
+const FOLDERS = ['web/conversation', 'web/site'];
+const NPM = `#!/bin/sh
+echo "$2" >> "$INSTALLS"
+[ -z "\${NPM_FAILS:-}" ] || exit 1
+rm -rf "$2/node_modules"
+sleep 0.2
+mkdir "$2/node_modules"
+cp "$2/installed-here.json" "$2/node_modules/.package-lock.json"
+`;
+
+function worktree(context) {
+  const folder = fs.mkdtempSync(join(tmpdir(), 'meh-packages-'));
+  context.after(() => fs.rmSync(folder, { recursive: true }));
+  const write = (file, text, options) => {
+    fs.mkdirSync(join(folder, file, '..'), { recursive: true });
+    fs.writeFileSync(join(folder, file), text, options);
+  };
+  for (const file of ['scripts/packages.sh', 'scripts/packages-to-install.mjs']) fs.cpSync(join(root, file), join(folder, file));
+  write('bin/npm', NPM, { mode: 0o755 });
+  write('installs', '');
+
+  const lock = (web, version) => {
+    const needed = { 'node_modules/needed': { version, integrity: `sha512-${version}` } };
+    const elsewhere = { 'node_modules/for-another-system': { version, optional: true, os: ['none'] } };
+    write(`${web}/package-lock.json`, JSON.stringify({ packages: { '': { name: web }, ...needed, ...elsewhere } }));
+    write(`${web}/installed-here.json`, JSON.stringify({ packages: needed }));
+  };
+  FOLDERS.forEach((web) => lock(web, '1.0.0'));
+
+  const env = { ...process.env, PATH: `${join(folder, 'bin')}:${process.env.PATH}`, INSTALLS: join(folder, 'installs') };
+  const script = join(folder, 'scripts/packages.sh');
+  return {
+    write,
+    lock,
+    run: (more) => spawnSync(script, { env: { ...env, ...more }, encoding: 'utf8' }),
+    runAlongside: () => promisify(execFile)(script, { env }),
+    installs: () => fs.readFileSync(env.INSTALLS, 'utf8').split('\n').filter(Boolean),
+  };
+}
+
+test('packages are installed when they\'re missing or from another lockfile, and only then', (context) => {
+  const { lock, run, installs } = worktree(context);
+  assert.equal(run().status, 0);
+  assert.deepEqual(installs(), FOLDERS);
+
+  const again = run();
+  assert.equal(again.status, 0);
+  assert.equal(again.stdout, '');
+  assert.deepEqual(installs(), FOLDERS);
+
+  lock('web/site', '1.0.1');
+  assert.equal(run().status, 0);
+  assert.equal(run().status, 0);
+  assert.deepEqual(installs(), [...FOLDERS, 'web/site']);
+});
+
+test('a failed install says which folder, and is tried again', (context) => {
+  const { run, installs } = worktree(context);
+  const failed = run({ NPM_FAILS: 'yes' });
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /^npm ci failed in web\/conversation$/m);
+
+  assert.equal(run().status, 0);
+  assert.deepEqual(installs(), ['web/conversation', ...FOLDERS]);
+});
+
+test('a lockfile that can\'t be read isn\'t taken for one that\'s installed', (context) => {
+  const { write, run } = worktree(context);
+  assert.equal(run().status, 0);
+  write('web/site/package-lock.json', '<<<<<<< HEAD');
+  assert.notEqual(run().status, 0);
+});
+
+const hasFlock = spawnSync('flock', ['--version']).status === 0;
+test('two at once install once', { skip: !hasFlock && 'needs flock' }, async (context) => {
+  const { runAlongside, installs } = worktree(context);
+  await Promise.all([runAlongside(), runAlongside()]);
+  assert.deepEqual(installs(), FOLDERS);
+});

@@ -122,11 +122,11 @@ if [ -z "$web" ]; then
 elif has node && [ "$(node -p 'process.versions.node.split(".")[0]')" = "${node%%.*}" ]; then
   ok "$(node --version)"
   for folder in web/conversation web/site; do
-    if npm --prefix "$folder" ls > /dev/null 2>&1; then
+    if lacking=$(node scripts/packages-to-install.mjs "$folder") && [ -z "$lacking" ]; then
       ok "$folder"
     else
       lacks "$folder's packages"
-      get npm --prefix "$folder" ci
+      get scripts/packages.sh "$folder"
     fi
   done
   if has sentry; then

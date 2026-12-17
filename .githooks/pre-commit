@@ -1,10 +1,8 @@
 #!/bin/sh
 
 set -eu
-main=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
-scanner=web/conversation/node_modules/.bin/ast-grep
-[ -x "$scanner" ] && scanner=$PWD/$scanner || scanner=$main/$scanner
-[ -x "$scanner" ] || { echo 'run ./dev setup first, so this commit can be checked' >&2; exit 1; }
+scripts/packages.sh web/conversation
+scanner=$PWD/web/conversation/node_modules/.bin/ast-grep
 
 staged=$(mktemp -d "${TMPDIR:-/tmp}/meh-commit.XXXXXX")
 trap 'rm -rf "$staged"' EXIT
