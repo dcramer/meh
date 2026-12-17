@@ -580,7 +580,6 @@ mod tests {
             tags: Default::default(),
             group: None,
             no_threads: false,
-            mehs_copies: BTreeSet::new(),
         };
         bench.index.state.devices.insert(id, device);
         bench.index.workers.insert(id, info);

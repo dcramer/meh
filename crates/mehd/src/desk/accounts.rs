@@ -163,10 +163,6 @@ impl Desk {
         Harness::ALL.into_iter().filter(used).collect()
     }
 
-    pub fn mehs_copies(&self) -> BTreeSet<Harness> {
-        self.0.held.lock().unwrap().mehs_copies.clone()
-    }
-
     pub fn use_agent(&self, harness: Harness, on: bool) {
         let mut held = self.0.held.lock().unwrap();
         if held.chosen.insert(harness, on) != Some(on) {

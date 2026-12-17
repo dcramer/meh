@@ -367,7 +367,6 @@ mod tests {
                 tags,
                 group: None,
                 no_threads: false,
-                mehs_copies: BTreeSet::new(),
             };
             self.index.state.devices.insert(id, device);
             let info = WorkerInfo {

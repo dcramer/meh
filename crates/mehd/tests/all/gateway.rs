@@ -34,7 +34,6 @@ use mehd::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
     panic::Location,
     path::PathBuf,
     process::Command,
@@ -104,11 +103,18 @@ fn echo() -> Reply<'static, Running> {
 #[derive(Default)]
 struct Echoes {
     way: Mutex<Option<&'static str>>,
+    agents: Mutex<Option<install::Agents>>,
 }
 
 impl Launcher for Echoes {
     fn launch(&self, _: Launch) -> Reply<'_, Running> {
         echo()
+    }
+    fn agents(&self) -> Option<install::Agents> {
+        self.agents.lock().unwrap().clone()
+    }
+    fn harness(&self, _: ProfileId) -> Option<Harness> {
+        self.agents().map(|_| Harness::Codex)
     }
     fn set_profile(&self, _: ProfileId, _: Harness, _: SignIn) {}
     fn inspect<'a>(&'a self, harness: Harness, sign_in: &'a SignIn) -> Reply<'a, Inspected> {
@@ -2125,31 +2131,14 @@ async fn a_device_thats_set_up_again_gets_in_once_the_old_one_is_gone() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_device_hears_whose_copy_of_an_agent_to_run() {
+async fn a_first_message_brings_its_agent_to_the_device() {
     let remote = remote_in(Net::new().await).await;
-    let (mut news, mut index) = remote.ready().await;
-    let (id, harness) = (remote.worker, Harness::Codex);
-    for (mehs_copy, copies) in [(true, vec![harness]), (false, vec![])] {
-        let copies: BTreeSet<_> = copies.into_iter().collect();
-        let op = Op::DeviceAgent {
-            id,
-            harness,
-            mehs_copy,
-        };
-        change(&remote.app, [op]).await;
-        until(&mut news, &mut index, |index| {
-            index.state.devices[&id].mehs_copies == copies
-        })
-        .await;
-        soon(async {
-            while remote.desk.mehs_copies() != copies {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await;
-        let kept: BTreeSet<Harness> = remote.desk.worker().setting("mehs-copies").unwrap();
-        assert_eq!(kept, copies, "it still knows when it starts offline");
-    }
+    remote.ready().await;
+    *remote.net.echoes.agents.lock().unwrap() = Some(install::Agents::default());
+    remote.desk.use_agent(Harness::Codex, false);
+    assert!(!remote.desk.used_agents().contains(&Harness::Codex));
+    remote.start("One").await;
+    assert!(remote.desk.used_agents().contains(&Harness::Codex));
 }
 
 #[tokio::test(flavor = "multi_thread")]

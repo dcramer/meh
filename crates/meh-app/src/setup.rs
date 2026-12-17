@@ -13,10 +13,11 @@ use crate::{
     face::Face,
     hub::{Hub, Status},
     look::look,
-    names::{self, Named as _},
+    names,
+    rows::{self, Row},
     shell::{At, Shell},
     terminal::Terminal,
-    ui::{self, Ring as _, Weight, busy, failed, mono, sentence, trouble_line, working},
+    ui::{self, Weight, busy, failed, mono, sentence, trouble_line, working},
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -35,10 +36,9 @@ use meh_link::{
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
     pairing::Code,
-    shared::{Op, Profile},
 };
 use meh_proto::{
-    id::{DeviceId, ProfileId, ProjectId},
+    id::{DeviceId, ProjectId},
     profile::Harness,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -88,7 +88,6 @@ pub enum Step {
 pub struct Agents {
     found: Option<Vec<FoundAccount>>,
     asked: Option<Vec<String>>,
-    made: Vec<(ProfileId, Harness)>,
 }
 
 impl Agents {
@@ -440,29 +439,6 @@ impl Shell {
         self.settling_problem(cx).filter(|_| is_first)
     }
 
-    fn use_agent(&mut self, worker: DeviceId, harness: Harness, on: bool, cx: &mut Context<Self>) {
-        let Some(link) = self.link(cx) else { return };
-        let asked = link.ask_worker::<()>(worker, WorkerCommand::UseAgent { harness, on });
-        self.hub.update(cx, |hub, cx| hub.report(asked, cx));
-        if !on && let Some(agents) = self.new_agents(worker) {
-            let made = std::mem::take(&mut agents.made);
-            let (gone, kept): (Vec<_>, _) = made.into_iter().partition(|(_, of)| *of == harness);
-            agents.made = kept;
-            if let Some(found) = &mut agents.found {
-                found.retain(|account| account.harness != harness);
-            }
-            agents.asked = Some(vec![]);
-            let gone: Vec<_> = gone
-                .into_iter()
-                .map(|(id, _)| Op::ProfileGone { id })
-                .collect();
-            if !gone.is_empty() {
-                self.hub.update(cx, |hub, cx| hub.change(gone, cx));
-            }
-        }
-        cx.notify();
-    }
-
     fn find_accounts(&mut self, worker: DeviceId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
         let there = self
@@ -486,12 +462,6 @@ impl Shell {
                 .collect();
             let state = &shell.hub.read(cx).index.state;
             let ops = setup::profiles_for(&new, state);
-            if let Some(agents) = shell.new_agents(worker) {
-                agents.made.extend(ops.iter().filter_map(|op| match op {
-                    Op::Profile { id, harness, .. } => Some((*id, *harness)),
-                    _ => None,
-                }));
-            }
             if !ops.is_empty() {
                 shell.hub.update(cx, |hub, cx| hub.change(ops, cx));
             }
@@ -1162,40 +1132,45 @@ impl Shell {
         worker: DeviceId,
         info: &WorkerInfo,
         agents: &Agents,
-        joined: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let mut lines: Vec<_> = info
-            .problems
-            .iter()
+        let problems = info.problems.iter();
+        let mut lines: Vec<_> = problems
             .map(|problem| failed(problem.clone(), cx))
             .collect();
-        if info.installing.is_none() && info.agents.is_empty() {
+        let is_looking = info.installing.is_none() && info.agents.is_empty();
+        if is_looking {
             if info.problems.is_empty() {
                 lines.push(busy("Looking for the agents you use", cx));
             }
             return lines;
         }
-        let rows = Harness::ALL.map(|harness| {
-            let presence = compose::presence(info, harness);
-            let on = presence != Presence::Absent;
-            let detail = self.agent_detail(worker, harness, &presence, agents, joined, cx);
-            tick_row(harness.name(), harness.name(), &detail, on, cx)
-                .on_click(
-                    cx.listener(move |shell, _, _, cx| shell.use_agent(worker, harness, !on, cx)),
-                )
-                .into_any_element()
+        let used = Harness::ALL
+            .into_iter()
+            .filter(|harness| compose::presence(info, *harness) != Presence::Absent);
+        let used: Vec<_> = used.collect();
+        if used.is_empty() {
+            let sign_in = ui::button("sign-in-here", "Sign in", Weight::Plain, cx).on_click(
+                cx.listener(move |shell, _, window, cx| shell.add_profile_on(worker, window, cx)),
+            );
+            let nobody = Row::new("No agent is signed in here").control(sign_in);
+            lines.push(rows::group([nobody.render(cx)]));
+            return lines;
+        }
+        let rows = used.into_iter().filter_map(|harness| {
+            let detail = self.agent_detail(worker, harness, info, agents, cx)?;
+            let mark = ui::agent(harness, &look(cx));
+            Some(
+                Row::new(harness.name())
+                    .lead(mark)
+                    .detail(detail)
+                    .render(cx),
+            )
         });
-        lines.push(
-            div()
-                .pt(px(6.))
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(ui::label("Agents to use here", cx))
-                .children(rows)
-                .into_any_element(),
-        );
+        let rows: Vec<_> = rows.collect();
+        if !rows.is_empty() {
+            lines.push(rows::group(rows));
+        }
         lines
     }
 
@@ -1203,46 +1178,35 @@ impl Shell {
         &self,
         worker: DeviceId,
         harness: Harness,
-        presence: &Presence,
+        info: &WorkerInfo,
         agents: &Agents,
-        joined: bool,
         cx: &App,
-    ) -> String {
-        match presence {
+    ) -> Option<String> {
+        match compose::presence(info, harness) {
             Presence::Here => {}
-            Presence::Coming | Presence::Unknown => {
-                return "Installing it. This can take a minute.".into();
-            }
-            Presence::Failed => return "Not installed yet.".into(),
-            Presence::Absent => return "Not installed. You can add it any time.".into(),
+            Presence::Coming | Presence::Unknown => return Some("Installing".into()),
+            Presence::Failed | Presence::Absent => return None,
         }
-        let index = &self.hub.read(cx).index;
-        let its = |profile: &&Profile| profile.harness == harness;
-        let lent = index.state.profiles.iter().find(|(id, profile)| {
-            let is_lent = profile.account.is_shared() && compose::is_signed_in(index, worker, **id);
-            joined && its(profile) && is_lent
-        });
         let Some(found) = &agents.found else {
-            return "Looking for who's signed in.".into();
+            return Some("Looking for who's signed in".into());
         };
         let mine = found.iter().filter(|account| account.harness == harness);
         let mine: Vec<_> = mine
-            .map(|found| {
-                let how = words::signed_in(harness, &found.account);
-                let mut profiles = index.state.profiles.values().filter(its);
-                match profiles.find(|profile| profile.account.is(&found.account)) {
-                    Some(profile) => {
-                        format!("{how}. Its profile is called {}.", profile.name)
-                    }
-                    None => format!("{how}."),
-                }
-            })
+            .map(|found| words::signed_in(harness, &found.account))
             .collect();
-        match lent {
-            _ if !mine.is_empty() => mine.join(" "),
-            Some((_, profile)) => format!("{} works here, through your gateway.", profile.name),
-            None => "Nobody's signed in here. It asks the first time you use it.".into(),
+        if !mine.is_empty() {
+            return Some(mine.join(". "));
         }
+        let index = &self.hub.read(cx).index;
+        let lent = index.state.profiles.iter().find(|(id, profile)| {
+            profile.harness == harness
+                && profile.account.is_shared()
+                && compose::is_signed_in(index, worker, **id)
+        });
+        Some(match lent {
+            Some((_, profile)) => format!("Uses {}, through your gateway", profile.name),
+            None => "Not signed in".into(),
+        })
     }
 
     pub fn command_box(&self, command: String, cx: &mut Context<Self>) -> AnyElement {
@@ -1293,49 +1257,4 @@ pub fn terminal_box(terminal: Entity<Terminal>) -> AnyElement {
         .overflow_hidden()
         .child(terminal)
         .into_any_element()
-}
-
-fn tick_row(id: &'static str, title: &str, detail: &str, on: bool, cx: &App) -> Stateful<Div> {
-    let tick = ui::tick_box((ElementId::from(id), "box"), on, cx).mt(px(3.));
-    answer(id, tick, title, detail, cx).role(Role::CheckBox)
-}
-
-fn answer(
-    id: impl Into<ElementId>,
-    mark: impl IntoElement,
-    title: &str,
-    detail: &str,
-    cx: &App,
-) -> Stateful<Div> {
-    let look = look(cx);
-    div()
-        .id(id.into())
-        .named(title.to_owned())
-        .tab_index(0)
-        .flex()
-        .gap(px(12.))
-        .mx(px(-12.))
-        .px(px(11.))
-        .py(px(10.))
-        .rounded(px(8.))
-        .cursor_pointer()
-        .hover(|style| style.bg(look.raise))
-        .ring(look.focus)
-        .child(mark)
-        .child(
-            div()
-                .min_w_0()
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(title.to_owned()),
-                )
-                .child(
-                    div()
-                        .text_color(look.quiet)
-                        .text_size(px(13.))
-                        .line_height(relative(1.45))
-                        .child(detail.to_owned()),
-                ),
-        )
 }

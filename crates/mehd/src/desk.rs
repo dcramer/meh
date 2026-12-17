@@ -62,7 +62,6 @@ use std::{
 use tokio::sync::{Notify, broadcast, mpsc, oneshot};
 use tracing::{Instrument, Span, field::Empty};
 
-const MEHS_COPIES: &str = "mehs-copies";
 const CLONES_TO: &str = "clones-to";
 const KNOWN_PROFILES: &str = "profiles";
 
@@ -109,7 +108,6 @@ struct Held {
     listed_profiles: BTreeSet<ProfileId>,
     places: Vec<Place>,
     chosen: BTreeMap<Harness, bool>,
-    mehs_copies: BTreeSet<Harness>,
     trouble: Vec<String>,
     refused_keys: BTreeMap<String, String>,
     signing_in: Vec<(String, Harness, Option<PathBuf>)>,
@@ -200,7 +198,6 @@ impl Desk {
             listed_profiles: BTreeSet::new(),
             places,
             chosen: worker.setting("agents")?,
-            mehs_copies: worker.setting(MEHS_COPIES)?,
             trouble: vec![],
             refused_keys: BTreeMap::new(),
             signing_in: vec![],
@@ -725,11 +722,6 @@ impl Desk {
         let mut held = self.0.held.lock().unwrap();
         if let Some(own) = state.devices.get(&self.0.own) {
             self.0.worker.set_name(own.name.clone());
-            if own.mehs_copies != held.mehs_copies {
-                held.mehs_copies.clone_from(&own.mehs_copies);
-                let saved = self.0.worker.set_setting(MEHS_COPIES, &held.mehs_copies);
-                log_error("couldn't save whose agents are used", saved);
-            }
         }
         state.apply_to_reports();
         if (&state.diagnostics, state.install) != (&held.state.diagnostics, held.state.install) {

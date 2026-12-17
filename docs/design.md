@@ -1472,7 +1472,7 @@ may, and lends it out:
 - **ON6:** a gateway brings workers to its version once that has run for 5 minutes, not when they
   connect. A version that keeps crashing then stops at the gateway, which goes back by itself.
 - **ON8:** mehd installs only the agents you use: the ones signed in on that computer, and the
-  ones you pick in setup or add a profile for. It removes one when its last profile goes.
+  ones a profile or a thread there needs. It removes one when its last profile goes.
 - Built-in panels use a plugin API in Rust. Plugins in WASM wait for stage F.
 - The terminal's screen is worked out in the app, with `alacritty_terminal`, not in mehd with
   libghostty-vt.
@@ -1551,9 +1551,9 @@ with numbers of their own.
   wakes a thread. `mehd` then skips the notification, and the page shows its one line instead. A
   subthread isn't asked, because its last message goes to its parent.
 - **Agents** are yours first (this replaces ON8). mehd runs the one on the device, and gets its own
-  from npm only where that's missing or too old, or where you choose meh's copy for a device, so
-  that nobody has to update it there. npm's key is built in, so if npm ever changes it,
-  meh's copies stay as they are until a release has the new one.
+  from npm only where that's missing or too old. Nobody chooses agents or copies per device. npm's
+  key is built in, so if npm ever changes it, meh's copies stay as they are until a release has
+  the new one.
 - **The oldest agents that work,** Claude Code 2.1.219 and Codex 0.150.0, are the oldest that were
   tried: a turn with a tool, hooks and a connector. What a Claude model needs is from Claude Code's
   own docs. Codex doesn't say what its models need, so there it's only what meh needs.

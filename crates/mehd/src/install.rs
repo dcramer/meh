@@ -231,8 +231,6 @@ pub struct Installer {
     yours: std::sync::Mutex<BTreeMap<Harness, Own>>,
     in_use: std::sync::Mutex<BTreeMap<String, Weak<()>>>,
     most: std::sync::Mutex<BTreeMap<Harness, Version>>,
-    prefers_mehs: std::sync::Mutex<BTreeSet<Harness>>,
-    no_copy: std::sync::Mutex<BTreeMap<Harness, String>>,
     sidecar_turn: Mutex<()>,
     claude_turn: Mutex<Option<Instant>>,
     codex_turn: Mutex<Option<Instant>>,
@@ -251,8 +249,6 @@ impl Installer {
             yours: std::sync::Mutex::default(),
             in_use: std::sync::Mutex::default(),
             most: std::sync::Mutex::default(),
-            prefers_mehs: std::sync::Mutex::default(),
-            no_copy: std::sync::Mutex::default(),
             sidecar_turn: Mutex::default(),
             claude_turn: Mutex::default(),
             codex_turn: Mutex::default(),
@@ -296,15 +292,6 @@ impl Installer {
 
     pub fn yours(&self, of: Harness) -> Option<Own> {
         self.yours.lock().unwrap().get(&of).cloned()
-    }
-
-    pub fn prefer_mehs(&self, of: BTreeSet<Harness>) {
-        *self.prefers_mehs.lock().unwrap() = of;
-        self.settle();
-    }
-
-    pub fn prefers_mehs(&self, of: Harness) -> bool {
-        self.prefers_mehs.lock().unwrap().contains(&of)
     }
 
     fn turn(&self, of: Harness) -> &Mutex<Option<Instant>> {
@@ -360,11 +347,7 @@ impl Installer {
             is_own: true,
             _in_use: Arc::default(),
         });
-        let mut all: Vec<_> = yours.into_iter().chain(self.copy(of)).collect();
-        if self.prefers_mehs(of) {
-            all.reverse();
-        }
-        all
+        yours.into_iter().chain(self.copy(of)).collect()
     }
 
     fn find(&self, of: Harness, needed: Version) -> Option<Program> {
@@ -382,7 +365,7 @@ impl Installer {
     }
 
     fn old_one_of_yours(&self, of: Harness) -> Option<OldAgent> {
-        let own = self.yours(of).filter(|_| !self.prefers_mehs(of))?;
+        let own = self.yours(of)?;
         let too_old_for = too_old_for(of, own.version);
         (!too_old_for.is_empty()).then(|| OldAgent {
             version: own.version.to_string(),
@@ -402,10 +385,6 @@ impl Installer {
                 version,
                 is_own: program.is_own,
                 yours: self.old_one_of_yours(*of),
-                can_choose: self
-                    .yours(*of)
-                    .is_some_and(|own| own.version >= oldest(*of)),
-                problem: self.no_copy.lock().unwrap().get(of).cloned(),
             };
             Some((*of, about))
         });
@@ -502,31 +481,6 @@ impl Installer {
         self.get_newest(of, needed, looked).await?;
         let program = self.find(of, needed);
         program.ok_or_else(|| InstallError::Broken(of.name().to_owned()))
-    }
-
-    pub async fn bring_preferred(&self, of: Harness) -> Result<()> {
-        let done = self.bring_copy(of).await;
-        {
-            let mut no_copy = self.no_copy.lock().unwrap();
-            match &done {
-                Err(error) => drop(no_copy.insert(of, error.to_string())),
-                Ok(()) => drop(no_copy.remove(&of)),
-            }
-        }
-        self.settle();
-        done
-    }
-
-    async fn bring_copy(&self, of: Harness) -> Result<()> {
-        let is_missing = || self.prefers_mehs(of) && self.copy(of).is_none();
-        if self.given || !is_missing() {
-            return Ok(());
-        }
-        let mut looked = self.turn(of).lock().await;
-        if !is_missing() {
-            return Ok(());
-        }
-        self.get_newest(of, oldest(of), &mut looked).await
     }
 
     async fn get_newest(
@@ -650,7 +604,7 @@ impl Installer {
         for of in used {
             let yours = self.yours(*of);
             let is_yours_enough = yours.is_some_and(|own| own.version >= needed_for_all(*of));
-            if self.prefers_mehs(*of) || !is_yours_enough {
+            if !is_yours_enough {
                 let copies = self.newest_copy(*of).into_iter().chain(self.waiting(*of));
                 names.extend(copies.map(|(_, name)| name));
             }
@@ -1081,57 +1035,6 @@ mod tests {
         bench.installer.keep_only(&[CODEX].into()).await;
         assert!(bench.folders().is_empty());
         assert!(bench.need(oldest(CODEX)).await.is_own);
-    }
-
-    #[tokio::test]
-    async fn mehs_copy_can_be_chosen_over_yours_and_back() {
-        let bench = Bench::new().await;
-        let installer = &bench.installer;
-        bench.yours(oldest(CODEX));
-        assert!(bench.need(oldest(CODEX)).await.is_own);
-        installer.bring_preferred(CODEX).await.unwrap();
-        assert!(bench.folders().is_empty(), "nobody asked for it");
-
-        installer.prefer_mehs([CODEX].into());
-        assert!(bench.need(oldest(CODEX)).await.is_own, "until it's here");
-        installer.bring_preferred(CODEX).await.unwrap();
-        installer.keep_only(&[CODEX].into()).await;
-        assert_eq!(bench.folders(), ["codex-0.200.0"]);
-        let codex = bench.need(oldest(CODEX)).await;
-        assert_eq!((codex.is_own, codex.version), (false, Some(NEW)));
-        drop(codex);
-        let about = installer.now().versions[&CODEX].clone();
-        assert!(!about.is_own && about.can_choose);
-
-        *bench.npm.newest.lock().unwrap() = NEWER;
-        *installer.codex_turn.lock().await = None;
-        installer.update(CODEX, true, true).await.unwrap();
-        assert_eq!(bench.need(oldest(CODEX)).await.version, Some(NEWER));
-
-        installer.prefer_mehs(BTreeSet::new());
-        assert!(bench.need(oldest(CODEX)).await.is_own);
-        installer.keep_only(&[CODEX].into()).await;
-        assert!(bench.folders().is_empty());
-    }
-
-    #[tokio::test]
-    async fn yours_keeps_running_when_mehs_copy_cant_be_installed() {
-        let bench = Bench::new().await;
-        let installer = &bench.installer;
-        bench.yours(oldest(CODEX));
-        installer.look_around().await;
-        installer.prefer_mehs([CODEX].into());
-        *bench.npm.forged.lock().unwrap() = true;
-        installer.bring_preferred(CODEX).await.unwrap_err();
-        assert!(bench.need(oldest(CODEX)).await.is_own);
-        let about = installer.now().versions[&CODEX].clone();
-        assert!(about.is_own && about.can_choose);
-        assert!(about.problem.unwrap().contains("isn't signed"));
-
-        *bench.npm.forged.lock().unwrap() = false;
-        installer.bring_preferred(CODEX).await.unwrap();
-        let about = installer.now().versions[&CODEX].clone();
-        assert_eq!((about.is_own, about.problem), (false, None));
     }
 
     #[tokio::test]
