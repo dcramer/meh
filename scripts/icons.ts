@@ -180,7 +180,9 @@ try {
 
 await save("brand/moon.svg", engraving(NIGHT, 240, 1.01));
 await save("brand/sun.svg", engraving(DAY, 200, 1.55));
-await save("brand/face.svg", svg(24, 24, `<path fill-rule="evenodd" d="${simpleFace(12, 12, true)}"/>`));
+for (const path of ["brand/face.svg", "crates/meh-app/logos/meh-face.svg"]) {
+  await save(path, svg(24, 24, `<path fill-rule="evenodd" d="${simpleFace(12, 12, true)}"/>`));
+}
 for (const [on, colour] of [["dark", TEXT], ["light", DAY.ink]]) {
   await save(`brand/wordmark-on-${on}.svg`, svg(word.width, word.height, `<path fill="${colour}" d="${word.d}"/>`));
   await save(`brand/logo-on-${on}.svg`, logo(word, colour));
