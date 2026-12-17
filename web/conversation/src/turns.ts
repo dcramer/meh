@@ -193,7 +193,7 @@ export class Turns {
       }
       case "subthread_started": {
         const { thread, title } = event;
-        const subthread = { is: { thread, title, began: at, ended: null, end: "finished" as const, said: "", now: this.#now[thread] ?? null }, shown: [] };
+        const subthread = { is: { thread, title, began: at, ended: null, end: "finished" as const, said: "", now: this.#now[thread] ?? null, shownIn: key }, shown: [] };
         this.#subthreads.set(thread, subthread);
         this.#showSubthread(subthread, this.#working(), key, at);
         break;
@@ -295,6 +295,7 @@ export class Turns {
 
   #showSubthread({ is, shown }: { is: Subthread; shown: Of<"subthreads">[] }, turn: Turn, key: string, at: number) {
     const last = turn.items.length > turn.leadCount ? turn.items.at(-1) : null;
+    is.shownIn = last?.is === "subthreads" ? last.key : key;
     if (last?.is !== "subthreads") {
       shown.push(this.#say({ key, is: "subthreads", threads: [is] }, at, turn));
       return;

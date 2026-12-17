@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Item, type ItemOf, type Turn, lead, stretches } from "../src/items.ts";
+import { type Item, type ItemOf, type Turn, lead, stillIn, stretches } from "../src/items.ts";
 import type { Block, Event, EventKind, PrCard, SubthreadEnd, SubthreadNow } from "../src/proto.ts";
 import { Turns } from "../src/turns.ts";
 import { made } from "../src/words.ts";
@@ -103,7 +103,7 @@ const begin = (thread: string): EventKind => ({ kind: "subthread_started", threa
 const end = (thread: string, summary = "Done.", how?: SubthreadEnd): EventKind => ({ kind: "subthread_finished", thread, summary, ...(how && { end: how }) });
 const waitFor = (...threads: string[]): EventKind => ({ kind: "waiting", id: "w", for: { what: "threads", threads }, text: "them", until_ms: 0 });
 const waitOver: EventKind = { kind: "wait_over", id: "w", end: "happened", note: "They are finished." };
-const rows = (list: Item[]) => list.flatMap((item) => (item.is === "subthreads" ? [item.threads.map(({ thread, said }) => `${thread} ${said}`.trim())] : []));
+const rows = (list: Item[]) => list.flatMap((item) => (item.is === "subthreads" ? [stillIn(item).map(({ thread, said }) => `${thread} ${said}`.trim())] : []));
 
 test("a subthread shows until it's done, and is in the work after that", () => {
   const of = (...kinds: EventKind[]) => rows(shown(turnsOf(you("a"), started, begin("t"), ...kinds).last!));
@@ -153,10 +153,12 @@ test("subthreads started together are one card, and stay until the last one is d
   assert.deepEqual(rows(shown(one)), [["s Done.", "t"]]);
 });
 
-test("a result shows where the thread is once it isn't working, and there only once", () => {
-  const { all } = turnsOf(you("a"), started, begin("s"), begin("t"), said("m"), finished, end("s", "First."), end("t", "Second."), end("t", "Again."));
-  assert.deepEqual(all.map((turn) => rows(turn.items)), [[["s First.", "t Again."]], [["s First.", "t Again."]]]);
-  assert.deepEqual(rows(shown(all[0]!)), []);
+test("a result moves to where the thread is once it isn't working, and shows only there", () => {
+  const before = [you("a"), started, begin("s"), begin("t"), said("m"), finished, end("s", "First.")];
+  assert.deepEqual(turnsOf(...before).all.map((turn) => rows(shown(turn))), [[["t"]], [["s First."]]]);
+  const { all } = turnsOf(...before, end("t", "Second.", "failed"), end("t", "Again.", "failed"));
+  assert.deepEqual(all.map((turn) => rows(shown(turn))), [[], [["s First.", "t Again."]]]);
+  assert.deepEqual(made(all[0]!).map(({ said }) => said), [["2 subthreads"]]);
 });
 
 test("a result that ends a wait is what the next turn starts with, and says it all", () => {

@@ -66,8 +66,8 @@ export function worked({ items, workedMs, steps }: Stretch): string {
 export type Made = { said: Part[]; opens: "changes" | "pr" | "subthread"; about: string; verb?: string };
 
 export function folded(turn: Turn): Subthread[] {
-  const groups = turn.items.slice(turn.leadCount).flatMap((item) => (item.is === "subthreads" ? [item.threads] : []));
-  return [...new Set(groups.filter((threads) => canFold(threads)).flat())];
+  const groups = turn.items.slice(turn.leadCount).flatMap((item) => (item.is === "subthreads" && canFold(item) ? [item.threads] : []));
+  return [...new Set(groups.flat())];
 }
 
 export function made(turn: Turn): Made[] {

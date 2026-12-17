@@ -1,6 +1,6 @@
 import { el, icon } from "./dom.ts";
 import { type ItemView, type ViewContext, row } from "./item-view.ts";
-import { type Item, type ItemOf, type Subthread, type SubthreadState, stateOf } from "./items.ts";
+import { type Item, type ItemOf, type Subthread, type SubthreadState, stateOf, stillIn } from "./items.ts";
 import { drawSaid } from "./markdown-view.ts";
 import type { Id } from "./proto.ts";
 import { facts } from "./words.ts";
@@ -16,7 +16,7 @@ export class SubthreadsView implements ItemView {
   }
 
   update(item: Item) {
-    this.#list.update((item as ItemOf<"subthreads">).threads);
+    this.#list.update(stillIn(item as ItemOf<"subthreads">));
   }
 
   tick(now: number) {
@@ -35,6 +35,11 @@ export class SubthreadList {
 
   update(threads: readonly Subthread[]) {
     const now = Date.now();
+    for (const [id, { el }] of this.#rows) {
+      if (threads.some(({ thread }) => thread === id)) continue;
+      el.remove();
+      this.#rows.delete(id);
+    }
     for (const thread of threads) {
       let row = this.#rows.get(thread.thread);
       if (!row) {
