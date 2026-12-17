@@ -1,4 +1,7 @@
-use meh_link::{api::Commits, pairing::Bytes};
+use meh_link::{
+    api::{Commits, Hidden},
+    pairing::Bytes,
+};
 use meh_proto::event::FileChange;
 use std::{
     ffi::OsStr,
@@ -32,6 +35,13 @@ pub struct Unsaved {
 pub const DEVICES: &str = "devices";
 const MOST_PACKED: usize = 32 * 1024 * 1024;
 
+const TOKEN: &str = "MEH_LENT_TOKEN";
+const SIGN_IN: [&str; 2] = [
+    "-c",
+    "credential.https://github.com.helper=!f() { test \"$1\" = get && \
+     printf 'username=x-access-token\\npassword=%s\\n' \"$MEH_LENT_TOKEN\"; }; f",
+];
+
 fn git<S: AsRef<OsStr>>(dir: &Path, args: impl IntoIterator<Item = S>) -> Result<String> {
     Ok(String::from_utf8_lossy(&git_bytes(dir, args)?)
         .trim_end()
@@ -50,10 +60,21 @@ fn verb<S: AsRef<OsStr>>(args: &[S]) -> String {
 }
 
 fn git_bytes<S: AsRef<OsStr>>(dir: &Path, args: impl IntoIterator<Item = S>) -> Result<Vec<u8>> {
+    git_with(dir, args, None)
+}
+
+fn git_with<S: AsRef<OsStr>>(
+    dir: &Path,
+    args: impl IntoIterator<Item = S>,
+    token: Option<&Hidden>,
+) -> Result<Vec<u8>> {
     let args: Vec<S> = args.into_iter().collect();
     let span = meh_telemetry::process("git", &verb(&args));
-    let out = Command::new("git")
-        .args(crate::github::SIGN_IN)
+    let mut git = Command::new("git");
+    if let Some(token) = token {
+        git.args(SIGN_IN).env(TOKEN, &token.0);
+    }
+    let out = git
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -377,7 +398,12 @@ pub fn pack(tree: &Worktree) -> Result<Commits> {
     })
 }
 
-pub fn receive(repo: &Path, commits: &Commits, name: Option<&str>) -> Result<()> {
+pub fn receive(
+    repo: &Path,
+    commits: &Commits,
+    name: Option<&str>,
+    token: Option<&Hidden>,
+) -> Result<()> {
     let Commits {
         branch,
         commit,
@@ -388,7 +414,7 @@ pub fn receive(repo: &Path, commits: &Commits, name: Option<&str>) -> Result<()>
     }
     let known = || git(repo, ["cat-file", "-e", &format!("{commit}^{{commit}}")]).is_ok();
     if !known() {
-        let _ = git(repo, ["fetch", "--quiet", "origin"]);
+        let _ = git_with(repo, ["fetch", "--quiet", "origin"], token);
     }
     if !known() && !bundle.0.is_empty() {
         let file = std::env::temp_dir().join(format!("meh-{commit}-{}.bundle", std::process::id()));
@@ -422,7 +448,7 @@ pub fn receive(repo: &Path, commits: &Commits, name: Option<&str>) -> Result<()>
     Ok(())
 }
 
-pub fn clone(remote: &str, to: &Path) -> Result<()> {
+pub fn clone(remote: &str, to: &Path, token: Option<&Hidden>) -> Result<()> {
     let args = [
         "clone".as_ref(),
         "--quiet".as_ref(),
@@ -430,15 +456,25 @@ pub fn clone(remote: &str, to: &Path) -> Result<()> {
         remote.as_ref(),
         to.as_os_str(),
     ];
-    git(Path::new("."), args).map(drop)
+    git_with(Path::new("."), args, token).map(drop)
 }
 
 pub fn top(path: &Path) -> Result<PathBuf> {
     git(path, ["rev-parse", "--show-toplevel"]).map(PathBuf::from)
 }
 
+pub fn push(tree: &Worktree, token: Option<&Hidden>) -> Result<()> {
+    let to = format!("HEAD:refs/heads/{}", tree.branch);
+    let args = ["push", "--quiet", "--set-upstream", "origin", &to];
+    git_with(&tree.path, args, token).map(drop)
+}
+
 pub fn remote(repo: &Path) -> Option<String> {
-    let remote = git(repo, ["remote", "get-url", "origin"]).ok()?;
+    remote_called(repo, "origin")
+}
+
+pub fn remote_called(repo: &Path, name: &str) -> Option<String> {
+    let remote = git(repo, ["remote", "get-url", name]).ok()?;
     let Some((scheme @ ("https" | "http"), rest)) = remote.split_once("://") else {
         return Some(remote);
     };
@@ -447,9 +483,9 @@ pub fn remote(repo: &Path) -> Option<String> {
     Some(format!("{scheme}://{host}/{path}"))
 }
 
-pub fn start_point(repo: &Path) -> Result<String> {
+pub fn start_point(repo: &Path, token: Option<&Hidden>) -> Result<String> {
     let slow = "http.lowSpeedTime=10";
-    let _ = git(
+    let _ = git_with(
         repo,
         [
             "-c",
@@ -460,6 +496,7 @@ pub fn start_point(repo: &Path) -> Result<String> {
             "--quiet",
             "origin",
         ],
+        token,
     );
     mainline(repo).map_or_else(|| git(repo, ["rev-parse", "HEAD"]), Ok)
 }
@@ -690,25 +727,25 @@ mod tests {
     fn commits_travel_to_another_computer_and_back() {
         let here = Repo::new();
         let there = here.dir.join("there");
-        clone(here.dir.join("remote.git").to_str().unwrap(), &there).unwrap();
+        clone(here.dir.join("remote.git").to_str().unwrap(), &there, None).unwrap();
         for (key, value) in [("user.name", "Test"), ("user.email", "test@example.com")] {
             git(&there, ["config", key, value]).unwrap();
         }
         let parent = here.thread("Parent");
         let nothing = pack(&parent).unwrap();
         assert!(nothing.bundle.0.is_empty());
-        receive(&there, &nothing, None).unwrap();
+        receive(&there, &nothing, None, None).unwrap();
 
         commit(&parent.path, "from-parent");
         let sent = pack(&parent).unwrap();
-        receive(&there, &sent, None).unwrap();
+        receive(&there, &sent, None, None).unwrap();
         let trees = here.dir.join("trees-there");
         let child = create(&there, &trees, "Child", &sent.commit).unwrap();
         assert!(child.path.join("from-parent").exists());
 
         commit(&child.path, "from-child");
         let name = format!("{DEVICES}/gpu-01/child");
-        receive(&here.repo(), &pack(&child).unwrap(), Some(&name)).unwrap();
+        receive(&here.repo(), &pack(&child).unwrap(), Some(&name), None).unwrap();
         git(&parent.path, ["merge", "--quiet", &name]).unwrap();
         assert!(parent.path.join("from-child").exists());
         assert_eq!(
@@ -723,7 +760,7 @@ mod tests {
             ..sent
         };
         assert!(
-            receive(&there, &lost, None)
+            receive(&there, &lost, None, None)
                 .unwrap_err()
                 .to_string()
                 .contains("too big")
@@ -732,7 +769,7 @@ mod tests {
             commit: "--upload-pack=x".into(),
             ..lost
         };
-        assert!(receive(&there, &odd, None).is_err());
+        assert!(receive(&there, &odd, None, None).is_err());
     }
 
     #[test]
@@ -889,16 +926,19 @@ mod tests {
         let head = |rev: &str| git(&repo.repo(), ["rev-parse", rev]).unwrap();
         git(&repo.repo(), ["remote", "set-head", "origin", "main"]).unwrap();
         commit(&repo.repo(), "local.txt");
-        assert_eq!(head(&start_point(&repo.repo()).unwrap()), head("main"));
+        assert_eq!(
+            head(&start_point(&repo.repo(), None).unwrap()),
+            head("main")
+        );
         let other = repo.dir.join("other");
-        clone(repo.dir.join("remote.git").to_str().unwrap(), &other).unwrap();
+        clone(repo.dir.join("remote.git").to_str().unwrap(), &other, None).unwrap();
         for (key, value) in [("user.name", "Test"), ("user.email", "test@example.com")] {
             git(&other, ["config", key, value]).unwrap();
         }
         commit(&other, "theirs.txt");
         git(&other, ["push", "--quiet"]).unwrap();
         git(&repo.repo(), ["reset", "--hard", "--quiet", "origin/main"]).unwrap();
-        let start = start_point(&repo.repo()).unwrap();
+        let start = start_point(&repo.repo(), None).unwrap();
         assert_eq!(head(&start), git(&other, ["rev-parse", "HEAD"]).unwrap());
     }
 

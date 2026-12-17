@@ -77,6 +77,8 @@
   `crates/meh-proto` needs `#[serde(default)]`.
 - A change to a database is a new step at the end of its `STEPS`, with a test that takes old data
   through it. Never change or remove a step that's on `main`. `crates/mehd/src/migrate.rs` runs them.
+- What meh needs from another service, only the gateway asks for. Write a `Source` and hold it in a `Kept`, as
+  `gateway/github.rs` and `gateway/prs.rs` do. Workers ask with an `Ask`, clients hear `News`.
 - Anything clickable in the app gets a name: `.named("Remove")`.
 - Changing what `meh` does also changes its page in `web/site/src/content/docs/docs`.
   Building something from the roadmap takes it off `roadmap.mdx` and removes `<Status>` from its page.

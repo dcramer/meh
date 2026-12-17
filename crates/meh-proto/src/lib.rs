@@ -3,6 +3,7 @@ pub mod event;
 pub mod gist;
 pub mod hlc;
 pub mod id;
+pub mod known;
 pub mod pr;
 pub mod profile;
 pub mod quota;

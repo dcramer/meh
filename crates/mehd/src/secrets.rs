@@ -14,6 +14,7 @@ use std::{
     sync::Mutex,
 };
 
+pub const GITHUB: &str = "github";
 const CHATGPT: &str = "codex-chatgpt-";
 
 pub fn key_name(harness: Harness, ends: &str) -> String {
@@ -147,7 +148,9 @@ impl Secrets {
         let servers = servers.flat_map(|(id, project)| project_secrets(*id, project));
         let connectors = state.connectors.iter();
         let connectors = connectors.flat_map(|(id, connector)| connector_secrets(*id, connector));
-        let used: BTreeSet<String> = keys.chain(servers).chain(connectors).collect();
+        let github = std::iter::once(GITHUB.to_owned());
+        let used = keys.chain(servers).chain(connectors).chain(github);
+        let used: BTreeSet<String> = used.collect();
         let unused = |name: &String| !used.contains(name);
         let held: Vec<_> = self.held.lock().unwrap().keys().cloned().collect();
         for name in held.into_iter().filter(unused) {

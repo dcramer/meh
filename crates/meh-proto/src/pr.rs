@@ -1,5 +1,130 @@
 use crate::event::{Checks, PrState, PullRequest};
 use serde::{Deserialize, Serialize};
+use std::{fmt, str::FromStr};
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PrId {
+    owner: String,
+    repository: String,
+    number: u64,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("that isn't a pull request, such as acme/api#482")]
+pub struct NotAPr;
+
+fn is_plain(name: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    !name.is_empty() && name.chars().all(plain)
+}
+
+pub fn github_repository(remote: &str) -> Option<String> {
+    let remote = remote.trim().trim_end_matches('/').trim_end_matches(".git");
+    let remote = remote.split_once("://").map_or(remote, |(_, rest)| rest);
+    let remote = remote.split_once('@').map_or(remote, |(_, rest)| rest);
+    let (host, path) = remote.split_once(['/', ':'])?;
+    let (owner, name) = path.split_once('/')?;
+    let is_there = host.eq_ignore_ascii_case("github.com") && is_plain(owner) && is_plain(name);
+    is_there.then(|| format!("{owner}/{name}"))
+}
+
+impl PrId {
+    pub fn new(repository: &str, number: u64) -> Result<Self, NotAPr> {
+        let (owner, name) = repository.split_once('/').ok_or(NotAPr)?;
+        if !is_plain(owner) || !is_plain(name) || number == 0 {
+            return Err(NotAPr);
+        }
+        Ok(Self {
+            owner: owner.to_ascii_lowercase(),
+            repository: name.to_ascii_lowercase(),
+            number,
+        })
+    }
+
+    pub fn of_url(url: &str) -> Option<Self> {
+        let path = url.strip_prefix("https://github.com/")?;
+        let (repository, number) = path.split_once("/pull/")?;
+        Self::new(repository, number.parse().ok()?).ok()
+    }
+
+    pub fn owner(&self) -> &str {
+        &self.owner
+    }
+
+    pub fn repository(&self) -> &str {
+        &self.repository
+    }
+
+    pub fn number(&self) -> u64 {
+        self.number
+    }
+}
+
+impl fmt::Display for PrId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}#{}", self.owner, self.repository, self.number)
+    }
+}
+
+impl FromStr for PrId {
+    type Err = NotAPr;
+
+    fn from_str(text: &str) -> Result<Self, NotAPr> {
+        let (repository, number) = text.split_once('#').ok_or(NotAPr)?;
+        Self::new(repository, number.parse().map_err(|_| NotAPr)?)
+    }
+}
+
+impl Serialize for PrId {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for PrId {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(d)?;
+        text.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MergeMethod {
+    #[default]
+    Merge,
+    Squash,
+    Rebase,
+}
+
+impl MergeMethod {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Merge => "Merge",
+            Self::Squash => "Squash and merge",
+            Self::Rebase => "Rebase and merge",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewPr {
+    pub repository: String,
+    pub from: String,
+    pub branch: String,
+    pub title: String,
+    pub body: String,
+    pub draft: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum PrChange {
+    Ready,
+    Approve,
+    Comment { text: String },
+    Merge,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -52,8 +177,29 @@ pub enum Mergeable {
     Unknown,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Size {
+    pub files: u64,
+    pub added: u64,
+    pub removed: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrCard {
+    pub number: u64,
+    pub url: String,
+    pub title: String,
+    pub state: PrState,
+    #[serde(default)]
+    pub size: Option<Size>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trouble: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrDetail {
+    #[serde(default)]
+    pub node: String,
     pub number: u64,
     pub url: String,
     pub title: String,
@@ -65,9 +211,13 @@ pub struct PrDetail {
     pub mergeable: Mergeable,
     pub changes_requested: bool,
     #[serde(default)]
+    pub size: Option<Size>,
+    #[serde(default)]
     pub yours: bool,
     #[serde(default)]
     pub head: String,
+    #[serde(default)]
+    pub merges_by: MergeMethod,
 }
 
 impl PrDetail {
@@ -91,6 +241,17 @@ impl PrDetail {
             state: self.state,
             checks: self.checks_state(),
             changes_requested: self.changes_requested,
+        }
+    }
+
+    pub fn card(&self) -> PrCard {
+        PrCard {
+            number: self.number,
+            url: self.url.clone(),
+            title: self.title.clone(),
+            state: self.state,
+            size: self.size,
+            trouble: None,
         }
     }
 
@@ -190,6 +351,7 @@ mod tests {
 
     fn pr() -> PrDetail {
         PrDetail {
+            node: String::new(),
             number: 482,
             url: "https://github.com/acme/api/pull/482".into(),
             title: "Fix it".into(),
@@ -200,8 +362,52 @@ mod tests {
             comments: vec![],
             mergeable: Mergeable::Unknown,
             changes_requested: false,
+            size: None,
             yours: false,
             head: String::new(),
+            merges_by: MergeMethod::Merge,
+        }
+    }
+
+    #[test]
+    fn a_pull_request_has_one_name_however_its_written() {
+        let id = PrId::of_url("https://github.com/Acme/API/pull/482").unwrap();
+        assert_eq!(id.to_string(), "acme/api#482");
+        assert_eq!("acme/api#482".parse::<PrId>().unwrap(), id);
+        let elsewhere = "https://github.com.evil.example/acme/api/pull/482";
+        assert_eq!(PrId::of_url(elsewhere), None);
+        for no in [
+            "",
+            "api#1",
+            "acme/api#0",
+            "acme/a\"b#1",
+            "acme/api/x#1",
+            "acme/api#x",
+        ] {
+            assert!(no.parse::<PrId>().is_err(), "{no}");
+        }
+    }
+
+    #[test]
+    fn a_remote_on_github_names_its_repository() {
+        for remote in [
+            "https://github.com/acme/api.git",
+            "git@github.com:acme/api.git",
+            "ssh://git@github.com/acme/api",
+            "https://dana:secret@github.com/acme/api/",
+        ] {
+            assert_eq!(
+                github_repository(remote).as_deref(),
+                Some("acme/api"),
+                "{remote}"
+            );
+        }
+        for other in [
+            "git@gitlab.com:acme/api.git",
+            "/srv/api.git",
+            "https://github.com/acme",
+        ] {
+            assert_eq!(github_repository(other), None, "{other}");
         }
     }
 

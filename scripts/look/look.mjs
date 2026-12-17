@@ -5,6 +5,7 @@ import { createConnection, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import * as github from './github.mjs';
 import { png } from './png.mjs';
 
 const USAGE = `./dev look start            build meh and open it as someone new would
@@ -14,6 +15,7 @@ const USAGE = `./dev look start            build meh and open it as someone new 
   --look light              or dark, which it is without this
   --size 1280x860           the window's size
   --wsl Ubuntu,Debian       as on Windows, with these systems in WSL. The first is the default
+  --github                  calc is on a pretend GitHub, which approves a sign-in after 8 seconds
   --asks                    a build that has somewhere to report to, so setup asks about it
 ./dev look do <step>...     use it, then take a picture
 ./dev look see              what can be clicked now
@@ -89,7 +91,7 @@ case "$1 $2" in
 esac
 `;
 
-function furnish({ agents, look, wsl, projects, size: [width, height] }) {
+function furnish({ agents, look, wsl, projects, github: isOnGitHub, size: [width, height] }) {
   if (wsl) {
     put(join(base, 'wsl/running'), `${wsl[0]}\n`);
     put(join(base, 'bin/wsl.exe'), PRETEND_WSL(wsl), 0o755);
@@ -127,6 +129,11 @@ function furnish({ agents, look, wsl, projects, size: [width, height] }) {
   git('init');
   git('add', '.');
   git('commit', '-m', 'Add a calculator');
+  if (isOnGitHub) {
+    git('init', '--bare', join(base, 'there.git'));
+    git('remote', 'add', 'origin', `https://github.com/${github.repository}.git`);
+    git('config', 'remote.origin.pushurl', join(base, 'there.git'));
+  }
   for (const name of projects) fs.cpSync(join(home, 'code/calc'), join(home, 'code', name), { recursive: true });
   fs.mkdirSync(join(base, 'run'), { mode: 0o700 });
 }
@@ -160,7 +167,8 @@ const KEYS = {
   ',': 'comma', '.': 'period', '/': 'slash',
 };
 
-async function inside({ app, mehd, size, wsl }) {
+async function inside({ app, mehd, size, wsl, github: isOnGitHub }) {
+  const itsGitHub = isOnGitHub ? await github.serve() : nowhere;
   const [width, height] = size;
   const log = (name) => fs.openSync(join(base, `${name}.log`), 'a');
   const neverTheRealScreen = `:${100 + (process.pid % 50_000)}`;
@@ -180,7 +188,7 @@ async function inside({ app, mehd, size, wsl }) {
     if (!fs.existsSync(carries)) fs.symlinkSync(mehd, carries);
     const own = { MEH_CARRIES: carries, MEH_CARRIES_VERSION: execFileSync(mehd, ['--version'], { encoding: 'utf8' }).trim().split(' ').pop() };
     const { MEH_CARRIES, MEH_CARRIES_VERSION, MEH_PRETEND_LOAD } = process.env;
-    const env = { ...environment(display), MEH_PRETEND: wsl ? 'desk' : 'atlas', MEHD: mehd, ...own, ...(wsl && { MEH_PRETEND_WSL: '1' }), ...(MEH_CARRIES && { MEH_CARRIES, MEH_CARRIES_VERSION }), ...(MEH_PRETEND_LOAD && { MEH_PRETEND_LOAD }) };
+    const env = { ...environment(display), MEH_PRETEND: wsl ? 'desk' : 'atlas', MEH_GITHUB: itsGitHub, MEHD: mehd, ...own, ...(wsl && { MEH_PRETEND_WSL: '1' }), ...(MEH_CARRIES && { MEH_CARRIES, MEH_CARRIES_VERSION }), ...(MEH_PRETEND_LOAD && { MEH_PRETEND_LOAD }) };
     running = spawn(app, { cwd: home, env, stdio: ['ignore', log('app'), log('app')] });
   };
   open();
@@ -399,6 +407,7 @@ async function start([app, mehd, ...options]) {
     else if (options[at] === '--wsl') wanted.wsl = value().split(',');
     else if (options[at] === '--projects') wanted.projects = value().split(',');
     else if (options[at] === '--asks') wanted.asks = true;
+    else if (options[at] === '--github') wanted.github = true;
     else if (options[at] === '--agents') wanted.agents = value().split(',');
     else if (options[at] === '--look') wanted.look = value();
     else if (options[at] === '--size') wanted.size = value().split('x').map(Number);
@@ -414,7 +423,7 @@ async function start([app, mehd, ...options]) {
   fs.mkdirSync(base, { recursive: true, mode: 0o700 });
   furnish(wanted);
   const log = fs.openSync(join(base, 'look.log'), 'a');
-  const what = JSON.stringify({ app: resolve(app), mehd: resolve(mehd), size: wanted.size, wsl: wanted.wsl });
+  const what = JSON.stringify({ app: resolve(app), mehd: resolve(mehd), size: wanted.size, wsl: wanted.wsl, github: wanted.github });
   const child = spawn(process.execPath, [import.meta.filename, 'inside', what], {
     detached: true,
     env: { ...process.env, MEH_LOOK: names },

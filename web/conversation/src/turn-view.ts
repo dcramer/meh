@@ -5,6 +5,7 @@ import { type Item, type ItemOf, type Stretch, type Turn, answersOf, isRunning, 
 import { drawSaid } from "./markdown-view.ts";
 import { MessageView } from "./message-view.ts";
 import { arrive } from "./motion.ts";
+import { drawPr } from "./pr-view.ts";
 import { StepsView } from "./step-view.ts";
 import { spent } from "./time.ts";
 import * as words from "./words.ts";
@@ -148,7 +149,8 @@ export class TurnView {
     const { turn } = this;
     const { send } = this.#context;
     const all = turn.quiet ? [] : words.made(turn);
-    if (!all.length) return [];
+    const card = turn.quiet ? null : turn.card;
+    if (!all.length && !card) return [];
     const open = ({ opens }: words.Made) => {
       if (opens === "changes") send({ call: "openPanel", name: "changes", detail: "" });
       else if (opens === "pr") send({ call: "openLink", url: turn.pr!.url });
@@ -157,7 +159,7 @@ export class TurnView {
     if (!this.#made?.isConnected) this.#made = el("div", { class: `entry made${news ? " arrives" : ""}` });
     this.#made!.replaceChildren(...all.map((one) =>
       el("button", { title: one.about, onclick: () => open(one) }, el("span", {}, ...drawParts(one.said, send)), one.verb && el("span", { class: "verb" }, one.verb)),
-    ));
+    ), ...(card ? [drawPr(card, send)] : []));
     return [this.#made!];
   }
 
@@ -273,5 +275,5 @@ export function guess(turn: Turn, width: number): number {
   const all = stretches(turn);
   const shown = [...lead(turn), ...all.flatMap(({ items, work }) => items.filter((item) => !work.has(item)))];
   const folds = all.filter(({ work }) => work.size).length;
-  return shown.reduce((sum, item) => sum + text(item), 40 * folds + (turn.files.size || turn.pr ? 48 : 0) + 40);
+  return shown.reduce((sum, item) => sum + text(item), 40 * folds + (turn.files.size || (turn.pr && !turn.card) ? 48 : 0) + (turn.card ? 64 : 0) + 40);
 }

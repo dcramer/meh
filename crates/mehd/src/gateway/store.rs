@@ -29,7 +29,7 @@ pub enum StoreError {
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 4] = [
+const STEPS: [Step; 5] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -58,6 +58,14 @@ const STEPS: [Step; 4] = [
         tx.execute("INSERT INTO install VALUES (?1)", [id])?;
         Ok(())
     }),
+    Step::Sql(
+        "CREATE TABLE kept (
+             kind TEXT NOT NULL,
+             id TEXT NOT NULL,
+             held TEXT NOT NULL,
+             PRIMARY KEY (kind, id)
+         ) STRICT, WITHOUT ROWID;",
+    ),
 ];
 const STRETCH_MS: i64 = 5 * 60 * 1000;
 const AUDIT_ROWS: i64 = 50_000;
@@ -235,6 +243,32 @@ impl Store {
         Ok(())
     }
 
+    pub fn kept<K: FromStr + Ord, V: DeserializeOwned>(
+        &self,
+        kind: &str,
+    ) -> Result<BTreeMap<K, V>> {
+        self.pairs_where("SELECT id, held FROM kept WHERE kind = ?1", [kind])
+    }
+
+    pub fn keep(
+        &self,
+        kind: &str,
+        id: &impl ToString,
+        held: Option<&impl Serialize>,
+    ) -> Result<()> {
+        let id = id.to_string();
+        match held {
+            Some(held) => self.fast.execute(
+                "INSERT OR REPLACE INTO kept (kind, id, held) VALUES (?1, ?2, ?3)",
+                params![kind, id, json(held)],
+            ),
+            None => self
+                .fast
+                .execute("DELETE FROM kept WHERE kind = ?1 AND id = ?2", [kind, &id]),
+        }?;
+        Ok(())
+    }
+
     pub fn remove_worker(&self, worker: DeviceId) -> Result<()> {
         self.durable
             .execute("DELETE FROM workers WHERE id = ?1", [worker.to_string()])?;
@@ -246,8 +280,16 @@ impl Store {
     }
 
     fn pairs<K: FromStr + Ord, V: DeserializeOwned>(&self, sql: &str) -> Result<BTreeMap<K, V>> {
+        self.pairs_where(sql, [])
+    }
+
+    fn pairs_where<K: FromStr + Ord, V: DeserializeOwned>(
+        &self,
+        sql: &str,
+        params: impl Params,
+    ) -> Result<BTreeMap<K, V>> {
         let mut query = self.fast.prepare(sql)?;
-        let rows = query.query_map([], |row| {
+        let rows = query.query_map(params, |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
         rows.map(|row| {
@@ -325,7 +367,7 @@ mod tests {
     fn steps_that_shipped_stay_as_they_were() {
         assert_eq!(
             crate::migrate::tests::shapes(&STEPS),
-            ["819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d"],
+            ["819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d", "8afb712b"],
             "add a step instead of changing one, and its shape here"
         );
     }
@@ -362,6 +404,13 @@ mod tests {
         assert_eq!(store.quotas().unwrap()[&profile], [reading]);
         store.remove_quota(profile).unwrap();
         assert!(store.quotas().unwrap().is_empty());
+        for (kind, held) in [("book", "one"), ("film", "two")] {
+            store.keep(kind, &7, Some(&held)).unwrap();
+        }
+        store.keep("film", &7, None::<&str>.as_ref()).unwrap();
+        let kept = |kind| store.kept::<u8, String>(kind).unwrap();
+        assert_eq!(kept("book"), BTreeMap::from([(7, "one".to_owned())]));
+        assert!(kept("film").is_empty());
 
         store
             .durable

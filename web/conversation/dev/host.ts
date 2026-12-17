@@ -19,6 +19,7 @@ let away: string | null = null;
 function show(name: string) {
   clearInterval(timer);
   scene = structuredClone(threads[name]!);
+  page.meh.pullRequest(scene.thread, scene.card ?? null);
   page.meh.load(scene.thread, scene.summary, scene.events);
   const { live, then } = scene;
   if (name === "script") return play();

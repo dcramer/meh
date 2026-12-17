@@ -123,8 +123,8 @@ impl Desk {
             What::Checks | What::Review => {
                 let pr = self.worker().summary(thread).map_err(say)?.pr;
                 let number = pr.ok_or("this thread has no pull request")?.number;
-                let pr = self.refresh_pr(thread, number).await?;
-                let pr = pr.ok_or("GitHub can't find this thread's pull request")?;
+                let pr = self.pr_at_most(thread, Duration::ZERO).await?;
+                let pr = pr.ok_or("this thread has no pull request")?.is;
                 if wait.what == What::Checks {
                     if let Some(over) = over_checks(&pr, now, now) {
                         return Ok(over);
@@ -316,7 +316,7 @@ fn capital(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::pr::{Check, CheckState, Mergeable, Review, Verdict};
+    use meh_proto::pr::{Check, CheckState, MergeMethod, Mergeable, Review, Verdict};
 
     fn pr(checks: &[CheckState]) -> PrDetail {
         let check = |(at, state): (usize, &CheckState)| Check {
@@ -325,6 +325,7 @@ mod tests {
             url: None,
         };
         PrDetail {
+            node: String::new(),
             number: 482,
             url: String::new(),
             title: String::new(),
@@ -335,8 +336,10 @@ mod tests {
             comments: vec![],
             mergeable: Mergeable::Yes,
             changes_requested: false,
+            size: None,
             yours: true,
             head: String::new(),
+            merges_by: MergeMethod::Merge,
         }
     }
 

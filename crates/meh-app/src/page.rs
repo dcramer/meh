@@ -11,6 +11,7 @@ use meh_proto::{
     content::{Block, Data},
     event::{Event, EventKind},
     id::{BlobId, MessageId, QuestionId, ThreadId, WaitId},
+    pr::PrCard,
     thread::Summary,
 };
 use rand::RngExt;
@@ -131,6 +132,12 @@ struct Served {
     unsent: Unsent,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThreadsPr {
+    pub thread: ThreadId,
+    pub card: Option<PrCard>,
+}
+
 struct Kept {
     thread: ThreadId,
     events: Vec<Event>,
@@ -164,6 +171,7 @@ pub struct Page {
     state: String,
     closable: bool,
     elsewhere: Option<String>,
+    pr: Option<ThreadsPr>,
     only: Option<(BlockRef, Block)>,
 }
 
@@ -232,6 +240,7 @@ impl Page {
             state: String::new(),
             closable: false,
             elsewhere: None,
+            pr: None,
             only: None,
         });
         let hears = page.downgrade();
@@ -296,6 +305,7 @@ impl Page {
         self.call("round", &[&true]);
         self.call("place", &[&self.elsewhere]);
         self.call("choose", &[&self.number]);
+        self.tell_pr();
     }
 
     pub fn set_inset(&mut self, bottom: Pixels, joined: bool) {
@@ -314,6 +324,19 @@ impl Page {
         if self.elsewhere != computer {
             self.elsewhere = computer;
             self.call("place", &[&self.elsewhere]);
+        }
+    }
+
+    pub fn set_pr(&mut self, pr: Option<ThreadsPr>) {
+        if self.pr != pr {
+            self.pr = pr;
+            self.tell_pr();
+        }
+    }
+
+    fn tell_pr(&self) {
+        if let Some(pr) = &self.pr {
+            self.call("pullRequest", &[&pr.thread, &pr.card]);
         }
     }
 

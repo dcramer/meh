@@ -68,11 +68,13 @@ export type Made = { said: Part[]; opens: "changes" | "pr" | "subthread"; about:
 export function made(turn: Turn): Made[] {
   const subthreads = turn.items.filter((item) => item.is === "subthread");
   const files = [...turn.files.entries()].filter(([, { added, removed }]) => added || removed);
-  const { pr } = turn;
-  const name = pr && `${{ draft: "draft ", open: "", merged: "merged ", closed: "closed " }[pr.state]}#${pr.number}`;
+  const { card, passedPrOn } = turn;
+  const pr = card ? null : turn.pr;
+  const state = pr && `${{ draft: "draft ", open: "", merged: "merged ", closed: "closed " }[pr.state]}#${pr.number}`;
+  const name = pr && passedPrOn ? `#${pr.number}` : state;
   return [
     ...(files.length ? [{ said: [files.length === 1 ? file(files[0]![0]) : count(files.length, "file"), ...lines(files.map(([, change]) => change))], opens: "changes" as const, about: "Open everything that changed", verb: "Open changes" }] : []),
-    ...(pr && name ? [{ said: [[initial(name), ...standing(pr)].join(", ")], opens: "pr" as const, about: pr.url }] : []),
+    ...(pr && name ? [{ said: [[initial(name), ...(passedPrOn ? [] : standing(pr))].join(", ")], opens: "pr" as const, about: pr.url }] : []),
     ...(subthreads.length ? [{ said: [count(subthreads.length, "subthread")], opens: "subthread" as const, about: subthreads.map(({ title }) => title).join(", ") }] : []),
   ];
 }
@@ -81,6 +83,10 @@ function standing(pr: PullRequest): string[] {
   if (pr.state === "merged" || pr.state === "closed") return [];
   const checks = { none: "", pending: "checks running", passing: "checks pass", failing: "checks fail" }[pr.checks];
   return [checks, pr.changes_requested ? "changes requested" : ""].filter(Boolean);
+}
+
+export function repository(url: string): string {
+  return /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\//.exec(url)?.[1] ?? "";
 }
 
 export function nothingForYou(turn: Turn): string {
@@ -142,7 +148,7 @@ export function lines(files: { added: number; removed: number }[]): Part[] {
 }
 
 const plain = (name: string) => name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[-_]+/g, " ").trim().toLowerCase();
-const initial = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
+export const initial = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 const KNOWN: Record<string, string> = { github: "GitHub", gitlab: "GitLab" };
 
 function server(subject: string): string | null {

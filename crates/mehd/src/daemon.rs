@@ -153,6 +153,10 @@ impl Daemon {
                     link::stay_here(here.clone(), its_desk.clone())
                 });
                 let listening_to = gateway.clone();
+                let watching = gateway.clone();
+                keep("watching pull requests", move || {
+                    watching.clone().watch_prs()
+                });
                 keep("dropping silent devices", move || {
                     http::drop_silent(listening_to.clone())
                 });
@@ -229,8 +233,6 @@ impl Daemon {
                 );
             }
         }
-        let its = desk.clone();
-        keep("watching pull requests", move || its.clone().watch_prs());
         let its = desk.clone();
         keep("watching what threads wait for", move || {
             its.clone().watch_waits()

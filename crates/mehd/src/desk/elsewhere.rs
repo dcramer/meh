@@ -38,7 +38,7 @@ impl Desk {
         result
     }
 
-    async fn ask_for<T: DeserializeOwned>(&self, what: Ask) -> Result<T, String> {
+    pub(super) async fn ask_for<T: DeserializeOwned>(&self, what: Ask) -> Result<T, String> {
         serde_json::from_value(self.ask(what).await?).map_err(say)
     }
 
@@ -99,7 +99,9 @@ impl Desk {
             commits.branch.trim_start_matches("meh/")
         );
         let to = name.clone();
-        meh_telemetry::blocking(move || worktree::receive(&repo, &commits, Some(&to)))
+        let token = self.github_token().await;
+        let receive = move || worktree::receive(&repo, &commits, Some(&to), token.as_ref());
+        meh_telemetry::blocking(receive)
             .await
             .map_err(say)?
             .map_err(say)?;

@@ -96,6 +96,8 @@ MEH_APP_HOME=/tmp/meh-app cargo run -p meh-app
 `MEH_AGENTS` and `MEH_NODE` point mehd at agents and a Node that are already there, such
 as this repo's `agents` after `npm install`, so it downloads nothing.
 
+`MEH_GITHUB` is where to find GitHub, such as `http://127.0.0.1:8000`. `./dev look start --github` has a pretend one.
+
 Some tests use real agents, so they cost a little and need you to be signed in. Others read
 public pull requests with `gh`:
 

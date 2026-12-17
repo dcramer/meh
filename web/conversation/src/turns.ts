@@ -1,5 +1,5 @@
-import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Turn, isPicture, isRunning, standsAlone } from "./items.ts";
-import type { BackgroundTask, Block, Event, Id, Live, PullRequest, Step, Wait } from "./proto.ts";
+import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Turn, isPicture, isRunning, needsFix, standsAlone } from "./items.ts";
+import type { BackgroundTask, Block, Event, Id, Live, PrCard, PullRequest, Step, Wait } from "./proto.ts";
 
 export interface Queued {
   id: Id;
@@ -40,6 +40,8 @@ export class Turns {
   #news: Of<"pr"> | null = null;
   #stopped: Of<"stopped"> | null = null;
   #pr: PullRequest | null = null;
+  #card: PrCard | null = null;
+  #hasPr: Turn | null = null;
   #worked: Turn | null = null;
   #finishedAt: number | null = null;
 
@@ -209,14 +211,14 @@ export class Turns {
         this.#resume(at);
         break;
       case "pr_changed": {
-        this.#newsIsSeen();
+        if (event.note || !needsFix(event.pr)) this.#newsIsSeen();
         this.#pr = event.pr;
-        const turn = this.#between(seq);
-        this.#news = this.#say({ key, is: "pr", pr: event.pr, note: event.note, seq, canAct: true }, at, turn);
-        const about = turn.state === "ahead" ? this.#worked : turn;
-        if (about && (about === turn || about.pr || about.files.size)) {
-          about.pr = event.pr;
-          this.#touch(about);
+        const turn = event.note ? this.#between(seq) : this.last;
+        if (event.note && turn) this.#news = this.#say({ key, is: "pr", pr: event.pr, note: event.note, seq, canAct: true }, at, turn);
+        const isUnderWay = turn?.state === "running" || turn?.state === "paused";
+        const about = isUnderWay ? turn : this.#worked;
+        if (about && (isUnderWay || about.pr || about.files.size)) {
+          this.#givePr(about, event.pr);
         }
         break;
       }
@@ -260,7 +262,7 @@ export class Turns {
     if (before && before.state !== "done") this.#close(before);
     const turn: Turn = {
       key: `turn ${key}`, rev: 0, items: [], state: "ahead", begun: false, leadCount: 0, workedMs: 0, workingSince: null,
-      steps: 0, answer: null, plan: null, gallery: null, end: null, quiet: false, sinceLastMs: null, files: new Map(), pr: null,
+      steps: 0, answer: null, plan: null, gallery: null, end: null, quiet: false, sinceLastMs: null, files: new Map(), pr: null, card: null, passedPrOn: false,
     };
     this.all.push(turn);
     this.#steps.clear();
@@ -354,7 +356,7 @@ export class Turns {
       const [gone] = turn.items.splice(unfinished, 1);
       if (turn.answer === gone) turn.answer = turn.items.findLast((item) => item.is === "said") ?? null;
     }
-    if (turn.files.size && this.#pr) turn.pr ??= this.#pr;
+    if (turn.files.size && this.#pr && !turn.pr) this.#givePr(turn, this.#pr);
     turn.quiet = wasForNobody(turn);
     if (turn.answer?.is === "said" && !turn.quiet) {
       this.news++;
@@ -491,6 +493,25 @@ export class Turns {
     if (item) item.rev++;
     turn.rev++;
     this.#changed.add(turn);
+  }
+
+  showPr(card: PrCard | null) {
+    this.#card = card;
+    if (this.#hasPr?.pr) this.#givePr(this.#hasPr, this.#hasPr.pr);
+  }
+
+  #givePr(turn: Turn, pr: PullRequest) {
+    const before = this.#hasPr;
+    if (before && before !== turn) {
+      before.card = null;
+      before.passedPrOn = before.pr?.number === pr.number;
+      this.#touch(before);
+    }
+    this.#hasPr = turn;
+    turn.pr = pr;
+    turn.card = this.#card?.number === pr.number ? this.#card : null;
+    turn.passedPrOn = false;
+    this.#touch(turn);
   }
 
   #newsIsSeen() {

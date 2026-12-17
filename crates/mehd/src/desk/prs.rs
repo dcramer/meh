@@ -1,20 +1,21 @@
 use crate::{
     desk::Desk,
-    github::{self, GitHubError, MergeMethod},
     log_error,
     words::say,
     worker::WorkerError,
-    worktree,
+    worktree::{self, Worktree},
 };
-use meh_link::api::{Report, Why};
+use meh_link::api::{Ask, Hidden, Report, Why};
 use meh_proto::{
-    event::{Awaited, Checks, EventKind, PrState},
+    event::{Awaited, Checks, EventKind},
     id::ThreadId,
-    pr::PrDetail,
+    known::Known,
+    pr::{NewPr, PrChange, PrDetail, PrId, github_repository},
+    thread::Summary,
 };
-use std::{collections::HashMap, path::PathBuf, time::Duration};
+use std::time::Duration;
 
-const EVERY: Duration = Duration::from_secs(60);
+const RECENT: Duration = Duration::from_secs(60);
 
 fn key(thread: ThreadId) -> String {
     format!("pr/{thread}")
@@ -28,12 +29,28 @@ fn failing(pr: &PrDetail) -> bool {
     pr.is_open() && pr.checks_state() == Checks::Failing
 }
 
+fn pr_of(summary: &Summary) -> Option<PrId> {
+    PrId::of_url(&summary.pr.as_ref()?.url)
+}
+
 impl Desk {
     pub fn known_pr(&self, thread: ThreadId) -> Option<PrDetail> {
         self.worker()
             .setting::<Option<PrDetail>>(&key(thread))
             .ok()
             .flatten()
+    }
+
+    pub async fn github_token(&self) -> Option<Hidden> {
+        self.ask_for(Ask::GitHubToken).await.unwrap_or_default()
+    }
+
+    async fn push(&self, tree: &Worktree) -> Result<(), String> {
+        let (tree, token) = (tree.clone(), self.github_token().await);
+        meh_telemetry::blocking(move || worktree::push(&tree, token.as_ref()))
+            .await
+            .map_err(say)?
+            .map_err(say)
     }
 
     pub async fn open_pr(
@@ -43,64 +60,93 @@ impl Desk {
         body: &str,
         draft: bool,
     ) -> Result<PrDetail, String> {
-        let summary = self.worker().summary(thread).map_err(say)?;
         let tree = self.worker().local(thread).map_err(say)?.worktree;
-        if let Some(pr) = summary
-            .pr
-            .filter(|pr| matches!(pr.state, PrState::Draft | PrState::Open))
-        {
-            github::push(&tree.path, &tree.branch).await.map_err(say)?;
-            let pr = self.refresh_pr(thread, pr.number).await?;
-            return pr.ok_or_else(|| "GitHub can't find this thread's pull request".to_owned());
+        let known = self.known_pr(thread).filter(PrDetail::is_open);
+        self.push(&tree).await?;
+        if known.is_some() {
+            let pr = self.pr_at_most(thread, Duration::ZERO).await?;
+            return Ok(pr.ok_or("this thread has no pull request")?.is);
         }
-        let number = github::open(&tree.path, &tree.branch, title, body, draft)
-            .await
-            .map_err(say)?;
-        let pr = self.refresh_pr(thread, number).await?;
-        pr.ok_or_else(|| format!("opened #{number}, but GitHub doesn't show it yet"))
-    }
-
-    pub async fn read_pr(&self, thread: ThreadId) -> Result<Option<PrDetail>, String> {
-        let summary = self.worker().summary(thread).map_err(say)?;
-        let Some(pr) = summary.pr else {
-            return Ok(None);
+        let on_github = |remote: &str| {
+            let url = worktree::remote_called(&tree.path, remote)?;
+            github_repository(&url)
         };
-        match self.known_pr(thread) {
-            Some(known) => Ok(Some(known)),
-            None => self.refresh_pr(thread, pr.number).await,
-        }
+        let from = on_github("origin").ok_or("this project's origin isn't on GitHub")?;
+        let new = Box::new(NewPr {
+            repository: on_github("upstream").unwrap_or_else(|| from.clone()),
+            from,
+            branch: tree.branch,
+            title: title.to_owned(),
+            body: body.to_owned(),
+            draft,
+        });
+        let opened = self.ask_for(Ask::OpenPr { new }).await?;
+        self.take_pr(thread, &opened).await.map_err(say)?;
+        Ok(opened.is)
     }
 
-    pub async fn refresh_pr(
+    pub async fn read_pr(&self, thread: ThreadId) -> Result<Option<Known<PrDetail>>, String> {
+        self.pr_at_most(thread, RECENT).await
+    }
+
+    pub async fn pr_at_most(
         &self,
         thread: ThreadId,
-        number: u64,
-    ) -> Result<Option<PrDetail>, String> {
-        let tree = self.worker().local(thread).map_err(say)?.worktree;
-        let found = github::read(&tree.path, &[number]).await.map_err(say)?;
-        let Some(pr) = found.into_iter().next() else {
+        old: Duration,
+    ) -> Result<Option<Known<PrDetail>>, String> {
+        let Some(pr) = pr_of(&self.worker().summary(thread).map_err(say)?) else {
             return Ok(None);
         };
-        self.heard(thread, &pr).await.map_err(say)?;
-        Ok(Some(pr))
+        let at_most_ms = old.as_millis() as u64;
+        let known = self.ask_for(Ask::Pr { pr, at_most_ms }).await?;
+        self.take_pr(thread, &known).await.map_err(say)?;
+        Ok(Some(known))
+    }
+
+    pub async fn change_pr(&self, thread: ThreadId, change: PrChange) -> Result<PrDetail, String> {
+        let pr = pr_of(&self.worker().summary(thread).map_err(say)?);
+        let pr = pr.ok_or("this thread has no pull request")?;
+        let known = self.ask_for(Ask::ChangePr { pr, change }).await?;
+        self.take_pr(thread, &known).await.map_err(say)?;
+        Ok(known.is)
+    }
+
+    pub async fn take_prs(&self, pr: &Known<PrDetail>) -> Result<(), WorkerError> {
+        let id = PrId::of_url(&pr.is.url);
+        for (thread, (_, summary)) in self.worker().all()? {
+            if id.is_some() && pr_of(&summary) == id {
+                self.take_pr(thread, pr).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn take_pr(&self, thread: ThreadId, pr: &Known<PrDetail>) -> Result<(), WorkerError> {
+        let mut heard = self.0.heard_prs.lock().await;
+        let last = heard.entry(thread).or_default();
+        if pr.as_of_ms < *last {
+            return Ok(());
+        }
+        *last = pr.as_of_ms;
+        self.heard(thread, &pr.is).await
     }
 
     pub async fn heard(&self, thread: ThreadId, pr: &PrDetail) -> Result<(), WorkerError> {
         let old = self.known_pr(thread);
-        if old.as_ref() == Some(pr) {
+        let before = self.worker().summary(thread)?;
+        let is_logged = before.pr.as_ref() == Some(&pr.short());
+        if old.as_ref() == Some(pr) && is_logged {
             return Ok(());
         }
-        let before = self.worker().summary(thread)?;
         self.worker().set_setting(&key(thread), pr)?;
         if !failing(pr) {
             self.worker().set_setting(&told(thread), &None::<String>)?;
         }
         let news = pr.news(old.as_ref());
-        for note in &news {
-            let kind = EventKind::PrChanged {
-                pr: pr.short(),
-                note: note.clone(),
-            };
+        let silently = (news.is_empty() && !is_logged).then(String::new);
+        for note in news.iter().cloned().chain(silently) {
+            let pr = pr.short();
+            let kind = EventKind::PrChanged { pr, note };
             self.worker().record(thread, kind).await?;
         }
         let (Some(old), false) = (old, news.is_empty()) else {
@@ -114,7 +160,7 @@ impl Desk {
             && !hears_reviews
             && before.archived.is_none()
         {
-            self.tell_you(thread, news.clone()).await?;
+            self.tell_you(thread, news.clone());
         }
         let checks = pr.has_new_results_since(&old);
         if waits.iter().any(|wait| match wait.what {
@@ -133,11 +179,9 @@ impl Desk {
         Ok(())
     }
 
-    async fn tell_you(&self, thread: ThreadId, text: String) -> Result<(), WorkerError> {
-        self.worker().unread(thread).await?;
+    fn tell_you(&self, thread: ThreadId, text: String) {
         let why = Why::Failed;
         self.report(Report::Alert { thread, why, text });
-        Ok(())
     }
 
     fn untold_failure(&self, thread: ThreadId) -> Result<Option<PrDetail>, WorkerError> {
@@ -155,12 +199,8 @@ impl Desk {
         let Some(pr) = self.untold_failure(thread)? else {
             return Ok(());
         };
-        if let Err(error) = self.refresh_pr(thread, pr.number).await {
-            tracing::warn!(
-                "exception.message" = error,
-                "couldn't check a pull request after a turn"
-            );
-        }
+        let looked = self.pr_at_most(thread, Duration::ZERO).await;
+        log_error("couldn't check a pull request after a turn", looked);
         let now = self.untold_failure(thread)?;
         let Some(pr) = now.filter(|now| !now.has_new_results_since(&pr)) else {
             return Ok(());
@@ -173,65 +213,7 @@ impl Desk {
         self.worker().set_setting(&told(thread), &Some(&pr.head))?;
         let failed = pr.failed_checks().join(", ");
         let text = format!("Checks still fail on #{}: {failed}.", pr.number);
-        self.tell_you(thread, text).await
-    }
-
-    async fn check_prs(&self) -> Result<(), WorkerError> {
-        let mut by_repo: HashMap<PathBuf, Vec<(ThreadId, u64)>> = HashMap::new();
-        for (thread, (_, summary)) in self.worker().all()? {
-            let Some(pr) = summary
-                .pr
-                .filter(|pr| matches!(pr.state, PrState::Draft | PrState::Open))
-            else {
-                continue;
-            };
-            let repo = self.worker().local(thread)?.repo;
-            by_repo.entry(repo).or_default().push((thread, pr.number));
-        }
-        for (repo, threads) in by_repo {
-            for some in threads.chunks(20) {
-                let numbers: Vec<_> = some.iter().map(|(_, number)| *number).collect();
-                let found = match github::read(&repo, &numbers).await {
-                    Ok(found) => found,
-                    Err(GitHubError::NoGh | GitHubError::SignedOut) => continue,
-                    Err(error) => {
-                        tracing::warn!("exception.message" = %error, "couldn't check a repository's pull requests");
-                        continue;
-                    }
-                };
-                for pr in &found {
-                    for (thread, _) in some.iter().filter(|(_, number)| *number == pr.number) {
-                        self.heard(*thread, pr).await?;
-                    }
-                }
-            }
-        }
+        self.tell_you(thread, text);
         Ok(())
-    }
-
-    pub async fn watch_prs(self) {
-        loop {
-            log_error("couldn't check pull requests", self.check_prs().await);
-            tokio::time::sleep(EVERY).await;
-        }
-    }
-
-    pub async fn merge_pr(&self, thread: ThreadId) -> Result<(), String> {
-        let (folder, number) = self.pr_place(thread)?;
-        let method = self.merge_method(thread).await?;
-        github::merge(&folder, number, method).await.map_err(say)?;
-        self.refresh_pr(thread, number).await.map(drop)
-    }
-
-    pub async fn merge_method(&self, thread: ThreadId) -> Result<MergeMethod, String> {
-        github::merge_method(&self.pr_place(thread)?.0)
-            .await
-            .map_err(say)
-    }
-
-    pub fn pr_place(&self, thread: ThreadId) -> Result<(PathBuf, u64), String> {
-        let summary = self.worker().summary(thread).map_err(say)?;
-        let number = summary.pr.ok_or("this thread has no pull request")?.number;
-        Ok((self.worker().local(thread).map_err(say)?.repo, number))
     }
 }

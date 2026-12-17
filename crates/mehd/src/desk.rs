@@ -12,7 +12,7 @@ mod waits;
 use crate::{
     adapter::{Cloud, Launcher},
     connectors::{self, Connectors, Serving, Source},
-    doctor, github,
+    doctor,
     home::{Home, home_folder},
     log_error, machine, moving, now_ms,
     panels::{self, preview},
@@ -22,7 +22,7 @@ use crate::{
     reporting,
     secrets::{connector_secret, connector_sign_in, key_of, secret_name, server_secrets},
     service,
-    terminal::{Start, Terminals},
+    terminal::Terminals,
     tools,
     update::Updates,
     words::say,
@@ -85,6 +85,7 @@ struct Inner {
     gateways: Mutex<Vec<mpsc::WeakSender<Report>>>,
     asked: Mutex<Asked>,
     untold: tokio::sync::Mutex<()>,
+    heard_prs: tokio::sync::Mutex<HashMap<ThreadId, u64>>,
     agents: Notify,
     cloning: tokio::sync::Mutex<()>,
 }
@@ -231,6 +232,7 @@ impl Desk {
             gateways: Mutex::default(),
             asked: Mutex::default(),
             untold: tokio::sync::Mutex::default(),
+            heard_prs: tokio::sync::Mutex::default(),
             agents: Notify::new(),
             cloning: tokio::sync::Mutex::default(),
         };
@@ -557,11 +559,12 @@ impl Desk {
         }
         let folder = chosen.unwrap_or_else(|| self.0.home.repositories());
         let own_name = clones::repository_name(&remote, name);
+        let token = self.github_token().await;
         let cloned = meh_telemetry::blocking(move || {
             let spot = clones::spot(&folder, &own_name, &remote);
             match spot.ok_or("every name for it is taken")? {
                 Spot::Here(path) => Ok(path),
-                Spot::Free(path) => match worktree::clone(&remote, &path) {
+                Spot::Free(path) => match worktree::clone(&remote, &path, token.as_ref()) {
                     Ok(()) => Ok(path),
                     Err(error) => Err(format!("{error}. Does this device have access to it?")),
                 },
@@ -653,17 +656,22 @@ impl Desk {
             (Some(Ok(parent)), _) => parent.worktree.branch,
             (Some(Err(_)), Some(commits)) => {
                 let commit = commits.commit.clone();
-                meh_telemetry::blocking(move || worktree::receive(&at, &commits, None))
+                let token = self.github_token().await;
+                let receive = move || worktree::receive(&at, &commits, None, token.as_ref());
+                meh_telemetry::blocking(receive)
                     .await
                     .map_err(say)?
                     .map_err(say)?;
                 commit
             }
             (Some(Err(error)), None) => return Err(say(error)),
-            (None, _) => meh_telemetry::blocking(move || worktree::start_point(&at))
-                .await
-                .map_err(say)?
-                .map_err(say)?,
+            (None, _) => {
+                let token = self.github_token().await;
+                meh_telemetry::blocking(move || worktree::start_point(&at, token.as_ref()))
+                    .await
+                    .map_err(say)?
+                    .map_err(say)?
+            }
         };
         let root = self.0.home.worktrees().join(worktree::slug(&project.name));
         std::fs::create_dir_all(&root).map_err(say)?;
@@ -937,22 +945,6 @@ impl Desk {
             WorkerCommand::SignIn { harness, profile } => {
                 Ok(json!(self.begin_sign_in(harness, profile).await?))
             }
-            WorkerCommand::SignInToGitHub => {
-                let id = "sign-in-github".to_owned();
-                let command = "gh auth login --hostname github.com --git-protocol https --web";
-                let command: Vec<_> = command.split(' ').map(str::to_owned).collect();
-                let folder = home_folder();
-                let quietly = ["GH_PROMPT_DISABLED", "GH_NO_UPDATE_NOTIFIER"];
-                let quietly = quietly.map(|name| (name.to_owned(), "1".to_owned()));
-                let start = Start {
-                    command: &command,
-                    folder: &folder,
-                    environment: &quietly.into_iter().collect(),
-                };
-                self.terminals().start(&id, &start)?;
-                Ok(json!(id))
-            }
-            WorkerCommand::WhoOnGitHub => Ok(json!(github::who().await.map_err(say)?)),
             WorkerCommand::Usage { since_ms } => {
                 let report = self.usage(since_ms).map_err(say)?;
                 Ok(json!(report))
@@ -1314,6 +1306,10 @@ impl Session {
                 Ok(Value::Null)
             }
             What::Moved { .. } => Ok(Value::Null),
+            What::Pr { pr } => {
+                desk.take_prs(&pr).await.map_err(say)?;
+                Ok(Value::Null)
+            }
             What::Start { start, from } => pin!(desk.start(*start, from, order.device)).await,
             What::Thread { thread, command } => desk.thread(thread, command, order.device).await,
             What::Worker { command } => desk.own_command(command).await,

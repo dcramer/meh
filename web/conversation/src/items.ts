@@ -1,5 +1,5 @@
 import type { BlockRef } from "./bridge.ts";
-import type { Block, CutOff, Id, ModelChoice, PlanItem, PullRequest, Step } from "./proto.ts";
+import type { Block, CutOff, Id, ModelChoice, PlanItem, PrCard, PullRequest, Step } from "./proto.ts";
 
 export type Placed = { block: Block; ref: BlockRef };
 export type PlacedStep = Step & { seq: number; began: number | null; took: number | null; cutOff?: boolean };
@@ -45,6 +45,8 @@ export interface Turn {
   sinceLastMs: number | null;
   readonly files: Map<string, { added: number; removed: number }>;
   pr: PullRequest | null;
+  card: PrCard | null;
+  passedPrOn: boolean;
 }
 
 export function standsAlone(block: Block): boolean {

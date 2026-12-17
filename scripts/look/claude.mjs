@@ -134,6 +134,13 @@ async function turn(thread, words) {
       await say('I told the person what I found, and nothing is left to do.');
       return end();
     }
+    if (what === 'pull') {
+      fix(folders.get(thread));
+      await step('Edit', { file_path: 'calc.py', old_string: 'a - b', new_string: 'a + b' }, 'The file calc.py has been updated.', 300);
+      const said = await tool('pr_open', { title: 'Make add add', body: 'It took one number away from the other.', draft: /\bdraft\b/i.test(words) });
+      await say(!said || said.isError ? "I couldn't open a pull request." : "I've opened a pull request.");
+      return end();
+    }
     if (what === 'long') {
       for (const text of long) {
         await step('Read', { file_path: 'calc.py' }, 'def add(a, b):\n    return a - b\n', 100);
