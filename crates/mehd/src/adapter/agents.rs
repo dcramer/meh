@@ -10,10 +10,11 @@ use super::{
     sessions,
 };
 use crate::{
-    agent_versions,
     door::Door,
-    install::{self, Installer, Program},
-    own_agents::{Own, how_to_update, program_name},
+    install::{
+        self, Installer, Program, agent_versions,
+        own_agents::{Own, how_to_update, program_name},
+    },
     processes::Environment,
     rpc::{Incoming, Peer, RpcError},
 };
@@ -300,8 +301,7 @@ impl Agents {
                         INSTRUCTIONS,
                         &self.door.program,
                     )
-                    .await
-                    .map_err(|e| e.to_string())?;
+                    .await?;
                 (Box::new(claude), outputs)
             }
             Harness::Codex => {

@@ -28,8 +28,9 @@ pictures. Do it before saying a change to a screen is done.
 - Click by name, not by position: `click:Continue`. It waits until that's there, scrolls to
   it when it's further down, and each step waits until the screen is still. Give several
   steps to one `do`.
-- It can't reach the user's own meh, the network, Windows, or a real account. It costs nothing. Only its
-  traces get out, to `sentry local` on this computer.
+- It has a folder, port, name and agents of its own, so it leaves the user's own meh and accounts
+  alone, and its requests to the internet fail. It costs nothing, and needs no password or special
+  rights. Its traces go to `sentry local` on this computer.
 - A web page never opens. `do` says which one would have.
 
 What you type decides what the pretend agents do:
@@ -113,4 +114,3 @@ reading code or taking more pictures.
 | nothing, but the picture is of the screen before | `wait:` for something on the new screen before `shot:` |
 | nothing, but a field didn't save when you left it | Use `key:enter`. The hidden display has no window manager, so the app never hears that the field lost the keyboard |
 | `run ./dev setup first` | Ask the user to run `./dev setup`. It needs their password |
-| `have a network of their own` | Give the user the command it prints. It needs their password |

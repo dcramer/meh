@@ -19,7 +19,10 @@ const library = (name, files) => {
 library('@anthropic-ai/claude-agent-sdk', './sdk.js');
 put('node_modules/@anthropic-ai/claude-agent-sdk/sdk.js', `
   export const query = ({ options }) => ({
-    accountInfo: async () => options,
+    accountInfo: async () => {
+      if (options.resume === 'gone') throw new Error('no such session');
+      return options;
+    },
     supportedModels: async () => [],
     close() {},
     async *[Symbol.asyncIterator]() {
@@ -88,9 +91,54 @@ test('an account picked in meh is the only one used', async () => {
   }
 });
 
+const claude = { path: '/usr/bin/claude', is_own: true, takes_settings_on_stdin: true };
+
+test('settings on the device or in the repository cannot make another account pay', async () => {
+  const plan = await given({}, { claude, on_plan: true });
+  assert.equal(plan.settings.apiKeyHelper, '');
+  for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK']) {
+    assert.equal(plan.settings.env[name], '', name);
+  }
+  const key = await given({}, { claude, api_key: 'picked' });
+  assert.equal(key.settings.env.ANTHROPIC_API_KEY, 'picked');
+  assert.equal(key.settings.env.ANTHROPIC_AUTH_TOKEN, '');
+  assert.equal(key.settingsDelivery, 'initialize');
+});
+
+test('a plan token on the device keeps paying, whatever else is set up', async () => {
+  const { settings } = await given({}, { claude, as_it_is: true, on_plan: true });
+  assert.equal(settings.env.ANTHROPIC_API_KEY, '');
+  assert.equal('CLAUDE_CODE_OAUTH_TOKEN' in settings.env, false);
+  assert.equal((await given({}, { claude, as_it_is: true })).settings, undefined);
+});
+
+test('a thread that could not start can be started again', async () => {
+  const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const start = (id, resume) =>
+    sidecar.stdin.write(JSON.stringify({ id, method: 'start', params: { claude, thread: 'one', resume } }) + '\n');
+  const replies = [];
+  start(1, 'gone');
+  for await (const line of createInterface({ input: sidecar.stdout })) {
+    const reply = JSON.parse(line);
+    if (!reply.id) continue;
+    replies.push(reply.error?.message ?? 'started');
+    if (replies.length === 2) sidecar.stdin.end();
+    else start(2);
+  }
+  assert.deepEqual(replies, ['no such session', 'started']);
+});
+
+test('a key is never put on the command line of an older Claude Code', async () => {
+  const { env, settings } = await given({}, { api_key: 'picked' });
+  assert.equal(settings, undefined);
+  assert.equal(env.ANTHROPIC_API_KEY, 'picked');
+  assert.equal(env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST, '1');
+});
+
 test('a title is written with the sign-in in your settings, but without your hooks', async () => {
   const own = await given({}, { as_it_is: true, system: 's', prompt: 'p' }, 'ask');
   assert.deepEqual([own.settingSources, own.settings], [['user'], { disableAllHooks: true }]);
-  const picked = await given({}, { api_key: 'picked', system: 's', prompt: 'p' }, 'ask');
-  assert.deepEqual([picked.settingSources, picked.settings], [[], undefined]);
+  const picked = await given({}, { claude, api_key: 'picked', system: 's', prompt: 'p' }, 'ask');
+  assert.deepEqual([picked.settingSources, picked.settings.env.ANTHROPIC_API_KEY], [[], 'picked']);
+  assert.equal(picked.settings.disableAllHooks, undefined);
 });

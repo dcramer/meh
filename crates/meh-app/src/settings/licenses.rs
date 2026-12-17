@@ -1,12 +1,11 @@
 use crate::{
     Confirm, Down, Up,
-    about::LICENSES,
     look::look,
     names::{self, Named as _},
+    settings::about::LICENSES,
     shell::{At, Shell},
-    ui::{self, heading},
+    ui::{self, Lit as _, heading},
 };
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     component::{
         input::{Input, InputEvent, InputState},
@@ -179,8 +178,7 @@ impl LicenseList {
             .py(px(5.))
             .rounded(px(6.))
             .cursor_pointer()
-            .when(chosen, |row| row.bg(look.raise_3))
-            .hover(|style| style.bg(look.raise_2))
+            .lit(chosen.then_some(look.raise_3), look.raise_2)
             .child(
                 ui::icon(if open {
                     "chevron-down"

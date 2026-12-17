@@ -5,9 +5,9 @@ use crate::{
     names::Named as _,
     over::{Line, then},
     rows::{Head, Row, chevron, group, needs_you, panel, section},
+    settings::usage::{DAYS, meters},
     shell::{At, Shell},
     ui::{self, Ring as _, Weight},
-    usage::{DAYS, meters},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;

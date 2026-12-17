@@ -7,6 +7,7 @@ pub struct Look {
     pub ink: Rgba,
     pub rail: Rgba,
     pub panel: Rgba,
+    pub hover: Rgba,
     pub pick: Rgba,
     pub raise: Rgba,
     pub raise_2: Rgba,
@@ -40,6 +41,7 @@ const DARK: Look = Look {
     ink: hex(0x191a1d),
     rail: hex(0x0c0d0e),
     panel: hex(0x1e1f22),
+    hover: hex(0x16171a),
     pick: hex(0x202125),
     raise: hex(0x232428),
     raise_2: hex(0x2c2d32),
@@ -67,6 +69,7 @@ const LIGHT: Look = Look {
     ink: hex(0xffffff),
     rail: hex(0xebe9e5),
     panel: hex(0xf8f7f5),
+    hover: hex(0xe5e3de),
     pick: hex(0xdedcd6),
     raise: hex(0xf4f3f0),
     raise_2: hex(0xe8e6e1),
@@ -165,4 +168,30 @@ pub fn apply(choice: prefs::Look, cx: &mut App) {
         colors.popover = look.raise.into();
         colors.popover_foreground = look.text.into();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    fn apart(one: Rgba, other: Rgba) -> f32 {
+        let sides = [one.r - other.r, one.g - other.g, one.b - other.b];
+        sides.map(f32::abs).into_iter().fold(0., f32::max) * 255.
+    }
+
+    #[test]
+    fn what_you_point_at_never_looks_chosen() {
+        for look in [DARK, LIGHT] {
+            let steps = [
+                (look.rail, look.hover, look.pick),
+                (look.ink, look.raise_2, look.raise_3),
+            ];
+            for (ground, pointed, chosen) in steps {
+                assert!(apart(ground, pointed) > 5., "you can't see it");
+                assert!(apart(pointed, chosen) > 5., "it looks chosen");
+                assert!(apart(ground, pointed) < apart(ground, chosen));
+            }
+        }
+    }
 }

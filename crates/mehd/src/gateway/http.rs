@@ -1,5 +1,8 @@
 use super::{Gateway, GatewayError};
-use crate::{moving, moving_out, ports, stepping_in};
+use crate::{
+    moving::{self, moving_out, stepping_in},
+    ports,
+};
 use axum::{
     Json, Router,
     body::Bytes as Body,

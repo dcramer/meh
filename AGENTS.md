@@ -61,6 +61,9 @@
 - Warnings fail `./dev test`, `rustc`'s and Clippy's, also in the app's Windows code. Fix one, or
   `#[expect]` it with a `reason`.
 - A module with others inside it is `foo.rs` and `foo/`, never `foo/mod.rs`. Clippy checks it.
+- A file that's part of one other goes in its folder, like `desk/waits.rs`. What several share stays
+  beside them, never inside one of them: `rows.rs`, not `settings/rows.rs`.
+- More than about 600 lines of tests go in `foo/tests.rs`.
 - After changing `web/conversation/src`, run `npm run build` there and commit
   `crates/meh-app/assets/conversation.html` with it.
 - App and `mehd` can be different versions. A new field in `crates/meh-link/src/api.rs` or

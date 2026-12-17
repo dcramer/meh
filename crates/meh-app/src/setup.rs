@@ -1,13 +1,18 @@
+pub mod add_device;
+mod bring;
+mod clones;
+pub mod first_run;
+mod handoff;
+mod installer;
+mod profile;
+mod reach;
+mod welcome;
+
 use crate::{
-    add_device::NewDevice,
-    bring::Bring,
     face::Face,
-    handoff::{Handoff, Site},
     hub::{Hub, Status},
     look::look,
     names::{self, Named as _},
-    profile::Adding,
-    reach::{Reaching, SwitchTo},
     shell::{At, Shell},
     terminal::Terminal,
     ui::{
@@ -38,6 +43,13 @@ use meh_proto::{
     profile::Harness,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
+use {
+    add_device::NewDevice,
+    bring::Bring,
+    handoff::{Handoff, Site},
+    profile::Adding,
+    reach::{Reaching, SwitchTo},
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pick {

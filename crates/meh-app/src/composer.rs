@@ -4,7 +4,7 @@ use crate::{
     over::{Kind, then},
     peek,
     shell::{At, Shell},
-    ui::{self, Weight, sentence, shortcut},
+    ui::{self, Ring as _, Weight, sentence, shortcut},
 };
 use base64::prelude::*;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -761,8 +761,9 @@ impl Shell {
             .items_center()
             .justify_center()
             .size(px(28.))
-            .rounded(px(7.))
+            .rounded(px(6.))
             .bg(if looks_off { look.raise_3 } else { look.text })
+            .ring_outside(&look)
             .when(!empty, |button| button.cursor_pointer())
             .children(names::off(empty))
             .tooltip(ui::tip(

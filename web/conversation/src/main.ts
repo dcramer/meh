@@ -136,6 +136,8 @@ new ResizeObserver(() => {
   scroll.resize(() => root.style.setProperty("--tray", `${height}px`));
 }).observe(tray.el);
 
+for (const face of document.fonts) face.load().then(() => conversation.fit());
+
 function fill() {
   if (conversation.fill(() => scroll.settle())) draw();
 }

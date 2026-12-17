@@ -154,15 +154,15 @@ function drawDetails(step: PlacedStep, context: ViewContext): HTMLElement {
   const code = words.exitCode(step);
   const text = words.withoutColours(words.output(step)).replace(/^Exit code \d+\n?/, code === null ? "$&" : "").trimEnd();
   const values = (step.result ?? []).flatMap((block) => (block.type === "structured" ? [drawValue(block.value)] : []));
-  const files = (step.files ?? []).map((file) => {
+  const files = (step.files ?? []).map((file, _, all) => {
     const open = el("button", { class: "link", title: file.path, onclick: () => send({ call: "openPanel", name: "changes", detail: file.path }) }, "Open changes");
-    return el("p", {}, el("code", {}, file.path), ` `, el("span", { class: "added" }, `+${file.added}`), ` `, el("span", { class: "removed" }, `−${file.removed}`), ` `, open);
+    return el("p", { class: "file" }, el("code", {}, file.path), ...(all.length > 1 ? drawParts(words.lines([file]), send) : []), " ", open);
   });
   const shown = step.action === "run" ? drawOutput(`$ ${step.subject.trim()}`, text, step.id, context)
     : !text ? null
     : step.action === "edit" && /^@@ /m.test(text) ? diff(cut(text))
     : drawOutput("", text, step.id, context);
-  return el("div", { class: "output" }, ...files, shown, code !== null && words.testResult(text) && el("p", {}, `It ended with exit code ${code}.`), ...values);
+  return el("div", { class: "output" }, ...files, shown, code !== null && words.testResult(text) && el("p", {}, `It ended with ${words.withCode(code)}.`), ...values);
 }
 
 function drawOutput(command: string, text: string, id: string, { send, opened }: ViewContext): HTMLElement {

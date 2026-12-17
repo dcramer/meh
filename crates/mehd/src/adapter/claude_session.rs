@@ -4,7 +4,13 @@ use super::{
     claude::{CAPABILITIES, Translator},
 };
 use crate::rpc::{self, Incoming, Peer, RpcError};
-use crate::{agent_versions::TAKES_SERVERS_ON_STDIN, install::Program, now_ms};
+use crate::{
+    install::{
+        Program,
+        agent_versions::{TAKES_SERVERS_ON_STDIN, TAKES_SETTINGS_ON_STDIN},
+    },
+    now_ms,
+};
 use meh_proto::{
     content::{Block, Data},
     event::{EventKind, ModelChoice, TurnEnd, Usage},
@@ -64,6 +70,7 @@ fn about(claude: &Program) -> Value {
         "path": claude.path,
         "is_own": claude.is_own,
         "takes_servers_on_stdin": claude.is_at_least(TAKES_SERVERS_ON_STDIN),
+        "takes_settings_on_stdin": claude.is_at_least(TAKES_SETTINGS_ON_STDIN),
     })
 }
 
@@ -139,7 +146,8 @@ impl Sidecar {
         prompt: &str,
     ) -> Result<String, RpcError> {
         let params = json!({"claude": about(claude), "config_dir": sign_in.home,
-            "as_it_is": sign_in.as_it_is, "api_key": sign_in.api_key, "system": system, "prompt": prompt});
+            "as_it_is": sign_in.as_it_is, "on_plan": sign_in.on_plan, "api_key": sign_in.api_key,
+            "system": system, "prompt": prompt});
         let reply = self.peer.request("ask", params).await?;
         Ok(reply.as_str().unwrap_or_default().to_owned())
     }
@@ -152,7 +160,7 @@ impl Sidecar {
         environment: &BTreeMap<String, String>,
         instructions: &str,
         program: &std::path::Path,
-    ) -> Result<(Claude, mpsc::UnboundedReceiver<Output>), RpcError> {
+    ) -> Result<(Claude, mpsc::UnboundedReceiver<Output>), String> {
         let (notes, inbox) = mpsc::unbounded_channel();
         self.routes.lock().unwrap().insert(launch.thread, notes);
         let session = launch.resume.clone().unwrap_or_else(new_session_id);
@@ -167,6 +175,7 @@ impl Sidecar {
             "effort": launch.choice.effort,
             "config_dir": sign_in.home,
             "as_it_is": sign_in.as_it_is,
+            "on_plan": sign_in.on_plan,
             "api_key": sign_in.api_key,
             "env": environment,
             "instructions": instructions,
@@ -174,24 +183,27 @@ impl Sidecar {
             "program": program,
             "servers": self.host.servers(launch.thread),
         });
-        if let Err(error) = self.peer.request("start", params).await {
-            self.routes.lock().unwrap().remove(&launch.thread);
-            return Err(error);
-        }
+        let started = match self.peer.request("start", params).await {
+            Ok(started) => started,
+            Err(error) => {
+                self.routes.lock().unwrap().remove(&launch.thread);
+                return Err(error.to_string());
+            }
+        };
         let (outputs, receiver) = mpsc::unbounded_channel();
         let translator = Arc::new(Mutex::new(Translator::new(launch.folder)));
         tokio::spawn(pump(inbox, translator.clone(), outputs.clone()));
-        let peer = self.peer.clone();
-        Ok((
-            Claude {
-                peer,
-                thread: launch.thread,
-                session,
-                translator,
-                outputs,
-            },
-            receiver,
-        ))
+        let claude = Claude {
+            peer: self.peer.clone(),
+            thread: launch.thread,
+            session,
+            translator,
+            outputs,
+        };
+        match pays_instead(&started["account"], sign_in) {
+            Some(way) => Err(paid_by_another(&way)),
+            None => Ok((claude, receiver)),
+        }
     }
 }
 
@@ -340,15 +352,43 @@ fn read_account(account: &Value) -> Option<Account> {
     has_key.then(Account::unknown_key)
 }
 
-fn read_way(account: &Value) -> Option<Account> {
+const KEY: &str = "ANTHROPIC_API_KEY";
+
+fn way_it_pays(account: &Value) -> Option<&str> {
     let text = |key: &str, usual: &str| {
         let text = account[key].as_str();
         text.filter(|text| *text != "none" && *text != usual)
     };
-    let way = text("apiProvider", "firstParty")
+    let key = text("apiKeySource", "none");
+    text("apiProvider", "firstParty")
+        .or(key.filter(|key| *key == KEY))
         .or_else(|| text("tokenSource", "claude.ai"))
-        .or_else(|| text("apiKeySource", "none"))?;
-    Some(Account::on_device(way))
+        .or(key)
+}
+
+fn read_way(account: &Value) -> Option<Account> {
+    way_it_pays(account).map(Account::on_device)
+}
+
+fn pays_instead(account: &Value, sign_in: &SignIn) -> Option<String> {
+    let expected = match sign_in {
+        SignIn {
+            api_key: Some(_), ..
+        } => KEY,
+        SignIn { as_it_is: true, .. } => Account::PLAN_TOKEN,
+        _ => "",
+    };
+    let is_plan = account["subscriptionType"].is_string();
+    let way = way_it_pays(account).filter(|way| !is_plan && *way != expected);
+    way.map(str::to_owned)
+}
+
+fn paid_by_another(way: &str) -> String {
+    let way = Account::way_name(way);
+    format!(
+        "This would be paid with {way}, not the account you picked, so it didn't start. \
+        Start a new thread with {way}, or ask who manages Claude Code there"
+    )
 }
 
 fn read_model(model: &Value) -> Option<Model> {
@@ -502,6 +542,9 @@ mod tests {
         assert_eq!(way(plan), None, "that's the usual sign-in");
         let token = json!({"tokenSource": "CLAUDE_CODE_OAUTH_TOKEN", "apiProvider": direct});
         assert_eq!(way(token), on_device(Account::PLAN_TOKEN));
+        let key_beside_a_token = json!({"tokenSource": "CLAUDE_CODE_OAUTH_TOKEN",
+            "apiKeySource": "ANTHROPIC_API_KEY", "apiProvider": direct});
+        assert_eq!(way(key_beside_a_token), on_device("ANTHROPIC_API_KEY"));
         let helper = json!({"tokenSource": "apiKeyHelper", "apiKeySource": "apiKeyHelper",
             "apiProvider": direct});
         assert_eq!(way(helper), on_device("apiKeyHelper"));
@@ -509,6 +552,73 @@ mod tests {
         let plan = json!({"subscriptionType": "Claude Max", "apiProvider": direct});
         assert_eq!(way(plan.clone()), None, "that's the usual sign-in");
         assert!(read_account(&plan).is_some());
+    }
+
+    #[test]
+    fn a_thread_only_starts_if_the_account_you_picked_pays() {
+        let direct = "firstParty";
+        let plan = json!({"subscriptionType": "Claude Max", "apiProvider": direct});
+        let through_work = json!({"subscriptionType": "Claude Max", "apiProvider": "gateway"});
+        let signed_out = json!({"tokenSource": "none", "apiProvider": direct});
+        let key = json!({"tokenSource": "claude.ai", "apiKeySource": "ANTHROPIC_API_KEY",
+            "apiProvider": direct});
+        let helper = json!({"tokenSource": "apiKeyHelper", "apiKeySource": "apiKeyHelper",
+            "apiProvider": direct});
+        let token = json!({"tokenSource": "CLAUDE_CODE_OAUTH_TOKEN", "apiProvider": direct});
+        let bedrock = json!({"apiProvider": "bedrock"});
+
+        let instead = |sign_in: SignIn| {
+            let all = [
+                &plan,
+                &through_work,
+                &signed_out,
+                &key,
+                &helper,
+                &token,
+                &bedrock,
+            ];
+            all.map(|account| pays_instead(account, &sign_in))
+        };
+        let some = |way: &str| Some(way.to_owned());
+        let (key, helper, token, bedrock) = (
+            some("ANTHROPIC_API_KEY"),
+            some("apiKeyHelper"),
+            some("CLAUDE_CODE_OAUTH_TOKEN"),
+            some("bedrock"),
+        );
+        let picked_plan = SignIn {
+            on_plan: true,
+            ..SignIn::default()
+        };
+        assert_eq!(
+            instead(picked_plan.clone()),
+            [
+                None,
+                None,
+                None,
+                key.clone(),
+                helper.clone(),
+                token,
+                bedrock.clone()
+            ]
+        );
+        let token_on_the_device = SignIn {
+            as_it_is: true,
+            ..picked_plan
+        };
+        assert_eq!(
+            instead(token_on_the_device),
+            [None, None, None, key, helper.clone(), None, bedrock.clone()]
+        );
+        let picked_key = SignIn {
+            api_key: some("sk-ant"),
+            ..SignIn::default()
+        };
+        assert_eq!(instead(picked_key)[3..5], [None, helper]);
+        assert_eq!(pays_instead(&Value::Null, &SignIn::default()), None);
+        assert!(paid_by_another("bedrock").contains("paid with Amazon Bedrock, not"));
+        const SHOWN_AS_WORDS: usize = 200;
+        assert!(paid_by_another(KEY).len() < SHOWN_AS_WORDS);
     }
 
     #[test]

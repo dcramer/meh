@@ -1,6 +1,5 @@
 use crate::{
-    desk::{Answer, Desk},
-    follow::awaits,
+    desk::{Answer, Desk, follow::awaits},
     log_error,
     words::say,
     worker::WorkerError,

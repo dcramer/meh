@@ -1,4 +1,4 @@
-use crate::trial;
+use crate::update::trial;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::path::Path;
 
@@ -93,7 +93,7 @@ fn run(db: &mut Connection, name: &str, steps: &[Step]) -> Result<()> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::trial::tests::kept;
+    use crate::update::trial::tests::kept;
     use sha2::{Digest, Sha256};
     use std::path::PathBuf;
 
