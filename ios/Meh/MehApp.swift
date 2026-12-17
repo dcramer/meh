@@ -1,0 +1,115 @@
+import SwiftUI
+import UserNotifications
+
+@main
+struct MehApp: App {
+    @UIApplicationDelegateAdaptor(Delegate.self) private var delegate
+    @State private var gateway = Gateway(home: Gateway.home)
+
+    var body: some Scene {
+        WindowGroup {
+            Root(shot: Shot.asked)
+                .environment(gateway)
+                .onAppear {
+                    Notifications.shared.watch(gateway)
+                    Drive.opened = { gateway.heard(link: $0) }
+                    Drive.start()
+                }
+                .onOpenURL { url in gateway.heard(link: url) }
+        }
+    }
+}
+
+final class Delegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        UNUserNotificationCenter.current().delegate = Notifications.shared
+        return true
+    }
+}
+
+struct Root: View {
+    let shot: Shot?
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.colorScheme) private var system
+    @AppStorage("look") private var choice = LookChoice.system.rawValue
+    @State private var host: PageHost?
+    @State private var place: Place = .nothing
+    @State private var placed = false
+
+    var body: some View {
+        let chosen = shot?.scheme ?? LookChoice(rawValue: choice)?.scheme
+        let scheme = chosen ?? system
+        let look = Look.of(scheme)
+        Group {
+            switch gateway.standing {
+            case .starting:
+                look.ink.ignoresSafeArea()
+            case .unpaired, .removed:
+                PairScreen()
+            default:
+                if let host, placed {
+                    Shell(host: host, sidebarOut: shot?.screen.sidebarOut ?? true, place: $place)
+                } else {
+                    look.ink.ignoresSafeArea()
+                }
+            }
+        }
+        .environment(\.look, look)
+        .preferredColorScheme(chosen)
+        .onChange(of: scheme) { gateway.tell(["ask": "theme", "theme": scheme == .dark ? "dark" : "light"]) }
+        .onChange(of: gateway.hasView) { placeFirst() }
+        .onChange(of: gateway.standing) {
+            if gateway.standing == .unpaired { placed = false }
+        }
+        .onChange(of: Notifications.shared.wanted) {
+            if let thread = Notifications.shared.wanted {
+                place = .thread(thread)
+                Notifications.shared.wanted = nil
+            }
+        }
+        .task {
+            gateway.tell(["ask": "theme", "theme": scheme == .dark ? "dark" : "light"])
+            host = PageHost(gateway: gateway)
+            for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+                Platform.fit(scene, to: shot.map { $0.size ?? Platform.phoneSize })
+            }
+            placeFirst()
+            await shot?.take(when: { isReady }, saying: { state })
+        }
+    }
+
+    private func placeFirst() {
+        guard gateway.hasView, !placed else { return }
+        placed = true
+        let rows = gateway.sections.flatMap(\.rows)
+        let named = shot?.thread.flatMap { wanted in rows.first { $0.title.localizedCaseInsensitiveContains(wanted) } }
+        let first = named?.thread ?? gateway.needsYou.first ?? rows.first?.thread
+        switch shot?.screen {
+        case .new: place = .newThread
+        case .settings, .devices: place = .settings
+        default: place = first.map(Place.thread) ?? .nothing
+        }
+    }
+
+    private var state: String {
+        "standing \(gateway.standing), placed \(placed), page loaded \(host?.loaded == true), at \(place), waiting \(gateway.pageWaiting)"
+    }
+
+    private var isReady: Bool {
+        guard let shot else { return false }
+        switch shot.screen {
+        case .pair:
+            return gateway.standing == .unpaired
+        case .thread, .sidebar, .jump:
+            guard gateway.standing == .online, placed, host?.loaded == true else { return false }
+            if shot.say != nil, !ShotMarks.answered { return false }
+            if case .thread(let thread) = place { return gateway.pageWaiting[thread] == "no" }
+            return true
+        case .new, .settings, .devices:
+            return gateway.standing == .online && placed
+        }
+    }
+}

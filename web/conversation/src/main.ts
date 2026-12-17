@@ -9,7 +9,7 @@ import { Log } from "./log.ts";
 import type { ViewContext } from "./item-view.ts";
 import { onSystemMotion } from "./motion.ts";
 import { setPlace } from "./place.ts";
-import type { Event, Id, PrCard, Summary } from "./proto.ts";
+import type { Event, Id, PrCard, SubthreadNow, Summary } from "./proto.ts";
 import { Scroll } from "./scroll.ts";
 import { SendingView, inTray } from "./sending.ts";
 import { Tray } from "./tray.ts";
@@ -27,6 +27,7 @@ declare global {
 }
 
 const ASK_AGAIN_MS = 3000;
+const MINUTES_CHANGE_MS = 10_000;
 
 let token: string | null = null;
 let thread: Id | null = null;
@@ -40,6 +41,7 @@ let turns = new Turns();
 let started: number | null = null;
 let sending: Sending[] = [];
 let pullRequest: { thread: Id; card: PrCard | null } | null = null;
+let subthreads: { of: Id; now: Record<Id, SubthreadNow> } | null = null;
 let hasLanded = false;
 let toldClosable = false;
 
@@ -239,12 +241,12 @@ function keepTime() {
   clearTimeout(ticking);
   const { last } = turns;
   const since = (last?.state === "running" ? last.workingSince : null) ?? turns.background[0]?.since ?? null;
-  if (document.hidden || since === null) return;
+  if (document.hidden || (since === null && !turns.hasRunningSubthread)) return;
   ticking = setTimeout(() => {
     tick();
     tellState();
     keepTime();
-  }, 1000 - ((Date.now() - since) % 1000));
+  }, since === null ? MINUTES_CHANGE_MS : 1000 - ((Date.now() - since) % 1000));
 }
 function tick() {
   conversation.tick(Date.now());
@@ -335,6 +337,7 @@ const page: Page = {
     sending = unsent;
     hasLanded = false;
     turns.showPr(pullRequest?.thread === id ? pullRequest.card : null);
+    turns.showSubthreads(subthreads?.of === id ? subthreads.now : {});
     add(events, next, false);
     conversation.show(turns);
     seen = turns.news;
@@ -382,6 +385,12 @@ const page: Page = {
     pullRequest = { thread: id, card };
     if (id !== thread || !summary) return;
     turns.showPr(card);
+    draw();
+  },
+  subthreads(id, now) {
+    subthreads = { of: id, now };
+    if (id !== thread || !summary) return;
+    turns.showSubthreads(now);
     draw();
   },
   theme(next) {

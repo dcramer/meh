@@ -1,0 +1,216 @@
+import SwiftUI
+
+enum Place: Hashable {
+    case thread(String)
+    case newThread
+    case settings
+    case nothing
+}
+
+struct Layout {
+    static let sidebar: CGFloat = 280
+    static let readable: CGFloat = 320
+    static let roomBeside: CGFloat = 56
+    static let reading: CGFloat = 724
+    static let form: CGFloat = 640
+    static let narrow: CGFloat = 440
+
+    let size: CGSize
+    let seam: Seam?
+
+    var hasColumns: Bool { size.width >= Self.sidebar + Self.readable }
+    var sidebarWidth: CGFloat { seam?.from ?? Self.sidebar }
+    var gap: CGFloat { max((seam?.to ?? 0) - (seam?.from ?? 0), 1) }
+}
+
+extension EnvironmentValues {
+    @Entry var sidebarIsBeside = false
+}
+
+struct Shell: View {
+    let host: PageHost
+    @State var sidebarOut: Bool
+    @Binding var place: Place
+    @GestureState private var pulled: CGFloat = 0
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
+
+    private let edge: CGFloat = 24
+
+    var body: some View {
+        GeometryReader { space in
+            let layout = Layout(size: space.size, seam: Platform.seam(in: space))
+            if layout.hasColumns {
+                columns(layout)
+            } else {
+                drawer(width: max(space.size.width - Layout.roomBeside, 0))
+            }
+        }
+        .background(look.ink.ignoresSafeArea())
+        .animation(Motion.usual, value: sidebarOut)
+        .onChange(of: place) { _, now in
+            if case .thread(let thread) = now {
+                gateway.open = thread
+                gateway.tell(["ask": "open", "thread": thread])
+            } else {
+                gateway.open = nil
+                gateway.tell(["ask": "close"])
+            }
+        }
+        .onAppear {
+            if case .thread(let thread) = place {
+                gateway.open = thread
+                gateway.tell(["ask": "open", "thread": thread])
+            }
+        }
+    }
+
+    private func drawer(width: CGFloat) -> some View {
+        let shown = sidebarOut ? width + min(pulled, 0) : max(min(pulled, width), 0)
+        return ZStack(alignment: .leading) {
+            main { slide(out: true) }
+                .accessibilityHidden(sidebarOut)
+            look.deep
+                .opacity((look.isDark ? 0.6 : 0.4) * shown / max(width, 1))
+                .ignoresSafeArea()
+                .allowsHitTesting(sidebarOut)
+                .onTapGesture { slide(out: false) }
+                .accessibilityHidden(true)
+            Sidebar(place: place) { chosen in
+                place = chosen
+                slide(out: false)
+            }
+            .frame(width: width)
+            .background(look.rail.ignoresSafeArea())
+            .offset(x: shown - width)
+            .accessibilityHidden(shown == 0)
+            .simultaneousGesture(drag(width: width))
+            pullStrip(width: width)
+        }
+    }
+
+    private func columns(_ layout: Layout) -> some View {
+        HStack(spacing: 0) {
+            if sidebarOut {
+                Sidebar(place: place) { chosen in place = chosen }
+                    .frame(width: layout.sidebarWidth)
+                    .background(look.rail.ignoresSafeArea())
+                    .simultaneousGesture(drag(width: layout.sidebarWidth))
+                    .transition(.move(edge: .leading))
+                ZStack {
+                    look.ink
+                    Rectangle().fill(look.line).frame(width: 1)
+                }
+                .frame(width: layout.gap)
+                .ignoresSafeArea()
+            }
+            ZStack(alignment: .leading) {
+                main { slide(out: !sidebarOut) }
+                    .environment(\.sidebarIsBeside, sidebarOut)
+                pullStrip(width: layout.sidebarWidth)
+            }
+        }
+    }
+
+    private func pullStrip(width: CGFloat) -> some View {
+        Color.clear
+            .frame(width: edge)
+            .contentShape(Rectangle())
+            .gesture(drag(width: width))
+            .allowsHitTesting(!sidebarOut)
+            .accessibilityHidden(true)
+    }
+
+    private func main(showSidebar: @escaping () -> Void) -> some View {
+        Group {
+            switch place {
+            case .thread(let thread):
+                ThreadScreen(
+                    thread: thread, host: host,
+                    showSidebar: showSidebar,
+                    go: { place = .thread($0) })
+            case .newThread:
+                NewThreadScreen(showSidebar: showSidebar) { place = .thread($0) }
+            case .settings:
+                SettingsScreen(showSidebar: showSidebar)
+            case .nothing:
+                Empty(showSidebar: showSidebar) { place = .newThread }
+            }
+        }
+    }
+
+    private func slide(out: Bool) {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        sidebarOut = out
+    }
+
+    private func drag(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 12)
+            .updating($pulled) { moved, pulled, _ in pulled = moved.translation.width }
+            .onEnded { moved in
+                let far = moved.predictedEndTranslation.width
+                if sidebarOut, far < -width / 3 { slide(out: false) }
+                if !sidebarOut, far > width / 3 { slide(out: true) }
+            }
+    }
+}
+
+struct TopBar<Trailing: View>: View {
+    let title: String
+    var note: String?
+    let showSidebar: () -> Void
+    @ViewBuilder var trailing: Trailing
+    @Environment(\.look) private var look
+    @Environment(\.sidebarIsBeside) private var sidebarIsBeside
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                IconButton(
+                    symbol: "sidebar.left", name: sidebarIsBeside ? "Hide the sidebar" : "Show the sidebar",
+                    action: showSidebar)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.sans(Size.control, .semibold))
+                        .foregroundStyle(look.text)
+                        .lineLimit(1)
+                    if let note {
+                        Text(note)
+                            .font(.note)
+                            .foregroundStyle(look.quiet)
+                            .lineLimit(1)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                trailing
+            }
+            .padding(.horizontal, 4)
+            .frame(height: 52)
+            Rectangle().fill(look.line).frame(height: 1)
+        }
+    }
+}
+
+struct Empty: View {
+    let showSidebar: () -> Void
+    let start: () -> Void
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TopBar(title: "", showSidebar: showSidebar) { EmptyView() }
+            Spacer()
+            VStack(spacing: 14) {
+                Text(gateway.threads.isEmpty ? "No threads yet." : "Nothing needs you. Meh.")
+                    .font(.custom(Face.slab, fixedSize: Size.title).weight(.heavy))
+                    .foregroundStyle(look.text)
+                PlainButton(words: "New thread", action: start)
+            }
+            Spacer()
+        }
+        .background(look.ink)
+    }
+}

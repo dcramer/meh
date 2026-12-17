@@ -6,7 +6,7 @@ const root = resolve(import.meta.dirname, '..');
 const APP = 'meh-app';
 
 const BUILT_INTO_NOTHING = [
-  /^(\.agents|\.claude|\.githooks|\.github|brand|docs|rules|web\/site)\//,
+  /^(\.agents|\.claude|\.githooks|\.github|brand|docs|ios|rules|web\/site)\//,
   /^scripts\/(?!checks|keep-log|staged)/,
   /^[^/]+\.md$/,
   /^(\.gitignore|LICENSE|deny\.toml|sgconfig\.yml)$/,

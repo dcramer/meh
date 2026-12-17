@@ -57,7 +57,7 @@ export class Conversation {
   }
 
   tick(now: number) {
-    this.#shown.at(-1)?.view.tick(now);
+    for (const { view } of this.#shown) view.tick(now);
   }
 
   rename() {

@@ -1,4 +1,4 @@
-import type { Event, EventKind, Step, Usage } from "../src/proto.ts";
+import type { Event, EventKind, Sender, Step, Usage } from "../src/proto.ts";
 import { Turns } from "../src/turns.ts";
 import type { Part } from "../src/words.ts";
 
@@ -10,7 +10,7 @@ export const interrupted: EventKind = { kind: "turn_finished", outcome: "interru
 export const failed: EventKind = { kind: "turn_finished", outcome: "failed", error: "No.", usage };
 
 const text = (said: string) => [{ type: "text", text: said } as const];
-export const you = (id: string, said = "Do it", more: { queued?: boolean; device?: string | null } = {}): EventKind => ({ kind: "user_message", id, content: text(said), device: "laptop", ...more });
+export const you = (id: string, said = "Do it", more: { queued?: boolean; device?: string | null; from?: Sender } = {}): EventKind => ({ kind: "user_message", id, content: text(said), device: "laptop", ...more });
 export const queued = (id: string, said?: string) => you(id, said, { queued: true });
 export const delivered = (...messages: string[]): EventKind => ({ kind: "delivered", messages });
 export const said = (id: string, what = "hi"): EventKind => ({ kind: "agent_message", id, content: text(what) });

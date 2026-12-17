@@ -141,6 +141,7 @@ pub enum Moved {
     Installed,
     AskRepositories(DeviceId),
     Joined(DeviceId),
+    Paired,
 }
 
 fn new_field(
@@ -322,6 +323,7 @@ impl Setup {
                 Status::Connecting | Status::TooOld => Moved::No,
             },
             Step::Profile(adding) if adding.has_its_agent(hub) => Moved::Installed,
+            Step::Computer(new) if new.has_paired(hub.index.state.devices.keys()) => Moved::Paired,
             Step::Computer(new) => new
                 .has_joined(&hub.index.workers, self.reaching.is_some())
                 .map_or(Moved::No, Moved::Joined),
@@ -358,6 +360,7 @@ impl Shell {
                 self.say_it_shares_anyway(cx);
                 self.close_setup(window, cx);
             }
+            Moved::Paired => self.close_setup(window, cx),
             Moved::Connected(gateway) => {
                 self.say_it_shares_anyway(cx);
                 self.settling = Some(Settling {
@@ -1215,7 +1218,6 @@ impl Shell {
 
     pub fn command_box(&self, command: String, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
-        let copy = command.clone();
         div()
             .flex()
             .items_center()
@@ -1223,28 +1225,56 @@ impl Shell {
             .p(px(12.))
             .rounded(px(8.))
             .bg(look.deep)
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .flex_wrap()
-                    .min_w_0()
-                    .gap_x(px(7.5))
-                    .line_height(relative(1.5))
-                    .children(
-                        command
-                            .split(' ')
-                            .map(|word| mono(word.to_owned()).max_w_full()),
-                    ),
-            )
-            .child(
-                self.copy_button(format!("copy {command}"), "Copy", cx)
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.copy(format!("copy {copy}"), copy.clone(), cx);
-                    })),
-            )
+            .child(command_words(&command).flex_1())
+            .child(self.copies(command, cx))
             .into_any_element()
     }
+
+    pub fn long_command_box(
+        &self,
+        command: String,
+        about: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let words = command_words(&command)
+            .p(px(12.))
+            .rounded(px(8.))
+            .bg(look(cx).deep);
+        let under = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.))
+            .child(ui::quiet(about, cx).min_w_0())
+            .child(self.copies(command, cx).flex_none());
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(words)
+            .child(under)
+            .into_any_element()
+    }
+
+    fn copies(&self, command: String, cx: &mut Context<Self>) -> Stateful<Div> {
+        let id = format!("copy {command}");
+        self.copy_button(id.clone(), "Copy", cx)
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.copy(id.clone(), command.clone(), cx);
+            }))
+    }
+}
+
+fn command_words(command: &str) -> Div {
+    let pipes_stay_whole = command.replace("| ", "|\u{a0}");
+    let words = pipes_stay_whole.split(' ');
+    div()
+        .flex()
+        .flex_wrap()
+        .min_w_0()
+        .gap_x(px(7.5))
+        .line_height(relative(1.5))
+        .children(words.map(|word| mono(word.to_owned()).max_w_full()))
 }
 
 pub fn terminal_box(terminal: Entity<Terminal>) -> AnyElement {

@@ -1,0 +1,133 @@
+import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import * as fs from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { delimiter, dirname, join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const repo = resolve(import.meta.dirname, '..');
+const look = join(repo, 'scripts/look');
+export const base = join(tmpdir(), `meh-ios-${createHash('sha256').update(repo).digest('hex').slice(0, 8)}`);
+const home = join(base, 'home');
+const pid = join(base, 'mehd.pid');
+const invitation = join(base, 'invitation');
+
+const fail = (words) => {
+  console.error(words);
+  process.exit(1);
+};
+
+const put = (file, content, mode) => {
+  fs.mkdirSync(dirname(file), { recursive: true });
+  fs.writeFileSync(file, content, { mode });
+};
+
+const environment = () => ({
+  PATH: [join(base, 'bin'), dirname(process.execPath), '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(delimiter),
+  HOME: home,
+  LANG: 'C.UTF-8',
+  MEH_HOME: join(home, '.meh'),
+  MEH_APP_HOME: join(home, '.meh/app'),
+  MEH_AGENTS: join(base, 'agents'),
+  MEH_NODE: process.execPath,
+});
+
+function furnish(mehd) {
+  const node = JSON.stringify(process.execPath);
+  const program = (folder, script) => put(join(base, 'agents', folder), `#!/bin/sh\nexec ${node} "${join(look, script)}" "$@"\n`, 0o755);
+  program('node_modules/@anthropic-ai/claude/claude', 'claude.mjs');
+  put(join(base, 'agents/node_modules/@anthropic-ai/claude-agent-sdk/package.json'), JSON.stringify({ claudeCodeVersion: '2.1.348' }));
+  put(join(base, 'agents/claude.mjs'), `import ${JSON.stringify(join(look, 'claude.mjs'))};\n`);
+  put(join(base, 'bin/tickets'), `#!/bin/sh\nexec ${node} "${join(look, 'tickets.mjs')}" "$@"\n`, 0o755);
+  fs.mkdirSync(join(base, 'bin'), { recursive: true });
+  fs.rmSync(join(base, 'bin/meh'), { force: true });
+  fs.symlinkSync(mehd, join(base, 'bin/meh'));
+  put(join(home, '.claude/.credentials.json'), '{}');
+  put(join(home, '.claude.json'), JSON.stringify({ mcpServers: { tickets: { command: 'tickets', env: { TICKETS_KEY: 'pretend' } } } }));
+  put(join(home, '.gitconfig'), '[user]\n\tname = You\n\temail = you@example.com\n[init]\n\tdefaultBranch = main\n');
+  put(join(home, 'code/calc/calc.py'), 'def add(a, b):\n    return a - b\n');
+  put(
+    join(home, 'code/calc/test_calc.py'),
+    'import unittest\n\nfrom calc import add\n\n\nclass Add(unittest.TestCase):\n' + '    def test_adds(self):\n        self.assertEqual(add(1, 2), 3)\n',
+  );
+  const git = (...args) => execFileSync('git', args, { cwd: join(home, 'code/calc'), env: environment(), stdio: 'ignore' });
+  git('init');
+  git('add', '.');
+  git('commit', '-m', 'Add a calculator');
+}
+
+const running = () => {
+  if (!fs.existsSync(pid)) return false;
+  try {
+    process.kill(Number(fs.readFileSync(pid, 'utf8')), 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+function stop() {
+  if (running()) process.kill(Number(fs.readFileSync(pid, 'utf8')), 'SIGTERM');
+  fs.rmSync(base, { recursive: true, force: true });
+}
+
+const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+
+export function ulid(now = Date.now(), random = crypto.getRandomValues(new Uint8Array(16))) {
+  let time = '';
+  for (let left = now, at = 0; at < 10; at++, left = Math.floor(left / 32)) time = CROCKFORD[left % 32] + time;
+  return time + [...random].map((byte) => CROCKFORD[byte % 32]).join('');
+}
+
+const isFree = (port) =>
+  new Promise((done) => {
+    const server = createServer().once('error', () => done(false));
+    server.listen(port, '127.0.0.1', () => server.close(() => done(true)));
+  });
+
+export const AWAY_FROM_YOURS = [7480, 7500];
+
+async function freePort() {
+  for (let port = AWAY_FROM_YOURS[0]; port < AWAY_FROM_YOURS[1]; port++) if (await isFree(port)) return port;
+  fail(`ports ${AWAY_FROM_YOURS.join(' to ')} are all taken`);
+}
+
+async function start(mehd, director) {
+  stop();
+  furnish(resolve(mehd));
+  const port = await freePort();
+  const config = { device: ulid(), name: 'atlas', role: { role: 'gateway', listen: ['127.0.0.1'], port } };
+  put(join(home, '.meh/meh.json'), JSON.stringify(config, null, 2), 0o600);
+  fs.chmodSync(join(home, '.meh'), 0o700);
+  const log = fs.openSync(join(base, 'mehd.log'), 'a');
+  const child = spawn(resolve(mehd), ['--gateway', '--listen', '127.0.0.1'], { cwd: home, env: environment(), detached: true, stdio: ['ignore', log, log] });
+  child.unref();
+  put(pid, String(child.pid));
+  let link = '';
+  for (let tries = 0; tries < 120 && !link; tries++) {
+    await sleep(250);
+    if (!running()) fail(`mehd stopped. What it said is in ${join(base, 'mehd.log')}`);
+    try {
+      const said = execFileSync(join(base, 'bin/meh'), ['setup', 'code', '--json'], { env: environment(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      link = JSON.parse(said).link ?? '';
+    } catch {}
+  }
+  if (!link) fail(`mehd never gave a code. What it said is in ${join(base, 'mehd.log')}`);
+  if (!link.includes(`:${port}/`)) {
+    stop();
+    fail(`mehd chose another port than ${port}, so it was stopped: ${link}`);
+  }
+  const phone = execFileSync(resolve(director), [link], { env: environment(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
+  put(invitation, phone);
+  if (!phone.includes(`:${port}/`)) fail(`the gateway isn't on port ${port}, so this stops: ${phone}`);
+  console.log(`a gateway with pretend agents is running, on ${phone.split('#')[0]}. ./dev ios look stop ends it`);
+}
+
+if (process.argv[1] === import.meta.filename) {
+  const [command, ...rest] = process.argv.slice(2);
+  if (command === 'start') await start(...rest);
+  else if (command === 'stop') stop();
+  else if (command === 'where') console.log(base);
+  else fail('start <mehd> <director>, stop or where');
+}

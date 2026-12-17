@@ -1,0 +1,114 @@
+import { el, icon } from "./dom.ts";
+import { type ItemView, type ViewContext, row } from "./item-view.ts";
+import { type Item, type ItemOf, type Subthread, type SubthreadState, stateOf, stillIn } from "./items.ts";
+import { drawSaid } from "./markdown-view.ts";
+import type { Id } from "./proto.ts";
+import { facts } from "./words.ts";
+
+export class SubthreadsView implements ItemView {
+  readonly el: HTMLElement;
+  #list: SubthreadList;
+
+  constructor(item: ItemOf<"subthreads">, context: ViewContext) {
+    this.#list = new SubthreadList(context);
+    this.el = row(item, this.#list.el);
+    this.update(item);
+  }
+
+  update(item: Item) {
+    this.#list.update(stillIn(item as ItemOf<"subthreads">));
+  }
+
+  tick(now: number) {
+    this.#list.tick(now);
+  }
+}
+
+export class SubthreadList {
+  readonly el = el("ul", { class: "subthreads", label: "Subthreads" });
+  #context: ViewContext;
+  #rows = new Map<Id, Row>();
+
+  constructor(context: ViewContext) {
+    this.#context = context;
+  }
+
+  update(threads: readonly Subthread[]) {
+    const now = Date.now();
+    for (const [id, { el }] of this.#rows) {
+      if (threads.some(({ thread }) => thread === id)) continue;
+      el.remove();
+      this.#rows.delete(id);
+    }
+    for (const thread of threads) {
+      let row = this.#rows.get(thread.thread);
+      if (!row) {
+        row = new Row(thread, this.#context);
+        this.#rows.set(thread.thread, row);
+        this.el.append(row.el);
+      }
+      row.update(now);
+    }
+  }
+
+  tick(now: number) {
+    for (const row of this.#rows.values()) row.tick(now);
+  }
+}
+
+class Row {
+  readonly el: HTMLElement;
+  #thread: Subthread;
+  #context: ViewContext;
+  #mark = el("span", { class: "mark" });
+  #facts = el("span", { class: "facts" });
+  #said = el("p");
+  #drawn = "";
+
+  constructor(thread: Subthread, context: ViewContext) {
+    this.#thread = thread;
+    this.#context = context;
+    const open = () => context.send({ call: "openPanel", name: "thread", detail: thread.thread });
+    const title = el("button", { class: "title", title: "Open this subthread", onclick: open }, thread.title);
+    this.el = el("li", {}, this.#mark, title, this.#facts, icon("opens"), this.#said);
+  }
+
+  update(now: number) {
+    const state = stateOf(this.#thread);
+    const said = state === "needs-you" ? (this.#thread.now?.asks ?? "") : this.#thread.said;
+    const drawn = `${state} ${said}`;
+    if (drawn !== this.#drawn) {
+      this.#drawn = drawn;
+      this.#mark.replaceChildren(MARKS[state]());
+      this.#said.hidden = !said;
+      this.#said.replaceChildren(...drawSaid(said, this.#context.send));
+    }
+    this.tick(now);
+  }
+
+  tick(now: number) {
+    const known = facts(this.#thread, now);
+    if (this.#facts.textContent !== known) this.#facts.textContent = known;
+  }
+}
+
+const MARKS: Record<SubthreadState, () => Element> = {
+  "needs-you": () => dot("needs-you", "Needs you"),
+  later,
+  running: () => icon("running"),
+  finished: () => icon("done"),
+  stopped: () => icon("stopped"),
+  failed: () => dot("dot is-failed", "Failed"),
+};
+
+function later(): Element {
+  const ring = icon("pending");
+  ring.setAttribute("aria-label", "Goes on later");
+  return ring;
+}
+
+function dot(kind: string, label: string): HTMLElement {
+  const mark = el("span", { class: kind, label });
+  mark.setAttribute("role", "img");
+  return mark;
+}

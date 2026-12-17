@@ -1,0 +1,62 @@
+import SwiftUI
+import UIKit
+
+struct Seam: Equatable {
+    let from: CGFloat
+    let to: CGFloat
+}
+
+@MainActor
+enum Platform {
+    static let phoneSize = CGSize(width: 402, height: 874)
+
+    static var isMac: Bool {
+        #if targetEnvironment(macCatalyst)
+            true
+        #else
+            false
+        #endif
+    }
+
+    static var device: String {
+        #if targetEnvironment(macCatalyst)
+            "Mac"
+        #else
+            UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "phone"
+        #endif
+    }
+
+    static var deviceName: String {
+        #if targetEnvironment(macCatalyst)
+            let host = ProcessInfo.processInfo.hostName
+            return host.split(separator: ".").first.map(String.init) ?? host
+        #else
+            UIDevice.current.name
+        #endif
+    }
+
+    static func seam(in space: GeometryProxy) -> Seam? {
+        if #available(iOS 27.1, *),
+            let fold = space.reservedRegions(kind: .division).first(where: { $0.frame.height > $0.frame.width })
+        {
+            return Seam(from: fold.frame.minX, to: fold.frame.maxX)
+        }
+        return nil
+    }
+
+    static func fit(_ scene: UIWindowScene, to size: CGSize?) {
+        #if targetEnvironment(macCatalyst)
+            let pinned = size ?? phoneSize
+            scene.sizeRestrictions?.minimumSize = pinned
+            scene.sizeRestrictions?.maximumSize = pinned
+            scene.titlebar?.titleVisibility = .hidden
+            scene.titlebar?.toolbar = nil
+            guard size == nil else { return }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(300))
+                scene.sizeRestrictions?.minimumSize = CGSize(width: 320, height: 480)
+                scene.sizeRestrictions?.maximumSize = CGSize(width: 4000, height: 4000)
+            }
+        #endif
+    }
+}

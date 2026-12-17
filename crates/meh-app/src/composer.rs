@@ -468,6 +468,7 @@ impl Shell {
         let command = ThreadCommand::Send {
             id: Some(id),
             content: content.clone(),
+            from: None,
         };
         #[expect(
             clippy::disallowed_methods,

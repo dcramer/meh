@@ -43,6 +43,22 @@ a slow one. Click a command to see its latest output or stop only that one. Clau
 
 If there are several, click the line to see them all. Once the turn is over, the composer's **Stop** ends them all.
 
+## When it starts subthreads
+
+Each [subthread](/docs/agent-tools/) has a row, with what it said once it's done. Click a row to open it. Subthreads
+started together share a card.
+
+- One that needs you has an amber dot and its question. Click it to answer there.
+- One that failed has a red dot, and one that was stopped has a square.
+- A row names the device when it's another one, and the subthread's pull request.
+
+If the agent isn't working when one finishes, its row moves to the end of the conversation, where you'd look for it.
+Otherwise it stays in the card. Once all of them are done and the turn is over, they fold into a button such as **3
+subthreads**. A card stays open while one of them needs you, failed or goes on.
+
+When the agent tells, reads or stops another thread, there's a line for it with the thread's name. A message that
+another thread sent has an outline, and names that thread. Click a name to open it.
+
 ## When it asks you something
 
 <Thread name="question" alt="A thread that needs you: a question with three numbered choices, the first marked as Claude's pick." />

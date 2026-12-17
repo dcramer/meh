@@ -1,4 +1,4 @@
-import type { Block, Event, Id, Live, PrCard, Summary } from "./proto.ts";
+import type { Block, Event, Id, Live, PrCard, SubthreadNow, Summary } from "./proto.ts";
 
 export type Theme = "light" | "dark";
 
@@ -52,6 +52,7 @@ export interface Page {
   unsent(number: number): void;
   live(live: Live): void;
   pullRequest(thread: Id, card: PrCard | null): void;
+  subthreads(thread: Id, now: Record<Id, SubthreadNow>): void;
   theme(theme: Theme): void;
   motion(motion: Motion): void;
   capabilities(capabilities: Capabilities): void;

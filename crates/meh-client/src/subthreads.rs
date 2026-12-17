@@ -1,0 +1,104 @@
+use crate::sidebar::State;
+use meh_link::api::{Index, Listed};
+use meh_proto::{id::ThreadId, thread::Summary};
+use serde::Serialize;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Now {
+    pub state: State,
+    pub asks: Option<String>,
+    pub device: Option<String>,
+    pub pr: Option<u64>,
+}
+
+pub fn of(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Now> {
+    let Some(its) = index.threads.get(&parent) else {
+        return BTreeMap::new();
+    };
+    let elsewhere = |listed: &Listed| {
+        let device = index.state.devices.get(&listed.worker);
+        let device = device.filter(|_| listed.worker != its.worker);
+        device.map(|device| device.name.clone())
+    };
+    index
+        .threads
+        .iter()
+        .filter(|(_, listed)| listed.summary.parent == Some(parent))
+        .map(|(id, listed)| {
+            let summary = &listed.summary;
+            let now = Now {
+                state: State::of(summary),
+                asks: asks(summary),
+                device: elsewhere(listed),
+                pr: summary.pr.as_ref().map(|pr| pr.number),
+            };
+            (*id, now)
+        })
+        .collect()
+}
+
+fn asks(summary: &Summary) -> Option<String> {
+    match summary.question {
+        Some(_) => summary.said.clone(),
+        None => summary.sign_in.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sidebar::tests::Bench;
+    use meh_link::{keys::DeviceKey, pairing::DeviceKind, shared::Device};
+    use meh_proto::id::{DeviceId, QuestionId};
+    use serde_json::json;
+
+    #[test]
+    fn a_subthread_says_what_it_asks_and_where_it_is_only_when_thats_elsewhere() {
+        let mut bench = Bench::new();
+        let mac = DeviceId::made_at(2);
+        for (id, name) in [(bench.worker, "desk"), (mac, "mac-mini")] {
+            let device = Device {
+                name: name.into(),
+                kind: DeviceKind::Computer,
+                key: DeviceKey::generate().public(),
+                gateway: None,
+                tags: Default::default(),
+                group: None,
+                no_threads: false,
+            };
+            bench.index.state.devices.insert(id, device);
+        }
+        let parent = bench.thread("Release", |_| {});
+        let here = bench.thread("Linux", |summary| {
+            summary.parent = Some(parent);
+            summary.running = true;
+            summary.said = Some("Looking.".into());
+        });
+        let there = bench.thread("macOS", |summary| {
+            summary.parent = Some(parent);
+            summary.question = Some(QuestionId::made_at(1));
+            summary.said = Some("Which certificate?".into());
+        });
+        let signed_out = bench.thread("Windows", |summary| {
+            summary.parent = Some(parent);
+            summary.sign_in = Some("Sign in to Claude again".into());
+        });
+        let other = bench.thread("Another", |_| {});
+        bench.index.threads.get_mut(&there).unwrap().worker = mac;
+
+        let now = of(&bench.index, parent);
+        assert_eq!(now.len(), 3);
+        let told = |id| serde_json::to_value(&now[&id]).unwrap();
+        assert_eq!(
+            told(here),
+            json!({"state": "working", "asks": null, "device": null, "pr": null})
+        );
+        assert_eq!(
+            told(there),
+            json!({"state": "needs_you", "asks": "Which certificate?", "device": "mac-mini", "pr": null})
+        );
+        assert_eq!(told(signed_out)["asks"], "Sign in to Claude again");
+        assert!(of(&bench.index, other).is_empty());
+    }
+}

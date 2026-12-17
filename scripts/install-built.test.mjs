@@ -40,6 +40,7 @@ test("the Linux app goes where people have it, and leaves nothing else", linux, 
   const before = await readdir(folder);
   const { ok, said } = await install(archive);
   assert.ok(ok, said);
+  assert.doesNotMatch(said, /download/);
   assert.equal(execFileSync(join(home, ".local/lib/meh/meh-app"), { encoding: "utf8" }), "built here\n");
   assert.ok((await readdir(join(home, ".local/share/applications"))).includes("meh.desktop"));
   assert.deepEqual(await readdir(folder), before);

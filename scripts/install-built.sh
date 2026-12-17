@@ -15,7 +15,8 @@ from_a_release_of_its_own() {
   trap 'exit 1' INT TERM HUP
   openssl ecparam -name prime256v1 -genkey -noout -out "$release/key.pem"
   scripts/release.sh "$release/key.pem" "$release" "$package" > /dev/null
-  MEH_RELEASES="file://$release" sh "$release/install" --app
+  said=$(MEH_RELEASES="file://$release" sh "$release/install" --app 2>&1) || fail "$said"
+  echo "$said" | sed '/^meh: downloading /d; /^meh: signature ok$/d'
 }
 
 into_applications() {
