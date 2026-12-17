@@ -16,6 +16,7 @@ use crate::{
     places::Places,
     settings::Fields,
     setup::{Settling, Setup},
+    tips::Tips,
     ui::{self, Holes, Spots, Weight, heading, sentence},
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -91,6 +92,7 @@ pub struct Shell {
     forward: Vec<At>,
     pub composer: Composer,
     pub peek: Option<Entity<Peek>>,
+    pub tips: Entity<Tips>,
     pub over: Option<Over>,
     pub opened: usize,
     pub news: News,
@@ -244,6 +246,7 @@ impl Shell {
             forward: vec![],
             composer,
             peek: None,
+            tips: cx.new(|_| Tips::new()),
             over: None,
             opened: 0,
             news: News::default(),
@@ -518,7 +521,12 @@ impl Shell {
 
     fn arrive(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
         self.at = at;
-        self.peek = matches!(at, At::New(_)).then(|| cx.new(Peek::new));
+        let is_new = matches!(at, At::New(_));
+        self.peek = is_new.then(|| cx.new(Peek::new));
+        self.tips.update(cx, |tips, cx| match is_new {
+            true => tips.show(cx),
+            false => tips.hide(),
+        });
         self.shows_trouble = false;
         self.over = None;
         self.hub.update(cx, |hub, cx| {
@@ -1388,7 +1396,13 @@ impl Shell {
                         )
                     })
                     .when(is_centred, |main| {
-                        main.child(div().flex_grow(SPACE_BELOW_TO_ABOVE).flex_basis(px(0.)))
+                        main.child(
+                            div()
+                                .flex_grow(SPACE_BELOW_TO_ABOVE)
+                                .flex_basis(px(0.))
+                                .min_h_0()
+                                .child(only_if_it_fits(self.render_tip())),
+                        )
                     }),
             )
             .into_any_element()
@@ -1539,6 +1553,19 @@ impl Render for Shell {
             .children(self.render_toast(cx))
             .child(deferred(canvas(place, watch).absolute().size_0()).with_priority(100))
     }
+}
+
+fn only_if_it_fits(what: Div) -> Div {
+    let first_column = div().w_full().h(px(0.));
+    div()
+        .size_full()
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .flex_wrap()
+        .content_start()
+        .child(first_column)
+        .child(what.w_full().flex_none())
 }
 
 pub fn wordmark() -> Div {

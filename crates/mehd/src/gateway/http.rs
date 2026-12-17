@@ -1,5 +1,5 @@
 use super::{Gateway, GatewayError};
-use crate::{moving, moving_out, stepping_in};
+use crate::{moving, moving_out, ports, stepping_in};
 use axum::{
     Json, Router,
     body::Bytes as Body,
@@ -40,10 +40,7 @@ use std::{
     task::{Context, Poll},
     time::Duration,
 };
-use tokio::{
-    net::TcpListener,
-    sync::{broadcast, mpsc},
-};
+use tokio::sync::{broadcast, mpsc};
 use tokio_rustls::TlsAcceptor;
 use tracing::{Instrument, field::Empty};
 
@@ -667,7 +664,7 @@ pub async fn serve(gateway: Gateway, addresses: &[SocketAddr]) -> io::Result<Vec
     let tls = TlsAcceptor::from(Arc::new(tls));
     let mut listening = vec![];
     for address in addresses {
-        let encrypted = encrypt(TcpListener::bind(address).await?, tls.clone())?;
+        let encrypted = encrypt(ports::listen(*address)?, tls.clone())?;
         listening.push(encrypted.address);
         let router = router(gateway.clone());
         tokio::spawn(async move { axum::serve(encrypted, router).await });

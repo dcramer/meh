@@ -23,6 +23,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 rand.workspace = true
 rusqlite.workspace = true
+rustix.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 anyhow.workspace = true

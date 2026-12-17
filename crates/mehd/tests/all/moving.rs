@@ -19,6 +19,10 @@ use std::{
     os::unix::process::CommandExt,
     path::PathBuf,
     process::{Child, Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio::time::timeout;
@@ -241,6 +245,35 @@ async fn linked(app: &Client, computers: &[&Computer]) -> Index {
     })
 }
 
+struct Wanted(
+    std::thread::JoinHandle<Option<std::net::TcpListener>>,
+    Arc<AtomicBool>,
+);
+
+impl Wanted {
+    fn by_another_program(address: &str) -> Self {
+        let (_, port) = address.rsplit_once(':').unwrap();
+        let port: u16 = port.parse().unwrap();
+        let ends = Arc::new(AtomicBool::new(false));
+        let ended = ends.clone();
+        let takes = move || {
+            while !ended.load(Ordering::Relaxed) {
+                if let Ok(taken) = std::net::TcpListener::bind(("127.0.0.1", port)) {
+                    return Some(taken);
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            None
+        };
+        Self(std::thread::spawn(takes), ends)
+    }
+
+    fn was_never_free(self) -> bool {
+        self.1.store(true, Ordering::Relaxed);
+        self.0.join().unwrap().is_none()
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn another_computer_becomes_the_gateway() {
     let mut net = Net::new().await;
@@ -255,6 +288,8 @@ async fn another_computer_becomes_the_gateway() {
         .await
         .unwrap();
     assert!(client::can_reach(&there.addresses).await);
+    let ports = [&there.addresses[0], &old.paired().addresses[0]];
+    let wanted = ports.map(|address| Wanted::by_another_program(address));
     let name = "workshop".to_owned();
     net.change(&old, Op::DeviceName { id: gpu, name })
         .await
@@ -341,6 +376,7 @@ async fn another_computer_becomes_the_gateway() {
         let asked = format!("asked for {name} to be the gateway");
         assert!(audit.contains(&asked), "{asked}: {audit}");
     }
+    assert_eq!(wanted.map(Wanted::was_never_free), [true, true]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

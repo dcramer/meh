@@ -2,7 +2,7 @@ use mehd::{
     cli::{self, Begin, Run},
     config::{self, Config},
     daemon::Daemon,
-    moving, moving_out, service,
+    moving, moving_out, ports, service,
     trial::Trial,
     update,
 };
@@ -42,6 +42,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     );
     let own = std::env::current_exe()?.canonicalize()?;
     service::not_as_root()?;
+    ports::take_what_was_handed_on()?;
     let home = config::home();
     let trial = Trial::resume(&home);
     let started = Config::load(&home);
@@ -68,7 +69,9 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         cli::join(&home, &mut config, address, run.code.as_ref()).await?;
     }
     let start = tokio::spawn(Daemon::start(home.clone()));
-    let daemon = match start.await.unwrap_or_else(|_| Err("it crashed".into())) {
+    let started = start.await.unwrap_or_else(|_| Err("it crashed".into()));
+    ports::close_unused();
+    let daemon = match started {
         Ok(daemon) => daemon,
         Err(error) => {
             if let Some(error) = go_back(&format!("it couldn't start: {error}")) {
@@ -116,7 +119,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
         Next::Again => {
             drop(telemetry);
-            Err(update::start_over(&own).into())
+            Err(moving::start_over(&own).into())
         }
         Next::Broken => {
             tracing::error!("starting again, because a crash left something locked");

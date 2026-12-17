@@ -1,3 +1,4 @@
+use crate::spare::Spare;
 use std::path::PathBuf;
 
 #[derive(Clone, Debug)]
@@ -12,6 +13,9 @@ impl Home {
     }
     pub fn accounts(&self) -> PathBuf {
         self.0.join("accounts")
+    }
+    pub fn spare(&self) -> Spare {
+        Spare::beside(&self.0.join("threads.db"))
     }
 }
 
