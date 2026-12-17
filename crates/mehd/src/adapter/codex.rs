@@ -247,6 +247,7 @@ impl Translator {
                 until_ms,
                 auto_resume: true,
                 tries_again: false,
+                cut_off: None,
             });
         }
         (self.on_plan && (is_limit || is_refused)).then(|| EventKind::Paused {
@@ -254,6 +255,7 @@ impl Translator {
             until_ms: now_ms + TRY_AGAIN_MS,
             auto_resume: true,
             tries_again: true,
+            cut_off: None,
         })
     }
 
@@ -680,6 +682,7 @@ mod tests {
             until_ms: reset * 1000,
             auto_resume: true,
             tries_again: false,
+            cut_off: None,
         };
         assert_eq!(out_of_room(&mut codex)[0], Output::Event(paused));
     }
@@ -730,6 +733,7 @@ mod tests {
                 until_ms: NOW + TRY_AGAIN_MS,
                 auto_resume: true,
                 tries_again: true,
+                cut_off: None,
             };
             assert_eq!(over(&mut on_plan)[0], Output::Event(paused));
             assert!(matches!(

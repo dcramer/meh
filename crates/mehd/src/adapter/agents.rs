@@ -463,6 +463,10 @@ impl Launcher for Agents {
         self.profiles.lock().unwrap().get(&id).map(|(h, _)| *h)
     }
 
+    fn is_ready(&self, id: ProfileId) -> bool {
+        self.profiles.lock().unwrap().contains_key(&id)
+    }
+
     fn title<'a>(&'a self, profile: ProfileId, exchange: &'a str) -> Reply<'a, String> {
         Box::pin(self.write_title(profile, exchange))
     }

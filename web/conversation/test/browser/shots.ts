@@ -35,6 +35,7 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "background-open", scene: "background", height: 560, do: `meh.live(${JSON.stringify(tests)}); document.querySelector(".background .steps button").click()` },
   { name: "background-beside", scene: "backgroundBeside", height: 560, do: `document.querySelector(".background button").click()` },
   { name: "paused", scene: "paused", height: 560 },
+  { name: "cut-off", scene: "cutOff", height: 640, do: unfold },
   { name: "plan-used-up", scene: "planUsedUp", height: 560 },
   { name: "signed-out", scene: "signedOut", height: 560 },
   { name: "gallery", scene: "gallery", height: 1700 },

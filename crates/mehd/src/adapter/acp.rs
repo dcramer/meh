@@ -99,7 +99,7 @@ impl Translator {
         outputs
     }
 
-    fn finish_message(&mut self) -> Vec<Output> {
+    pub fn finish_message(&mut self) -> Vec<Output> {
         let said = self.said.take().filter(|said| !said.text.trim().is_empty());
         let said = said.map(|Said { id, text, .. }| {
             Output::Event(EventKind::AgentMessage {
@@ -149,6 +149,7 @@ impl Translator {
                             until_ms: now_ms + wait_ms,
                             auto_resume: true,
                             tries_again: false,
+                            cut_off: None,
                         }));
                         TurnEnd::Interrupted
                     }

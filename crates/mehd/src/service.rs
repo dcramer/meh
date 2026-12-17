@@ -87,7 +87,9 @@ fn unit(program: &Path, home: &Home) -> String {
          ExecStart=\"{}\"\nEnvironment=\"MEH_HOME={}\"\nEnvironment=\"PATH={}\"\n\
          StandardError=append:{}\nRestart=always\nRestartSec=2\n\
          # Agents get mehd's own chance to stop them properly first.\n\
-         KillMode=mixed\nTimeoutStopSec=20\n\n[Install]\nWantedBy=default.target\n",
+         KillMode=mixed\nTimeoutStopSec=20\n\
+         # One that runs out of memory shouldn't take the others with it.\n\
+         OOMPolicy=continue\n\n[Install]\nWantedBy=default.target\n",
         quote(program),
         quote(&home.0),
         std::env::var("PATH").unwrap_or_default().replace('%', "%%"),

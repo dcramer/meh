@@ -99,6 +99,18 @@ impl Traced {
             }
             return;
         }
+        if matches!(
+            kind,
+            EventKind::Paused {
+                cut_off: Some(_),
+                ..
+            }
+        ) {
+            if let Some(turn) = self.turn.take() {
+                turn.finish(&TurnEnd::Interrupted, &Usage::default());
+            }
+            return;
+        }
         let Some(turn) = &mut self.turn else { return };
         match kind {
             EventKind::Step(step) => turn.step(step),

@@ -36,6 +36,7 @@ pub enum Output {
     Live(Live),
     Quota(Vec<Reading>),
     SignedOut,
+    CutOff(String),
 }
 
 fn retrying(company: &str, status: Option<u64>) -> String {
@@ -194,6 +195,9 @@ pub trait Launcher: Send + Sync {
     fn launch(&self, launch: Launch) -> Reply<'_, Running>;
     fn harness(&self, _: ProfileId) -> Option<Harness> {
         None
+    }
+    fn is_ready(&self, _: ProfileId) -> bool {
+        true
     }
     fn set_profile(&self, id: ProfileId, harness: Harness, sign_in: SignIn);
     fn inspect<'a>(&'a self, harness: Harness, sign_in: &'a SignIn) -> Reply<'a, Inspected>;

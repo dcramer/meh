@@ -578,3 +578,57 @@ async fn only_a_person_at_a_terminal_is_asked() {
         .until("meh thread --json", |said| said.json() == json!([]))
         .await;
 }
+
+fn times_heard(place: &Place, text: &str) -> usize {
+    let heard = std::fs::read_to_string(place.folder.join("home/heard")).unwrap_or_default();
+    let sends = heard.lines().filter(|line| {
+        let asked: Value = serde_json::from_str(line).unwrap_or_default();
+        asked["method"] == "send" && asked["params"].to_string().contains(text)
+    });
+    sends.count()
+}
+
+async fn until_heard(place: &Place, text: &str, times: usize) {
+    for _ in 0..300 {
+        if times_heard(place, text) >= times {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let heard = std::fs::read_to_string(place.folder.join("home/heard")).unwrap_or_default();
+    panic!("{text} wasn't heard {times} times: {heard}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_carries_on_after_mehd_was_killed_and_what_it_left_is_gone() {
+    let mut place = Place::with_a_gateway().await.with_a_project().await;
+    place.done("meh thread start 'Fix the login' --title Login");
+    until_heard(&place, "Fix the login", 1).await;
+    let threads = place.done("meh thread --json").json();
+    let id = threads[0]["thread"].as_str().unwrap().to_owned();
+
+    let second = place.run("mehd");
+    assert_eq!(second.code, 1);
+    assert!(second.problem.contains("meh is already running here"));
+    let state = place.done("meh thread list").out;
+    assert!(
+        state.contains("running"),
+        "the second one did harm: {state}"
+    );
+
+    let mut left = Command::new("sleep")
+        .arg("600")
+        .env("MEH_THREAD", &id)
+        .spawn()
+        .unwrap();
+    place.stop();
+    place.start();
+    until_heard(&place, "Fix the login", 2).await;
+    let status = left.try_wait().unwrap();
+    let _ = left.kill();
+    assert!(status.is_some(), "what the last mehd left still runs");
+    let read = place.done("meh thread read login").out;
+    assert!(!read.contains("Failed"), "{read}");
+    let is_running = |said: &Said| said.out.contains("\nRunning\n  login");
+    place.until("meh", is_running).await;
+}

@@ -27,9 +27,9 @@ mehd
 All of it runs as your user, never as root. systemd starts mehd with the device. On a Mac it starts when
 you log in, so a Mac without a screen needs automatic login. Where there's neither, run `meh start` after each restart.
 
-If a bug crashes one thread, mehd ends its turn and starts that thread again. What mehd does in the background,
+If a bug crashes one thread, mehd starts that thread again. What mehd does in the background,
 such as checking pull requests, also starts again by itself. All of mehd only restarts if a crash leaves its
-data locked, which also ends the turns that were running.
+data locked. Either way, [the turns that were running carry on](/docs/threads/#when-a-turn-is-cut-off).
 
 ## What it keeps
 
@@ -38,6 +38,7 @@ data locked, which also ends the turns that were running.
 ├─ meh.json         which gateway it belongs to
 ├─ device.key       proves which device this is
 ├─ threads.db       every thread's log
+├─ mehd.lock        keeps a second mehd out
 ├─ worktrees/       a folder per thread
 ├─ repositories/    projects it cloned, unless you chose another folder
 ├─ agents/          its own copies of agents

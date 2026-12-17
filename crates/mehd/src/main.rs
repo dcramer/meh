@@ -44,6 +44,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     service::not_as_root()?;
     ports::take_what_was_handed_on()?;
     let home = config::home();
+    let _only_one = home.claim().await?;
     let trial = Trial::resume(&home);
     let started = Config::load(&home);
     let telemetry = meh_telemetry::start("mehd");

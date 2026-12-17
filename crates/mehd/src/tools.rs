@@ -97,6 +97,10 @@ pub fn state(summary: &Summary) -> &'static str {
         Mark::Running if !summary.running => "running something in the background",
         Mark::Running => "running",
         Mark::Failed => "failed",
+        Mark::Paused if summary.cut_off.is_some() && summary.auto_resume => {
+            "cut off, and it carries on by itself"
+        }
+        Mark::Paused if summary.cut_off.is_some() => "cut off, until someone sends a message",
         Mark::Paused => "paused until its usage limit resets",
         Mark::Waiting => "waiting for something, and then it carries on",
         Mark::Done => "merged",
