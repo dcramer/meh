@@ -225,10 +225,11 @@ fn card(index: &Index) -> Option<&PrCard> {
 }
 
 async fn sign_in(github: &GitHub, app: &Client, news: &mut Stream<News>, index: &mut Index) {
-    github.set(|how| how.answer = Some("yes"));
+    github.set(|how| how.answer = None);
     app.post::<GitHubStarted>("/v1/github", &json!({}))
         .await
         .unwrap();
+    github.set(|how| how.answer = Some("yes"));
     until(news, index, |index| index.github.is_signed_in()).await;
 }
 
@@ -278,8 +279,9 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
         ("access_denied", "you said no"),
         ("expired_token", "too old"),
     ] {
-        github.set(|how| how.answer = Some(answer));
+        github.set(|how| how.answer = None);
         begin().await;
+        github.set(|how| how.answer = Some(answer));
         let is_told = |index: &Index| {
             let trouble = index.github.trouble.as_ref();
             trouble.is_some_and(|trouble| trouble.contains(why))
@@ -421,8 +423,8 @@ async fn everybody_shares_one_copy_of_a_pull_request() {
     ask(0).await.unwrap();
     assert_eq!(github.asked(), (2, 1), "nothing changed, so it only peeked");
 
-    let watching = tokio::spawn(gateway.clone().watch_prs());
     github.change(482, checked(Some("FAILURE")));
+    let watching = tokio::spawn(gateway.clone().watch_prs());
     let fails = |index: &Index| {
         let threads = [one, two].map(|thread| index.threads[&thread].summary.pr.clone());
         threads

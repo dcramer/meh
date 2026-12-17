@@ -75,7 +75,7 @@ impl<S: Source> Kept<S> {
 
     pub async fn get(&self, key: &S::Key, at_most: Duration) -> Result<Known<S::Value>> {
         let oldest = now_ms().saturating_sub(at_most.as_millis() as u64);
-        let fresh = || self.known(key).filter(|known| known.as_of_ms >= oldest);
+        let fresh = || self.known(key).filter(|known| known.as_of_ms > oldest);
         if let Some(known) = fresh() {
             return Ok(known);
         }
@@ -270,7 +270,6 @@ mod tests {
         kept.refresh(&[1, 2]).await;
         assert_eq!(shelf.asked(), ["peek [1, 2]", "read [1, 2]", "peek [1, 2]"]);
         shelf.books.lock().unwrap().insert(2, (2, "too"));
-        tokio::time::sleep(Duration::from_millis(2)).await;
         assert_eq!(kept.get(&2, NOW).await.unwrap().is, "too");
         assert_eq!(shelf.asked(), ["peek [2]", "read [2]"]);
         let told = [(1, "one"), (2, "two"), (2, "too")].map(|(key, is)| (key, Some((is, false))));
@@ -282,7 +281,6 @@ mod tests {
         let (shelf, kept, news) = kept();
         let before = kept.get(&1, NOW).await.unwrap();
         shelf.is_shut.store(true, Relaxed);
-        tokio::time::sleep(Duration::from_millis(2)).await;
         let old = kept.get(&1, NOW).await.unwrap();
         assert_eq!((old.is, old.as_of_ms), ("one", before.as_of_ms));
         assert_eq!(old.trouble.as_deref(), Some("couldn't reach The shelf"));
