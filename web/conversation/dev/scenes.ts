@@ -142,6 +142,19 @@ export function scenes(now: number): Record<string, Scene> {
       [52, { kind: "turn_finished", outcome: "interrupted", usage }],
     ], now, { paused_until_ms: half, auto_resume: true }),
 
+    planUsedUp: scene("Speed up the search page", [
+      [70, { kind: "user_message", id: "m1", device: DESK, content: text("Search takes two seconds. Find out why and fix it.") }],
+      [70, { kind: "turn_started" }],
+      [69, { kind: "step", id: "s1", action: "read", subject: "src/search/query.ts", status: "done" }],
+      [60, { kind: "agent_message", id: "m2", content: text("Every key press runs the whole query. I'll wait until you stop typing, then cache the results.") }],
+      [52, { kind: "paused", window: "", until_ms: now - 22 * MINUTE, auto_resume: true, tries_again: true }],
+      [52, { kind: "turn_finished", outcome: "interrupted", usage }],
+      [22, { kind: "resumed" }],
+      [22, { kind: "turn_started" }],
+      [22, { kind: "paused", window: "", until_ms: now + 8 * MINUTE, auto_resume: true, tries_again: true }],
+      [22, { kind: "turn_finished", outcome: "interrupted", usage }],
+    ], now, { paused_until_ms: now + 8 * MINUTE, auto_resume: true, tries_again: true }),
+
     signedOut: scene("Trim the build image", [
       [22, { kind: "user_message", id: "m1", device: DESK, content: text("The build image is 2 GB. Find out what's in it and get it under 500 MB.") }],
       [22, { kind: "turn_started" }],

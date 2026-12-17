@@ -242,6 +242,8 @@ pub enum EventKind {
         window: String,
         until_ms: u64,
         auto_resume: bool,
+        #[serde(default)]
+        tries_again: bool,
     },
     Resumed,
     SignInNeeded {
@@ -426,6 +428,7 @@ mod tests {
                 window: text(),
                 until_ms: 1,
                 auto_resume: true,
+                tries_again: true,
             },
             EventKind::Resumed,
             EventKind::SignInNeeded {

@@ -775,7 +775,7 @@ impl Actor {
                     self.deliver().await;
                 }
                 output = next_output(&mut self.agent) => self.output(output).await,
-                () = sleep(resume), if resume.is_some() => self.resume("Your usage limit has reset.").await,
+                () = sleep(resume), if resume.is_some() => self.resume(self.why_now()).await,
                 () = tokio::time::sleep(WRITE_AGAIN), if is_behind => {
                     if self.write_rest().is_ok() {
                         self.deliver().await;
@@ -1067,6 +1067,7 @@ impl Actor {
                     window,
                     until_ms,
                     auto_resume: false,
+                    tries_again: self.summary.tries_again,
                 })?;
             }
             Command::SignedIn => {
@@ -1762,6 +1763,13 @@ impl Actor {
             .paused_until_ms
             .filter(|_| self.summary.auto_resume)?;
         Some(Duration::from_millis(until.saturating_sub(now_ms())))
+    }
+
+    fn why_now(&self) -> &'static str {
+        if self.summary.tries_again {
+            return "Your usage limit may have reset.";
+        }
+        "Your usage limit has reset."
     }
 
     fn signed_out(&mut self) {
@@ -2502,6 +2510,7 @@ mod tests {
                 window: "5-hour".into(),
                 until_ms: now_ms() + 100,
                 auto_resume: true,
+                tries_again: false,
             });
             bench.fake.say(finished(TurnEnd::Interrupted));
             bench.started().await;
@@ -2780,6 +2789,7 @@ mod tests {
             window,
             until_ms,
             auto_resume: true,
+            tries_again: false,
         });
         bench.fake.say(finished(TurnEnd::Interrupted));
         let paused = bench
@@ -2790,6 +2800,41 @@ mod tests {
         bench.started().await;
         assert!(now_ms() >= until_ms);
         assert_eq!(bench.fake.heard(), ["send one", "send two"]);
+    }
+
+    fn runs_out(bench: &Bench, until_ms: u64) {
+        bench.fake.say(EventKind::Paused {
+            window: String::new(),
+            until_ms,
+            auto_resume: true,
+            tries_again: true,
+        });
+        bench.fake.say(finished(TurnEnd::Interrupted));
+    }
+
+    #[tokio::test]
+    async fn a_limit_that_doesnt_say_when_it_resets_is_tried_until_it_works() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        for _ in 0..3 {
+            runs_out(&bench, now_ms() + 50);
+            bench.started().await;
+            let heard = bench.fake.heard().pop().unwrap();
+            assert!(heard.contains("may have reset. Carry on"), "{heard}");
+        }
+        assert_eq!(bench.fake.heard().len(), 4);
+
+        runs_out(&bench, now_ms() + 3_600_000);
+        bench
+            .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+            .await;
+        bench.tell(thread, "news").await;
+        assert_eq!(bench.fake.heard().len(), 4, "only a person hurries it");
+        bench.say_as_a_person(thread, "try now").await;
+        bench.started().await;
+        assert_eq!(bench.fake.heard()[4], "send news+try now");
+        assert_eq!(bench.finish().await.mark(), Mark::Idle);
     }
 
     fn needs_sign_in(kind: &EventKind) -> bool {
@@ -2960,6 +3005,7 @@ mod tests {
             window: "w".into(),
             until_ms,
             auto_resume: true,
+            tries_again: false,
         });
         bench.fake.say(finished(TurnEnd::Interrupted));
         bench

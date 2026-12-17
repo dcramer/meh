@@ -28,6 +28,8 @@ export interface ItemView {
   tick?(now: number): void;
 }
 
+const CHATGPT_USAGE = "https://chatgpt.com/settings/usage";
+
 export function row(item: { key: string; at: number }, ...what: (Node | false)[]): HTMLElement {
   const when = el("time", { title: fully(item.at) }, clock(item.at));
   return el("div", { class: "entry", key: item.key }, el("div", { class: "when" }, when), el("div", { class: "what" }, ...what));
@@ -84,8 +86,9 @@ export class LineView implements ItemView {
         const said = words.paused(item, words.profileName(names, profile), now);
         const signIn = el("button", { class: "button", onclick: () => send({ call: "signIn" }) }, "Sign in");
         const stop = el("button", { class: "link", onclick: () => send({ call: "dontResume" }) }, "Don't resume");
-        const act = item.over ? null : item.signIn ? signIn : item.auto ? stop : null;
-        return ["paused", said, ...(act ? [" ", act] : [])];
+        const usage = el("button", { class: "link", title: CHATGPT_USAGE, onclick: () => send({ call: "openLink", url: CHATGPT_USAGE }) }, "See your usage");
+        const acts = item.over ? [] : item.signIn ? [signIn] : [...(item.tries ? [usage] : []), ...(item.auto ? [stop] : [])];
+        return ["paused", said, ...acts.flatMap((act, i) => [i ? " · " : " ", act])];
       }
       case "pr": {
         const said = drawNumbered(item.note || words.pullRequest(item.pr), item.pr, send);

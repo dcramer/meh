@@ -236,7 +236,9 @@ fn detail(index: &Index, listed: &Listed) -> String {
         return "offline".into();
     }
     if let Some(until) = summary.paused_until_ms {
-        return if summary.auto_resume {
+        return if summary.auto_resume && summary.tries_again {
+            format!("tries at {}", words::clock(until))
+        } else if summary.auto_resume {
             format!("until {}", words::clock(until))
         } else {
             "paused".into()
@@ -457,6 +459,7 @@ pub(crate) mod tests {
             waiting_since_ms: None,
             paused_until_ms: None,
             auto_resume: false,
+            tries_again: false,
             failed: false,
             pr: None,
             usage: Usage::default(),

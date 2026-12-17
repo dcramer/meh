@@ -32,6 +32,8 @@ pub struct Summary {
     pub waiting_since_ms: Option<u64>,
     pub paused_until_ms: Option<u64>,
     pub auto_resume: bool,
+    #[serde(default)]
+    pub tries_again: bool,
     pub failed: bool,
     pub pr: Option<PullRequest>,
     pub usage: Usage,
@@ -94,6 +96,7 @@ impl Summary {
             waiting_since_ms: None,
             paused_until_ms: None,
             auto_resume: false,
+            tries_again: false,
             failed: false,
             pr: None,
             usage: Usage::default(),
@@ -155,10 +158,12 @@ impl Summary {
             EventKind::Paused {
                 until_ms,
                 auto_resume,
+                tries_again,
                 ..
             } => {
                 self.running = false;
                 self.auto_resume = *auto_resume;
+                self.tries_again = *tries_again;
                 self.paused_until_ms = Some(*until_ms);
             }
             EventKind::Resumed => {
@@ -227,7 +232,7 @@ impl Summary {
     }
 
     pub fn goes_on_when_told(&self) -> bool {
-        self.paused_until_ms.is_some() && !self.auto_resume
+        self.paused_until_ms.is_some() && (self.tries_again || !self.auto_resume)
     }
 
     pub fn mark(&self) -> Mark {
@@ -423,8 +428,10 @@ mod tests {
             window: "5-hour".into(),
             until_ms: 99,
             auto_resume: true,
+            tries_again: false,
         };
         assert_eq!(log.push(paused), Mark::Paused);
+        assert!(!log.0.goes_on_when_told(), "it would only hit the limit");
         assert_eq!(log.push(EventKind::TurnStarted), Mark::Running);
     }
 
