@@ -5,6 +5,7 @@ use crate::{
     decode,
     escape::Escape,
     hub::{Hub, HubEvent, Status, hub},
+    logos,
     look::{SLAB, look},
     motion::{News, pace},
     names,
@@ -1125,13 +1126,32 @@ impl Shell {
             .as_ref()
             .map(|page| page.read(cx).state().to_owned());
         let state = state.filter(|_| thread.is_some()).unwrap_or_default();
+        let hub = self.hub.read(cx);
         let on = self
-            .worker_name(cx)
-            .filter(|_| index.workers.len() > 1 && thread.is_some());
-        let place = match on {
-            Some(device) => format!("{project} on {device}"),
-            None => project,
-        };
+            .worker(cx)
+            .filter(|_| index.workers.len() > 1 && thread.is_some())
+            .map(|worker| {
+                div()
+                    .flex()
+                    .items_center()
+                    .min_w_0()
+                    .gap(px(5.))
+                    .child(
+                        ui::icon(logos::device(hub, worker))
+                            .size(px(12.))
+                            .text_color(look.quiet),
+                    )
+                    .child(div().min_w_0().truncate().child(hub.device_name(worker)))
+            });
+        let state = (!state.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(10.))
+                .child(div().w(px(1.)).h(px(10.)).bg(look.faint))
+                .child(state)
+        });
         let unread = || {
             let unread = sidebar::unread(index);
             let others = unread.iter().filter(|it| Some(**it) != thread).count();
@@ -1183,12 +1203,14 @@ impl Shell {
                         .child(
                             div()
                                 .flex()
+                                .items_center()
                                 .gap(px(10.))
                                 .text_size(px(12.))
                                 .line_height(px(16.))
                                 .text_color(look.quiet)
-                                .child(div().min_w_0().truncate().child(place))
-                                .child(div().flex_none().child(state)),
+                                .child(div().min_w_0().truncate().child(project))
+                                .children(on)
+                                .children(state),
                         ),
                 )
                 .children(self.trouble(cx).filter(|_| hidden).map(|words| {
@@ -1698,10 +1720,5 @@ impl Shell {
         if self.setup.is_none() {
             self.show_list(Kind::Keys, None, window, cx);
         }
-    }
-
-    pub fn worker_name(&self, cx: &App) -> Option<String> {
-        self.worker(cx)
-            .map(|worker| self.hub.read(cx).device_name(worker))
     }
 }
