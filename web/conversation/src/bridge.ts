@@ -41,6 +41,13 @@ export interface Sending {
   content: Block[];
 }
 
+export interface Held {
+  device: string;
+  left: number;
+  of: number;
+  until_ms: number;
+}
+
 export type AppReply = { result: unknown } | { error: string };
 
 export interface Page {
@@ -53,6 +60,7 @@ export interface Page {
   live(live: Live): void;
   pullRequest(thread: Id, card: PrCard | null): void;
   subthreads(thread: Id, now: Record<Id, SubthreadNow>): void;
+  held(thread: Id, held: Held | null): void;
   theme(theme: Theme): void;
   motion(motion: Motion): void;
   capabilities(capabilities: Capabilities): void;

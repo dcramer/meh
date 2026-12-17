@@ -2,6 +2,7 @@ use crate::{fence, web::Web};
 use gpui_kit::*;
 use meh_client::{
     frames,
+    holds::Held,
     link::{Following, Link},
     prefs::Place,
     sending::Sending,
@@ -153,6 +154,12 @@ pub struct Subthreads {
     pub now: BTreeMap<ThreadId, subthreads::Now>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct HeldThread {
+    pub thread: ThreadId,
+    pub held: Option<Held>,
+}
+
 struct Kept {
     thread: ThreadId,
     events: Vec<Event>,
@@ -189,6 +196,7 @@ pub struct Page {
     elsewhere: Option<String>,
     pr: Option<ThreadsPr>,
     subthreads: Option<Subthreads>,
+    held: Option<HeldThread>,
     only: Option<(BlockRef, Block)>,
 }
 
@@ -260,6 +268,7 @@ impl Page {
             elsewhere: None,
             pr: None,
             subthreads: None,
+            held: None,
             only: None,
         });
         let hears = page.downgrade();
@@ -326,6 +335,7 @@ impl Page {
         self.call("choose", &[&self.number]);
         self.tell_pr();
         self.tell_subthreads();
+        self.tell_held();
     }
 
     pub fn set_inset(&mut self, bottom: Pixels, can_join: bool) {
@@ -370,6 +380,19 @@ impl Page {
     fn tell_subthreads(&self) {
         if let Some(all) = &self.subthreads {
             self.call("subthreads", &[&all.of, &all.now]);
+        }
+    }
+
+    pub fn set_held(&mut self, held: Option<HeldThread>) {
+        if self.held != held {
+            self.held = held;
+            self.tell_held();
+        }
+    }
+
+    fn tell_held(&self) {
+        if let Some(HeldThread { thread, held }) = &self.held {
+            self.call("held", &[thread, held]);
         }
     }
 

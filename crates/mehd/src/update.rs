@@ -310,12 +310,16 @@ impl Updates {
                     was_sent: true,
                     sum: failed.sum,
                 });
-                desk.set_info(|info| info.update = failed);
+                desk.set_info(|info| (info.update, info.hold) = (failed, None));
                 if wanted.changed().await.is_err() {
                     return std::future::pending().await;
                 }
                 continue;
             };
+            if sent.is_none() {
+                hold = None;
+            }
+            let held = hold.as_ref().and_then(Hold::told);
             let say = |by_ms, problem| {
                 let version = version.to_string();
                 let update = NewVersion {
@@ -325,11 +329,8 @@ impl Updates {
                     was_sent: sent.is_some(),
                     sum: sent.as_ref().map_or("", |sent| sent.sum()).to_owned(),
                 };
-                desk.set_info(|info| info.update = Some(update));
+                desk.set_info(|info| (info.update, info.hold) = (Some(update), held.clone()));
             };
-            if sent.is_none() {
-                hold = None;
-            }
             if !*self.now.borrow() && sent.is_none() {
                 if let Some(failed) = trial::failed(home, version) {
                     say(None, Some(went_back(&failed.why)));
@@ -392,13 +393,20 @@ impl Updates {
 
     async fn quiet(&self, desk: &Desk, end: Instant, hold: &mut Hold) {
         let mut now = self.now.subscribe();
+        let mut line = desk.worker().in_line();
         while Instant::now() < end && !*now.borrow() {
             if desk.worker().hold_turns() {
                 return;
             }
             hold.take_turns();
-            let asked = now.wait_for(|now| *now);
-            let _ = tokio::time::timeout(QUIET, asked).await;
+            line.mark_unchanged();
+            let held = hold.told();
+            desk.set_info(|info| info.hold = held);
+            tokio::select! {
+                _ = now.wait_for(|now| *now) => {}
+                _ = line.changed() => {}
+                () = tokio::time::sleep(QUIET) => {}
+            }
         }
     }
 

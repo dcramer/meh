@@ -51,6 +51,8 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "queue-apart", scene: "queue", height: 900, inset: 130 },
   { name: "taken", scene: "queue", height: 900, inset: 96, joined: true, do: `document.querySelector(".tray [title=Edit]").click(); meh.append(TAKEN, SUMMARY)` },
   { name: "waiting", scene: "waiting", height: 760 },
+  { name: "held", scene: "held", height: 560 },
+  { name: "held-updating", scene: "held", height: 560, do: `meh.held(THREAD, { device: "linux-02", left: 0, of: 5, until_ms: 0 })` },
   { name: "background", scene: "background", height: 560 },
   { name: "background-open", scene: "background", height: 560, do: `meh.live(${JSON.stringify(tests)}); document.querySelector(".background .steps button").click()` },
   { name: "background-long", scene: "backgroundLong", height: 560, do: `meh.live(${JSON.stringify(tests)})` },

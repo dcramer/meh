@@ -11,6 +11,7 @@ pub mod devices;
 pub mod find;
 pub mod folders;
 pub mod frames;
+pub mod holds;
 pub mod installer;
 pub mod licenses;
 pub mod limits;

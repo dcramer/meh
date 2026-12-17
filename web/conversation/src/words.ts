@@ -1,4 +1,4 @@
-import type { Names } from "./bridge.ts";
+import type { Held, Names } from "./bridge.ts";
 import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Subthread, type Turn, canFold, elapsed, isRunning, stateOf } from "./items.ts";
 import type { Action, ModelChoice, PlanItem, PullRequest, Sender, Step, Summary, Wait } from "./proto.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
@@ -326,6 +326,11 @@ export function progress(items: PlanItem[]): string {
 
 export function waiting(wait: Wait, now: number): string {
   return `Waiting for ${wait.text}, until ${clockOn(wait.until_ms, now)}.`;
+}
+
+export function held({ device, left, until_ms }: Held, now: number): string {
+  if (!left) return `${device} is updating. This starts right after.`;
+  return `Waiting for ${device} to update, until ${clockOn(until_ms, now)} at most. ${count(left, "thread")} still running.`;
 }
 
 export function withoutColours(output: string): string {

@@ -24,13 +24,10 @@ use std::{
     collections::{BTreeSet, VecDeque},
     future::Future,
     pin::Pin,
-    sync::{
-        Arc,
-        atomic::{AtomicU32, Ordering},
-    },
+    sync::Arc,
     time::Duration,
 };
-use tokio::sync::{OwnedSemaphorePermit, mpsc};
+use tokio::sync::{OwnedSemaphorePermit, mpsc, watch};
 use tracing::Instrument;
 
 pub(super) const MOST_WAKES: u32 = 3;
@@ -771,7 +768,7 @@ impl Actor {
             self.slot = Some(slot);
             return true;
         }
-        let place = InLine::new(&self.shared.line);
+        let place = InLine::new(&self.shared.line, self.thread);
         let ahead = place.ahead;
         self.waiting = Some(Box::pin(async move {
             let _place = place;
@@ -785,15 +782,15 @@ impl Actor {
                 }
             }
         }));
+        if is_put_off {
+            return false;
+        }
         let (name, most) = (self.shared.name.lock().unwrap().clone(), self.shared.most);
         let ahead = match ahead {
             0 => String::new(),
             ahead => format!(", {ahead} ahead"),
         };
-        let text = match is_put_off {
-            true => format!("Waiting for {name} to update."),
-            false => format!("Waiting for {name}{ahead}. It runs {most} at once."),
-        };
+        let text = format!("Waiting for {name}{ahead}. It runs {most} at once.");
         self.record(EventKind::Note { text });
         false
     }
@@ -1193,21 +1190,27 @@ fn note(text: &str) -> Block {
 }
 
 struct InLine {
-    line: Arc<AtomicU32>,
-    ahead: u32,
+    line: watch::Sender<BTreeSet<ThreadId>>,
+    thread: ThreadId,
+    ahead: usize,
 }
 
 impl InLine {
-    fn new(line: &Arc<AtomicU32>) -> Self {
-        let ahead = line.fetch_add(1, Ordering::Relaxed);
+    fn new(line: &watch::Sender<BTreeSet<ThreadId>>, thread: ThreadId) -> Self {
+        let ahead = line.borrow().len();
+        line.send_if_modified(|line| line.insert(thread));
         let line = line.clone();
-        Self { line, ahead }
+        Self {
+            line,
+            thread,
+            ahead,
+        }
     }
 }
 
 impl Drop for InLine {
     fn drop(&mut self) {
-        self.line.fetch_sub(1, Ordering::Relaxed);
+        self.line.send_if_modified(|line| line.remove(&self.thread));
     }
 }
 

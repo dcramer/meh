@@ -1,5 +1,6 @@
 use crate::phone::Ear;
 use meh_client::{
+    holds::Held,
     link::{Following, Link},
     sending::Sending,
 };
@@ -40,6 +41,7 @@ pub struct Page {
     pub summary: Option<Summary>,
     pub events: Vec<Event>,
     shown: bool,
+    held: Option<(ThreadId, Option<Held>)>,
     waiting: Waiting,
     pub sending: Sending,
     pub following: Option<Following<ThreadNews>>,
@@ -61,6 +63,7 @@ impl Page {
             summary: None,
             events: vec![],
             shown: false,
+            held: None,
             waiting: Waiting::No,
             sending: Sending::default(),
             following: None,
@@ -102,11 +105,25 @@ impl Page {
         }
     }
 
+    pub fn set_held(&mut self, held: Option<(ThreadId, Option<Held>)>) {
+        if self.held != held {
+            self.held = held;
+            self.tell_held();
+        }
+    }
+
+    fn tell_held(&self) {
+        if let Some((thread, held)) = &self.held {
+            self.call("held", &[Self::json(thread), Self::json(held)]);
+        }
+    }
+
     fn begin(&self) {
         self.call("start", &[Self::json(&self.setup)]);
         self.call("inset", &["8".into(), "false".into()]);
         self.call("round", &["false".into()]);
         self.call("place", &["null".into()]);
+        self.tell_held();
     }
 
     fn set_waiting(&mut self, waiting: Waiting) {

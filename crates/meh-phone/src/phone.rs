@@ -9,7 +9,7 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_client::{
-    apply, compose,
+    apply, compose, holds,
     link::{Following, Link, Network, Told, forget_this_app},
     now_ms, sidebar,
 };
@@ -289,6 +289,9 @@ impl Actor {
         let Some(own) = self.own() else { return };
         self.tell(view::build(&self.index, own, self.page.thread));
         self.page.set_up(&self.theme, view::names(&self.index, own));
+        let thread = self.page.thread;
+        let held = |thread| (thread, holds::of(&self.index, thread, now_ms()));
+        self.page.set_held(thread.map(held));
     }
 
     fn resume(&mut self) {

@@ -1,4 +1,4 @@
-import type { Names } from "../src/bridge.ts";
+import type { Held, Names } from "../src/bridge.ts";
 import type { Block, Event, EventKind, PrCard, SubthreadNow, Summary, Usage } from "../src/proto.ts";
 import { HOSTILE_APP, HOSTILE_MARKDOWN } from "./hostile.ts";
 
@@ -9,6 +9,7 @@ export interface Scene {
   live?: { message: string; text: string };
   card?: PrCard;
   subthreads?: Record<string, SubthreadNow>;
+  held?: Held;
   then?: [EventKind, Partial<Summary>?][];
 }
 
@@ -387,6 +388,16 @@ export function scenes(now: number): Record<string, Scene> {
       [0.03, { kind: "user_message", id: "q3", device: PHONE, queued: true, content: [...text("It should look like this."), shot(2)] }],
     ], now, { running: true }),
 
+    held: {
+      ...scene("Fix the burst test", [
+        [32, { kind: "user_message", id: "m1", device: DESK, content: text("Why does the burst test fail now and then?") }],
+        [32, { kind: "turn_started" }],
+        [30, { kind: "agent_message", id: "m2", content: text("It counts refreshes before the last one is in. Waiting for all of them fixes it.") }],
+        [30, { kind: "turn_finished", outcome: "finished", usage }],
+        [2, { kind: "user_message", id: "m3", device: DESK, content: text("Do that, and run it a hundred times.") }],
+      ] as Line[], now, { due: true } as Partial<Summary>),
+      held: { device: "linux-02", left: 2, of: 5, until_ms: now + 13 * MINUTE },
+    },
     waiting: scene("Release 2.4", [
       [32, { kind: "user_message", id: "m1", device: DESK, content: text("Open a pull request for 2.4, and merge it once the checks pass.") }],
       [32, { kind: "turn_started" }],

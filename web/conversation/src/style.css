@@ -192,6 +192,9 @@ main { max-width: 700px; margin: 0 auto; padding-top: 4px; padding-bottom: calc(
 
 .icon { flex: none; fill: none; stroke: var(--faint); stroke-linecap: round; stroke-linejoin: round; }
 .icon.is-failed { stroke: var(--failed); }
+.ring { rotate: -90deg; }
+.ring .whole { stroke: var(--line); }
+.ring .so-far { stroke: var(--quiet); stroke-linecap: butt; stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset var(--slow) var(--curve); }
 .icon.is-pending { stroke-dasharray: 0.075 0.05; stroke-linecap: butt; }
 .icon:is(.is-running, .is-background) { stroke: var(--quiet); }
 .needs-you { position: relative; width: 9px; height: 9px; border-radius: 50%; background: var(--needs-you); flex: none; }

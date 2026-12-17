@@ -411,10 +411,16 @@ async fn an_update_puts_off_new_turns_and_lets_the_others_finish() {
     bench.until(is_note).await;
 
     let hold = Hold::new(&bench.worker);
-    bench.thread("three").await;
-    bench
-        .until(|kind| says(kind, "Waiting for linux-02 to update."))
-        .await;
+    let mut line = bench.worker.in_line();
+    let three = bench.thread("three").await;
+    line.wait_for(|line| line.contains(&three)).await.unwrap();
+    let told = hold.told().unwrap();
+    assert_eq!((told.running, told.threads.len()), (1, 2));
+    let log = bench.worker.after(three, 0, 100).unwrap();
+    assert!(
+        !log.iter().any(|event| is_note(&event.kind)),
+        "it's not for good"
+    );
     bench.fake.say(finished(TurnEnd::Finished));
     bench.until(is_over).await;
     tokio::time::sleep(Duration::from_millis(100)).await;

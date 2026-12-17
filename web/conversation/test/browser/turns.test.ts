@@ -602,6 +602,23 @@ test("what it waits for can be cancelled", async () => {
   assert.match(await tab.run("return document.querySelector('.log').innerText"), /Stopped waiting for checks/);
 });
 
+test("a thread that waits for an update says how far that is, until its turn starts", async () => {
+  const { tab, scene } = await host.open("held");
+  const line = "document.querySelector('.held')";
+  const hold = (held: object | null, thread = scene.thread) => tab.run(`meh.held(${JSON.stringify(thread)}, ${JSON.stringify(held)}); ${frame}`);
+  const shown = () => tab.run<[boolean, string, string]>(`return [!${line}.hidden, ${line}.innerText, ${line}.querySelector(".so-far").style.strokeDashoffset]`);
+  const [isShown, said, left] = await shown();
+  assert.match(said, /^Waiting for linux-02 to update, until \d\d:\d\d( tomorrow)? at most\. 2 threads still running\.$/);
+  assert.deepEqual([isShown, Number(left)], [true, 0.4]);
+  await hold(null, "another");
+  assert.equal((await shown())[0], false, "that's about another thread");
+  await hold({ ...scene.held!, left: 0 });
+  assert.deepEqual((await shown()).slice(1), ["linux-02 is updating. This starts right after.", "0"]);
+  await teller(tab, scene)({ kind: "turn_started" }, { running: true });
+  assert.equal((await shown())[0], false);
+  assert.doesNotMatch(await tab.run("return document.querySelector('.log').innerText"), /update/, "nothing of it stays");
+});
+
 test("a page the agent shows says where it is, and opens beside the conversation", async () => {
   const { tab } = await host.open("pages");
   const cards = await tab.run<string[]>("return [...document.querySelectorAll('.card')].map((card) => card.innerText.replace(/\\s+/g, ' ').trim())");

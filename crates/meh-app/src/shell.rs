@@ -10,7 +10,7 @@ use crate::{
     motion::{News, pace},
     names,
     over::{Kind, Over, then},
-    page::{self, PageEvent, Said, Subthreads, ThreadsPr, Waiting},
+    page::{self, HeldThread, PageEvent, Said, Subthreads, ThreadsPr, Waiting},
     panel::{Region, Side},
     peek::Peek,
     places::Places,
@@ -23,7 +23,7 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    compose, frames,
+    compose, frames, holds,
     link::{Asked, Link},
     notes,
     pleasantries::{Moment, say},
@@ -594,9 +594,11 @@ impl Shell {
         if let Some(page) = &self.page {
             let pr = self.threads_pr(cx);
             let subthreads = self.subthreads(cx);
+            let held = self.held_thread(cx);
             page.update(cx, |page, _| {
                 page.set_pr(pr);
                 page.set_subthreads(subthreads);
+                page.set_held(held);
             });
         }
     }
@@ -610,6 +612,15 @@ impl Shell {
         let id = pr.and_then(|pr| PrId::of_url(&pr.url));
         let card = id.and_then(|id| index.prs.get(&id).cloned());
         Some(ThreadsPr { thread, card })
+    }
+
+    fn held_thread(&self, cx: &App) -> Option<HeldThread> {
+        let At::Thread(thread) = self.at else {
+            return None;
+        };
+        let index = &self.hub.read(cx).index;
+        let held = holds::of(index, thread, meh_client::now_ms());
+        Some(HeldThread { thread, held })
     }
 
     fn subthreads(&self, cx: &App) -> Option<Subthreads> {
@@ -741,10 +752,12 @@ impl Shell {
         if let (Some(page), Some(link)) = (&self.page, self.link(cx)) {
             let pr = self.threads_pr(cx);
             let subthreads = self.subthreads(cx);
+            let held = self.held_thread(cx);
             page.update(cx, |page, cx| match at {
                 At::Thread(thread) => {
                     page.set_pr(pr);
                     page.set_subthreads(subthreads);
+                    page.set_held(held);
                     page.open(&link, thread, place, cx);
                 }
                 _ => page.close(),

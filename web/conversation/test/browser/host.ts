@@ -25,6 +25,7 @@ export async function start() {
     await tab.run(`meh.start(${JSON.stringify({ token: TOKEN, theme: options.theme ?? "dark", motion: options.motion ?? "system", capabilities, names })});
       meh.pullRequest(${JSON.stringify(scene.thread)}, ${JSON.stringify(scene.card ?? null)});
       meh.subthreads(${JSON.stringify(scene.thread)}, ${JSON.stringify(scene.subthreads ?? {})});
+      meh.held(${JSON.stringify(scene.thread)}, ${JSON.stringify(scene.held ?? null)});
       meh.load(${JSON.stringify(scene.thread)}, ${JSON.stringify(scene.summary)}, ${JSON.stringify(scene.events)});
       await document.fonts.ready;`);
     return { tab, scene };

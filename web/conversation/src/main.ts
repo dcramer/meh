@@ -1,10 +1,11 @@
 import { Aloud } from "./aloud.ts";
 import { AppFrames } from "./app-frame.ts";
 import { Background } from "./background.ts";
-import type { AppReply, BlockRef, Call, Capabilities, Motion, Names, Page, Place, Posted, Sending, Setup, Theme } from "./bridge.ts";
+import type { AppReply, BlockRef, Call, Capabilities, Held, Motion, Names, Page, Place, Posted, Sending, Setup, Theme } from "./bridge.ts";
 import { drawWhole } from "./cards.ts";
 import { Dock } from "./dock.ts";
 import { el, icon } from "./dom.ts";
+import { HeldLine } from "./held.ts";
 import { Log } from "./log.ts";
 import type { ViewContext } from "./item-view.ts";
 import { onSystemMotion } from "./motion.ts";
@@ -42,6 +43,7 @@ let started: number | null = null;
 let sending: Sending[] = [];
 let pullRequest: { thread: Id; card: PrCard | null } | null = null;
 let subthreads: { of: Id; now: Record<Id, SubthreadNow> } | null = null;
+let held: { of: Id; now: Held | null } | null = null;
 let hasLanded = false;
 let toldClosable = false;
 
@@ -110,11 +112,12 @@ const conversation = new Conversation(context);
 const onItsWay = new SendingView(context);
 
 const waits = new Waits(send);
+const heldLine = new HeldLine();
 const background = new Background(context);
 const tray = new Tray(send, tellClosable, (on) => send({ call: "queues", on }));
 const aloud = new Aloud();
 const catchingUp = el("div", { class: "entry line", hidden: true }, el("span"), el("div", {}, "Catching up."));
-const column = el("main", {}, conversation.el, onItsWay.el, background.el, waits.el, catchingUp);
+const column = el("main", {}, conversation.el, onItsWay.el, background.el, waits.el, heldLine.el, catchingUp);
 const latest = el("button", { class: "latest", hidden: true, onclick: () => scroll.toBottom() }, icon("down"), el("span"));
 const box = el("div", { class: "scroll" }, column, el("div", { class: "fade" }));
 box.tabIndex = -1;
@@ -172,6 +175,7 @@ function drawNow() {
   scroll.resize(() => {
     conversation.update(hasLanded);
     drawSending();
+    drawHeld();
   });
   hasLanded = false;
   dock.update(turns.question?.item ?? null, agentName(names, summary.profile), !opening);
@@ -189,6 +193,11 @@ function drawSending() {
   if (sending === drawnSending) return;
   drawnSending = sending;
   onItsWay.update(sending.filter((message) => !message.queued), summary!.seq === 0);
+}
+
+function drawHeld() {
+  const isWaiting = turns.last?.state !== "running" && held?.of === thread;
+  heldLine.update(isWaiting ? held!.now : null, !opening);
 }
 
 function isGone(number: number) {
@@ -391,6 +400,10 @@ const page: Page = {
     subthreads = { of: id, now };
     if (id !== thread || !summary) return;
     turns.showSubthreads(now);
+    draw();
+  },
+  held(id, now) {
+    held = { of: id, now };
     draw();
   },
   theme(next) {
