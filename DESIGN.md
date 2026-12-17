@@ -124,6 +124,10 @@ such as a step or an item in a list, starts 22 further in.
 
 No shadows. A lighter ground groups things, and a popup also gets a `line` around it.
 
+What you point at is always fainter than what's chosen, so two rows never look chosen. `lit` in
+[`ui.rs`](crates/meh-app/src/ui.rs) does it. In a menu, the pointer moves the choice instead. Choosing something never
+moves what's next to it.
+
 ## Shapes
 
 The bigger the thing, the rounder: a button 6, a popup 10, a page in a conversation 12.
