@@ -16,11 +16,8 @@ struct Root: View {
     var body: some View {
         let scheme = shot?.scheme ?? system
         let look = Look.of(scheme)
-        Text(shot?.screen.rawValue ?? "meh")
-            .font(.pageTitle)
-            .foregroundStyle(look.text)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(look.ink)
+        Shell(sidebarOut: shot?.screen != .thread)
+            .environment(\.look, look)
             .preferredColorScheme(shot?.scheme)
             .task {
                 for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
