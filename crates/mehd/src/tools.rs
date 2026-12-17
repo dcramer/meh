@@ -1,4 +1,5 @@
 pub mod definitions;
+mod profiles;
 
 use crate::{
     adapter::{Host, Work},
@@ -129,7 +130,8 @@ impl Tools {
         name_threads(desk, thread, &mut arguments).await?;
         match name {
             "thread_start" => start(desk, thread, read(arguments)?).await,
-            "devices" => devices(desk, thread, arguments["tag"].as_str()).await,
+            "profile_list" => profiles::list(desk, thread).await,
+            "device_list" => devices(desk, thread, arguments["tag"].as_str()).await,
             "thread_send" => {
                 let Send {
                     thread: to,
@@ -551,7 +553,7 @@ async fn devices(desk: &Desk, thread: ThreadId, tag: Option<&str>) -> Answer {
         let profiles = if its.profiles.is_empty() {
             "None of this project's profiles can run there".to_owned()
         } else {
-            format!("Profiles that can run there: {}", its.profiles.join(", "))
+            format!("Profiles that can run there: {}", quoted(&its.profiles))
         };
         let load = its.load.as_ref().filter(|_| its.online);
         let load = load.map(|load| format!(" {}", said(load)));
@@ -559,6 +561,11 @@ async fn devices(desk: &Desk, thread: ThreadId, tag: Option<&str>) -> Answer {
         format!("{name}{own}: {state}.{load} Tags: {tags}. {profiles}")
     };
     Ok(or_none(all.iter().map(line).collect()))
+}
+
+fn quoted(names: &[String]) -> String {
+    let names: Vec<_> = names.iter().map(|name| format!("\"{name}\"")).collect();
+    names.join(", ")
 }
 
 fn said(load: &Load) -> String {
@@ -592,9 +599,9 @@ async fn nowhere(desk: &Desk, thread: ThreadId, on: &Where, wanted: &str, why: S
     let is_one_ready = fitting.iter().any(|computer| computer.its.online);
     let problem = words::no_device(problem.text, on, offline.collect(), is_one_ready);
     problem.hint(if wanted.eq_ignore_ascii_case("anywhere") {
-        "devices, to see them"
+        "device_list, to see them"
     } else {
-        "anywhere, or devices to see them"
+        "anywhere, or device_list to see them"
     })
 }
 
@@ -632,9 +639,11 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
             let found = state.profiles.iter().find(|(its, profile)| {
                 place::allows(&state, id, **its) && named((its, &profile.name))
             });
-            *found
-                .ok_or_else(|| format!("this project has no profile called {wanted}"))?
-                .0
+            let missing = || {
+                let why = format!("this project has no profile called {wanted}");
+                Problem::from(why).hint("profile_list, to see them")
+            };
+            *found.ok_or_else(missing)?.0
         }
     };
     let choice = match start.model {
@@ -646,15 +655,7 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
             effort: start.effort.or(own.choice.effort),
             ..own.choice
         },
-        None => {
-            let models = desk.models_of(profile).await;
-            let usual = models.iter().find(|model| model.is_default);
-            let usual = usual.ok_or("name a model: that profile isn't signed in here")?;
-            ModelChoice {
-                model: usual.id.clone(),
-                effort: start.effort.or(usual.default_effort.clone()),
-            }
-        }
+        None => profiles::usual_choice(desk, parent, profile, start.effort).await?,
     };
     let here = Where::Computer { id: desk.own() };
     let on = start

@@ -752,6 +752,11 @@ pub enum Ask {
     Computers {
         project: ProjectId,
     },
+    Profiles {
+        project: ProjectId,
+        #[serde(default)]
+        only: Option<ProfileId>,
+    },
     Threads {
         project: ProjectId,
     },
@@ -786,6 +791,18 @@ pub enum Ask {
     },
     #[serde(rename = "github_token")]
     GitHubToken,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UsableProfile {
+    pub id: ProfileId,
+    pub name: String,
+    pub harness: Harness,
+    pub devices: Vec<String>,
+    #[serde(default)]
+    pub models: Vec<Model>,
+    #[serde(default)]
+    pub no_models_because: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -17,7 +17,7 @@ use meh_proto::{
     hlc::Clock,
     id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
     pr::{Check, CheckState, MergeMethod, Mergeable, PrDetail, Review, Verdict},
-    profile::{Account, Harness},
+    profile::{Account, Harness, Model},
     thread::Mark,
 };
 use mehd::{
@@ -120,10 +120,19 @@ impl Launcher for Echoes {
     }
     fn set_profile(&self, _: ProfileId, _: Harness, _: SignIn) {}
     fn inspect<'a>(&'a self, harness: Harness, sign_in: &'a SignIn) -> Reply<'a, Inspected> {
+        let model = Model {
+            id: "big-1".into(),
+            name: "Big".into(),
+            description: String::new(),
+            efforts: vec!["low".into(), "high".into()],
+            default_effort: Some("high".into()),
+            is_default: true,
+            needs: None,
+        };
         if sign_in.as_it_is {
             let way = *self.way.lock().unwrap();
             let way = way.filter(|_| harness == Harness::ClaudeCode);
-            return Box::pin(async move { Ok((way.map(Account::on_device), vec![])) });
+            return Box::pin(async move { Ok((way.map(Account::on_device), vec![model])) });
         }
         if let Some(Cloud { project, location }) = sign_in.cloud.clone() {
             if project == "not-yours" {
@@ -136,7 +145,7 @@ impl Launcher for Echoes {
             email: Some("dana@acme.dev".into()),
             plan: None,
         });
-        Box::pin(async { Ok((account, vec![])) })
+        Box::pin(async { Ok((account, vec![model])) })
     }
     fn check_key<'a>(&'a self, _: Harness, key: &'a str) -> Reply<'a, ()> {
         let works = key.starts_with("sk-good");
@@ -1273,7 +1282,9 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         let tools = tools.clone();
         async move { soon(tools.run(parent, name, arguments)).await }
     };
-    let listed = use_tool("devices", json!({"tag": "Big"})).await.unwrap();
+    let listed = use_tool("device_list", json!({"tag": "Big"}))
+        .await
+        .unwrap();
     assert!(
         listed.starts_with("gpu-01: online, 0 running. Tags: big, "),
         "{listed}"
@@ -1285,11 +1296,13 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         }
     })
     .await;
-    let listed = use_tool("devices", json!({"tag": "Big"})).await.unwrap();
+    let listed = use_tool("device_list", json!({"tag": "Big"}))
+        .await
+        .unwrap();
     let expected = "gpu-01: online, 0 of 16 turns running. 16 cores, 34% in use. 3 GB of 64 GB of memory left, and 395 GB of disk. Low memory. Tags: big, ";
     assert!(listed.starts_with(expected), "{listed}");
     assert!(
-        listed.ends_with("Profiles that can run there: Codex"),
+        listed.ends_with("Profiles that can run there: \"Codex\""),
         "{listed}"
     );
     let refused = use_tool("thread_start", json!({"prompt": "x", "on": "huge"}))
@@ -1297,7 +1310,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         .unwrap_err();
     assert_eq!(
         refused.to_string(),
-        "no device is tagged huge\n  Try: anywhere, or devices to see them"
+        "no device is tagged huge\n  Try: anywhere, or device_list to see them"
     );
     let started = use_tool("thread_start", json!({"prompt": "Train it", "on": "big"}))
         .await
@@ -1408,6 +1421,54 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         message
     }));
 
+    *remote.net.echoes.way.lock().unwrap() = Some("bedrock");
+    there.look_for_accounts().await;
+    let only_there = ProfileId::made_at(9);
+    let add = Op::Profile {
+        id: only_there,
+        harness: Harness::ClaudeCode,
+        account: Account::on_device("bedrock"),
+    };
+    let name = Op::ProfileName {
+        id: only_there,
+        name: "Work, Claude".into(),
+    };
+    change(&remote.app, [add, name]).await;
+    soon(async {
+        while !gateway.index().workers[&remote.worker]
+            .profiles
+            .contains(&only_there)
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    let profiles = use_tool("profile_list", json!({})).await.unwrap();
+    let models = "Models:\n  big-1 \"Big\" (default). Efforts: low, high (default)";
+    let theirs = format!("\"Work, Claude\": Claude Code, on gpu-01. {models}");
+    assert!(profiles.contains(&theirs), "{profiles}");
+    assert!(
+        profiles.contains("\"Codex\" (yours): Codex, on "),
+        "{profiles}"
+    );
+    use_tool(
+        "thread_start",
+        json!({"prompt": "Check it", "on": "big", "profile": "Work, Claude"}),
+    )
+    .await
+    .unwrap();
+    let all = there.worker().all().unwrap();
+    let mut all = all.into_values().map(|(_, summary)| summary);
+    let checks = all.find(|its| its.profile == only_there).unwrap();
+    assert_eq!(
+        checks.choice,
+        ModelChoice {
+            model: "big-1".into(),
+            effort: Some("high".into()),
+        },
+        "its profile's own, though only the other device can read them"
+    );
+
     remote.link.abort();
     soon(async {
         while gateway.index().workers[&remote.worker].online {
@@ -1425,6 +1486,9 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         .unwrap_err();
     assert_eq!(refused.text, "gpu-01 is offline");
     assert_eq!(refused.exit, Exit::Unreachable);
+    let profiles = use_tool("profile_list", json!({})).await.unwrap();
+    let unknown = "on gpu-01. Models:\n  Unknown: every device it's signed in on is offline";
+    assert!(profiles.contains(unknown), "{profiles}");
     tokio::spawn(link::stay_linked(
         remote.client.clone(),
         there.clone(),

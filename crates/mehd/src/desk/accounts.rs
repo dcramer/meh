@@ -519,12 +519,6 @@ impl Desk {
             .map_or_else(|| id.to_owned(), |model| model.name.clone())
     }
 
-    pub async fn models_of(&self, id: ProfileId) -> Vec<Model> {
-        let models = self.models(id).await.ok();
-        let models = models.and_then(|models| serde_json::from_value(models).ok());
-        models.unwrap_or_default()
-    }
-
     pub(super) async fn models(&self, id: ProfileId) -> Answer {
         let (profile, sign_in) = {
             let held = self.0.held.lock().unwrap();

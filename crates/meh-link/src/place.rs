@@ -6,7 +6,7 @@ use crate::{
 };
 use meh_proto::id::{DeviceId, ProfileId, ProjectId};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub fn tag(text: &str) -> Result<String, String> {
     const LONGEST: usize = 24;
@@ -259,6 +259,17 @@ pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
         })
         .collect();
     all.sort_by_key(|computer| (!computer.online, computer.name.clone()));
+    all
+}
+
+pub fn profiles(index: &Index, project: ProjectId) -> BTreeMap<ProfileId, Vec<DeviceId>> {
+    let mut all: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for computer in computers(index, project) {
+        let signed_in = index.workers[&computer.id].profiles.iter();
+        for profile in signed_in.filter(|its| allows(&index.state, project, **its)) {
+            all.entry(*profile).or_default().push(computer.id);
+        }
+    }
     all
 }
 
@@ -625,6 +636,17 @@ mod tests {
             "another profile there isn't this project's business"
         );
         assert_eq!((all[0].running, all[0].tags.len()), (1, 2));
+    }
+
+    #[test]
+    fn profiles_come_with_where_they_run_and_online_first() {
+        let mut bench = Bench::new();
+        let (atlas, lab) = (bench.computer("atlas", &[]), bench.computer("lab-box", &[]));
+        let codex = bench.profile("Codex", None, &[atlas, lab]);
+        bench.profile("Private", Some("Personal"), &[atlas]);
+        bench.info(atlas).online = false;
+        let all = profiles(&bench.index, bench.project);
+        assert_eq!(all, [(codex, vec![lab, atlas])].into());
     }
 
     #[test]
