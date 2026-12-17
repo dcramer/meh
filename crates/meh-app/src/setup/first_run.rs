@@ -16,7 +16,6 @@ use meh_client::{
     words, wsl,
 };
 use meh_link::client;
-use meh_proto::thread::Mark;
 
 const FACE_WIDTH: Pixels = px(440.);
 const ROOM_FOR_A_FACE: Pixels = px(900.);
@@ -239,11 +238,8 @@ impl Shell {
             );
         }
         if setup.systems.is_none() {
-            let looking = plain_row("looking", "This PC", "Looking for WSL", cx).child(ui::mark(
-                Mark::Running,
-                "looking-mark",
-                &look(cx),
-            ));
+            let looking = plain_row("looking", "This PC", "Looking for WSL", cx)
+                .child(ui::spinner("looking-mark", &look(cx)));
             rows.push(looking);
         }
         if wsl::is_here() && setup.systems.as_ref().is_some_and(Vec::is_empty) {
@@ -345,11 +341,7 @@ impl Shell {
             }
             trouble if is_picked && setup.waiting => {
                 let doing = trouble.as_deref().unwrap_or("Setting it up");
-                plain_row(id, title, doing.to_owned(), cx).child(ui::mark(
-                    Mark::Running,
-                    "setting-up",
-                    &look,
-                ))
+                plain_row(id, title, doing.to_owned(), cx).child(ui::spinner("setting-up", &look))
             }
             _ => answer(id, title, detail, setup.waiting, cx)
                 .when(setup.waiting, |row| row.opacity(0.5))
@@ -566,9 +558,7 @@ impl Shell {
                 .when(is_next, |row| row.bg(look.raise_2))
                 .when(waiting && !is_chosen, |row| row.opacity(0.5))
                 .when(!is_chosen, |row| row.children(touched))
-                .when(is_chosen, |row| {
-                    row.child(ui::mark(Mark::Running, "adding", &look))
-                })
+                .when(is_chosen, |row| row.child(ui::spinner("adding", &look)))
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.take_offer(offer.clone(), window, cx)
                 }))

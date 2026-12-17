@@ -13,14 +13,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     compose, connectors,
-    sidebar::{self, Group, Page, Row, Section},
+    sidebar::{self, Group, Page, Row, Section, State},
     words,
 };
 use meh_link::api::ThreadCommand;
-use meh_proto::{
-    id::{ProjectId, ThreadId},
-    thread::Mark,
-};
+use meh_proto::id::{ProjectId, ThreadId};
 
 pub const WIDTH: f32 = 280.;
 
@@ -410,17 +407,11 @@ impl Shell {
         let within = row.project.as_ref();
         let within = within.map(|project| format!(", in {project}"));
         let within = within.unwrap_or_default();
-        let state = match row.mark {
-            Mark::NeedsYou => ", needs you",
-            Mark::Running if row.background.is_some() => ", running in the background",
-            Mark::Running => ", running",
-            Mark::Failed => ", failed",
-            Mark::Done => ", done",
-            Mark::Paused => ", paused",
-            Mark::Waiting => ", waiting",
-            Mark::Idle => "",
+        let state = match row.says {
+            "" => String::new(),
+            says => format!(", {says}"),
         };
-        let is_busy = matches!(row.mark, Mark::NeedsYou | Mark::Failed | Mark::Running);
+        let is_for_you = row.state.is_for_you();
         let lasted = row
             .background
             .and_then(|background| background.lasted(meh_client::now_ms()))
@@ -501,12 +492,14 @@ impl Shell {
             .pr(px(7.))
             .rounded(px(6.))
             .cursor_pointer()
-            .text_color(if !selected && (row.subthread || !is_busy) {
+            .text_color(if !selected && (!is_for_you) {
                 look.quiet
             } else {
                 look.text
             })
-            .when(selected, |line| line.font_weight(FontWeight::SEMIBOLD))
+            .when(selected || is_for_you, |line| {
+                line.font_weight(FontWeight::SEMIBOLD)
+            })
             .lit(selected.then_some(look.pick), look.hover)
             .when(has_menu && !selected, |line| line.bg(look.hover))
             .ring(look.focus)
@@ -520,8 +513,7 @@ impl Shell {
                     .items_center()
                     .justify_center()
                     .child(ui::live_mark(
-                        row.mark,
-                        row.background.is_some(),
+                        row.state,
                         format!("mark-{key}"),
                         &self.news,
                         &look,
@@ -653,6 +645,18 @@ impl Shell {
         let online = sidebar::is_online(&hub.index, listed);
         let worker = hub.device_name(listed.worker);
         let rename = title.clone();
+        let state = State::of(&listed.summary);
+        let is_unread = listed.summary.unread.is_some();
+        let reads = match state {
+            _ if is_unread => Some(Line::new("Mark as read", move |shell: &mut Self, _, cx| {
+                shell.read(thread, cx);
+            })),
+            State::Quiet if !archived => Some(Line::new(
+                "Mark as unread",
+                move |shell: &mut Self, _, cx| shell.leave_unread(thread, cx),
+            )),
+            _ => None,
+        };
         let mut lines = vec![
             Line::new(if pinned { "Unpin" } else { "Pin" }, move |shell, _, cx| {
                 shell.pin(thread, !pinned, cx)
@@ -678,6 +682,9 @@ impl Shell {
             }),
             Line::default(),
         ];
+        if let Some(reads) = reads {
+            lines.insert(1, reads);
+        }
         lines.push(if archived {
             Line::new("Restore", move |shell, _, cx| {
                 shell.tell(thread, ThreadCommand::Restore, cx)

@@ -289,7 +289,7 @@ impl Terminal {
             if selection.is_some_and(|range| range.contains(item.point)) {
                 run.background_color = Some(Hsla {
                     a: 0.35,
-                    ..look.running.into()
+                    ..look.news.into()
                 });
             }
             run.len = text.len() - from;

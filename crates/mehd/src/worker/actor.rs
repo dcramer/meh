@@ -556,6 +556,13 @@ impl Actor {
                 self.log(EventKind::Pinned { pinned })?;
             }
             Command::Pin(_) => {}
+            Command::Read(upto) if self.summary.unread.is_some_and(|seq| seq <= upto) => {
+                self.log(EventKind::Unread { unread: false })?;
+            }
+            Command::Read(_) => {}
+            Command::Unread => {
+                self.log(EventKind::Unread { unread: true })?;
+            }
             Command::Archive(why) if self.summary.archived.is_none() => {
                 self.stop(TurnEnd::Interrupted).await;
                 self.log(EventKind::Archived { why })?;
@@ -927,7 +934,13 @@ impl Actor {
         self.wait_for_you(waits_for_you());
     }
 
+    fn had_nothing_for_you(&self) -> bool {
+        let nothing = self.shared.had_nothing_for_you(self.thread);
+        nothing.unwrap_or(false)
+    }
+
     fn wait_for_you(&mut self, text: String) {
+        self.record(EventKind::Unread { unread: true });
         self.record(EventKind::Note { text: text.clone() });
         let thread = self.thread;
         let _ = self
@@ -1009,7 +1022,11 @@ impl Actor {
                 if let EventKind::Asked { id, .. } = &kind {
                     self.native = Some(*id);
                 }
+                let had_unread = self.summary.unread.is_some();
                 self.record(kind);
+                if went_well && !had_unread && self.had_nothing_for_you() {
+                    self.record(EventKind::Unread { unread: false });
+                }
                 if done {
                     self.hand_over(true).await;
                 }

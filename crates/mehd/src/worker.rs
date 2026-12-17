@@ -154,6 +154,8 @@ enum Command {
         text: String,
     },
     Pin(bool),
+    Read(u64),
+    Unread,
     Archive(Archived),
     Restore,
     Clean {
@@ -189,6 +191,21 @@ struct Shared {
 }
 
 impl Shared {
+    fn had_nothing_for_you(&self, thread: ThreadId) -> Result<bool> {
+        let said = self.store.with(|store| {
+            let was_woken = store.local(thread)?.wakes > 0;
+            was_woken.then(|| store.last_answer(thread)).transpose()
+        })?;
+        let Some(said) = said else {
+            return Ok(false);
+        };
+        let letters = |text: &str| {
+            text.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase()
+        };
+        Ok(said.is_none_or(|said| letters(&said) == letters(NOTHING_FOR_YOU)))
+    }
+
     fn starts(&self, thread: ThreadId) -> Arc<tokio::sync::Mutex<()>> {
         let mut starting = self.starting.lock().unwrap();
         starting.retain(|_, start| start.strong_count() > 0);
@@ -348,18 +365,7 @@ impl Worker {
     }
 
     pub fn had_nothing_for_you(&self, thread: ThreadId) -> Result<bool> {
-        let said = self.shared.store.with(|store| {
-            let was_woken = store.local(thread)?.wakes > 0;
-            was_woken.then(|| store.last_answer(thread)).transpose()
-        })?;
-        let Some(said) = said else {
-            return Ok(false);
-        };
-        let letters = |text: &str| {
-            text.trim_matches(|c: char| !c.is_alphanumeric())
-                .to_lowercase()
-        };
-        Ok(said.is_none_or(|said| letters(&said) == letters(NOTHING_FOR_YOU)))
+        self.shared.had_nothing_for_you(thread)
     }
 
     pub fn turns(&self, thread: ThreadId) -> Result<Vec<(u64, Usage)>> {
@@ -591,6 +597,14 @@ impl Worker {
 
     pub async fn pin(&self, thread: ThreadId, pinned: bool) -> Result<()> {
         self.ask(thread, Command::Pin(pinned)).await
+    }
+
+    pub async fn read(&self, thread: ThreadId, upto: u64) -> Result<()> {
+        self.ask(thread, Command::Read(upto)).await
+    }
+
+    pub async fn unread(&self, thread: ThreadId) -> Result<()> {
+        self.ask(thread, Command::Unread).await
     }
 
     pub async fn archive(&self, thread: ThreadId, why: Archived) -> Result<()> {

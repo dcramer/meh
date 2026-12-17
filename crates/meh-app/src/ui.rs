@@ -9,7 +9,8 @@ use gpui_kit::{
     component::input::{Input, InputState},
     *,
 };
-use meh_proto::{profile::Harness, thread::Mark};
+use meh_client::sidebar::State;
+use meh_proto::profile::Harness;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -106,74 +107,50 @@ pub fn icon(name: &'static str) -> Svg {
         .flex_none()
 }
 
-pub fn mark(mark: Mark, id: impl Into<ElementId>, look: &Look) -> AnyElement {
-    let small = |name, colour: Rgba| {
-        icon(name)
-            .size(px(13.))
-            .text_color(colour)
-            .into_any_element()
-    };
-    match mark {
-        Mark::NeedsYou => div()
-            .size(px(8.))
-            .rounded_full()
-            .bg(look.needs_you)
-            .into_any_element(),
-        Mark::Running => turning(icon("loader-circle").size(px(13.)), id, look),
-        Mark::Failed => small("x", look.failed),
-        Mark::Done => small("check", look.faint),
-        Mark::Paused => small("pause", look.faint),
-        Mark::Waiting => small("clock", look.faint),
-        Mark::Idle => div().into_any_element(),
+pub fn mark(state: State, look: &Look) -> AnyElement {
+    let dot = |colour| dot(colour).into_any_element();
+    let ring = |name| icon(name).size(px(10.)).text_color(look.faint);
+    match state {
+        State::NeedsYou => dot(look.needs_you),
+        State::Failed => dot(look.failed),
+        State::Unread => dot(look.news),
+        State::Working => ring("circle").into_any_element(),
+        State::Later => ring("circle-dashed").into_any_element(),
+        State::Quiet => div().into_any_element(),
     }
 }
 
+fn dot(colour: Rgba) -> Div {
+    div().size(px(8.)).rounded_full().bg(colour)
+}
+
+pub fn live_mark(
+    state: State,
+    id: impl Into<SharedString>,
+    news: &News,
+    look: &Look,
+    cx: &App,
+) -> AnyElement {
+    match news.of(id, state, motion::SLOW, cx) {
+        Some(news) if state == State::NeedsYou => {
+            motion::ripple(dot(look.needs_you), look.needs_you, news, cx)
+        }
+        _ => mark(state, look),
+    }
+}
+
+pub fn spinner(id: impl Into<ElementId>, look: &Look) -> AnyElement {
+    turning(icon("loader-circle").size(px(13.)), id, look)
+}
+
 pub fn turning(icon: Svg, id: impl Into<ElementId>, look: &Look) -> AnyElement {
-    icon.text_color(look.running)
+    icon.text_color(look.quiet)
         .with_animation(
             id,
             Animation::new(Duration::from_millis(1600)).repeat(),
             |icon, at| icon.with_transformation(Transformation::rotate(percentage(at))),
         )
         .into_any_element()
-}
-
-pub fn background_mark(look: &Look) -> AnyElement {
-    icon("activity")
-        .size(px(13.))
-        .text_color(look.running)
-        .into_any_element()
-}
-
-pub fn live_mark(
-    mark: Mark,
-    only_in_background: bool,
-    id: impl Into<SharedString>,
-    news: &News,
-    look: &Look,
-    cx: &App,
-) -> AnyElement {
-    let id = id.into();
-    let (name, colour) = match mark {
-        Mark::NeedsYou => ("", look.needs_you),
-        Mark::Failed => ("x", look.failed),
-        Mark::Done => ("check", look.faint),
-        Mark::Paused => ("pause", look.faint),
-        Mark::Waiting => ("clock", look.faint),
-        Mark::Running | Mark::Idle => ("", look.running),
-    };
-    let news = news.of(id.clone(), mark as u8, motion::SLOW, cx);
-    match news {
-        Some(news) if mark == Mark::NeedsYou => {
-            let dot = div().size(px(8.)).rounded_full().bg(colour);
-            motion::ripple(dot, colour, news, cx)
-        }
-        Some(news) if !name.is_empty() => {
-            motion::pop(icon(name).size(px(13.)).text_color(colour), news, cx)
-        }
-        _ if only_in_background => background_mark(look),
-        _ => self::mark(mark, id, look),
-    }
 }
 
 pub const AGENT: Pixels = px(15.);
@@ -617,12 +594,12 @@ pub fn failed(words: impl Into<SharedString>, cx: &App) -> AnyElement {
 }
 
 pub fn working(is: bool, cx: &App) -> Option<AnyElement> {
-    let ring = || mark(Mark::Running, "working", &look(cx));
+    let ring = || spinner("working", &look(cx));
     is.then(|| ring().into_any_element())
 }
 
 pub fn busy(words: &'static str, cx: &App) -> AnyElement {
-    let ring = mark(Mark::Running, words, &look(cx));
+    let ring = spinner(words, &look(cx));
     sign(ring, words)
 }
 

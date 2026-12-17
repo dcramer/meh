@@ -35,7 +35,7 @@ For the conversation page, run `npm run dev` in `web/conversation` and choose th
 | It goes away | `leave` | |
 | A value changes: a switch, a meter | `follow` | a CSS transition |
 | A list's order changes | `Places` | |
-| A thread's mark changes | `ui::live_mark` | in the styles already |
+| A thread needs you | `ui::live_mark`. Its other marks don't move | in the styles already |
 | Something finished | `pop` | |
 | Something needs you | `ripple` | in the styles already |
 

@@ -81,14 +81,15 @@ pub fn find(reach: &Reach, wanted: &str) -> Result<(Named, String)> {
     Ok((found.clone(), names::name(&all, found)))
 }
 
-fn urgency(mark: Mark) -> u8 {
-    match mark {
+fn urgency(summary: &Summary) -> u8 {
+    match summary.mark() {
         Mark::NeedsYou => 0,
-        Mark::Failed => 1,
-        Mark::Running => 2,
-        Mark::Waiting => 3,
-        Mark::Paused => 4,
-        Mark::Idle | Mark::Done => 5,
+        Mark::Failed if summary.is_unread() => 1,
+        _ if summary.is_unread() => 2,
+        Mark::Running => 3,
+        Mark::Waiting => 4,
+        Mark::Paused => 5,
+        Mark::Failed | Mark::Idle | Mark::Done => 6,
     }
 }
 
@@ -111,6 +112,7 @@ pub fn state(summary: &Summary, now: u64) -> String {
         },
         Mark::Waiting => format!("waiting for {}", waits(summary, now)),
         Mark::Done => "merged".to_owned(),
+        Mark::Idle if summary.is_unread() => "finished, unread".to_owned(),
         Mark::Idle => "finished".to_owned(),
     }
 }
@@ -132,7 +134,7 @@ fn list(reach: &Reach, project: Option<&str>, archived: bool, out: Out) -> Resul
         .collect();
     shown.sort_by_key(|it| {
         let newest_first = std::cmp::Reverse(it.summary().last_active_ms);
-        (urgency(it.summary().mark()), newest_first)
+        (urgency(it.summary()), newest_first)
     });
     let rows = shown.iter().map(|it| {
         let summary = it.summary();
@@ -245,6 +247,12 @@ async fn read(reach: &Reach, wanted: &str, limit: usize, out: Out) -> Result<()>
         out.say(format!(
             "\nIt needs an answer. See: meh thread answer {name}"
         ));
+    }
+
+    if out.is_for_a_person()
+        && let Some(upto) = summary.unread
+    {
+        reach.tell(thread.id, &ThreadCommand::Read { upto }).await?;
     }
 
     let mut data = thread.as_json(&reach.threads());
@@ -371,6 +379,7 @@ async fn answer_it(reach: &Reach, wanted: &str, answer: Option<String>, out: Out
 mod tests {
     use super::*;
     use crate::problem::Exit;
+    use meh_proto::{event::ModelChoice, id::ProfileId};
 
     #[test]
     fn a_number_is_a_choice_and_anything_else_is_your_own_words() {
@@ -396,15 +405,36 @@ mod tests {
     }
 
     #[test]
-    fn what_needs_you_comes_first() {
+    fn what_needs_you_comes_first_and_then_what_you_havent_read() {
+        let created = Event {
+            seq: 1,
+            at_ms: 0,
+            kind: EventKind::Created {
+                title: "t".into(),
+                profile: ProfileId::made_at(1),
+                choice: ModelChoice {
+                    model: "m".into(),
+                    effort: None,
+                },
+                parent: None,
+            },
+        };
+        let idle = Summary::start(&created).unwrap();
+        let with = |change: fn(&mut Summary)| {
+            let mut summary = idle.clone();
+            change(&mut summary);
+            summary
+        };
         let order = [
-            Mark::NeedsYou,
-            Mark::Failed,
-            Mark::Running,
-            Mark::Waiting,
-            Mark::Paused,
-            Mark::Idle,
+            with(|it| it.question = Some(QuestionId::made_at(1))),
+            with(|it| (it.failed, it.unread) = (true, Some(1))),
+            with(|it| it.unread = Some(1)),
+            with(|it| it.running = true),
+            with(|it| it.paused_until_ms = Some(1)),
+            with(|it| it.failed = true),
         ];
-        assert!(order.map(urgency).is_sorted());
+        assert!(order.each_ref().map(urgency).is_sorted_by(|a, b| a < b));
+        assert_eq!(state(&order[2], 0), "finished, unread");
+        assert_eq!(state(&idle, 0), "finished");
     }
 }

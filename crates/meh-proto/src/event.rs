@@ -269,6 +269,9 @@ pub enum EventKind {
     Pinned {
         pinned: bool,
     },
+    Unread {
+        unread: bool,
+    },
     Archived {
         why: Archived,
     },
@@ -458,6 +461,7 @@ mod tests {
             },
             EventKind::PrChanged { pr, note: text() },
             EventKind::Pinned { pinned: true },
+            EventKind::Unread { unread: true },
             EventKind::Archived {
                 why: Archived::Merged,
             },
@@ -485,6 +489,7 @@ mod tests {
                 EventKind::TurnFinished { .. } => 15,
                 EventKind::PrChanged { .. } => 16,
                 EventKind::Pinned { .. } => 17,
+                EventKind::Unread { .. } => 31,
                 EventKind::Archived { .. } => 18,
                 EventKind::Restored => 19,
                 EventKind::Unknown => 20,
@@ -500,7 +505,7 @@ mod tests {
                 EventKind::Background { .. } => 30,
             });
         }
-        assert_eq!(seen.len(), 31, "a kind is missing from the list");
+        assert_eq!(seen.len(), 32, "a kind is missing from the list");
         kinds
     }
 

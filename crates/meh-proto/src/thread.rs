@@ -58,6 +58,8 @@ pub struct Summary {
     pub step: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub background: Vec<BackgroundTask>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unread: Option<u64>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -111,6 +113,7 @@ impl Summary {
             said: None,
             step: None,
             background: vec![],
+            unread: None,
         })
     }
 
@@ -153,7 +156,10 @@ impl Summary {
                 self.said = gist::question(question);
                 self.waiting_since_ms = Some(event.at_ms);
             }
-            EventKind::Answered { id, .. } if self.question == Some(*id) => self.stop_waiting(),
+            EventKind::Answered { id, .. } if self.question == Some(*id) => {
+                self.stop_waiting();
+                self.unread = None;
+            }
             EventKind::ModelChanged { choice } => self.choice = choice.clone(),
             EventKind::Paused {
                 until_ms,
@@ -188,6 +194,10 @@ impl Summary {
                 } else if self.question.is_none() {
                     self.said = None;
                 }
+                let says_something = *end != TurnEnd::Interrupted && self.question.is_none();
+                if says_something && self.parent.is_none() {
+                    self.unread = Some(event.seq);
+                }
                 self.add(usage);
             }
             EventKind::PrChanged { pr, .. } => {
@@ -195,6 +205,7 @@ impl Summary {
                 self.restored = false;
             }
             EventKind::Pinned { pinned } => self.pinned = *pinned,
+            EventKind::Unread { unread } => self.unread = unread.then_some(event.seq),
             EventKind::Archived { why } => {
                 self.archived = Some(*why);
                 self.archived_at_ms = Some(event.at_ms);
@@ -202,6 +213,7 @@ impl Summary {
                 self.stop_waiting();
                 self.hush();
                 self.waits.clear();
+                self.unread = None;
                 self.background.clear();
             }
             EventKind::Delivered { .. } | EventKind::MessageRemoved { .. } => self.due = false,
@@ -212,8 +224,11 @@ impl Summary {
                 self.restore();
                 self.restored = true;
             }
-            EventKind::UserMessage { .. } => {
+            EventKind::UserMessage { device, .. } => {
                 self.restore();
+                if device.is_some() {
+                    self.unread = None;
+                }
                 self.due = true;
                 if !self.running {
                     self.stop_waiting();
@@ -224,7 +239,7 @@ impl Summary {
         self.seq = event.seq;
         if !matches!(
             event.kind,
-            EventKind::Pinned { .. } | EventKind::Archived { .. }
+            EventKind::Pinned { .. } | EventKind::Unread { .. } | EventKind::Archived { .. }
         ) {
             self.last_active_ms = event.at_ms;
         }
@@ -248,6 +263,11 @@ impl Summary {
 
     pub fn is_busy(&self) -> bool {
         self.running || !self.background.is_empty()
+    }
+
+    pub fn is_unread(&self) -> bool {
+        let is_over = matches!(self.mark(), Mark::Idle | Mark::Done | Mark::Failed);
+        self.unread.is_some() && is_over && !self.due
     }
 
     pub fn goes_on_when_told(&self) -> bool {
@@ -408,6 +428,58 @@ mod tests {
         );
         assert_eq!(log.push(answer(id)), Mark::Running);
         assert_eq!(log.push(finished(TurnEnd::Finished)), Mark::Idle);
+    }
+
+    #[test]
+    fn what_ends_is_unread_until_someone_reads_it() {
+        let message = |device| EventKind::UserMessage {
+            id: MessageId::made_at(1),
+            content: vec![],
+            device,
+            queued: false,
+        };
+        let failed = || TurnEnd::Failed { error: "no".into() };
+        for (end, is_unread) in [
+            (TurnEnd::Finished, true),
+            (failed(), true),
+            (TurnEnd::Interrupted, false),
+        ] {
+            let mut log = Log::new();
+            log.push(EventKind::TurnStarted);
+            log.push(finished(end.clone()));
+            assert_eq!(log.0.is_unread(), is_unread, "{end:?}");
+        }
+
+        let mut log = Log::new();
+        log.push(finished(TurnEnd::Finished));
+        log.push(message(None));
+        log.push(EventKind::TurnStarted);
+        assert!(!log.0.is_unread(), "it isn't over yet");
+        log.push(finished(TurnEnd::Interrupted));
+        assert!(
+            log.0.is_unread(),
+            "news from a thread doesn't mean you read it"
+        );
+        log.push(message(Some(DeviceId::made_at(1))));
+        assert_eq!(log.0.unread, None, "you did when you wrote back");
+
+        let last = log.0.last_active_ms;
+        log.push(EventKind::Unread { unread: true });
+        log.push(EventKind::TurnStarted);
+        log.push(finished(failed()));
+        log.push(EventKind::Unread { unread: false });
+        assert_eq!((log.0.is_unread(), log.0.mark()), (false, Mark::Failed));
+        log.push(EventKind::Unread { unread: true });
+        assert!(log.0.is_unread());
+        assert!(log.0.last_active_ms < last + 60, "reading isn't activity");
+    }
+
+    #[test]
+    fn a_subthreads_result_is_for_its_parent() {
+        let mut log = Log::new();
+        log.0.parent = Some(ThreadId::made_at(1));
+        log.push(finished(TurnEnd::Finished));
+        assert!(!log.0.is_unread());
     }
 
     #[test]
