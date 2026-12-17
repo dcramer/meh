@@ -1,3 +1,8 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "it sets up a gateway for the shots, with no screen waiting"
+)]
+
 use meh_client::{compose, link::Link, now_ms, setup};
 use meh_link::{
     api::{FoundAccount, FoundRepository, Index, StartThread, WorkerCommand},
