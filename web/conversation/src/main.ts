@@ -108,9 +108,10 @@ const box = el("div", { class: "scroll" }, column, el("div", { class: "fade" }))
 box.tabIndex = -1;
 const root = document.documentElement;
 const dock = new Dock(send, (full, seen) => {
-  root.style.setProperty("--dock", `${full}px`);
-  root.style.setProperty("--dock-seen", `${seen}px`);
-  scroll.settle();
+  scroll.resize(() => {
+    root.style.setProperty("--dock", `${full}px`);
+    root.style.setProperty("--dock-seen", `${seen}px`);
+  });
 });
 document.body.append(box, latest, tray.el, dock.el, aloud.el);
 
@@ -123,8 +124,8 @@ const scroll = new Scroll(box, column, {
   },
 });
 new ResizeObserver(() => {
-  root.style.setProperty("--tray", tray.el.hidden ? "0px" : `${tray.el.offsetHeight + 8}px`);
-  scroll.settle();
+  const height = tray.el.hidden ? 0 : tray.el.offsetHeight + 8;
+  scroll.resize(() => root.style.setProperty("--tray", `${height}px`));
 }).observe(tray.el);
 
 function fill() {
@@ -150,8 +151,7 @@ function drawNow() {
   cancelAnimationFrame(drawing);
   drawing = 0;
   if (!summary) return;
-  conversation.update();
-  scroll.settle();
+  scroll.resize(() => conversation.update());
   dock.update(turns.question?.item ?? null, agentName(names, summary.profile), !opening);
   drawAside();
   tellState();
@@ -325,9 +325,10 @@ const page: Page = {
     root.toggleAttribute("data-rounded", corners);
   },
   inset(bottom, joined = false) {
-    root.toggleAttribute("data-joined", joined);
-    root.style.setProperty("--inset", `${Math.max(0, bottom)}px`);
-    scroll.settle();
+    scroll.resize(() => {
+      root.toggleAttribute("data-joined", joined);
+      root.style.setProperty("--inset", `${Math.max(0, bottom)}px`);
+    });
   },
   place: setPlace,
   reply(text) {

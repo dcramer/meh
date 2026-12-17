@@ -58,6 +58,12 @@ export class Scroll {
     this.#settledSize = this.#viewSize();
   }
 
+  resize(change: () => void) {
+    this.settle();
+    change();
+    this.settle();
+  }
+
   #youWentUp(): boolean {
     return this.#box.scrollTop < this.#lastTop - 1 && !this.#atBottom();
   }
@@ -75,8 +81,7 @@ export class Scroll {
 
   keep(node: Element, change: () => void, isGrowing = false) {
     if (isGrowing && this.#following) {
-      change();
-      this.settle();
+      this.resize(change);
       return this.#reader.moved();
     }
     const { top } = node.getBoundingClientRect();

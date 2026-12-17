@@ -394,6 +394,27 @@ test("you're still at the end when the work folds and a question comes", async (
   }
 });
 
+test("you're still at the end when the thread gets shorter just before it grows", async () => {
+  const shorten = (by: number) => `
+    const box = document.querySelector(".scroll"), top = box.scrollTop;
+    document.querySelector(".log").style.marginBottom = "${-by}px";
+    if (box.scrollTop !== top - ${by}) throw new Error("The browser didn't move the thread.");`;
+  const atEnd = "const b = document.querySelector('.scroll'); return b.scrollHeight - b.scrollTop - b.clientHeight <= 1 && document.querySelector('.latest').hidden";
+
+  const asking = await host.open("asksInLong");
+  await asking.tab.run(settled);
+  await asking.tab.run(`${shorten(100)} meh.inset(120, true); ${settled}`);
+  assert.equal(await asking.tab.run(folded), false);
+  assert.equal(await asking.tab.run(atEnd), true);
+
+  const { tab, scene } = await host.open("queue", { height: 420 });
+  await tab.run(settled);
+  const seq = scene.events.length + 1;
+  const reply: Event = { seq, at_ms: Date.now(), ...said("long", Array(9).fill("One more thing to know about it.").join("\n\n")) };
+  await tab.run(`${shorten(100)} meh.append(${JSON.stringify(reply)}, ${JSON.stringify({ ...scene.summary, seq })}); ${settled}`);
+  assert.equal(await tab.run(atEnd), true);
+});
+
 test("a number key never answers a question you can't see", async () => {
   const { tab } = await host.open("asksInLong");
   const answers = () => tab.run<string[]>("return posted.filter((m) => m.call === 'answer').map((m) => m.text)");
