@@ -39,14 +39,15 @@ last number it has. The thread's title, state and question all follow from it.
 | --- | --- | --- |
 | <Mark is="needs-you" /> | **Needs you** | The agent asked something, or its [sign-in stopped working](/docs/profiles/#when-a-sign-in-stops-working) |
 | <Mark is="running" /> | **Running** | A turn is going on |
-| <Mark is="background" /> | **In the background** | The turn is over, but Claude left something running, such as tests. It says what, and for how long. Claude goes on once that ends |
+| <Mark is="background" /> | **In the background** | The turn is over, but Claude left something running, such as tests. The thread says what, and for how long. Claude goes on once that ends |
 | <Mark is="waiting" /> | **Waiting** | The agent [waits for something](/docs/agent-tools/#waiting), such as checks |
 | <Mark is="paused" /> | **Paused** | The account's limit ran out |
 | <Mark is="failed" /> | **Failed** | The turn or a check failed, or a reviewer wants changes |
 | <Mark is="done" /> | **Done** | The pull request is merged |
 
-Threads that need you, failed or have something running are in **Now**, at the top of the sidebar. The others are under
-their project.
+The sidebar lists threads under their project. What needs you comes first there, then what failed, then what's running.
+Click a project's name to fold it. That hides only its quiet threads. **Pinned** threads have a section of their own at the
+top, and stay where they are.
 
 ## When a limit runs out
 
@@ -60,7 +61,7 @@ send something.
 <Steps
   steps={[
     ["Merged", "Or closed, or nothing in it"],
-    ["Archived", "Gone from the sidebar"],
+    ["Archived", "Gone from the sidebar, kept under Archived"],
     ["Folder deleted", "A day later, <a href='/docs/worktrees/'>if nothing would be lost</a>"],
   ]}
 />
@@ -72,8 +73,11 @@ send something.
 | No changes at all | After a day |
 | Changes, but no pull request | Never by itself. After a week, meh asks |
 
-Never while it's busy, pinned, open or waiting for you. Send an archived thread a message and it's back, folder
-and all.
+Never while it's busy, pinned, open or waiting for you.
+
+The box beside **Settings** opens **Archived**, with every archived thread of every project. Search them, read one, or
+press **Restore**. Send one a message and it's back too, folder and all. A project whose threads are all archived isn't in
+the sidebar until one is back or you start another.
 
 ## What stays in the log
 

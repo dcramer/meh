@@ -56,6 +56,7 @@ pub enum At {
     Connector(ConnectorId),
     Device(DeviceId),
     Project(ProjectId),
+    Archived,
     Credits,
     Licenses,
 }
@@ -261,7 +262,10 @@ impl Shell {
             adding: vec![],
             settling: None,
             fields: Fields::default(),
-            showing: Showing::default(),
+            showing: Showing {
+                folded: kept.folded.clone(),
+                ..Showing::default()
+            },
             models,
             kept,
             focus: cx.focus_handle(),
@@ -591,6 +595,7 @@ impl Shell {
             return list.update(cx, |list, cx| list.focus(window, cx));
         }
         match self.at {
+            At::Archived => self.focus_archive(window, cx),
             At::Thread(_) | At::New(_) if self.setup.is_none() && !self.shows_trouble => {
                 self.composer.focus(window, cx)
             }
@@ -1029,22 +1034,20 @@ impl Shell {
         let (project, title) = thread
             .and_then(|thread| meh_client::path(index, thread))
             .unwrap_or_default();
-        let project = Some(project).filter(|project| hidden && !project.is_empty());
         let state = self
             .page
             .as_ref()
             .map(|page| page.read(cx).state().to_owned());
         let state = state.filter(|_| thread.is_some()).unwrap_or_default();
-        let waiting = sidebar::waiting(index);
-        let elsewhere = waiting.iter().filter(|it| Some(**it) != thread).count();
-        let more = if elsewhere < waiting.len() {
-            " more"
-        } else {
-            ""
+        let on = self
+            .worker_name(cx)
+            .filter(|_| index.workers.len() > 1 && thread.is_some());
+        let place = match on {
+            Some(device) => format!("{project} on {device}"),
+            None => project,
         };
-        let needs = if elsewhere == 1 { "needs" } else { "need" };
-        let waits = (hidden && elsewhere > 0).then(|| {
-            let words = format!("{elsewhere}{more} {needs} you");
+        let waits = sidebar::need_you(index, thread).filter(|_| hidden);
+        let waits = waits.map(|words| {
             ui::button("waiting", words, Weight::Quiet, cx)
                 .flex_row_reverse()
                 .child(ui::mark(
@@ -1079,39 +1082,25 @@ impl Shell {
                 }))
                 .child(
                     div()
-                        .flex()
                         .flex_1()
                         .min_w_0()
-                        .items_baseline()
-                        .gap(px(12.))
-                        .overflow_hidden()
                         .child(
                             div()
-                                .flex()
-                                .min_w_0()
-                                .gap(px(6.))
+                                .truncate()
                                 .text_size(px(15.))
-                                .children(project.map(|project| {
-                                    div()
-                                        .flex_none()
-                                        .text_color(look.quiet)
-                                        .child(format!("{project} /"))
-                                }))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(title),
-                                ),
+                                .line_height(px(20.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(title),
                         )
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
+                                .flex()
+                                .gap(px(10.))
+                                .text_size(px(12.))
+                                .line_height(px(16.))
                                 .text_color(look.quiet)
-                                .child(state),
+                                .child(div().min_w_0().truncate().child(place))
+                                .child(div().flex_none().child(state)),
                         ),
                 )
                 .children(self.trouble(cx).filter(|_| hidden).map(|words| {
@@ -1339,6 +1328,7 @@ impl Shell {
             At::Thread(thread) => (self.render_thread(thread, cx), true),
             At::New(_) => (div().into_any_element(), true),
             At::Licenses => (self.render_licenses(), false),
+            At::Archived => (self.render_archive(), false),
             _ if self.at.page().is_some() => (self.render_settings(window, cx), false),
             _ => (self.render_nothing(cx), false),
         };

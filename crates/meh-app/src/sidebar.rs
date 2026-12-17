@@ -17,12 +17,20 @@ use meh_client::{
     words,
 };
 use meh_link::api::ThreadCommand;
-use meh_proto::{id::ThreadId, thread::Mark};
+use meh_proto::{
+    id::{ProjectId, ThreadId},
+    thread::Mark,
+};
 
 pub const WIDTH: f32 = 280.;
 
-const BETWEEN: Pixels = px(2.);
+const BETWEEN: Pixels = px(1.);
+const LINE: Pixels = px(28.);
+const ROW: Pixels = px(26.);
+const TITLE: Pixels = px(18.);
+const UNDER_TITLE: Pixels = px(16.);
 const MORE: Pixels = px(22.);
+const PROJECT_BUTTONS: Pixels = px(54.);
 
 #[derive(Clone)]
 struct Dragged {
@@ -138,8 +146,13 @@ impl Shell {
         };
         let sections = sidebar::sections(&hub.index, &self.showing);
         let has_pinned = sections
-            .iter()
-            .any(|section| section.group == Group::Pinned);
+            .first()
+            .is_some_and(|section| section.group == Group::Pinned);
+        let archived = match self.at {
+            At::Archived => true,
+            At::Thread(thread) => sidebar::is_archived(&hub.index, thread),
+            _ => false,
+        } && !self.shows_trouble;
         let empty = hub.index.state.projects.is_empty() && hub.status == Status::Online;
         let ready = matches!(hub.updates.standing, Standing::Ready(_));
         let new = matches!(self.at, At::New(_)) && !self.shows_trouble;
@@ -151,12 +164,11 @@ impl Shell {
             .overflow_y_scrollbar()
             .px(px(8.))
             .pb(px(12.));
-        let mut pins = !has_pinned && cx.has_active_drag();
+        if !has_pinned && cx.has_active_drag() {
+            let drop = div().child(self.render_drop_to_pin(cx));
+            list = list.child(self.places.label("drop", drop, cx));
+        }
         for section in sections {
-            if section.group != Group::Now && std::mem::take(&mut pins) {
-                let drop = div().child(self.render_drop_to_pin(cx));
-                list = list.child(self.places.label("drop", drop, cx));
-            }
             list = list.child(self.render_section(section, cx));
         }
         if empty {
@@ -175,7 +187,7 @@ impl Shell {
             .text_size(px(13.))
             .child(self.render_sidebar_head(window, cx))
             .child(
-                div().px(px(8.)).pb(px(4.)).child(
+                div().px(px(8.)).child(
                     line("new", "plus", "New thread", &shortcut("N"), new, cx)
                         .on_click(cx.listener(|shell, _, window, cx| shell.new_thread(window, cx))),
                 ),
@@ -190,19 +202,25 @@ impl Shell {
             }))
             .children(self.render_trouble_line(cx))
             .child(
-                div().px(px(8.)).pt(px(6.)).child(
-                    line(
-                        "settings",
-                        "settings",
-                        "Settings",
-                        &shortcut(","),
-                        settings,
-                        cx,
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .p(px(8.))
+                    .child(
+                        line("settings", "settings", "Settings", "", settings, cx)
+                            .flex_1()
+                            .on_click(cx.listener(|shell, _, window, cx| {
+                                shell.go(At::Settings(Page::General), window, cx)
+                            })),
                     )
-                    .on_click(cx.listener(|shell, _, window, cx| {
-                        shell.go(At::Settings(Page::General), window, cx)
-                    })),
-                ),
+                    .child(
+                        ui::icon_button("archived", "archive", "Archived threads", &self.holes, cx)
+                            .when(archived, |button| button.bg(look.pick))
+                            .on_click(cx.listener(|shell, _, window, cx| {
+                                shell.go(At::Archived, window, cx)
+                            })),
+                    ),
             )
             .into_any_element()
     }
@@ -239,7 +257,7 @@ impl Shell {
     fn render_drop_to_pin(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = look(cx);
         div()
-            .mt(px(6.))
+            .mt(px(8.))
             .h(px(34.))
             .flex()
             .items_center()
@@ -258,122 +276,140 @@ impl Shell {
         let look = look(cx);
         let shown_in = section.group;
         let project = shown_in.project();
-        let id = match shown_in {
-            Group::Now => "now".to_owned(),
-            Group::Pinned => "pinned".to_owned(),
-            Group::Project(project) => project.to_string(),
+        let id = project.map_or_else(|| "pinned".to_owned(), |project| project.to_string());
+        let name = match project {
+            Some(project) => self.render_project_name(project, &section, cx),
+            None => div()
+                .flex()
+                .items_center()
+                .h(ROW)
+                .pl(px(9.))
+                .child(section.name),
         };
-        let holes = self.holes.clone();
-        let group = SharedString::from(format!("section-{id}"));
-        let name = div()
-            .group(group.clone())
-            .flex()
-            .items_center()
-            .h(px(28.))
-            .mt(px(14.))
-            .pl(px(9.))
-            .pr(px(3.))
-            .text_color(look.quiet)
-            .text_size(px(12.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(section.name.clone()),
-            )
-            .when_some(project, |name, project| {
-                let new = ui::icon_button(
-                    SharedString::from(format!("new-in-{id}")),
-                    "plus",
-                    format!("New thread in {}", section.name),
-                    &holes,
-                    cx,
-                );
-                let more = ui::icon_button(
-                    SharedString::from(format!("more-{id}")),
-                    "ellipsis",
-                    "Project settings",
-                    &holes,
-                    cx,
-                );
-                name.child(
-                    div()
-                        .flex()
-                        .invisible()
-                        .group_hover(group, |style| style.visible())
-                        .child(more.size(px(24.)).on_click(cx.listener(
-                            move |shell, _, window, cx| shell.go(At::Project(project), window, cx),
-                        )))
-                        .child(new.size(px(24.)).on_click(cx.listener(
-                            move |shell, _, window, cx| {
-                                shell.go(At::New(Some(project)), window, cx)
-                            },
-                        ))),
-                )
-            });
-        let archived = section.archived;
+        let name = name
+            .mt(px(8.))
+            .text_color(look.text)
+            .font_weight(FontWeight::SEMIBOLD);
         div()
             .id(SharedString::from(format!("rows-{id}")))
             .flex()
             .flex_col()
             .gap(BETWEEN)
             .child(self.places.label(format!("name-{id}"), name, cx))
-            .children(
-                section
-                    .rows
-                    .into_iter()
-                    .map(|row| self.render_row(row, shown_in, cx)),
-            )
-            .when_some(project.filter(|_| archived > 0), |list, project| {
-                let shown = self.showing.archived.contains(&project);
-                let words = if shown {
-                    "Hide archived".into()
-                } else {
-                    format!("{archived} archived")
-                };
-                let line = div().child(
-                    div()
-                        .id(SharedString::from(format!("archived-{id}")))
-                        .role(Role::Button)
-                        .named(words.clone())
-                        .tab_index(0)
-                        .h(px(26.))
-                        .pl(px(31.))
-                        .rounded(px(6.))
-                        .ring(look.focus)
-                        .flex()
-                        .items_center()
-                        .text_color(look.faint)
-                        .text_size(px(12.))
-                        .cursor_pointer()
-                        .hover(|style| style.text_color(look.text))
-                        .child(words)
-                        .on_click(cx.listener(move |shell, _, _, cx| {
-                            if !shell.showing.archived.remove(&project) {
-                                shell.showing.archived.insert(project);
-                            }
-                            cx.notify();
-                        })),
-                );
-                list.child(self.places.label(format!("archived-{id}"), line, cx))
-            })
-            .when(shown_in != Group::Now, |rows| {
-                rows.drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
-                    .on_drop(cx.listener(move |shell, dragged: &Dragged, window, cx| {
-                        shell.drop_row(dragged.thread, project.is_none(), window, cx)
-                    }))
-            })
+            .children(section.rows.into_iter().map(|row| self.render_row(row, cx)))
+            .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
+            .on_drop(cx.listener(move |shell, dragged: &Dragged, window, cx| {
+                shell.drop_row(dragged.thread, project.is_none(), window, cx)
+            }))
     }
 
-    fn render_row(&self, row: Row, shown_in: Group, cx: &mut Context<Self>) -> AnyElement {
+    fn render_project_name(
+        &self,
+        project: ProjectId,
+        section: &Section,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let look = look(cx);
+        let group = SharedString::from(format!("section-{project}"));
+        let is_folded = section.is_folded;
+        let does = if is_folded { "Unfold" } else { "Fold" };
+        let name = |arrow: Option<&'static str>| {
+            let arrow = arrow.map(|name| ui::icon(name).size(px(12.)).text_color(look.faint));
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .pl(px(9.))
+                .child(div().min_w_0().truncate().child(section.name.clone()))
+                .children(arrow)
+        };
+        let at_rest = name(is_folded.then_some("chevron-right"))
+            .group_hover(group.clone(), |style| style.invisible());
+        let pointed_at = name(Some(if is_folded {
+            "chevron-right"
+        } else {
+            "chevron-down"
+        }))
+        .right(PROJECT_BUTTONS)
+        .invisible()
+        .group_hover(group.clone(), |style| style.visible());
+        let more = ui::icon_button(
+            SharedString::from(format!("more-{project}")),
+            "ellipsis",
+            "Project settings",
+            &self.holes,
+            cx,
+        );
+        let new = ui::icon_button(
+            SharedString::from(format!("new-in-{project}")),
+            "plus",
+            format!("New thread in {}", section.name),
+            &self.holes,
+            cx,
+        );
+        div()
+            .group(group.clone())
+            .relative()
+            .h(ROW)
+            .child(
+                div()
+                    .id(SharedString::from(format!("fold-{project}")))
+                    .role(Role::Button)
+                    .named(format!("{does} {}", section.name))
+                    .tab_index(0)
+                    .relative()
+                    .size_full()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .ring(look.focus)
+                    .child(at_rest)
+                    .child(pointed_at)
+                    .on_click(cx.listener(move |shell, _, _, cx| shell.fold(project, cx))),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .right(px(3.))
+                    .top(px(1.))
+                    .flex()
+                    .invisible()
+                    .group_hover(group, |style| style.visible())
+                    .child(
+                        more.size(px(24.))
+                            .on_click(cx.listener(move |shell, _, window, cx| {
+                                shell.go(At::Project(project), window, cx)
+                            })),
+                    )
+                    .child(
+                        new.size(px(24.))
+                            .on_click(cx.listener(move |shell, _, window, cx| {
+                                shell.go(At::New(Some(project)), window, cx)
+                            })),
+                    ),
+            )
+    }
+
+    fn fold(&mut self, project: ProjectId, cx: &mut Context<Self>) {
+        let folded = &mut self.showing.folded;
+        if !folded.remove(&project) {
+            folded.insert(project);
+        }
+        let folded = folded.clone();
+        self.keep(cx, |kept| kept.folded = folded);
+    }
+
+    fn render_row(&self, row: Row, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let thread = row.thread;
         let key = thread.to_string();
         let selected = self.at == At::Thread(thread) && !self.shows_trouble;
         let group = SharedString::from(format!("row-{key}"));
         let title = SharedString::from(row.title.clone());
+        let within = row.project.as_ref();
+        let within = within.map(|project| format!(", in {project}"));
+        let within = within.unwrap_or_default();
         let state = match row.mark {
             Mark::NeedsYou => ", needs you",
             Mark::Running if row.background.is_some() => ", running in the background",
@@ -384,6 +420,7 @@ impl Shell {
             Mark::Waiting => ", waiting",
             Mark::Idle => "",
         };
+        let is_busy = matches!(row.mark, Mark::NeedsYou | Mark::Failed | Mark::Running);
         let lasted = row
             .background
             .and_then(|background| background.lasted(meh_client::now_ms()))
@@ -395,10 +432,25 @@ impl Shell {
                     .text_color(look.faint)
                     .child(lasted)
             });
-        let (beside_title, beside_news) = match row.news {
-            Some(_) => (None, lasted),
-            None => (lasted, None),
-        };
+        let project = row.project.map(|project| {
+            div()
+                .h(UNDER_TITLE)
+                .line_height(UNDER_TITLE)
+                .text_size(px(12.))
+                .font_weight(FontWeight::NORMAL)
+                .text_color(look.quiet)
+                .truncate()
+                .child(project)
+        });
+        let detail = (!row.detail.is_empty()).then(|| {
+            div()
+                .flex_none()
+                .text_size(px(12.))
+                .font_weight(FontWeight::NORMAL)
+                .text_color(look.faint)
+                .child(row.detail.clone())
+        });
+        let is_one_line = project.is_none();
         let own = SharedString::from(format!("menu-{key}"));
         let more = ui::more(own.clone(), &self.spots, &self.holes, cx)
             .size(MORE)
@@ -434,22 +486,22 @@ impl Shell {
         let line = div()
             .id(SharedString::from(format!("thread-{key}")))
             .role(Role::Link)
-            .named(format!("{}{state}", row.title))
+            .named(format!("{}{within}{state}", row.title))
             .tab_index(0)
             .group(group.clone())
             .relative()
             .flex()
             .gap(px(8.))
-            .map(|line| match (&row.news, row.subthread) {
-                (Some(_), _) => line.items_start().pt(px(6.)).pb(px(7.)),
-                (None, true) => line.items_center().h(px(28.)),
-                (None, false) => line.items_center().h(px(32.)),
+            .map(|line| match (is_one_line, row.subthread) {
+                (false, _) => line.items_start().pt(px(3.)).pb(px(4.)),
+                (true, true) => line.items_center().h(px(24.)),
+                (true, false) => line.items_center().h(ROW),
             })
             .pl(if row.subthread { px(26.) } else { px(7.) })
             .pr(px(7.))
             .rounded(px(6.))
             .cursor_pointer()
-            .text_color(if !selected && (row.subthread || row.mark == Mark::Done) {
+            .text_color(if !selected && (row.subthread || !is_busy) {
                 look.quiet
             } else {
                 look.text
@@ -462,7 +514,7 @@ impl Shell {
             .child(
                 div()
                     .w(px(16.))
-                    .h(px(19.))
+                    .h(TITLE)
                     .flex_none()
                     .flex()
                     .items_center()
@@ -486,21 +538,12 @@ impl Shell {
                             .flex()
                             .items_center()
                             .gap(px(6.))
-                            .h(px(19.))
+                            .h(TITLE)
                             .child(at_rest(
                                 div().flex_1().min_w_0().truncate().child(title.clone()),
                             ))
-                            .child(at_rest(
-                                div()
-                                    .flex_none()
-                                    .max_w(px(80.))
-                                    .truncate()
-                                    .text_size(px(12.))
-                                    .font_weight(FontWeight::NORMAL)
-                                    .text_color(look.faint)
-                                    .child(row.detail.clone()),
-                            ))
-                            .children(beside_title.map(at_rest))
+                            .children(detail.map(at_rest))
+                            .children(lasted.map(at_rest))
                             .child(pointed_at(
                                 div()
                                     .absolute()
@@ -513,22 +556,11 @@ impl Shell {
                                 div()
                                     .absolute()
                                     .right(px(-3.))
-                                    .top((px(19.) - MORE) / 2.)
+                                    .top((TITLE - MORE) / 2.)
                                     .child(more),
                             )),
                     )
-                    .children(row.news.clone().map(|news| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .h(px(18.))
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::NORMAL)
-                            .text_color(look.quiet)
-                            .child(div().flex_1().min_w_0().truncate().child(news))
-                            .children(beside_news)
-                    })),
+                    .children(project),
             )
             .on_click(
                 cx.listener(move |shell, _, window, cx| shell.go(At::Thread(thread), window, cx)),
@@ -540,7 +572,7 @@ impl Shell {
                     shell.show_thread_menu(thread, event.position, window, cx);
                 }),
             )
-            .when(!row.subthread && shown_in != Group::Now, |line| {
+            .when(!row.subthread, |line| {
                 line.on_drag(Dragged { thread, title }, |dragged, _, _, cx| {
                     cx.new(|_| dragged.clone())
                 })
@@ -564,7 +596,7 @@ impl Shell {
             .role(Role::Button)
             .named(words.clone())
             .tab_index(0)
-            .h(px(24.))
+            .h(px(22.))
             .pl(px(50.))
             .relative()
             .rounded(px(6.))
@@ -729,7 +761,7 @@ fn line(
         .flex()
         .items_center()
         .gap(px(8.))
-        .h(px(32.))
+        .h(LINE)
         .px(px(7.))
         .rounded(px(6.))
         .cursor_pointer()
