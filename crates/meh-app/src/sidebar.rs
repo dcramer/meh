@@ -153,6 +153,9 @@ impl Shell {
         let empty = hub.index.state.projects.is_empty() && hub.status == Status::Online;
         let ready = matches!(hub.updates.standing, Standing::Ready(_));
         let new = matches!(self.at, At::New(_)) && !self.shows_trouble;
+        let waits = Page::ALL
+            .into_iter()
+            .any(|page| self.has_something_waiting(page, cx));
         let mut list = div()
             .id("threads")
             .role(Role::Navigation)
@@ -207,6 +210,7 @@ impl Shell {
                     .child(
                         line("settings", "settings", "Settings", "", settings, cx)
                             .flex_1()
+                            .children(waits.then(|| needs_you(cx)))
                             .on_click(cx.listener(|shell, _, window, cx| {
                                 shell.go(At::Settings(Page::General), window, cx)
                             })),
@@ -784,11 +788,14 @@ fn line(
         .lit(on.then_some(look.pick), look.hover)
         .ring(look.focus)
         .child(ui::icon(icon).text_color(look.quiet))
-        .child(div().flex_1().child(title))
-        .child(
-            div()
-                .text_color(look.faint)
-                .text_size(px(12.))
-                .child(right.to_owned()),
-        )
+        .child(title)
+        .when(!right.is_empty(), |line| {
+            line.child(
+                div()
+                    .ml_auto()
+                    .text_color(look.faint)
+                    .text_size(px(12.))
+                    .child(right.to_owned()),
+            )
+        })
 }
