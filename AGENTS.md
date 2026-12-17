@@ -7,7 +7,7 @@
 | All checks, and the tests that need no accounts | `./dev test` |
 | The same, for exactly what's staged | `./dev test --staged` |
 | What a release checks first, as on GitHub | `./dev test --clean` |
-| Known security problems in dependencies | `./dev audit` |
+| Known security problems in dependencies, and where they come from | `./dev audit` |
 | Conversation page: test, types | `npm test` and `npm run check` in `web/conversation` |
 | Site and docs: test, links | `npm test` and `npm run build` in `web/site` |
 | See the app | `./dev look` |
@@ -49,7 +49,8 @@
   the commit message. Only what a tool reads may stay, such as `@ts-expect-error` and shebangs.
   Help text for `clap` goes in `help = "…"`, not in `///`. ast-grep checks it, with
   `rules/no-comments.yml`.
-- Warnings fail `./dev test`, `rustc`'s and Clippy's. Fix one, or `#[expect]` it with a `reason`.
+- Warnings fail `./dev test`, `rustc`'s and Clippy's, also in the app's Windows code. Fix one, or
+  `#[expect]` it with a `reason`.
 - After changing `web/conversation/src`, run `npm run build` there and commit
   `crates/meh-app/assets/conversation.html` with it.
 - App and `mehd` can be different versions. A new field in `crates/meh-link/src/api.rs` or

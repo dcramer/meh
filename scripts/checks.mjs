@@ -114,9 +114,23 @@ const quickChecks = () => [
   run('licenses', ['node', 'scripts/licenses/licenses.mjs', '--check']),
 ];
 
+const has = (program) => {
+  try {
+    execFileSync('sh', ['-c', 'command -v "$1"', 'sh', program], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 async function buildTests(crates) {
   if (!crates.size) return [];
   await run('clippy', ['cargo', 'clippy', '--locked', '--workspace', '--all-targets', '--', '-D', 'warnings']);
+  if (crates.has(APP)) {
+    if (has('x86_64-w64-mingw32-gcc')) {
+      await run('clippy for Windows', ['cargo', 'clippy', '--locked', '-p', APP, '--target', 'x86_64-pc-windows-gnu', '--all-targets', '--', '-D', 'warnings']);
+    } else console.log('skipped clippy for Windows, which needs x86_64-w64-mingw32-gcc');
+  }
   const programs = [];
   for (const [name, which] of [
     ['tests built', ['--workspace', '--exclude', APP]],
@@ -133,15 +147,6 @@ async function buildTests(crates) {
   return programs.filter(({ folder }) => crates.has(folder.split('/').at(-1)));
 }
 
-const hasChrome = () => {
-  try {
-    execFileSync('sh', ['-c', 'command -v "${CHROME:-google-chrome}"'], { stdio: 'ignore' });
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 async function check(changes) {
   const { crates, browser } = affected(changes, cratesHere());
   const programs = (await together([buildTests(crates), ...quickChecks()]))[0];
@@ -149,7 +154,7 @@ async function check(changes) {
     const crate = folder.split('/').at(-1);
     return run(`tests of ${crate}${target.replaceAll('_', '-') === crate ? '' : ` (${target})`}`, [executable], { cwd: folder });
   });
-  if (browser && hasChrome()) tests.push(run('conversation in a browser', ['npm', '--prefix', 'web/conversation', 'run', 'test:browser']));
+  if (browser && has(process.env.CHROME || 'google-chrome')) tests.push(run('conversation in a browser', ['npm', '--prefix', 'web/conversation', 'run', 'test:browser']));
   else if (browser) console.log('skipped the browser tests, which need Chrome. CHROME can say where it is');
   await together(tests);
   const left = [...cratesHere().keys()].filter((name) => !crates.has(name));
