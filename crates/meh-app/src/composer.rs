@@ -36,6 +36,7 @@ use std::{collections::BTreeSet, path::PathBuf};
 const MOST_BYTES: u64 = 20 * 1024 * 1024;
 const LONG_PASTE: usize = 2_000;
 const MOST_ROWS: usize = 14;
+const WIDEST: f32 = 700.;
 
 pub struct Attached {
     name: String,
@@ -103,6 +104,7 @@ impl Shell {
         let text = self.composer.field.read(cx).value().to_string();
         if let Some(peek) = self.peek.as_ref().filter(|_| !text.is_empty()) {
             peek.update(cx, |peek, cx| peek.read_along(cx));
+            self.tips.update(cx, |tips, cx| tips.stay(cx));
         }
         self.hub.update(cx, |hub, cx| {
             hub.remember(cx, |prefs| {
@@ -797,7 +799,7 @@ impl Shell {
         let place = self.chips.clone();
         let bleed = self.bleed();
         let margin = self.margin() - bleed;
-        let widest = px(700.) + bleed * 2.;
+        let widest = px(WIDEST) + bleed * 2.;
         let chips = div()
             .flex()
             .items_center()
@@ -902,6 +904,21 @@ impl Shell {
             })
             .child(box_.flex_none())
             .into_any_element()
+    }
+
+    pub fn render_tip(&self) -> Div {
+        let bleed = self.bleed();
+        div()
+            .flex()
+            .justify_center()
+            .px(self.margin() - bleed)
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(WIDEST) + bleed * 2.)
+                    .px(bleed)
+                    .child(self.tips.clone()),
+            )
     }
 
     fn render_greeting(&self, notice: Option<Div>) -> Div {

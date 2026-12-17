@@ -45,6 +45,7 @@ mod setup;
 mod shell;
 mod sidebar;
 mod terminal;
+mod tips;
 mod tunnel;
 mod ui;
 mod updates;
