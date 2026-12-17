@@ -14,7 +14,7 @@ use gpui_kit::{
     *,
 };
 use meh_client::pleasantries::{Moment, say};
-use meh_proto::{profile::Harness, thread::Mark};
+use meh_proto::{id::ThreadId, profile::Harness, thread::Mark};
 use std::{rc::Rc, time::Duration};
 
 pub type Then = Rc<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
@@ -122,6 +122,7 @@ pub struct List {
     inside: Option<Inside>,
     pointer: Pixels,
     pointed: Option<(usize, Task<()>)>,
+    thread: Option<ThreadId>,
 }
 
 struct Inside {
@@ -197,6 +198,7 @@ impl Shell {
             inside: None,
             pointer: px(0.),
             pointed: None,
+            thread: None,
         }));
         let lines = self.lines(cx);
         let start = first_on(&lines);
@@ -212,6 +214,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.show_list(Kind::Menu { at, lines }, None, window, cx);
+    }
+
+    pub fn menu_is_of(&mut self, thread: ThreadId) {
+        if let Some(Over::List(list)) = &mut self.over {
+            list.thread = Some(thread);
+        }
+    }
+
+    pub fn has_menu_of(&self, thread: ThreadId) -> bool {
+        matches!(&self.over, Some(Over::List(list)) if list.thread == Some(thread))
     }
 
     pub fn new_field(
