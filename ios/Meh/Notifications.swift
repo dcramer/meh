@@ -29,7 +29,7 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
 
     private func badge() {
         guard let gateway else { return }
-        if gateway.standing == .online, !asked, Shot.asked == nil {
+        if gateway.standing == .online, !asked, Shot.asked == nil, Drive.folder == nil {
             asked = true
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
         }

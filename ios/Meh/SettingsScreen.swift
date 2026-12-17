@@ -56,6 +56,14 @@ struct SettingsScreen: View {
                         VStack(spacing: 2) {
                             ForEach(gateway.devices) { device in
                                 DeviceRow(device: device) { removing = device }
+                                    .confirmationDialog(
+                                        "Remove \(device.name)? It's cut off at once and for good. To let it back in, pair it again.",
+                                        isPresented: Binding(
+                                            get: { removing?.id == device.id }, set: { if !$0 { removing = nil } }),
+                                        titleVisibility: .visible
+                                    ) {
+                                        Button("Remove \(device.name)", role: .destructive) { remove(device) }
+                                    }
                             }
                         }
                         if let code {
@@ -75,6 +83,15 @@ struct SettingsScreen: View {
                             .foregroundStyle(look.quiet)
                             .fixedSize(horizontal: false, vertical: true)
                         PlainButton(words: "Unpair this phone", tint: look.failed) { unpairing = true }
+                            .confirmationDialog(
+                                "Unpair this phone? It forgets \(gateway.gatewayName ?? "your gateway"), and the gateway forgets it.",
+                                isPresented: $unpairing,
+                                titleVisibility: .visible
+                            ) {
+                                Button("Unpair this phone", role: .destructive) {
+                                    Task { try? await gateway.ask(["ask": "forget"]) }
+                                }
+                            }
                     }
                 }
                 .padding(16)
@@ -82,31 +99,16 @@ struct SettingsScreen: View {
             }
         }
         .background(look.ink)
-        .confirmationDialog(
-            "Remove \(removing?.name ?? "it")? It's cut off at once and for good. To let it back in, pair it again.",
-            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-            titleVisibility: .visible
-        ) {
-            Button("Remove \(removing?.name ?? "")", role: .destructive) {
-                guard let device = removing else { return }
-                Task {
-                    do { try await gateway.ask(["ask": "remove_device", "device": device.id]) } catch {
-                        trouble = error.localizedDescription
-                    }
-                }
-            }
-        }
-        .confirmationDialog(
-            "Unpair this phone? It forgets \(gateway.gatewayName ?? "your gateway"), and the gateway forgets it.",
-            isPresented: $unpairing,
-            titleVisibility: .visible
-        ) {
-            Button("Unpair this phone", role: .destructive) {
-                Task { try? await gateway.ask(["ask": "forget"]) }
-            }
-        }
         .onAppear {
             if Shot.asked?.screen == .devices { makeCode() }
+        }
+    }
+
+    private func remove(_ device: DeviceInfo) {
+        Task {
+            do { try await gateway.ask(["ask": "remove_device", "device": device.id]) } catch {
+                trouble = error.localizedDescription
+            }
         }
     }
 
@@ -163,6 +165,7 @@ private struct Choice: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isOn ? .isSelected : [])
+        .named(words)
         .named(words)
     }
 }
