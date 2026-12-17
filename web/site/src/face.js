@@ -57,41 +57,59 @@ function height(u, v, open, moon) {
   return h;
 }
 
-function tone(u, v, open, moon) {
+const LIGHTS = { moon: [-0.56, -0.33, 0.76], sun: [-0.34, -0.3, 0.89] };
+
+function tone(u, v, open, surface, light) {
   const [eu, ev] = [u > 0 ? -0.004 : 0.004, v > 0 ? -0.004 : 0.004];
-  const light = moon ? [-0.56, -0.33, 0.76] : [-0.34, -0.3, 0.89];
-  const h = height(u, v, open, moon);
-  const du = (height(u + eu, v, open, moon) - h) / eu;
-  const dv = (height(u, v + ev, open, moon) - h) / ev;
+  const h = surface(u, v, open);
+  const du = (surface(u + eu, v, open) - h) / eu;
+  const dv = (surface(u, v + ev, open) - h) / ev;
   let bright = Math.max(0, (light[2] - du * light[0] - dv * light[1]) / Math.sqrt(du * du + dv * dv + 1));
   const under = v - lid(u, open);
-  if (under >= 0 && inEye(u, v) > 0) bright = Math.min(1, bright * 0.6 + 0.5) * (0.35 + 0.65 * ramp(0, 0.03, under));
+  if (surface.hasFace && under >= 0 && inEye(u, v) > 0) {
+    const lit = ramp(-0.1, 0.2, u * light[0] + v * light[1] + ball(u, v) * light[2]);
+    bright = Math.min(1, bright * 0.6 + 0.5 * lit) * (0.35 + 0.65 * ramp(0, 0.03, under));
+  }
   return { bright, relief: h - ball(u, v) };
 }
 
-export function draw(canvas, { kind, ground, ink, place, stars }) {
-  const moon = kind === "moon";
-  const [dark, light] = moon ? [ground, ink] : [ink, ground];
-  const c = canvas.getContext("2d");
-  let w, h, r, middle, lines;
+const SURFACES = {
+  sun: (u, v, open) => height(u, v, open, false),
+  moon: (u, v, open) => height(u, v, open, true),
+};
+SURFACES.sun.hasFace = SURFACES.moon.hasFace = true;
+
+export { ball };
+
+export function engraver(c, { kind, ground, ink, light = LIGHTS[kind], isLit = kind === "moon", surface = SURFACES[kind], fine = 3.6, step = 2.5 }) {
+  const [dark, bright] = isLit ? [ground, ink] : [ink, ground];
+  let r, lines;
   let gaze = AHEAD;
   let open = 0;
 
-  function measure() {
-    const dense = Math.min(2, devicePixelRatio || 1);
-    [w, h] = [canvas.offsetWidth, canvas.offsetHeight];
-    [canvas.width, canvas.height] = [w * dense, h * dense];
-    c.setTransform(dense, 0, 0, dense, 0, 0);
-    const [x, y, radius] = place(w, h);
-    [middle, r] = [[x, y], radius];
-    const gap = Math.max(3.6, r / LINES);
+  function measure(radius) {
+    r = radius;
+    const gap = Math.max(fine, r / LINES);
     lines = [];
     for (let y = gap / 2 - r; y < r; y += gap) {
       const v = y / r;
       const half = r * Math.sqrt(1 - v * v);
       const points = [];
-      for (let x = -half; x <= half; x += 2.5) points.push({ u: x / r, v, ...tone(x / r, v, open, moon) });
+      for (let x = -half; x < half + step; x += step) {
+        const u = Math.min(x, half) / r;
+        points.push({ u, v, ...tone(u, v, open, surface, light) });
+      }
       lines.push({ y, gap, points });
+    }
+  }
+
+  function look(to, lids) {
+    [gaze, open] = [to, lids];
+    for (const { points } of lines) {
+      if (Math.abs(points[0].v - EYE.y) > 0.15) continue;
+      for (const point of points) {
+        if (Math.abs(Math.abs(point.u) - EYE.x) < 0.2) Object.assign(point, tone(point.u, point.v, open, surface, light));
+      }
     }
   }
 
@@ -114,22 +132,21 @@ export function draw(canvas, { kind, ground, ink, place, stars }) {
     c.beginPath();
     c.arc(x, y, radius, 0, 2 * Math.PI);
   };
-  const at = (u, v) => [u * r, (v - RELIEF * (height(u, v, open, moon) - ball(u, v))) * r];
+  const isSeen = (u, v) => u * light[0] + v * light[1] + ball(u, v) * light[2] > 0.1;
+  const at = (u, v) => [u * r, (v - RELIEF * (surface(u, v, open) - ball(u, v))) * r];
 
-  function paint() {
-    c.clearRect(0, 0, w, h);
-    c.lineCap = c.lineJoin = "round";
-    if (stars) for (const [x, y, size] of stars(w)) star(x * w, y * h, size);
+  function face(x, y) {
     c.save();
-    c.translate(...middle);
-    if (!moon) for (let i = 0; i < 28; i++) ray(i / 28, i % 2 === 1);
+    c.translate(x, y);
+    if (kind === "sun") for (let i = 0; i < 28; i++) ray(i / 28, i % 2 === 1);
     circle(0, 0, r);
     c.fillStyle = ground;
     c.fill();
     for (const line of lines) engrave(line);
-    eye(-1);
-    eye(1);
-    lips();
+    if (surface.hasFace) {
+      for (const side of [-1, 1]) if (isSeen(side * EYE.x, EYE.y)) eye(side);
+      if (isSeen(0, mouth(0))) lips();
+    }
     circle(0, 0, r);
     c.strokeStyle = ink;
     c.lineWidth = Math.max(1.4, r / 210);
@@ -145,7 +162,7 @@ export function draw(canvas, { kind, ground, ink, place, stars }) {
       [top, bottom] = [[], []];
     };
     for (const { u, bright, relief } of points) {
-      const weight = moon ? Math.max(0, bright * 1.16 - 0.1) ** 1.25 : Math.max(0, (1 - bright) * 1.5 - 0.06) ** 0.85;
+      const weight = isLit ? Math.max(0, bright * 1.16 - 0.1) ** 1.25 : Math.max(0, (1 - bright) * 1.5 - 0.06) ** 0.85;
       const half = (Math.min(0.94, weight) * gap) / 2;
       if (half < 0.22) {
         end();
@@ -179,10 +196,10 @@ export function draw(canvas, { kind, ground, ink, place, stars }) {
     c.fill();
     for (let i = 0; i < 30; i++) {
       const [dx, dy] = [Math.cos((i / 15) * Math.PI) * r, Math.sin((i / 15) * Math.PI) * r];
-      stroke([[x + dx * 0.046, y + dy * 0.046], [x + dx * 0.071, y + dy * 0.071]], light, Math.max(0.8, r / 380));
+      stroke([[x + dx * 0.046, y + dy * 0.046], [x + dx * 0.071, y + dy * 0.071]], bright, Math.max(0.8, r / 380));
     }
     circle(x - 0.026 * r, y + 0.022 * r, 0.013 * r);
-    c.fillStyle = light;
+    c.fillStyle = bright;
     c.fill();
     c.restore();
     stroke(upper, dark, r * 0.028);
@@ -221,8 +238,37 @@ export function draw(canvas, { kind, ground, ink, place, stars }) {
     const side = (across, end) => Array.from({ length: 21 }, (_, i) => on(across, (i / 20) * end));
     const edge = [...side(-1, 1), ...side(1, 1).reverse(), on(-1, 0)];
     fill(edge, ground);
-    stroke(edge, ink, Math.max(1.3, r / 230));
-    for (let i = 0; i < 6; i++) stroke(side(0.86 - i * 0.17, 0.9 - i * 0.13), ink, Math.max(1, r / 330));
+    const isSmall = r < 80;
+    const [hatches, apart, outline, hatch] = isSmall ? [3, 2, 1, 0.6] : [6, 1, 1.3, 1];
+    stroke(edge, ink, Math.max(outline, r / 230));
+    for (let i = 0; i < hatches; i++) stroke(side(0.86 - i * apart * 0.17, 0.9 - i * apart * 0.13), ink, Math.max(hatch, r / 330));
+  }
+
+  return { measure, look, face, star };
+}
+
+export function draw(canvas, { kind, ground, ink, place, stars }) {
+  const c = canvas.getContext("2d");
+  const engraved = engraver(c, { kind, ground, ink });
+  let w, h, r, middle;
+  let gaze = AHEAD;
+  let open = 0;
+
+  function measure() {
+    const dense = Math.min(2, devicePixelRatio || 1);
+    [w, h] = [canvas.offsetWidth, canvas.offsetHeight];
+    [canvas.width, canvas.height] = [w * dense, h * dense];
+    c.setTransform(dense, 0, 0, dense, 0, 0);
+    const [x, y, radius] = place(w, h);
+    [middle, r] = [[x, y], radius];
+    engraved.measure(r);
+  }
+
+  function paint() {
+    c.clearRect(0, 0, w, h);
+    c.lineCap = c.lineJoin = "round";
+    if (stars) for (const [x, y, size] of stars(w)) engraved.star(x * w, y * h, size);
+    engraved.face(...middle);
   }
 
   let frame = 0;
@@ -234,12 +280,7 @@ export function draw(canvas, { kind, ground, ink, place, stars }) {
     if (Math.abs(x) + Math.abs(y) + Math.abs(lids) < 0.0015) return;
     gaze = [gaze[0] + x * 0.045, gaze[1] + y * 0.045];
     open += lids * 0.05;
-    for (const { points } of lines) {
-      if (Math.abs(points[0].v - EYE.y) > 0.15) continue;
-      for (const point of points) {
-        if (Math.abs(Math.abs(point.u) - EYE.x) < 0.2) Object.assign(point, tone(point.u, point.v, open, moon));
-      }
-    }
+    engraved.look(gaze, open);
     paint();
     frame = requestAnimationFrame(move);
   }
@@ -257,7 +298,7 @@ export function draw(canvas, { kind, ground, ink, place, stars }) {
 
   return {
     follow({ clientX, clientY }) {
-      if (still.matches || !lines) return;
+      if (still.matches || !middle) return;
       const box = canvas.getBoundingClientRect();
       const [x, y] = [clientX - box.left - middle[0], clientY - box.top - middle[1]];
       const far = Math.hypot(x, y) || 1;
