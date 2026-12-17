@@ -1,12 +1,12 @@
-@import "@fontsource/atkinson-hyperlegible-next/latin-400.css";
-@import "@fontsource/atkinson-hyperlegible-next/latin-600.css";
-@import "@fontsource/atkinson-hyperlegible-next/latin-700.css";
-@import "@fontsource/atkinson-hyperlegible-mono/latin-400.css";
+@import "@fontsource/geist-sans/latin-400.css";
+@import "@fontsource/geist-sans/latin-600.css";
+@import "@fontsource/geist-mono/latin-400.css";
+@import "@fontsource/geist-mono/latin-600.css";
 @import "@fontsource/besley/latin-800.css";
 
 :root {
-  --sl-font: "Atkinson Hyperlegible Next";
-  --sl-font-mono: "Atkinson Hyperlegible Mono";
+  --sl-font: "Geist Sans";
+  --sl-font-mono: "Geist Mono";
   --slab: "Besley", Georgia, serif;
   --sl-text-h2: 1.5rem;
   --sl-text-h3: 1.1875rem;
@@ -71,6 +71,7 @@
 }
 
 .site-title, h1 { font-family: var(--slab); font-weight: 800; }
+.sl-markdown-content :is(b, strong) { font-weight: 600; }
 .site-title { color: var(--sl-color-white); }
 
 .sidebar-content a[aria-current="page"],

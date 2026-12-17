@@ -13,9 +13,9 @@
   },
   "devDependencies": {
     "@astrojs/starlight": "^0.43.3",
-    "@fontsource/atkinson-hyperlegible-mono": "^5.3.1",
-    "@fontsource/atkinson-hyperlegible-next": "^5.3.1",
     "@fontsource/besley": "^5.3.1",
+    "@fontsource/geist-mono": "^5.3.1",
+    "@fontsource/geist-sans": "^5.3.1",
     "astro": "^7.5.2",
     "starlight-links-validator": "^0.27.2"
   },

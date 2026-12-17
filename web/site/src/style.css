@@ -1,10 +1,9 @@
-@import "@fontsource/atkinson-hyperlegible-next/latin-400.css";
-@import "@fontsource/atkinson-hyperlegible-next/latin-600.css";
-@import "@fontsource/atkinson-hyperlegible-next/latin-700.css";
+@import "@fontsource/geist-sans/latin-400.css";
+@import "@fontsource/geist-sans/latin-600.css";
 @import "@fontsource/besley/latin-800.css";
 
 :root {
-  --sans: "Atkinson Hyperlegible Next", system-ui, sans-serif;
+  --sans: "Geist Sans", system-ui, sans-serif;
   --slab: "Besley", Georgia, serif;
   --side: clamp(20px, 3.4vw, 52px);
 }
@@ -80,7 +79,7 @@ button { border: 0; font: inherit; cursor: pointer; }
   line-height: 1.25;
   text-decoration: none;
 }
-.download b { font-size: 20px; }
+.download b { font-size: 20px; font-weight: 600; }
 .download small { font-size: 15px; }
 .download button {
   display: grid;

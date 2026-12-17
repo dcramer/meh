@@ -1533,7 +1533,7 @@ with numbers of their own.
 - **The type is Geist and Geist Mono** (this replaces Atkinson Hyperlegible, not the sizes), and
   titles are semibold, not bold. It's still one family with a matching mono. In Geist a capital I and
   a small l look nearly the same, so only machine text, in Geist Mono, tells them apart. The site
-  still uses Atkinson Hyperlegible.
+  and its docs use them too.
 - **An open question sits on the composer** (this changes NY2), so it's always in reach. It folds to one
   line while you scroll back, and a number key then opens it before it answers. Once answered, its line
   is in the conversation where it was asked. A thread has one open question at a time.
