@@ -110,11 +110,18 @@ This builds mehd from this checkout, puts it on `atlas` through SSH, and starts 
 you'd type after `ssh`, and if that asks for a password, it asks once. It needs git there, and the same
 kind of system and processor as here.
 
-Where meh is set up already, that updates it. A new device becomes a gateway and prints the link to paste
-into the app. To have it join yours instead, say so with what you'd type after `meh` there:
+A worker is updated and stays a worker. Anything else becomes a gateway, or stays one, and you get a new
+link to paste into the app. To have it join the gateway on this computer instead:
 
 ```
-./dev send atlas setup join <address> --code <code>
+./dev send atlas --join
+```
+
+If your gateway is somewhere else, run `meh setup code` there and use its link. What follows the device is
+what you'd type after `meh` on it:
+
+```
+./dev send atlas setup join '<link>'
 ```
 
 A mehd built here doesn't update itself. After a change, send it again, or let the app do it:

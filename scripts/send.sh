@@ -12,6 +12,14 @@ case "$host" in
 esac
 shift
 
+link=''
+if [ "${1:-}" = --join ]; then
+  [ $# = 1 ] || fail '--join takes nothing else'
+  meh=$(command -v meh || echo "$HOME/.local/bin/meh")
+  said=$("$meh" setup code) || fail "to join $host to a gateway elsewhere, get a link there with meh setup code, then: ./dev send $host setup join '<link>'"
+  link=$(echo "$said" | grep -o 'https://[^ ]*' | head -n 1)
+fi
+
 folder=$(mktemp -d)
 there() { ssh -o ControlPath="$folder/ssh" "$@"; }
 finish() {
@@ -47,16 +55,29 @@ echo "copying it to $host"
 there -C -- "$host" 'mkdir -p "$HOME/.local/bin" && cat > "$HOME/.local/bin/mehd.new"' < "$folder/mehd"
 there -- "$host" 'cd "$HOME/.local/bin" && chmod 755 mehd.new && ./mehd.new --version && mv -f mehd.new mehd && ln -sf mehd meh'
 
-meh='"$HOME/.local/bin/meh"'
-if [ $# = 0 ]; then
-  hint="If it's a gateway, this makes a link for the app: ssh $host .local/bin/meh setup code"
-  todo="said=\$($meh start 2>&1) && echo \"\$said\" && echo $(quote "$hint") && exit
-case \"\$said\" in
-  *\"isn't set up\"*) exec $meh setup gateway ;;
-  *) echo \"\$said\" >&2; exit 1 ;;
-esac"
+if [ $# = 0 ] || [ -n "$link" ]; then
+  todo="link=$(quote "$link")
+$(cat << 'THERE'
+meh=$HOME/.local/bin/meh
+try() {
+  said=$("$meh" "$@" 2>&1) && echo "$said" && return
+  echo "$said" >&2
+  case "$said" in *"couldn't start mehd"*) ;; *) return 1 ;; esac
+  echo 'trying that once more' >&2
+  "$meh" "$@"
+}
+role=$(sed -n 's/^    "role": *"\([a-z]*\)".*/\1/p' "${MEH_HOME:-$HOME/.meh}/meh.json" 2> /dev/null)
+if [ "$role" = worker ]; then
+  try start && "$meh" status
+elif [ -n "$link" ]; then
+  try setup join "$link"
 else
-  todo="exec $meh"
+  try setup gateway
+fi
+THERE
+)"
+else
+  todo='exec "$HOME/.local/bin/meh"'
   for word in "$@"; do todo="$todo $(quote "$word")"; done
 fi
 terminal=-T

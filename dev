@@ -17,8 +17,9 @@ usage() {
                         unless under 30 GB is free
 ./dev look              use a throwaway copy on a hidden display, with pretend agents
 ./dev package [app]     make what people download, in target/packages
-./dev send atlas        build mehd, put it on that device through SSH and start it. If it's new there,
-                        it becomes a gateway. To join yours: ./dev send atlas setup join <address>
+./dev send atlas        build mehd, put it on that device through SSH and start it. A worker stays one.
+                        Anything else becomes your gateway, and you get a link to paste into the app
+./dev send atlas --join the same, but it joins the gateway on this computer
 
 The app is windows, linux or mac. Without one it's this computer's: on Linux in WSL,
 that's windows, and it opens on your Windows desktop.

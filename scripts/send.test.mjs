@@ -29,8 +29,10 @@ esac`;
 const MEHD = `#!/bin/sh
 case "$1" in
   --version) echo "mehd new" ;;
-  start) echo "$START" >&2; [ "$START" = started ] ;;
-  *) for word in "$@"; do echo "asked: $word"; done ;;
+  status) echo "it's running" ;;
+  *)
+    for word in "$@"; do echo "asked: $word"; done
+    [ -z "$FAILS" ] || [ -e "$HOME/tried" ] || { touch "$HOME/tried"; echo "error: $FAILS" >&2; exit 1; } ;;
 esac`;
 
 let folder, there;
@@ -65,36 +67,65 @@ const send = (asked, more = {}) =>
       THERE: there,
       CARGO_TARGET_DIR: join(folder, "target"),
       MEH_VERSION: "0.1.0-dev.1",
-      START: "started",
       ...more,
     };
     const child = execFile("sh", [SEND, ...asked], { env }, (error, stdout, stderr) => done({ ok: !error, said: stdout + stderr }));
     child.stdin.end();
   });
 
-test("a device that has meh gets the new one and starts it", async () => {
+const has = async (role) => {
+  await mkdir(join(there, ".meh"), { recursive: true });
+  const config = { device: "x", name: "atlas", role: { role, paired: { device: "x" } } };
+  await writeFile(join(there, ".meh/meh.json"), JSON.stringify(config, null, 2));
+};
+
+test("a worker gets the new one and stays a worker", async () => {
+  await has("worker");
   await mkdir(join(there, ".local/bin"), { recursive: true });
   await writeFile(join(there, ".local/bin/mehd"), "the old one");
   const { ok, said } = await send(["atlas"]);
   assert.ok(ok, said);
-  assert.match(said, /^started$/m);
-  assert.match(said, /^If it's a gateway, .*: ssh atlas \.local\/bin\/meh setup code$/m);
-  assert.doesNotMatch(said, /asked/);
+  assert.match(said, /^asked: start\nit's running$/m);
+  assert.doesNotMatch(said, /setup/);
   assert.deepEqual(await readdir(join(there, ".local/bin")), ["meh", "mehd"]);
   assert.equal(await readFile(join(there, ".local/bin/meh"), "utf8"), MEHD);
 });
 
-test("a new device becomes a gateway", async () => {
-  const { ok, said } = await send(["atlas"], { START: "meh: this device isn't set up" });
-  assert.ok(ok, said);
-  assert.match(said, /asked: setup\nasked: gateway/);
+test("a new device and a gateway both end with a link", async () => {
+  for (const before of [undefined, "gateway"]) {
+    if (before) await has(before);
+    const { ok, said } = await send(["atlas"]);
+    assert.ok(ok, said);
+    assert.match(said, /^asked: setup\nasked: gateway$/m);
+  }
 });
 
-test("a device that can't start says why, and isn't set up again", async () => {
-  const { ok, said } = await send(["atlas"], { START: "couldn't start mehd" });
-  assert.ok(!ok, said);
-  assert.match(said, /couldn't start mehd/);
-  assert.doesNotMatch(said, /asked/);
+test("a start that timed out is tried once more, and nothing else is", async () => {
+  const slow = await send(["atlas"], { FAILS: "couldn't start mehd: Connection timed out" });
+  assert.ok(slow.ok, slow.said);
+  assert.equal(slow.said.match(/asked: gateway/g).length, 2);
+  await rm(join(there, "tried"));
+  const taken = await send(["atlas"], { FAILS: "port 7433 is taken" });
+  assert.ok(!taken.ok, taken.said);
+  assert.equal(taken.said.match(/asked: gateway/g).length, 1);
+});
+
+test("--join uses a link from the gateway on this computer", async () => {
+  const link = "https://10.0.0.2:7433/#K7Q4M2,10.0.0.3:7433";
+  const own = join(folder, "programs/meh");
+  await writeFile(own, `#!/bin/sh\n[ "$*" = "setup code" ] && printf '%s\\n\\nPaste it' '${link}'\n`);
+  await chmod(own, 0o755);
+  const joined = await send(["atlas", "--join"]);
+  assert.ok(joined.ok, joined.said);
+  assert.ok(joined.said.includes(`asked: setup\nasked: join\nasked: ${link}\n`), joined.said);
+
+  await rm(there, { recursive: true });
+  await mkdir(there);
+  await writeFile(own, "#!/bin/sh\necho \"error: this device isn't a gateway\" >&2; exit 1\n");
+  const none = await send(["atlas", "--join"]);
+  assert.ok(!none.ok, none.said);
+  assert.match(none.said, /isn't a gateway\n.*meh setup code/);
+  assert.deepEqual(await readdir(there), []);
 });
 
 test("what follows the device is asked of meh there, word for word", async () => {
