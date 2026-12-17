@@ -111,6 +111,47 @@ pub enum Op {
 }
 
 impl State {
+    pub fn apply(&mut self, op: Op) {
+        apply(self, op);
+        self.share_connectors();
+    }
+
+    pub fn has(&self, op: &Op) -> bool {
+        match op {
+            Op::Device { device } => self.devices.contains_key(&device.id),
+            Op::DeviceName { id, .. }
+            | Op::DeviceGone { id }
+            | Op::DeviceTag { id, .. }
+            | Op::DeviceGroup { id, .. }
+            | Op::Gateway { id, .. }
+            | Op::DeviceThreads { id, .. } => self.devices.contains_key(id),
+            Op::Diagnostics { .. } | Op::AutomaticUpdates { .. } => true,
+            Op::Connector { id, .. } | Op::ConnectorGone { id } | Op::ConnectorGroup { id, .. } => {
+                self.connectors.contains_key(id)
+            }
+            Op::Project { id, .. }
+            | Op::ProjectGone { id }
+            | Op::ProjectRemote { id, .. }
+            | Op::ProjectGroup { id, .. }
+            | Op::ProjectSetup { id, .. }
+            | Op::ProjectLimits { id, .. }
+            | Op::ProjectServer { id, .. } => self.projects.contains_key(id),
+            Op::Profile { id, .. }
+            | Op::ProfileName { id, .. }
+            | Op::ProfileGone { id }
+            | Op::ProfileGroup { id, .. } => self.profiles.contains_key(id),
+        }
+    }
+
+    fn share_connectors(&mut self) {
+        let connectors = &self.connectors;
+        for project in self.projects.values_mut() {
+            let has = |connector: &Connector| shares(&project.group, &connector.group);
+            let its = connectors.iter().filter(|(_, connector)| has(connector));
+            project.connectors = its.map(|(id, _)| *id).collect();
+        }
+    }
+
     pub fn apply_to_reports(&self) {
         let computers = self.devices.values().map(|device| device.name.clone());
         let projects = self.projects.values().map(|project| project.name.clone());
@@ -605,12 +646,7 @@ impl Shared {
         for (change, _) in self.slots.values() {
             apply(&mut state, change.op.clone());
         }
-        let connectors = &state.connectors;
-        for project in state.projects.values_mut() {
-            let has = |connector: &Connector| shares(&project.group, &connector.group);
-            let its = connectors.iter().filter(|(_, connector)| has(connector));
-            project.connectors = its.map(|(id, _)| *id).collect();
-        }
+        state.share_connectors();
         state
     }
 }
@@ -651,6 +687,8 @@ fn apply(state: &mut State, op: Op) {
         Op::DeviceTag { id, tag, on } => with!(devices, id, |it| {
             if on {
                 it.tags.insert(tag);
+            } else {
+                it.tags.remove(&tag);
             }
         }),
         Op::DeviceGroup { id, group } => with!(devices, id, |it| it.group = group),
@@ -669,7 +707,7 @@ fn apply(state: &mut State, op: Op) {
         Op::Diagnostics { diagnostics } => state.diagnostics = diagnostics,
         Op::AutomaticUpdates { on } => state.no_updates = !on,
         Op::Connector { id, name, server } => {
-            let group = None;
+            let group = state.connectors.remove(&id).and_then(|it| it.group);
             let connector = Connector {
                 name,
                 server,
@@ -680,13 +718,7 @@ fn apply(state: &mut State, op: Op) {
         Op::ConnectorGone { id } => drop(state.connectors.remove(&id)),
         Op::ConnectorGroup { id, group } => with!(connectors, id, |it| it.group = group),
         Op::Project { id, name } => {
-            state.projects.insert(
-                id,
-                Project {
-                    name,
-                    ..Project::default()
-                },
-            );
+            state.projects.entry(id).or_default().name = name;
         }
         Op::ProjectGone { id } => drop(state.projects.remove(&id)),
         Op::ProjectRemote { id, remote } => with!(projects, id, |it| it.remote = remote),
@@ -696,6 +728,8 @@ fn apply(state: &mut State, op: Op) {
         Op::ProjectServer { id, name, server } => with!(projects, id, |it| {
             if let Some(server) = server {
                 it.servers.insert(name, server);
+            } else {
+                it.servers.remove(&name);
             }
         }),
         Op::Profile {
@@ -703,16 +737,18 @@ fn apply(state: &mut State, op: Op) {
             harness,
             account,
         } => {
-            let name = harness.short_name().to_owned();
-            state.profiles.insert(
-                id,
-                Profile {
-                    name,
-                    harness,
-                    account,
-                    group: None,
-                },
+            let known = state.profiles.remove(&id);
+            let (name, group) = known.map_or_else(
+                || (harness.short_name().to_owned(), None),
+                |known| (known.name, known.group),
             );
+            let profile = Profile {
+                name,
+                harness,
+                account,
+                group,
+            };
+            state.profiles.insert(id, profile);
         }
         Op::ProfileName { id, name } => with!(profiles, id, |it| it.name = name),
         Op::ProfileGone { id } => drop(state.profiles.remove(&id)),
@@ -805,6 +841,95 @@ mod tests {
             }),
             "set the MCP server board of web-app"
         );
+    }
+
+    #[test]
+    fn a_change_on_top_of_a_state_gives_what_the_gateway_will_say() {
+        let (key, own) = (DeviceKey::generate(), DeviceId::made_at(NOW));
+        let (project, connector, profile) = (
+            ProjectId::made_at(1),
+            ConnectorId::made_at(1),
+            ProfileId::made_at(1),
+        );
+        let server = McpServer::Http {
+            url: "https://example.com".into(),
+            secrets: BTreeMap::new(),
+            sign_in: false,
+        };
+        let group = || Some("Work".to_owned());
+        let device = Introduction {
+            id: own,
+            key: key.public(),
+            name: "laptop".into(),
+            kind: DeviceKind::App,
+        };
+        let named = |name: &str| Op::Project {
+            id: project,
+            name: name.into(),
+        };
+        let tag = |on| Op::DeviceTag {
+            id: own,
+            tag: "gpu".into(),
+            on,
+        };
+        let board = |server| Op::ProjectServer {
+            id: project,
+            name: "board".into(),
+            server,
+        };
+        let called = |name: &str| Op::Connector {
+            id: connector,
+            name: name.into(),
+            server: server.clone(),
+        };
+        let account = |who: &str| Op::Profile {
+            id: profile,
+            harness: Harness::ClaudeCode,
+            account: Account::ApiKey {
+                organization: Some(who.into()),
+                ends: "1234".into(),
+            },
+        };
+        let ops = [
+            Op::Device { device },
+            named("web-app"),
+            called("Linear"),
+            account("one"),
+            Op::ConnectorGroup {
+                id: connector,
+                group: group(),
+            },
+            Op::ProjectGroup {
+                id: project,
+                group: group(),
+            },
+            Op::ProfileGroup {
+                id: profile,
+                group: group(),
+            },
+            Op::ProfileName {
+                id: profile,
+                name: "Mine".into(),
+            },
+            tag(true),
+            tag(false),
+            board(Some(server.clone())),
+            board(None),
+            named("site"),
+            called("Board"),
+            account("two"),
+            Op::ConnectorGone { id: connector },
+            Op::ProjectGone { id: project },
+            Op::ProfileGone { id: profile },
+        ];
+        let mut shared = Shared::load(own, vec![]).unwrap();
+        for op in ops {
+            let mut expected = shared.state().clone();
+            expected.apply(op.clone());
+            let signed = shared.sign(op.clone(), &key, NOW);
+            shared.accept(&signed, NOW).unwrap();
+            assert_eq!(*shared.state(), expected, "after {op:?}");
+        }
     }
 
     use super::*;

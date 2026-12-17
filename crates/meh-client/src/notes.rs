@@ -94,7 +94,10 @@ fn stale(index: &Index) -> Option<Note> {
         .values()
         .filter(|worker| worker.online)
         .flat_map(|worker| &worker.stale);
-    let (thread, listed) = stale.find_map(|id| Some((*id, index.threads.get(id)?)))?;
+    let (thread, listed) = stale.find_map(|id| {
+        let listed = index.threads.get(id)?;
+        (listed.summary.archived.is_none()).then_some((*id, listed))
+    })?;
     let text = format!(
         "“{}” has changes but no pull request, and nothing new for a week.",
         listed.summary.title
@@ -227,6 +230,18 @@ mod tests {
             note.choices()[0],
             ("Keep it", vec![(thread, ThreadCommand::Keep)])
         );
+        let is_archived = |bench: &mut Bench, why| {
+            bench
+                .index
+                .threads
+                .get_mut(&thread)
+                .unwrap()
+                .summary
+                .archived = why;
+        };
+        is_archived(&mut bench, Some(Archived::ByHand));
+        assert_eq!(current(&bench.index, None, NOW), None, "it was answered");
+        is_archived(&mut bench, None);
         bench.index.workers.get_mut(&bench.worker).unwrap().online = false;
         assert_eq!(
             current(&bench.index, None, NOW),

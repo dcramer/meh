@@ -2,6 +2,7 @@ use crate::{
     look::{self, look},
     motion::{self, News, Pace},
     places::Places,
+    toasts,
     ui::{self, Holes, Weight},
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -248,12 +249,7 @@ impl Gallery {
         let lines =
             ["Pin", "Rename", "Archive"].map(|name| ui::item(name, name == "Pin", cx).child(name));
         let menu = ui::popup(cx).w(ui::MENU).children(lines);
-        let toast = div()
-            .px(px(14.))
-            .py(px(9.))
-            .rounded(px(10.))
-            .bg(look.raise_3)
-            .child("Archived");
+        let toast = toasts::card(&look).child("Copied the link");
         let toast = if self.leaving {
             motion::leave(toast, ("leaves", self.round), cx)
         } else {

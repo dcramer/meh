@@ -651,8 +651,12 @@ impl Shell {
             })
             .by_key('r'),
             Line::new("Copy link", move |shell, _, cx| {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "the menu is gone, so a toast says it"
+                )]
                 cx.write_to_clipboard(ClipboardItem::new_string(meh_client::link_to(thread)));
-                shell.toast("Copied the link", None, cx);
+                shell.done_unseen("Copied the link", cx);
             })
             .by_key('c'),
             Line::new("Open in new window", move |_, _, cx| {
@@ -701,10 +705,7 @@ impl Shell {
                     vec![],
                     "Delete thread",
                     then(move |shell, window, cx| {
-                        shell.tell(thread, ThreadCommand::Delete, cx);
-                        if shell.at == At::Thread(thread) {
-                            shell.new_thread(window, cx);
-                        }
+                        shell.put_away(thread, ThreadCommand::Delete, window, cx);
                     }),
                     window,
                     cx,
@@ -718,22 +719,14 @@ impl Shell {
     fn archive_or_ask(&mut self, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
         let index = &self.hub.read(cx).index;
         let Some(stops) = sidebar::archiving_stops(index, thread) else {
-            return self.archive(thread, cx);
+            return self.put_away(thread, ThreadCommand::Archive, window, cx);
         };
         let title = index.threads.get(&thread).map(|it| &it.summary.title);
         let title = format!("Archive “{}”?", title.map_or("", String::as_str));
-        let archive = then(move |shell, _, cx| shell.archive(thread, cx));
+        let archive = then(move |shell, window, cx| {
+            shell.put_away(thread, ThreadCommand::Archive, window, cx)
+        });
         self.confirm(title, stops, "Stop and archive", archive, window, cx);
-    }
-
-    fn archive(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
-        self.tell(thread, ThreadCommand::Archive, cx);
-        let undo = then(
-            move |shell: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
-                shell.tell(thread, ThreadCommand::Restore, cx);
-            },
-        );
-        self.toast("Archived", Some(undo), cx);
     }
 }
 

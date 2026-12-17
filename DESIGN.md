@@ -132,7 +132,8 @@ then the details. The pages are in the order you set things up: devices, profile
 
 ## Elevation & Depth
 
-No shadows. A lighter ground groups things, and a popup also gets a `line` around it.
+No shadows. A lighter ground groups things, and a popup also gets a `line` around it. A toast is `text` with `ink` on
+it, like the main button: dark by day, pale by night. What happened is on top, and why is quieter below.
 
 What you point at is always fainter than what's chosen, so two rows never look chosen. `lit` in
 [`ui.rs`](crates/meh-app/src/ui.rs) does it. In a menu, the pointer moves the choice instead. Choosing something never

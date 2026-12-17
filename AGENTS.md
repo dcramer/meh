@@ -80,6 +80,8 @@
 - What meh needs from another service, only the gateway asks for. Write a `Source` and hold it in a `Kept`, as
   `gateway/github.rs` and `gateway/prs.rs` do. Workers ask with an `Ask`, clients hear `News`.
 - Anything clickable in the app gets a name: `.named("Remove")`.
+- What someone changes shows right away: send it with `Hub::tell` or `Hub::change`. A toast is only for what
+  the screen can't show. `docs/motion.md` says where the rest goes.
 - Changing what `meh` does also changes its page in `web/site/src/content/docs/docs`.
   Building something from the roadmap takes it off `roadmap.mdx` and removes `<Status>` from its page.
 - Working notes and checklists don't go in `docs/`.
@@ -96,7 +98,7 @@
 | The first design, a record | `docs/design.md` |
 | Installers and updates, before changing either | `docs/installers.md` |
 | The iPhone app: its design, and how agents build and check it | `docs/ios.md` |
-| Animation and tone | `docs/motion.md` |
+| Animation, toasts and tone | `docs/motion.md` |
 | Traces and logs | `docs/telemetry.md` |
 | API | `web/site/src/content/docs/docs/api.mdx` |
 

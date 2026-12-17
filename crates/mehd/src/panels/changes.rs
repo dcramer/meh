@@ -56,16 +56,13 @@ impl Panel for Changes {
             if let Action::Diff { path } = &action {
                 return diff(&context, path).await.map(show);
             }
-            let toast = Some(perform(&context, action).await?);
-            Ok(Shown {
-                view: overview(&context).await?,
-                toast,
-            })
+            perform(&context, action).await?;
+            overview(&context).await.map(show)
         })
     }
 }
 
-async fn perform(context: &Context<'_>, action: Action) -> Result<String, String> {
+async fn perform(context: &Context<'_>, action: Action) -> Result<(), String> {
     let Context {
         desk,
         thread,
@@ -78,28 +75,23 @@ async fn perform(context: &Context<'_>, action: Action) -> Result<String, String
             .await
             .map_err(say)
     };
-    Ok(match action {
+    match action {
         Action::Diff { .. } => unreachable!("only looks"),
         Action::Open => {
             tell("Commit what's left, then open a pull request with meh's pr_open tool.".into())
                 .await?;
-            "Asked for a pull request".to_owned()
         }
         Action::Ready => {
             desk.change_pr(thread, PrChange::Ready).await?;
-            "Marked ready for review".to_owned()
         }
         Action::Approve => {
-            let pr = desk.change_pr(thread, PrChange::Approve).await?;
-            format!("Approved #{}", pr.number)
+            desk.change_pr(thread, PrChange::Approve).await?;
         }
         Action::Merge => {
             desk.change_pr(thread, PrChange::Merge).await?;
-            "Merged".to_owned()
         }
         Action::Reply { text } => {
             desk.change_pr(thread, PrChange::Comment { text }).await?;
-            "Commented".to_owned()
         }
         Action::Fix { comment } => {
             let pr = desk
@@ -107,7 +99,6 @@ async fn perform(context: &Context<'_>, action: Action) -> Result<String, String
                 .ok_or("this thread has no pull request")?;
             let found = pr.comments.iter().find(|c| c.id == comment);
             tell(fix(found.ok_or("that comment is gone")?)).await?;
-            "Sent to the agent".to_owned()
         }
         Action::FixChecks => {
             let pr = desk
@@ -131,9 +122,9 @@ async fn perform(context: &Context<'_>, action: Action) -> Result<String, String
                 list.collect::<Vec<_>>().join("\n")
             ))
             .await?;
-            "Sent to the agent".to_owned()
         }
-    })
+    }
+    Ok(())
 }
 
 fn fix(comment: &Comment) -> String {

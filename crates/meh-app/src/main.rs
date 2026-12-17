@@ -34,6 +34,7 @@ mod shell;
 mod sidebar;
 mod terminal;
 mod tips;
+mod toasts;
 mod tunnel;
 mod ui;
 mod updates;

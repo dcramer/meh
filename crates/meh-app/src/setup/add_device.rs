@@ -309,12 +309,7 @@ impl Shell {
                     return;
                 }
                 match accepted {
-                    Ok(()) => {
-                        if let Some(setup) = &mut shell.setup {
-                            setup.waiting = false;
-                        }
-                        shell.toast("Code accepted. It joins in a moment.", None, cx);
-                    }
+                    Ok(()) => {}
                     Err(error) => shell.setup_failed(error, cx),
                 }
             },
@@ -449,19 +444,18 @@ impl Shell {
             return;
         }
         for added in &self.adding {
-            let name = self.name_of_added(added, cx);
-            let words = match (&added.stands, added.was) {
-                (Stands::Failed(why), None) => format!("Couldn't add {name}. {why}"),
-                (Stands::Failed(why), Some(_)) => format!("Couldn't start {name}. {why}"),
-                _ => continue,
+            let Stands::Failed(why) = &added.stands else {
+                continue;
             };
-            return self.toast(words, None, cx);
+            let (name, why) = (self.name_of_added(added, cx), why.clone());
+            let did = if added.was.is_some() { "start" } else { "add" };
+            return self.failed(format!("Couldn't {did} {name}"), &why, cx);
         }
         let is_new = |added: &&Added| added.was.is_none();
         let new = self.adding.iter().filter(is_new);
         let names: Vec<_> = new.map(|it| self.name_of_added(it, cx)).collect();
         if !names.is_empty() {
-            self.toast(format!("{} added", words::all(&names)), None, cx);
+            self.done_unseen(format!("{} added", words::all(&names)), cx);
         }
     }
 
@@ -766,7 +760,7 @@ impl Shell {
         let accept = ui::button("accept", "Let it in", Weight::Plain, cx)
             .when(setup.waiting, |button| button.opacity(0.5))
             .children(names::off(setup.waiting))
-            .children(working(setup.waiting, cx))
+            .children(working(setup.waiting, Weight::Plain, cx))
             .on_click(cx.listener(|shell, _, window, cx| shell.setup_next(window, cx)));
         let command = self.view_button("new-command", "New command", || View::Command, cx);
         let rows = [
@@ -1129,8 +1123,6 @@ impl Shell {
             self.composer.start.on = Some(Where::Computer { id: worker });
             self.ask_for_models(window, cx);
         }
-        let name = self.hub.read(cx).device_name(worker);
-        self.toast(format!("{name} added"), None, cx);
     }
 }
 

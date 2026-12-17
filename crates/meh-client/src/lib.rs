@@ -2,6 +2,7 @@ pub mod browser;
 pub mod builds;
 pub mod carried;
 pub mod catching_up;
+pub mod changes;
 pub mod compose;
 pub mod connectors;
 pub mod devices;

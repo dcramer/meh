@@ -337,7 +337,12 @@ impl Updates {
             }
             let program = match &sent {
                 Some(sent) => Ok(sent.path().to_owned()),
-                None => self.get(version, home).await,
+                None => {
+                    if *self.now.borrow() {
+                        say(None, None);
+                    }
+                    self.get(version, home).await
+                }
             };
             match program {
                 Ok(program) => {
