@@ -1316,6 +1316,10 @@ impl Shell {
             (_, Some(Waiting::Gone)) => "This thread was deleted.".into(),
             _ => String::new(),
         };
+        let is_away = matches!(page.map(|page| page.waiting), Some(Waiting::Offline));
+        let way_back = listed
+            .filter(|_| is_away && self.page_failed.is_none())
+            .map(|listed| self.way_back(listed.worker, cx));
         div()
             .size_full()
             .flex()
@@ -1327,7 +1331,12 @@ impl Shell {
                     .max_w(px(748.))
                     .px(px(24.))
                     .pt(px(28.))
-                    .child(div().text_color(look.quiet).text_size(px(13.)).child(words)),
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(12.))
+                    .child(div().text_color(look.quiet).text_size(px(13.)).child(words))
+                    .children(way_back),
             )
             .into_any_element()
     }

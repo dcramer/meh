@@ -4,6 +4,7 @@ use crate::{
     setup::{
         Setup, Step,
         add_device::{Failed, LATE_WORDS, Next, View, steps},
+        online,
     },
     shell::{At, Shell},
     ui::{self, Weight, mono, sentence, text, trouble_line},
@@ -170,14 +171,13 @@ impl Shell {
                 }
                 match new {
                     Ok(new) => {
-                        let devices = shell.hub.read(cx).index.state.devices.keys();
                         let goal = Goal::Join {
                             to: Joining {
                                 gateway,
                                 code: new.code,
                                 addresses: new.addresses,
                             },
-                            ours: devices.copied().collect(),
+                            online: online(shell.hub.read(cx)).into_iter().collect(),
                             leaves,
                         };
                         shell.reach_for(host, goal, window, cx);

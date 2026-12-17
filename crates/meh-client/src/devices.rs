@@ -392,6 +392,25 @@ pub fn was_here_before(index: &Index, new: DeviceId) -> Option<DeviceId> {
     index.state.devices.keys().find(is_it).copied()
 }
 
+pub fn system_on(index: &Index, device: DeviceId, pc: &str) -> Option<String> {
+    let wsl = index.workers.get(&device)?.wsl.as_ref()?;
+    let is_it = wsl.pc.eq_ignore_ascii_case(pc);
+    is_it.then(|| wsl.system.clone())
+}
+
+pub fn is_online(index: &Index, device: DeviceId) -> bool {
+    let info = index.workers.get(&device);
+    info.is_some_and(|info| info.online)
+}
+
+pub fn host_of(index: &Index, device: DeviceId) -> Option<String> {
+    let info = index.workers.get(&device);
+    if let Some(wsl) = info.and_then(|info| info.wsl.as_ref()) {
+        return Some(wsl.pc.clone());
+    }
+    Some(index.state.devices.get(&device)?.name.clone())
+}
+
 pub fn is_shut_in(index: &Index, gateway: DeviceId) -> bool {
     let wsl = index.workers.get(&gateway).and_then(|it| it.wsl.as_ref());
     wsl.is_some_and(|wsl| wsl.is_shut_in)
@@ -671,7 +690,14 @@ mod tests {
                 is_shut_in,
             })
         };
+        let first_host = host_of(&bench.index, first);
+        assert_ne!(first_host.as_deref(), Some("desk"));
+        assert_eq!(system_on(&bench.index, first, "desk"), None);
         bench.at(first).wsl = on("desk", true);
+        assert_eq!(host_of(&bench.index, first).as_deref(), Some("desk"));
+        let as_windows_says_it = system_on(&bench.index, first, "DESK");
+        assert_eq!(as_windows_says_it.as_deref(), Some("Ubuntu"));
+        assert_eq!(system_on(&bench.index, first, "office"), None);
         assert_eq!(by_pc(&bench.index, &ids), ids.map(Home::Device));
         assert_eq!(cut_off_by(&bench.index, first), [second]);
         assert!(cut_off_by(&bench.index, second).is_empty());
