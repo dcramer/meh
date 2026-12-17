@@ -3,9 +3,11 @@ title: App
 description: A window on your threads. Everything it shows lives somewhere else.
 ---
 
-import Seq from "../../../drawings/Seq.astro";
+import Plate from "../../../drawings/Plate.astro";
 import Source from "../../../drawings/Source.astro";
 import Window from "../../../drawings/Window.astro";
+
+<Plate name="window" alt="A moon looks in through a window." />
 
 The app shows threads and sends what you type. Have as many as you like: they all show the same.
 
@@ -31,18 +33,8 @@ It goes to the app you used last, and is gone once you've answered anywhere.
 
 ## Staying up to date
 
-<Seq
-  actors={["App", "Gateway"]}
-  steps={[
-    { from: "App", to: "Gateway", say: "What's there?" },
-    { from: "Gateway", to: "App", say: "Every thread's title and state, and the settings" },
-    { from: "Gateway", to: "App", say: "Each change, as it happens" },
-    { later: "You open a thread" },
-    { from: "App", to: "Gateway", say: "Its events after number 214" },
-    { from: "Gateway", to: "App", say: "215, 216, and each new one" },
-  ]}
-  caption="After a break it asks again in the same way, so nothing is missing."
-/>
+When it connects, the app gets every thread's title and state, and the settings. Then it gets each change as it
+happens, and the events of the thread you have open. After a break it asks for what it missed.
 
 The app itself keeps only drafts, how its window looks, and its own key to the gateway. So a lost laptop loses
 no work, but [remove it](/docs/pairing/#removing-a-device) right away: its key can do all you can.

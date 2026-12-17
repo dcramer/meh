@@ -3,20 +3,13 @@ title: Shared settings
 description: Change a project, profile or device in one app, and it's changed everywhere.
 ---
 
-import Seq from "../../../drawings/Seq.astro";
+import Plate from "../../../drawings/Plate.astro";
 import Source from "../../../drawings/Source.astro";
 
-The [gateway](/docs/gateway/) keeps your projects, profiles and devices, and passes each change on.
+<Plate name="gears" alt="Three gears turn each other. The big one has a sun's face, the others have planets in them." />
 
-<Seq
-  actors={["An app", "Gateway", "All others"]}
-  steps={[
-    { at: "An app", do: "Rename api to backend" },
-    { from: "An app", to: "Gateway", say: "The new name, signed" },
-    { at: "Gateway", do: "Is it the newest?" },
-    { from: "Gateway", to: "All others", say: "The new settings" },
-  ]}
-/>
+The [gateway](/docs/gateway/) keeps your projects, profiles and devices, and passes each change on. Turn one, and
+all of them turn.
 
 How an app looks, and what it notifies you about, stays with that app.
 

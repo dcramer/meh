@@ -3,21 +3,20 @@ title: The gateway's API
 description: Everything an app can ask of a gateway, for writing your own client.
 ---
 
-import Seq from "../../../drawings/Seq.astro";
+import Plate from "../../../drawings/Plate.astro";
+
+<Plate name="letter" alt="A letter in flight. Its seal has a face." />
 
 This is what the desktop app uses to talk to a [gateway](/docs/gateway/), and what your own client can
 use too.
 
-<Seq
-  actors={["Your client", "Gateway"]}
-  steps={[
-    { from: "Your client", to: "Gateway", say: "<code>/v1/pair</code>, once" },
-    { from: "Your client", to: "Gateway", say: "<code>/v1/token</code>, every 10 minutes" },
-    { from: "Gateway", to: "Your client", say: "<code>/v1/news</code>: everything, then each change" },
-    { from: "Gateway", to: "Your client", say: "<code>/v1/threads/…/events</code>: one thread, as it happens" },
-    { from: "Your client", to: "Gateway", say: "<code>/v1/threads/…</code>: send, answer, stop" },
-  ]}
-/>
+| | |
+| --- | --- |
+| `/v1/pair` | Once, to be let in |
+| `/v1/token` | Every 10 minutes, for a new pass |
+| `/v1/news` | Everything, then each change |
+| `/v1/threads/…/events` | One thread, as it happens |
+| `/v1/threads/…` | To send, answer or stop |
 
 The types are in [`api.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-link/src/api.rs)
 and [`meh-proto`](https://github.com/dcramer/meh/tree/main/crates/meh-proto). Where this page and

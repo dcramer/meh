@@ -4,8 +4,8 @@ description: Answer an agent from wherever you are.
 ---
 
 import Plate from "../../../drawings/Plate.astro";
-import Seq from "../../../drawings/Seq.astro";
 import Status from "../../../drawings/Status.astro";
+import Steps from "../../../drawings/Steps.astro";
 
 <Status is="planned" />
 
@@ -28,14 +28,12 @@ anywhere, and it's gone everywhere.
 Android can be woken by your gateway, through [UnifiedPush](https://unifiedpush.org). An iPhone can only be woken by
 Apple, and Apple only listens to the app's maker.
 
-<Seq
-  actors={["Gateway", "Our relay", "Apple", "iPhone"]}
+<Steps
   steps={[
-    { at: "Gateway", do: "Encrypts it for your phone" },
-    { from: "Gateway", to: "Our relay", say: "Something nobody can read" },
-    { from: "Our relay", to: "Apple", say: "The same" },
-    { from: "Apple", to: "iPhone", say: "The same" },
-    { at: "iPhone", do: "“Commit the query data?”" },
+    ["Your gateway", "Encrypts it for your phone"],
+    ["Our relay", "Can't read it, and passes it on"],
+    ["Apple", "Can't read it, and passes it on"],
+    ["Your iPhone", "“Commit the query data?”"],
   ]}
 />
 

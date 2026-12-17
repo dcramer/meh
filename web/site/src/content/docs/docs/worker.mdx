@@ -3,15 +3,18 @@ title: Worker
 description: A device that runs threads. It owns their conversations, folders and agents.
 ---
 
-import Seq from "../../../drawings/Seq.astro";
+import Plate from "../../../drawings/Plate.astro";
 import Source from "../../../drawings/Source.astro";
 import Steps from "../../../drawings/Steps.astro";
-import Worker from "../../../drawings/Worker.astro";
+
+<Plate
+  name="giant"
+  alt="A big planet with rings. Three moons go round it: one is busy, one looks at you and one sleeps."
+  caption="Three threads: one works, one waits for you, one rests. Each has a log, a folder and an agent of its own."
+/>
 
 Every device with [mehd](/docs/mehd/) is a worker, the gateway included. A thread stays on the worker it
 started on, because that's where its files are.
-
-<Worker />
 
 ## From a message to a turn
 
@@ -38,17 +41,10 @@ as it has cores, from 4 to 16. A thread that's waiting for you gives up its plac
 
 ## Catching up
 
-Each time a worker connects, both sides tell each other everything. So a break of a second and a break of a week
+Each time a worker connects, both sides tell each other everything: the gateway its settings and the keys it lends,
+the worker its tags, checkouts, sign-ins and the state of every thread. So a break of a second and a break of a week
 are handled the same way.
 
-<Seq
-  actors={["Gateway", "Worker"]}
-  steps={[
-    { from: "Gateway", to: "Worker", say: "Shared settings, and the keys it may borrow" },
-    { from: "Worker", to: "Gateway", say: "Its tags, checkouts and sign-ins" },
-    { from: "Worker", to: "Gateway", say: "The state of every thread" },
-  ]}
-  caption="A thread's events aren't in there. They go up only while an app has it open."
-/>
+A thread's events aren't in there. They go up only while an app has it open.
 
 <Source files={["crates/mehd/src/worker.rs", "crates/mehd/src/link.rs"]} />

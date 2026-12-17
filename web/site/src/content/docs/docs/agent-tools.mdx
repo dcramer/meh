@@ -4,8 +4,8 @@ description: What an agent can ask of meh. To ask you something, to wait, and to
 ---
 
 import Plate from "../../../drawings/Plate.astro";
-import Seq from "../../../drawings/Seq.astro";
 import Source from "../../../drawings/Source.astro";
+import Steps from "../../../drawings/Steps.astro";
 
 Every agent gets the same tools, over MCP. [The `meh` command](/docs/command/) is for people.
 
@@ -51,14 +51,12 @@ ends its turn, and the worker wakes it.
 
 A thread that another thread starts is a **subthread**.
 
-<Seq
-  actors={["Thread", "Worker", "Subthread"]}
+<Steps
   steps={[
-    { at: "Thread", do: "Commits its work" },
-    { from: "Thread", to: "Worker", say: "<code>thread_start</code>" },
-    { from: "Worker", to: "Subthread", say: "A worktree from that commit, and the task" },
-    { at: "Subthread", do: "Works on its own" },
-    { from: "Subthread", to: "Thread", say: "“Finished: added 2 tests”" },
+    ["Commits", "The thread, so its work can be shared"],
+    ["Hands on", "It calls <code>thread_start</code> with the task"],
+    ["Works", "The subthread, in a worktree from that commit"],
+    ["Reports", "“Finished: added 2 tests”"],
   ]}
   caption="It can run on another worker, such as one with a GPU. Its commits come back as a branch."
 />

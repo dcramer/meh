@@ -4,8 +4,10 @@ description: A profile is an agent and the account that pays for it.
 ---
 
 import Kept from "../../../drawings/Kept.astro";
-import Seq from "../../../drawings/Seq.astro";
+import Plate from "../../../drawings/Plate.astro";
 import Source from "../../../drawings/Source.astro";
+
+<Plate name="coins" alt="A moon looks at two piles of coins, and at one coin with a face on it." />
 
 “Claude, with your work account” is a profile. Each thread uses one from start to end, and only that account
 pays for it.
@@ -32,17 +34,8 @@ keeps the sign-in, and meh never reads it.
 A worker is only lent the keys it can use. An app never gets one back: it shows an API key's last four
 characters.
 
-With ChatGPT, the sign-in itself never leaves the gateway:
-
-<Seq
-  actors={["OpenAI", "Gateway", "Worker"]}
-  steps={[
-    { from: "Gateway", to: "OpenAI", say: "Renews your sign-in" },
-    { from: "OpenAI", to: "Gateway", say: "A pass for one hour" },
-    { from: "Gateway", to: "Worker", say: "Lends the pass" },
-    { at: "Worker", do: "Runs Codex" },
-  ]}
-/>
+With ChatGPT, the sign-in itself never leaves the gateway. It gets a pass for one hour from OpenAI, and lends that to
+the worker.
 
 Remove a profile and meh deletes its key, or signs out of ChatGPT. A sign-in kept on a device can only be
 signed out there, so the app shows you the command.

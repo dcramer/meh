@@ -1,6 +1,6 @@
 ---
 import Glyph from "./Glyph.astro";
-const glyphs = { App: "star", "An app": "star", Gateway: "sun", "Old gateway": "sun", "New gateway": "sun", Worker: "planet", "Every worker": "planet", Agent: "moon", Thread: "moon", Subthread: "moon" };
+const glyphs = { App: "star", Gateway: "sun", Worker: "planet", Agent: "moon" };
 const { actors, steps, caption } = Astro.props;
 const place = (name) => {
   const at = actors.indexOf(name);

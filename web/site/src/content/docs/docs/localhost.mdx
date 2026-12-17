@@ -3,30 +3,22 @@ title: Localhost links
 description: An agent says it's up at localhost:5173. On your laptop, that's the wrong computer.
 ---
 
-import Seq from "../../../drawings/Seq.astro";
+import Plate from "../../../drawings/Plate.astro";
 import Status from "../../../drawings/Status.astro";
 
 <Status is="undecided">Preview shows most pages today. Ones that use WebSockets, such as a dev server's live reload,
 don't fully work.</Status>
+
+<Plate name="cans" alt="Two planets that talk through two tins and a string." />
 
 Preview fetches a page through the gateway, one request at a time, and shows it at an address of its own. A page that
 expects to be at `localhost:5173` can tell.
 
 ## The idea
 
-Make the link true. The app opens the same port on your laptop and passes everything through.
-
-<Seq
-  actors={["Browser", "App", "Gateway", "Dev server"]}
-  steps={[
-    { at: "App", do: "Sees the link, opens port 5173" },
-    { from: "Browser", to: "App", say: "localhost:5173" },
-    { from: "App", to: "Gateway", say: "Passes it on" },
-    { from: "Gateway", to: "Dev server", say: "Passes it on" },
-    { from: "Dev server", to: "Browser", say: "The page, live reload and all" },
-  ]}
-  caption="Only programs on your laptop can use the port, and it closes with the server."
-/>
+Make the link true. The app opens the same port on your laptop and passes everything through
+the gateway to the dev server: pages, live reload and all. Only programs on your laptop can use the port, and it
+closes with the server.
 
 ## Not decided
 

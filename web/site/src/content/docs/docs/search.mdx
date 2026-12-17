@@ -3,21 +3,22 @@ title: Search
 description: Find what was said and done, in any thread on any device.
 ---
 
-import Seq from "../../../drawings/Seq.astro";
+import Plate from "../../../drawings/Plate.astro";
 import Status from "../../../drawings/Status.astro";
+import Steps from "../../../drawings/Steps.astro";
 
 <Status is="planned">Today you can jump to a thread by its title.</Status>
 
+<Plate name="glass" alt="A sky full of small stars. Under a magnifying glass, one of them has a face." />
+
 Conversations stay on their workers, so that's where they're searched. Nothing is copied to the gateway.
 
-<Seq
-  actors={["App", "Gateway", "Every worker"]}
+<Steps
   steps={[
-    { from: "App", to: "Gateway", say: "“refresh token”" },
-    { from: "Gateway", to: "Every worker", say: "Who has this?" },
-    { at: "Every worker", do: "Looks in its own index" },
-    { from: "Every worker", to: "Gateway", say: "Threads, and the line it's in" },
-    { from: "Gateway", to: "App", say: "All of them, as they come in" },
+    ["You ask", "“refresh token”"],
+    ["It's passed on", "By the gateway, to every worker"],
+    ["Each one looks", "In an index of its own"],
+    ["You see them", "Threads and the line it's in, as they come in"],
   ]}
   caption="A device that's off can't answer, and the results say so."
 />

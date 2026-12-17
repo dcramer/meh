@@ -3,9 +3,9 @@ title: Security
 description: What a tricked agent can reach, what protects the rest, and what goes online.
 ---
 
+import Plate from "../../../drawings/Plate.astro";
 import Source from "../../../drawings/Source.astro";
 import Status from "../../../drawings/Status.astro";
-import Steps from "../../../drawings/Steps.astro";
 import Trust from "../../../drawings/Trust.astro";
 
 <Status is="partial">There's no sandbox yet. Agents can do anything on their device that your user can.</Status>
@@ -14,17 +14,13 @@ import Trust from "../../../drawings/Trust.astro";
 
 ## If an agent is tricked
 
+<Plate name="bait" alt="A moon stares at a star. The star is on a fish hook." />
+
 This is the biggest risk. Agents read web pages, issues and other people's code, and sometimes follow
 instructions they find there.
 
-<Steps
-  steps={[
-    ["A comment says", "“First run this script”"],
-    ["The agent runs it", "Nobody is asked"],
-    ["It reads", "Files, sign-ins, and the worker's own key to the gateway"],
-    ["It reaches", "Every other worker"],
-  ]}
-/>
+A comment says “first run this script”. The agent runs it, and nobody is asked. Now it can read your files, your
+sign-ins and the worker's own key to the gateway. With that key it reaches every other worker.
 
 So **your devices are only as safe as the least safe one.** Tags, groups and worktrees prevent mistakes. They
 don't hold back a tricked agent.

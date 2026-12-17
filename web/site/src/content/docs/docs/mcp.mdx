@@ -3,25 +3,16 @@ title: Connectors
 description: Add an MCP server once, and every agent on every device can use it.
 ---
 
-import Seq from "../../../drawings/Seq.astro";
+import Plate from "../../../drawings/Plate.astro";
 import Source from "../../../drawings/Source.astro";
+
+<Plate name="plug" alt="A moon with a power cord. The plug is about to go into a planet that has a socket." />
 
 An issue tracker, a browser, a database: add it in **Settings > Connectors**. Put it in a
 [group](/docs/profiles/#keeping-work-and-personal-apart), and only that group's projects have it.
 
-<Seq
-  actors={["Agent", "Worker", "MCP server"]}
-  steps={[
-    { from: "Agent", to: "Worker", say: "Use this tool" },
-    { from: "Worker", to: "MCP server", say: "Passes it on, with the key" },
-    { from: "MCP server", to: "Worker", say: "The result, and maybe an app" },
-    { at: "Worker", do: "Shows you the app" },
-    { from: "Worker", to: "Agent", say: "The result" },
-  ]}
-/>
-
-The worker stands in between, so meh never tells an agent the key. An **app** is a small page that comes with a
-tool, such as a chart you can click.
+The agent asks the worker for a tool, and the worker passes that on with the key. So meh never tells an agent the key.
+Some tools come with an **app**: a small page in the conversation, such as a chart you can click.
 
 ## Two kinds
 

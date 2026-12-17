@@ -1,5 +1,10 @@
-import { ball, engraver } from "../face.js";
+import { ball, engraver, plain } from "../face.js";
+import { agents } from "./agents.js";
+import { devices } from "./devices.js";
 import { pen } from "./pen.js";
+import { programs } from "./programs.js";
+import { threads } from "./threads.js";
+import { tools } from "./tools.js";
 
 const GROUND = "var(--band)";
 const INK = "var(--on-band)";
@@ -15,14 +20,10 @@ const pitted = (u, v) => {
   }, ball(u, v));
 };
 
+const surfaces = { smooth, banded, pitted, face: plain };
+
 function plate(isLit, paint) {
-  const c = pen();
-  const line = (points, width = 1.3) => {
-    c.beginPath();
-    points.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
-    [c.strokeStyle, c.lineWidth] = [INK, width];
-    c.stroke();
-  };
+  const c = pen(GROUND);
   const arc = (x, y, rx, ry, from = 0, to = TURN, width = 1.3) => {
     c.beginPath();
     c.ellipse(x, y, rx, ry, from, to);
@@ -36,7 +37,8 @@ function plate(isLit, paint) {
     c.fillStyle = colour;
     c.fill();
   };
-  const body = (kind, x, y, r, { lids, gaze = [0, 0.01], ...options } = {}) => {
+  const body = (kind, x, y, r, { lids, gaze = [0, 0.01], on, ...options } = {}) => {
+    if (on) options.surface = surfaces[on];
     const engraved = engraver(c, { kind, ground: GROUND, ink: INK, isLit, fine: r < 20 ? 2.4 : r < 40 ? 2.8 : 3.1, step: 3, ...options });
     engraved.measure(r);
     if (lids !== undefined) {
@@ -46,7 +48,8 @@ function plate(isLit, paint) {
     engraved.face(x, y);
   };
   const star = (x, y, size) => engraver(c, { kind: "moon", ground: GROUND, ink: INK }).star(x, y, size);
-  paint({ c, line, arc, shape, body, star });
+  const stars = (...all) => all.forEach(([x, y, size]) => star(x, y, size));
+  paint({ c, arc, shape, body, star, stars, ...tools(c, { isLit, ground: GROUND, ink: INK }) });
   return c.svg();
 }
 
@@ -54,6 +57,11 @@ const along = (x, y, rx, ry, turn) => [x + Math.cos(turn * TURN) * rx, y + Math.
 const ASLEEP = -1.5;
 
 export const scenes = {
+  ...threads,
+  ...agents,
+  ...devices,
+  ...programs,
+
   orrery: {
     size: [720, 420],
     paint({ arc, body, star }) {
@@ -202,3 +210,9 @@ export const scenes = {
 };
 
 export const engrave = (name, isLit) => plate(isLit, scenes[name].paint);
+
+export const waxing = (part, isLit) =>
+  plate(isLit, ({ body }) => {
+    const turn = (1 - part) * 0.62 * Math.PI;
+    body("moon", 32, 32, 30, { light: [Math.sin(turn) - 0.3 * part, -0.12 - 0.18 * part, Math.cos(turn)], lids: 0.1, fine: 2.2, step: 2.5 });
+  });

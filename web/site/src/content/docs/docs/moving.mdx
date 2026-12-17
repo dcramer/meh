@@ -3,8 +3,11 @@ title: Changing gateways
 description: How to move the gateway, switch to another one, or go on without one that's gone.
 ---
 
-import Seq from "../../../drawings/Seq.astro";
+import Plate from "../../../drawings/Plate.astro";
 import Source from "../../../drawings/Source.astro";
+import Steps from "../../../drawings/Steps.astro";
+
+<Plate name="cart" alt="A sun with a bored face is carted off in a wheelbarrow." />
 
 | You want | Your settings and keys | Your threads |
 | --- | --- | --- |
@@ -17,15 +20,13 @@ import Source from "../../../drawings/Source.astro";
 In **Settings > Devices**, open the device that should take over and choose **Make it the gateway…**. Both
 have to be on, with no thread running.
 
-<Seq
-  actors={["Old gateway", "New gateway", "Everyone else"]}
+<Steps
   steps={[
-    { from: "Old gateway", to: "New gateway", say: "Can I reach you?" },
-    { at: "Old gateway", do: "Stops taking changes" },
-    { from: "Old gateway", to: "New gateway", say: "Everything it keeps" },
-    { from: "New gateway", to: "Old gateway", say: "“I'm the gateway now”" },
-    { at: "Old gateway", do: "Becomes a worker" },
-    { from: "Old gateway", to: "Everyone else", say: "“It moved. Go there”, for 30 days" },
+    ["Asks", "Can the old one reach the new one?"],
+    ["Stops", "It takes no more changes"],
+    ["Hands over", "Everything it keeps"],
+    ["Steps down", "The new one answers, and the old one becomes a worker"],
+    ["Points the way", "For 30 days, to anyone who still asks it"],
   ]}
   caption="If anything fails before the new one answers, nothing has changed."
 />

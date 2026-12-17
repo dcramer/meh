@@ -3,24 +3,21 @@ title: Pull requests
 description: The agent opens one, and meh watches it until it's merged.
 ---
 
-import Seq from "../../../drawings/Seq.astro";
+import Plate from "../../../drawings/Plate.astro";
 import Source from "../../../drawings/Source.astro";
+import Steps from "../../../drawings/Steps.astro";
+
+<Plate name="pulley" alt="A moon hangs from a rope over a pulley. The other end has a handle, for you to pull." />
 
 A thread has at most one open pull request.
 
-<Seq
-  actors={["Agent", "Worker", "GitHub"]}
+<Steps
   steps={[
-    { from: "Agent", to: "Worker", say: "<code>pr_open</code>" },
-    { from: "Worker", to: "GitHub", say: "Pushes, and opens a draft" },
-    { from: "Worker", to: "GitHub", say: "“Any news?” Every minute" },
-    { from: "GitHub", to: "Worker", say: "A check failed" },
-    { from: "Worker", to: "Agent", say: "Wakes it, with what failed" },
-    { from: "Agent", to: "Worker", say: "<code>pr_open</code> again" },
-    { from: "Worker", to: "GitHub", say: "Pushes the fix" },
-    { later: "You merge it" },
-    { from: "GitHub", to: "Worker", say: "Merged" },
-    { at: "Worker", do: "Archives the thread an hour later" },
+    ["Opened", "The agent calls <code>pr_open</code>, for a draft"],
+    ["Watched", "meh looks for news every minute"],
+    ["Fixed", "A check fails, and wakes the agent"],
+    ["Merged", "By you"],
+    ["Archived", "The thread, an hour later"],
   ]}
 />
 

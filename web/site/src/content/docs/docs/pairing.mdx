@@ -3,19 +3,20 @@ title: Pairing
 description: How a new app or device is let in with six characters, and cut off again.
 ---
 
-import Seq from "../../../drawings/Seq.astro";
+import Plate from "../../../drawings/Plate.astro";
 import Source from "../../../drawings/Source.astro";
+import Steps from "../../../drawings/Steps.astro";
+
+<Plate name="key" alt="A key with a sun for a handle, in front of a planet with a keyhole." />
 
 Nothing connects to your [gateway](/docs/gateway/) until you pair it, with a code from the gateway.
 
-<Seq
-  actors={["You", "New device", "Gateway"]}
+<Steps
   steps={[
-    { from: "Gateway", to: "You", say: "A code: <code>K7Q4M2</code>" },
-    { from: "You", to: "New device", say: "Type it, or paste the link" },
-    { from: "New device", to: "Gateway", say: "Proves it knows the code, and shows its key" },
-    { from: "Gateway", to: "New device", say: "Proves it too, and shows its own" },
-    { later: "From now on they know each other by their keys" },
+    ["A code", "The gateway shows <code>K7Q4M2</code>"],
+    ["You pass it on", "Type it on the new device, or paste the link"],
+    ["Both prove it", "They know the code, without sending it"],
+    ["Both remember", "From now on they know each other by their keys"],
   ]}
 />
 

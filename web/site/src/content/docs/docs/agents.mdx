@@ -3,14 +3,28 @@ title: Agents
 description: meh runs the real Claude Code, Codex and Antigravity. Here's how, and what it changes about them.
 ---
 
-import Agents from "../../../drawings/Agents.astro";
+import Plate from "../../../drawings/Plate.astro";
 import Source from "../../../drawings/Source.astro";
 import Status from "../../../drawings/Status.astro";
 
-meh runs the agents just as their makers publish them. An **adapter** starts each one and turns what it says
-into events.
+<Plate
+  name="three"
+  alt="Three moons with three different faces. One looks right, one looks bored and one is wide awake."
+  labels={[
+    [150, 254, "Claude Code"],
+    [360, 254, "Codex"],
+    [570, 254, "Antigravity"],
+  ]}
+/>
 
-<Agents />
+meh runs the agents just as their makers publish them, with one process per thread. An **adapter** starts each one and
+turns what it says into events. Past that point, nothing in meh needs to know which agent it is.
+
+| | Its adapter uses |
+| --- | --- |
+| **Claude Code** | The Agent SDK |
+| **Codex** | `codex app-server` |
+| **Antigravity** | `agy acp` |
 
 ## Two records of one conversation
 

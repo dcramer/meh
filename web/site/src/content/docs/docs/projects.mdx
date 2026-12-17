@@ -3,18 +3,12 @@ title: Projects
 description: A git repository and its settings. Set it up once, and every worker can use it.
 ---
 
-import Fan from "../../../drawings/Fan.astro";
+import Plate from "../../../drawings/Plate.astro";
 import Source from "../../../drawings/Source.astro";
 
-<Fan
-  from={["api", "Settings, on the gateway<br><code>github.com/acme/api</code>"]}
-  to={[
-    ["atlas", "Uses your checkout in <code>~/src/api</code>"],
-    ["forge", "Cloned it for its first thread"],
-    ["build-02", "Doesn't have it yet"],
-  ]}
-  caption="A checkout belongs to a project if both have the same remote."
-/>
+<Plate name="book" alt="An open book. Three planets float above it, and all of them can read it." />
+
+The settings are on the [gateway](/docs/gateway/), and any checkout with the same remote belongs to the project.
 
 The code never goes through the gateway. Each worker clones it with its own access. A repository without a
 remote only works on the device it's on.

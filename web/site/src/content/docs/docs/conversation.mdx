@@ -3,9 +3,17 @@ title: Conversation
 description: You read what the agent tells you, asks you and made for you. The work is one click away.
 ---
 
-import Seq from "../../../drawings/Seq.astro";
+import Plate from "../../../drawings/Plate.astro";
 import Source from "../../../drawings/Source.astro";
 import Thread from "../../../drawings/Thread.astro";
+
+<Plate
+  name="scroll"
+  alt="A moon that says something, on a scroll that unrolls from its mouth."
+  labels={[
+    [470, 132, "Done. I have one question.", null, "paper"],
+  ]}
+/>
 
 <Thread name="finished" alt="A finished thread. Your message on the right, a line that says how long the agent worked, its answer, an app with a small chart, and buttons for the file it changed, a draft pull request and a subthread." />
 
@@ -42,17 +50,8 @@ apps are locked in a frame of their own:
 | Use its own server's tools | Use another server's |
 | Send a message as you, once you click | Send a form, or open a frame |
 
-What an app says about itself isn't believed either:
-
-<Seq
-  actors={["MCP app", "Conversation", "Worker", "Its server"]}
-  steps={[
-    { from: "MCP app", to: "Conversation", say: "Use the tool <code>refresh</code>" },
-    { from: "Conversation", to: "Worker", say: "The app in event 88 asks this" },
-    { at: "Worker", do: "Looks up in the log whose app that is" },
-    { from: "Worker", to: "Its server", say: "<code>refresh</code>" },
-  ]}
-/>
+What an app says about itself isn't believed either. When it asks for a tool, the worker looks up in the log whose
+app it is.
 
 [How it's drawn](/docs/drawing/) says how a long thread stays quick.
 

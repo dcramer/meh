@@ -80,6 +80,12 @@ const SURFACES = {
 SURFACES.sun.hasFace = SURFACES.moon.hasFace = true;
 
 export { ball };
+export const banded = (u, v, open) => height(u, v, open, false) + 0.012 * Math.sin(v * 17 + 1.4 * Math.sin(u * 2));
+export const plain = SURFACES.sun;
+banded.hasFace = true;
+
+export const weigh = (bright, isLit) =>
+  Math.min(0.94, isLit ? Math.max(0, bright * 1.16 - 0.1) ** 1.25 : Math.max(0, (1 - bright) * 1.5 - 0.06) ** 0.85);
 
 export function engraver(c, { kind, ground, ink, light = LIGHTS[kind], isLit = kind === "moon", surface = SURFACES[kind], fine = 3.6, step = 2.5 }) {
   const [dark, bright] = isLit ? [ground, ink] : [ink, ground];
@@ -162,8 +168,7 @@ export function engraver(c, { kind, ground, ink, light = LIGHTS[kind], isLit = k
       [top, bottom] = [[], []];
     };
     for (const { u, bright, relief } of points) {
-      const weight = isLit ? Math.max(0, bright * 1.16 - 0.1) ** 1.25 : Math.max(0, (1 - bright) * 1.5 - 0.06) ** 0.85;
-      const half = (Math.min(0.94, weight) * gap) / 2;
+      const half = (weigh(bright, isLit) * gap) / 2;
       if (half < 0.22) {
         end();
         continue;

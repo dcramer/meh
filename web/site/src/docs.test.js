@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { colours } from "./drawings/colours.js";
+import { scenes } from "./plates/scenes.js";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const page = (name) => read(`content/docs/docs/${name}.mdx`);
@@ -90,4 +91,11 @@ test("the colours in the docs are the app's", () => {
   for (const colour of colours) {
     assert.deepEqual([colour.dark, colour.light], [of(dark, colour.token), of(light, colour.token)], colour.name);
   }
+});
+
+test("every page has a plate, and no two share one", () => {
+  const pages = readdirSync(new URL("content/docs/docs/", import.meta.url));
+  const drawn = pages.map((name) => [name, [...read(`content/docs/docs/${name}`).matchAll(/<Plate\s+name="(\w+)"/g)].map(([, plate]) => plate)]);
+  assert.deepEqual(drawn.filter(([, plates]) => plates.length === 0), []);
+  assert.deepEqual(drawn.flatMap(([, plates]) => plates).toSorted(), Object.keys(scenes).toSorted());
 });

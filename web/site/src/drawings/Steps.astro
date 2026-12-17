@@ -1,18 +1,33 @@
 ---
+import { waxing } from "../plates/scenes.js";
 const { steps, caption } = Astro.props;
 ---
 
 <figure class="drawing not-content steps">
-  <ol>{steps.map(([name, text]) => <li class="box"><b>{name}</b><span set:html={text} /></li>)}</ol>
+  <ol>
+    {steps.map(([name, text], i) => (
+      <li>
+        {[true, false].map((isLit) => (
+          <svg viewBox="0 0 64 64" aria-hidden="true" class={isLit ? "light:sl-hidden" : "dark:sl-hidden"} stroke-linejoin="round" set:html={waxing((i + 1) / steps.length, isLit)} />
+        ))}
+        <p><b>{name}</b><span set:html={text} /></p>
+      </li>
+    ))}
+  </ol>
   {caption && <figcaption>{caption}</figcaption>}
 </figure>
 
 <style>
   ol { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 20px; }
-  li { position: relative; display: flex; flex-direction: column; gap: 3px; }
-  li + li::before { content: ""; position: absolute; left: -14px; top: 50%; width: 7px; height: 7px; margin-top: -4px; border: solid var(--sl-color-gray-4); border-width: 1.5px 1.5px 0 0; rotate: 45deg; }
+  li { position: relative; display: flex; flex-direction: column; gap: 10px; }
+  svg { position: relative; width: 56px; height: 56px; }
+  p { margin: 0; }
+  b, span { display: block; }
+  li:not(:last-child)::before { content: ""; position: absolute; left: 64px; right: -12px; top: 28px; border-top: 1.5px dotted var(--sl-color-gray-4); }
   @media (max-width: 50rem) {
     ol { grid-auto-flow: row; }
-    li + li::before { left: 50%; top: -15px; margin: 0 0 0 -4px; rotate: 135deg; }
+    li { flex-direction: row; align-items: center; gap: 14px; }
+    svg { flex: none; }
+    li:not(:last-child)::before { left: 28px; right: auto; top: calc(50% + 32px); height: calc(100% - 44px); border: 0; border-left: 1.5px dotted var(--sl-color-gray-4); }
   }
 </style>

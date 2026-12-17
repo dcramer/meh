@@ -4,7 +4,7 @@ const step = (n) => String(n / 10).replace(/^(-?)0\./, "$1.");
 
 let clips = 0;
 
-export function pen() {
+export function pen(ground) {
   const out = [];
   const saved = [];
   let shift = [0, 0];
@@ -39,7 +39,10 @@ export function pen() {
       const half = (from + to) / 2;
       path += [half, to].reduce((d, angle) => `${d}A${short(rx)} ${short(ry)} 0 0 1 ${on(angle)}`, `M${on(from)}`);
     },
-    fill: () => add(`fill="${c.fillStyle}"`, path),
+    fill() {
+      if (c.fillStyle === ground) last = undefined;
+      add(`fill="${c.fillStyle}"`, path);
+    },
     stroke: () => add(`fill="none" stroke="${c.strokeStyle}" stroke-width="${short(c.lineWidth)}"`, path),
     save: () => saved.push([shift, depth]),
     translate: (x, y) => (shift = [shift[0] + x, shift[1] + y]),
