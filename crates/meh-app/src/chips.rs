@@ -136,7 +136,11 @@ impl Shell {
         };
         let model = said(words::choice);
         let project = match self.at {
-            At::New(project) => Some(meh_client::project_name(&hub.index, project)),
+            At::New(None) => {
+                let ask = Chip::new("project", Lead::Icon("folder"), "Choose a project".into());
+                return vec![ask.opens(Kind::Projects)];
+            }
+            At::New(Some(project)) => Some(meh_client::project_name(&hub.index, project)),
             _ => None,
         };
 

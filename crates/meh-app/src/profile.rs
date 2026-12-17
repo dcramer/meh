@@ -135,7 +135,7 @@ impl Shell {
             |id: &DeviceId, hub: &Hub| hub.index.workers.get(id).is_some_and(|info| info.online);
         let hub = self.hub.read(cx);
         let here = match (self.at, &self.composer.start.on) {
-            (At::New(project), Some(on)) => place::sign_in_at(&hub.index, project, on),
+            (At::New(Some(project)), Some(on)) => place::sign_in_at(&hub.index, project, on),
             _ => self.worker(cx),
         };
         let worker = here.or(gateway).filter(|id| is_online(id, hub));
@@ -160,7 +160,7 @@ impl Shell {
     ) {
         let index = &self.hub.read(cx).index;
         let group = match self.at {
-            At::New(project) => index.state.projects.get(&project),
+            At::New(Some(project)) => index.state.projects.get(&project),
             _ => None,
         }
         .and_then(|project| project.group.clone());

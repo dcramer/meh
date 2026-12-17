@@ -107,6 +107,17 @@ impl Start {
     }
 }
 
+pub fn likely_project(
+    projects: impl IntoIterator<Item = ProjectId>,
+    last_used: Option<ProjectId>,
+) -> Option<ProjectId> {
+    let projects: Vec<_> = projects.into_iter().collect();
+    match projects[..] {
+        [only] => Some(only),
+        _ => last_used.filter(|last| projects.contains(last)),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fit {
     Full,
@@ -554,6 +565,16 @@ mod tests {
     use meh_proto::{profile::Account, quota::Reading};
 
     const NOW: u64 = 1_797_300_000_000;
+
+    #[test]
+    fn a_new_thread_takes_the_last_project_or_the_only_one_and_never_guesses() {
+        let [a, b, gone] = [1, 2, 3].map(ProjectId::made_at);
+        assert_eq!(likely_project([a, b], Some(b)), Some(b));
+        assert_eq!(likely_project([a, b], None), None);
+        assert_eq!(likely_project([a, b], Some(gone)), None);
+        assert_eq!(likely_project([a], Some(gone)), Some(a));
+        assert_eq!(likely_project([], Some(gone)), None);
+    }
 
     fn add_computer(bench: &mut Bench, name: &str, info: WorkerInfo) -> DeviceId {
         let id = DeviceId::made_at(100 + bench.index.workers.len() as u64);

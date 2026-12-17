@@ -239,17 +239,18 @@ impl Shell {
     pub fn new_thread_with(&mut self, id: ProfileId, window: &mut Window, cx: &mut Context<Self>) {
         let state = &self.hub.read(cx).index.state;
         let suits = |project: &ProjectId| place::allows(state, *project, id);
-        let project = self.current_project(cx).filter(suits);
-        let project = project.or_else(|| state.projects.keys().copied().find(suits));
-        match (project, state.profiles.get(&id)) {
-            (Some(project), _) => {
+        let suiting: Vec<_> = state.projects.keys().copied().filter(suits).collect();
+        let last = self.hub.read(cx).prefs.last_project;
+        let project = compose::likely_project(suiting.iter().copied(), last);
+        match (suiting.is_empty(), state.profiles.get(&id)) {
+            (false, _) => {
                 self.go(At::New(project), window, cx);
-                self.composer.start.profile = Some(id);
+                self.composer.start.pick_profile(id);
                 self.composer.choice = None;
                 cx.notify();
             }
             (
-                None,
+                true,
                 Some(Profile {
                     group: Some(group), ..
                 }),
