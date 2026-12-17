@@ -1,4 +1,10 @@
+import SwiftUI
 import UIKit
+
+struct Seam: Equatable {
+    let from: CGFloat
+    let to: CGFloat
+}
 
 @MainActor
 enum Platform {
@@ -12,6 +18,14 @@ enum Platform {
         #endif
     }
 
+    static var device: String {
+        #if targetEnvironment(macCatalyst)
+            "Mac"
+        #else
+            UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "phone"
+        #endif
+    }
+
     static var deviceName: String {
         #if targetEnvironment(macCatalyst)
             let host = ProcessInfo.processInfo.hostName
@@ -21,9 +35,13 @@ enum Platform {
         #endif
     }
 
-    static func seam(in size: CGSize) -> CGFloat? {
-        guard Shot.asked?.seam == true, size.width > size.height else { return nil }
-        return (size.width / 2).rounded()
+    static func seam(in space: GeometryProxy) -> Seam? {
+        if #available(iOS 27.1, *),
+            let fold = space.reservedRegions(kind: .division).first(where: { $0.frame.height > $0.frame.width })
+        {
+            return Seam(from: fold.frame.minX, to: fold.frame.maxX)
+        }
+        return nil
     }
 
     static func fit(_ scene: UIWindowScene, to size: CGSize?) {

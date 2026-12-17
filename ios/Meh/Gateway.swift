@@ -150,6 +150,7 @@ final class Gateway {
     var trouble: String?
     var answered: Set<String> = []
     var drafts: [String: String] = [:]
+    var invited: String?
     var open: String?
 
     @ObservationIgnored var runPage: ((String) -> Void)?
@@ -167,7 +168,7 @@ final class Gateway {
         try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         phone = meh_phone_start(home.path, hear, context)
         if phone == nil {
-            standing = .offline("This phone couldn't start its connection")
+            standing = .offline("This \(Platform.device) couldn't start its connection")
         }
     }
 
@@ -177,6 +178,15 @@ final class Gateway {
         }
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return support.appendingPathComponent(Bundle.main.bundleIdentifier ?? "tools.meh.phone", isDirectory: true)
+    }
+
+    func heard(link url: URL) {
+        guard url.scheme == "meh", url.host() == "pair" else { return }
+        switch standing {
+        case .unpaired, .removed: invited = url.absoluteString
+        default:
+            trouble = "This \(Platform.device) is paired with \(gatewayName ?? "a gateway") already. To pair it with another, unpair it in Settings first."
+        }
     }
 
     func tell(_ what: [String: Any]) {

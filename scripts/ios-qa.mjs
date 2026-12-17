@@ -2,9 +2,9 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const [udid, bundle, invitation, out] = process.argv.slice(2);
+const [udid, bundle, invitation, out, device = 'phone'] = process.argv.slice(2);
 if (!out) {
-  console.error('usage: ios-qa.mjs <simulator> <bundle> <invitation> <folder>');
+  console.error('usage: ios-qa.mjs <simulator> <bundle> <invitation> <folder> [phone|iPad]');
   process.exit(2);
 }
 
@@ -58,10 +58,19 @@ async function ask(command) {
   return answer;
 }
 
-function shoot(name) {
+async function shoot(name) {
   taken += 1;
   const file = join(shots, `${String(taken).padStart(2, '0')}-${name}.png`);
-  simctl('io', udid, 'screenshot', file);
+  try {
+    simctl('io', udid, 'screenshot', file);
+  } catch (error) {
+    const screens = [...String(error.stderr).matchAll(/--display=(\S+)\s.*?(\d+x\d+)/g)];
+    if (!screens.length) throw error;
+    const { pixels } = await ask({ do: 'look' });
+    const lit = screens.find(([, , size]) => size === pixels);
+    if (!lit) throw new Error(`no screen is ${pixels}: ${screens.map(([, id, size]) => `${id} ${size}`).join(', ')}`);
+    simctl('io', udid, 'screenshot', `--display=${lit[1]}`, file);
+  }
   return file;
 }
 
@@ -75,16 +84,18 @@ const page = (text, within = 30) => ask({ do: 'page_see', text, within });
 const pageTap = (text) => ask({ do: 'page_tap', text });
 const settle = () => pause(600);
 const looks = (text) => ask({ do: 'look', text, within: 5 });
+let columns = false;
+const showSidebar = () => (columns ? see('Jump to anything') : tap('Show the sidebar'));
 
 async function step(name, body) {
   const started = Date.now();
   try {
     await body();
     await settle();
-    shoot(name);
+    await shoot(name);
     steps.push({ name, ok: true, seconds: (Date.now() - started) / 1000 });
   } catch (error) {
-    const picture = shoot(`${name}-failed`);
+    const picture = await shoot(`${name}-failed`).catch((trouble) => trouble.message);
     steps.push({ name, ok: false, error: error.message, picture });
     writeFileSync(join(out, 'seen.json'), JSON.stringify(error.seen ?? [], null, 2));
     throw error;
@@ -93,26 +104,40 @@ async function step(name, body) {
 
 async function flow() {
   launch({ paired: false });
-  await step('pair', () => seeText('Pair this phone', { within: 30 }));
+  await step('pair', () => seeText(`Pair this ${device}`, { within: 30 }));
   await step('pair-wrong-link', async () => {
     await type('Link', 'K7Q4M2');
     await tap('Pair');
     await seeText('Paste the link from Add device');
   });
   await step('paired', async () => {
-    await type('Link', invitation, { clear: true });
     await ask({ do: 'dismiss_keyboard' });
-    await tap('Pair');
+    await ask({ do: 'open_link', text: invitation.replace('https://', 'meh://pair/') });
     await see('Jump to anything', { within: 30 });
     const row = await see('Fix add so the tests pass');
     if (!row.label.endsWith('needs you')) throw new Error(`the row says "${row.label}", not that it needs you`);
   });
   await step('question', async () => {
     await tap('Fix add so the tests pass');
-    await gone('Jump to anything');
-    await see('Show the sidebar');
     await page('Should I fix');
+    columns = (await ask({ do: 'tree' })).tree.some((one) => one.name === 'Hide the sidebar');
+    if (!columns) {
+      await gone('Jump to anything');
+      await see('Show the sidebar');
+    }
   });
+  if (columns) {
+    await step('sidebar-hidden', async () => {
+      await tap('Hide the sidebar');
+      await gone('Jump to anything');
+      await see('Show the sidebar');
+    });
+    await step('sidebar-back', async () => {
+      await tap('Show the sidebar');
+      await see('Jump to anything');
+      await see('Hide the sidebar');
+    });
+  }
   await step('answered', async () => {
     await pageTap('Fix it in place');
     await page('adds now');
@@ -131,7 +156,7 @@ async function flow() {
     await page('You chose');
   });
   await step('jump', async () => {
-    await tap('Show the sidebar');
+    await showSidebar();
     await type('Jump to anything', 'deploy');
     await see('Deploy the docs');
   });
@@ -140,7 +165,7 @@ async function flow() {
     await page('Overloaded');
   });
   await step('new-thread', async () => {
-    await tap('Show the sidebar');
+    await showSidebar();
     await tap('New thread');
     await see('Project');
     await type('Message', 'Explain the tests');
@@ -151,9 +176,9 @@ async function flow() {
   });
   await step('settings', async () => {
     await ask({ do: 'dismiss_keyboard' });
-    await tap('Show the sidebar');
+    await showSidebar();
     await tap('Settings');
-    await see('Same as this phone');
+    await see(`Same as this ${device}`);
   });
   await step('settings-light', async () => {
     await tap('Light');
@@ -166,7 +191,7 @@ async function flow() {
     await looks('dark');
   });
   await step('settings-system', async () => {
-    await tap('Same as this phone');
+    await tap(`Same as this ${device}`);
     await looks('dark');
   });
   await step('light-settings', async () => {
@@ -174,7 +199,7 @@ async function flow() {
     await looks('light');
   });
   await step('light-sidebar', async () => {
-    await tap('Show the sidebar');
+    await showSidebar();
     await see('Fix add so the tests pass');
   });
   await step('light-thread', async () => {
@@ -184,7 +209,7 @@ async function flow() {
   await step('back-to-dark', async () => {
     simctl('ui', udid, 'appearance', 'dark');
     await looks('dark');
-    await tap('Show the sidebar');
+    await showSidebar();
     await tap('Settings');
     await see('Add device');
   });
@@ -193,14 +218,14 @@ async function flow() {
     await see('Code');
   });
   await step('unpair-asks', async () => {
-    await tap('Unpair this phone');
-    await seeText('Unpair this phone', { within: 5 });
+    await tap(`Unpair this ${device}`);
+    await seeText(`Unpair this ${device}`, { within: 5 });
   });
   await step('unpaired', async () => {
-    const all = (await ask({ do: 'tree' })).tree.filter((one) => one.label === 'Unpair this phone' || one.name === 'Unpair this phone');
+    const all = (await ask({ do: 'tree' })).tree.filter((one) => one.label === `Unpair this ${device}` || one.name === `Unpair this ${device}`);
     if (all.length < 2) throw new Error('no confirmation appeared');
-    await tapText('Unpair this phone');
-    await seeText('Pair this phone', { within: 30 });
+    await tapText(`Unpair this ${device}`);
+    await seeText(`Pair this ${device}`, { within: 30 });
   });
 
 }
@@ -208,8 +233,9 @@ async function flow() {
 let failed = false;
 try {
   await flow();
-} catch {
+} catch (error) {
   failed = true;
+  if (!steps.length) console.log(`before the first step: ${error.message}`);
 }
 try { simctl('terminate', udid, bundle); } catch {}
 writeFileSync(join(out, 'steps.json'), JSON.stringify(steps, null, 2));

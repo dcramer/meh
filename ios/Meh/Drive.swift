@@ -12,6 +12,7 @@ enum Drive {
     }()
 
     static weak var page: WKWebView?
+    static var opened: ((URL) -> Void)?
     private static var started = false
     private static var done = 0
 
@@ -82,8 +83,15 @@ enum Drive {
                 let window = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
                     .flatMap(\.windows).first { $0.isKeyWindow }
                 let shown = window?.traitCollection.userInterfaceStyle == .light ? "light" : "dark"
-                if text == nil || shown == text { return ["ok": true, "look": shown] }
+                let scale = window?.traitCollection.displayScale ?? 1
+                let sides = [window?.bounds.width ?? 0, window?.bounds.height ?? 0].map { Int(($0 * scale).rounded()) }.sorted()
+                let pixels = "\(sides[0])x\(sides[1])"
+                if text == nil || shown == text { return ["ok": true, "look": shown, "pixels": pixels] }
                 last = "the app is \(shown), not \(text ?? "")"
+            case "open_link":
+                guard let link = text.flatMap(URL.init(string:)), let opened else { return ["ok": false, "error": "no link to open"] }
+                opened(link)
+                return ["ok": true]
             case "dismiss_keyboard":
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                 return ["ok": true]

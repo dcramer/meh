@@ -16,10 +16,11 @@ struct Layout {
     static let narrow: CGFloat = 440
 
     let size: CGSize
-    let seam: CGFloat?
+    let seam: Seam?
 
     var hasColumns: Bool { size.width >= Self.sidebar + Self.readable }
-    var sidebarWidth: CGFloat { seam ?? Self.sidebar }
+    var sidebarWidth: CGFloat { seam?.from ?? Self.sidebar }
+    var gap: CGFloat { max((seam?.to ?? 0) - (seam?.from ?? 0), 1) }
 }
 
 extension EnvironmentValues {
@@ -38,7 +39,7 @@ struct Shell: View {
 
     var body: some View {
         GeometryReader { space in
-            let layout = Layout(size: space.size, seam: Platform.seam(in: space.size))
+            let layout = Layout(size: space.size, seam: Platform.seam(in: space))
             if layout.hasColumns {
                 columns(layout)
             } else {
@@ -83,7 +84,7 @@ struct Shell: View {
             .background(look.rail.ignoresSafeArea())
             .offset(x: shown - width)
             .accessibilityHidden(shown == 0)
-            .gesture(drag(width: width))
+            .simultaneousGesture(drag(width: width))
             pullStrip(width: width)
         }
     }
@@ -94,9 +95,14 @@ struct Shell: View {
                 Sidebar(place: place) { chosen in place = chosen }
                     .frame(width: layout.sidebarWidth)
                     .background(look.rail.ignoresSafeArea())
-                    .gesture(drag(width: layout.sidebarWidth))
+                    .simultaneousGesture(drag(width: layout.sidebarWidth))
                     .transition(.move(edge: .leading))
-                Rectangle().fill(look.line).frame(width: 1).ignoresSafeArea()
+                ZStack {
+                    look.ink
+                    Rectangle().fill(look.line).frame(width: 1)
+                }
+                .frame(width: layout.gap)
+                .ignoresSafeArea()
             }
             ZStack(alignment: .leading) {
                 main { slide(out: !sidebarOut) }

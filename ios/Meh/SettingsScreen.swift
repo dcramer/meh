@@ -7,9 +7,9 @@ enum LookChoice: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    var name: String {
+    @MainActor var name: String {
         switch self {
-        case .system: "Same as this phone"
+        case .system: "Same as this \(Platform.device)"
         case .dark: "Dark"
         case .light: "Light"
         }
@@ -77,18 +77,18 @@ struct SettingsScreen: View {
                         Text(trouble).font(.control).foregroundStyle(look.quiet)
                     }
                     VStack(alignment: .leading, spacing: 10) {
-                        Heading(words: "This phone")
+                        Heading(words: "This \(Platform.device)")
                         Text(about)
                             .font(.control)
                             .foregroundStyle(look.quiet)
                             .fixedSize(horizontal: false, vertical: true)
-                        PlainButton(words: "Unpair this phone", tint: look.failed) { unpairing = true }
+                        PlainButton(words: "Unpair this \(Platform.device)", tint: look.failed) { unpairing = true }
                             .confirmationDialog(
-                                "Unpair this phone? It forgets \(gateway.gatewayName ?? "your gateway"), and the gateway forgets it.",
+                                "Unpair this \(Platform.device)? It forgets \(gateway.gatewayName ?? "your gateway"), and the gateway forgets it.",
                                 isPresented: $unpairing,
                                 titleVisibility: .visible
                             ) {
-                                Button("Unpair this phone", role: .destructive) {
+                                Button("Unpair this \(Platform.device)", role: .destructive) {
                                     Task { try? await gateway.ask(["ask": "forget"]) }
                                 }
                             }
@@ -212,7 +212,7 @@ private struct DeviceRow: View {
 
     private var detail: String {
         var parts: [String] = []
-        if device.you { parts.append("this phone") }
+        if device.you { parts.append("this \(Platform.device)") }
         if device.gateway { parts.append("the gateway") }
         if !device.you { parts.append(device.online ? "online" : "offline") }
         return parts.joined(separator: ", ")
