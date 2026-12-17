@@ -486,6 +486,19 @@ document.addEventListener(
   { capture: true, passive: true },
 );
 document.documentElement.addEventListener("mouseenter", () => send({ call: "entered" }));
+
+const DRAG_PX = 8;
+let touchedAt: number | null = null;
+box.addEventListener("touchstart", (event) => (touchedAt = event.touches.length === 1 ? event.touches[0]!.clientY : null), { passive: true });
+box.addEventListener(
+  "touchmove",
+  (event) => {
+    if (touchedAt === null || Math.abs(event.touches[0]!.clientY - touchedAt) < DRAG_PX) return;
+    touchedAt = null;
+    send({ call: "dragged" });
+  },
+  { passive: true },
+);
 window.addEventListener("blur", () => {
   if (document.activeElement instanceof HTMLIFrameElement) send({ call: "pressed" });
 });

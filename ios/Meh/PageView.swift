@@ -45,6 +45,13 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let raw = message.body as? String else { return }
+        if let data = raw.data(using: .utf8),
+            let said = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+            said["call"] as? String == "dragged"
+        {
+            gateway.dragged += 1
+            return
+        }
         if raw.contains("\"ready\"") { loaded = true }
         gateway.passOn(pageSaid: raw)
     }

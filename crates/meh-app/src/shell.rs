@@ -986,6 +986,7 @@ impl Shell {
                     cx.notify();
                 }
             }
+            Said::Dragged => {}
             Said::Entered => window.defer(cx, |window, cx| {
                 let gone = MouseMoveEvent {
                     position: point(px(-1.), px(-1.)),
