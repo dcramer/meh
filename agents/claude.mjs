@@ -66,32 +66,21 @@ function servers({ claude, program, servers, env }) {
 }
 
 function steering(thread) {
-  const ask = (when) => async (input) => {
+  const ask = async (input) => {
     const advice = await request('steer', {
       thread,
-      when,
       tool: input.tool_name,
       input: input.tool_input,
       helper: Boolean(input.agent_id),
     }).catch(() => null);
-    if (advice?.deny) {
-      return {
-        hookSpecificOutput: {
-          hookEventName: input.hook_event_name,
-          permissionDecision: 'deny',
-          permissionDecisionReason: advice.deny,
-        },
-      };
-    }
     if (!advice?.note) return {};
     return {
       hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: advice.note },
     };
   };
   return {
-    PreToolUse: [{ hooks: [ask('before')] }],
-    PostToolUse: [{ hooks: [ask('after')] }],
-    PostToolUseFailure: [{ hooks: [ask('after')] }],
+    PostToolUse: [{ hooks: [ask] }],
+    PostToolUseFailure: [{ hooks: [ask] }],
   };
 }
 

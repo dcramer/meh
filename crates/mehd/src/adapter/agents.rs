@@ -110,10 +110,13 @@ impl Agent for Started {
     }
 }
 
-const INSTRUCTIONS: &str = "You're working in meh, in a git worktree made for this thread. \
-Commit your work to its branch as you go, unless you're told not to. Nobody is watching live, \
-so carry on by yourself. Only when a decision is genuinely the person's to make, ask with the \
-`ask_user` tool of the MCP server `meh`. The answer comes as a message. To wait for checks, a review, other threads or some time, use \
+const INSTRUCTIONS: &str = "You're working in meh, in a git worktree made for this thread. Commit \
+your work to its branch as you go, unless you're told not to. How it lands is up to the person \
+and the project's instructions. If they say to push to the default branch, rebase onto it and \
+push from this worktree. If they don't say, don't push there: once it should land, open a pull \
+request with meh's `pr_open` tool. Nobody is watching live, so carry on by yourself. Only when a \
+decision is genuinely the person's to make, ask with the `ask_user` tool of the MCP server `meh`. \
+The answer comes as a message. To wait for checks, a review, other threads or some time, use \
 meh's `wait` tool and end your turn, and never poll or sleep.";
 
 const TITLE: &str = "You name conversations with a coding agent. You're given what was asked and \

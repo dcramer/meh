@@ -387,16 +387,6 @@ pub async fn merge(folder: &Path, number: u64, method: MergeMethod) -> Result<()
         .map(drop)
 }
 
-pub fn default_branch(folder: &Path) -> Option<String> {
-    let output = std::process::Command::new("git")
-        .args(["rev-parse", "--abbrev-ref", "origin/HEAD"])
-        .current_dir(folder)
-        .output()
-        .ok()?;
-    let name = String::from_utf8(output.stdout).ok()?;
-    Some(name.trim().strip_prefix("origin/")?.to_owned())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

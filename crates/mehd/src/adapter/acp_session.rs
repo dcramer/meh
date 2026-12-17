@@ -583,15 +583,13 @@ pub fn install_hooks(settings: &Path) -> std::io::Result<()> {
     let only_in_threads =
         format!("if [ -n \"${HOOK}\" ]; then exec \"${HOOK}\" hook; else echo '{{}}'; fi");
     let ask = json!({"type": "command", "command": only_in_threads, "timeout": 30});
-    let around = |tools: &str| json!([{"matcher": tools, "hooks": [ask]}]);
     let hooks = json!({"meh": {
-        "PreToolUse": around("run_command"),
-        "PostToolUse": around("write_file|edit_file"),
+        "PostToolUse": [{"matcher": "write_file|edit_file", "hooks": [ask]}],
     }});
     let about = json!({
         "name": "meh",
-        "description": "Added by meh. Keeps pushes off the default branch, and passes on what \
-                        you say mid-turn. It does nothing outside meh's threads.",
+        "description": "Added by meh. Passes on what you say mid-turn. It does nothing outside \
+                        meh's threads.",
         "version": meh_link::release::VERSION,
     });
     let folder = settings.join(PLUGIN);
@@ -971,7 +969,7 @@ mod tests {
         install_hooks(&settings).unwrap();
         let hooks = std::fs::read_to_string(settings.join(PLUGIN).join("hooks.json")).unwrap();
         let hooks: Value = serde_json::from_str(&hooks).unwrap();
-        let command = &hooks["meh"]["PreToolUse"][0]["hooks"][0]["command"];
+        let command = &hooks["meh"]["PostToolUse"][0]["hooks"][0]["command"];
         let run = |hook: Option<&str>| {
             let mut shell = std::process::Command::new("sh");
             shell

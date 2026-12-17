@@ -187,7 +187,7 @@ async fn try_with(plan: bool) {
     let shell = |command: &str| call(None, "exec_command", &json!({"cmd": command}));
     *model.script.lock().unwrap() = VecDeque::from([
         shell("echo port $PORT; meh notify 'from the shell'"),
-        shell("git push origin main"),
+        shell("git status --short"),
         call(
             Some("mcp__meh"),
             "notify",
@@ -259,10 +259,6 @@ async fn try_with(plan: bool) {
         "the thread's port reached its commands"
     );
     assert!(
-        last.contains("Use pr_open"),
-        "the push was refused, with a reason"
-    );
-    assert!(
         last.contains("Remember to run the checks."),
         "the note followed the result"
     );
@@ -299,11 +295,16 @@ async fn try_with(plan: bool) {
         _ => None,
     });
     let ended: BTreeMap<_, _> = steps.collect();
+    let ran = [
+        "echo port $PORT; meh notify 'from the shell'",
+        "git status --short",
+    ];
     assert_eq!(
-        ended["echo port $PORT; meh notify 'from the shell'"],
-        StepStatus::Done
+        ended,
+        ran.map(|command| (command.to_owned(), StepStatus::Done))
+            .into(),
+        "meh's own tools show themselves"
     );
-    assert_eq!(ended.len(), 1, "meh's own tools show themselves: {ended:?}");
     worker.delete(thread).await.unwrap();
     let mut kinds = BTreeMap::new();
     for about in model.models.lock().unwrap()["models"].as_array().unwrap() {

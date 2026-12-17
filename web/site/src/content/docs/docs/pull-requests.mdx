@@ -42,11 +42,19 @@ You get a [notification](/docs/desktop/#notifications) when:
 - **A check fails and the agent gives up.** It ended its turn without pushing a fix, or it has already carried on
   3 times without you. While it's still trying, you hear nothing.
 
+## Without one
+
+Agents land work the way your project's instructions say, or you do. If that's a push to the main branch, they
+rebase onto it and push. If nobody says, they're told to open a pull request instead.
+
+meh doesn't watch the main branch. It won't tell the agent when a check fails there, and the thread stays until
+you archive it.
+
 ## Security
 
 - **Strangers can write to your agent.** On a public repository anyone can comment, and the agent reads that
   when it looks. See [If an agent is tricked](/docs/security/#if-an-agent-is-tricked).
-- **The main branch isn't locked.** meh stops an agent that pushes to it, which catches mistakes. For a lock,
+- **The main branch isn't locked.** An agent is told when it may push there, but nothing stops it. For a lock,
   protect the branch on GitHub.
 - **meh has no GitHub access of its own.** It uses `gh` on the thread's worker. Sign in once per worker, on its
   page in **Settings > Devices**.
