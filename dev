@@ -109,6 +109,7 @@ fi
 if [ "$command" = test ]; then
   [ -d web/conversation/node_modules ] || fail 'run ./dev setup first'
   [ "$system" = mac ] || pkg-config --exists webkit2gtk-4.1 || fail "the app's tests need ./dev setup first"
+  command -v cargo-nextest > /dev/null || fail 'run ./dev setup first'
   node scripts/traces.mjs --receive
   exec node scripts/checks.mjs ${changes:+--changes "$changes"}
 fi

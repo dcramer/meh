@@ -77,6 +77,14 @@ else
   lacks 'cargo-deny'
   ! has cargo || get cargo install --locked cargo-deny
 fi
+if [ -z "$web" ]; then
+  :
+elif has cargo-nextest; then
+  ok 'cargo-nextest'
+else
+  lacks 'cargo-nextest'
+  ! has cargo || get cargo install --locked cargo-nextest
+fi
 is_mbx_new_enough() {
   has mbx && printf '%s\n' "$mbx" "$(mbx --version | awk '{ print $2 }')" | sort -C -V
 }
