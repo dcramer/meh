@@ -3,7 +3,10 @@ use meh_link::{
     api::{ConnectorUse, FoundServer, Index},
     shared::{Connector, McpServer},
 };
-use meh_proto::id::{ConnectorId, DeviceId};
+use meh_proto::{
+    id::{ConnectorId, DeviceId},
+    pr::github_repository,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -16,6 +19,13 @@ pub struct Row {
     pub problems: Vec<String>,
     pub tools: Vec<String>,
     pub weight: String,
+}
+
+pub fn needs_github(index: &Index) -> bool {
+    let mut projects = index.state.projects.values();
+    let is_there = |remote: &String| github_repository(remote).is_some();
+    let uses_it = projects.any(|project| project.remote.as_ref().is_some_and(is_there));
+    uses_it && !index.github.is_signed_in()
 }
 
 pub fn rows(index: &Index) -> Vec<Row> {
@@ -172,7 +182,11 @@ pub fn free_name(index: &Index, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::api::{ConnectorSignIn, WorkerInfo};
+    use meh_link::{
+        api::{ConnectorSignIn, WorkerInfo},
+        shared::Project,
+    };
+    use meh_proto::id::ProjectId;
 
     fn remote(sign_in: bool) -> McpServer {
         McpServer::Http {
@@ -212,6 +226,25 @@ mod tests {
             ..WorkerInfo::default()
         };
         index.workers.insert(DeviceId::made_at(1), info);
+    }
+
+    #[test]
+    fn github_is_needed_once_a_project_is_there_and_nobody_is_signed_in() {
+        let mut index = Index::default();
+        let mut add = |at, remote: &str| {
+            let project = Project {
+                remote: Some(remote.into()),
+                ..Project::default()
+            };
+            index.state.projects.insert(ProjectId::made_at(at), project);
+            needs_github(&index)
+        };
+        assert!(!add(1, "git@gitlab.com:acme/calc.git"));
+        assert!(add(2, "git@github.com:acme/calc.git"));
+        index.github.who = Some("dana".into());
+        assert!(!needs_github(&index));
+        index.github.is_over = true;
+        assert!(needs_github(&index));
     }
 
     #[test]

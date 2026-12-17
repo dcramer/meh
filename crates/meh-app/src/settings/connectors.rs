@@ -1,3 +1,5 @@
+mod github;
+
 use crate::{
     groups::Grouped,
     look::look,
@@ -98,15 +100,17 @@ impl Shell {
             .collect();
         let mut content = vec![Head::new("Connectors").action(add).render()];
         let is_searched = search.is_on();
+        let has_github = !is_searched || search.finds("GitHub", &[]);
         content.extend(search.field);
-        content.push(if rows.is_empty() && is_searched {
-            Search::nothing(cx)
-        } else if rows.is_empty() {
+        content.extend(has_github.then(|| group([self.github_row(cx)])));
+        if !rows.is_empty() {
+            content.push(group(rows));
+        } else if !is_searched {
             let words = "Give your agents more tools. A connector is an MCP server you add once.";
-            ui::quiet(words, cx).text_size(px(13.)).into_any_element()
-        } else {
-            group(rows)
-        });
+            content.push(ui::quiet(words, cx).text_size(px(13.)).into_any_element());
+        } else if !has_github {
+            content.push(Search::nothing(cx));
+        }
         if !found.is_empty() {
             let rows = found.into_iter().enumerate().map(|(at, found)| {
                 let (name, about) = (found.is.name.clone(), found.about.clone());

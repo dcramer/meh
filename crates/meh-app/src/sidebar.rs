@@ -60,7 +60,8 @@ impl Shell {
             Page::Profiles => profiles.any(|id| compose::needs_sign_in(index, *id)),
             Page::Connectors => {
                 let mut connectors = connectors::rows(index).into_iter();
-                connectors.any(|connector| connector.wants_sign_in.is_some())
+                connectors::needs_github(index)
+                    || connectors.any(|connector| connector.wants_sign_in.is_some())
             }
             Page::Devices => self.a_device_needs_you(cx),
             _ => false,

@@ -1510,9 +1510,9 @@ with numbers of their own.
 - **Adding a profile** is a small dialog: pick the agent, then how to sign in, and that starts at once.
   Codex's own sign-in isn't offered any more, because the ChatGPT plan does the same for every device.
   Profiles that use it, and accounts found on a worker, still work.
-- **Each device has a page,** with its group, GitHub sign-in, tags, and the versions of meh and its
-  agents. The list says which are behind and why. There's no page for GitHub, and updates moved here
-  from General. Apps say their version when they connect, and the gateway keeps that and
+- **Each device has a page,** with its group, tags, and the versions of meh and its
+  agents. The list says which are behind and why. Updates moved here from
+  General. GitHub is an account of yours, not of a device, so its sign-in is under Connectors. Apps say their version when they connect, and the gateway keeps that and
   when they left.
 - **The gateway moves** to one of its workers, or to a gateway you have already. For the second, the old
   one makes every connection, because the new one often can't reach it, as with WSL. Two gateways are

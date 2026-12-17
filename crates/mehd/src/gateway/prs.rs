@@ -70,7 +70,7 @@ fn pr_of(summary: &Summary) -> Option<PrId> {
 }
 
 fn only_clients(core: &Core, device: DeviceId) -> Result<()> {
-    let why = "only a client can sign in to GitHub. Open meh, then Settings, Devices";
+    let why = "only a client can sign in to GitHub. Open meh, then Settings, Connectors";
     match core.is_worker(device) {
         true => Err(GatewayError::Worker(why.into())),
         false => Ok(()),

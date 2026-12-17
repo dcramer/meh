@@ -8,7 +8,7 @@ use crate::{
     look::look,
     names::Named as _,
     over::{Line, then},
-    rows::{Head, Row, failed, group, needs_you, panel, section},
+    rows::{Head, Row, failed, group, panel, section},
     shell::Shell,
     ui::{self, Ring as _, Weight, sentence},
 };
@@ -202,11 +202,6 @@ impl Shell {
         Some(ui::busy(words, cx))
     }
 
-    fn needs_github(&self, id: DeviceId, cx: &App) -> bool {
-        let index = &self.hub.read(cx).index;
-        self.gateway(cx) == Some(id) && devices::needs_github(index)
-    }
-
     pub fn a_device_needs_you(&self, cx: &App) -> bool {
         let mut workers = self.hub.read(cx).index.workers.keys();
         workers.any(|id| self.needs_you(*id, cx))
@@ -219,7 +214,7 @@ impl Shell {
         let has_problem = info.is_some_and(|info| info.online && !info.problems.is_empty());
         let load = hub.index.loads.get(&id);
         let has_low_disk = load.is_some_and(|load| load.is_short_of(Short::Disk));
-        has_problem || has_low_disk || update.went_wrong || self.needs_github(id, cx)
+        has_problem || has_low_disk || update.went_wrong
     }
 
     fn running_on(&self, id: DeviceId, cx: &App) -> usize {
@@ -427,9 +422,6 @@ impl Shell {
                 None => row.render(cx),
             });
         }
-        if self.needs_github(id, cx) {
-            rows.push(self.github_row(cx));
-        }
         if let Some(words) = info.to_stay_on.clone().filter(|_| info.online) {
             rows.push(Row::new("Keep it on").detail(words).render(cx));
         }
@@ -470,9 +462,6 @@ impl Shell {
             tags,
         ];
         rows.extend(self.clones_row(id, info, cx));
-        if self.gateway(cx) == Some(id) && !self.needs_github(id, cx) {
-            rows.push(self.github_row(cx));
-        }
         rows
     }
 
@@ -525,47 +514,6 @@ impl Shell {
             .filter_map(|(at, id)| self.app_row(at, id, cx))
             .collect();
         section("Clients", rows)
-    }
-
-    fn github_row(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let index = &self.hub.read(cx).index;
-        let row = Row::new("GitHub").detail("To follow, open and merge pull requests");
-        let row = match index
-            .github
-            .who
-            .clone()
-            .filter(|_| index.github.is_signed_in())
-        {
-            Some(who) => {
-                let leave = ui::button("github", "Sign out", Weight::Plain, cx).on_click(
-                    cx.listener(|shell, _, window, cx| shell.confirm_leaving_github(window, cx)),
-                );
-                row.state(who, cx)
-                    .control(leave.named("Sign out of GitHub"))
-            }
-            None => {
-                let sign_in = ui::button("github", "Sign in", Weight::Plain, cx).on_click(
-                    cx.listener(|shell, _, window, cx| shell.sign_in_to_github(window, cx)),
-                );
-                row.show_some(devices::needs_github(index).then(|| needs_you(cx)))
-                    .control(sign_in.named("Sign in to GitHub"))
-            }
-        };
-        row.render(cx)
-    }
-
-    fn confirm_leaving_github(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let what = "meh stops following pull requests, and agents can't open them. Any other \
-                    gateway you signed in on is signed out too.";
-        let leave = then(|shell, _, cx| {
-            if let Some(link) = shell.link(cx) {
-                let asked = link.leave_github();
-                shell.hub.update(cx, |hub, cx| {
-                    hub.report(asked, "Couldn't sign out of GitHub", cx)
-                });
-            }
-        });
-        self.confirm("Sign out of GitHub?", what, "Sign out", leave, window, cx);
     }
 
     fn update_row(

@@ -256,9 +256,6 @@ impl Shell {
         if self.has_failed_to_update(id, &update, cx) {
             warnings.add(Tone::Failed, update.words);
         }
-        if self.needs_github(id, cx) {
-            warnings.add(Tone::NeedsYou, "GitHub signed out");
-        }
         if self.gateway(cx) == Some(id) && devices::is_shut_in(index, id) {
             warnings.add(Tone::Note, "Only reachable from this PC");
         }
