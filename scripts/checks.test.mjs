@@ -20,6 +20,16 @@ test('a crate is tested with everything that uses it', () => {
   assert.deepEqual(tested('crates/meh-proto/src/id.rs'), all.filter((name) => !['meh-telemetry', 'meh-version'].includes(name)));
 });
 
+test('a crate has its folder\'s name, the shared lints, and is never published', () => {
+  for (const folder of readdirSync(join(root, 'crates'))) {
+    const manifest = readFileSync(join(root, 'crates', folder, 'Cargo.toml'), 'utf8');
+    const [, about] = manifest.match(/^\[package\]\n([^[]*)/m);
+    assert.equal(about.match(/^name = "(.*)"$/m)[1], folder);
+    assert.match(about, /^publish = false$/m, folder);
+    assert.match(manifest, /^\[lints\]\nworkspace = true$/m, folder);
+  }
+});
+
 test('words build nothing', () => {
   assert.deepEqual(tested('README.md', 'docs/design.md', 'web/site/src/content/docs/docs/api.mdx', 'scripts/look/look.mjs'), []);
 });

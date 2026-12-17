@@ -51,6 +51,7 @@
   `rules/no-comments.yml`.
 - Warnings fail `./dev test`, `rustc`'s and Clippy's, also in the app's Windows code. Fix one, or
   `#[expect]` it with a `reason`.
+- A module with others inside it is `foo.rs` and `foo/`, never `foo/mod.rs`. Clippy checks it.
 - After changing `web/conversation/src`, run `npm run build` there and commit
   `crates/meh-app/assets/conversation.html` with it.
 - App and `mehd` can be different versions. A new field in `crates/meh-link/src/api.rs` or

@@ -220,7 +220,7 @@ impl Shell {
         self.confirm_with(title, text, vec![], button, run, window, cx);
     }
 
-    #[expect(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "a dialog needs all of them")]
     pub fn confirm_with(
         &mut self,
         title: impl Into<String>,
@@ -247,7 +247,7 @@ impl Shell {
         cx.notify();
     }
 
-    #[expect(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "a dialog needs all of them")]
     pub fn confirm_removal(
         &mut self,
         title: impl Into<String>,

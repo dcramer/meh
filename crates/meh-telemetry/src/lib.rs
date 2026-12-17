@@ -35,7 +35,9 @@ pub(crate) fn release() -> String {
 }
 
 #[must_use]
-pub struct Telemetry(#[expect(dead_code)] sentry::ClientInitGuard);
+pub struct Telemetry(
+    #[expect(dead_code, reason = "dropping it sends what's left")] sentry::ClientInitGuard,
+);
 
 pub fn start(service: &'static str) -> Telemetry {
     let level = std::env::var("MEH_LOG").ok();
