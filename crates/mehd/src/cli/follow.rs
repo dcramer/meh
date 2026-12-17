@@ -199,7 +199,7 @@ fn say(kind: &EventKind, name: &str) -> Option<String> {
             format!("Out of usage until {}.", words::when(*until_ms, now))
         }
         EventKind::SignInNeeded { text, .. } => format!("{text}, in the app."),
-        EventKind::PrChanged { note, .. } => format!("  {note}"),
+        EventKind::PrChanged { note, .. } if !note.is_empty() => format!("  {note}"),
         EventKind::TurnFinished { end, .. } => match end {
             TurnEnd::Finished => "Finished.".to_owned(),
             TurnEnd::Interrupted => "Stopped.".to_owned(),

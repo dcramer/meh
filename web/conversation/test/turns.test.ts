@@ -337,6 +337,18 @@ test("a turn's pull request is the latest that's known about it", () => {
   assert.deepEqual([...turns.all[0]!.files], [["a", { added: 2, removed: 1 }]]);
 });
 
+test("a change that isn't news updates the pull request and adds no line", () => {
+  const edit = step("1", "edit", "a", { files: [{ path: "a", added: 2, removed: 1 }] });
+  const before = [you("a"), started, edit, said("m"), finished, news("Checks failed.")];
+  const silent = (change: object): EventKind => ({ kind: "pr_changed", pr: { ...pr, ...change }, note: "" });
+  const canAct = (turns: Turns) => turns.all.flatMap((turn) => turn.items).map((item) => item.is === "pr" && item.canAct).at(-1);
+  const again = turnsOf(...before, silent({ checks: "pending" }));
+  assert.equal(again.all[0]!.pr?.checks, "pending");
+  assert.equal(again.all.length, turnsOf(...before).all.length);
+  assert.deepEqual([canAct(turnsOf(...before)), canAct(again)], [true, false]);
+  assert.equal(canAct(turnsOf(...before, silent({ checks: "failing", changes_requested: true }))), true);
+});
+
 test("what it waits for is known between turns, and a wait that's over starts its own turn", () => {
   const wait: EventKind = { kind: "waiting", id: "w", for: { what: "checks" }, text: "checks on #1", until_ms: 0 } as EventKind;
   const before: EventKind[] = [you("a"), started, said("m"), wait, finished];

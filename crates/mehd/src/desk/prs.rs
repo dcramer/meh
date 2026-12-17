@@ -87,20 +87,20 @@ impl Desk {
 
     pub async fn heard(&self, thread: ThreadId, pr: &PrDetail) -> Result<(), WorkerError> {
         let old = self.known_pr(thread);
-        if old.as_ref() == Some(pr) {
+        let before = self.worker().summary(thread)?;
+        let is_logged = before.pr.as_ref() == Some(&pr.short());
+        if old.as_ref() == Some(pr) && is_logged {
             return Ok(());
         }
-        let before = self.worker().summary(thread)?;
         self.worker().set_setting(&key(thread), pr)?;
         if !failing(pr) {
             self.worker().set_setting(&told(thread), &None::<String>)?;
         }
         let news = pr.news(old.as_ref());
-        for note in &news {
-            let kind = EventKind::PrChanged {
-                pr: pr.short(),
-                note: note.clone(),
-            };
+        let silently = (news.is_empty() && !is_logged).then(String::new);
+        for note in news.iter().cloned().chain(silently) {
+            let pr = pr.short();
+            let kind = EventKind::PrChanged { pr, note };
             self.worker().record(thread, kind).await?;
         }
         let (Some(old), false) = (old, news.is_empty()) else {

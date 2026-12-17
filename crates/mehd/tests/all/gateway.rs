@@ -11,7 +11,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    event::{Awaited, EventKind, ModelChoice, PrState, TurnEnd, Usage, Wait},
+    event::{Awaited, Checks, Event, EventKind, ModelChoice, PrState, TurnEnd, Usage, Wait},
     hlc::Clock,
     id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
     pr::{Check, CheckState, Mergeable, PrDetail, Review, Verdict},
@@ -2797,6 +2797,41 @@ async fn you_hear_of_failed_checks_once_the_agent_gives_up() {
         gave_up.starts_with("Checks failed: test.") && gave_up.ends_with("it waits for you."),
         "told neither twice nor while a fix is on its way: {gave_up}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_follows_its_pull_request_even_without_news() {
+    let remote = remote().await;
+    remote.ready().await;
+    let thread = remote.idle_with_a_pull_request().await;
+    let worker = remote.desk.worker();
+    let notes = || {
+        let log = worker.after(thread, 0, 100).unwrap().into_iter();
+        let note = |event: Event| match event.kind {
+            EventKind::PrChanged { note, .. } => Some(note),
+            _ => None,
+        };
+        log.filter_map(note).collect::<Vec<_>>()
+    };
+    let hear = async |pr: PrDetail| {
+        remote.desk.heard(thread, &pr).await.unwrap();
+        worker.summary(thread).unwrap()
+    };
+    let active = worker.summary(thread).unwrap().last_active_ms;
+    let again = hear(pull_request(CheckState::Running)).await;
+    assert_eq!(again.pr.unwrap().checks, Checks::Pending);
+    assert_eq!(again.last_active_ms, active, "it isn't news");
+    hear(asking_for_changes("maria")).await;
+    let dismissed = hear(pull_request(CheckState::Passed)).await;
+    assert!(!dismissed.pr.unwrap().changes_requested);
+    let told = notes();
+    assert_eq!(told.iter().filter(|note| note.is_empty()).count(), 2);
+    hear(PrDetail {
+        title: "Fix it well".into(),
+        ..pull_request(CheckState::Passed)
+    })
+    .await;
+    assert_eq!(notes(), told, "a new title isn't for the log");
 }
 
 #[tokio::test(flavor = "multi_thread")]

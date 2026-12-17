@@ -229,10 +229,12 @@ impl Summary {
             _ => {}
         }
         self.seq = event.seq;
-        if !matches!(
-            event.kind,
-            EventKind::Pinned { .. } | EventKind::Archived { .. }
-        ) {
+        let is_silent = match &event.kind {
+            EventKind::Pinned { .. } | EventKind::Archived { .. } => true,
+            EventKind::PrChanged { note, .. } => note.is_empty(),
+            _ => false,
+        };
+        if !is_silent {
             self.last_active_ms = event.at_ms;
         }
         Ok(())

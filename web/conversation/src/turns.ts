@@ -1,4 +1,4 @@
-import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Turn, isPicture, isRunning, standsAlone } from "./items.ts";
+import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Turn, isPicture, isRunning, needsFix, standsAlone } from "./items.ts";
 import type { BackgroundTask, Block, Event, Id, Live, PullRequest, Step, Wait } from "./proto.ts";
 
 export interface Queued {
@@ -209,12 +209,13 @@ export class Turns {
         this.#resume(at);
         break;
       case "pr_changed": {
-        this.#newsIsSeen();
+        if (event.note || !needsFix(event.pr)) this.#newsIsSeen();
         this.#pr = event.pr;
-        const turn = this.#between(seq);
-        this.#news = this.#say({ key, is: "pr", pr: event.pr, note: event.note, seq, canAct: true }, at, turn);
-        const about = turn.state === "ahead" ? this.#worked : turn;
-        if (about && (about === turn || about.pr || about.files.size)) {
+        const turn = event.note ? this.#between(seq) : this.last;
+        if (event.note && turn) this.#news = this.#say({ key, is: "pr", pr: event.pr, note: event.note, seq, canAct: true }, at, turn);
+        const isUnderWay = turn?.state === "running" || turn?.state === "paused";
+        const about = isUnderWay ? turn : this.#worked;
+        if (about && (isUnderWay || about.pr || about.files.size)) {
           about.pr = event.pr;
           this.#touch(about);
         }
