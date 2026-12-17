@@ -402,6 +402,19 @@ impl Shell {
         content
     }
 
+    fn later_button(&self, waiting: bool, cx: &Context<Self>) -> Stateful<Div> {
+        ui::button("later", "I'll do this later", Weight::Quiet, cx)
+            .flex_none()
+            .text_color(look(cx).quiet)
+            .when(waiting, |button| button.opacity(0.5))
+            .children(names::off(waiting))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                if !waiting {
+                    shell.start_without_a_project(window, cx);
+                }
+            }))
+    }
+
     pub fn render_which_project(
         &self,
         title: &'static str,
@@ -419,7 +432,16 @@ impl Shell {
             return vec![];
         };
         let hub = self.hub.read(cx);
-        let mut content = vec![heading(title).into_any_element()];
+        let later = setup
+            .is_first_run()
+            .then(|| self.later_button(setup.waiting, cx));
+        let head = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(heading(title))
+            .children(later);
+        let mut content = vec![head.into_any_element()];
         let devices = online(hub);
         if devices.len() > 1 {
             let places = devices.into_iter().enumerate().map(|(at, id)| {

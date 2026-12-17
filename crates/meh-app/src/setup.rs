@@ -601,6 +601,12 @@ impl Shell {
         cx.notify();
     }
 
+    pub fn start_without_a_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.setup = None;
+        self.leave_settings(window, cx);
+        cx.notify();
+    }
+
     pub fn setup_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(setup) = &mut self.setup else { return };
         if setup.waiting {
