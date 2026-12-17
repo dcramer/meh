@@ -575,3 +575,25 @@ test("what's done and what isn't in a list are told apart, also to someone who c
   assert.deepEqual([...new Set(marks)].sort(), ["img Done", "img Not done"]);
   assert.equal(await tab.run(`return document.querySelectorAll(".md input").length`), 0);
 });
+
+test("what's beside a question and a queued message lines up with it, and never touches it", async () => {
+  const asked = await host.open("asksInLong");
+  await asked.tab.run(`document.querySelector(".scroll").scrollTop -= 700; ${frame}`);
+  const line = await asked.tab.run<number[]>(`const all = [...document.querySelectorAll(".dock-line > *")].map((node) => node.getBoundingClientRect()); return all.slice(1).map((at, i) => at.left - all[i].right)`);
+  assert.equal(line.length, 3);
+  assert.ok(line.every((gap) => gap >= 8), `${line}`);
+
+  const { tab } = await host.open("queue");
+  const rows = await tab.run<number[]>(`
+    const bottom = (node) => { const range = document.createRange(); range.selectNodeContents(node); return range.getClientRects()[0].bottom };
+    return [...document.querySelectorAll(".tray-line")].map((line) => Math.abs(bottom(line.querySelector(".tray-said")) - bottom(line.querySelector(".tray-actions .link"))));`);
+  assert.equal(rows.length, 3);
+  assert.ok(rows.every((off) => off < 1), `${rows}`);
+});
+
+test("turns that say one quiet thing stay together", async () => {
+  const { tab } = await host.open("waiting");
+  const [answered, quiet] = await tab.run<number[]>(`
+    return [...document.querySelectorAll(".turn")].slice(-2).map((turn) => turn.getBoundingClientRect().bottom - turn.lastElementChild.getBoundingClientRect().bottom)`);
+  assert.ok(quiet! < answered! / 2, `${answered} after an answer, ${quiet} after a quiet turn`);
+});
