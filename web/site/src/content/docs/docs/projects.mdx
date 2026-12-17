@@ -4,6 +4,7 @@ description: A git repository and its settings. Set it up once, and every worker
 ---
 
 import Plate from "../../../drawings/Plate.astro";
+import Status from "../../../drawings/Status.astro";
 
 <Plate name="book" alt="An open book. Three planets float above it, and all of them can read it." />
 
@@ -34,3 +35,16 @@ There's no default profile, model or device. A new thread [starts with what you 
 They run on every worker that has a thread in the project, and any paired device can change them. `meh audit`
 shows which one did.
 :::
+
+## Several repositories
+
+<Status is="planned" />
+
+Some changes need more than one repository, such as a frontend and its backend. Add both to one project, and each
+thread gets a worktree of every one, side by side, on branches with the same name.
+
+The agent starts in the first. Each repository has its own scripts, and gets its own pull request if something in
+it changed. You merge them, in the order you want. The thread is done when all are merged.
+
+A folder without git can't be added. It has no branch to work on, and no way to tell whether deleting it would
+lose something.
