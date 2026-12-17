@@ -14,7 +14,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     compose::{self, Presence},
-    devices::{self, Act, Home, Update},
+    devices::{self, Act, Home, Stuck, Update},
     limits::capital,
     sidebar::Page,
     words,
@@ -32,6 +32,8 @@ use std::collections::BTreeSet;
 const GITHUB_SIGN_OUT: &str = "gh auth logout --hostname github.com";
 const UNINSTALL: &str = "meh setup uninstall";
 const FEW: usize = 4;
+const NOTHING_TO_SEND: &str =
+    "It has no mehd to update your devices with. ./dev run --with-mehd gives it one.";
 
 pub enum Check {
     Looking,
@@ -233,6 +235,12 @@ impl Shell {
             .children(all)
     }
 
+    fn stuck(&self, id: DeviceId, cx: &App) -> Option<Stuck> {
+        let hub = self.hub.read(cx);
+        let known = hub.updates.knows_carried;
+        known.then(|| devices::stuck(&hub.index, id, &hub.updates.carried))?
+    }
+
     fn needs_github(&self, id: DeviceId, cx: &App) -> bool {
         let index = &self.hub.read(cx).index;
         let is_online = index.workers.get(&id).is_some_and(|info| info.online);
@@ -409,6 +417,11 @@ impl Shell {
             cx.listener(move |shell, _, _, cx| shell.change(Op::AutomaticUpdates { on: !on }, cx)),
         );
         let (words, button) = self.app_update(cx);
+        let words = words.or_else(|| {
+            let mut workers = self.hub.read(cx).index.workers.keys();
+            let has_none = workers.any(|id| self.stuck(*id, cx) == Some(Stuck::NothingToSend));
+            has_none.then(|| NOTHING_TO_SEND.to_owned())
+        });
         let own = words.map(|words| {
             let row = Row::new("This app").detail(words);
             match button {
@@ -613,8 +626,9 @@ impl Shell {
     ) -> Vec<Stateful<Div>> {
         let mut rows = vec![];
         if !info.release.is_empty() {
-            let row = Row::new(format!("meh {}", release::name(&info.release)))
-                .detail(update.words.clone());
+            let why = self.stuck(id, cx).filter(|_| update.words.is_empty());
+            let words = why.map_or_else(|| update.words.clone(), |why| why.words().to_owned());
+            let row = Row::new(format!("meh {}", release::name(&info.release))).detail(words);
             let is_sending = self.hub.read(cx).updates.sending.contains(&id);
             let row = match update.is_proving {
                 _ if is_sending => row.show(busy_state("Sending it".into(), "sending", cx)),

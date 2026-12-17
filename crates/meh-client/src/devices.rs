@@ -1,4 +1,8 @@
-use crate::{carried::Carried, limits::capital, words};
+use crate::{
+    carried::{BUILT_HERE, Carried},
+    limits::capital,
+    words,
+};
 use meh_link::pairing::DeviceKind;
 use meh_link::{
     api::{AgentVersion, AppInfo, Index, NewVersion, OldAgent, WorkerInfo},
@@ -69,6 +73,45 @@ pub fn to_send<'a>(
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stuck {
+    BuiltThere,
+    NothingToSend,
+    OtherKind,
+}
+
+impl Stuck {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::BuiltThere => "You built it on the device itself, so update it there.",
+            Self::NothingToSend => {
+                "It doesn't update by itself, and this app has no mehd to send. ./dev run --with-mehd gives it one."
+            }
+            Self::OtherKind => {
+                "It doesn't update by itself, and this app has no mehd for this kind of device. Use ./dev send."
+            }
+        }
+    }
+}
+
+pub fn stuck(index: &Index, id: DeviceId, carried: &[Carried]) -> Option<Stuck> {
+    let info = index.workers.get(&id).filter(|info| info.online)?;
+    if info.is_proving || info.update.is_some() {
+        return None;
+    }
+    if read(&info.release)?.is_local() {
+        return Some(Stuck::BuiltThere);
+    }
+    let running = info.build.as_ref().filter(|build| build.takes_any)?;
+    if carried.iter().any(|it| it.build.file == running.file) {
+        return None;
+    }
+    Some(match running.file == BUILT_HERE {
+        true => Stuck::NothingToSend,
+        false => Stuck::OtherKind,
+    })
+}
+
 fn coming(info: &WorkerInfo) -> Option<Version> {
     let new = info.update.as_ref()?;
     let went_back = new.was_sent && new.problem.is_some();
@@ -127,7 +170,7 @@ fn after_the_gateway(
     };
     let offered = coming(first);
     let updates_itself = !info.build.as_ref().is_some_and(|build| build.takes_any);
-    let (own, its) = (read(&info.release), read(&first.release));
+    let (own, its) = (numbered(&info.release), read(&first.release));
     let is_behind = own.is_some() && own < its.max(offered);
     let has_to_wait = first.is_proving || own >= its;
     let words = match (is_behind, info.online) {
@@ -146,6 +189,10 @@ fn after_the_gateway(
 
 fn read(version: &str) -> Option<Version> {
     version.parse().ok()
+}
+
+fn numbered(version: &str) -> Option<Version> {
+    read(version).filter(|version| !version.is_local())
 }
 
 fn new_version(new: &NewVersion, is_automatic: bool, now: u64) -> String {
@@ -174,12 +221,12 @@ fn new_version(new: &NewVersion, is_automatic: bool, now: u64) -> String {
 fn newest(index: &Index) -> Option<Version> {
     let workers = || index.workers.values();
     let offered = workers().filter_map(coming);
-    let running = workers().filter_map(|info| read(&info.release));
+    let running = workers().filter_map(|info| numbered(&info.release));
     offered.chain(running).max()
 }
 
 pub fn is_old_app(index: &Index, release: &str) -> bool {
-    let own = read(release);
+    let own = numbered(release);
     own.is_some() && own < newest(index)
 }
 
@@ -273,7 +320,7 @@ pub fn progress(index: &Index) -> Option<String> {
         .filter(is_on_it)
         .filter(|info| !info.is_proving)
         .count();
-    let all = workers().filter(|info| read(&info.release).is_some());
+    let all = workers().filter(|info| numbered(&info.release).is_some());
     let all = all.count();
     match updated {
         _ if updated == all && !proving => None,
@@ -536,6 +583,51 @@ mod tests {
         bench.at(first).online = true;
         let says = bench.says_with(first, "0.4.4");
         assert_eq!(says.act, None, "nothing proves it");
+    }
+
+    #[test]
+    fn a_device_that_cant_be_updated_from_here_says_why() {
+        let mut bench = Bench::new();
+        let first = bench.first;
+        let says = |bench: &Bench, carried: &[Carried]| stuck(&bench.index, first, carried);
+        assert_eq!(says(&bench, &[]), None, "a release gets them from us");
+        bench.takes(first, "0.5.0-dev.153", true);
+        bench.at(first).build.as_mut().unwrap().file = BUILT_HERE.into();
+        assert_eq!(says(&bench, &[]), Some(Stuck::NothingToSend));
+        let mut own = carries("0.5.0-dev.153");
+        own.build.file = BUILT_HERE.into();
+        assert_eq!(says(&bench, &[own]), None, "it has the newest there is");
+
+        bench.at(first).build.as_mut().unwrap().file = "mehd-plan9-x64".into();
+        assert_eq!(says(&bench, &[]), Some(Stuck::OtherKind));
+        bench.at(first).is_proving = true;
+        assert_eq!(says(&bench, &[]), None, "it just got one");
+        bench.at(first).is_proving = false;
+        bench.at(first).online = false;
+        assert_eq!(says(&bench, &[]), None);
+
+        *bench.at(first) = WorkerInfo {
+            online: true,
+            release: "0.5.0-dev.0".into(),
+            ..WorkerInfo::default()
+        };
+        assert_eq!(says(&bench, &[]), Some(Stuck::BuiltThere));
+    }
+
+    #[test]
+    fn a_local_build_is_never_called_older() {
+        let mut bench = Bench::new();
+        let (first, second) = (bench.first, bench.second);
+        bench.takes(first, "0.5.0-dev.153", true);
+        bench.at(second).release = "0.5.0-dev.0".into();
+        assert_eq!(progress(&bench.index), None);
+        assert_eq!(bench.says(second), Update::default());
+        bench.at(second).online = false;
+        assert_eq!(bench.says(second), Update::default());
+        assert!(!is_old_app(&bench.index, "0.5.0-dev.0"));
+        bench.at(second).release = "0.6.0-dev.0".into();
+        assert_eq!(progress(&bench.index), None);
+        assert!(!is_old_app(&bench.index, "0.5.0-dev.153"));
     }
 
     #[test]
