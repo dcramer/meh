@@ -28,7 +28,7 @@ use std::{
 
 const NAME: &str = "GitHub";
 const CLIENT_ID: &str = "Ov23li0zPDiCabbw6SrG";
-const CLIENT_SECRET: &str = "";
+const CLIENT_SECRET: &str = "01126eba8d9e30df5c3f8ff06989e22e551c6808";
 const SCOPE: &str = "repo workflow";
 const MARGIN_MS: u64 = 20 * 60 * 1000;
 const PEEKED_AT_ONCE: usize = 100;
