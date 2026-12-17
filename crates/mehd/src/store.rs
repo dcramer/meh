@@ -70,6 +70,10 @@ pub struct Local {
     #[serde(default)]
     pub setup: Option<Setup>,
     #[serde(default)]
+    pub made_with: Option<Setup>,
+    #[serde(default)]
+    pub held_at: u64,
+    #[serde(default)]
     pub port: Option<u16>,
     #[serde(default)]
     pub removed: bool,

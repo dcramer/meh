@@ -255,7 +255,11 @@ pub fn pushed(tree: &Worktree, branch: &str) -> Option<String> {
 }
 
 pub fn unsaved(tree: &Worktree) -> Result<Unsaved> {
-    let uncommitted = !git(&tree.path, ["status", "--porcelain"])?.is_empty();
+    let uncommitted = !git(
+        &tree.path,
+        ["status", "--porcelain", "--untracked-files=all"],
+    )?
+    .is_empty();
     let range = format!("{}..HEAD", tree.base);
     let but = format!("--exclude={DEVICES}/*");
     let count = git(
