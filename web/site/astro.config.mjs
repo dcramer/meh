@@ -1,6 +1,7 @@
 import starlight from "@astrojs/starlight";
 import { defineConfig } from "astro/config";
 import linksValidator from "starlight-links-validator";
+import { icons, sharing } from "./src/head.js";
 
 const page = (name) => `docs/${name}`;
 
@@ -14,7 +15,7 @@ export default defineConfig({
       customCss: ["./src/docs.css"],
       components: { PageTitle: "./src/docs/Title.astro", Sidebar: "./src/docs/Sidebar.astro" },
       expressiveCode: { defaultProps: { frame: "none" }, styleOverrides: { borderRadius: "12px", borderWidth: "0px" } },
-      head: [{ tag: "link", attrs: { rel: "icon", href: "data:," } }],
+      head: [...icons, ...sharing],
       plugins: [linksValidator()],
       sidebar: [
         { label: "Start", items: ["docs", ...["setup", "design", "roadmap"].map(page)] },

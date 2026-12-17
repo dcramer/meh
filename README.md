@@ -281,8 +281,10 @@ thing Linux can't compile. They're kept, compiled, in
 stops if a GPUI update has changed them, and says how to make them again.
 
 `./dev package` makes the same packages on your own computer, and
-[`scripts/release.sh`](scripts/release.sh) signs a release. The icon is drawn by
-[`scripts/icons.ts`](scripts/icons.ts).
+[`scripts/release.sh`](scripts/release.sh) signs a release.
+
+Icons, the logo and pictures for the site, phones and app stores are drawn by
+[`scripts/icons.ts`](scripts/icons.ts). [`brand`](brand/README.md) says which is for what.
 
 ## License
 

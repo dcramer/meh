@@ -1,5 +1,6 @@
 ---
 import "../style.css";
+import { icons, sharing } from "../head.js";
 import besley from "@fontsource/besley/files/besley-latin-800-normal.woff2?url";
 ---
 
@@ -13,9 +14,12 @@ import besley from "@fontsource/besley/files/besley-latin-800-normal.woff2?url";
 <meta property="og:title" content="Go to bed.">
 <meta property="og:description" content="A meta-harness that runs on your devices and works with any client. We named it accordingly.">
 <meta property="og:url" content="https://meh.tools/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="meh">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#161719">
 <link rel="canonical" href="https://meh.tools/">
-<link rel="icon" href="data:,">
+{[...icons, ...sharing].map(({ tag: Tag, attrs }) => <Tag {...attrs} />)}
 <script is:inline>
   function tellTime() {
     const hour = new Date().getHours();
