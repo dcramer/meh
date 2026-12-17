@@ -161,7 +161,7 @@ impl Shell {
 
     fn sign_icon(&self, id: DeviceId, sign: Sign, cx: &Context<Self>) -> Stateful<Div> {
         let look = look(cx);
-        let key = SharedString::from(format!("update-{id}"));
+        let key = SharedString::from(format!("update-{id}-{}", sign.words));
         let (icon, colour) = match sign.shows {
             Shows::Ready => ("circle-arrow-up", look.text),
             Shows::Waiting => ("clock", look.faint),
@@ -646,20 +646,13 @@ impl Shell {
         self.set_sending(id, true, cx);
         self.ask_either(asked, window, cx, move |shell, sent, _, cx| {
             shell.set_sending(id, false, cx);
-            let name = shell.hub.read(cx).device_name(id);
-            let is_one_of_many = shell.hub.update(cx, |hub, _| hub.updates.wants.remove(&id));
-            match sent {
-                Ok(()) if is_one_of_many => {}
-                Ok(()) => {
-                    let words = format!("{name} has it, and starts it when nothing is running.");
-                    shell.toast(words, None, cx);
+            shell.hub.update(cx, |hub, _| hub.updates.wants.remove(&id));
+            if let Err(error) = sent {
+                if gateway == Some(id) {
+                    shell.hub.update(cx, |hub, _| hub.updates.wants.clear());
                 }
-                Err(error) => {
-                    if gateway == Some(id) {
-                        shell.hub.update(cx, |hub, _| hub.updates.wants.clear());
-                    }
-                    shell.toast(format!("Couldn't update {name}: {error}."), None, cx);
-                }
+                let name = shell.hub.read(cx).device_name(id);
+                shell.toast(format!("Couldn't update {name}: {error}."), None, cx);
             }
         });
     }
