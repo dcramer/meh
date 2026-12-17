@@ -18,6 +18,9 @@ usage() {
 ./dev ios build                  build the Mac version of the iPhone app
 ./dev ios build --phone          only compile the iPhone version, for the simulator, to see that it still does
 ./dev ios run                    build it and open it in the background. It holds a run slot until you quit it
+./dev ios sim                    build the iPhone version and open it in this checkout's own simulator. It pairs
+                                 with the gateway from ./dev ios look start, if one is running
+./dev ios sim stop               shut that simulator down
 ./dev ios look start             start a throwaway gateway with pretend agents and threads, for shots.
                                  It never touches your own meh. ./dev ios look stop ends it
 ./dev ios shot <screen> <look>   build it, render one screen to target/ios-shots and quit. The screen is
@@ -38,6 +41,9 @@ command -v xcodegen > /dev/null || fail 'this needs XcodeGen: brew install xcode
 checkout=$(basename "$repo" | tr -c 'A-Za-z0-9-\n' '-')
 bundle=tools.meh.phone.dev.$checkout
 app=$built/Build/Products/Debug-maccatalyst/Meh.app
+phone_app=$built/Build/Products/Debug-iphonesimulator/Meh.app
+simulator="meh $checkout"
+simulator_gigabytes=10
 
 free_gigabytes() { df -Pk "$1" | awk 'END { print int($4 / 1048576) }'; }
 
@@ -135,6 +141,45 @@ build() {
   codesign --verify --strict "$app" 2> /dev/null || fail "$app isn't signed properly"
 }
 
+phone_build() {
+  signer
+  rust_for aarch64-apple-ios-sim
+  prune
+  xcodegen generate --quiet --spec ios/project.yml
+  take_slot builds 3 xcodebuild build -quiet -project ios/Meh.xcodeproj -scheme Meh -configuration Debug \
+    -destination 'generic/platform=iOS Simulator' -derivedDataPath "$built" \
+    COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$cache" \
+    SWIFT_ENABLE_PREFIX_MAPPING=YES CLANG_ENABLE_PREFIX_MAPPING=YES ARCHS=arm64 \
+    CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$identity" DEVELOPMENT_TEAM="$team" \
+    PRODUCT_BUNDLE_IDENTIFIER="$bundle" INFOPLIST_KEY_CFBundleDisplayName="meh $checkout" \
+    MEH_PHONE_LIBRARY="$library" \
+    > "$built/phone.log" 2>&1 || { grep -E 'error:' "$built/phone.log" >&2; fail "it doesn't compile. All of it is in $built/phone.log"; }
+  ! grep -E '\bwarning:' "$built/phone.log" | grep -vE 'appintentsmetadataprocessor|Metal\.xctoolchain' >&2 || fail 'it has warnings. Fix them'
+}
+
+simulator_id() {
+  xcrun simctl list devices available --json | node -e '
+    const { devices } = JSON.parse(require("fs").readFileSync(0, "utf8"));
+    const found = Object.values(devices).flat().find((one) => one.name === process.argv[1]);
+    if (found) console.log(found.udid);' "$simulator"
+}
+
+booted_simulators() {
+  xcrun simctl list devices booted --json | node -e '
+    const { devices } = JSON.parse(require("fs").readFileSync(0, "utf8"));
+    console.log(Object.values(devices).flat().filter((one) => one.name.startsWith("meh ")).length);'
+}
+
+new_simulator() {
+  runtime=$(xcrun simctl list runtimes available --json | node -e '
+    const { runtimes } = JSON.parse(require("fs").readFileSync(0, "utf8"));
+    const ios = runtimes.filter((one) => one.platform === "iOS" && Number(one.version.split(".")[0]) >= 26);
+    const newest = ios.sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true })).at(-1);
+    if (newest) console.log(newest.identifier);')
+  [ -n "$runtime" ] || fail "there's no iOS 26 simulator. In Xcode, open Settings > Components and get iOS"
+  xcrun simctl create "$simulator" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro "$runtime"
+}
+
 launch() {
   minutes=$1
   shift
@@ -157,14 +202,7 @@ case "$command" in
   build)
     if [ "${1:-}" = --phone ]; then
       [ $# = 1 ] || fail 'build --phone takes nothing else'
-      rust_for aarch64-apple-ios-sim
-      xcodegen generate --quiet --spec ios/project.yml
-      take_slot builds 3 xcodebuild build -quiet -project ios/Meh.xcodeproj -scheme Meh -configuration Debug \
-        -destination 'generic/platform=iOS Simulator' -derivedDataPath "$built" \
-        COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$cache" \
-        SWIFT_ENABLE_PREFIX_MAPPING=YES CLANG_ENABLE_PREFIX_MAPPING=YES CODE_SIGNING_ALLOWED=NO ARCHS=arm64 MEH_PHONE_LIBRARY="$library" \
-        > "$built/phone.log" 2>&1 || { grep -E 'error:' "$built/phone.log" >&2; fail "it doesn't compile. All of it is in $built/phone.log"; }
-      ! grep -E '\bwarning:' "$built/phone.log" | grep -vE 'Metal\.xctoolchain' >&2 || fail 'it has warnings. Fix them'
+      phone_build
       echo 'the iPhone version compiles'
       exit
     fi
@@ -177,6 +215,34 @@ case "$command" in
     build
     echo "opened $app, in the background. Quit it when you're done"
     launch 720
+    ;;
+  sim)
+    if [ "${1:-}" = stop ]; then
+      [ $# = 1 ] || fail 'sim stop takes nothing else'
+      udid=$(simulator_id)
+      [ -n "$udid" ] || fail "there's no simulator called $simulator"
+      xcrun simctl shutdown "$udid" 2> /dev/null || true
+      echo "shut down $simulator"
+      exit
+    fi
+    [ $# = 0 ] || fail 'sim takes nothing else, or stop'
+    [ "$(free_gigabytes "$repo")" -ge "$simulator_gigabytes" ] || fail "a simulator needs $simulator_gigabytes GiB free"
+    phone_build
+    udid=$(simulator_id)
+    [ -n "$udid" ] || udid=$(new_simulator)
+    if ! xcrun simctl list devices booted | grep -q "$udid"; then
+      [ "$(booted_simulators)" -lt 2 ] || fail "two meh simulators are running already. ./dev ios sim stop, in another checkout, ends one"
+      xcrun simctl boot "$udid"
+    fi
+    xcrun simctl bootstatus "$udid" > /dev/null
+    open -g -a Simulator --args -CurrentDeviceUDID "$udid"
+    xcrun simctl install "$udid" "$phone_app"
+    look_at=$(node scripts/ios-look.mjs where)
+    if [ -s "$look_at/invitation" ]; then
+      set -- -MehPair "$(cat "$look_at/invitation")"
+    fi
+    xcrun simctl launch --terminate-running-process "$udid" "$bundle" "$@" > /dev/null
+    echo "running in the simulator called $simulator. ./dev ios sim stop shuts it down"
     ;;
   look)
     case "${1:-}" in

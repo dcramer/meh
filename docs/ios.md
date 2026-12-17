@@ -136,6 +136,7 @@ app directly is how cold builds and dialogs come back. Each run that starts the 
 | `./dev ios build` | Build the Mac version |
 | `./dev ios run` | Build it and open it in the background, for a person. Quit it when they're done |
 | `./dev ios build --phone` | Check that the iPhone version compiles, for the simulator |
+| `./dev ios sim` | Build the iPhone version and open it in a simulator of the checkout's own, `meh <checkout>`, paired with the `look` gateway if one is running. `./dev ios sim stop` shuts it down |
 | `./dev ios look start` | Start the throwaway gateway that shots pair with. `stop` stops it |
 | `./dev ios shot sidebar dark` | Build it, save one screen in `target/ios-shots`, and quit. Screens are in `Screen`, in `Shot.swift` |
 | `./dev ios shot thread dark --thread "Fix add"` | The first thread whose title has those words. Also `--typed` for Jump, `--tab` for the panel, `--say` to answer, and `--name` for the picture |
