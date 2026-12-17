@@ -808,6 +808,9 @@ impl Desk {
             }
             ThreadCommand::Edit { message, content } => worker.edit(thread, message, content).await,
             ThreadCommand::Remove { message } => worker.remove(thread, message).await,
+            ThreadCommand::Move { message, before } => {
+                worker.move_before(thread, message, before).await
+            }
             ThreadCommand::CancelWait { wait } => worker.cancel_wait(thread, wait).await,
             ThreadCommand::StopTask { task } => worker.stop_task(thread, task).await,
             ThreadCommand::Interrupt => worker.interrupt(thread).await,

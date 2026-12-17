@@ -942,6 +942,46 @@ async fn a_queued_message_can_be_changed_or_taken_back() {
     assert!(matches!(all_gone, Err(WorkerError::Taken)));
 }
 
+#[tokio::test]
+async fn queued_messages_are_heard_in_the_order_you_give_them() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.runs("ls").await;
+    for text in ["two", "three", "four", "five"] {
+        bench.tell(thread, text).await;
+    }
+    let ids = queued(&bench.worker.after(thread, 0, 100).unwrap());
+    let [two, three, four, five] = ids[..] else {
+        panic!("{ids:?}")
+    };
+    let worker = &bench.worker;
+    worker.move_before(thread, five, Some(two)).await.unwrap();
+    worker.move_before(thread, two, None).await.unwrap();
+    worker.move_before(thread, four, Some(four)).await.unwrap();
+    worker.remove(thread, three).await.unwrap();
+    for (message, before) in [(three, None), (two, Some(three))] {
+        let late = worker.move_before(thread, message, before).await;
+        assert!(matches!(late, Err(WorkerError::Taken)));
+    }
+    bench.restart();
+    bench.started().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    assert!(
+        heard.starts_with("send five+four+two+<meh-note>"),
+        "{heard}"
+    );
+    let log = bench.worker.after(thread, 0, 100).unwrap();
+    let delivered = log.into_iter().find_map(|event| match event.kind {
+        EventKind::Delivered { messages, .. } => Some(messages),
+        _ => None,
+    });
+    assert_eq!(delivered, Some(vec![five, four, two]));
+    bench.tell(thread, "six").await;
+    let late = bench.worker.move_before(thread, two, None).await;
+    assert!(matches!(late, Err(WorkerError::Taken)));
+}
+
 fn wait(text: &str) -> Wait {
     Wait {
         id: WaitId::made_at(now_ms()),
