@@ -16,12 +16,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const INSTALL: &str = "curl -fsSL https://meh.tools/install | sh -s --";
-
-pub fn gateway_command(code: &Code) -> String {
-    format!("{INSTALL} --gateway --code {}", code.reveal())
-}
-
 pub fn is_a_command(typed: &str) -> bool {
     let first = typed.split_whitespace().next();
     first.is_some_and(|first| ["curl", "meh"].contains(&first))
@@ -32,10 +26,6 @@ pub fn is_an_address(typed: &str) -> bool {
         .split_once(':')
         .is_some_and(|(host, port)| !host.contains('@') && port.parse::<u16>().is_ok());
     typed.starts_with("https://") || has_port
-}
-
-pub fn join_command(addresses: &[String], code: &str) -> String {
-    format!("{INSTALL} --join '{}'", client::invitation(addresses, code))
 }
 
 pub async fn pair(
@@ -100,8 +90,14 @@ pub enum LocalError {
 }
 
 pub(crate) fn brought(name: &str) -> Option<PathBuf> {
-    let beside = std::env::current_exe().ok()?.with_file_name(name);
-    (!name.is_empty() && beside.is_file()).then_some(beside)
+    find_beside(&std::env::current_exe().ok()?, name)
+}
+
+fn find_beside(app: &Path, name: &str) -> Option<PathBuf> {
+    let beside = app.with_file_name(name);
+    let in_a_mac_app = app.with_file_name("../Resources").join(name);
+    let mut places = [beside, in_a_mac_app].into_iter();
+    places.find(|at| !name.is_empty() && at.is_file())
 }
 
 fn find_mehd() -> Result<PathBuf, LocalError> {
@@ -853,21 +849,30 @@ case $* in *far*) echo "error: can't reach far:1" >&2; exit 4 ;; esac
     }
 
     #[test]
-    fn commands_match_what_the_installer_reads() {
-        let code: Code = "K7Q4M2".parse().unwrap();
-        assert_eq!(
-            gateway_command(&code),
-            "curl -fsSL https://meh.tools/install | sh -s -- --gateway --code K7Q4M2"
-        );
-        assert!(is_a_command(&gateway_command(&code)));
+    fn an_app_finds_what_it_carries_beside_it_or_in_a_macs_resources() {
+        let folder = std::env::temp_dir().join(format!("meh-beside-{}", std::process::id()));
+        let contents = folder.join("meh.app/Contents");
+        for part in ["MacOS", "Resources"] {
+            std::fs::create_dir_all(contents.join(part)).unwrap();
+        }
+        let app = contents.join("MacOS/meh-app");
+        std::fs::write(contents.join("MacOS/mehd-darwin-arm64"), "own").unwrap();
+        std::fs::write(contents.join("Resources/mehd-linux-x64"), "other").unwrap();
+        let has = |name| find_beside(&app, name).map(|at| std::fs::read_to_string(at).unwrap());
+        assert_eq!(has("mehd-darwin-arm64").as_deref(), Some("own"));
+        assert_eq!(has("mehd-linux-x64").as_deref(), Some("other"));
+        assert_eq!(has("mehd-linux-arm64"), None);
+        assert_eq!(has(""), None);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_command_a_link_and_a_host_are_told_apart() {
+        assert!(is_a_command("curl -fsSk https://192.168.1.24:7432 | sh"));
         assert!(!is_a_command("https://192.168.1.24:7433#K7Q4M2"));
         assert!(is_an_address("https://192.168.1.24:7433#K7Q4M2"));
         assert!(is_an_address("192.168.1.24:7433"));
         assert!(!is_an_address("you@192.168.1.24"));
         assert!(!is_an_address("fd7a::24"));
-        assert_eq!(
-            join_command(&["192.168.1.24:7433".into()], "K7Q4M2"),
-            "curl -fsSL https://meh.tools/install | sh -s -- --join 'https://192.168.1.24:7433/#K7Q4M2'"
-        );
     }
 }

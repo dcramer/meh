@@ -1,7 +1,7 @@
-use crate::config::addresses;
 use meh_link::{
     api::{DEFAULT_PORT, InWsl},
     client,
+    listen::addresses,
 };
 use std::{
     net::{IpAddr, SocketAddr},

@@ -126,13 +126,9 @@ what you'd type after `meh` on it:
 ./dev send atlas setup join '<link>'
 ```
 
-A mehd built here doesn't update itself. After a change, send it again, or let the app do it:
-
-```
-./dev run --with-mehd
-```
-
-That app also puts its mehd on new devices, with **Add device** and the same name you'd give `./dev send`.
+A mehd built here doesn't update itself. After a change, send it again, or let the app do it. The one
+`./dev run` opens has a mehd of this build for devices of this computer's kind, and **Add device** puts it on
+new ones, through SSH or with a command. For another kind, run the app on a computer like it.
 **Settings > Devices** has **Update from this app** for the devices that run an older build. That
 needs no SSH, waits for running turns, and goes back if the new build doesn't work.
 
@@ -140,7 +136,7 @@ needs no SSH, waits for running turns, and goes back if the new build doesn't wo
 
 [A workflow](.github/workflows/release.yml) builds everything on GitHub: mehd for Linux and
 macOS, a Windows installer, a `.tar.gz` for Linux, and a `.dmg` for macOS. The
-apps carry the mehd they install, so setting up a device, or WSL, downloads nothing more.
+apps carry mehd for every kind of device, so setting one up, or WSL, downloads nothing more.
 [docs/installers.md](docs/installers.md) says what each file is and what has to stay true about them.
 
 It starts with [a few checks](scripts/release-check.sh). Run them here first, so a mistake doesn't use

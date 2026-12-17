@@ -33,9 +33,7 @@ own_path "${SHELL:-/bin/sh}"
 export PATH
 command -v git > /dev/null || ended 1 "it needs git. Install that there, then try again"
 if [ ! -x "$own" ]; then
-  installer=$(curl -fsSL https://meh.tools/install) || ended 1 "couldn't download meh there"
-  said=$(printf '%s\n' "$installer" | sh 2>&1)
-  [ -x "$own" ] || ended 1 "$said"
+  ended 1 "this app came without a mehd for it"
 fi
 [ -e "$meh" ] || ln -s mehd "$meh"
 echo 'meh-placed'

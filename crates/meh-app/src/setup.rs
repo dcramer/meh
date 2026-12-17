@@ -21,6 +21,7 @@ use gpui_kit::{
 };
 use meh_client::{
     compose::{self, Presence},
+    installer::Installer,
     setup::{self, Offer},
     ssh, words, wsl,
 };
@@ -120,6 +121,7 @@ pub struct Setup {
     pub is_a_device: bool,
     pub is_a_copy: bool,
     pub before: Option<Box<Setup>>,
+    pub installer: Option<Result<Installer, String>>,
 }
 
 pub enum Moved {
@@ -208,6 +210,7 @@ impl Setup {
             is_a_device: false,
             is_a_copy: false,
             before: None,
+            installer: None,
         }
     }
 

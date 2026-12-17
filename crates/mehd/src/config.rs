@@ -3,6 +3,7 @@ use meh_link::{
     api::{DEFAULT_PORT, Index},
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
+    listen::addresses,
     pairing::{CODE_LIFETIME_MS, Code, DeviceKind, Introduction},
 };
 use meh_proto::id::DeviceId;
@@ -10,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsString,
     io,
-    net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, UdpSocket},
+    net::{IpAddr, TcpListener},
     os::unix::fs::PermissionsExt,
     path::PathBuf,
     time::{Duration, Instant},
@@ -275,50 +276,10 @@ fn free_port(listen: &[IpAddr]) -> u16 {
     PORTS.into_iter().find(is_free).unwrap_or(DEFAULT_PORT)
 }
 
-pub fn addresses(listen: &[IpAddr], port: u16) -> Vec<SocketAddr> {
-    let mut found: Vec<IpAddr> = if listen.is_empty() {
-        let towards = |target: &str| {
-            let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
-            socket.connect(target).ok()?;
-            Some(socket.local_addr().ok()?.ip())
-        };
-        ["1.1.1.1:80", "100.100.100.100:80"]
-            .into_iter()
-            .filter_map(towards)
-            .collect()
-    } else {
-        listen.to_vec()
-    };
-    found.push(Ipv4Addr::LOCALHOST.into());
-    found.retain(|address| !listen.is_empty() || is_private(*address));
-    let mut unique = vec![];
-    for address in found {
-        if !unique.contains(&address) {
-            unique.push(address);
-        }
-    }
-    unique
-        .into_iter()
-        .map(|address| SocketAddr::new(address, port))
-        .collect()
-}
-
-fn is_private(address: IpAddr) -> bool {
-    match address {
-        IpAddr::V4(v4) => {
-            let [a, b, ..] = v4.octets();
-            v4.is_private()
-                || v4.is_loopback()
-                || v4.is_link_local()
-                || (a == 100 && b & 0xC0 == 64)
-        }
-        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::Ipv4Addr;
 
     #[test]
     fn a_home_that_is_named_but_empty_is_the_usual_one() {
@@ -326,25 +287,6 @@ mod tests {
         assert_eq!(home_from(None).0, usual);
         assert_eq!(home_from(Some("".into())).0, usual);
         assert_eq!(home_from(Some("/a".into())).0, PathBuf::from("/a"));
-    }
-
-    #[test]
-    fn never_listens_on_a_public_address_by_itself() {
-        for (address, private) in [
-            ("192.168.1.24", true),
-            ("100.101.2.3", true),
-            ("100.128.0.1", false),
-            ("8.8.8.8", false),
-            ("2606:4700::1", false),
-        ] {
-            assert_eq!(is_private(address.parse().unwrap()), private, "{address}");
-        }
-        let found = addresses(&[], 7433);
-        assert!(
-            found.iter().all(|address| is_private(address.ip())),
-            "{found:?}"
-        );
-        assert!(found.contains(&"127.0.0.1:7433".parse().unwrap()));
     }
 
     #[test]

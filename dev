@@ -25,8 +25,8 @@ usage() {
 The app is windows, linux or mac. Without one it's this computer's: on Linux in WSL,
 that's windows, and it opens on your Windows desktop.
 
---with-mehd also gives ./dev run a mehd of this build, for Settings > Devices to put on your other
-devices of this computer's kind. It takes longer to build.
+The app also gets a mehd of this build for other devices of this computer's kind: Add device puts it
+there, and Settings > Devices updates the ones that have an older one.
 --release builds it the way people get it. Anything after -- goes to the app:
 ./dev run windows -- --gallery
 USAGE
@@ -86,13 +86,11 @@ esac
 
 app=''
 release=''
-carries=''
 changes=''
 while [ $# -gt 0 ]; do
   case "$1" in
     windows | linux | mac) app=$1 ;;
     --release) release=$1 ;;
-    --with-mehd) carries=yes ;;
     --changes) changes=${2:?}; shift ;;
     --) shift; break ;;
     *) fail "don't know $1. ./dev says what there is" ;;
@@ -124,9 +122,7 @@ case "$app-$system" in
 esac
 [ "$app" != linux ] || pkg-config --exists webkit2gtk-4.1 || fail 'run ./dev setup first'
 
-[ -z "$carries" ] || [ "$command" = run ] || fail "--with-mehd is for ./dev run"
-
-if [ "$command" = package ] || [ -n "$carries" ]; then
+if [ "$command" != build ]; then
   case "$app-$(uname -m)" in
     windows-*) target=x86_64-unknown-linux-musl name=mehd-linux-x64 ;;
     linux-x86_64) target=x86_64-unknown-linux-musl name=mehd-linux-x64 ;;
@@ -137,8 +133,10 @@ if [ "$command" = package ] || [ -n "$carries" ]; then
   rustup target list --installed | grep -qx "$target" || fail 'run ./dev setup first'
   number=${MEH_VERSION:-$(scripts/version.sh)}
   echo "building mehd $number"
-  MEH_VERSION=$number cargo build --locked --release -p mehd --target "$target"
-  built=${CARGO_TARGET_DIR:-target}/$target/release/mehd
+  profile=$release
+  [ "$command" != package ] || profile=--release
+  MEH_VERSION=$number cargo build --locked $profile -p mehd --target "$target"
+  built=${CARGO_TARGET_DIR:-target}/$target/$([ -n "$profile" ] && echo release || echo debug)/mehd
 fi
 
 if [ "$command" = package ]; then
@@ -154,7 +152,7 @@ if [ "$command" = package ]; then
   exit
 fi
 
-if [ -n "$carries" ]; then
+if [ "$command" = run ]; then
   mkdir -p target/carried
   scripts/symbols.sh "$built" "target/carried/$name"
   export MEH_CARRIES="$PWD/target/carried/$name" MEH_CARRIES_VERSION="$number"

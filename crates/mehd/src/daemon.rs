@@ -1,7 +1,7 @@
 use crate::{
     adapter::{acp_session, agents::Agents},
     agent_versions::oldest,
-    config::{self, Config, Hosted, Role},
+    config::{Config, Hosted, Role},
     desk::{Desk, Home, log_error},
     doctor,
     door::{Door, Owner},
@@ -19,6 +19,7 @@ use crate::{
 use meh_link::{
     client::{Client, Paired},
     keys::DeviceKey,
+    listen,
     notice::Notice,
     pairing::Code,
     release::{KEYS, VERSION},
@@ -126,7 +127,7 @@ impl Daemon {
                 },
                 Some(gateway),
             ) => {
-                listen_on(gateway, &config::addresses(listen, *port), &listening).await?;
+                listen_on(gateway, &listen::addresses(listen, *port), &listening).await?;
                 updates.reached_gateway();
                 let telling = desk.clone();
                 let say_who_can_reach_it = move |listen: &[IpAddr], own: &[SocketAddr]| {
@@ -137,7 +138,7 @@ impl Daemon {
                             .for_each(|it| it.is_shut_in = is_shut_in);
                     });
                 };
-                say_who_can_reach_it(listen, &config::addresses(listen, *port));
+                say_who_can_reach_it(listen, &listen::addresses(listen, *port));
                 let (gateway, listen, port) = (gateway.clone(), listen.clone(), *port);
                 let (here, its_desk) = (gateway.clone(), desk.clone());
                 keep("running the gateway's own threads", move || {
@@ -181,7 +182,7 @@ impl Daemon {
                     async move {
                         loop {
                             tokio::time::sleep(NETWORK).await;
-                            let now = config::addresses(&listen, port);
+                            let now = listen::addresses(&listen, port);
                             say(&listen, &now);
                             let moved = listen_on(&gateway, &now, &listening).await;
                             log_error("couldn't listen on a new network", moved);
@@ -398,7 +399,7 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
 async fn point(gateway: Gateway, home: Home, hosted: Hosted) {
     let mut listening = BTreeSet::new();
     while now_ms() < hosted.until_ms {
-        for address in config::addresses(&hosted.listen, hosted.port) {
+        for address in listen::addresses(&hosted.listen, hosted.port) {
             if !listening.contains(&address)
                 && http::serve(gateway.clone(), &[address]).await.is_ok()
             {

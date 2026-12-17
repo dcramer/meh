@@ -11,7 +11,6 @@ use axum::{
         sse::{Event as Sent, KeepAlive, Sse},
     },
     routing::{get, post},
-    serve::Listener,
 };
 use meh_link::{
     api::{
@@ -21,6 +20,7 @@ use meh_link::{
         TakeSecrets, ThreadCommand, WantCode, WorkerCommand,
     },
     client::{SYSTEM, USER_AGENT},
+    listen::encrypt,
     pairing::PairError,
     release::Version as Release,
     shared::{Refused, Signed},
@@ -41,14 +41,13 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    net::{TcpListener, TcpStream},
+    net::TcpListener,
     sync::{broadcast, mpsc},
 };
-use tokio_rustls::{TlsAcceptor, server::TlsStream};
+use tokio_rustls::TlsAcceptor;
 use tracing::{Instrument, field::Empty};
 
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
-const HANDSHAKE: Duration = Duration::from_secs(10);
 const SMALL: usize = 16 * 1024;
 const LARGE: usize = 64 * 1024 * 1024;
 
@@ -650,53 +649,6 @@ async fn reports(
     let known = |report| serde_json::from_value::<Report>(report).ok();
     let reports = reports.into_iter().filter_map(known).collect();
     gateway.report(worker, link, reports).map(Json)
-}
-
-struct Encrypted {
-    ready: mpsc::Receiver<(TlsStream<TcpStream>, SocketAddr)>,
-    address: SocketAddr,
-}
-
-impl Listener for Encrypted {
-    type Io = TlsStream<TcpStream>;
-    type Addr = SocketAddr;
-
-    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
-        match self.ready.recv().await {
-            Some(connection) => connection,
-            None => std::future::pending().await,
-        }
-    }
-
-    fn local_addr(&self) -> io::Result<SocketAddr> {
-        Ok(self.address)
-    }
-}
-
-fn encrypt(listener: TcpListener, tls: TlsAcceptor) -> io::Result<Encrypted> {
-    let address = listener.local_addr()?;
-    let (out, ready) = mpsc::channel(64);
-    tokio::spawn(async move {
-        loop {
-            let (socket, from) = match listener.accept().await {
-                Ok(connection) => connection,
-                Err(error) => {
-                    tracing::error!("exception.message" = %error, "couldn't accept a connection");
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                    continue;
-                }
-            };
-            let (tls, out) = (tls.clone(), out.clone());
-            tokio::spawn(async move {
-                let _ = socket.set_nodelay(true);
-                let handshake = tokio::time::timeout(HANDSHAKE, tls.accept(socket)).await;
-                if let Ok(Ok(encrypted)) = handshake {
-                    let _ = out.send((encrypted, from)).await;
-                }
-            });
-        }
-    });
-    Ok(Encrypted { ready, address })
 }
 
 pub async fn serve(gateway: Gateway, addresses: &[SocketAddr]) -> io::Result<Vec<SocketAddr>> {

@@ -57,12 +57,8 @@ run() {
   case $what in
     up | switch)
       if [ ! -x "$mehd" ]; then
-        installer=$(curl -fsSL https://meh.tools/install) || {
-          echo "couldn't download meh for WSL" >&2
-          exit 1
-        }
-        printf '%s\n' "$installer" | sh -s -- --gateway --code "$more"
-        return
+        echo "this app came without a mehd for WSL" >&2
+        exit 1
       fi
       leave=''
       [ "$what" = up ] || leave=--leave
@@ -73,11 +69,8 @@ run() {
       gateway=${more%%,*} more=${more#*,}
       code=${more%%,*} more=${more#*,}
       if [ ! -x "$mehd" ]; then
-        installer=$(curl -fsSL https://meh.tools/install) || {
-          echo "couldn't download meh for WSL" >&2
-          exit 1
-        }
-        printf '%s\n' "$installer" | sh > /dev/null || exit 1
+        echo "this app came without a mehd for WSL" >&2
+        exit 1
       fi
       leave=''
       [ "$(own_gateway)" != "$gateway" ] || leave=--leave

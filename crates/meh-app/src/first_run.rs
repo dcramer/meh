@@ -390,14 +390,14 @@ impl Shell {
         let read = client::read_invitation(&typed).filter(|_| is_link);
         let lacks_code = !by_hand && read.is_some_and(|(_, code)| code.is_none());
         if by_hand {
-            let command = setup::gateway_command(code);
+            let command = self.install_command(|it| it.gateway_command(code), cx);
             content.push(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(6.))
                     .child(ui::label("Run this on it, in any terminal", cx))
-                    .child(self.command_box(command, cx))
+                    .child(command)
                     .child(ui::quiet("If it has meh already: meh setup code", cx))
                     .into_any_element(),
             );
@@ -441,7 +441,11 @@ impl Shell {
                         like = "https://…";
                     }
                 }
+                let by_hand = matches!(setup.step, Step::Another { by_hand: true, .. });
                 setup.start_typing(like, window, cx);
+                if by_hand {
+                    shell.open_installer(cx);
+                }
                 cx.notify();
             }));
         content.push(

@@ -18,6 +18,7 @@ mod general;
 mod groups;
 mod handoff;
 mod hub;
+mod installer;
 mod jump;
 mod keys;
 mod large;

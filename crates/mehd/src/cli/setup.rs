@@ -15,6 +15,7 @@ use crate::{
 use meh_link::{
     client::{self, ClientError},
     keys::DeviceKey,
+    listen,
     pairing::{Code, DeviceKind, Introduction},
 };
 use meh_proto::id::DeviceId;
@@ -116,7 +117,7 @@ fn lost(gateway: &str) -> Problem {
 }
 
 fn cant_reach(tried: &[String]) -> Problem {
-    let own = config::addresses(&[], 0);
+    let own = listen::addresses(&[], 0);
     Problem::unreachable(format!("can't reach {}", tried.join(" or "))).detail(why_not(
         tried,
         &own,

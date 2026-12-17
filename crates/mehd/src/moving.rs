@@ -9,6 +9,7 @@ use meh_link::{
     api::{Index, Lent, Moved, WorkerCommand},
     client::{Client, ClientError, Paired, can_reach},
     keys::DeviceKey,
+    listen,
     pairing::Bytes,
     shared::Op,
     tls::GatewayCertificate,
@@ -69,14 +70,14 @@ pub fn could_host(home: &Home, own: DeviceId) -> Result<Moved, String> {
         ..
     } = &config.role
     {
-        let addresses = config::addresses(&hosted.listen, hosted.port);
+        let addresses = listen::addresses(&hosted.listen, hosted.port);
         return Ok(there(&addresses, config.name));
     }
     let mut held = HELD.lock().unwrap();
     let ports = held.take().map_or(PORTS, |held| held.port..held.port + 1);
     let mut last = None;
     for port in ports.chain(PORTS) {
-        let addresses = config::addresses(&[], port);
+        let addresses = listen::addresses(&[], port);
         let bound = addresses.iter().map(TcpListener::bind);
         match bound.collect::<io::Result<Vec<_>>>() {
             Ok(sockets) => {
