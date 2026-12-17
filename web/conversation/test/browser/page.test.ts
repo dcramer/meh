@@ -179,9 +179,16 @@ test("an app gets its input and result, and its calls go to the host and back", 
   assert.match(await tab.run(text(".ask-app")), /Open https:\/\/example\.com\/bench\?/);
   assert.equal((await calls(tab)).filter((c) => c.call === "openLink").length, 0);
   await tab.run("document.querySelector('.ask-app .main').click()");
+  assert.equal((await calls(tab)).filter((c) => c.call === "openLink").length, 0, "a click that was meant for the app doesn't count");
+  await tab.until("return !document.querySelector('.ask-app .main').disabled");
+  await tab.run("document.querySelector('.ask-app .main').click()");
   await tab.until("return posted.some((m) => m.call === 'openLink' && m.url === 'https://example.com/bench')");
 
   await tab.clickInFrame("#say");
+  await tab.until("return document.querySelector('.ask-app .main')?.disabled === false");
+  assert.match(await tab.run(text(".ask-app")), /Send this as your message\? “Why was it 32 before\?”/);
+  assert.equal((await calls(tab)).filter((c) => c.call === "app" && c.method === "ui/message").length, 0);
+  await tab.run("document.querySelector('.ask-app .main').click()");
   const message = await tab.until<any>("return posted.find((m) => m.method === 'ui/message')");
   assert.deepEqual(message.params, { role: "user", content: [{ type: "text", text: "Why was it 32 before?" }] });
 });

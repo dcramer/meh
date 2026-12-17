@@ -283,7 +283,7 @@ figcaption code { font-size: 12px; }
 .whole .preview > .code { background: none; padding: 0; overflow: visible; }
 
 .ask-app { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; background: var(--raise); font-size: 13px; }
-.ask-app p { flex: 1 1 240px; }
+.ask-app p { flex: 1 1 240px; max-height: 8.5lh; overflow-y: auto; }
 .address { overflow-wrap: anywhere; font-weight: 600; }
 
 .dock { position: fixed; bottom: calc(var(--inset) + 8px); left: calc(24px - var(--bleed)); right: calc(24px - var(--bleed)); z-index: 3; max-width: calc(700px + 2 * var(--bleed)); margin: 0 auto; border-radius: 12px; background: var(--raise); }

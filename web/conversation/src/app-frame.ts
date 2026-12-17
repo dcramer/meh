@@ -6,6 +6,7 @@ import type { Block } from "./proto.ts";
 const PROTOCOL = "2026-01-26";
 const HEIGHT = { least: 40, first: 240, most: 640 };
 const LINGER_MS = 1000;
+const READ_FIRST_MS = 500;
 const MOST_CALLS = 8;
 const MOST_BYTES = 1024 * 1024;
 
@@ -186,7 +187,7 @@ class AppFrame {
   #notified(method: string, params: unknown) {
     if (method === "ui/notifications/size-changed") {
       const height = (params as { height?: unknown } | undefined)?.height;
-      if (typeof height !== "number" || !Number.isFinite(height) || this.#host.whole) return;
+      if (typeof height !== "number" || !Number.isFinite(height) || this.#host.whole || this.#settle) return;
       const tall = Math.min(Math.max(Math.ceil(height), HEIGHT.least), HEIGHT.most);
       this.#stage.style.height = `${tall}px`;
       this.#heights.set(keyOf(this.#ref), tall);
@@ -235,7 +236,7 @@ class AppFrame {
         const said = messageText(params);
         if (!said) return failed;
         const asked = ["Send this as your message? “", el("span", { class: "address" }, said), "”"];
-        if (!this.#clicked() && !(await this.#confirm(asked, "Send it", "Don't send"))) return failed;
+        if (!(await this.#confirm(asked, "Send it", "Don't send"))) return failed;
         return this.#forward(method, { role: "user", content: [{ type: "text", text: said }] });
       }
       case "tools/call":
@@ -273,17 +274,20 @@ class AppFrame {
   #confirm(question: (Node | string)[], yes: string, no: string): Promise<boolean> {
     if (this.#settle) return Promise.resolve(false);
     return new Promise((resolve) => {
+      const buttons = [
+        el("button", { class: "button main", onclick: () => this.#settle?.(true) }, yes),
+        el("button", { class: "button", onclick: () => this.#settle?.(false) }, no),
+      ];
+      buttons.forEach((button) => (button.disabled = true));
+      const wait = setTimeout(() => buttons.forEach((button) => (button.disabled = false)), READ_FIRST_MS);
       this.#settle = (answer) => {
+        clearTimeout(wait);
         this.#settle = null;
         this.#ask.hidden = true;
         this.#ask.replaceChildren();
         resolve(answer);
       };
-      this.#ask.replaceChildren(
-        el("p", {}, ...question),
-        el("button", { class: "button main", onclick: () => this.#settle?.(true) }, yes),
-        el("button", { class: "button", onclick: () => this.#settle?.(false) }, no),
-      );
+      this.#ask.replaceChildren(el("p", {}, ...question), ...buttons);
       this.#ask.hidden = false;
     });
   }
