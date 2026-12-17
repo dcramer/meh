@@ -52,6 +52,23 @@ pub enum Mergeable {
     Unknown,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Size {
+    pub files: u64,
+    pub added: u64,
+    pub removed: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrCard {
+    pub number: u64,
+    pub url: String,
+    pub title: String,
+    pub state: PrState,
+    #[serde(default)]
+    pub size: Option<Size>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrDetail {
     pub number: u64,
@@ -64,6 +81,8 @@ pub struct PrDetail {
     pub comments: Vec<Comment>,
     pub mergeable: Mergeable,
     pub changes_requested: bool,
+    #[serde(default)]
+    pub size: Option<Size>,
     #[serde(default)]
     pub yours: bool,
     #[serde(default)]
@@ -91,6 +110,16 @@ impl PrDetail {
             state: self.state,
             checks: self.checks_state(),
             changes_requested: self.changes_requested,
+        }
+    }
+
+    pub fn card(&self) -> PrCard {
+        PrCard {
+            number: self.number,
+            url: self.url.clone(),
+            title: self.title.clone(),
+            state: self.state,
+            size: self.size,
         }
     }
 
@@ -200,6 +229,7 @@ mod tests {
             comments: vec![],
             mergeable: Mergeable::Unknown,
             changes_requested: false,
+            size: None,
             yours: false,
             head: String::new(),
         }

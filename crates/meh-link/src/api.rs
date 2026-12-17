@@ -14,6 +14,7 @@ use meh_proto::{
         BlobId, ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId,
         WaitId,
     },
+    pr::PrCard,
     profile::{Account, Harness, Model},
     quota::Reading,
     thread::Summary,
@@ -186,6 +187,8 @@ pub struct Listed {
     pub worker: DeviceId,
     pub project: ProjectId,
     pub summary: Summary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<PrCard>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -777,6 +780,8 @@ pub enum Report {
         info: WorkerInfo,
         threads: BTreeMap<ThreadId, (ProjectId, Summary)>,
         #[serde(default)]
+        prs: BTreeMap<ThreadId, PrCard>,
+        #[serde(default)]
         projects: BTreeMap<ProjectId, KnownProject>,
         #[serde(default)]
         profiles: BTreeMap<ProfileId, Profile>,
@@ -795,6 +800,8 @@ pub enum Report {
         thread: ThreadId,
         project: ProjectId,
         summary: Box<Summary>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pr: Option<Box<PrCard>>,
     },
     ThreadGone {
         thread: ThreadId,

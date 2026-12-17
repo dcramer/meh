@@ -575,6 +575,7 @@ pub(crate) mod tests {
                 worker: self.worker,
                 project: self.project,
                 summary,
+                pr: None,
             };
             self.index.threads.insert(id, listed);
             id

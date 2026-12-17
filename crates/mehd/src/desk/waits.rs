@@ -335,6 +335,7 @@ mod tests {
             comments: vec![],
             mergeable: Mergeable::Yes,
             changes_requested: false,
+            size: None,
             yours: true,
             head: String::new(),
         }

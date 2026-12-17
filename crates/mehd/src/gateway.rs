@@ -1223,6 +1223,7 @@ impl Gateway {
             Report::Hello {
                 info,
                 threads,
+                mut prs,
                 projects,
                 profiles,
             } => {
@@ -1247,6 +1248,7 @@ impl Gateway {
                                 worker,
                                 project,
                                 summary,
+                                pr: prs.remove(&thread),
                             },
                         )?;
                     }
@@ -1292,6 +1294,7 @@ impl Gateway {
                 thread,
                 project,
                 summary,
+                pr,
             } if owns(core, thread) => {
                 self.list(
                     core,
@@ -1300,6 +1303,7 @@ impl Gateway {
                         worker,
                         project,
                         summary: *summary,
+                        pr: pr.map(|pr| *pr),
                     },
                 )?;
             }

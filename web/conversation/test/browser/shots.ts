@@ -1,6 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { type Tab, sleep } from "./chrome.ts";
+import { card } from "../../dev/scenes.ts";
 import { start } from "./host.ts";
 
 const folder = process.argv[2] ?? "dist/shots";
@@ -13,12 +14,17 @@ const half = "The limiter works, with **one catch**: behind the proxy every requ
 const checks = ["licenses  1.3 s", "format  1.4 s", "conversation  1.4 s", "clippy  10.0 s"].map((line) => `  \x1b[32mok\x1b[0m  ${line}`);
 const tests = { live: "background", task: "b1", command: "./dev test --staged", output: `${checks.join("\n")}\n`, last_output_ms: Date.now() - 7 * 60_000 };
 
+const pull = (change: Partial<typeof card>) => `meh.pullRequest(THREAD, ${JSON.stringify({ ...card, ...change })})`;
+
 const SHOTS: { name: string; scene: string; height: number; do?: string; inset?: number; joined?: boolean }[] = [
   { name: "running", scene: "running", height: 760, do: `meh.live({ live: "thinking" })` },
   { name: "watching", scene: "running", height: 860, do: `meh.live(${JSON.stringify({ live: "text", message: "live1", append: half })})` },
   { name: "delegated", scene: "delegated", height: 760 },
   { name: "quiet", scene: "quiet", height: 560 },
   { name: "finished", scene: "finished", height: 900 },
+  { name: "pull-open", scene: "finished", height: 560, do: pull({ state: "open", title: "fix(auth): Share one refresh for each account, and stop trying again once somebody has signed out of it" }) },
+  { name: "pull-merged", scene: "finished", height: 560, do: pull({ state: "merged" }) },
+  { name: "pull-closed", scene: "finished", height: 560, do: pull({ state: "closed" }) },
   { name: "opened", scene: "finished", height: 1000, do: unfold },
   { name: "steps", scene: "failure", height: 1100, do: `${unfold} document.querySelectorAll(".step-line").forEach((b) => b.click()); document.querySelectorAll(".steps .step-line").forEach((b) => b.click())` },
   { name: "question", scene: "question", height: 760, inset: 96, joined: true },
@@ -54,10 +60,10 @@ try {
   for (const { name, scene, height, do: act, inset, joined = false } of SHOTS) {
     if (wanted && wanted !== name) continue;
     for (const [theme, width] of [["dark", 1000], ["light", 1000], ["dark", 360], ["light", 360]] as const) {
-      const { tab } = await host.open(scene, { theme, height: width === 360 ? Math.round(height * 1.15) : height, width });
+      const { tab, scene: open } = await host.open(scene, { theme, height: width === 360 ? Math.round(height * 1.15) : height, width });
       if (inset) await tab.run(`meh.inset(${inset}, ${joined})`);
       await sleep(400);
-      if (act) await tab.run(act);
+      if (act) await tab.run(act.replace("THREAD", JSON.stringify(open.thread)));
       await sleep(900);
       await shoot(tab, `${name}-${theme}-${width}`);
       await tab.close();

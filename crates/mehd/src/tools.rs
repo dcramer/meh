@@ -461,6 +461,7 @@ pub async fn find(desk: &Desk, from: ThreadId, to: ThreadId) -> Result<Listed, S
             Ok(Listed {
                 worker: desk.own(),
                 project,
+                pr: desk.pr_card(to, &summary),
                 summary,
             })
         } else {

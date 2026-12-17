@@ -1,5 +1,5 @@
 import type { Names } from "../src/bridge.ts";
-import type { Block, Event, EventKind, Summary, Usage } from "../src/proto.ts";
+import type { Block, Event, EventKind, PrCard, Summary, Usage } from "../src/proto.ts";
 import { HOSTILE_APP, HOSTILE_MARKDOWN } from "./hostile.ts";
 
 export interface Scene {
@@ -7,6 +7,7 @@ export interface Scene {
   summary: Summary;
   events: Event[];
   live?: { message: string; text: string };
+  card?: PrCard;
   then?: [EventKind, Partial<Summary>?][];
 }
 
@@ -95,12 +96,17 @@ function scene(title: string, lines: Line[], now: number, more: Partial<Summary>
   return { thread, summary, events, ...(live && { live }) };
 }
 
+export const card: PrCard = {
+  number: 482, url: "https://github.com/acme/api-server/pull/482", title: "fix(auth): Refresh each token once", state: "draft",
+  size: { files: 4, added: 182, removed: 40 },
+};
+
 export function scenes(now: number): Record<string, Scene> {
   const pr = { number: 482, url: "https://github.com/acme/api-server/pull/482", state: "draft", checks: "passing", changes_requested: false } as const;
   const half = Math.ceil(now / (30 * MINUTE)) * 30 * MINUTE;
 
   return {
-    finished: scene("Fix token refresh race", [
+    finished: { card, ...scene("Fix token refresh race", [
       [14, { kind: "user_message", id: "m1", device: DESK, content: text("Two concurrent requests can both see an expired token and both refresh. Make refresh single-flight and add a test.") }],
       [14, { kind: "turn_started" }],
       [13.5, { kind: "agent_message", id: "m2", content: text("The refresh path in `auth/refresh.rs` has no guard. I'll share one in-flight refresh per account and add a test that fires 32 requests at once.") }],
@@ -115,7 +121,7 @@ export function scenes(now: number): Record<string, Scene> {
       [1.2, { kind: "agent_message", id: "m3", content: text("Refresh is now single-flight: one call per burst instead of one per request. I opened a draft pull request.") }],
       [1, { kind: "pr_changed", pr, note: "Opened draft pull request #482." }],
       [1, { kind: "turn_finished", outcome: "finished", usage }],
-    ], now, { pr }),
+    ], now, { pr }) },
 
     asksInLong: asking(long(now), "The queries in `billing` were never checked against the database, and 0.9 checks all of them. How should I fix the 11 that fail?", ["Check them against the dev database", "Keep them unchecked", "Leave `billing` on 0.8"], now),
     asksMuch: asking(scene("Settings page redesign", [

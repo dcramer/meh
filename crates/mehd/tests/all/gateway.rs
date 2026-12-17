@@ -2682,6 +2682,7 @@ fn pull_request(test: CheckState) -> PrDetail {
         comments: vec![],
         mergeable: Mergeable::Yes,
         changes_requested: false,
+        size: None,
         yours: true,
         head: "a".repeat(40),
     }
@@ -2832,6 +2833,38 @@ async fn a_thread_follows_its_pull_request_even_without_news() {
     })
     .await;
     assert_eq!(notes(), told, "a new title isn't for the log");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pull_requests_card_is_kept_beside_its_thread() {
+    let remote = remote().await;
+    let (mut news, mut index) = remote.ready().await;
+    let thread = remote.idle_with_a_pull_request().await;
+    let titled = |title: &str| PrDetail {
+        title: title.into(),
+        ..pull_request(CheckState::Passed)
+    };
+    let has = |title: &'static str| {
+        move |index: &Index| {
+            let listed = index.threads.get(&thread);
+            let card = listed.and_then(|listed| listed.pr.as_ref());
+            card.is_some_and(|card| card.title == title)
+        }
+    };
+    until(&mut news, &mut index, has("Fix it")).await;
+    let seq = remote.desk.worker().summary(thread).unwrap().seq;
+    remote.desk.heard(thread, &titled("New")).await.unwrap();
+    until(&mut news, &mut index, has("New")).await;
+    let summary = remote.desk.worker().summary(thread).unwrap();
+    assert_eq!(summary.seq, seq, "the log has no trace of it");
+
+    let worker = remote.desk.worker();
+    worker
+        .rename(thread, "Something else".into())
+        .await
+        .unwrap();
+    let (_, afresh) = remote.ready().await;
+    assert_eq!(afresh.threads[&thread].pr.as_ref().unwrap().title, "New");
 }
 
 #[tokio::test(flavor = "multi_thread")]

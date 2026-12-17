@@ -9,7 +9,7 @@ import { Log } from "./log.ts";
 import type { ViewContext } from "./item-view.ts";
 import { onSystemMotion } from "./motion.ts";
 import { setPlace } from "./place.ts";
-import type { Event, Id, Summary } from "./proto.ts";
+import type { Event, Id, PrCard, Summary } from "./proto.ts";
 import { Scroll } from "./scroll.ts";
 import { SendingView, inTray } from "./sending.ts";
 import { Tray } from "./tray.ts";
@@ -39,6 +39,7 @@ let log = new Log();
 let turns = new Turns();
 let started: number | null = null;
 let sending: Sending[] = [];
+let pullRequest: { thread: Id; card: PrCard | null } | null = null;
 let hasLanded = false;
 let toldClosable = false;
 
@@ -333,6 +334,7 @@ const page: Page = {
     summary = asked = started = null;
     sending = unsent;
     hasLanded = false;
+    turns.showPr(pullRequest?.thread === id ? pullRequest.card : null);
     add(events, next, false);
     conversation.show(turns);
     seen = turns.news;
@@ -374,6 +376,12 @@ const page: Page = {
     if (next.live !== "text") return;
     setMood();
     turns.hear(next, Date.now());
+    draw();
+  },
+  pullRequest(id, card) {
+    pullRequest = { thread: id, card };
+    if (id !== thread || !summary) return;
+    turns.showPr(card);
     draw();
   },
   theme(next) {

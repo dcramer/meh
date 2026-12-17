@@ -46,6 +46,7 @@ use meh_link::{
 use meh_proto::{
     event::{Archived, EventKind, TurnEnd},
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
+    pr::PrCard,
     profile::Harness,
     quota::Reading,
     thread::Summary,
@@ -81,6 +82,7 @@ struct Inner {
     held: Mutex<Held>,
     reports: broadcast::Sender<Report>,
     terminals: Terminals,
+    pr_cards: Mutex<HashMap<ThreadId, Option<PrCard>>>,
     watched: Mutex<Vec<Weak<Mutex<HashSet<ThreadId>>>>>,
     gateways: Mutex<Vec<mpsc::WeakSender<Report>>>,
     asked: Mutex<Asked>,
@@ -227,6 +229,7 @@ impl Desk {
             held,
             reports,
             terminals,
+            pr_cards: Mutex::default(),
             watched,
             gateways: Mutex::default(),
             asked: Mutex::default(),
@@ -255,6 +258,7 @@ impl Desk {
             || own.asked.is_poisoned()
             || own.watched.is_poisoned()
             || own.gateways.is_poisoned()
+            || own.pr_cards.is_poisoned()
     }
 
     pub fn worker(&self) -> &Worker {
@@ -337,9 +341,14 @@ impl Desk {
             .map(|(id, profile)| (*id, profile.clone()))
             .collect();
         drop(held);
+        let threads = self.0.worker.all().map_err(say)?;
+        let card = |(id, (_, summary)): (&ThreadId, &(ProjectId, Summary))| {
+            Some((*id, self.pr_card(*id, summary)?))
+        };
         Ok(Report::Hello {
             info,
-            threads: self.0.worker.all().map_err(say)?,
+            prs: threads.iter().filter_map(card).collect(),
+            threads,
             projects,
             profiles,
         })
@@ -388,15 +397,26 @@ impl Desk {
         }
         for (thread, (project, summary)) in self.0.worker.all()? {
             if projects.contains(&project) {
-                let summary = Box::new(summary);
-                self.report(Report::Thread {
-                    thread,
-                    project,
-                    summary,
-                });
+                self.report(self.listed(thread, project, Box::new(summary)));
             }
         }
         Ok(())
+    }
+
+    fn listed(&self, thread: ThreadId, project: ProjectId, summary: Box<Summary>) -> Report {
+        let pr = self.pr_card(thread, &summary).map(Box::new);
+        Report::Thread {
+            thread,
+            project,
+            summary,
+            pr,
+        }
+    }
+
+    fn listed_now(&self, thread: ThreadId) -> Option<Report> {
+        let worker = self.worker();
+        let (project, summary) = (worker.project(thread).ok()?, worker.summary(thread).ok()?);
+        Some(self.listed(thread, project, Box::new(summary)))
     }
 
     pub fn open(&self) -> (Session, mpsc::Receiver<Report>) {
@@ -482,11 +502,7 @@ impl Desk {
                         || !self.worker().had_nothing_for_you(thread).unwrap_or(false)
                 };
                 let alert = alert(&event.kind, &summary).filter(|(why, _)| is_for_you(*why));
-                let mut reports = vec![Report::Thread {
-                    thread,
-                    project,
-                    summary,
-                }];
+                let mut reports = vec![self.listed(thread, project, summary)];
                 reports.extend(alert.map(|(why, text)| Report::Alert { thread, why, text }));
                 if watching(thread) {
                     reports.push(Report::Event { thread, event });
@@ -509,7 +525,11 @@ impl Desk {
                 let why = Why::Failed;
                 vec![Report::Alert { thread, why, text }]
             }
-            Update::Gone { thread } => vec![Report::ThreadGone { thread }],
+            Update::PrCard { thread } => self.listed_now(thread).into_iter().collect(),
+            Update::Gone { thread } => {
+                self.0.pr_cards.lock().unwrap().remove(&thread);
+                vec![Report::ThreadGone { thread }]
+            }
         }
     }
 

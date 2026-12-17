@@ -1,6 +1,6 @@
 use meh_proto::{
     event::PrState,
-    pr::{Check, CheckState, Comment, Mergeable, PrDetail, Review, Verdict},
+    pr::{Check, CheckState, Comment, Mergeable, PrDetail, Review, Size, Verdict},
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path, process::Stdio};
@@ -108,7 +108,7 @@ pub async fn push(folder: &Path, branch: &str) -> Result<()> {
 }
 
 const FIELDS: &str = "url title isDraft state headRefName headRefOid mergeable mergeStateStatus
-    reviewDecision viewerDidAuthor
+    reviewDecision viewerDidAuthor additions deletions changedFiles
     latestReviews(first: 30) { nodes { id state body author { login } } }
     reviewThreads(first: 60) { nodes { isResolved
         comments(first: 20) { nodes { id body path line author { login } } } } }
@@ -275,7 +275,16 @@ fn parse(pr: &Value, checks: &[Value]) -> Option<PrDetail> {
             _ => Mergeable::Unknown,
         },
         changes_requested: pr["reviewDecision"] == "CHANGES_REQUESTED",
+        size: size(pr),
         yours: pr["viewerDidAuthor"] == true,
+    })
+}
+
+fn size(pr: &Value) -> Option<Size> {
+    Some(Size {
+        files: pr["changedFiles"].as_u64()?,
+        added: pr["additions"].as_u64()?,
+        removed: pr["deletions"].as_u64()?,
     })
 }
 
@@ -399,6 +408,7 @@ mod tests {
             "isDraft": false, "state": "OPEN", "headRefName": "meh/fix",
             "mergeable": "MERGEABLE", "mergeStateStatus": "BLOCKED",
             "reviewDecision": "CHANGES_REQUESTED",
+            "additions": 182, "deletions": 40, "changedFiles": 4,
             "latestReviews": {"nodes": [
                 {"id": "r1", "state": "CHANGES_REQUESTED", "body": "", "author": {"login": "jo"}},
                 {"id": "r2", "state": "DISMISSED", "body": "", "author": {"login": "sam"}},
@@ -432,6 +442,8 @@ mod tests {
         );
         assert_eq!(pr.mergeable, Mergeable::Blocked);
         assert!(pr.short().changes_requested);
+        let size = pr.size.unwrap();
+        assert_eq!((size.files, size.added, size.removed), (4, 182, 40));
     }
 
     #[test]

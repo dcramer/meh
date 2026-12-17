@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Item, type ItemOf, type Turn, lead, stretches } from "../src/items.ts";
-import type { Block, Event, EventKind } from "../src/proto.ts";
+import type { Block, Event, EventKind, PrCard } from "../src/proto.ts";
 import { Turns } from "../src/turns.ts";
 import { MINUTE, delivered, failed, finished, interrupted, log, queued, replied, said, started, step, turnsOf, you } from "./log-of.ts";
 
@@ -335,6 +335,18 @@ test("a turn's pull request is the latest that's known about it", () => {
   const turns = turnsOf(you("a"), started, edit, said("m"), finished, { kind: "pr_changed", pr: { ...pr, checks: "passing" }, note: "Checks pass." });
   assert.equal(turns.all[0]!.pr?.checks, "passing");
   assert.deepEqual([...turns.all[0]!.files], [["a", { added: 2, removed: 1 }]]);
+});
+
+test("only the newest turn with a pull request has its card", () => {
+  const card: PrCard = { number: 1, url: pr.url, title: "Fix it", state: "open", size: null };
+  const edited = (id: string): EventKind[] => [you(id), started, step(id, "edit", "a", { files: [{ path: "a", added: 2, removed: 1 }] }), said(`m${id}`), finished];
+  const turns = turnsOf(...edited("1"), news("Opened."), ...edited("2"), you("3"), started, said("m3"), finished);
+  const has = () => turns.all.filter((turn) => turn.pr).map((turn) => [turn.passedPrOn, turn.card?.title ?? null]);
+  assert.deepEqual(has(), [[true, null], [false, null]]);
+  turns.showPr(card);
+  assert.deepEqual(has(), [[true, null], [false, "Fix it"]]);
+  turns.showPr({ ...card, number: 2 });
+  assert.deepEqual(has(), [[true, null], [false, null]]);
 });
 
 test("a change that isn't news updates the pull request and adds no line", () => {

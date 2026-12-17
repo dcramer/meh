@@ -5,7 +5,7 @@ import { type ItemOf, type Turn, needsFix, stretches } from "../src/items.ts";
 import type { Block, EventKind, PullRequest, Step, Summary } from "../src/proto.ts";
 import { spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
-import { asks, gallery, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, stateLine, status, stepLine, stepsSentence, testResult, unanswered, waiting, worked } from "../src/words.ts";
+import { asks, gallery, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, repository, stateLine, status, stepLine, stepsSentence, testResult, unanswered, waiting, worked } from "../src/words.ts";
 import { MINUTE, finished, log, said, started, step, turnsOf, words, you } from "./log-of.ts";
 
 const names: Names = {
@@ -145,6 +145,10 @@ test("under a reply is what changed, the pull request with its checks, and subth
   assert.deepEqual(made(all).map(({ opens }) => opens), ["changes", "pr", "subthread"]);
   const merged = turnsOf(you("a"), started, edit("1", "src/a.rs"), { kind: "pr_changed", pr: { ...pr, state: "merged" }, note: "" }, said("m"), finished).last!;
   assert.deepEqual(madeOf(merged), ["`a.rs` +5 −2", "Merged #91"]);
+});
+
+test("a pull request's repository is in its address", () => {
+  assert.deepEqual(["https://github.com/acme/api/pull/91", "https://x.test/91"].map(repository), ["acme/api", ""]);
 });
 
 test("a turn with nothing for you says what woke it, and how long after the last one", () => {

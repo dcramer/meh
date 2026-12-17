@@ -60,6 +60,7 @@ impl Desk {
                 Listed {
                     worker: self.own(),
                     project,
+                    pr: self.pr_card(id, &summary),
                     summary,
                 },
             )

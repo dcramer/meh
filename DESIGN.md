@@ -103,7 +103,8 @@ thing at most that catches your eye. All the character is in the drawings, and t
   grey underline.
 - **`dark` and `light`** are for the app. There, colour means something happened, and amber only ever means that
   something needs you. Don't use it to decorate, or for a button.
-- **The colour goes on the mark, not the words.** Each mark has a shape of its own too.
+- **The colour goes on the mark, not the words.** Each mark has a shape of its own too. One word is
+  coloured: a pull request's status on its card, as on GitHub.
 - The main button is `text` with `ink` on it.
 
 The app has a few more greys, in [`look.rs`](crates/meh-app/src/look.rs).

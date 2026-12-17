@@ -69,6 +69,14 @@ export interface PullRequest {
   changes_requested: boolean;
 }
 
+export interface PrCard {
+  number: number;
+  url: string;
+  title: string;
+  state: PullRequest["state"];
+  size: { files: number; added: number; removed: number } | null;
+}
+
 export type CutOff = "meh" | "agent" | "unknown";
 
 export type EventKind =

@@ -10,7 +10,8 @@ use meh_link::api::{Report, Why};
 use meh_proto::{
     event::{Awaited, Checks, EventKind, PrState},
     id::ThreadId,
-    pr::PrDetail,
+    pr::{PrCard, PrDetail},
+    thread::Summary,
 };
 use std::{collections::HashMap, path::PathBuf, time::Duration};
 
@@ -29,6 +30,14 @@ fn failing(pr: &PrDetail) -> bool {
 }
 
 impl Desk {
+    pub fn pr_card(&self, thread: ThreadId, summary: &Summary) -> Option<PrCard> {
+        let number = summary.pr.as_ref()?.number;
+        let mut cards = self.0.pr_cards.lock().unwrap();
+        let read = || self.known_pr(thread).map(|pr| pr.card());
+        let card = cards.entry(thread).or_insert_with(read);
+        card.clone().filter(|card| card.number == number)
+    }
+
     pub fn known_pr(&self, thread: ThreadId) -> Option<PrDetail> {
         self.worker()
             .setting::<Option<PrDetail>>(&key(thread))
@@ -93,6 +102,11 @@ impl Desk {
             return Ok(());
         }
         self.worker().set_setting(&key(thread), pr)?;
+        let card = Some(pr.card());
+        let last = self.0.pr_cards.lock().unwrap().insert(thread, card.clone());
+        if last != Some(card) {
+            self.worker().pr_card_changed(thread);
+        }
         if !failing(pr) {
             self.worker().set_setting(&told(thread), &None::<String>)?;
         }

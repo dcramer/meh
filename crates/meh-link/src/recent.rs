@@ -71,6 +71,7 @@ mod tests {
                 worker,
                 project,
                 summary,
+                pr: None,
             };
             self.index.threads.insert(id, listed);
             id

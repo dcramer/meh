@@ -105,7 +105,7 @@ nothing for 40. After it:
 | `news` | Has |
 | --- | --- |
 | `state` | `state`, `newest`: all of the shared settings |
-| `thread` | `thread`, `listed`: a thread is new or changed |
+| `thread` | `thread`, `listed`: a thread is new or changed. `listed.pr` is its pull request's card, if it has one |
 | `thread_gone` | `thread` |
 | `worker` | `worker`, `info`: a device came, went, or changed |
 | `load` | `worker`, `load`: how busy a device is. `load` has `cores`, `cpu_percent` over the last minute, `average` (the load average over five), `most_turns`, and `memory` and `disk`, each with `left_bytes` and `all_bytes`. Forget it once the device goes offline |

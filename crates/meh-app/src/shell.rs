@@ -9,7 +9,7 @@ use crate::{
     motion::{News, pace},
     names,
     over::{Kind, Over, Toast},
-    page::{self, PageEvent, Said, Waiting},
+    page::{self, PageEvent, Said, ThreadsPr, Waiting},
     panel::{Region, Side},
     peek::Peek,
     places::Places,
@@ -435,6 +435,19 @@ impl Shell {
                 page.set_elsewhere(elsewhere.clone());
             });
         }
+        if let Some(page) = &self.page {
+            let pr = self.threads_pr(cx);
+            page.update(cx, |page, _| page.set_pr(pr));
+        }
+    }
+
+    fn threads_pr(&self, cx: &App) -> Option<ThreadsPr> {
+        let At::Thread(thread) = self.at else {
+            return None;
+        };
+        let index = &self.hub.read(cx).index;
+        let card = index.threads.get(&thread)?.pr.clone();
+        Some(ThreadsPr { thread, card })
     }
 
     pub fn go(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
@@ -550,8 +563,12 @@ impl Shell {
             _ => None,
         };
         if let (Some(page), Some(link)) = (&self.page, self.link(cx)) {
+            let pr = self.threads_pr(cx);
             page.update(cx, |page, cx| match at {
-                At::Thread(thread) => page.open(&link, thread, place, cx),
+                At::Thread(thread) => {
+                    page.set_pr(pr);
+                    page.open(&link, thread, place, cx);
+                }
                 _ => page.close(),
             });
         }

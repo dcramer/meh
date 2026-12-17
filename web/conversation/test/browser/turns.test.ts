@@ -398,6 +398,36 @@ test("something in the background opens to its latest output, and can be stopped
   assert.deepEqual(stop && "task" in stop && [stop.call, stop.task], ["stopTask", "b1"]);
 });
 
+test("a pull request's card follows what's known about it, and opens it", async () => {
+  const { tab, scene } = await host.open("finished");
+  const cards = () => tab.run<string[]>("return [...document.querySelectorAll('.pr')].map((card) => card.innerText.replace(/\\s+/g, ' '))");
+  const hear = (card: object | null, thread = scene.thread) => tab.run(`meh.pullRequest(${JSON.stringify(thread)}, ${JSON.stringify(card)}); ${frame}`);
+  assert.deepEqual(await cards(), ["fix(auth): Refresh each token once acme/api-server#482 +182 −40 4 files Draft"]);
+  await hear({ ...scene.card, title: "<b>Bold</b>", size: null, state: "merged" });
+  assert.deepEqual(await cards(), ["<b>Bold</b> acme/api-server#482 Merged"]);
+  await tab.run("document.querySelector('.pr').click()");
+  assert.deepEqual((await calls(tab)).map((call) => call.call === "openLink" && call.url), [scene.card!.url]);
+  await hear(null, "another");
+  assert.equal((await cards()).length, 1);
+  await hear(null);
+  assert.match(await tab.run("return document.querySelector('.made').innerText"), /Draft #482, checks pass/);
+});
+
+test("a pull request's card is two lines at any width", async () => {
+  for (const width of [320, 480, 481, 1000]) {
+    const { tab, scene } = await host.open("finished", { width });
+    const long = { ...scene.card, title: "Long ".repeat(40), size: { files: 1200, added: 104_233, removed: 98_120 } };
+    await tab.run(`meh.pullRequest(${JSON.stringify(scene.thread)}, ${JSON.stringify(long)}); ${frame}`);
+    const found = await tab.run<{ overflows: boolean; apart: number; height: number }>(`
+      const card = document.querySelector(".pr"), right = (node) => node.getBoundingClientRect().right;
+      const facts = [...card.querySelectorAll(".facts > *")].filter((one) => one.checkVisibility());
+      const apart = card.querySelector(".status").getBoundingClientRect().left - Math.max(...facts.map(right));
+      return { overflows: card.scrollWidth > card.clientWidth, apart, height: card.offsetHeight };`);
+    assert.deepEqual([found.overflows, found.apart > 0, found.height], [false, true, 54], `${width}: ${found.apart}`);
+    await tab.close();
+  }
+});
+
 test("what it waits for can be cancelled", async () => {
   const { tab, scene } = await host.open("waiting");
   assert.match(await tab.run("return document.querySelector('.waits').innerText"), /^Waiting for checks on #482, until \d\d:\d\d( tomorrow)?\. Cancel$/);
