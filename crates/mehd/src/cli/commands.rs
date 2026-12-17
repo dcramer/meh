@@ -100,6 +100,8 @@ pub enum Command {
         check: bool,
         #[arg(help = "Don't ask first, even if threads are running there", long)]
         yes: bool,
+        #[arg(help = "Give it this mehd, which starts there once nothing is running. Only a mehd you built takes one", long, value_name = "FILE", conflicts_with_all = ["all", "check", "yes"], value_hint = clap::ValueHint::FilePath)]
+        from: Option<std::path::PathBuf>,
     },
     #[command(about = "Start mehd in the background, or restart it")]
     Start,

@@ -21,7 +21,8 @@
   stop it or replace it without asking.
 - Try things with `./dev look`, or with `MEH_HOME` set to a folder of your own.
 - A new app doesn't update a running `mehd`. Say so when a change needs both.
-- `./dev run` opens a window on the user's screen, and `./dev install` replaces their app. Ask first.
+- `./dev run` opens a window on the user's screen, and `./dev install` replaces their app and `mehd`.
+  Ask first.
 - Tests marked `ignored` use the user's accounts and cost money. Ask first.
 
 ## Find out why

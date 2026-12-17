@@ -32,9 +32,37 @@ into_applications() {
   echo "installed $applications/meh.app"
 }
 
+is_running() {
+  pid=$(cat "${MEH_HOME:-$HOME/.meh}/run/mehd.pid" 2> /dev/null) || return 1
+  case "$(ps -p "$pid" -o comm= 2> /dev/null)" in mehd | */mehd) ;; *) return 1 ;; esac
+}
+
+as_mehd() {
+  [ "$(id -u)" != 0 ] || fail "run this as yourself, not root. Agents get the same rights as the user they run as"
+  built=$(mktemp -d)
+  trap 'rm -rf "$built"' EXIT
+  trap 'exit 1' INT TERM HUP
+  install -m 755 "$package" "$built/mehd"
+  ln -s mehd "$built/meh"
+  if is_running; then
+    "$built/meh" update --from "$built/mehd" ||
+      fail "the mehd that runs here didn't take it. To replace it anyway, which stops what's running: meh stop, then this again"
+    return
+  fi
+  bin=$HOME/.local/bin
+  mkdir -p "$bin"
+  cp "$built/mehd" "$bin/mehd.new"
+  mv -f "$bin/mehd.new" "$bin/mehd"
+  ln -sf mehd "$bin/meh"
+  if "$bin/meh" start 2> "$built/why"; then return; fi
+  grep -q "isn't set up" "$built/why" || fail "$(cat "$built/why")"
+  echo "installed $bin/meh. Next, open the app, or run: meh setup gateway, or meh setup join <address>"
+}
+
 case "$(basename "$package")" in
+  mehd-*) as_mehd ;;
   meh-linux-*.tar.gz) from_a_release_of_its_own ;;
   meh-mac-*.dmg) into_applications ;;
   meh-windows-*.exe) scripts/windows.sh --install "$package" ;;
-  *) fail "$package isn't a package of the app" ;;
+  *) fail "$package isn't mehd or a package of the app" ;;
 esac

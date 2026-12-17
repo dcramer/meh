@@ -17,8 +17,9 @@ usage() {
 ./dev look              use a throwaway copy on a hidden display, with pretend agents
 ./dev trace             what builds of this folder did lately. With words or an ID it shows those from start
                         to finish, with their logs. ./dev trace --help says more
-./dev install [app]     make what people download and install it here, in place of the meh you have. It doesn't
-                        update itself, so run this again for a newer one
+./dev install [app]     build the app and mehd the way people get them, and install both here, in place of the
+                        ones you have. A mehd that's running changes over once no thread is
+./dev install mehd      only mehd, such as on a computer without a screen
 ./dev package [app]     make what people download, in target/packages
 ./dev send atlas        build mehd, put it on that device through SSH and start it. A worker stays one.
                         Anything else becomes your gateway, and you get a link to paste into the app
@@ -85,11 +86,16 @@ case "$command" in
 esac
 
 app=''
+only_mehd=''
 release=''
 changes=''
 while [ $# -gt 0 ]; do
   case "$1" in
     windows | linux | mac) app=$1 ;;
+    mehd)
+      [ "$command" = install ] || fail "only ./dev install takes mehd"
+      only_mehd=yes
+      ;;
     --release) release=$1 ;;
     --changes) changes=${2:?}; shift ;;
     --) shift; break ;;
@@ -103,9 +109,10 @@ case "$(uname -s)" in
   Linux) system=linux ;;
   *) fail 'meh is built on Linux or macOS. On Windows, run this in WSL' ;;
 esac
+[ -z "$only_mehd" ] || [ -z "$app" ] || fail "say mehd or $app, not both. ./dev install $app has mehd too"
 if [ -z "$app" ]; then
   app=$system
-  if command -v wslpath > /dev/null; then app=windows; fi
+  if [ -z "$only_mehd" ] && command -v wslpath > /dev/null; then app=windows; fi
 fi
 
 if [ "$command" = test ]; then
@@ -125,7 +132,7 @@ esac
 if [ "$command-$app" = install-windows ] && ! command -v wslpath > /dev/null; then
   fail 'the Windows app is installed from WSL. For a PC elsewhere, use ./dev package windows'
 fi
-[ "$app" != linux ] || pkg-config --exists webkit2gtk-4.1 || fail 'run ./dev setup first'
+[ "$app" != linux ] || [ -n "$only_mehd" ] || pkg-config --exists webkit2gtk-4.1 || fail 'run ./dev setup first'
 
 if [ "$command" != build ]; then
   case "$app-$(uname -m)" in
@@ -150,19 +157,18 @@ if [ "$command" = install ] || [ "$command" = package ]; then
   trap 'rm -f "target/packages/$name"' EXIT
   scripts/symbols.sh "$built" "target/packages/$name"
   [ "$app" != mac ] || scripts/mac-sign.sh --identifier tools.meh.mehd "target/packages/$name"
-  if [ "$app" = windows ]; then
-    scripts/package.sh --windows "target/packages/$name" target/packages
-  else
-    scripts/package.sh "target/packages/$name" target/packages
+  if [ -z "$only_mehd" ]; then
+    chip=${name##*-} windows=''
+    case "$app" in
+      windows) package=meh-windows-$chip.exe windows=--windows ;;
+      linux) package=meh-linux-$chip.tar.gz ;;
+      mac) package=meh-mac-$chip.dmg ;;
+    esac
+    scripts/package.sh $windows "target/packages/$name" target/packages
+    [ "$command" = package ] || scripts/install-built.sh "target/packages/$package"
   fi
   [ "$command" = install ] || exit 0
-  chip=${name##*-}
-  case "$app" in
-    windows) package=meh-windows-$chip.exe ;;
-    linux) package=meh-linux-$chip.tar.gz ;;
-    mac) package=meh-mac-$chip.dmg ;;
-  esac
-  scripts/install-built.sh "target/packages/$package"
+  scripts/install-built.sh "target/packages/$name"
   exit
 fi
 

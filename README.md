@@ -83,14 +83,18 @@ or an agent's tool isn't on its page, and `npm run build` when a link is broken.
 ./dev install
 ```
 
-This builds the app the way people get it, and installs it where theirs goes, in place of the one that's
-there. It doesn't open it. If meh was open, quit it and open it again. On Windows, close it when the installer
-starts, or it gives up after a minute.
+This builds the app and mehd the way people get them, and installs both where theirs go, in place of the ones
+that are there. On a computer without a screen, `./dev install mehd` leaves out the app.
 
-It has no release keys, so it doesn't update itself. Run `./dev install` again for a newer one, or install a
-release to go back. Like the app `./dev run` opens, it brings a mehd of this build, and
-[sends it to your devices](#mehd-on-another-device) unless **Update automatically** is off. A mehd from a
-release doesn't take it, since it only takes signed ones. Replace that one with `./dev send` first.
+- **The app** doesn't open by itself. If it was open, quit it and open it again. On Windows, close it when the
+  installer starts, or that gives up after a minute.
+- **mehd** changes over once no thread is running, and goes back if the new one doesn't work. To do it now,
+  run `meh update`. If none is running, it starts. On a new device it still has to be set up.
+
+Neither updates itself, so run it again for a newer one. The app also
+[sends its mehd to your other devices](#mehd-on-another-device), unless **Update automatically** is off.
+
+A mehd from a release only takes signed ones. To replace that, run `meh stop` first, which stops what's running.
 
 ### The Windows app, from WSL
 

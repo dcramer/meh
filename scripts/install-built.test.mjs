@@ -99,10 +99,56 @@ test("a Windows app that stays open is said to be in the way", async () => {
   assert.doesNotMatch(said, /Start menu/);
 });
 
+const MEHD = "mehd-linux-x64";
+const START = '[ "$1" = start ] && echo "started $(readlink "$0")" && exit';
+
+const installMehd = async (does) => {
+  await writeProgram(join(folder, MEHD), `echo "asked: $1 $2"\n${does}`);
+  return install(join(folder, MEHD));
+};
+
+const runs = async (name) => {
+  await mkdir(join(home, ".meh/run"), { recursive: true });
+  await writeFile(join(home, ".meh/run/mehd.pid"), "123");
+  await writeProgram(join(programs, "ps"), `[ "$2" = 123 ] && echo ${name}`);
+};
+
+test("mehd is put in place and started", async () => {
+  await runs("something-else");
+  const { ok, said } = await installMehd(START);
+  assert.ok(ok, said);
+  assert.match(said, /^started mehd$/m);
+  assert.deepEqual(await readdir(join(home, ".local/bin")), ["meh", "mehd"]);
+});
+
+test("a new device hears how to set mehd up, and other trouble is said", async () => {
+  const fresh = await installMehd(`echo "error: this device isn't set up" >&2; exit 1`);
+  assert.ok(fresh.ok, fresh.said);
+  assert.match(fresh.said, /meh setup gateway/);
+  const taken = await installMehd("echo 'port 7433 is taken' >&2; exit 1");
+  assert.ok(!taken.ok);
+  assert.match(taken.said, /port 7433 is taken/);
+});
+
+test("a mehd that runs is handed the new one, not replaced", async () => {
+  await mkdir(join(home, ".local/bin"), { recursive: true });
+  await writeFile(join(home, ".local/bin/mehd"), "the old one");
+  for (const name of ["mehd", "/Users/dana/.local/bin/mehd"]) {
+    await runs(name);
+    const { ok, said } = await installMehd("exit 0");
+    assert.ok(ok, said);
+    assert.match(said, /^asked: update --from$/m);
+  }
+  const refused = await installMehd("echo 'error: this device only takes signed releases' >&2; exit 1");
+  assert.ok(!refused.ok);
+  assert.match(refused.said, /only takes signed releases\n.*meh stop/);
+  assert.equal(await readFile(join(home, ".local/bin/mehd"), "utf8"), "the old one");
+});
+
 test("anything else isn't installed", async () => {
-  const other = join(folder, "mehd-linux-x64");
+  const other = join(folder, "notes.txt");
   await writeFile(other, "");
   const { ok, said } = await install(other);
   assert.ok(!ok);
-  assert.match(said, /isn't a package of the app/);
+  assert.match(said, /isn't mehd or a package of the app/);
 });
