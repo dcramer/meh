@@ -250,6 +250,8 @@ pub enum EventKind {
         auto_resume: bool,
         #[serde(default)]
         tries_again: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cut_off: Option<CutOff>,
     },
     Resumed,
     SignInNeeded {
@@ -276,6 +278,15 @@ pub enum EventKind {
         why: Archived,
     },
     Restored,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CutOff {
+    Meh,
+    Agent,
     #[serde(other)]
     Unknown,
 }
@@ -448,6 +459,7 @@ mod tests {
                 until_ms: 1,
                 auto_resume: true,
                 tries_again: true,
+                cut_off: Some(CutOff::Meh),
             },
             EventKind::Resumed,
             EventKind::SignInNeeded {
@@ -528,6 +540,11 @@ mod tests {
         let event = r#"{"seq": 2, "at_ms": 1, "kind": "sang", "song": "la"}"#;
         let event: Event = serde_json::from_str(event).unwrap();
         assert_eq!(event.kind, EventKind::Unknown);
+        let paused = r#"{"seq": 2, "at_ms": 1, "kind": "paused", "window": "", "until_ms": 1,
+            "auto_resume": true, "cut_off": "flood"}"#;
+        let paused: Event = serde_json::from_str(paused).unwrap();
+        let cut_off = Some(CutOff::Unknown);
+        assert!(matches!(paused.kind, EventKind::Paused { cut_off: is, .. } if is == cut_off));
         let live = serde_json::from_str::<Live>(r#"{"live": "humming", "tune": 1}"#);
         assert_eq!(live.unwrap(), Live::Unknown);
         let what = serde_json::from_str::<Awaited>(r#"{"what": "rain", "where": "here"}"#);

@@ -43,7 +43,7 @@ A mark says whose turn it is. A dot is yours, and a ring is the agent's.
 | <Mark is="failed" /> | **Failed** | The turn or a check failed, or a reviewer wants changes, and you haven't looked yet |
 | <Mark is="unread" /> | **Unread** | It finished, and you haven't read what it said |
 | <Mark is="running" /> | **Working** | A turn is going on. With a time beside it, the turn is over, but Claude left something running, such as tests. The thread says what, and Claude goes on once that ends |
-| <Mark is="later" /> | **Goes on later** | It's about to start, [waits for something](/docs/agent-tools/#waiting) such as checks, or the account's limit ran out |
+| <Mark is="later" /> | **Goes on later** | It's about to start, [waits for something](/docs/agent-tools/#waiting) such as checks, the account's limit ran out, or the turn was [cut off](#when-a-turn-is-cut-off) |
 | | **Nothing** | You've read it |
 
 The sidebar lists threads under their project. What needs you comes first there, then what failed, what's unread and
@@ -65,6 +65,22 @@ of their own at the top, and stay where they are.
 
 OpenAI doesn't tell meh when a ChatGPT plan resets. There, the thread tries again every half hour, or as soon as you
 send something.
+
+## When a turn is cut off
+
+Closing the app stops nothing. Turns run in [mehd](/docs/mehd/), and the app catches up when you open it.
+
+If mehd itself stops during a turn, because of an update, a crash or a power cut, the thread carries on by itself once
+mehd is back and has reached its gateway. The same goes for an agent that stops unexpectedly.
+
+- **Nothing you sent is lost.** What the agent may not have heard yet, it gets again.
+- **What it was running has stopped.** The agent hears what that was, and that it should look how far it got
+  before it does it again. It can still repeat its last step.
+- **What you stopped stays stopped.**
+- **It doesn't go round in circles.** After three crashes in an hour, the thread waits for you. Updates and restarts on
+  purpose don't count.
+
+**Don't resume**, in the thread, keeps it paused.
 
 ## How it ends
 

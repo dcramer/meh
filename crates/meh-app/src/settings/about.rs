@@ -1,7 +1,8 @@
 use crate::{
     look::look,
+    rows::Head,
     shell::{At, Shell},
-    ui::{self, Weight, heading, text},
+    ui::{self, Weight, text},
 };
 use flate2::read::GzDecoder;
 use gpui_kit::*;
@@ -28,7 +29,9 @@ impl Shell {
             count(Kind::Npm, "npm package")
         );
         let mut content = vec![
-            heading("Credits").into_any_element(),
+            Head::new("Credits")
+                .below(self.at, &cx.weak_entity(), cx)
+                .render(),
             text(
                 "meh is a thin layer over other people's work. Thank you.",
                 cx,

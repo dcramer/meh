@@ -1,7 +1,7 @@
 use crate::{
     event::{
-        Archived, BackgroundTask, Checks, Event, EventKind, ModelChoice, PrState, PullRequest,
-        StepStatus, TurnEnd, Usage, Wait,
+        Archived, BackgroundTask, Checks, CutOff, Event, EventKind, ModelChoice, PrState,
+        PullRequest, StepStatus, TurnEnd, Usage, Wait,
     },
     gist,
     id::{ProfileId, QuestionId, ThreadId},
@@ -34,6 +34,8 @@ pub struct Summary {
     pub auto_resume: bool,
     #[serde(default)]
     pub tries_again: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut_off: Option<CutOff>,
     pub failed: bool,
     pub pr: Option<PullRequest>,
     pub usage: Usage,
@@ -99,6 +101,7 @@ impl Summary {
             paused_until_ms: None,
             auto_resume: false,
             tries_again: false,
+            cut_off: None,
             failed: false,
             pr: None,
             usage: Usage::default(),
@@ -134,7 +137,7 @@ impl Summary {
                 self.running = true;
                 self.due = false;
                 self.failed = false;
-                self.paused_until_ms = None;
+                self.go_on();
                 self.restored = false;
                 self.signed_in();
                 if self.question.is_none() {
@@ -165,15 +168,18 @@ impl Summary {
                 until_ms,
                 auto_resume,
                 tries_again,
+                cut_off,
                 ..
             } => {
                 self.running = false;
+                self.step = None;
+                self.cut_off = *cut_off;
                 self.auto_resume = *auto_resume;
                 self.tries_again = *tries_again;
                 self.paused_until_ms = Some(*until_ms);
             }
             EventKind::Resumed => {
-                self.paused_until_ms = None;
+                self.go_on();
                 self.signed_in();
             }
             EventKind::SignInNeeded { text, .. } => {
@@ -210,6 +216,7 @@ impl Summary {
                 self.archived = Some(*why);
                 self.archived_at_ms = Some(event.at_ms);
                 self.sign_in = None;
+                self.go_on();
                 self.stop_waiting();
                 self.hush();
                 self.waits.clear();
@@ -271,7 +278,8 @@ impl Summary {
     }
 
     pub fn goes_on_when_told(&self) -> bool {
-        self.paused_until_ms.is_some() && (self.tries_again || !self.auto_resume)
+        self.paused_until_ms.is_some()
+            && (self.tries_again || self.cut_off.is_some() || !self.auto_resume)
     }
 
     pub fn mark(&self) -> Mark {
@@ -296,6 +304,10 @@ impl Summary {
             }
             _ => Mark::Idle,
         }
+    }
+
+    fn go_on(&mut self) {
+        (self.paused_until_ms, self.cut_off) = (None, None);
     }
 
     fn restore(&mut self) {
@@ -521,10 +533,41 @@ mod tests {
             until_ms: 99,
             auto_resume: true,
             tries_again: false,
+            cut_off: None,
         };
-        assert_eq!(log.push(paused), Mark::Paused);
+        assert_eq!(log.push(paused.clone()), Mark::Paused);
         assert!(!log.0.goes_on_when_told(), "it would only hit the limit");
         assert_eq!(log.push(EventKind::TurnStarted), Mark::Running);
+        log.push(paused);
+        let why = Archived::ByHand;
+        assert_eq!(log.push(EventKind::Archived { why }), Mark::Idle);
+        assert_eq!(log.0.paused_until_ms, None, "an archived one stays quiet");
+    }
+
+    #[test]
+    fn being_cut_off_pauses_it_and_keeps_its_question() {
+        let mut log = Log::new();
+        log.push(EventKind::TurnStarted);
+        let cut_off = EventKind::Paused {
+            window: String::new(),
+            until_ms: 99,
+            auto_resume: true,
+            tries_again: false,
+            cut_off: Some(CutOff::Meh),
+        };
+        assert_eq!(log.push(cut_off.clone()), Mark::Paused);
+        assert!(!log.0.failed && log.0.goes_on_when_told());
+        assert_eq!(log.push(EventKind::Resumed), Mark::Idle);
+        assert_eq!(log.0.cut_off, None);
+        log.push(EventKind::TurnStarted);
+        log.push(EventKind::Asked {
+            id: QuestionId::made_at(1),
+            question: "Which?".into(),
+            choices: vec![],
+            pick: None,
+        });
+        assert_eq!(log.push(cut_off), Mark::NeedsYou);
+        assert_eq!(log.push(EventKind::TurnStarted), Mark::NeedsYou);
     }
 
     #[test]

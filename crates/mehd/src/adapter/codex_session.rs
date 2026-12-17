@@ -10,7 +10,7 @@ use crate::{
 };
 use meh_proto::{
     content::{Block, Data},
-    event::{EventKind, ModelChoice, TurnEnd, Usage},
+    event::{EventKind, ModelChoice},
     id::QuestionId,
     profile::{Account, Model},
 };
@@ -571,14 +571,8 @@ impl Pump {
         let mut state = self.state.lock().unwrap();
         state.asking = None;
         if state.turn.take().is_some() {
-            let end = TurnEnd::Failed {
-                error: "Codex stopped unexpectedly".to_owned(),
-            };
-            let kind = EventKind::TurnFinished {
-                end,
-                usage: Usage::default(),
-            };
-            let _ = self.outputs.send(Output::Event(kind));
+            let error = "Codex stopped unexpectedly".to_owned();
+            let _ = self.outputs.send(Output::CutOff(error));
         }
     }
 
@@ -642,6 +636,7 @@ impl Pump {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_proto::event::TurnEnd;
 
     #[test]
     fn a_key_codex_saved_itself_belongs_to_the_device() {
@@ -861,7 +856,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_crash_mid_turn_fails_the_turn() {
+    async fn a_crash_mid_turn_cuts_the_turn_off() {
         let (_session, mut outputs, mut fake, _) = start(None).await;
         fake.say(turn("turn/started", "inProgress")).await;
         assert_eq!(
@@ -869,13 +864,8 @@ mod tests {
             Some(Output::Event(EventKind::TurnStarted))
         );
         drop(fake);
-        assert!(matches!(
-            outputs.recv().await,
-            Some(Output::Event(EventKind::TurnFinished {
-                end: TurnEnd::Failed { .. },
-                ..
-            }))
-        ));
+        let error = "Codex stopped unexpectedly".to_owned();
+        assert_eq!(outputs.recv().await, Some(Output::CutOff(error)));
     }
 
     #[tokio::test]

@@ -275,6 +275,7 @@ pub fn section_with(
 
 #[derive(Default)]
 pub struct Head {
+    trail: Vec<AnyElement>,
     title: SharedString,
     lead: Option<AnyElement>,
     about: Option<AnyElement>,
@@ -287,6 +288,11 @@ impl Head {
             title: title.into(),
             ..Self::default()
         }
+    }
+
+    pub fn trail(mut self, trail: impl IntoIterator<Item = AnyElement>) -> Self {
+        self.trail = trail.into_iter().collect();
+        self
     }
 
     pub fn lead(mut self, lead: impl IntoElement) -> Self {
@@ -306,11 +312,20 @@ impl Head {
 
     pub fn render(self) -> AnyElement {
         let title = div()
+            .min_w_0()
             .flex()
             .items_center()
             .gap(px(12.))
             .children(self.lead)
             .child(heading(self.title).min_w_0());
+        let title = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(px(8.))
+            .gap_y(px(4.))
+            .children(self.trail)
+            .child(title);
         div()
             .w_full()
             .flex()

@@ -36,8 +36,9 @@ Ubuntu, Debian or macOS. `--check` only says what's missing:
 
 It also has Git check each commit for comments and format, with [a hook](.githooks/pre-commit).
 
-In a new worktree it also links the packages another folder of this repo has compiled, so only meh's own
-code is left to build.
+[mbx](https://mr-boxington.jdx.dev) shares what's compiled between worktrees, and deletes builds nobody
+uses. `cargo` has to run through it in every shell, so put its folder first in your `PATH`, as setup says.
+It then does that for your other Rust projects too. `target` becomes a link to a folder it looks after.
 
 The exact versions are in [`rust-toolchain.toml`](rust-toolchain.toml), which rustup installs by
 itself, and [`.node-version`](.node-version), which fnm reads. The release workflow uses the same ones.

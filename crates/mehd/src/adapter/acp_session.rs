@@ -446,11 +446,14 @@ impl Pump {
             }
             state.was_stopped
         };
-        let gone = Err(RpcError::Refused(
-            INTERNAL,
-            "Antigravity stopped unexpectedly".to_owned(),
-        ));
-        let outputs = self.translator.finish(gone, was_stopped, now_ms());
+        let error = "Antigravity stopped unexpectedly".to_owned();
+        if was_stopped {
+            let gone = Err(RpcError::Refused(INTERNAL, error));
+            let outputs = self.translator.finish(gone, was_stopped, now_ms());
+            return self.tell(outputs);
+        }
+        let mut outputs = self.translator.finish_message();
+        outputs.push(Output::CutOff(error));
         self.tell(outputs);
     }
 
@@ -870,7 +873,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_agent_that_dies_ends_its_turn() {
+    async fn an_agent_that_dies_says_its_turn_was_cut_off() {
         let (session, mut outputs, mut agy) = started().await;
         session
             .send(&says("Fix it."), &choice("", None))
@@ -879,13 +882,8 @@ mod tests {
         agy.hears("session/prompt").await;
         drop(agy);
         assert_eq!(next(&mut outputs).await, EventKind::TurnStarted);
-        assert!(matches!(
-            next(&mut outputs).await,
-            EventKind::TurnFinished {
-                end: TurnEnd::Failed { error },
-                ..
-            } if error == "Antigravity stopped unexpectedly"
-        ));
+        let error = "Antigravity stopped unexpectedly".to_owned();
+        assert_eq!(outputs.recv().await, Some(Output::CutOff(error)));
     }
 
     #[tokio::test]

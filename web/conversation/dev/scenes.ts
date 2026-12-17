@@ -157,6 +157,18 @@ export function scenes(now: number): Record<string, Scene> {
       [52, { kind: "turn_finished", outcome: "interrupted", usage }],
     ], now, { paused_until_ms: half, auto_resume: true }),
 
+    cutOff: scene("Settings page redesign", [
+      [70, { kind: "user_message", id: "m1", device: PHONE, content: text("Rebuild the settings page with the new form components.") }],
+      [70, { kind: "turn_started" }],
+      [60, { kind: "step", id: "s1", action: "edit", subject: "app/settings/page.tsx", status: "done", files: [{ path: "app/settings/page.tsx", added: 122, removed: 87 }] }],
+      [59, { kind: "paused", window: "", until_ms: now - 59 * MINUTE, auto_resume: true, cut_off: "agent" }],
+      [59, { kind: "resumed" }],
+      [58, { kind: "turn_started" }],
+      [57, { kind: "agent_message", id: "m2", content: text("The page is on the new components. Next are the notification settings.") }],
+      [2, { kind: "step", id: "s2", action: "run", subject: "npm run e2e", status: "running" }],
+      [1, { kind: "paused", window: "", until_ms: now - MINUTE, auto_resume: true, cut_off: "meh" }],
+    ], now, { paused_until_ms: now - MINUTE, auto_resume: true, cut_off: "meh" }),
+
     planUsedUp: scene("Speed up the search page", [
       [70, { kind: "user_message", id: "m1", device: DESK, content: text("Search takes two seconds. Find out why and fix it.") }],
       [70, { kind: "turn_started" }],

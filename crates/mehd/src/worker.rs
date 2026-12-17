@@ -7,11 +7,11 @@ use crate::{
     store::{Local, Store, StoreError},
     worktree::{self, GitError},
 };
-use actor::{Actor, cut_off};
+use actor::Actor;
 use meh_link::shared::Setup;
 use meh_proto::{
     content::Block,
-    event::{Archived, Event, EventKind, Live, ModelChoice, Usage, Wait, WaitEnd},
+    event::{Archived, CutOff, Event, EventKind, Live, ModelChoice, Usage, Wait, WaitEnd},
     gist,
     id::{BlobId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
     quota::Reading,
@@ -20,7 +20,10 @@ use meh_proto::{
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::PathBuf,
-    sync::{Arc, Mutex, Weak, atomic::AtomicU32},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+    },
 };
 use tokio::sync::{Semaphore, SemaphorePermit, broadcast, mpsc, oneshot};
 
@@ -142,6 +145,7 @@ enum Command {
     StopTask(String),
     DontResume,
     SignedIn,
+    Ready,
     Ask {
         question: String,
         choices: Vec<String>,
@@ -188,6 +192,8 @@ struct Shared {
     traces: Mutex<HashMap<ThreadId, String>>,
     signed_out: Mutex<HashSet<ProfileId>>,
     starting: Mutex<HashMap<ThreadId, Weak<tokio::sync::Mutex<()>>>>,
+    knows_accounts: AtomicBool,
+    without_account: Mutex<HashSet<ThreadId>>,
 }
 
 impl Shared {
@@ -246,6 +252,8 @@ impl Worker {
             traces: Mutex::default(),
             signed_out: Mutex::default(),
             starting: Mutex::default(),
+            knows_accounts: AtomicBool::default(),
+            without_account: Mutex::default(),
         });
         let worker = Self {
             shared,
@@ -253,13 +261,7 @@ impl Worker {
         };
         for thread in threads.into_keys() {
             let mut actor = worker.shared.actor(thread)?;
-            if actor.summary.running {
-                actor.record(EventKind::TurnFinished {
-                    end: cut_off(),
-                    usage: Usage::default(),
-                });
-            }
-            actor.cut_off_background("mehd restarted while this ran in the background");
+            actor.was_cut_off(CutOff::Meh, None);
             worker.run(thread, actor);
         }
         Ok(worker)
@@ -550,6 +552,7 @@ impl Worker {
         let mut out = self.shared.signed_out.lock().unwrap();
         out.retain(|profile| !profiles.contains(profile));
         drop(out);
+        self.accounts_came();
         let waits =
             |summary: &Summary| summary.sign_in.is_some() && profiles.contains(&summary.profile);
         let all = self.all().unwrap_or_default().into_iter();
@@ -566,6 +569,19 @@ impl Worker {
                 }
             }
         });
+    }
+
+    pub fn knows_accounts(&self) {
+        self.shared.knows_accounts.store(true, Ordering::SeqCst);
+        self.accounts_came();
+    }
+
+    fn accounts_came(&self) {
+        let waiting = std::mem::take(&mut *self.shared.without_account.lock().unwrap());
+        let threads = self.threads.lock().unwrap();
+        for thread in waiting.iter().filter_map(|thread| threads.get(thread)) {
+            let _ = thread.send((Command::Ready, oneshot::channel().0));
+        }
     }
 
     pub async fn ask_user(

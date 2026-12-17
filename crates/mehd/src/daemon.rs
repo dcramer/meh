@@ -67,7 +67,10 @@ impl Daemon {
         let programs = install::programs(&home);
         let installer = programs.installer.clone();
         let agents = Arc::new(Agents::new(programs, Arc::new(tools.clone()), door.clone()));
-        let worker = Worker::start(Store::open(&home.0.join("threads.db"))?, agents.clone())?;
+        let store = Store::open(&home.0.join("threads.db"))?;
+        let threads: Vec<_> = store.all()?.into_keys().collect();
+        meh_telemetry::blocking(move || processes::stop_all(&threads)).await?;
+        let worker = Worker::start(store, agents.clone())?;
         let desk = Desk::new(config.device, home.clone(), worker, agents)?;
         tools.connect(desk.clone());
 

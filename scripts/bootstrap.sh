@@ -12,6 +12,7 @@ case "${1:-}" in
   *) echo "don't know $1. There's --check and --build" >&2; exit 1 ;;
 esac
 
+mbx=2.1.0
 missing=''
 ok() { printf '  ok       %s\n' "$*"; }
 lacks() { printf '  missing  %s\n' "$*"; missing=yes; }
@@ -76,6 +77,27 @@ else
   lacks 'cargo-deny'
   ! has cargo || get cargo install --locked cargo-deny
 fi
+is_mbx_new_enough() {
+  has mbx && printf '%s\n' "$mbx" "$(mbx --version | awk '{ print $2 }')" | sort -C -V
+}
+if [ -n "$web" ]; then
+  if is_mbx_new_enough; then
+    ok "$(mbx --version)"
+  else
+    lacks "mbx $mbx, which shares what's compiled between worktrees"
+    ! has cargo || get cargo install --locked "mbx@$mbx"
+  fi
+  if has mbx; then
+    shim=$(mbx doctor 2> /dev/null | sed -n 's/^ *\([a-z]*\) *setup  *\(.*\)/\1 \2/p')
+    case "$shim" in
+      'ok '*) ok 'cargo runs through mbx' ;;
+      *)
+        lacks "cargo through mbx: ${shim#* }"
+        get mbx setup
+        ;;
+    esac
+  fi
+fi
 
 node=$(cat .node-version)
 [ -z "$web" ] || echo 'Node'
@@ -97,7 +119,6 @@ elif has node && [ "$(node -p 'process.versions.node.split(".")[0]')" = "${node%
     lacks 'sentry, for ./dev trace'
     get npm install --global sentry@4.8.0
   fi
-  [ -n "$check" ] || node scripts/warm.mjs
 else
   lacks "Node ${node%%.*}, for the web pages. Get it from https://nodejs.org, then run this again"
 fi

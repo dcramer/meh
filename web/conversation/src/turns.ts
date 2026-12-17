@@ -185,7 +185,7 @@ export class Turns {
         break;
       }
       case "paused": {
-        const { window, until_ms: until, auto_resume: auto, tries_again: tries = false } = event;
+        const { window, until_ms: until, auto_resume: auto, tries_again: tries = false, cut_off: cutOff } = event;
         if (tries && this.#triedInVain()) {
           const { turn, item } = this.#pause!;
           Object.assign(item, { until, auto, resumed: null, over: false });
@@ -199,7 +199,7 @@ export class Turns {
           this.#touch(turn, item);
           break;
         }
-        this.#hold({ key, is: "pause", window, until, auto, tries, resumed: null, over: false }, at, seq);
+        this.#hold({ key, is: "pause", window, until, auto, tries, cutOff, resumed: null, over: false }, at, seq);
         break;
       }
       case "sign_in_needed":

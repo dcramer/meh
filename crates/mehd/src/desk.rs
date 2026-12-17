@@ -1297,6 +1297,7 @@ impl Session {
             }
             What::Lend { lent } => {
                 desk.set_lent(lent);
+                desk.worker().knows_accounts();
                 Ok(Value::Null)
             }
             What::TryChatGpt { account, lent } => desk.try_chatgpt(account, lent).await,
