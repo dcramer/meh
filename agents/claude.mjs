@@ -197,7 +197,7 @@ const methods = {
     const session = open(params);
     session.choice = { model: params.model, effort: params.effort };
     threads.set(params.thread, session);
-    pump(params.thread, session);
+    session.over = pump(params.thread, session);
     return {};
   },
 
@@ -235,6 +235,7 @@ const methods = {
     const session = find(thread);
     session.inbox.close();
     session.claude.close();
+    await session.over;
     return {};
   },
 

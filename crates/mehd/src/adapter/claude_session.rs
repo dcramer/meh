@@ -16,6 +16,7 @@ use std::{
     path::Path,
     process::Stdio,
     sync::{Arc, Mutex, PoisonError},
+    time::Duration,
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -23,6 +24,8 @@ use tokio::{
     sync::{mpsc, oneshot},
     task::JoinHandle,
 };
+
+const GOES_ON_WITHIN: Duration = Duration::from_secs(3);
 
 type Routes = Arc<Mutex<HashMap<ThreadId, mpsc::UnboundedSender<Note>>>>;
 
@@ -271,7 +274,18 @@ async fn pump(
     outputs: mpsc::UnboundedSender<Output>,
 ) {
     let mut error = None;
-    while let Some(note) = inbox.recv().await {
+    loop {
+        let may_go_on = translator.lock().unwrap().may_go_on();
+        let note = tokio::select! {
+            note = inbox.recv() => note,
+            () = tokio::time::sleep(GOES_ON_WITHIN), if may_go_on => {
+                for output in translator.lock().unwrap().did_not_go_on() {
+                    let _ = outputs.send(output);
+                }
+                continue;
+            }
+        };
+        let Some(note) = note else { break };
         match note {
             Note::Message(message) => {
                 for output in translator.lock().unwrap().message(&message, now_ms()) {
@@ -429,6 +443,14 @@ impl Agent for Claude {
         })
     }
 
+    fn close(&self) -> Reply<'_, ()> {
+        Box::pin(async {
+            let params = json!({"thread": self.thread});
+            let closed = self.peer.request("stop", params).await;
+            closed.map(drop).map_err(|e| e.to_string())
+        })
+    }
+
     fn answer(&self, _: QuestionId, _: &str) -> Result<(), String> {
         Err("Claude isn't waiting for an answer".to_owned())
     }
@@ -529,6 +551,29 @@ mod tests {
         while !sidecar.is_closed() {
             tokio::task::yield_now().await;
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_ran_in_the_background_is_over_once_claude_has_had_its_chance_to_go_on() {
+        let changed = |tasks: Value| {
+            let kind = "background_tasks_changed";
+            Note::Message(json!({"type": "system", "subtype": kind, "tasks": tasks}))
+        };
+        let (notes, inbox) = mpsc::unbounded_channel();
+        let (say, mut outputs) = mpsc::unbounded_channel();
+        let translator = Arc::new(Mutex::new(Translator::new("/work")));
+        tokio::spawn(pump(inbox, translator, say));
+        let tests = json!([{"task_id": "b1", "description": "Run the tests"}]);
+        let _ = notes.send(changed(tests));
+        let _ = notes.send(changed(json!([])));
+        let mut left = vec![];
+        for _ in 0..2 {
+            let Some(Output::Event(EventKind::Background { tasks })) = outputs.recv().await else {
+                panic!("something else happened");
+            };
+            left.push(tasks.len());
+        }
+        assert_eq!(left, [1, 0]);
     }
 
     #[tokio::test]

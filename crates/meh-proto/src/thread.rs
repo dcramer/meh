@@ -184,7 +184,7 @@ impl Summary {
                 }
                 self.step = None;
                 if let TurnEnd::Failed { error } = end {
-                    self.said = gist::error(error);
+                    self.said = gist::line(error);
                 } else if self.question.is_none() {
                     self.said = None;
                 }

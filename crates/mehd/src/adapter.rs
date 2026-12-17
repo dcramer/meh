@@ -65,6 +65,9 @@ pub trait Agent: Send + Sync {
     fn send<'a>(&'a mut self, content: &'a [Block], choice: &'a ModelChoice) -> Reply<'a, ()>;
     fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, ()>;
     fn interrupt(&self) -> Reply<'_, ()>;
+    fn close(&self) -> Reply<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
     fn answer(&self, question: QuestionId, answer: &str) -> Result<(), String>;
     fn can_run(&self, _model: &str) -> bool {
         true
