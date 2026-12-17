@@ -627,8 +627,8 @@ mod tests {
         fn call(&self, _: ThreadId, _: String, _: Value) -> Work<Value> {
             Box::pin(async { Value::Null })
         }
-        fn steer(&self, _: ThreadId, _: Value) -> Work<Value> {
-            Box::pin(async { Value::Null })
+        fn tool_done(&self, _: ThreadId) -> Work<()> {
+            Box::pin(async {})
         }
     }
 

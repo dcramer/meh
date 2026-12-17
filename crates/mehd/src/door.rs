@@ -166,7 +166,10 @@ impl Door {
                     }
                 })
             }
-            "steer" => Reply::Ok(host.steer(thread, params).await),
+            "tool_done" => {
+                host.tool_done(thread).await;
+                Reply::Ok(Value::Null)
+            }
             _ => Reply::Error(format!("mehd has no method called {method}")),
         }
     }
@@ -217,8 +220,8 @@ mod tests {
         fn call(&self, thread: ThreadId, name: String, _: Value) -> Work<Value> {
             Box::pin(async move { json!([thread, name]) })
         }
-        fn steer(&self, _: ThreadId, _: Value) -> Work<Value> {
-            Box::pin(async { json!({}) })
+        fn tool_done(&self, _: ThreadId) -> Work<()> {
+            Box::pin(async {})
         }
     }
 

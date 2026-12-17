@@ -65,22 +65,14 @@ function servers({ claude, program, servers, env }) {
   return Object.fromEntries((servers ?? []).map(one));
 }
 
-function steering(thread) {
-  const ask = async (input) => {
-    const advice = await request('steer', {
-      thread,
-      tool: input.tool_name,
-      input: input.tool_input,
-      helper: Boolean(input.agent_id),
-    }).catch(() => null);
-    if (!advice?.note) return {};
-    return {
-      hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: advice.note },
-    };
+function saysWhenAToolIsDone(thread) {
+  const say = async (input) => {
+    if (!input.agent_id) await request('tool_done', { thread }).catch(() => null);
+    return {};
   };
   return {
-    PostToolUse: [{ hooks: [ask] }],
-    PostToolUseFailure: [{ hooks: [ask] }],
+    PostToolUse: [{ hooks: [say] }],
+    PostToolUseFailure: [{ hooks: [say] }],
   };
 }
 
@@ -191,7 +183,7 @@ function open(params) {
       mcpServers: params.tools
         ? { ...servers(params), meh: mehTools(params) }
         : {},
-      hooks: params.tools ? steering(params.thread) : {},
+      hooks: params.tools ? saysWhenAToolIsDone(params.thread) : {},
       stderr: (text) => process.stderr.write(text),
     },
   });

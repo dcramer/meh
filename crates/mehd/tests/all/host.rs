@@ -15,11 +15,9 @@ impl Host for Meh {
         self.0.lock().unwrap().push((thread, name, arguments));
         Box::pin(async { json!({"content": [{"type": "text", "text": "Noted for the person."}]}) })
     }
-    fn steer(&self, thread: ThreadId, params: Value) -> Work<Value> {
-        self.0
-            .lock()
-            .unwrap()
-            .push((thread, "steer".into(), params));
-        Box::pin(async { json!({"note": "Remember to run the checks."}) })
+    fn tool_done(&self, thread: ThreadId) -> Work<()> {
+        let done = (thread, "tool_done".into(), Value::Null);
+        self.0.lock().unwrap().push(done);
+        Box::pin(async {})
     }
 }

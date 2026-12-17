@@ -262,7 +262,13 @@ async fn route(
                         let name = params["name"].as_str().unwrap_or_default().to_owned();
                         host.call(thread, name, params["arguments"].take())
                     }
-                    "steer" => host.steer(thread, params),
+                    "tool_done" => {
+                        let told = host.tool_done(thread);
+                        Box::pin(async move {
+                            told.await;
+                            Value::Null
+                        })
+                    }
                     _ => {
                         let _ = peer.refuse(id, &method);
                         continue;
@@ -640,8 +646,8 @@ mod tests {
                 json!({})
             })
         }
-        fn steer(&self, _: ThreadId, _: Value) -> crate::adapter::Work<Value> {
-            Box::pin(async { json!({}) })
+        fn tool_done(&self, _: ThreadId) -> crate::adapter::Work<()> {
+            Box::pin(async {})
         }
     }
 
@@ -654,7 +660,7 @@ mod tests {
         fn call(&self, _: ThreadId, _: String, _: Value) -> crate::adapter::Work<Value> {
             panic!("on purpose")
         }
-        fn steer(&self, _: ThreadId, _: Value) -> crate::adapter::Work<Value> {
+        fn tool_done(&self, _: ThreadId) -> crate::adapter::Work<()> {
             panic!("on purpose")
         }
     }

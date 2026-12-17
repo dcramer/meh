@@ -23,7 +23,7 @@ Some are stricter than the terms, so nobody has to argue about where the line is
 | --- | --- |
 | **The program is the maker's own.** meh gets it from them, checks their checksum, and never writes to it | `install/npm.rs`, `install/google.rs`. Nothing checks it again after that |
 | **Its prompt is its own.** meh adds nothing to it and replaces nothing, for threads or for titles | The lists below, and a look at what the real programs send |
-| **Its list of tools is its own.** An MCP server and hooks are all meh adds. meh's tools only come from the MCP server, never from an option that adds tools, such as Codex's `dynamicTools`. Where a program puts an MCP server's tools is up to it | The same |
+| **Its list of tools is its own.** An MCP server and a hook are all meh adds. The hook only tells meh that a tool is done, so what you say mid-turn gets through. It never says anything to the agent. meh's tools only come from the MCP server, never from an option that adds tools, such as Codex's `dynamicTools`. Where a program puts an MCP server's tools is up to it | The same |
 | **Only supported ways in.** The Agent SDK, `codex app-server` and `agy acp`, with options on a list | The lists below. Environment variables aren't on them |
 | **Signing in is the maker's own flow.** meh runs their command, or OpenAI's "Sign in with ChatGPT". It never reads Claude's or Google's tokens | `Agents::sign_in`. Nothing at runtime |
 | **One person's account does that person's work.** No sharing, and no switching accounts to get past a limit. A thread keeps its profile and pauses | A thread's profile can't change |

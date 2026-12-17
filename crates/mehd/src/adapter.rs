@@ -187,7 +187,7 @@ pub trait Host: Send + Sync {
     ) -> Work<Result<Value, Refusal>> {
         Box::pin(async { Err("there's no such server".into()) })
     }
-    fn steer(&self, thread: ThreadId, params: Value) -> Work<Value>;
+    fn tool_done(&self, thread: ThreadId) -> Work<()>;
 }
 
 pub type Work<T> = Pin<Box<dyn Future<Output = T> + Send>>;

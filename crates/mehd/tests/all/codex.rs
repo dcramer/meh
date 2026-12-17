@@ -98,7 +98,7 @@ fn call(namespace: Option<&str>, name: &str, arguments: &Value) -> Value {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs `npm ci` in agents/"]
-async fn codex_uses_mehs_tools_and_heeds_its_hooks() {
+async fn codex_uses_mehs_tools_and_runs_its_hook() {
     try_with(false).await;
 }
 
@@ -263,10 +263,8 @@ async fn try_with(plan: bool) {
         last.contains(&format!("port {port}")),
         "the thread's port reached its commands"
     );
-    assert!(
-        last.contains("Remember to run the checks."),
-        "the note followed the result"
-    );
+    let done = calls.iter().filter(|(_, name, _)| name == "tool_done");
+    assert_eq!(done.count(), 3, "the hook says when a tool is done");
     assert!(
         last.contains("Noted for the person."),
         "the tool's answer came back"
