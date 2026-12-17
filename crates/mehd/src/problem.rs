@@ -9,6 +9,7 @@ pub enum Exit {
     Refused = 3,
     Unreachable = 4,
     TimedOut = 5,
+    Unfinished = 6,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

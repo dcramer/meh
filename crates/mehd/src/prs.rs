@@ -129,7 +129,7 @@ impl Desk {
         if failing(pr) && (checks || !failing(&old)) {
             let how = "Fix only the failures this pull request caused, and never skip a check.";
             self.worker().wake(thread, format!("{news} {how}")).await?;
-        } else if !self.worker().summary(thread)?.running {
+        } else {
             self.worker().note(thread, news).await?;
         }
         Ok(())

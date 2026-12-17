@@ -40,19 +40,19 @@ If your Tailscale network has access rules, let your devices connect to the gate
 ## When a side is gone
 
 - **A worker is offline:** orders for it are refused, not saved for later. So a message can't surprise you
-  hours after you sent it.
-- **The gateway is off:** threads carry on, but you can't see or answer them until it's back. Put it on a
-  device that stays on.
+  hours after you sent it. Only deleting a thread waits until it's back.
+- **The gateway is off:** threads carry on, but you can't see or answer them until it's back. Ones that use Sign in
+  with ChatGPT stop within the hour, and a worker that restarts has no API keys. Put it on a device that stays on.
 
 [Changing gateways](/docs/moving/) says how to move it, and what to do if it's gone.
 
 ## Security
 
 **Whoever controls the gateway controls every worker,** and has your API keys. It belongs on the device you
-trust most.
+trust most, with its disk encrypted. [If it's stolen](/docs/moving/#if-it-was-stolen), be quick.
 
 It listens on port 7433, on your local network and [Tailscale](https://tailscale.com). It never uses a public
-address unless you name one. `meh audit` shows what each device did.
+address unless you name one. `meh audit` shows what each client changed, not what it read.
 
 ## A second gateway
 
@@ -60,6 +60,11 @@ address unless you name one. `meh audit` shows what each device did.
 
 <Plate name="suns" alt="Two suns on one orbit. One is awake, the other sleeps." />
 
-Two gateways would both keep everything and take changes, so one can be off. Settings are ready for that: each
-change is signed and dated, and [the newest wins](/docs/shared-settings/#which-change-wins) wherever it arrives. A
-removed device would stay removed, even if the other gateway hears of it later.
+Two gateways would both keep everything and take changes, so one can be off. Settings are part of the way there: each
+change is signed and dated, and [the newest wins](/docs/shared-settings/#which-change-wins).
+
+Not decided:
+
+- **What a device changed just before you removed it.** Today that counts only if it arrives before the removal.
+- **A gateway that was off when you removed a device.** The device can still get in there.
+- **Who renews a ChatGPT sign-in.** If both do, it can stop working.

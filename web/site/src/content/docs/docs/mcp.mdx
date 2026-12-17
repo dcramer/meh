@@ -21,17 +21,18 @@ Some tools come with an **app**: a small page in the conversation, such as a cha
 | **An address** | `https://mcp.example.com` | Somewhere else. All threads on a device share one connection |
 
 **Sign in** opens your browser, once for all your devices. The gateway keeps the sign-in and lends a device a
-token that soon runs out. A server without a sign-in takes a key.
+token that soon runs out. A server without a sign-in takes a key, and so does
+one that only lets in apps it knows.
 
 ## What each one costs
 
-What a tool says about itself takes room in the agent's context. A connector's page shows how much, and how often
-it was used this week. One that's big and never used may not be worth keeping.
+What a tool says about itself takes room in the agent's context. A connector's page shows how much at most, and how
+often it was used this week. Claude Code and Antigravity only look a tool up when they need it. One that's big and never used may not be worth keeping.
 
 ## Agents only get what's here
 
 The MCP servers in an agent's own settings are off, so a thread has the same tools on every device.
-**Found on your devices** lists them, and **Import** adds one here. Antigravity can't turn its own off, so it has
+**Found on your devices** lists Claude Code's and Codex's, and **Import** adds one here. Antigravity can't turn its own off, so it has
 both.
 
 :::caution[A command runs as your user]

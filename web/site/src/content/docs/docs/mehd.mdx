@@ -24,8 +24,8 @@ mehd
 └─ npx some-mcp-server    a connector
 ```
 
-All of it runs as your user, never as root. systemd or launchd starts mehd with the device. Where there's
-neither, run `meh start` after each restart.
+All of it runs as your user, never as root. systemd starts mehd with the device. On a Mac it starts when
+you log in, so a Mac without a screen needs automatic login. Where there's neither, run `meh start` after each restart.
 
 If a bug crashes one thread, mehd ends its turn and starts that thread again. What mehd does in the background,
 such as checking pull requests, also starts again by itself. All of mehd only restarts if a crash leaves its
@@ -42,10 +42,11 @@ data locked, which also ends the turns that were running.
 ├─ repositories/    projects it cloned, unless you chose another folder
 ├─ agents/          its own copies of agents
 ├─ accounts/        sign-ins made in meh
-├─ updates/         the version before this one
+├─ updates/         the version before this one, and its databases
 ├─ mehd.log
 │
 ├─ gateway.db       only on the gateway: settings, thread list
+├─ gateway.key      only on the gateway: proves that it's yours
 └─ secrets.json     only on the gateway: keys and secrets
 ```
 

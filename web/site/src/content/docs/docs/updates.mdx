@@ -25,7 +25,7 @@ Your agents depend on mehd, so it takes its time.
     ["Checked", "Signed by us, and it starts"],
     ["Waits", "Until no turn is running, for up to a day"],
     ["Swapped", "And mehd starts again"],
-    ["Proven", "It reaches its gateway, and runs for 5 minutes"],
+    ["Proven", "It runs for 5 minutes, and a worker reaches its gateway"],
     ["Passed on", "Only then do workers take it"],
   ]}
 />
@@ -34,7 +34,8 @@ After a day it stops whatever is still running. The app warns you an hour before
 picks up from there.
 
 **One that doesn't work goes back by itself.** If the new version can't start, can't reach its gateway or
-keeps stopping, the old one takes over again and **Settings > Devices** says why.
+keeps stopping, the old one takes over again and **Settings > Devices** says why. If the new one had changed how meh
+stores things, what happened since is lost: a few minutes of messages and settings. Files stay.
 
 ## Agents
 
@@ -56,8 +57,9 @@ If nobody opens a terminal on a device, let meh keep the agent current there: on
 
 - **An unsigned version runs.** The keys that check are built into the app and mehd.
 - **An older version comes back,** whoever asks. A bad release is fixed by a newer one.
-- **We learn who you are.** Looking is one request for a [small signed file](https://meh.tools/releases/notice).
-  It says which version is on offer, and can hold back a bad one. It can't run anything.
+- **We learn what you do.** Looking is one request for a [small signed file](https://meh.tools/releases/notice). There's
+  no ID in it, but like any request it shows your IP address. The file says which version is on offer, can hold back a
+  bad one, and says where [reports](/docs/logs/) go if you share them. It can't run anything.
 
 ## By hand
 
@@ -66,5 +68,6 @@ automatically** there to decide each time, or use [`meh update`](/docs/command/#
 
 - **A device that can't reach meh.tools** can take the mehd that came with your app: **Update from this
   app**. If several need it, **Update all** does the gateway first, then the others.
-- **A closed network** can have a mirror. Put its address in `MEH_RELEASES`.
+- **A closed network** can have a mirror. Put its address in `MEH_RELEASES`, for the app and for mehd's service: on
+  Linux with `systemctl --user edit mehd`. Agents still come from their makers.
 - **A build of your own** never updates by itself.

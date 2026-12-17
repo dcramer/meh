@@ -2468,6 +2468,31 @@ async fn threads_join_the_project_a_new_gateway_has_for_the_same_repository() {
     assert_eq!(remote.desk.worker().project(thread).unwrap(), theirs);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_that_only_looks_on_is_notified_too() {
+    let remote = remote().await;
+    let (mut news, _) = remote.ready().await;
+    let looks_on = remote.net.join("desktop", DeviceKind::App).await;
+    let mut its = looks_on.stream::<News>("/v1/news").await.unwrap();
+    drop(news.next().await);
+    drop(news);
+    let thread = remote.start("one").await;
+    remote
+        .desk
+        .worker()
+        .ask_user(thread, "Which?".into(), vec![], None)
+        .await
+        .unwrap();
+    let heard = soon(async {
+        loop {
+            if let News::Alert { thread, .. } = its.next().await.unwrap() {
+                return thread;
+            }
+        }
+    });
+    assert_eq!(heard.await, thread);
+}
+
 fn refusal(result: Result<Value, ClientError>) -> String {
     match result.unwrap_err() {
         ClientError::Refused {

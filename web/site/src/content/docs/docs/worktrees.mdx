@@ -20,7 +20,7 @@ A subthread branches off its thread's last commit, not off main.
 
 <Steps
   steps={[
-    ["Fetch", "The newest main branch"],
+    ["Fetch", "The newest main branch, if the remote answers"],
     ["Branch", "And a folder for it"],
     ["Copy", "Files git doesn't have, such as <code>.env</code>"],
     ["Script", "Such as <code>npm ci</code>"],
@@ -33,7 +33,7 @@ and can fix it.
 
 ## Deleting it without losing work
 
-A day after its thread is archived, a folder goes. But only if nothing would be lost:
+A day after its thread is archived, a folder goes. But only if no work in git would be lost:
 
 <Steps
   steps={[
@@ -45,6 +45,10 @@ A day after its thread is archived, a folder goes. But only if nothing would be 
   ]}
 />
 
-For 30 days meh keeps a snapshot of the last commit. That's how a restored thread gets its folder back.
+**What git ignores goes with it,** such as `node_modules`, `.env` or a local database. Commit what you want to keep,
+or pin the thread.
+
+For 30 days meh keeps a snapshot of the last commit. That's how a restored thread gets its folder back, and it's made
+ready again as above.
 
 A worktree keeps changes apart. It [doesn't keep an agent in](/docs/security/).

@@ -835,6 +835,11 @@ impl Actor {
                 self.log(EventKind::MessageRemoved { id })?;
             }
             Command::ToolDone => self.hand_over(true).await,
+            Command::Interrupt if self.setup.is_some() => {
+                let queued = self.queued()?;
+                self.hold(queued.as_ref());
+                self.stop(TurnEnd::Interrupted).await;
+            }
             Command::Interrupt => {
                 let Some((agent, _)) = self.agent.as_ref().filter(|_| self.summary.running) else {
                     return Err(WorkerError::NotRunning);
@@ -1107,6 +1112,7 @@ impl Actor {
             let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
             blocking(move || worktree::restore(&repo, &tree)).await??;
             (self.local.removed, self.local.forgotten) = (false, false);
+            self.local.setup = self.local.made_with.clone();
             self.save();
         }
         Ok(())
@@ -1141,7 +1147,9 @@ impl Actor {
 
     fn set_up(&mut self, result: std::result::Result<(), String>) {
         self.setup = None;
-        let script = self.local.setup.take().and_then(|setup| setup.script);
+        self.local.made_with = self.local.setup.take();
+        let made_with = self.local.made_with.as_ref();
+        let script = made_with.and_then(|setup| setup.script.clone());
         let status = if result.is_ok() {
             StepStatus::Done
         } else {
@@ -1188,6 +1196,10 @@ impl Actor {
             Ok(queued) => queued,
             Err(error) => return self.fail(error.to_string()),
         };
+        let is_new = |queued: &Queued| queued.last > self.local.held_at;
+        if self.local.nudge.is_none() && !queued.as_ref().is_some_and(is_new) {
+            return;
+        }
         let from_a_person = queued.as_ref().is_some_and(|queued| queued.from_a_person);
         let nobody_asked = !from_a_person && !self.local.next_turn_is_free;
         if nobody_asked && !working && self.local.wakes >= MOST_WAKES {
@@ -1196,6 +1208,10 @@ impl Actor {
         let is_first_turn = queued.is_some() && self.local.session.is_none();
         if !self.summary.running && !self.has_slot() {
             return;
+        }
+        if let Err(error) = self.unpack().await {
+            self.hold(queued.as_ref());
+            return self.fail(error.to_string());
         }
         if self.begin_setup() {
             return;
@@ -1333,10 +1349,6 @@ impl Actor {
         let model = &self.summary.choice.model;
         self.agent.take_if(|(agent, _)| !agent.can_run(model));
         if self.agent.is_none() {
-            if let Err(error) = self.unpack().await {
-                self.handed(queued.as_ref());
-                return self.fail(error.to_string());
-            }
             let launch = Launch {
                 thread: self.thread,
                 profile: self.summary.profile,
@@ -1364,7 +1376,10 @@ impl Actor {
                         "gen_ai.conversation.id" = %self.thread,
                         "couldn't start an agent"
                     );
-                    self.handed(queued.as_ref());
+                    if queued.is_none() {
+                        self.local.notes.extend(texts(content));
+                    }
+                    self.hold(queued.as_ref());
                     return self.fail(error);
                 }
             }
@@ -1404,6 +1419,14 @@ impl Actor {
             self.save();
         }
         content
+    }
+
+    fn hold(&mut self, queued: Option<&Queued>) {
+        self.local.notes.extend(self.local.nudge.take());
+        if let Some(queued) = queued {
+            self.local.held_at = queued.last;
+        }
+        self.save();
     }
 
     fn handed(&mut self, queued: Option<&Queued>) {
@@ -2737,9 +2760,11 @@ mod tests {
             .await;
         assert_eq!(failed.mark(), Mark::Failed);
         bench.fake.0.lock().unwrap().broken = false;
+        bench.worker.rename(thread, "Uno".into()).await.unwrap();
+        assert_eq!(bench.fake.heard(), [""; 0], "only a message tries again");
         bench.tell(thread, "again").await;
         bench.started().await;
-        assert_eq!(bench.fake.heard(), ["send again"]);
+        assert_eq!(bench.fake.heard(), ["send one+again"]);
     }
 
     #[tokio::test]
@@ -2790,6 +2815,54 @@ mod tests {
         let seen = std::fs::read_to_string(local.worktree.path.join("seen")).unwrap();
         assert_eq!(seen, format!("KEY=1port={}\n", local.port.unwrap()));
         assert_eq!(local.setup, None, "only once");
+    }
+
+    #[tokio::test]
+    async fn a_folder_that_comes_back_is_set_up_again() {
+        let mut bench = Bench::new();
+        bench.setup.script = Some("echo ready > .git-ignored; git config core.excludesFile $PWD/no; echo .git-ignored > no; echo no >> no".into());
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        bench.started().await;
+        let worker = bench.worker.clone();
+        let made = worker
+            .local(thread)
+            .unwrap()
+            .worktree
+            .path
+            .join(".git-ignored");
+        assert!(made.exists());
+        worker.archive(thread, Archived::ByHand).await.unwrap();
+        let cleaned = worker.clean(thread, None, None).await.unwrap();
+        assert_eq!(cleaned, Cleanup::Removed);
+        assert!(!made.exists());
+
+        bench.tell(thread, "two").await;
+        bench.started().await;
+        bench.started().await;
+        assert!(made.exists());
+        assert_eq!(bench.fake.heard(), ["send one", "send two"]);
+    }
+
+    #[tokio::test]
+    async fn a_setup_script_can_be_stopped() {
+        let mut bench = Bench::new();
+        bench.setup.script = Some("[ -e go ] || sleep 600".into());
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        bench.worker.interrupt(thread).await.unwrap();
+        let summary = bench.worker.summary(thread).unwrap();
+        assert_eq!((summary.running, summary.mark()), (false, Mark::Idle));
+        assert_eq!(bench.fake.heard(), [""; 0]);
+
+        let folder = bench.worker.local(thread).unwrap().worktree.path;
+        std::fs::write(folder.join("go"), "").unwrap();
+        bench.tell(thread, "two").await;
+        bench
+            .until(|kind| matches!(kind, EventKind::Step(step) if step.status == StepStatus::Done))
+            .await;
+        bench.started().await;
+        assert_eq!(bench.fake.heard(), ["send one+two"]);
     }
 
     #[tokio::test]

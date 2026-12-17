@@ -33,6 +33,8 @@ keeps the sign-in, and meh never reads it.
 A worker is only lent the keys it can use. A client never gets one back: it shows an API key's last four
 characters.
 
+Claude Code and Antigravity get an API key as an environment variable, so commands they run can use it too.
+
 With ChatGPT, the sign-in itself never leaves the gateway. It gets a pass for one hour from OpenAI, and lends that to
 the worker.
 
@@ -42,7 +44,7 @@ signed out there, so the app shows you the command.
 ## When a sign-in stops working
 
 That isn't the thread's failure, so it doesn't say it failed. It says “Sign in to Claude on linux-02 again”,
-and waits. You get one notification, however many threads use that account. Sign in from any of them, and all
+and waits. You get one notification per device, however many threads use that account. Sign in from any of them, and all
 of them carry on.
 
 ## Keeping work and personal apart

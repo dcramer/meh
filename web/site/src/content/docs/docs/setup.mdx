@@ -8,6 +8,11 @@ import Ways from "../../../drawings/Ways.astro";
 
 <Plate name="sunrise" alt="A sun with a bored face, coming up out of the sea." />
 
+:::note[Not out yet]
+There's no release, so the downloads here don't work yet. Until then,
+[build it yourself](https://github.com/dcramer/meh#readme).
+:::
+
 Install the app. It asks where your agents should run.
 
 <Ways />
@@ -33,7 +38,8 @@ Without SSH, choose **Use a command**. Run it there, and paste the link it print
 curl -fsSL https://meh.tools/install | sh -s -- --gateway --code K7Q4M2
 ```
 
-Both have to reach each other, on the same network or [through Tailscale](/docs/gateway/#away-from-home).
+The app and your other devices have to reach the gateway, on the same network or
+[through Tailscale](/docs/gateway/#away-from-home). It never has to reach them.
 
 ## On Windows
 

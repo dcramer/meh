@@ -146,7 +146,10 @@ pub enum Thread {
     Follow {
         #[arg(add = ArgValueCompleter::new(completions::threads))]
         thread: String,
-        #[arg(help = "Stop once it's finished, or needs you", long)]
+        #[arg(
+            help = "Stop once it's finished, or needs you. Then it ends with exit code 6",
+            long
+        )]
         until_done: bool,
         #[arg(
             help = "How long at most, such as 30m or 2h. Ends with exit code 5 if it isn't done",

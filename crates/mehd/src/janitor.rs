@@ -1,7 +1,7 @@
 use crate::{
     desk::{Desk, log_error},
     now_ms,
-    worker::{Cleanup, WorkerError},
+    worker::WorkerError,
     worktree,
 };
 use meh_link::shared::Archiving;
@@ -19,7 +19,6 @@ use std::{
 const EVERY: Duration = Duration::from_secs(60);
 const KEEP_FOLDER_MS: u64 = 24 * 60 * 60 * 1000;
 const KEEP_SNAPSHOT_MS: u64 = 30 * KEEP_FOLDER_MS;
-const MOST_FOLDERS: usize = 20;
 const STALE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const MEASURE: Duration = Duration::from_secs(60 * 60);
 
@@ -142,7 +141,6 @@ impl Desk {
 
     async fn clean_folders(&self) -> Result<(), WorkerError> {
         let state = self.state();
-        let mut folders = 0;
         let mut archived = vec![];
         for (thread, (project, summary)) in self.worker().all()? {
             let local = self.worker().local(thread)?;
@@ -154,14 +152,13 @@ impl Desk {
                 }
                 continue;
             }
-            folders += 1;
             if let Some(at_ms) = summary.archived_at_ms {
                 archived.push((at_ms, thread, project));
             }
         }
         archived.sort_unstable();
         for (at_ms, thread, project) in archived {
-            if now_ms().saturating_sub(at_ms) < KEEP_FOLDER_MS && folders <= MOST_FOLDERS {
+            if now_ms().saturating_sub(at_ms) < KEEP_FOLDER_MS {
                 break;
             }
             let cleanup = state
@@ -174,9 +171,7 @@ impl Desk {
                 .filter(|pr| pr.state == PrState::Merged);
             let merged_at = merged.map(|pr| pr.head).filter(|head| !head.is_empty());
             let cleaned = self.worker().clean(thread, cleanup, merged_at).await;
-            if log_error(&what, cleaned) == Some(Cleanup::Removed) {
-                folders -= 1;
-            }
+            log_error(&what, cleaned);
         }
         Ok(())
     }

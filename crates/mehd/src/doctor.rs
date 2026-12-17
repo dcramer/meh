@@ -242,6 +242,7 @@ pub fn redact(text: &str) -> String {
             line
         }
     };
+    let text = meh_telemetry::without_keys(text);
     text.lines().map(line).collect::<Vec<_>>().join("\n")
 }
 
@@ -259,9 +260,16 @@ mod tests {
     #[test]
     fn reports_carry_no_secrets() {
         let log = "key=sk-ant-api03-abc fine\ntoken 0123456789abcdef0123456789abcdef, dana@acme.dev \
-                   lost atlas: can't reach 192.168.1.24:7433";
+                   lost atlas: can't reach 192.168.1.24:7433\npostgres://dana:hunter2@db/app\n\
+                   password=swordfish";
         let clean = redact(log);
-        for secret in ["0123456789abcdef", "dana@", "sk-ant"] {
+        for secret in [
+            "0123456789abcdef",
+            "dana@",
+            "sk-ant",
+            "hunter2",
+            "swordfish",
+        ] {
             assert!(!clean.contains(secret), "{clean}");
         }
         assert!(clean.contains("192.168.1.24:7433"));
