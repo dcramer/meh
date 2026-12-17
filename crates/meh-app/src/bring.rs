@@ -7,7 +7,7 @@ use crate::{
     ui::{self, Weight},
 };
 use gpui_kit::*;
-use meh_client::{devices, link, words, wsl};
+use meh_client::{catching_up::CatchUp, devices, link, words, wsl};
 use meh_link::{
     api::Index,
     client::{ClientError, Paired},
@@ -22,6 +22,7 @@ pub struct Bring {
     has: Option<String>,
     asks: Asks,
     doing: Doing,
+    updating: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -85,6 +86,7 @@ impl Shell {
                 false => Asks::WhatToUse,
             },
             doing: Doing::Nothing,
+            updating: None,
         }));
         cx.notify();
     }
@@ -114,6 +116,28 @@ impl Shell {
         }
     }
 
+    fn catches_up(&self, cx: &mut Context<Self>) -> CatchUp {
+        let carried = self.hub.read(cx).updates.carried.clone();
+        let (updating, mut told) = tokio::sync::mpsc::unbounded_channel();
+        let id = self.setup.as_ref().map(|setup| setup.id);
+        cx.spawn(async move |shell, cx| {
+            while let Some(name) = told.recv().await {
+                let shown = shell.update(cx, |shell, cx| {
+                    let is_same = shell.setup.as_ref().map(|setup| setup.id) == id;
+                    if let Some(bring) = shell.bring().filter(|_| is_same) {
+                        bring.updating = name;
+                        cx.notify();
+                    }
+                });
+                if shown.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+        CatchUp { carried, updating }
+    }
+
     fn ask_next(&mut self, asks: Asks, cx: &mut Context<Self>) {
         if let Some(setup) = &mut self.setup {
             setup.trouble = None;
@@ -135,13 +159,14 @@ impl Shell {
             return self.setup_failed("This app isn't connected to your gateway.".into(), cx);
         };
         let old = self.hub.read(cx).gateway_name();
+        let catches_up = self.catches_up(cx);
         let Some(bring) = self.bring() else { return };
         bring.doing = Doing::Joining;
         let there = (bring.there.clone(), bring.key.clone(), bring.wsl.clone());
         if let Some(setup) = &mut self.setup {
             setup.trouble = None;
         }
-        let asked = link.become_worker(there.0.clone(), there.1.clone());
+        let asked = link.become_worker(there.0.clone(), there.1.clone(), catches_up);
         self.ask_either(asked, window, cx, move |shell, joined, window, cx| {
             let new = there.0.gateway_name.clone();
             match joined {
@@ -172,6 +197,7 @@ impl Shell {
             return self.setup_failed("This app isn't connected to your gateway.".into(), cx);
         };
         let gateway = self.hub.read(cx).gateway_name();
+        let catches_up = self.catches_up(cx);
         let Some(bring) = self.bring() else { return };
         bring.doing = Doing::Letting;
         let (there, key) = (bring.there.clone(), bring.key.clone());
@@ -180,7 +206,7 @@ impl Shell {
         if let Some(setup) = &mut self.setup {
             setup.trouble = None;
         }
-        let asked = link.let_join(there, key);
+        let asked = link.let_join(there, key, catches_up);
         self.ask_either(asked, window, cx, move |shell, joined, window, cx| {
             let is_open = shell.bring().is_some();
             match joined {
@@ -239,13 +265,14 @@ impl Shell {
             return self.setup_failed("This app isn't connected to your gateway.".into(), cx);
         };
         let old = self.hub.read(cx).gateway_name();
+        let catches_up = self.catches_up(cx);
         let Some(bring) = self.bring() else { return };
         bring.doing = Doing::Moving;
         let (there, key, wsl) = (bring.there.clone(), bring.key.clone(), bring.wsl.clone());
         if let Some(setup) = &mut self.setup {
             setup.trouble = None;
         }
-        let asked = link.move_out(there.clone(), key);
+        let asked = link.move_out(there.clone(), key, catches_up);
         let before = link.paired().clone();
         cx.spawn(async move |shell, cx| {
             let moved = asked.await;
@@ -307,9 +334,12 @@ impl Shell {
         };
         if bring.doing != Doing::Nothing {
             let look = look(cx);
-            let words = match bring.doing {
-                Doing::Joining => format!("Connecting {old} to {new}"),
-                Doing::Letting => format!("Connecting {new} to {old}"),
+            let words = match (&bring.updating, bring.doing) {
+                (Some(name), _) => {
+                    format!("Updating mehd on {name} first. It starts again, which takes a moment.")
+                }
+                (None, Doing::Joining) => format!("Connecting {old} to {new}"),
+                (None, Doing::Letting) => format!("Connecting {new} to {old}"),
                 _ => format!("Moving everything to {new}. {old} keeps it all until that's done."),
             };
             let line = div()

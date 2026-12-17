@@ -3,6 +3,7 @@ use crate::{
     desk::{Desk, Home, log_error},
     gateway::{Gateway, GatewayError},
     secrets::write_private,
+    trial,
 };
 use meh_link::{
     api::{Index, Lent, Moved, WorkerCommand},
@@ -385,6 +386,7 @@ pub fn forget(home: &Home, points: bool) {
         for name in ["gateway.db-wal", "gateway.db-shm", "gateway.db"] {
             remove(&home.0.join(name));
         }
+        trial::forget_store(home, "gateway.db");
     }
 }
 

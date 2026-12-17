@@ -4,7 +4,7 @@ use crate::{
     look::look,
     names::{self, Named as _},
     rows::{self, Row, group},
-    setup::{Agents, Pick, Setup, Step, busy, done, failed, field, text},
+    setup::{Agents, Pick, Setup, Step, busy, done, failed, field, text, working},
     shell::{At, Shell, sentence},
     ui::{self, Weight},
 };
@@ -207,6 +207,9 @@ impl Shell {
 
     pub fn new_device_next(&mut self, typed: String, window: &mut Window, cx: &mut Context<Self>) {
         let is_shut_in = self.hub.read(cx).is_shut_in();
+        if let Some(setup) = &mut self.setup {
+            setup.picked = None;
+        }
         let Some((_, new)) = self.adds_a_device() else {
             return;
         };
@@ -397,7 +400,11 @@ impl Shell {
 
     fn use_own_gateway(&mut self, what: Pick, cx: &mut Context<Self>) {
         if let Some(setup) = &mut self.setup {
+            if setup.waiting {
+                return;
+            }
             (setup.trouble, setup.is_a_device) = (None, true);
+            setup.picked = Some(what.clone());
         }
         self.set_up_here(what, cx);
         cx.notify();
@@ -482,9 +489,19 @@ impl Shell {
             true => "Use it…",
             false => "Add",
         };
+        let setup = self.setup.as_ref();
+        let waiting = setup.is_some_and(|setup| setup.waiting);
+        let is_picked = setup.is_some_and(|setup| setup.picked.as_ref() == Some(&what));
+        if waiting && is_picked {
+            let row = Row::new(name).detail(detail).icon("laptop", cx);
+            return row.show(busy("Connecting", cx)).render(cx);
+        }
         let button = ui::button(key, label, Weight::Plain, cx)
             .named(format!("{} {name}", label.trim_end_matches('…')))
+            .when(waiting, |button| button.opacity(0.5))
+            .children(names::off(waiting))
             .on_click(cx.listener(move |shell, _, window, cx| match gateway {
+                _ if waiting => {}
                 true => shell.use_own_gateway(what.clone(), cx),
                 false => shell.add_from_here(vec![what.clone()], window, cx),
             }));
@@ -644,6 +661,9 @@ impl Shell {
             .w(px(104.))
             .child(names::field("Code it shows", input));
         let accept = ui::button("accept", "Let it in", Weight::Plain, cx)
+            .when(setup.waiting, |button| button.opacity(0.5))
+            .children(names::off(setup.waiting))
+            .children(working(setup.waiting, cx))
             .on_click(cx.listener(|shell, _, window, cx| shell.setup_next(window, cx)));
         let command = self.view_button("new-command", "New command", || View::Command, cx);
         let rows = [

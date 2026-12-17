@@ -1,4 +1,4 @@
-use crate::{desk::Home, now_ms};
+use crate::{desk::Home, moving, now_ms};
 use meh_link::release::Version;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -188,6 +188,15 @@ fn restore(home: &Home, version: &str) -> io::Result<()> {
     Ok(())
 }
 
+pub fn forget_store(home: &Home, name: &str) {
+    let kept = std::fs::read_dir(folder(home)).into_iter().flatten();
+    for entry in kept.flatten() {
+        if entry.file_name().to_string_lossy().starts_with("before-") {
+            moving::remove(&entry.path().join(name));
+        }
+    }
+}
+
 pub fn tidy(home: &Home) {
     let kept = std::fs::read_dir(folder(home)).into_iter().flatten();
     for entry in kept.flatten() {
@@ -220,6 +229,22 @@ pub mod tests {
         let db = Connection::open(db).unwrap();
         db.query_row("SELECT said FROM notes", [], |row| row.get(0))
             .unwrap()
+    }
+
+    #[test]
+    fn what_a_gateway_kept_before_an_update_is_forgotten_with_the_rest() {
+        let home = home();
+        let kept = before(&home, "0.1.0");
+        std::fs::create_dir_all(&kept).unwrap();
+        for name in ["gateway.db", "threads.db"] {
+            std::fs::write(kept.join(name), "kept").unwrap();
+        }
+        moving::forget(&home, true);
+        assert!(kept.join("gateway.db").exists());
+        moving::forget(&home, false);
+        assert!(!kept.join("gateway.db").exists());
+        assert!(kept.join("threads.db").exists());
+        std::fs::remove_dir_all(home.0).unwrap();
     }
 
     #[test]

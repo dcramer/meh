@@ -1,0 +1,255 @@
+use crate::{carried::Carried, devices, link::Link};
+use meh_link::{
+    api::{Index, WorkerCommand, WorkerInfo},
+    client::ClientError,
+};
+use meh_proto::id::DeviceId;
+use std::{collections::BTreeSet, time::Duration};
+use tokio::sync::mpsc::UnboundedSender;
+
+const LONGEST: Duration = Duration::from_secs(5 * 60);
+const BETWEEN: Duration = Duration::from_millis(500);
+const LOOKS: u32 = 20;
+
+#[derive(Debug)]
+pub enum Stuck {
+    Older { gateway: DeviceId, name: String },
+    Other(ClientError),
+}
+
+impl From<ClientError> for Stuck {
+    fn from(error: ClientError) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl From<Stuck> for ClientError {
+    fn from(stuck: Stuck) -> Self {
+        match stuck {
+            Stuck::Older { name, .. } => refused(format!(
+                "{name} has an older mehd that can't do this. Update it first"
+            )),
+            Stuck::Other(error) => error,
+        }
+    }
+}
+
+pub struct CatchUp {
+    pub carried: Vec<Carried>,
+    pub updating: UnboundedSender<Option<String>>,
+}
+
+impl CatchUp {
+    pub(crate) async fn until_done<T, F>(
+        self,
+        gateways: [Link; 2],
+        mut attempt: impl FnMut() -> F,
+    ) -> Result<T, ClientError>
+    where
+        F: Future<Output = Result<T, Stuck>>,
+    {
+        let mut updated = BTreeSet::new();
+        loop {
+            let stuck = match attempt().await {
+                Ok(done) => return Ok(done),
+                Err(stuck) => stuck,
+            };
+            let Stuck::Older { gateway, name } = &stuck else {
+                return Err(stuck.into());
+            };
+            let link = gateways.iter().find(|it| it.paired().gateway == *gateway);
+            let Some(link) = link.filter(|_| updated.insert(*gateway)) else {
+                return Err(stuck.into());
+            };
+            let _ = self.updating.send(Some(name.clone()));
+            let caught_up = catch_up(link, name, &self.carried).await;
+            let _ = self.updating.send(None);
+            caught_up.map_err(|error| {
+                refused(format!(
+                    "{name} needs a newer mehd for this, and couldn't be updated: {error}"
+                ))
+            })?;
+        }
+    }
+}
+
+fn refused(message: String) -> ClientError {
+    ClientError::Refused { status: 0, message }
+}
+
+async fn catch_up(link: &Link, name: &str, carried: &[Carried]) -> Result<(), ClientError> {
+    let own = link.paired().gateway;
+    let index = once_it_knows_its_build(link, own).await?;
+    if let Some(why) = why_not_now(&index, own, name) {
+        return Err(refused(why));
+    }
+    let before = index.workers.get(&own).cloned().unwrap_or_default();
+    match devices::to_send(&index, Some(own), own, carried) {
+        Some(newer) => link.send_build(own, newer.clone()).await?,
+        None => start_what_is_out(link, own).await?,
+    }
+    let changes = tokio::time::timeout(LONGEST, changed(link, own, &before));
+    let late = || Err(refused("it took too long to start again".into()));
+    changes.await.unwrap_or_else(|_| late())
+}
+
+async fn once_it_knows_its_build(link: &Link, own: DeviceId) -> Result<Index, ClientError> {
+    let mut index = link.index().await?;
+    for _ in 0..LOOKS {
+        let own = index.workers.get(&own);
+        if own.is_some_and(|info| info.build.is_some()) {
+            break;
+        }
+        tokio::time::sleep(BETWEEN).await;
+        index = link.index().await?;
+    }
+    Ok(index)
+}
+
+fn why_not_now(index: &Index, own: DeviceId, name: &str) -> Option<String> {
+    if index.workers.get(&own).is_some_and(|info| info.is_proving) {
+        return Some(
+            "it just updated, and is making sure that works. Try again in a few minutes".into(),
+        );
+    }
+    let mut threads = index.threads.values();
+    let is_running = threads.any(|it| it.worker == own && it.summary.running);
+    is_running.then(|| format!("{name} is running a thread. Wait for it to finish, or stop it"))
+}
+
+async fn start_what_is_out(link: &Link, own: DeviceId) -> Result<(), ClientError> {
+    let found = link.ask_worker::<Option<String>>(own, WorkerCommand::LookForUpdate);
+    if found.await?.is_none() {
+        let why = "this app has no newer one that fits it. Update it there, then try again";
+        return Err(refused(why.into()));
+    }
+    link.ask_worker(own, WorkerCommand::Update).await
+}
+
+async fn changed(link: &Link, own: DeviceId, before: &WorkerInfo) -> Result<(), ClientError> {
+    loop {
+        tokio::time::sleep(BETWEEN).await;
+        let Ok(index) = link.index().await else {
+            continue;
+        };
+        let Some(now) = index.workers.get(&own).filter(|info| info.online) else {
+            continue;
+        };
+        if is_another(before, now) {
+            return Ok(());
+        }
+        if let Some(problem) = new_problem(before, now) {
+            return Err(refused(problem.to_owned()));
+        }
+    }
+}
+
+fn is_another(before: &WorkerInfo, now: &WorkerInfo) -> bool {
+    let is_rebuilt = match (&before.build, &now.build) {
+        (Some(before), Some(now)) => before.sum != now.sum,
+        _ => false,
+    };
+    is_rebuilt || before.release != now.release
+}
+
+fn new_problem<'a>(before: &WorkerInfo, now: &'a WorkerInfo) -> Option<&'a str> {
+    let of = |info: &'a WorkerInfo| info.update.as_ref()?.problem.as_deref();
+    let known = before.update.as_ref().and_then(|it| it.problem.as_deref());
+    of(now).filter(|problem| Some(*problem) != known)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::link::Network;
+    use meh_link::{
+        api::NewVersion, build::Running, client::Paired, keys::DeviceKey, pairing::Bytes,
+        tls::GatewayCertificate,
+    };
+    use std::cell::Cell;
+    use tokio::sync::mpsc::unbounded_channel;
+
+    fn runs(release: &str, sum: Option<&str>, problem: Option<&str>) -> WorkerInfo {
+        WorkerInfo {
+            release: release.into(),
+            build: sum.map(|sum| Running {
+                sum: sum.into(),
+                ..Running::default()
+            }),
+            update: problem.map(|problem| NewVersion {
+                problem: Some(problem.into()),
+                ..NewVersion::default()
+            }),
+            ..WorkerInfo::default()
+        }
+    }
+
+    #[test]
+    fn a_new_one_is_told_by_its_version_or_its_checksum() {
+        let old = runs("0.1.0-dev.2", Some("a"), None);
+        assert!(!is_another(&old, &old));
+        assert!(!is_another(&old, &runs("0.1.0-dev.2", None, None)));
+        assert!(is_another(&old, &runs("0.1.0-dev.2", Some("b"), None)));
+        assert!(is_another(&old, &runs("0.1.0-dev.3", None, None)));
+    }
+
+    #[test]
+    fn a_problem_from_an_earlier_try_doesnt_count() {
+        let old = runs("0.1.0", None, Some("It went back"));
+        assert_eq!(new_problem(&old, &old), None);
+        let now = runs("0.1.0", None, Some("Couldn't get it"));
+        assert_eq!(new_problem(&old, &now), Some("Couldn't get it"));
+    }
+
+    #[test]
+    fn one_that_just_updated_is_left_alone() {
+        let own = DeviceId::made_at(1);
+        let mut index = Index::default();
+        index.workers.insert(own, runs("0.1.0", None, None));
+        assert_eq!(why_not_now(&index, own, "atlas"), None);
+        index.workers.get_mut(&own).unwrap().is_proving = true;
+        assert!(
+            why_not_now(&index, own, "atlas")
+                .unwrap()
+                .contains("just updated")
+        );
+    }
+
+    #[test]
+    fn one_that_cant_be_updated_is_only_tried_once_and_says_why() {
+        let network = Network::start().unwrap();
+        let certificate = GatewayCertificate::generate().unwrap();
+        let link = |at| {
+            let paired = Paired {
+                device: DeviceId::made_at(9),
+                gateway: DeviceId::made_at(at),
+                gateway_key: DeviceKey::generate().public(),
+                gateway_name: "studio".into(),
+                addresses: vec!["127.0.0.1:1".into()],
+                certificate: Bytes(certificate.fingerprint().to_vec()),
+            };
+            Link::new(paired, DeviceKey::generate(), network.handle()).unwrap()
+        };
+        let gateways = [link(1), link(2)];
+        let gateway = gateways[0].paired().gateway;
+        let (updating, mut told) = unbounded_channel();
+        let catches_up = CatchUp {
+            carried: vec![],
+            updating,
+        };
+        let tries = Cell::new(0);
+        let done = catches_up.until_done(gateways, || {
+            tries.set(tries.get() + 1);
+            let name = "studio".to_owned();
+            async move { Err::<(), _>(Stuck::Older { gateway, name }) }
+        });
+        let why = network.handle().block_on(done).unwrap_err().to_string();
+        assert!(
+            why.starts_with("studio needs a newer mehd for this"),
+            "{why}"
+        );
+        assert_eq!(tries.get(), 1);
+        assert_eq!(told.try_recv().unwrap().as_deref(), Some("studio"));
+        assert_eq!(told.try_recv().unwrap(), None);
+    }
+}

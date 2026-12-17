@@ -1,4 +1,8 @@
-use crate::{carried::Carried, now_ms};
+use crate::{
+    carried::Carried,
+    catching_up::{CatchUp, Stuck},
+    now_ms,
+};
 use meh_link::{
     api::{
         BecomeWorker, ChatGptStarted, ConnectorUse, Expect, Expected, FinishChatGpt, FinishSignIn,
@@ -10,6 +14,7 @@ use meh_link::{
     client::{Client, ClientError, Paired, can_reach},
     keys::DeviceKey,
     pairing::Bytes,
+    release::Version,
     shared::{Change, Op, Signed, State},
 };
 use meh_proto::{
@@ -30,9 +35,9 @@ use tokio::{
     task::{AbortHandle, JoinHandle},
 };
 
-async fn step_in(old: &Client, new: &Client) -> Result<DeviceId> {
+async fn step_in(old: &Client, new: &Client) -> std::result::Result<DeviceId, Stuck> {
     let code = new.post::<NewCode>("/v1/codes", &WantCode::default()).await;
-    let code = code.map_err(|error| didnt_move(error, &new.paired().gateway_name))?;
+    let code = code.map_err(|error| didnt_move(error, new.paired()))?;
     let mut addresses = new.paired().addresses.clone();
     addresses.extend(code.addresses);
     let mut known = BTreeSet::new();
@@ -43,7 +48,7 @@ async fn step_in(old: &Client, new: &Client) -> Result<DeviceId> {
         code: code.code,
     };
     let joined = old.post::<DeviceId>("/v1/gateway/worker", &ask).await;
-    let joined = joined.map_err(|error| didnt_move(error, &old.paired().gateway_name))?;
+    let joined = joined.map_err(|error| didnt_move(error, old.paired()))?;
     for wait in WAITS {
         let index = new.get::<Index>("/v1/index").await;
         let is_there = |index: Index| index.workers.get(&joined).is_some_and(|it| it.online);
@@ -57,18 +62,51 @@ async fn step_in(old: &Client, new: &Client) -> Result<DeviceId> {
 
 const WAITS: [u64; 5] = [0, 1, 2, 5, 10];
 
-fn didnt_move(error: ClientError, name: &str) -> ClientError {
+fn didnt_move(error: ClientError, at: &Paired) -> Stuck {
+    let name = at.gateway_name.clone();
     let message = match error {
         ClientError::Refused { status: 404, .. } => {
-            format!("{name} has an older mehd that can't do this. Update it first")
+            let gateway = at.gateway;
+            return Stuck::Older { gateway, name };
         }
         ClientError::Unreachable { address } => {
             format!("this app can't reach {name} at {address}")
         }
         ClientError::Lost => format!("the connection to {name} was lost"),
-        error => return error,
+        error => return error.into(),
     };
-    ClientError::Refused { status: 0, message }
+    ClientError::Refused { status: 0, message }.into()
+}
+
+async fn release_of(client: &Client) -> std::result::Result<Option<Version>, Stuck> {
+    let index = client.get::<Index>("/v1/index").await;
+    let index = index.map_err(|error| didnt_move(error, client.paired()))?;
+    let own = index.workers.get(&client.paired().gateway);
+    Ok(own.and_then(|own| own.release.parse().ok()))
+}
+
+async fn hand_over(old: &Client, new: &Client) -> std::result::Result<Moved, Stuck> {
+    let (from, there) = (old.paired(), new.paired());
+    if release_of(new).await? < release_of(old).await? {
+        return Err(Stuck::Older {
+            gateway: there.gateway,
+            name: there.gateway_name.clone(),
+        });
+    }
+    let from_here = Expect { from: from.gateway };
+    let expected = new.post::<Expected>("/v1/gateway/expect", &from_here).await;
+    let expected = expected.map_err(|error| didnt_move(error, there))?;
+    let to = expected.to.gateway;
+    match old.post("/v1/gateway/out", &expected).await {
+        Err(ClientError::Moved(moved)) if moved.gateway == to => Ok(*moved),
+        Err(error @ (ClientError::Lost | ClientError::Unreachable { .. })) => {
+            match who_is_it_now(old).await? {
+                Some(moved) if moved.gateway == to => Ok(moved),
+                _ => Err(didnt_move(error, from)),
+            }
+        }
+        moved => moved.map_err(|error| didnt_move(error, from)),
+    }
 }
 
 async fn who_is_it_now(old: &Client) -> Result<Option<Moved>> {
@@ -403,37 +441,39 @@ impl Link {
         })
     }
 
-    pub fn move_out(&self, there: Paired, key: DeviceKey) -> Asked<Moved> {
-        let (client, from) = (self.client.clone(), self.client.paired().clone());
+    pub fn move_out(&self, there: Paired, key: DeviceKey, catches_up: CatchUp) -> Asked<Moved> {
+        let (old, runtime) = (self.clone(), self.runtime.clone());
         self.ask(async move {
-            let name = there.gateway_name.clone();
-            let from_here = Expect { from: from.gateway };
-            let expected: Expected = Client::new(there, key)?
-                .post("/v1/gateway/expect", &from_here)
-                .await
-                .map_err(|error| didnt_move(error, &name))?;
-            let to = expected.to.gateway;
-            match client.post("/v1/gateway/out", &expected).await {
-                Err(ClientError::Moved(moved)) if moved.gateway == to => Ok(*moved),
-                Err(error @ (ClientError::Lost | ClientError::Unreachable { .. })) => {
-                    match who_is_it_now(&client).await? {
-                        Some(moved) if moved.gateway == to => Ok(moved),
-                        _ => Err(didnt_move(error, &from.gateway_name)),
-                    }
-                }
-                moved => moved.map_err(|error| didnt_move(error, &from.gateway_name)),
-            }
+            let new = Self::new(there, key, runtime)?;
+            let both = [old.clone(), new.clone()];
+            let hand_over = || hand_over(&old.client, &new.client);
+            catches_up.until_done(both, hand_over).await
         })
     }
 
-    pub fn become_worker(&self, there: Paired, key: DeviceKey) -> Asked<DeviceId> {
-        let client = self.client.clone();
-        self.ask(async move { step_in(&client, &Client::new(there, key)?).await })
+    pub fn become_worker(
+        &self,
+        there: Paired,
+        key: DeviceKey,
+        catches_up: CatchUp,
+    ) -> Asked<DeviceId> {
+        let (old, runtime) = (self.clone(), self.runtime.clone());
+        self.ask(async move {
+            let new = Self::new(there, key, runtime)?;
+            let both = [old.clone(), new.clone()];
+            let step_in = || step_in(&old.client, &new.client);
+            catches_up.until_done(both, step_in).await
+        })
     }
 
-    pub fn let_join(&self, there: Paired, key: DeviceKey) -> Asked<DeviceId> {
-        let client = self.client.clone();
-        self.ask(async move { step_in(&Client::new(there, key)?, &client).await })
+    pub fn let_join(&self, there: Paired, key: DeviceKey, catches_up: CatchUp) -> Asked<DeviceId> {
+        let (new, runtime) = (self.clone(), self.runtime.clone());
+        self.ask(async move {
+            let old = Self::new(there, key, runtime)?;
+            let both = [old.clone(), new.clone()];
+            let step_in = || step_in(&old.client, &new.client);
+            catches_up.until_done(both, step_in).await
+        })
     }
 
     pub fn new_code(&self) -> Asked<NewCode> {
@@ -629,7 +669,15 @@ mod tests {
 
     #[test]
     fn a_move_that_didnt_happen_says_which_end_stopped_it() {
-        let said = |error| didnt_move(error, "maximus").to_string();
+        let at = Paired {
+            device: DeviceId::made_at(1),
+            gateway: DeviceId::made_at(2),
+            gateway_key: DeviceKey::generate().public(),
+            gateway_name: "maximus".into(),
+            addresses: vec![],
+            certificate: Bytes(vec![]),
+        };
+        let said = |error| ClientError::from(didnt_move(error, &at)).to_string();
         let old = ClientError::Refused {
             status: 404,
             message: "the gateway doesn't know that request".into(),

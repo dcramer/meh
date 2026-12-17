@@ -1189,10 +1189,13 @@ impl Shell {
         ready: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let waiting = self.setup.as_ref().is_some_and(|setup| setup.waiting);
+        let setup = self.setup.as_ref();
+        let waiting = setup.is_some_and(|setup| setup.waiting);
+        let is_its_own = setup.is_some_and(|setup| setup.picked.is_none());
         ui::button("next", label, Weight::Main, cx)
             .when(waiting || !ready, |button| button.opacity(0.5))
             .children(names::off(waiting || !ready))
+            .children(working(waiting && is_its_own, cx))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 if ready {
                     shell.setup_next(window, cx);
@@ -1481,6 +1484,11 @@ pub fn failed(words: impl Into<SharedString>, cx: &App) -> AnyElement {
             .into_any_element(),
         words,
     )
+}
+
+pub fn working(is: bool, cx: &App) -> Option<AnyElement> {
+    let ring = || ui::mark(meh_proto::thread::Mark::Running, "working", &look(cx));
+    is.then(|| ring().into_any_element())
 }
 
 pub fn busy(words: &'static str, cx: &App) -> AnyElement {
