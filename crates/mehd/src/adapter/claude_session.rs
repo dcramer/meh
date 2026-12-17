@@ -4,8 +4,10 @@ use super::{
 };
 use crate::rpc::{self, Incoming, Peer, RpcError};
 use crate::{
-    agent_versions::{TAKES_SERVERS_ON_STDIN, TAKES_SETTINGS_ON_STDIN},
-    install::Program,
+    install::{
+        Program,
+        agent_versions::{TAKES_SERVERS_ON_STDIN, TAKES_SETTINGS_ON_STDIN},
+    },
     now_ms,
 };
 use meh_proto::{

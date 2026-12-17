@@ -1,8 +1,16 @@
+mod about;
+mod connectors;
+mod devices;
+mod general;
+mod licenses;
+mod profiles;
+mod projects;
+mod usage;
+
 use crate::{
     rows::Standing,
     shell::{At, Shell},
     ui,
-    usage::page,
 };
 use gpui_kit::{
     component::input::{Input, InputEvent, InputState},
@@ -16,19 +24,20 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
 };
+use usage::page;
 
 #[derive(Default)]
 pub struct Fields {
     held: BTreeMap<String, Held>,
-    pub diagnostics: crate::general::UnsharedDiagnostics,
-    pub licenses: Option<Entity<crate::licenses::LicenseList>>,
-    pub connectors: crate::connectors::State,
+    pub diagnostics: general::UnsharedDiagnostics,
+    pub licenses: Option<Entity<licenses::LicenseList>>,
+    pub connectors: connectors::State,
     pub usage: BTreeMap<DeviceId, UsageReport>,
     pub usage_known: bool,
     pub report: Option<(Vec<String>, usize)>,
     pub usage_waiting: usize,
     pub github: BTreeMap<DeviceId, Result<String, String>>,
-    pub check: Option<crate::devices::Check>,
+    pub check: Option<devices::Check>,
     pub turned: BTreeSet<String>,
 }
 
@@ -71,7 +80,7 @@ impl Shell {
             At::Settings(Page::Devices) | At::Device(_) => self.ask_github(window, cx),
             At::Settings(Page::Connectors) => self.arrive_at_connectors(window, cx),
             At::Licenses => {
-                let list = cx.new(|cx| crate::licenses::LicenseList::new(window, cx));
+                let list = cx.new(|cx| licenses::LicenseList::new(window, cx));
                 self.fields.licenses = Some(list);
             }
             _ => {}

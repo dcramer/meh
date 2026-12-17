@@ -1,10 +1,8 @@
-use crate::{
-    arriving::{self, Arriving, SentFile},
-    desk::Desk,
-    home::Home,
-    now_ms, ports,
-    trial::{self, Trial},
-};
+mod arriving;
+pub mod trial;
+
+use crate::{desk::Desk, home::Home, now_ms, ports};
+use arriving::{Arriving, SentFile};
 use meh_link::{
     api::NewVersion,
     build::{Build, Running, Unfit, sum_of},
@@ -19,6 +17,7 @@ use std::{
     time::Duration,
 };
 use tokio::{sync::watch, time::Instant};
+use trial::Trial;
 
 const QUIET: Duration = Duration::from_secs(5);
 const PATIENCE: Duration = Duration::from_secs(24 * 60 * 60);

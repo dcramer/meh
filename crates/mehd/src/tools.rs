@@ -8,8 +8,8 @@ use crate::{
     new_thread, now_ms,
     problem::{self, Exit, Problem},
     proxy::Refusal,
-    traced, words,
-    words::say,
+    traced,
+    words::{self, say},
 };
 use definitions::definitions;
 use meh_link::{

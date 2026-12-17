@@ -70,7 +70,7 @@ has the rules for that, and both sides use them: a release takes only what `rele
 prove, and the app passes those on. A build without release keys takes any.
 
 The app's part is in [`updater.rs`](../crates/meh-client/src/updater.rs), and mehd's in
-[`update.rs`](../crates/mehd/src/update.rs) and [`trial.rs`](../crates/mehd/src/trial.rs).
+[`update.rs`](../crates/mehd/src/update.rs) and [`trial.rs`](../crates/mehd/src/update/trial.rs).
 [Updates](https://meh.tools/docs/updates/) in the docs says what people see.
 
 ## Changing a file's name, or adding one

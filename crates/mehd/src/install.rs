@@ -1,17 +1,18 @@
-use crate::{
-    adapter::agents::Programs,
-    agent_versions::{needed_for_all, oldest, too_old_for},
-    google::{self, Downloads, GoogleError},
-    home::Home,
-    npm::{self, NpmError, Registry},
-    own_agents::{self, Own, OwnAgents},
-    trial,
-};
+pub(crate) mod agent_versions;
+mod google;
+mod npm;
+pub(crate) mod own_agents;
+
+use crate::{adapter::agents::Programs, home::Home, update::trial};
+use agent_versions::{needed_for_all, oldest, too_old_for};
+use google::{Downloads, GoogleError};
 use meh_link::{
     api::{AgentVersion, OldAgent},
     release::{FetchError, Version, download},
 };
 use meh_proto::profile::Harness;
+use npm::{NpmError, Registry};
+use own_agents::{Own, OwnAgents};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -810,7 +811,7 @@ async fn finish(mut command: Command, doing: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::own_agents::tests::pretend;
+    use crate::install::own_agents::tests::pretend;
     use aws_lc_rs::{
         digest,
         rand::SystemRandom,

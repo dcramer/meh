@@ -1,10 +1,16 @@
+mod clones;
+mod elsewhere;
+mod follow;
+mod found_servers;
+mod janitor;
+mod prs;
+mod tags;
+mod waits;
+
 use crate::{
     adapter::{Cloud, Launcher, SignIn},
-    clones::{self, Spot},
     connectors::{self, Connectors, Serving, Source},
-    doctor,
-    found_servers::{Found, Places},
-    github,
+    doctor, github,
     home::{Home, home_folder},
     install, log_error, machine, moving, now_ms,
     panels::{self, preview},
@@ -16,7 +22,7 @@ use crate::{
         chatgpt_name, cloud_name, connector_secret, connector_sign_in, is_chatgpt, key_name,
         key_of, secret_name, server_secrets,
     },
-    service, tags,
+    service,
     terminal::{Start, Terminals},
     tools,
     update::Updates,
@@ -24,6 +30,8 @@ use crate::{
     worker::{NewThread, Update, Worker, WorkerError},
     worktree,
 };
+use clones::Spot;
+use found_servers::{Found, Places};
 use meh_link::{
     api::{
         BlobReply, CloneFolders, Commits, FoundAccount, FoundRepository, KnownProject, Lent, Order,
