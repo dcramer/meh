@@ -260,7 +260,8 @@ async fn another_computer_becomes_the_gateway() {
         .await
         .unwrap();
 
-    let moved = net.move_to(gpu).await.unwrap();
+    let moved = net.move_to(gpu).await;
+    let moved = moved.unwrap_or_else(|error| panic!("{error}: {}", net.gpu.log()));
     assert_eq!((moved.gateway, moved.name.as_str()), (gpu, "workshop"));
     assert_eq!(moved.addresses, there.addresses);
     let paired: Paired = old.paired().with(&moved);
