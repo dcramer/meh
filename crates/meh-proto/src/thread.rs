@@ -453,6 +453,7 @@ mod tests {
             content: vec![],
             device,
             queued: false,
+            from: None,
         };
         let failed = || TurnEnd::Failed { error: "no".into() };
         for (end, is_unread) in [
@@ -516,6 +517,7 @@ mod tests {
             content: vec![],
             device: None,
             queued: false,
+            from: None,
         };
         assert_eq!(asked().push(finished(TurnEnd::Interrupted)), Mark::Idle);
         let mut log = asked();

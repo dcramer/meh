@@ -20,7 +20,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::{Block, Data},
-    event::{EventKind, ModelChoice},
+    event::{EventKind, ModelChoice, Sender},
     gist,
     id::{MessageId, ThreadId},
     thread::{Mark, Summary},
@@ -136,15 +136,25 @@ impl Tools {
                     message,
                 } = read(arguments)?;
                 let listed = find(desk, thread, to).await?;
-                let from = worker.summary(thread).map_err(say)?.title;
-                let message = format!("From the thread \"{from}\", not the person:\n\n{message}");
-                let content = vec![Block::text(message)];
+                let from = Sender {
+                    thread,
+                    title: worker.summary(thread).map_err(say)?.title,
+                };
+                let content = vec![Block::text(introduced(&from, &message))];
+                let from = Some(from);
                 if listed.worker == desk.own() {
-                    worker.send(to, content, None).await.map_err(say)?;
+                    worker.pass_on(to, content, from).await.map_err(say)?;
                 } else {
-                    let command = ThreadCommand::Send { id: None, content };
+                    let id = None;
+                    let command = ThreadCommand::Send { id, content, from };
                     tell(desk, to, command).await?;
                 }
+                let told = EventKind::ThreadTold {
+                    thread: to,
+                    title: listed.summary.title,
+                    message,
+                };
+                worker.record(thread, told).await.map_err(say)?;
                 Ok("Sent.".to_owned())
             }
             "wait" => {
@@ -158,17 +168,24 @@ impl Tools {
                 } = read(arguments)?;
                 let limit = limit.unwrap_or(3).clamp(1, 20);
                 let listed = find(desk, thread, which).await?;
-                if listed.worker == desk.own() {
-                    return Ok(describe(desk, which, limit)?);
-                }
-                let what = AskGateway::Describe {
-                    thread: which,
-                    limit,
+                let said = if listed.worker == desk.own() {
+                    describe(desk, which, limit)?
+                } else {
+                    let what = AskGateway::Describe {
+                        thread: which,
+                        limit,
+                    };
+                    let said = desk.ask(what).await.map_err(from_the_gateways_words)?;
+                    let said = said.as_str().unwrap_or_default();
+                    let work = work(desk, thread, which, &listed).await;
+                    format!("{said}\n\n{work}")
                 };
-                let said = desk.ask(what).await.map_err(from_the_gateways_words)?;
-                let said = said.as_str().unwrap_or_default();
-                let work = work(desk, thread, which, &listed).await;
-                Ok(format!("{said}\n\n{work}"))
+                let read = EventKind::ThreadRead {
+                    thread: which,
+                    title: listed.summary.title,
+                };
+                worker.record(thread, read).await.map_err(say)?;
+                Ok(said)
             }
             "thread_list" => list(desk, thread, arguments["scope"] == "project").await,
             "thread_stop" => {
@@ -184,6 +201,11 @@ impl Tools {
                 } else {
                     tell(desk, which, ThreadCommand::Interrupt).await?;
                 }
+                let stopped = EventKind::ThreadStopped {
+                    thread: which,
+                    title: all[&which].summary.title.clone(),
+                };
+                worker.record(thread, stopped).await.map_err(say)?;
                 Ok("Stopped.".to_owned())
             }
             "ask_user" => {
@@ -442,6 +464,11 @@ fn from_the_gateways_words(text: String) -> Problem {
     } else {
         text.into()
     }
+}
+
+fn introduced(from: &Sender, message: &str) -> String {
+    let title = &from.title;
+    format!("From the thread \"{title}\", not the person:\n\n{message}")
 }
 
 async fn tell(desk: &Desk, thread: ThreadId, command: ThreadCommand) -> problem::Result<()> {

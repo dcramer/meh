@@ -238,12 +238,68 @@ test("the work before a question folds, and what comes after your answer goes un
   assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /2 steps, 1 failed .*How should I handle it\?.* Keep the macros on 0\.8 for now Worked for .*, 1 step .*It builds\. 4 files \+4 −4/);
 });
 
-test("a reply shows at once, and a subthread is one row that opens it", async () => {
+test("a reply shows at once, and a subthread is a card that opens it", async () => {
   const { tab } = await host.open("delegated");
   const turn = await tab.run<string>("return document.querySelector('.turn:last-child').innerText.replace(/\\s+/g, ' ')");
-  assert.match(turn, /one long page[^]*Started a subthread, Phone-size check\. It's running\.[^]*Splitting it into four tabs now\.[^]*Edited Settings\.tsx \+190 −136 Running npm test \d\ds$/);
+  assert.match(turn, /one long page[^]*Phone-size check 1m [^]*Splitting it into four tabs now\.[^]*Edited Settings\.tsx \+190 −136 Running npm test \d\ds$/);
   await tab.run(`${button("Phone-size check")}.click()`);
   assert.deepEqual((await calls(tab)).map((call) => call.call === "openPanel" && call.name), ["thread"]);
+});
+
+test("a card has what each subthread said, and one that ends says so in place", async () => {
+  const { tab, scene } = await host.open("handedOut");
+  const tell = teller(tab, scene);
+  const rows = () => tab.run<string[]>("return [...document.querySelectorAll('.turn:last-child .subthreads li')].map((row) => row.innerText.replace(/\\s+/g, ' '))");
+  const [windows, linux, macos] = await rows();
+  assert.deepEqual([windows, linux], ["Install on Windows 4m Installs and updates. SmartScreen warns once.", "Install on Linux 9m"]);
+  assert.equal(await tab.run("return document.querySelectorAll('.subthreads [aria-label=Running]').length"), 2);
+  await tab.run("window.row = document.querySelectorAll('.subthreads li')[1]");
+  await tell({ kind: "subthread_finished", thread: "01JTHREADINSTALLLINUX00000", summary: "It installs." });
+  assert.deepEqual(await rows(), [windows, "Install on Linux 9m It installs.", macos]);
+  assert.equal(await tab.run("return window.row === document.querySelectorAll('.subthreads li')[1]"), true);
+});
+
+test("a card says which subthread needs you and what it asks, until it's answered", async () => {
+  const { tab, scene } = await host.open("needsYou");
+  const rows = () => tab.run<string[]>("return [...document.querySelectorAll('.subthreads li')].map((row) => `${row.querySelector('.mark [aria-label]')?.getAttribute('aria-label') ?? ''} ${row.innerText.replace(/\\s+/g, ' ')}`.trim())");
+  const [windows, linux, macos] = await rows();
+  assert.deepEqual([windows, linux], ["Install on Windows surface-07, #491, 4m Installs and updates. SmartScreen warns once.", "Goes on later Install on Linux 9m"]);
+  assert.equal(macos, "Needs you Install on macOS mac-mini Which certificate should sign the installer?");
+  const mac = "01JTHREADINSTALLMACOS00000";
+  const now = { ...scene.subthreads, [mac]: { ...scene.subthreads![mac], state: "working", asks: null } };
+  await tab.run(`meh.subthreads(${JSON.stringify(scene.thread)}, ${JSON.stringify(now)}); ${frame}`);
+  assert.deepEqual(await rows(), [windows, linux, "Running Install on macOS mac-mini, 9m"]);
+});
+
+test("a message from a thread names it and opens it, and an edit keeps who it's from", async () => {
+  const { tab } = await host.open("messages");
+  const words = (selector: string) => tab.run<string[]>(`return [...document.querySelectorAll('${selector}')].map((node) => node.innerText.replace(/\\s+/g, ' '))`);
+  assert.deepEqual(await words(".theirs .what"), ["From Install on macOS The build isn't notarized. Is that expected?"]);
+  assert.deepEqual((await words(".turn .entry.line")).slice(0, 3), ["Told Install on Linux, “Use the .deb, not the tarball.”", "Read Install on Windows", "Stopped Install on macOS"]);
+  await tab.run("document.querySelector('.theirs .link').click(); document.querySelector('.turn .entry.line .link').click()");
+  const opened = (await calls(tab)).flatMap((call) => (call.call === "openPanel" ? [call.detail] : []));
+  assert.deepEqual(opened, ["01JTHREADINSTALLMACOS00000", "01JTHREADINSTALLLINUX00000"]);
+  await tab.run(`${button("Edit")}.click(); document.activeElement.value = "Check it too?"; ${button("Save")}.click()`);
+  assert.deepEqual((await calls(tab)).findLast((call) => call.call === "editMessage"), { token: "the-token", thread: "01JTHREADRELEASE0000000000", call: "editMessage", message: "t2", text: 'From the thread "Install on Linux", not the person:\n\nCheck it too?' });
+});
+
+test("a card tells a subthread that failed or was stopped from one that finished", async () => {
+  const { tab } = await host.open("cutShort");
+  const rows = await tab.run<string[]>("return [...document.querySelectorAll('.subthreads li')].map((row) => `${row.querySelector('.mark [aria-label]')?.getAttribute('aria-label') ?? ''} ${row.innerText.replace(/\\s+/g, ' ')}`.trim())");
+  assert.deepEqual(rows, ["Install on Windows 4m Installs and updates. SmartScreen warns once.", "Failed Install on Linux 5m Failed: No space left on device", "Install on macOS 6m Stopped."]);
+});
+
+test("finished subthreads fold into a button that lists them, and keeps the keyboard", async () => {
+  const { tab } = await host.open("handedBack");
+  const lists = () => tab.run<number[]>("return [...document.querySelectorAll('.subthreads')].map((list) => list.children.length)");
+  assert.deepEqual(await lists(), [1], "only the result that woke it");
+  await tab.run(`${button("3 subthreads")}.click(); ${frame}`);
+  assert.deepEqual(await lists(), [3, 1]);
+  assert.deepEqual(await calls(tab), []);
+  assert.equal(await tab.run("return document.activeElement.textContent"), "3 subthreads");
+  await tab.run(`${button("Install on macOS")}.click(); document.activeElement.click(); ${frame}`);
+  assert.deepEqual((await calls(tab)).map((call) => call.call === "openPanel" && call.detail), ["01JTHREADINSTALLMACOS00000"]);
+  assert.deepEqual(await lists(), [1]);
 });
 
 test("a turn that had nothing for you is one quiet line, and nobody hears about it", async () => {

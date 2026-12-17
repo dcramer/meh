@@ -340,6 +340,7 @@ impl Actor {
                 id,
                 content,
                 device,
+                from,
                 traceparent,
             } => {
                 if content.is_empty() {
@@ -370,6 +371,7 @@ impl Actor {
                     content,
                     device,
                     queued,
+                    from,
                 })?;
                 if device.is_some() {
                     self.local.wakes = 0;
@@ -803,6 +805,7 @@ impl Actor {
                         content,
                         queued,
                         device,
+                        ..
                     } => {
                         if device.is_some() {
                             people.insert(id);

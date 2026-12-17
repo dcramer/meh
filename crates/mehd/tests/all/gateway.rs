@@ -11,7 +11,9 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    event::{Awaited, Checks, Event, EventKind, ModelChoice, PrState, TurnEnd, Usage, Wait},
+    event::{
+        Awaited, Checks, Event, EventKind, ModelChoice, PrState, Sender, TurnEnd, Usage, Wait,
+    },
     hlc::Clock,
     id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
     pr::{Check, CheckState, MergeMethod, Mergeable, PrDetail, Review, Verdict},
@@ -544,6 +546,7 @@ impl Remote {
         let command = ThreadCommand::Send {
             id: Some(MessageId::made_at(1)),
             content: vec![Block::text(text)],
+            from: None,
         };
         let path = format!("/v1/threads/{thread}");
         self.app.post::<Value>(&path, &command).await?;
@@ -1378,6 +1381,32 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         list.starts_with("train-it \"Train it\": finished, on gpu-01"),
         "{list}"
     );
+    let from = Some(Sender {
+        thread: parent,
+        title: "Parent".into(),
+    });
+    let is_from_the_parent = |event: &Event| matches!(&event.kind, EventKind::UserMessage { from: its, .. } if *its == from);
+    let heard = there.worker().after(child, 0, 1000).unwrap();
+    assert_eq!(
+        heard
+            .iter()
+            .filter(|event| is_from_the_parent(event))
+            .count(),
+        1
+    );
+    let (thread, title) = (child, "Train it".to_owned());
+    let said = here.worker().after(parent, 0, 1000).unwrap();
+    let said: Vec<_> = said.into_iter().map(|event| event.kind).collect();
+    let message = "Again".to_owned();
+    assert!(said.contains(&EventKind::ThreadRead {
+        thread,
+        title: title.clone()
+    }));
+    assert!(said.contains(&EventKind::ThreadTold {
+        thread,
+        title,
+        message
+    }));
 
     remote.link.abort();
     soon(async {
@@ -2163,7 +2192,14 @@ async fn a_device_that_runs_no_threads_takes_no_messages() {
     let path = format!("/v1/threads/{thread}");
     let sent = remote
         .app
-        .post::<Value>(&path, &ThreadCommand::Send { id: None, content })
+        .post::<Value>(
+            &path,
+            &ThreadCommand::Send {
+                id: None,
+                content,
+                from: None,
+            },
+        )
         .await;
     let refused = sent.unwrap_err().to_string();
     assert!(

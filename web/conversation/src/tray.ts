@@ -1,11 +1,12 @@
 import { el, icon, iconButton, name, patch } from "./dom.ts";
+import { drawSender } from "./item-view.ts";
 import { type Send, drawSaid } from "./markdown-view.ts";
 import { slide } from "./motion.ts";
-import type { Block, Id } from "./proto.ts";
+import type { Block, Id, Sender } from "./proto.ts";
 import { count } from "./time.ts";
 import { Drag } from "./tray/drag.ts";
 import { type Move, type Queued, moved } from "./turns.ts";
-import { asks } from "./words.ts";
+import { asks, introduction } from "./words.ts";
 
 const TRY_AGAIN_MS = 10_000;
 
@@ -175,6 +176,7 @@ class TrayRow {
   #buttons: HTMLButtonElement[];
   #plain: boolean;
   #isAnswer: boolean;
+  #sender: Sender | undefined;
   #isSending = false;
   #text = "";
   #seq = -1;
@@ -190,6 +192,7 @@ class TrayRow {
     this.#gone = gone;
     this.#changed = changed;
     this.#plain = message.from === "you";
+    this.#sender = message.sender;
     this.#now = iconButton("send", "Stop and send", stop);
     this.#edit = iconButton("edit", "Edit", () => this.#change());
     this.#remove = iconButton("remove", "Remove", () => {
@@ -235,7 +238,9 @@ class TrayRow {
     const pictures = others.filter((block) => block.type === "image").length;
     const files = others.length - pictures;
     this.#say(this.#text);
-    if (!this.#isAnswer) this.#note.textContent = [!this.#plain && "From another thread", pictures && count(pictures, "image"), files && count(files, "file")].filter(Boolean).join(" · ");
+    const more = [pictures && count(pictures, "image"), files && count(files, "file")].filter(Boolean).join(" · ");
+    const from = this.#plain ? [] : drawSender(this.#sender, this.#send);
+    if (!this.#isAnswer) this.#note.replaceChildren(...from, from.length && more ? " · " : "", more);
     this.#waitForLog(false);
     this.#isSending = isSending;
     if (isSending) this.#holdOn();
@@ -320,7 +325,7 @@ class TrayRow {
     this.#edit.focus();
     this.#changed();
     if (text === null || text === this.#text) return;
-    this.#send({ call: "editMessage", message: this.id, text });
+    this.#send({ call: "editMessage", message: this.id, text: text.trim() && (this.#sender ? introduction(this.#sender) : "") + text });
     this.#say(text);
     this.#waitForLog();
   }

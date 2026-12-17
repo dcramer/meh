@@ -11,7 +11,7 @@ use crate::{
 };
 use meh_link::api::ThreadNews;
 use meh_proto::{
-    event::{CutOff, EventKind, StepKind, StepStatus, TurnEnd, WaitEnd},
+    event::{CutOff, EventKind, StepKind, StepStatus, SubthreadEnd, TurnEnd, WaitEnd},
     thread::Summary,
 };
 use std::time::Duration;
@@ -177,9 +177,14 @@ fn say(kind: &EventKind, name: &str) -> Option<String> {
         }
         EventKind::WaitOver { end, note, .. } if *end != WaitEnd::Cancelled => format!("  {note}"),
         EventKind::SubthreadStarted { title, .. } => format!("  started \"{title}\""),
-        EventKind::SubthreadFinished { summary, .. } => {
-            format!("  a subthread finished: {summary}")
-        }
+        EventKind::SubthreadFinished { summary, end, .. } => match end {
+            SubthreadEnd::Finished => format!("  a subthread finished: {summary}"),
+            SubthreadEnd::Stopped => "  a subthread was stopped".to_owned(),
+            SubthreadEnd::Failed => format!("  a subthread didn't finish. {summary}"),
+        },
+        EventKind::ThreadTold { title, message, .. } => format!("  told \"{title}\": {message}"),
+        EventKind::ThreadRead { title, .. } => format!("  read \"{title}\""),
+        EventKind::ThreadStopped { title, .. } => format!("  stopped \"{title}\""),
         EventKind::Paused {
             cut_off: Some(by), ..
         } => match by {

@@ -1,9 +1,11 @@
-import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Turn, isPicture, isRunning, needsFix, standsAlone } from "./items.ts";
-import type { BackgroundTask, Block, Event, Id, Live, PrCard, PullRequest, Step, Wait } from "./proto.ts";
+import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Subthread, type Turn, hasEnded, isNews, isPicture, isRunning, needsFix, standsAlone } from "./items.ts";
+import type { BackgroundTask, Block, Event, Id, Live, PrCard, PullRequest, Sender, Step, SubthreadNow, Wait } from "./proto.ts";
+import { introduction } from "./words.ts";
 
 export interface Queued {
   id: Id;
   from: "you" | "thread";
+  sender?: Sender;
   content: Block[];
   seq: number;
   isSending?: boolean;
@@ -48,11 +50,12 @@ export class Turns {
   #groups = new Map<string | null, ItemOf<"steps">>();
   #steps = new Map<string, { group: ItemOf<"steps">; at: number }>();
   #questions = new Map<Id, Of<"question">>();
-  #subthreads = new Map<Id, Of<"subthread">>();
+  #subthreads = new Map<Id, { is: Subthread; shown: Of<"subthreads">[] }>();
   #pause: Of<"pause"> | null = null;
   #news: Of<"pr"> | null = null;
   #stopped: Of<"stopped"> | null = null;
   #pr: PullRequest | null = null;
+  #now: Record<Id, SubthreadNow> = {};
   #card: PrCard | null = null;
   #hasPr: Turn | null = null;
   #worked: Turn | null = null;
@@ -66,6 +69,10 @@ export class Turns {
     return [...this.#questions.values()].at(-1) ?? null;
   }
 
+  get hasRunningSubthread(): boolean {
+    return [...this.#subthreads.values()].some(({ is }) => !hasEnded(is));
+  }
+
   changes(): Set<Turn> {
     const changed = this.#changed;
     this.#changed = new Set();
@@ -77,7 +84,8 @@ export class Turns {
     const key = String(seq);
     switch (event.kind) {
       case "user_message": {
-        const message: Queued = { id: event.id, from: event.device === null ? "thread" : "you", content: event.content, seq };
+        const { id, device, from: sender } = event;
+        const message: Queued = { id, from: device === null ? "thread" : "you", ...(sender && { sender }), content: withoutIntroduction(event.content, sender), seq };
         if (event.queued) {
           this.queue.push(message);
           this.asideRev++;
@@ -89,7 +97,7 @@ export class Turns {
         break;
       case "message_edited": {
         const queued = this.queue.find((message) => message.id === event.id);
-        if (queued) Object.assign(queued, { content: event.content, seq });
+        if (queued) Object.assign(queued, { content: withoutIntroduction(event.content, queued.sender), seq });
         this.asideRev++;
         break;
       }
@@ -150,10 +158,12 @@ export class Turns {
         this.background = event.tasks.map((task) => ({ ...task, since: this.background.find((one) => one.id === task.id)?.since ?? at }));
         this.asideRev++;
         break;
-      case "wait_over":
+      case "wait_over": {
+        const isTold = this.#hasResultsOf(this.waits.find((wait) => wait.id === event.id));
         this.#stopWaiting((wait) => wait.id === event.id);
-        if (event.note) this.#say({ key, is: "quiet", text: event.note }, at, this.#between(seq));
+        if (event.note && !isTold) this.#say({ key, is: "quiet", text: event.note }, at, this.#between(seq));
         break;
+      }
       case "note":
         this.#say({ key, is: "note", text: event.text }, at, this.#between(seq));
         break;
@@ -183,14 +193,28 @@ export class Turns {
       }
       case "subthread_started": {
         const { thread, title } = event;
-        this.#subthreads.set(thread, this.#say({ key, is: "subthread", thread, title, finished: false }, at));
+        const subthread = { is: { thread, title, began: at, ended: null, end: "finished" as const, said: "", now: this.#now[thread] ?? null, shownIn: key }, shown: [] };
+        this.#subthreads.set(thread, subthread);
+        this.#showSubthread(subthread, this.#working(), key, at);
         break;
       }
       case "subthread_finished": {
-        const line = this.#subthreads.get(event.thread);
-        if (!line) break;
-        line.item.finished = true;
-        this.#touch(line.turn, line.item);
+        const subthread = this.#subthreads.get(event.thread);
+        if (!subthread) break;
+        Object.assign(subthread.is, { ended: at, end: event.end ?? "finished", said: event.summary });
+        for (const { turn, item } of subthread.shown) this.#touch(turn, item);
+        if (this.last?.state === "done" || this.last?.state === "ahead") this.#showSubthread(subthread, this.#between(seq), key, at);
+        break;
+      }
+      case "thread_told":
+        this.#say({ key, is: "contact", did: "told", thread: event.thread, title: event.title, message: event.message }, at);
+        break;
+      case "thread_read":
+      case "thread_stopped": {
+        const did = event.kind === "thread_read" ? "read" : "stopped";
+        const last = this.last?.items.at(-1);
+        const isAgain = last?.is === "contact" && last.did === did && last.thread === event.thread;
+        if (!isAgain) this.#say({ key, is: "contact", did, thread: event.thread, title: event.title, message: "" }, at);
         break;
       }
       case "model_changed": {
@@ -269,6 +293,26 @@ export class Turns {
     return this.last ?? this.#open("0");
   }
 
+  #showSubthread({ is, shown }: { is: Subthread; shown: Of<"subthreads">[] }, turn: Turn, key: string, at: number) {
+    const last = turn.items.length > turn.leadCount ? turn.items.at(-1) : null;
+    is.shownIn = last?.is === "subthreads" ? last.key : key;
+    if (last?.is !== "subthreads") {
+      shown.push(this.#say({ key, is: "subthreads", threads: [is] }, at, turn));
+      return;
+    }
+    if (last.threads.includes(is)) return;
+    last.threads.push(is);
+    shown.push({ turn, item: last });
+    this.#touch(turn, last);
+  }
+
+  #hasResultsOf(wait: Wait | undefined): boolean {
+    if (wait?.for.what !== "threads" || this.last?.state !== "ahead") return false;
+    const all = wait.for.threads.map((thread) => this.#subthreads.get(thread));
+    const isHere = ({ turn }: Of<"subthreads">) => turn === this.last;
+    return all.every((one) => one && hasEnded(one.is)) && all.some((one) => one!.shown.some(isHere));
+  }
+
   #between(seq: number): Turn {
     const last = this.last;
     return last && last.state !== "done" ? last : this.#open(String(seq));
@@ -291,8 +335,8 @@ export class Turns {
     if (!messages.length) return;
     this.#goesOn();
     const turn = this.#taking(messages[0]!.seq);
-    for (const { id, from, content, seq, answers } of messages) {
-      const message = { key: answers ? `answer ${id}` : id, is: "message", from, content: place(content, seq) } as const;
+    for (const { id, from, sender, content, seq, answers } of messages) {
+      const message = { key: answers ? `answer ${id}` : id, is: "message", from, ...(sender && { sender }), content: place(content, seq) } as const;
       if (!answers) {
         this.#say(message, at, turn);
         continue;
@@ -333,7 +377,7 @@ export class Turns {
     if (last?.state === "running") return;
     const turn = last && last.state !== "done" ? last : this.#open(String(seq));
     if (!turn.begun) {
-      turn.leadCount = turn.items.findLastIndex((item) => item.is === "message" || item.is === "pr" || item.is === "quiet") + 1;
+      turn.leadCount = turn.items.findLastIndex((item) => item.is === "message" || isNews(item)) + 1;
       turn.begun = true;
       turn.sinceLastMs = this.#finishedAt === null ? null : at - this.#finishedAt;
       for (const item of turn.items.slice(turn.leadCount)) if (item.is === "note") Object.assign(item, { is: "quiet" });
@@ -517,6 +561,16 @@ export class Turns {
     if (this.#hasPr?.pr) this.#givePr(this.#hasPr, this.#hasPr.pr);
   }
 
+  showSubthreads(now: Record<Id, SubthreadNow>) {
+    this.#now = now;
+    for (const [thread, { is, shown }] of this.#subthreads) {
+      const next = now[thread] ?? null;
+      if (JSON.stringify(is.now) === JSON.stringify(next)) continue;
+      is.now = next;
+      for (const { turn, item } of shown) this.#touch(turn, item);
+    }
+  }
+
   #givePr(turn: Turn, pr: PullRequest) {
     const before = this.#hasPr;
     if (before && before !== turn) {
@@ -552,10 +606,16 @@ export class Turns {
   }
 }
 
+function withoutIntroduction(content: Block[], sender: Sender | undefined): Block[] {
+  if (!sender) return content;
+  const known = introduction(sender);
+  return content.map((block, i) => (i === 0 && block.type === "text" && block.text.startsWith(known) ? { ...block, text: block.text.slice(known.length) } : block));
+}
+
 const place = (content: Block[], seq: number): Placed[] => content.map((block, index) => ({ block, ref: { seq, index } }));
 
 function wasForNobody({ items, leadCount, answer, end }: Turn): boolean {
-  const isWoken = items.slice(0, leadCount).some((item) => item.is === "pr" || item.is === "quiet");
+  const isWoken = items.slice(0, leadCount).some(isNews);
   if (!isWoken || end || answer?.is === "reply" || items.some((item) => item.is === "message" || item.is === "question")) return false;
   return !answer || NOTHING_FOR_YOU.test(answer.content.map(({ block }) => (block.type === "text" ? block.text : "")).join(" "));
 }

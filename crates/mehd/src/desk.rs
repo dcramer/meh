@@ -792,7 +792,7 @@ impl Desk {
     ) -> Answer {
         let worker = &self.0.worker;
         let done = match command {
-            ThreadCommand::Send { id, content } => {
+            ThreadCommand::Send { id, content, from } => {
                 let state = self.state();
                 if !self.runs_threads(&state) {
                     let name = state.devices.get(&self.0.own).map(|own| own.name.as_str());
@@ -801,7 +801,10 @@ impl Desk {
                         "{name} doesn't run threads any more. You can change that in Settings, under Devices"
                     ));
                 }
-                worker.send_once(thread, id, content, device).await
+                match device {
+                    Some(_) => worker.send_once(thread, id, content, device).await,
+                    None => worker.pass_on(thread, content, from).await,
+                }
             }
             ThreadCommand::Edit { message, content } => worker.edit(thread, message, content).await,
             ThreadCommand::Remove { message } => worker.remove(thread, message).await,

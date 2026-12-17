@@ -11,7 +11,7 @@ use actor::Actor;
 use meh_link::shared::Setup;
 use meh_proto::{
     content::Block,
-    event::{Archived, CutOff, Event, EventKind, Live, ModelChoice, Usage, Wait, WaitEnd},
+    event::{Archived, CutOff, Event, EventKind, Live, ModelChoice, Sender, Usage, Wait, WaitEnd},
     gist,
     id::{BlobId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
     quota::Reading,
@@ -121,6 +121,7 @@ enum Command {
         id: Option<MessageId>,
         content: Vec<Block>,
         device: Option<DeviceId>,
+        from: Option<Sender>,
         traceparent: Option<String>,
     },
     Edit {
@@ -472,6 +473,23 @@ impl Worker {
             id,
             content,
             device,
+            from: None,
+            traceparent: meh_telemetry::here(),
+        };
+        self.ask(thread, command).await
+    }
+
+    pub async fn pass_on(
+        &self,
+        thread: ThreadId,
+        content: Vec<Block>,
+        from: Option<Sender>,
+    ) -> Result<()> {
+        let command = Command::Send {
+            id: None,
+            content,
+            device: None,
+            from,
             traceparent: meh_telemetry::here(),
         };
         self.ask(thread, command).await

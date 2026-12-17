@@ -40,7 +40,14 @@ pub async fn run(what: Option<Thread>, out: Out) -> Result<()> {
             let (thread, name) = find(&reach, &thread)?;
             let content = vec![Block::text(text_or_input(message)?)];
             reach
-                .tell(thread.id, &ThreadCommand::Send { id: None, content })
+                .tell(
+                    thread.id,
+                    &ThreadCommand::Send {
+                        id: None,
+                        content,
+                        from: None,
+                    },
+                )
                 .await?;
             out.say(format!("Sent to {name}."));
             out.data(&json!({"thread": thread.id, "name": name}));
