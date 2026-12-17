@@ -156,11 +156,17 @@ pub fn back_up(db: &Connection, path: &Path) -> rusqlite::Result<()> {
         return Ok(());
     };
     let folder = home.join(format!("updates/before-{}", Version::own()));
-    let to = folder.join(name);
+    let partial = home.join("updates").join(name).with_extension("partial");
     let cannot = |error: io::Error| rusqlite::Error::ToSqlConversionFailure(error.into());
     std::fs::create_dir_all(&folder).map_err(cannot)?;
-    let _ = std::fs::remove_file(&to);
-    db.execute("VACUUM INTO ?1", [to.to_string_lossy()])?;
+    let _ = std::fs::remove_file(&partial);
+    db.execute("VACUUM INTO ?1", [partial.to_string_lossy()])?;
+    std::fs::File::options()
+        .write(true)
+        .open(&partial)
+        .and_then(|file| file.sync_all())
+        .and_then(|()| std::fs::rename(&partial, folder.join(name)))
+        .map_err(cannot)?;
     tracing::info!("kept {} as it was", name.to_string_lossy());
     Ok(())
 }
@@ -196,8 +202,12 @@ pub fn tidy(home: &Home) {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    pub fn kept(home: &Path, name: &str) -> PathBuf {
+        before(&Home(home.to_owned()), &Version::own().to_string()).join(name)
+    }
 
     fn home() -> Home {
         let name = format!("meh-trial-{:x}", rand::random::<u64>());

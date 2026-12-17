@@ -1,4 +1,4 @@
-use crate::trial;
+use crate::migrate::{MigrateError, Step, migrate};
 use meh_link::{
     api::{AppInfo, Listed, WorkerInfo},
     pairing::Bytes,
@@ -14,8 +14,8 @@ use std::{collections::BTreeMap, path::Path, str::FromStr, time::Duration};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
-    #[error("the gateway's data was written by a newer mehd; update this one")]
-    TooNew,
+    #[error(transparent)]
+    Migrate(#[from] MigrateError),
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
     #[error("stored data can't be read: {0}")]
@@ -24,25 +24,29 @@ pub enum StoreError {
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [&str; 3] = [
-    "CREATE TABLE changes (
-         slot TEXT PRIMARY KEY,
-         change TEXT NOT NULL,
-         signature BLOB NOT NULL
-     ) STRICT, WITHOUT ROWID;
-     CREATE TABLE threads (id TEXT PRIMARY KEY, listed TEXT NOT NULL) STRICT, WITHOUT ROWID;
-     CREATE TABLE workers (id TEXT PRIMARY KEY, info TEXT NOT NULL) STRICT, WITHOUT ROWID;
-     CREATE TABLE deletions (thread TEXT PRIMARY KEY, worker TEXT NOT NULL)
-         STRICT, WITHOUT ROWID;
-     CREATE TABLE audit (
-         id INTEGER PRIMARY KEY,
-         at_ms INTEGER NOT NULL,
-         device TEXT NOT NULL,
-         what TEXT NOT NULL
-     ) STRICT;",
-    "CREATE TABLE quotas (profile TEXT PRIMARY KEY, readings TEXT NOT NULL)
-         STRICT, WITHOUT ROWID;",
-    "CREATE TABLE apps (id TEXT PRIMARY KEY, info TEXT NOT NULL) STRICT, WITHOUT ROWID;",
+const STEPS: [Step; 3] = [
+    Step::Sql(
+        "CREATE TABLE changes (
+             slot TEXT PRIMARY KEY,
+             change TEXT NOT NULL,
+             signature BLOB NOT NULL
+         ) STRICT, WITHOUT ROWID;
+         CREATE TABLE threads (id TEXT PRIMARY KEY, listed TEXT NOT NULL) STRICT, WITHOUT ROWID;
+         CREATE TABLE workers (id TEXT PRIMARY KEY, info TEXT NOT NULL) STRICT, WITHOUT ROWID;
+         CREATE TABLE deletions (thread TEXT PRIMARY KEY, worker TEXT NOT NULL)
+             STRICT, WITHOUT ROWID;
+         CREATE TABLE audit (
+             id INTEGER PRIMARY KEY,
+             at_ms INTEGER NOT NULL,
+             device TEXT NOT NULL,
+             what TEXT NOT NULL
+         ) STRICT;",
+    ),
+    Step::Sql(
+        "CREATE TABLE quotas (profile TEXT PRIMARY KEY, readings TEXT NOT NULL)
+             STRICT, WITHOUT ROWID;",
+    ),
+    Step::Sql("CREATE TABLE apps (id TEXT PRIMARY KEY, info TEXT NOT NULL) STRICT, WITHOUT ROWID;"),
 ];
 const STRETCH_MS: i64 = 5 * 60 * 1000;
 const AUDIT_ROWS: i64 = 50_000;
@@ -82,21 +86,8 @@ fn json(value: &impl Serialize) -> String {
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
-        let durable = open(path, "FULL")?;
-        let version: i64 = durable.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        let done = usize::try_from(version).map_err(|_| StoreError::TooNew)?;
-        if (1..STEPS.len()).contains(&done) {
-            trial::back_up(&durable, path)?;
-        }
-        for (at, step) in STEPS.iter().enumerate().skip(done) {
-            let next = at + 1;
-            durable.execute_batch(&format!(
-                "BEGIN; {step} PRAGMA user_version = {next}; COMMIT;"
-            ))?;
-        }
-        if done > STEPS.len() {
-            return Err(StoreError::TooNew);
-        }
+        let mut durable = open(path, "FULL")?;
+        migrate(&mut durable, Some(path), &STEPS)?;
         Ok(Self {
             durable,
             fast: open(path, "NORMAL")?,
@@ -289,13 +280,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn steps_that_shipped_stay_as_they_were() {
+        assert_eq!(
+            crate::migrate::tests::shapes(&STEPS),
+            ["819f5eb3", "99a6b15f", "7401c3d7"],
+            "add a step instead of changing one, and its shape here"
+        );
+    }
+
+    #[test]
     fn an_older_gateway_keeps_its_data_and_learns_new_things() {
         let folder = std::env::temp_dir().join(format!("meh-older-{:x}", rand::random::<u64>()));
         std::fs::create_dir_all(&folder).unwrap();
         let path = folder.join("gateway.db");
-        let old = open(&path, "FULL").unwrap();
-        old.execute_batch(STEPS[0]).unwrap();
-        old.execute_batch("PRAGMA user_version = 1").unwrap();
+        let mut old = open(&path, "FULL").unwrap();
+        migrate(&mut old, None, &STEPS[..1]).unwrap();
         old.execute("INSERT INTO audit VALUES (1, 5, 'x', 'paired')", [])
             .unwrap();
         drop(old);
@@ -324,7 +323,10 @@ mod tests {
             .execute_batch("PRAGMA user_version = 99")
             .unwrap();
         drop(store);
-        assert!(matches!(Store::open(&path), Err(StoreError::TooNew)));
+        assert!(matches!(
+            Store::open(&path),
+            Err(StoreError::Migrate(MigrateError::TooNew(_)))
+        ));
         std::fs::remove_dir_all(folder).unwrap();
     }
 

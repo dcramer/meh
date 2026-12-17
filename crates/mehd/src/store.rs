@@ -1,4 +1,7 @@
-use crate::{trial, worktree::Worktree};
+use crate::{
+    migrate::{Failure, MigrateError, Step, migrate},
+    worktree::Worktree,
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_link::shared::Setup;
 use meh_proto::{
@@ -7,7 +10,7 @@ use meh_proto::{
     id::{BlobId, ProjectId, ThreadId},
     thread::{ApplyError, Summary},
 };
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::de::DeserializeOwned;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -18,8 +21,8 @@ use std::{
 pub enum StoreError {
     #[error("no such thread")]
     NoThread,
-    #[error("this thread's history was written by a newer mehd; update this one")]
-    TooNew,
+    #[error(transparent)]
+    Migrate(#[from] MigrateError),
     #[error(transparent)]
     Apply(#[from] ApplyError),
     #[error(transparent)]
@@ -30,7 +33,33 @@ pub enum StoreError {
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const SCHEMA: i64 = 1;
+const STEPS: [Step; 2] = [
+    Step::Sql(
+        "CREATE TABLE threads (
+             id TEXT PRIMARY KEY,
+             project TEXT NOT NULL,
+             summary TEXT NOT NULL,
+             local TEXT NOT NULL
+         ) STRICT, WITHOUT ROWID;
+         CREATE INDEX threads_by_project ON threads (project);
+         CREATE TABLE events (
+             thread TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
+             seq INTEGER NOT NULL,
+             body TEXT NOT NULL,
+             PRIMARY KEY (thread, seq)
+         ) STRICT, WITHOUT ROWID;
+         CREATE TABLE blobs (
+             id TEXT PRIMARY KEY,
+             thread TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
+             mime TEXT NOT NULL,
+             bytes BLOB NOT NULL
+         ) STRICT;
+         CREATE INDEX blobs_by_thread ON blobs (thread);
+         CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)
+             STRICT, WITHOUT ROWID;",
+    ),
+    Step::Code(keep_whats_big_apart),
+];
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Local {
@@ -71,89 +100,13 @@ impl Store {
         Self::prepare(Connection::open_in_memory()?, None)
     }
 
-    fn prepare(db: Connection, path: Option<&Path>) -> Result<Self> {
+    fn prepare(mut db: Connection, path: Option<&Path>) -> Result<Self> {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.pragma_update(None, "synchronous", "FULL")?;
         db.pragma_update(None, "foreign_keys", true)?;
-        match db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? {
-            0 => db.execute_batch(&format!(
-                "BEGIN;
-                 CREATE TABLE threads (
-                     id TEXT PRIMARY KEY,
-                     project TEXT NOT NULL,
-                     summary TEXT NOT NULL,
-                     local TEXT NOT NULL
-                 ) STRICT, WITHOUT ROWID;
-                 CREATE INDEX threads_by_project ON threads (project);
-                 CREATE TABLE events (
-                     thread TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
-                     seq INTEGER NOT NULL,
-                     body TEXT NOT NULL,
-                     PRIMARY KEY (thread, seq)
-                 ) STRICT, WITHOUT ROWID;
-                 CREATE TABLE blobs (
-                     id TEXT PRIMARY KEY,
-                     thread TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
-                     mime TEXT NOT NULL,
-                     bytes BLOB NOT NULL
-                 ) STRICT;
-                 CREATE INDEX blobs_by_thread ON blobs (thread);
-                 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)
-                     STRICT, WITHOUT ROWID;
-                 PRAGMA user_version = {SCHEMA};
-                 COMMIT;"
-            ))?,
-            SCHEMA => {}
-            _ => return Err(StoreError::TooNew),
-        }
-        let mut store = Self { db };
-        store.lift_old(path)?;
-        Ok(store)
-    }
-
-    fn lift_old(&mut self, path: Option<&Path>) -> Result<()> {
-        const DONE: &str = "lifted";
-        if self.setting::<bool>(DONE)? {
-            return Ok(());
-        }
-        let used = "SELECT EXISTS (SELECT 1 FROM events)";
-        if let Some(path) = path
-            && self.db.query_row(used, [], |row| row.get(0))?
-        {
-            trial::back_up(&self.db, path)?;
-        }
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let big = {
-            let mut query = tx.prepare("SELECT thread, seq FROM events WHERE length(body) > ?1")?;
-            let rows = query.query_map([INLINE_LIMIT as i64], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-            })?;
-            rows.collect::<std::result::Result<Vec<_>, _>>()?
-        };
-        for (thread, seq) in big {
-            let body: String = tx.query_row(
-                "SELECT body FROM events WHERE thread = ?1 AND seq = ?2",
-                params![thread, seq],
-                |row| row.get(0),
-            )?;
-            let (Ok(mut event), Ok(id)) = (serde_json::from_str::<Event>(&body), thread.parse())
-            else {
-                continue;
-            };
-            lift(&tx, id, &mut event)?;
-            tx.execute(
-                "UPDATE events SET body = ?3 WHERE thread = ?1 AND seq = ?2",
-                params![thread, seq, serde_json::to_string(&event)?],
-            )?;
-        }
-        tx.execute(
-            "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, 'true')",
-            [DONE],
-        )?;
-        Ok(tx.commit()?)
+        migrate(&mut db, path, &STEPS)?;
+        Ok(Self { db })
     }
 
     pub fn create(
@@ -449,6 +402,33 @@ fn measure(event: &mut Event) {
     }
 }
 
+fn keep_whats_big_apart(tx: &Transaction) -> std::result::Result<(), Failure> {
+    let big = {
+        let mut query = tx.prepare("SELECT thread, seq FROM events WHERE length(body) > ?1")?;
+        let rows = query.query_map([INLINE_LIMIT as i64], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for (thread, seq) in big {
+        let body: String = tx.query_row(
+            "SELECT body FROM events WHERE thread = ?1 AND seq = ?2",
+            params![thread, seq],
+            |row| row.get(0),
+        )?;
+        let (Ok(mut event), Ok(id)) = (serde_json::from_str::<Event>(&body), thread.parse()) else {
+            continue;
+        };
+        lift(tx, id, &mut event)?;
+        tx.execute(
+            "UPDATE events SET body = ?3 WHERE thread = ?1 AND seq = ?2",
+            params![thread, seq, serde_json::to_string(&event)?],
+        )?;
+    }
+    tx.execute("DELETE FROM settings WHERE key = 'lifted'", [])?;
+    Ok(())
+}
+
 fn lift(db: &Connection, thread: ThreadId, event: &mut Event) -> Result<()> {
     let content = content(&mut event.kind);
     for (mime, data) in content.iter_mut().filter_map(data) {
@@ -558,6 +538,15 @@ mod tests {
 
     fn seqs(events: &[Event]) -> Vec<u64> {
         events.iter().map(|e| e.seq).collect()
+    }
+
+    #[test]
+    fn steps_that_shipped_stay_as_they_were() {
+        assert_eq!(
+            crate::migrate::tests::shapes(&STEPS),
+            ["3d826390", "3d826390"],
+            "add a step instead of changing one, and its shape here"
+        );
     }
 
     #[test]
@@ -791,7 +780,9 @@ mod tests {
     #[test]
     fn old_threads_get_lighter_too() {
         let path = std::env::temp_dir().join(format!("meh-store-{:x}.db", rand::random::<u64>()));
-        let mut store = Store::open(&path).unwrap();
+        let mut db = Connection::open(&path).unwrap();
+        migrate(&mut db, None, &STEPS[..1]).unwrap();
+        let mut store = Store { db };
         let (thread, _) = with_thread(&mut store);
         let old = Event {
             seq: 2,
@@ -799,7 +790,6 @@ mod tests {
             kind: seen(&[7; 20_000]),
         };
         insert_event(&store.db, thread, &old).unwrap();
-        store.set_setting("lifted", &false).unwrap();
         drop(store);
 
         let store = Store::open(&path).unwrap();

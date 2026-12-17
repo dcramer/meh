@@ -18,6 +18,7 @@ pub mod install;
 pub mod janitor;
 pub mod link;
 pub mod machine;
+pub mod migrate;
 pub mod moving;
 pub mod names;
 pub mod npm;
