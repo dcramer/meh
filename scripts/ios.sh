@@ -26,13 +26,14 @@ usage() {
 ./dev ios look start             start a throwaway gateway with pretend agents and threads, for shots.
                                  It never touches your own meh. ./dev ios look stop ends it
 ./dev ios shot <screen> <look>   build it, render one screen to target/ios-shots and quit. The screen is
-                                 pair, sidebar, jump, thread, panel, new, settings or devices, the look
+                                 pair, sidebar, jump, thread, new, settings or devices, the look
                                  dark or light. All but pair need ./dev ios look start first
-  --thread words                 the thread whose title has these words, for thread and panel
+  --thread words                 the thread whose title has these words, for thread
   --typed words                  what's typed in Jump to anything, or in a new thread
-  --tab id                       the panel's tab: changes, terminal, preview, files, usage or info
   --say words                    send these in the thread first, as if typed, then take the shot
   --name name                    the picture's name, instead of <screen>-<look>
+  --size 890x626                 the window's size in points, instead of an iPhone's. It must fit this screen
+  --seam                         split the columns at the middle, as on a folding screen
 USAGE
 }
 
@@ -303,8 +304,14 @@ case "$command" in
     name=$screen-$look
     count=$#
     while [ "$count" -gt 0 ]; do
+      if [ "$1" = --seam ]; then
+        shift
+        count=$((count - 1))
+        set -- "$@" -MehShotSeam YES
+        continue
+      fi
       case "$1" in
-        --thread | --typed | --tab | --say | --name) [ "$count" -ge 2 ] || fail "$1 needs words after it" ;;
+        --thread | --typed | --say | --name | --size) [ "$count" -ge 2 ] || fail "$1 needs words after it" ;;
         *) fail "don't know $1. ./dev ios says what there is" ;;
       esac
       flag=$1 value=$2
@@ -313,8 +320,8 @@ case "$command" in
       case "$flag" in
         --thread) set -- "$@" -MehShotThread "$value" ;;
         --typed) set -- "$@" -MehShotTyped "$value" ;;
-        --tab) set -- "$@" -MehShotTab "$value" ;;
         --say) set -- "$@" -MehShotSay "$value" ;;
+        --size) set -- "$@" -MehShotSize "$value" ;;
         --name) name=$value ;;
       esac
     done

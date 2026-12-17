@@ -77,6 +77,8 @@ struct NewThreadScreen: View {
                     }
                 }
                 .padding(16)
+                .frame(maxWidth: Layout.form)
+                .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
         }

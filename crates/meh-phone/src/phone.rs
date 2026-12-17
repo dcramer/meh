@@ -82,17 +82,9 @@ enum Ask {
         thread: ThreadId,
         command: ThreadCommand,
     },
-    Tabs {
-        thread: ThreadId,
-    },
     Answer {
         thread: ThreadId,
         text: String,
-    },
-    Panel {
-        thread: ThreadId,
-        panel: String,
-        action: Value,
     },
     Blob {
         thread: ThreadId,
@@ -477,7 +469,6 @@ impl Actor {
             Ask::Say { thread, text } => self.say(&link, id, thread, text),
             Ask::Start { project, text } => self.start(&link, id, project, text),
             Ask::Tell { thread, command } => self.asking(id, link.tell_thread(thread, command)),
-            Ask::Tabs { thread } => self.asking(id, link.tabs(thread)),
             Ask::Answer { thread, text } => {
                 let question = self
                     .index
@@ -497,13 +488,6 @@ impl Actor {
                     ),
                     None => self.reply(id, Err("That question was already answered".into())),
                 }
-            }
-            Ask::Panel {
-                thread,
-                panel,
-                action,
-            } => {
-                self.asking(id, link.panel(thread, panel, action));
             }
             Ask::Blob { thread, blob } => {
                 let asked = link.blob(thread, blob);

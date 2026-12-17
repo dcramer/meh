@@ -72,7 +72,7 @@ struct Root: View {
             gateway.tell(["ask": "theme", "theme": scheme == .dark ? "dark" : "light"])
             host = PageHost(gateway: gateway)
             for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
-                Platform.fit(scene)
+                Platform.fit(scene, to: shot.map { $0.size ?? Platform.phoneSize })
             }
             placeFirst()
             await shot?.take(when: { isReady }, saying: { state })
@@ -101,9 +101,8 @@ struct Root: View {
         switch shot.screen {
         case .pair:
             return gateway.standing == .unpaired
-        case .thread, .panel, .sidebar, .jump:
+        case .thread, .sidebar, .jump:
             guard gateway.standing == .online, placed, host?.loaded == true else { return false }
-            if shot.screen == .panel, !ShotMarks.panelShown { return false }
             if shot.say != nil, !ShotMarks.answered { return false }
             if case .thread(let thread) = place { return gateway.pageWaiting[thread] == "no" }
             return true

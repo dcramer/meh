@@ -110,7 +110,7 @@ async function flow() {
   await step('question', async () => {
     await tap('Fix add so the tests pass');
     await gone('Jump to anything');
-    await see('Show the side panel');
+    await see('Show the sidebar');
     await page('Should I fix');
   });
   await step('answered', async () => {
@@ -129,24 +129,6 @@ async function flow() {
   await step('typed-answer', async () => {
     await tap('Send');
     await page('You chose');
-  });
-  await step('panel', async () => {
-    await ask({ do: 'dismiss_keyboard' });
-    await tap('Show the side panel');
-    await see('Changes');
-  });
-  await step('panel-usage', async () => {
-    await tap('Usage');
-    await seeText(' in, ');
-  });
-  await step('pinned', async () => {
-    await tap('Info');
-    await tap('Pin');
-    await see('Unpin');
-  });
-  await step('panel-closed', async () => {
-    await tap('Close the panel');
-    await gone('Changes');
   });
   await step('jump', async () => {
     await tap('Show the sidebar');

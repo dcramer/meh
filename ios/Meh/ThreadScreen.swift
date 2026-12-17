@@ -4,9 +4,7 @@ struct ThreadScreen: View {
     let thread: String
     let host: PageHost
     let showSidebar: () -> Void
-    let showPanel: () -> Void
     let go: (String) -> Void
-    @State private var drafts: [String: String] = [:]
     @State private var sending = false
     @FocusState private var typing: Bool
     @Environment(Gateway.self) private var gateway
@@ -16,25 +14,26 @@ struct ThreadScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TopBar(title: info?.title ?? "", note: note, showSidebar: showSidebar) {
-                IconButton(symbol: "sidebar.right", name: "Show the side panel", action: showPanel)
-            }
+            TopBar(title: info?.title ?? "", note: note, showSidebar: showSidebar) { EmptyView() }
             ZStack {
                 PageView(host: host)
                 cover
             }
-            if let trouble = gateway.trouble {
-                TroubleBar(words: trouble) { gateway.trouble = nil }
-            }
-            if gateway.answered.contains(thread), let next = gateway.nextAfter(thread),
-                let title = gateway.threads[next]?.title
-            {
-                NextBar(title: title) {
-                    gateway.answered.remove(thread)
-                    go(next)
+            VStack(spacing: 0) {
+                if let trouble = gateway.trouble {
+                    TroubleBar(words: trouble) { gateway.trouble = nil }
                 }
+                if gateway.answered.contains(thread), let next = gateway.nextAfter(thread),
+                    let title = gateway.threads[next]?.title
+                {
+                    NextBar(title: title) {
+                        gateway.answered.remove(thread)
+                        go(next)
+                    }
+                }
+                composer
             }
-            composer
+            .frame(maxWidth: Layout.reading)
         }
         .background(look.ink)
         .onAppear { host.setGround(look) }
@@ -72,7 +71,7 @@ struct ThreadScreen: View {
     }
 
     private var draft: Binding<String> {
-        Binding(get: { drafts[thread, default: ""] }, set: { drafts[thread] = $0 })
+        Binding(get: { gateway.drafts[thread, default: ""] }, set: { gateway.drafts[thread] = $0 })
     }
 
     private var composer: some View {
@@ -112,7 +111,7 @@ struct ThreadScreen: View {
             try? await Task.sleep(for: .milliseconds(200))
         }
         try? await Task.sleep(for: .seconds(1))
-        drafts[thread] = words
+        gateway.drafts[thread] = words
         send()
         while sending { try? await Task.sleep(for: .milliseconds(100)) }
         try? await Task.sleep(for: .seconds(3))
@@ -122,13 +121,13 @@ struct ThreadScreen: View {
     private func send() {
         let text = draft.wrappedValue
         let here = thread
-        drafts[here] = ""
+        gateway.drafts[here] = ""
         sending = true
         Task {
             do {
                 _ = try await gateway.askObject(["ask": "say", "thread": here, "text": text])
             } catch {
-                drafts[here] = text
+                gateway.drafts[here] = text
                 gateway.trouble = error.localizedDescription
             }
             sending = false

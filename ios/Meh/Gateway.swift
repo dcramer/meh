@@ -149,6 +149,7 @@ final class Gateway {
     var pageWaiting: [String: String] = [:]
     var trouble: String?
     var answered: Set<String> = []
+    var drafts: [String: String] = [:]
     var open: String?
 
     @ObservationIgnored var runPage: ((String) -> Void)?

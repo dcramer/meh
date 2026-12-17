@@ -95,7 +95,8 @@ struct SettingsScreen: View {
                     }
                 }
                 .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: Layout.form, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
         }
         .background(look.ink)

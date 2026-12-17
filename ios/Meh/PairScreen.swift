@@ -50,6 +50,8 @@ struct PairScreen: View {
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 24)
+            .frame(maxWidth: Layout.narrow)
+            .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
         .background(look.ink.ignoresSafeArea())

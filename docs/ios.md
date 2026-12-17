@@ -11,7 +11,7 @@ It's a SwiftUI app in `ios/`, with one target for iPhone and one for Mac Catalys
 
 | | Native | Shared |
 | --- | --- | --- |
-| **Sidebar, top bar, composer, panel, pairing, settings** | SwiftUI | |
+| **Sidebar, top bar, composer, pairing, settings** | SwiftUI | |
 | **The conversation** | | [`conversation.html`](../crates/meh-app/assets/conversation.html), in a `WKWebView` |
 | **Colours, type, words** | | [`DESIGN.md`](../DESIGN.md) and [`look.rs`](../crates/meh-app/src/look.rs) |
 | **What it says to the gateway** | | [`api.rs`](../crates/meh-link/src/api.rs), and its `#[serde(default)]` rule |
@@ -35,11 +35,17 @@ The first design was made as screenshots in December 2026. These are its decisio
   archived threads too.
 - **Next:** once you answer, a bar above the composer offers the oldest thread that needs you, as Shift+N
   does on the desktop. It goes only to threads with a question or a sign-in, as `sidebar::waiting` does.
-- **The panel** slides in from the right, from the button at the top right of a thread, and leaves 56
-  points of the thread showing, like the sidebar. It was going to be a sheet, but Mac Catalyst puts a sheet
-  in a window of its own. It has the desktop's tools in the same order, drawn natively from the same
-  `View` the gateway sends. Info also has Pin and Archive. Terminal and Preview say they're on your
-  computer for now. Terminal will add esc, tab, ctrl and arrows above the keyboard.
+- **No panel.** The desktop's right-hand panel isn't on the phone or iPad. Its tools come from plugins,
+  and none of them suits a small screen, so the thread keeps the whole width. Pin and Archive are on the
+  desktop for now.
+- **Wider windows get columns,** by the window's width, not the device: from 600 points, as on iPad,
+  in Split View or Stage Manager, or a Mac window, the sidebar is a 280-point column beside the thread.
+  The button at the top left hides it and brings it back, and so do swipes, so an iPad in portrait can
+  give the thread the whole screen. Below 600 it slides over, as on an iPhone.
+- **On a folding screen** the columns split at the crease, so nothing crosses the fold: threads on the
+  left half, the thread on the right. Closed, it's an iPhone.
+- **The conversation stays readable:** at most 700 points wide, centred, and the composer lines up
+  with it. Settings and New thread are at most 640, and pairing 440.
 - **Notifications** have at most four actions, which is Apple's limit: the first three choices, plus a
   text action for your own words. One per question, never repeated. With previews hidden they say only
   "A thread needs you". The badge counts threads that need you.
@@ -74,7 +80,7 @@ the phone. Shots pair with that link, so every screen is the real app talking to
 
 `./dev ios qa` is the walk-through: in the checkout's own simulator, against a fresh gateway, it pairs
 (after a wrong link first), answers a question by tapping a choice in the conversation and another by
-typing it, uses Next, the panel, Pin, Jump to anything, a failed thread, a new thread, every look, Add
+typing it, uses Next, Jump to anything, a failed thread, a new thread, every look, Add
 device and Unpair. It saves a simulator screenshot of every step in `target/ios-qa/shots`. Look at them:
 a step can pass while the screen is wrong. The flow is in [`ios-qa.mjs`](../scripts/ios-qa.mjs).
 
@@ -150,7 +156,8 @@ app directly is how cold builds and dialogs come back. Each run that starts the 
 | `./dev ios qa` | Walk through everything a person does, in that simulator, with a screenshot of every step |
 | `./dev ios look start` | Start the throwaway gateway that shots pair with. `stop` stops it |
 | `./dev ios shot sidebar dark` | Build it, save one screen in `target/ios-shots`, and quit. Screens are in `Screen`, in `Shot.swift` |
-| `./dev ios shot thread dark --thread "Fix add"` | The first thread whose title has those words. Also `--typed` for Jump, `--tab` for the panel, `--say` to answer, and `--name` for the picture |
+| `./dev ios shot thread dark --thread "Fix add"` | The first thread whose title has those words. Also `--typed` for Jump, `--say` to answer, and `--name` for the picture |
+| `./dev ios shot thread dark --size 890x626 --seam` | A Mac window of that size in points instead of an iPhone's, and `--seam` splits the columns in the middle as a folding screen does |
 
 `pair` needs no gateway. Every other screen needs `look start` first.
 
