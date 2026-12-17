@@ -77,6 +77,25 @@ The docs are in `web/site/src/content/docs/docs`, and their drawings in `web/sit
 a change makes a page wrong, change the page along with it. `npm test` there fails when a command
 or an agent's tool isn't on its page, and `npm run build` when a link is broken.
 
+### Using your own build
+
+```
+./dev install
+```
+
+This builds the app and mehd the way people get them, and installs both where theirs go, in place of the ones
+that are there. On a computer without a screen, `./dev install mehd` leaves out the app.
+
+- **The app** doesn't open by itself. If it was open, quit it and open it again. On Windows, close it when the
+  installer starts, or that gives up after a minute.
+- **mehd** changes over once no thread is running, and goes back if the new one doesn't work. To do it now,
+  run `meh update`. If none is running, it starts. On a new device it still has to be set up.
+
+Neither updates itself, so run it again for a newer one. The app also
+[sends its mehd to your other devices](#mehd-on-another-device), unless **Update automatically** is off.
+
+A mehd from a release only takes signed ones. To replace that, run `meh stop` first, which stops what's running.
+
 ### The Windows app, from WSL
 
 mehd runs on Linux and macOS only. On Windows there's just the app, and it uses a mehd in

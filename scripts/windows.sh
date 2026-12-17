@@ -15,6 +15,7 @@ shaders_source() {
     sed 's|.*:"\(.*\)/Cargo.toml"|\1/src/shaders.hlsl|'
 }
 checksum() { sha256sum "$1" | cut -d ' ' -f 1; }
+local_app_data() { wslpath "$(cd "$SYSTEM32" && powershell -Command '[Environment]::GetFolderPath("LocalApplicationData")')"; }
 
 if [ "${1:-}" = --shaders ]; then
   [ -d "$SYSTEM32" ] || fail "this needs Windows' own compiler, so run it in WSL"
@@ -22,6 +23,18 @@ if [ "${1:-}" = --shaders ]; then
   powershell -ExecutionPolicy Bypass -File "$(wslpath -w scripts/windows-shaders.ps1)" \
     "$(wslpath -w "$source")" "$(wslpath -w "$SHADERS")"
   checksum "$source" > "$SHADERS/source.sha256"
+  exit
+fi
+
+if [ "${1:-}" = --install ]; then
+  [ -d "$SYSTEM32" ] || fail "to install it, open $2 on a Windows PC"
+  folder=$(local_app_data)/meh-dev
+  mkdir -p "$folder"
+  cp "$2" "$folder/setup.exe"
+  trap 'rm -f "$folder/setup.exe"' EXIT
+  echo "installing. If meh is open on Windows, close it. Your threads keep running"
+  (cd "$folder" && ./setup.exe /S) || fail "couldn't install it. If meh is still open on Windows, close it and run this again"
+  echo "installed. Open meh from the Start menu"
   exit
 fi
 
@@ -61,7 +74,7 @@ echo "built $target/windows/meh-app.exe"
 [ -n "$run" ] || exit 0
 
 [ -d "$SYSTEM32" ] || fail "to run it, copy that folder to a Windows PC"
-folder=$(wslpath "$(cd "$SYSTEM32" && powershell -Command '[Environment]::GetFolderPath("LocalApplicationData")')")/meh-dev
+folder=$(local_app_data)/meh-dev
 mkdir -p "$folder"
 cp "$target/windows/WebView2Loader.dll" "$folder/" 2> /dev/null || true
 tries=0

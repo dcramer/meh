@@ -429,6 +429,22 @@ async fn says_its_version(program: &Path) -> io::Result<std::process::Output> {
     }
 }
 
+pub async fn build_at(program: &Path) -> io::Result<Build> {
+    let program = &program.canonicalize()?;
+    let output = says_its_version(program).await?;
+    let said = String::from_utf8_lossy(&output.stdout);
+    let version = said.trim().strip_prefix("mehd ");
+    let version = version.filter(|said| said.parse::<Version>().is_ok());
+    let version = version.ok_or_else(|| io::Error::other("it isn't mehd"))?;
+    Ok(Build {
+        file: file_name(),
+        version: version.to_owned(),
+        sum: sum_of(program)?,
+        size: program.metadata()?.len(),
+        proof: None,
+    })
+}
+
 async fn starts(program: &Path, version: Version) -> Result<(), UpdateError> {
     tokio::fs::set_permissions(program, PermissionsExt::from_mode(0o755)).await?;
     let output = says_its_version(program).await?;

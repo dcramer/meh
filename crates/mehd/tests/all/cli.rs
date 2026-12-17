@@ -746,3 +746,35 @@ async fn a_turn_carries_on_after_mehd_was_killed_and_what_it_left_is_gone() {
     let is_running = |said: &Said| said.out.contains("\nRunning\n  login");
     place.until("meh", is_running).await;
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mehd_you_built_takes_the_next_one_from_a_file() {
+    let mut place = Place::with_a_gateway().await;
+    place.stop();
+    let mehd = place.folder.join("bin/mehd");
+    let built = place.folder.join("built");
+    std::fs::remove_file(&mehd).unwrap();
+    let stripped = Command::new("strip")
+        .arg("-o")
+        .args([&mehd, &PathBuf::from(env!("CARGO_BIN_EXE_mehd"))])
+        .status();
+    assert!(stripped.unwrap().success());
+    let mut newer = std::fs::read(&mehd).unwrap();
+    newer.extend_from_slice(b"newer");
+    std::fs::write(&built, &newer).unwrap();
+    std::fs::set_permissions(&built, std::fs::Permissions::from_mode(0o755)).unwrap();
+    place.start();
+    let is_up = |said: &Said| said.out.contains("Listening");
+    place.until("meh status", is_up).await;
+
+    let none = place.run("meh update --from bin/node");
+    assert_eq!(none.code, 1);
+    assert!(none.problem.contains("can't be used"), "{}", none.problem);
+
+    let sent = |said: &Said| said.code == 0 && said.json()["sent"] == true;
+    place.until("meh update --from built --json", sent).await;
+    let runs_it = |said: &Said| said.out.ends_with(" already.\n");
+    place.until("meh update --from built", runs_it).await;
+    assert_eq!(std::fs::read(&mehd).unwrap(), newer);
+}

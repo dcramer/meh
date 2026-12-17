@@ -68,6 +68,7 @@ Section
   SetOutPath "$INSTDIR"
   File "${FROM}\meh.exe"
   File "${FROM}\WebView2Loader.dll"
+  Delete "$INSTDIR\mehd-*"
   File "${FROM}\mehd-*"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortcut "$SMPROGRAMS\meh.lnk" "$INSTDIR\meh.exe"
