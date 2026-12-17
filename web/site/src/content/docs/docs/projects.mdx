@@ -44,7 +44,9 @@ Some changes need more than one repository, such as a frontend and its backend. 
 thread gets a worktree of every one, side by side, on branches with the same name.
 
 The agent starts in the first. Each repository has its own scripts, and gets its own pull request if something in
-it changed. You merge them, in the order you want. The thread is done when all are merged.
+it changed. You merge them, in the order you want. The thread is done when each is merged or closed.
+
+Agents only read the first one's instructions by themselves, so meh has to pass on the others'.
 
 A folder without git can't be added. It has no branch to work on, and no way to tell whether deleting it would
 lose something.

@@ -8,12 +8,12 @@ import Steps from "../../../drawings/Steps.astro";
 
 <Plate name="key" alt="A key with a sun for a handle, in front of a planet with a keyhole." />
 
-Nothing connects to your [gateway](/docs/gateway/) until you pair it, with a code from the gateway.
+Nothing connects to your [gateway](/docs/gateway/) until you pair it with a code.
 
 <Steps
   steps={[
-    ["A code", "The gateway shows <code>K7Q4M2</code>"],
-    ["You pass it on", "Type it on the new device, or paste the link"],
+    ["A code", "One side shows <code>K7Q4M2</code>"],
+    ["You pass it on", "Type it on the other, or paste the link"],
     ["Both prove it", "They know the code, without sending it"],
     ["Both remember", "From now on they know each other by their keys"],
   ]}
@@ -26,7 +26,7 @@ gateway prints a link.
 
 | Somebody who | |
 | --- | --- |
-| Guesses | Gets 5 tries, within 10 minutes |
+| Guesses | Gets 5 tries, within 10 minutes. Then you need a new code |
 | Finds the code later | Is too late. It works once |
 | Records the pairing | Learns nothing. The code is never sent, and guesses can't be checked against the recording |
 | Gets in between the two | Is noticed. Each side proves which certificate it sees, and they'd differ |
@@ -41,10 +41,12 @@ recorded today can't be read later.
 
 ## Removing a device
 
-Choose it in **Settings > Devices**. It's cut off at once and for good, and loses the keys it was lent. To let
-it back in, pair it again.
+Choose it in **Settings > Devices**. It's cut off at once and for good. To let it back in, pair it again.
 
-A removed worker still has its threads, code and own sign-ins on disk. If it was stolen, change those
-sign-ins. If it's yours, sign out there and run [`meh setup uninstall`](/docs/setup/#remove-meh).
+A removed worker still has its threads, code and own sign-ins on disk. If it's yours, sign out there and run
+[`meh setup uninstall`](/docs/setup/#remove-meh).
+
+**If it was stolen,** change those sign-ins, and every key it was lent. mehd forgets those keys once it's cut off, but a
+thief may have been quicker. Look through the list for devices you don't know, too.
 
 Your gateway can't be removed. [Move it](/docs/moving/#moving-it) first.

@@ -23,7 +23,7 @@ Run `meh doctor` on the device with the problem. It says what's wrong and what t
 | --- | --- | --- |
 | **“atlas is offline”** | It's off, asleep, or can't reach the gateway | Wake it, then run `meh doctor` there |
 | **“Can't reach atlas”** | Your gateway is off, or you're on another network | Turn on the gateway or your VPN, and the app connects by itself. If the gateway is on the same device, choose **Start it**. If it's gone, see [Losing it](/docs/moving/#losing-it) |
-| **Offline after each restart** | Nothing starts mehd there | `meh start` |
+| **Offline after a restart, or once you log out** | mehd only runs there while you're logged in, or nothing starts it | Linux: `sudo loginctl enable-linger $USER`. Mac: log in. Without systemd: `meh start` each time |
 | **A thread won't start** | No worker fits | The message says why. See [Where a thread runs](/docs/placement/) |
 | **“meh stopped while this was running”** | mehd or the device restarted | Send a message. The agent goes on where it left off |
 | **A thread is paused** | The account's limit ran out | Wait. It goes on by itself |
@@ -31,10 +31,11 @@ Run `meh doctor` on the device with the problem. It says what's wrong and what t
 | **“Couldn't set up atlas”** | `ssh` couldn't get in, or something is missing there | The message says what. Try `ssh atlas` in a terminal, or choose **Use a command** |
 | **“Another computer can't reach” your gateway** | It's in WSL, which usually only its own PC can connect to | Type the other device's name anyway. It becomes your gateway, and WSL goes on running threads |
 | **An account from your shell is missing**, such as Amazon Bedrock | mehd doesn't see what your shell's profile exports | Put variables such as `CLAUDE_CODE_USE_BEDROCK` under `env` in `~/.claude/settings.json` |
-| **The code doesn't work** | It was used, or is older than 10 minutes | Get a new one in **Settings > Devices**, or with `meh setup code` |
+| **The code doesn't work** | It was used, mistyped 5 times, or is older than 10 minutes | Get a new one in **Settings > Devices**, or with `meh setup code` |
 | **“meh is already set up on this device”** | Another copy of meh runs there, maybe as another user | Use that one, or remove it in **Settings > Devices** first |
 
 ## Asking for help
 
 **Debug report**, in **Settings > General**, collects what every device finds, with the end of its log.
-Secrets, email addresses and your user name are taken out. Read it before you share it anyway.
+What looks like a secret, email addresses and your user name are taken out. Device names and folders stay, so read it
+before you share it.

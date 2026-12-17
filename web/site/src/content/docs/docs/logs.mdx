@@ -17,10 +17,13 @@ General**, and every device follows it.
 | **Errors:** what failed, and where in meh's code | Commands, their output, files and diffs |
 | **Traces:** one turn's names and timings, the model, tokens | Names of people, devices, projects, branches and threads |
 | **Metrics:** how long turns and tools take | Email addresses, network addresses, links and paths |
-| | Anything that looks like a key |
+| **Runs:** when meh started, and if it crashed | Anything that looks like a key |
 
-Reports are cleaned on your device, before they leave it. Nothing in them says who you are, not even a made-up
-ID.
+Reports are cleaned on your device, before they leave it. Reports from one run can be linked to each other, but not to
+you.
+
+Errors are the weak spot. Git and your scripts write their own, and those are cleaned by pattern, so a branch's name or
+a line of output can slip through.
 
 ## One turn, one trace
 
@@ -54,8 +57,9 @@ its model and tokens, and what the agent did. It's for you, so it's separate fro
 
 ## The log on your device
 
-mehd writes what it does to `~/.meh/mehd.log`, and never sends it. `meh logs` shows it, and `MEH_LOG` sets how
-much goes in: `error`, `warn`, `info`, `debug` or `trace`.
+mehd writes what it does to `~/.meh/mehd.log`, and never sends it. `meh logs` shows it. `MEH_LOG` sets how
+much goes in: `error`, `warn`, `info`, `debug` or `trace`. mehd's service has to be given it, as with
+[`MEH_RELEASES`](/docs/updates/#by-hand).
 
 To share it when something's wrong, use the [debug report](/docs/trouble/#asking-for-help).
 

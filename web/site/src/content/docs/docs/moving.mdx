@@ -17,7 +17,8 @@ import Steps from "../../../drawings/Steps.astro";
 ## Moving it
 
 In **Settings > Devices**, open the device that should take over and choose **Make it the gateway…**. Both
-have to be on, with no thread running.
+have to be on, with no thread running. Every other device has to be able to reach the new one, and meh doesn't check
+that for you.
 
 <Steps
   steps={[
@@ -61,3 +62,10 @@ lets you in.
 - **Gone:** settings, API keys, connectors, sign-ins made for every device, and the threads that ran on it.
 - **Still there:** threads on your other devices. Run `meh setup reset` on each, then add it again. Its
   projects and the agents signed in there come along.
+
+meh makes no backup of the gateway.
+
+### If it was stolen
+
+Your workers obey whoever has it. So first run `meh setup reset` on each of them. Then change every API key and
+sign-in the gateway had, and take it off your VPN.

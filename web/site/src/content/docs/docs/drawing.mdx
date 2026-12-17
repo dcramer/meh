@@ -1,6 +1,6 @@
 ---
 title: How a conversation is drawn
-description: One web page inside a native app, as quick after 800 turns as after 8.
+description: One web page inside a native app, as smooth after 800 turns as after 8.
 ---
 
 import Layers from "../../../drawings/Layers.astro";
@@ -41,7 +41,8 @@ you scroll. Folded work isn't there at all until you open it.
 | One event | 4 ms |
 | Elements in the page | 4,000 |
 
-`npm run bench` checks this with 800 turns, in Chrome and in WebKitGTK.
+`npm run bench` checks this with 800 turns, in Chrome and in WebKitGTK. It's the page's own work: a long thread still
+takes longer to arrive.
 
 ## Nothing you're reading moves
 

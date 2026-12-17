@@ -33,9 +33,11 @@ part of this API.
 - HTTPS with TLS 1.3 only, HTTP/1.1 or HTTP/2, usually on port 7433.
 - The gateway signs its own certificate. Remember the certificate's SHA-256 when you pair,
   and accept only that one afterwards. No certificate authority is involved.
-- Requests and replies are JSON. Bytes are standard base64.
-- IDs are ULIDs: 26 characters, in order of time. You make up the IDs of the things you
-  create, so sending a request again after a lost reply creates nothing twice.
+- Requests and replies are JSON in UTF-8. Bytes are standard base64. Public keys are base64url,
+  without `=` at the end.
+- IDs are ULIDs: 26 characters, in order of time. You make up the IDs of the threads, projects and profiles you
+  create, so sending that again after a lost reply creates nothing twice. Messages have no such ID: look at the thread
+  before you send one again.
 - Times end in `_ms`: milliseconds since 1970.
 - An error has a status of 400 or higher and `{"error": "a sentence to show as it is"}`.
 
@@ -48,6 +50,7 @@ part of this API.
 | 409 | The worker said no. `error` says why |
 | 410 | The pairing code was used, or has run out |
 | 421 | Another device is the gateway now. `moved` says which |
+| 426 | Your client is too old for this gateway |
 | 503 | The thread's device is offline, or the gateway is moving. Nothing is queued |
 
 ## Pairing
@@ -58,13 +61,15 @@ A device needs a code once. A code has 6 characters, works for 10 minutes, once,
 Make an Ed25519 key and a device ID first. **Make new ones every time you pair.** Removing
 a device is for good, so an ID that was removed can never come back.
 
-1. Start SPAKE2 (Ed25519 group, side A). The password is the code in capitals, and the
+1. Start SPAKE2 (Ed25519 group, side A), as in the Rust crate [`spake2`](https://docs.rs/spake2). That isn't the one
+   from RFC 9382. The password is the code in capitals, and the
    identities are `meh device` and `meh gateway`. Send
-   `POST /v1/pair/start` `{"message"}` and get `{"attempt", "message"}`.
+   `POST /v1/pair/start` `{"message"}` and get `{"attempt", "message"}`. If the code is one your device made up and
+   shows, add `"own_code": true`, and ask again until somebody has typed it in.
 2. Finish SPAKE2 with the reply's message. That gives the shared key.
 3. Send `POST /v1/pair/finish` `{"attempt", "introduction", "confirmation"}`, where
    `introduction` is `{"id", "key", "name", "kind"}`. `kind` is `app`, `phone`, `computer` or `script`.
-4. Get `{"welcome", "confirmation"}`, where `welcome` is `{"gateway", "key", "name"}`. Check
+4. Get `{"welcome", "confirmation"}`, where `welcome` is `{"gateway", "key", "name", "you_are"}`. Check
    the confirmation before you believe any of it.
 
 A confirmation is an HMAC-SHA256. Its key is 32 bytes of HKDF-SHA256 over the shared key,
@@ -74,7 +79,7 @@ for the gateway's. It covers these parts, each after its length as 8 big-endian 
 1. your SPAKE2 message, then the gateway's
 2. the SHA-256 of the certificate you see
 3. the introduction as JSON, without spaces, with the fields in the order above
-4. for the gateway's, also the welcome in the same form
+4. for the gateway's, also the welcome, byte for byte as you got it
 
 If somebody sits in between, the two sides see different certificates and this fails.
 
@@ -94,7 +99,8 @@ says about itself, each profile's limits, and each app's version and when it was
 
 `GET /v1/news` streams the same as server-sent events, one JSON object in each. The first is
 `{"news": "all", "index"}`. It can come again if you fall behind, and then it replaces
-everything you had. After it:
+everything you had. A stream that's quiet still sends a comment every 15 seconds, so connect again if you hear
+nothing for 40. After it:
 
 | `news` | Has |
 | --- | --- |
@@ -104,7 +110,8 @@ everything you had. After it:
 | `worker` | `worker`, `info`: a device came, went, or changed |
 | `app` | `app`, `info`: a client connected or left. `info` has `online`, `seen_ms`, `release` and `system`, which is what it sent as `meh-system` when it asked for the news: `macos`, `linux` or `windows` |
 | `quota` | `profile`, `readings` |
-| `alert` | `thread`, `why`, `text`: worth a notification. Only one client gets it |
+| `sign_ins` | `sign_ins`: how each connector's sign-in is doing |
+| `alert` | `thread`, `why`, `text`: worth a notification. `why` is `needs_you`, `failed` or `finished`. Only one client gets it |
 | `moved` | `to`: another device is the gateway now. It's the last news from this one |
 
 ## Threads
@@ -122,11 +129,11 @@ everything you had. After it:
 }
 ```
 
-`on` is `{"on": "anywhere"}`, a tag, or `{"on": "computer", "id"}`. The gateway picks the
+`title` is optional, and so is `parent`, the thread it belongs under. `on` is `{"on": "anywhere"}`, a tag, or `{"on": "computer", "id"}`. The gateway picks the
 device, or refuses and says why.
 
 `GET /v1/threads/{thread}/log?after=0&limit=200` gives events in order. They're numbered
-from 1 with no gaps, so ask again with `after` set to the last `seq` you have.
+from 1 with no gaps, so ask again with `after` set to the last `seq` you have. You get at most 200 at a time.
 
 `GET /v1/threads/{thread}/events?after=0` streams them, and carries on as they happen:
 
@@ -150,11 +157,13 @@ A blob never changes. Agents make them, so never trust one as a page of your own
 | `do` | With | |
 | --- | --- | --- |
 | `send` | `content` | A message. If the agent is working, it gets it on the way |
+| `edit`, `remove` | `message`, and `content` to edit | Change or take back a message the agent hasn't got yet |
 | `interrupt` | | Stop this turn |
 | `answer` | `question`, `answer` | Answer what it asked |
 | `choose` | `choice` | Change model or effort, from the next turn |
 | `rename` | `title` | |
 | `dont_resume` | | Stay paused when the limit is over |
+| `cancel_wait` | `wait` | Stop waiting for something |
 | `pin` | `pinned` | |
 | `archive`, `restore` | | |
 | `keep` | | Don't ask about archiving it for a week |
@@ -180,7 +189,7 @@ The newest change to a thing wins, whatever order they arrive in. So your stamp 
 newer than `newest` in the index: use the later of your clock and its `ms`, and if that's its
 `ms`, a `count` one higher. More than 5 minutes ahead of the gateway's clock is refused.
 
-`POST /v1/codes` `{}` makes a pairing code: `{"code", "expires_ms", "addresses"}`. With
+`POST /v1/codes` `{}` makes a pairing code, for clients only: `{"code", "expires_ms", "addresses"}`. With
 `{"code"}` it accepts the code a new device is showing.
 
 `GET /v1/audit?limit=200` is who did what, newest first: `[{"at_ms", "device", "what"}]`.
@@ -219,6 +228,8 @@ that may use it.
 | `POST /v1/chatgpt/finish` | Ends it, with what the browser came back with |
 
 ## Moving the gateway
+
+Only a client of kind `app` may do this.
 
 1. Send the worker command `could_host`. It says where the new gateway would be, and listens there
    for 20 seconds, so you can see if you can connect.

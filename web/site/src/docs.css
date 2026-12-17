@@ -212,6 +212,7 @@ mobile-starlight-toc a[aria-current="true"] { color: var(--sl-color-white); }
 .sl-markdown-content thead:not(:has(th:not(:empty))) { display: none; }
 .sl-markdown-content thead:not(:has(th:not(:empty))) + tbody tr:first-child td { border-top: 1px solid var(--line); }
 .starlight-aside { border: 0; border-radius: 12px; }
+.starlight-aside--note { background: var(--part); --sl-color-asides-text-accent: var(--sl-color-white); }
 
 .pagination-links a { border: 0; border-radius: 12px; background: var(--part); box-shadow: none; }
 .pagination-links a:hover { background: var(--pick); }
