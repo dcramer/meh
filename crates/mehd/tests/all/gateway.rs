@@ -57,6 +57,7 @@ impl Agent for Echo {
         Capabilities {
             steers_at_once: false,
             steer: false,
+            names_threads: false,
             fork: false,
             switch_model: true,
             subthreads: false,
@@ -106,12 +107,19 @@ fn echo() -> Reply<'static, Running> {
 #[derive(Default)]
 struct Echoes {
     way: Mutex<Option<&'static str>>,
+    name: Mutex<Option<&'static str>>,
+    asked_for_names: Mutex<Vec<String>>,
     agents: Mutex<Option<install::Agents>>,
 }
 
 impl Launcher for Echoes {
     fn launch(&self, _: Launch) -> Reply<'_, Running> {
         echo()
+    }
+    fn title<'a>(&'a self, _: ProfileId, asked: &'a str) -> Reply<'a, String> {
+        self.asked_for_names.lock().unwrap().push(asked.to_owned());
+        let name = *self.name.lock().unwrap();
+        Box::pin(async move { name.map(str::to_owned).ok_or_else(|| "no".to_owned()) })
     }
     fn agents(&self) -> Option<install::Agents> {
         self.agents.lock().unwrap().clone()
@@ -828,6 +836,27 @@ async fn a_removed_computer_is_cut_off_at_once() {
         matches!(refused, ClientError::Refused { status: 403, .. }),
         "{refused}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_is_named_once_after_what_you_asked() {
+    let remote = remote().await;
+    tokio::spawn(remote.desk.clone().follow());
+    *remote.net.echoes.name.lock().unwrap() = Some("Fix the token race");
+    let (mut news, mut index) = remote.ready().await;
+    let thread = remote.start("tokens race").await;
+    let is_named = |index: &Index| {
+        let listed = index.threads.get(&thread);
+        listed.is_some_and(|listed| listed.summary.title == "Fix the token race")
+    };
+    until(&mut news, &mut index, is_named).await;
+    let path = format!("/v1/threads/{thread}/events");
+    let mut events = remote.app.stream::<ThreadNews>(&path).await.unwrap();
+    assert_eq!(turn(&mut events, &mut vec![]).await, "tokens race");
+    remote.send(thread, "two").await.unwrap();
+    assert_eq!(turn(&mut events, &mut vec![]).await, "two");
+    let asked = remote.net.echoes.asked_for_names.lock().unwrap().clone();
+    assert_eq!(asked, ["tokens race"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

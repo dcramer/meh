@@ -306,10 +306,7 @@ async fn try_with(plan: bool) {
         assert!(tools(asked).to_string().contains(&told()));
     }
     model.asked.lock().unwrap().clear();
-    agents
-        .title(profile, "<asked>\nGo\n</asked>")
-        .await
-        .unwrap();
+    agents.title(profile, "Go").await.unwrap();
     for asked in &*model.asked.lock().unwrap() {
         assert_left_alone(asked, &catalogue);
     }

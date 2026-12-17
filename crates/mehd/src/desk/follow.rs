@@ -10,7 +10,8 @@ use meh_proto::{
     id::ThreadId,
     thread::Summary,
 };
-use tokio::sync::broadcast::error::RecvError;
+use std::collections::HashMap;
+use tokio::{sync::broadcast::error::RecvError, task::JoinHandle};
 
 const TITLE_TRIES: usize = 3;
 
@@ -47,6 +48,7 @@ pub fn news_of(title: &str, end: SubthreadEnd, summary: &str) -> String {
 impl Desk {
     pub async fn follow(self) {
         let mut updates = self.worker().updates();
+        let mut titles: HashMap<ThreadId, JoinHandle<()>> = HashMap::new();
         loop {
             match updates.recv().await {
                 Ok(Update::Event {
@@ -65,15 +67,20 @@ impl Desk {
                     if end == TurnEnd::Finished {
                         let desk = self.clone();
                         tokio::spawn(async move {
-                            let titled = desk.write_title(thread).await;
-                            log_error("couldn't write a title", titled);
-                        });
-                        let desk = self.clone();
-                        tokio::spawn(async move {
                             let told = desk.tell_if_checks_still_fail(thread).await;
                             log_error("couldn't say that checks still fail", told);
                         });
                     }
+                }
+                Ok(Update::NeedsTitle { thread }) => {
+                    titles.retain(|_, writing| !writing.is_finished());
+                    titles.entry(thread).or_insert_with(|| {
+                        let desk = self.clone();
+                        tokio::spawn(async move {
+                            let titled = desk.write_title(thread).await;
+                            log_error("couldn't write a title", titled);
+                        })
+                    });
                 }
                 Ok(Update::SignIn { profile, works }) => self.sign_in_changed(profile, works),
                 Ok(_) | Err(RecvError::Lagged(_)) => {}
@@ -138,18 +145,16 @@ impl Desk {
     async fn write_title(&self, thread: ThreadId) -> Result<(), String> {
         let say = |error: WorkerError| error.to_string();
         let worker = self.worker();
-        if worker.local(thread).map_err(say)?.titled
-            || worker.turns(thread).map_err(say)?.len() > TITLE_TRIES
-        {
+        if worker.turns(thread).map_err(say)?.len() >= TITLE_TRIES {
             return Ok(());
         }
-        let exchange = exchange(&worker.after(thread, 0, 200).map_err(say)?);
+        let events = worker.after(thread, 0, 200).map_err(say)?;
+        let Some(asked) = first_asked(&events) else {
+            return Ok(());
+        };
         let profile = worker.summary(thread).map_err(say)?.profile;
-        let title = self.launcher().title(profile, &exchange).await?;
-        match clean(&title) {
-            Some(title) => worker.suggest_title(thread, title).await.map_err(say),
-            None => Err(format!("the model answered {title:?}")),
-        }
+        let title = self.launcher().title(profile, &asked).await?;
+        worker.suggest_title(thread, title).await.map_err(say)
     }
 }
 
@@ -165,31 +170,14 @@ fn text(content: &[Block]) -> impl Iterator<Item = &str> {
     })
 }
 
-fn exchange(events: &[Event]) -> String {
+fn first_asked(events: &[Event]) -> Option<String> {
     const MOST: usize = 2000;
-    let cut = |parts: Vec<&str>| parts.join("\n").chars().take(MOST).collect::<String>();
     let asked = events.iter().find_map(|event| match &event.kind {
-        EventKind::UserMessage { content, .. } => Some(cut(text(content).collect())),
+        EventKind::UserMessage { content, .. } => Some(text(content).collect::<Vec<_>>()),
         _ => None,
-    });
-    let answered = events.iter().rev().find_map(|event| match &event.kind {
-        EventKind::AgentMessage { content, .. } => Some(cut(text(content).collect())),
-        _ => None,
-    });
-    format!(
-        "<asked>\n{}\n</asked>\n<answered>\n{}\n</answered>",
-        asked.unwrap_or_default(),
-        answered.unwrap_or_default()
-    )
-}
-
-fn clean(title: &str) -> Option<String> {
-    let line = title.lines().map(str::trim).find(|line| !line.is_empty())?;
-    let line = line.trim_start_matches("Title:").trim();
-    let line = line
-        .trim_matches(['"', '\'', '*', '`', '#', ' '])
-        .trim_end_matches('.');
-    (!line.is_empty() && line.chars().count() <= 60).then(|| line.to_owned())
+    })?;
+    let asked: String = asked.join("\n").chars().take(MOST).collect();
+    (!asked.trim().is_empty()).then_some(asked)
 }
 
 fn first_line(said: &str) -> Option<String> {
@@ -283,20 +271,6 @@ mod tests {
             [false, false, true, false],
             "a failure can't wait"
         );
-    }
-
-    #[test]
-    fn only_a_title_becomes_the_title() {
-        assert_eq!(
-            clean("\"Fix token refresh race.\"\n").as_deref(),
-            Some("Fix token refresh race")
-        );
-        assert_eq!(
-            clean("Title: Bump sqlx to 0.9").as_deref(),
-            Some("Bump sqlx to 0.9")
-        );
-        assert_eq!(clean("\n\n"), None);
-        assert_eq!(clean(&"I can't tell what this is about. ".repeat(3)), None);
     }
 
     #[test]

@@ -2,6 +2,7 @@ use super::{
     Agent, Capabilities, Host, Output, Reply, SignIn,
     background::{LOOKS_EVERY, Watching},
     claude::{CAPABILITIES, Translator},
+    title,
 };
 use crate::rpc::{self, Incoming, Peer, RpcError};
 use crate::{
@@ -39,6 +40,7 @@ type Routes = Arc<Mutex<HashMap<ThreadId, mpsc::UnboundedSender<Note>>>>;
 
 enum Note {
     Message(Value),
+    Title(String),
     Reached(oneshot::Sender<()>),
     Closed(Option<String>),
 }
@@ -137,19 +139,6 @@ impl Sidecar {
         Ok((account, models.collect()))
     }
 
-    pub async fn ask(
-        &self,
-        claude: &Program,
-        sign_in: &SignIn,
-        prompt: &str,
-    ) -> Result<String, RpcError> {
-        let params = json!({"claude": about(claude), "config_dir": sign_in.home,
-            "as_it_is": sign_in.as_it_is, "on_plan": sign_in.on_plan, "api_key": sign_in.api_key,
-            "prompt": prompt});
-        let reply = self.peer.request("ask", params).await?;
-        Ok(reply.as_str().unwrap_or_default().to_owned())
-    }
-
     pub async fn start(
         &self,
         claude: &Program,
@@ -166,6 +155,7 @@ impl Sidecar {
         let params = json!({
             "claude": about(claude),
             "thread": launch.thread,
+            "title": launch.title,
             "folder": launch.folder,
             "session": fresh,
             "resume": launch.resume,
@@ -229,10 +219,11 @@ async fn route(
                     continue;
                 };
                 let mut routes = routes.lock().unwrap();
-                let note = if method == "closed" {
-                    Note::Closed(params["error"].as_str().map(str::to_owned))
-                } else {
-                    Note::Message(params["message"].take())
+                let text = |key: &str| params[key].as_str().map(str::to_owned);
+                let note = match method.as_str() {
+                    "closed" => Note::Closed(text("error")),
+                    "title" => Note::Title(text("title").unwrap_or_default()),
+                    _ => Note::Message(params["message"].take()),
                 };
                 let ends = matches!(note, Note::Closed(_));
                 if let Some(notes) = routes.get(&thread) {
@@ -321,6 +312,11 @@ async fn pump(
             Note::Message(message) => {
                 for output in translator.lock().unwrap().message(&message, now_ms()) {
                     let _ = outputs.send(output);
+                }
+            }
+            Note::Title(said) => {
+                if let Some(title) = title::read(&said) {
+                    let _ = outputs.send(Output::Title(title));
                 }
             }
             Note::Reached(tell) => {

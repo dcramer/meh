@@ -34,6 +34,7 @@ const site = () => {
 const folders = new Map();
 const heard = new Map();
 const stopped = new Set();
+const unnamed = new Set();
 const left = new Map();
 let made = 0;
 let turns = 0;
@@ -236,12 +237,17 @@ const models = [
 ];
 
 const methods = {
-  start({ thread, folder }) {
+  start({ thread, folder, title }) {
     folders.set(thread, folder);
+    if (!title) unnamed.add(thread);
     return {};
   },
   send({ thread, content }) {
     stopped.delete(thread);
+    if (unnamed.delete(thread)) {
+      const asked = content.map((part) => part.text ?? '').join('\n');
+      send({ method: 'title', params: { thread, title: title(`<asked>\n${asked}\n</asked>`) } });
+    }
     turn(thread, JSON.stringify(content));
     return {};
   },
@@ -261,7 +267,6 @@ const methods = {
     left.get(thread)?.stopped();
     return {};
   },
-  ask: ({ prompt }) => title(prompt),
   inspect: () => ({
     account: existsSync(join(homedir(), '.claude/.credentials.json')) ? { email: 'you@example.com', subscriptionType: 'max' } : {},
     models,

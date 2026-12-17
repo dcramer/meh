@@ -23,6 +23,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     subthreads: true,
     quotas: true,
     inline_apps: true,
+    names_threads: true,
 };
 
 pub struct Translator {

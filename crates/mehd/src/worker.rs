@@ -98,6 +98,9 @@ pub enum Update {
         thread: ThreadId,
         text: String,
     },
+    NeedsTitle {
+        thread: ThreadId,
+    },
     Gone {
         thread: ThreadId,
     },
