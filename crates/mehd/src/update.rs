@@ -406,12 +406,25 @@ impl Updates {
     }
 }
 
+async fn says_its_version(program: &Path) -> io::Result<std::process::Output> {
+    const TRIES: u32 = 20;
+    let mut tries = 1..TRIES;
+    loop {
+        let mut asked = tokio::process::Command::new(program);
+        match asked.arg("--version").output().await {
+            Err(error)
+                if error.kind() == io::ErrorKind::ExecutableFileBusy && tries.next().is_some() =>
+            {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            said => return said,
+        }
+    }
+}
+
 async fn starts(program: &Path, version: Version) -> Result<(), UpdateError> {
     tokio::fs::set_permissions(program, PermissionsExt::from_mode(0o755)).await?;
-    let output = tokio::process::Command::new(program)
-        .arg("--version")
-        .output()
-        .await?;
+    let output = says_its_version(program).await?;
     let said = String::from_utf8_lossy(&output.stdout);
     if output.status.success() && says_it_is(&said, version) {
         return Ok(());
@@ -706,6 +719,22 @@ mod tests {
         worker.take_notice(&ours.notice(8, "98.0.0")).unwrap();
         let said = worker.take_part(0, &bytes).await.unwrap_err();
         assert!(said.contains("withdrawn"), "{said}");
+        std::fs::remove_dir_all(home.0).unwrap();
+    }
+
+    #[tokio::test]
+    #[cfg(target_os = "linux")]
+    async fn a_program_thats_still_being_closed_is_tried_again() {
+        let home = new_home();
+        let program = home.0.join("new");
+        std::fs::write(&program, "#!/bin/sh\necho mehd 99.0.0\n").unwrap();
+        let open = std::fs::OpenOptions::new().append(true).open(&program);
+        let closes = async {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            drop(open);
+        };
+        let (started, ()) = tokio::join!(starts(&program, version("99.0.0")), closes);
+        started.unwrap();
         std::fs::remove_dir_all(home.0).unwrap();
     }
 

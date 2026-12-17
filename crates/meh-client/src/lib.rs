@@ -20,6 +20,30 @@ pub mod usage;
 pub mod words;
 pub mod wsl;
 
+#[cfg(all(test, unix))]
+mod pretend {
+    use std::{
+        io::Write as _,
+        path::Path,
+        process::{Command, Stdio},
+    };
+
+    pub fn program(at: &Path, text: &str) {
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        let never_open_here = "cat > \"$0\" && chmod 755 \"$0\"";
+        let mut writing = Command::new("sh")
+            .args(["-c", never_open_here])
+            .arg(at)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = writing.stdin.take().unwrap();
+        input.write_all(text.as_bytes()).unwrap();
+        drop(input);
+        assert!(writing.wait().unwrap().success());
+    }
+}
+
 use meh_link::api::{Index, News};
 use meh_proto::id::{ProjectId, ThreadId};
 use std::time::{SystemTime, UNIX_EPOCH};

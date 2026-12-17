@@ -358,7 +358,6 @@ fn swap_bundle(from: &Path, to: &Path) -> io::Result<()> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     struct Scratch(PathBuf);
 
@@ -373,9 +372,7 @@ mod tests {
 
         fn program(&self, at: &str, says: &str) {
             let at = self.0.join(at);
-            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
-            std::fs::write(&at, format!("#!/bin/sh\necho {says}\n")).unwrap();
-            std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::pretend::program(&at, &format!("#!/bin/sh\necho {says}\n"));
         }
 
         fn archive(&self) -> PathBuf {

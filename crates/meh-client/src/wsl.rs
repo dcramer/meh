@@ -229,10 +229,7 @@ mod tests {
 
     #[cfg(unix)]
     fn write_program(at: &std::path::Path, does: &str) {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
-        std::fs::write(at, format!("#!/bin/sh\n{does}\n")).unwrap();
-        std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::pretend::program(at, &format!("#!/bin/sh\n{does}\n"));
     }
 
     #[cfg(unix)]

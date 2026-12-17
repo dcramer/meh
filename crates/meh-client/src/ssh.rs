@@ -579,9 +579,7 @@ esac
 
         fn program(&self, at: &str, text: &str) -> PathBuf {
             let at = self.0.join(at);
-            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
-            std::fs::write(&at, text).unwrap();
-            std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::pretend::program(&at, text);
             at
         }
 
