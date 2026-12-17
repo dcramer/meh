@@ -46,7 +46,7 @@
   --part: #f3f2ef;
   --edge: #aeaca5;
   --needs-you: #b87503;
-  --running: #1b7a99;
+  --news: #1b7a99;
   --failed: #c4412a;
 }
 @media screen {
@@ -77,7 +77,7 @@
     --part: #27282d;
     --edge: #64666e;
     --needs-you: #f0b341;
-    --running: #7cc4dc;
+    --news: #7cc4dc;
     --failed: #ef7b62;
   }
 }

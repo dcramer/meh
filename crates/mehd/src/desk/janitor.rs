@@ -28,7 +28,7 @@ fn due(
         summary.mark(),
         Mark::Running | Mark::NeedsYou | Mark::Paused | Mark::Waiting
     );
-    let wanted = summary.pinned || summary.restored;
+    let wanted = summary.pinned || summary.restored || summary.unread.is_some();
     if summary.archived.is_some() || wanted || busy || summary.parent.is_some() {
         return None;
     }
@@ -322,6 +322,14 @@ mod tests {
             due(&thread(Some(PrState::Merged)), &off, 1000 * HOUR, || true),
             None
         );
+    }
+
+    #[test]
+    fn what_you_havent_read_stays() {
+        let mut unread = thread(None);
+        unread.unread = Some(1);
+        let at = due(&unread, &Archiving::default(), 1000 * HOUR, || true);
+        assert_eq!(at, None);
     }
 
     #[test]

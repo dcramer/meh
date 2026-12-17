@@ -832,6 +832,8 @@ impl Desk {
             ThreadCommand::Rename { title } => worker.rename(thread, title).await,
             ThreadCommand::DontResume => worker.dont_resume(thread).await,
             ThreadCommand::Pin { pinned } => worker.pin(thread, pinned).await,
+            ThreadCommand::Read { upto } => worker.read(thread, upto).await,
+            ThreadCommand::Unread => worker.unread(thread).await,
             ThreadCommand::Archive => self.archive(thread, Archived::ByHand).await,
             ThreadCommand::Restore => worker.restore(thread).await,
             ThreadCommand::Keep => self.keep(thread),

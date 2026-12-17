@@ -401,6 +401,10 @@ pub enum ThreadCommand {
     Pin {
         pinned: bool,
     },
+    Read {
+        upto: u64,
+    },
+    Unread,
     Archive,
     Restore,
     Keep,

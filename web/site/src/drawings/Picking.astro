@@ -17,7 +17,7 @@ const workers = [
     {workers.map(([name, passed, text, picked]) => (
       <li class:list={[picked && "picked"]}>
         <b>{name}</b>
-        <span class="marks" aria-hidden="true">{checks.map((_, at) => <span>{at < passed ? <Mark is="done" /> : at === passed && <Mark is="failed" />}</span>)}</span>
+        <span class="marks" aria-hidden="true">{checks.map((_, at) => <span>{at < passed ? <Mark is="yes" /> : at === passed && <Mark is="no" />}</span>)}</span>
         <span>{text}</span>
       </li>
     ))}

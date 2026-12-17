@@ -1,5 +1,6 @@
 use crate::{look, tunnel::Tunnels, updates::AppUpdates};
 use gpui_kit::*;
+use meh_client::sidebar::State;
 use meh_client::{
     devices,
     link::{Asked, Link, Network, Told},
@@ -428,6 +429,16 @@ impl Hub {
         if let Some(asked) = self.link.as_ref().map(|link| link.change(ops)) {
             self.report(asked, cx);
         }
+    }
+
+    pub fn read(&mut self, thread: ThreadId, cx: &mut Context<Self>) -> Option<State> {
+        let link = self.link.as_ref()?;
+        let summary = &mut self.index.threads.get_mut(&thread)?.summary;
+        let was = State::of(summary);
+        let upto = summary.unread.take()?;
+        drop(link.tell_thread(thread, ThreadCommand::Read { upto }));
+        cx.notify();
+        Some(was)
     }
 
     pub fn tell(&mut self, thread: ThreadId, command: ThreadCommand, cx: &mut Context<Self>) {

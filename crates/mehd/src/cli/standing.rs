@@ -45,15 +45,16 @@ pub async fn show(out: Out) -> Result<()> {
         .iter()
         .filter(|it| it.summary().archived.is_none())
         .collect();
-    let with = |marks: &[Mark]| {
-        let its = open.iter().filter(|it| marks.contains(&mark(it.summary())));
+    let with = |fits: &dyn Fn(&Summary) -> bool| {
+        let its = open.iter().filter(|it| fits(it.summary()));
         let mut its: Vec<&Named> = its.copied().collect();
         its.sort_by_key(|it| it.summary().waiting_since_ms.unwrap_or_default());
         its
     };
-    let needs_you = with(&[Mark::NeedsYou, Mark::Failed]);
-    let running = with(&[Mark::Running]);
-    let waiting = with(&[Mark::Waiting, Mark::Paused]);
+    let needs_you = with(&|it| mark(it) == Mark::NeedsYou);
+    let unread = with(&Summary::is_unread);
+    let running = with(&|it| mark(it) == Mark::Running);
+    let waiting = with(&|it| matches!(mark(it), Mark::Waiting | Mark::Paused));
 
     let choices = all_at_once(&reach, &needs_you, has_choices).await;
     let turns = all_at_once(&reach, &running, turn).await;
@@ -72,6 +73,19 @@ pub async fn show(out: Out) -> Result<()> {
                 next_step(it.summary(), &name(it), has_choices)
             ));
         }
+    }
+    if !unread.is_empty() {
+        out.say("\nUnread");
+        let rows = unread.iter().map(|it| {
+            let summary = it.summary();
+            let age = words::span(now.saturating_sub(summary.last_active_ms));
+            let how = match mark(summary) {
+                Mark::Failed => "failed",
+                _ => "finished",
+            };
+            vec![name(it), it.project.clone(), format!("{how} {age} ago")]
+        });
+        out.list(&rows.collect::<Vec<_>>());
     }
     if !running.is_empty() {
         out.say("\nRunning");
@@ -102,7 +116,10 @@ pub async fn show(out: Out) -> Result<()> {
         });
         out.list(&rows.collect::<Vec<_>>());
     }
-    if needs_you.is_empty() && running.is_empty() && waiting.is_empty() {
+    if [&needs_you, &unread, &running, &waiting]
+        .iter()
+        .all(|its| its.is_empty())
+    {
         out.say("\nNothing needs you, and nothing is running.");
     }
     let wrong = wrong(&reach, now);
@@ -114,7 +131,7 @@ pub async fn show(out: Out) -> Result<()> {
     out.data(&json!({
         "version": VERSION, "set_up": true,
         "gateway": reach.device_name(reach.gateway()),
-        "needs_you": json(&needs_you), "running": json(&running), "waiting": json(&waiting),
+        "needs_you": json(&needs_you), "unread": json(&unread), "running": json(&running), "waiting": json(&waiting),
         "problems": wrong,
     }));
     Ok(())
@@ -153,10 +170,8 @@ fn need(thread: &Named, name: String, now: u64) -> Vec<String> {
     let age = words::span(now.saturating_sub(since));
     let what = if let Some(sign_in) = &summary.sign_in {
         sign_in.clone()
-    } else if summary.question.is_some() {
-        format!("asked {age} ago")
     } else {
-        format!("failed {age} ago")
+        format!("asked {age} ago")
     };
     vec![format!("● {name}"), thread.project.clone(), what]
 }

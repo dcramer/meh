@@ -24,6 +24,44 @@ impl Group {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum State {
+    NeedsYou,
+    Failed,
+    Unread,
+    Working,
+    Later,
+    Quiet,
+}
+
+impl State {
+    pub fn of(summary: &Summary) -> Self {
+        match summary.mark() {
+            Mark::NeedsYou => Self::NeedsYou,
+            Mark::Running => Self::Working,
+            Mark::Paused | Mark::Waiting => Self::Later,
+            Mark::Failed | Mark::Done | Mark::Idle if summary.due => Self::Later,
+            Mark::Failed if summary.is_unread() => Self::Failed,
+            _ if summary.is_unread() => Self::Unread,
+            Mark::Failed | Mark::Done | Mark::Idle => Self::Quiet,
+        }
+    }
+
+    pub fn is_for_you(self) -> bool {
+        matches!(self, Self::NeedsYou | Self::Failed | Self::Unread)
+    }
+
+    fn urgency(self) -> Option<u8> {
+        match self {
+            Self::NeedsYou => Some(0),
+            Self::Failed => Some(1),
+            Self::Unread => Some(2),
+            Self::Working => Some(3),
+            Self::Later | Self::Quiet => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Section {
     pub group: Group,
@@ -36,7 +74,8 @@ pub struct Section {
 pub struct Row {
     pub thread: ThreadId,
     pub title: String,
-    pub mark: Mark,
+    pub state: State,
+    pub says: &'static str,
     pub subthread: bool,
     pub project: Option<String>,
     pub detail: String,
@@ -62,6 +101,7 @@ pub struct Showing {
     pub open: Option<ThreadId>,
     pub unfolded: BTreeSet<ThreadId>,
     pub folded: BTreeSet<ProjectId>,
+    pub held: Option<(ThreadId, State)>,
 }
 
 pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
@@ -82,6 +122,9 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
         let family = below.iter().chain([&top]).map(|id| &index.threads[id]);
         let open = family.filter(|listed| listed.summary.archived.is_none());
         let most = open.filter_map(|listed| urgency(&listed.summary)).min();
+        let held = showing.held.filter(|(thread, _)| *thread == top);
+        let held = held.and_then(|(_, state)| Some((state.urgency()?, 0)));
+        let most = most.into_iter().chain(held).min();
         let threads = by_project.entry(listed.project).or_default();
         threads.push((most, top));
     }
@@ -133,12 +176,12 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
 type Urgency = (u8, u64);
 
 fn urgency(summary: &Summary) -> Option<Urgency> {
-    match summary.mark() {
-        Mark::NeedsYou => Some((0, summary.waiting_since_ms.unwrap_or_default())),
-        Mark::Failed => Some((1, 0)),
-        Mark::Running => Some((2, 0)),
-        Mark::Done | Mark::Paused | Mark::Waiting | Mark::Idle => None,
-    }
+    let state = State::of(summary);
+    let since = match state {
+        State::NeedsYou => summary.waiting_since_ms.unwrap_or_default(),
+        _ => 0,
+    };
+    Some((state.urgency()?, since))
 }
 
 fn in_background(index: &Index, listed: &Listed) -> Option<InBackground> {
@@ -173,8 +216,8 @@ fn families(index: &Index) -> BTreeMap<ThreadId, Vec<ThreadId>> {
 fn family_rows(index: &Index, showing: &Showing, top: ThreadId, below: &[ThreadId]) -> Vec<Row> {
     let unfolded = showing.unfolded.contains(&top);
     let is_going = |id: &ThreadId| {
-        let mark = index.threads[id].summary.mark();
-        let finished = matches!(mark, Mark::Idle | Mark::Done);
+        let summary = &index.threads[id].summary;
+        let finished = State::of(summary) == State::Quiet && summary.mark() != Mark::Failed;
         unfolded || !finished || showing.open == Some(*id)
     };
     let shown: Vec<_> = below.iter().copied().filter(is_going).collect();
@@ -192,13 +235,30 @@ fn row(index: &Index, thread: ThreadId, subthread: bool) -> Row {
     Row {
         thread,
         title: summary.title.clone(),
-        mark: summary.mark(),
+        state: State::of(summary),
+        says: says(summary),
         subthread,
         project: None,
         detail: detail(index, listed),
         background: in_background(index, listed),
         folded: 0,
         unfolded: false,
+    }
+}
+
+fn says(summary: &Summary) -> &'static str {
+    match summary.mark() {
+        Mark::NeedsYou => "needs you",
+        Mark::Running if summary.running => "running",
+        Mark::Running => "running in the background",
+        Mark::Paused => "paused",
+        Mark::Failed | Mark::Done | Mark::Idle if summary.due => "about to start",
+        Mark::Failed if summary.is_unread() => "failed, unread",
+        Mark::Failed => "failed",
+        Mark::Waiting => "waiting",
+        _ if summary.is_unread() => "unread",
+        Mark::Done => "merged",
+        Mark::Idle => "",
     }
 }
 
@@ -252,6 +312,17 @@ pub fn waiting(index: &Index) -> Vec<ThreadId> {
         .collect();
     waiting.sort();
     waiting.into_iter().map(|(_, id)| id).collect()
+}
+
+pub fn unread(index: &Index) -> Vec<ThreadId> {
+    let is_unread = |summary: &Summary| summary.archived.is_none() && summary.is_unread();
+    let threads = index.threads.iter();
+    let mut unread: Vec<_> = threads
+        .filter(|(_, listed)| is_unread(&listed.summary))
+        .map(|(&id, listed)| (listed.summary.last_active_ms, id))
+        .collect();
+    unread.sort();
+    unread.into_iter().map(|(_, id)| id).collect()
 }
 
 pub fn need_you(index: &Index, besides: Option<ThreadId>) -> Option<String> {
@@ -521,6 +592,7 @@ pub(crate) mod tests {
             said: None,
             step: None,
             background: vec![],
+            unread: None,
         }
     }
 
@@ -779,7 +851,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn in_a_project_what_needs_you_is_first_then_what_failed_then_what_runs() {
+    fn in_a_project_whats_for_you_is_first_and_then_what_runs() {
         let mut bench = Bench::new();
         let other = bench.another_project("web-app");
         let ask = |at| {
@@ -799,10 +871,13 @@ pub(crate) mod tests {
         bench.thread("Talking", |s| {
             s.running = true;
         });
+        bench.thread("Answered", |s| s.unread = Some(2));
         bench.thread("Red", |s| {
             let checks = Checks::Failing;
             s.pr = Some(PullRequest { checks, ..pr(91) });
+            s.unread = Some(2);
         });
+        bench.thread("Seen", |s| s.failed = true);
         let elsewhere = bench.thread("Elsewhere", ask(5));
         bench.index.threads.get_mut(&elsewhere).unwrap().project = other;
         bench.thread("Quiet", |_| {});
@@ -816,9 +891,11 @@ pub(crate) mod tests {
                 "  Early",
                 "  Late",
                 "  Red #91",
+                "  Answered",
                 "  Talking",
                 "  Testing",
                 "  Quiet",
+                "  Seen",
                 "web-app",
                 "  Elsewhere",
             ]
@@ -864,6 +941,51 @@ pub(crate) mod tests {
             lines(&sections(&bench.index, &Showing::default())),
             ["api-server", "  Top", "    Child", "  Other"]
         );
+    }
+
+    #[test]
+    fn what_you_read_keeps_its_place_until_you_leave() {
+        let mut bench = Bench::new();
+        bench.thread("Working", |s| s.running = true);
+        let read = bench.thread("Read", |_| {});
+        let mut showing = Showing {
+            open: Some(read),
+            held: Some((read, State::Unread)),
+            ..Showing::default()
+        };
+        let titles = |showing: &Showing| lines(&sections(&bench.index, showing));
+        assert_eq!(titles(&showing), ["api-server", "  Read", "  Working"]);
+        showing.held = None;
+        assert_eq!(titles(&showing), ["api-server", "  Working", "  Read"]);
+    }
+
+    #[test]
+    fn a_mark_says_whose_turn_it_is() {
+        let state = |change: fn(&mut Summary)| {
+            let mut summary = summary("t");
+            change(&mut summary);
+            State::of(&summary)
+        };
+        let unread = |s: &mut Summary| s.unread = Some(1);
+        assert_eq!(state(|_| {}), State::Quiet);
+        assert_eq!(state(unread), State::Unread);
+        assert_eq!(state(|s| s.failed = true), State::Quiet, "you know");
+        let failed = |s: &mut Summary| (s.failed, s.unread) = (true, Some(1));
+        assert_eq!(state(failed), State::Failed);
+        let goes_on = |s: &mut Summary| (s.running, s.unread) = (true, Some(1));
+        assert_eq!(state(goes_on), State::Working, "there's more to come");
+        assert_eq!(state(|s| s.paused_until_ms = Some(1)), State::Later);
+        assert_eq!(state(|s| s.due = true), State::Later);
+    }
+
+    #[test]
+    fn a_subthread_that_hasnt_started_isnt_finished() {
+        let mut bench = Bench::new();
+        let top = bench.thread("Top", |_| {});
+        bench.thread("Child", |s| (s.parent, s.due) = (Some(top), true));
+        let sections = sections(&bench.index, &Showing::default());
+        assert_eq!(lines(&sections), ["api-server", "  Top", "    Child"]);
+        assert_eq!(sections[0].rows[0].folded, 0);
     }
 
     #[test]

@@ -15,17 +15,16 @@ There's no brand colour in the app. If you see amber, something needs you.
 
 <Colours />
 
-The mark has the colour, not the words. Only a pull request's card colours its status, as GitHub does. Each mark has its own shape too, so nothing depends on colour alone:
+The mark has the colour, not the words. Only a pull request's card colours its status, as GitHub does. A filled mark is
+yours, and an outline is the agent's:
 
 | | | |
 | --- | --- | --- |
-| <Mark is="needs-you" /> | **Needs you** | The only one that should catch your eye |
-| <Mark is="running" /> | **Running** | Turns slowly |
-| <Mark is="background" /> | **In the background** | Stays still. The time beside it counts |
-| <Mark is="failed" /> | **Failed** | |
-| <Mark is="waiting" /> | **Waiting** | Grey, because you don't have to do anything |
-| <Mark is="paused" /> | **Paused** | Grey, for the same reason |
-| <Mark is="done" /> | **Done** | |
+| <Mark is="needs-you" /> | **Needs you** | An agent is stuck without you |
+| <Mark is="failed" /> | **Failed** | It stopped, and you haven't looked yet |
+| <Mark is="unread" /> | **Unread** | It finished, and you haven't read it yet |
+| <Mark is="running" /> | **Working** | Grey and still, because you don't have to do anything |
+| <Mark is="later" /> | **Goes on later** | The same, but not right now |
 | | **Nothing** | Most threads, most of the time |
 
 ## Type and space do the rest
