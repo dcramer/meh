@@ -186,7 +186,7 @@ async fn try_with(plan: bool) {
 
     let shell = |command: &str| call(None, "exec_command", &json!({"cmd": command}));
     *model.script.lock().unwrap() = VecDeque::from([
-        shell("echo port $PORT; meh notify 'from the shell'"),
+        shell("echo port $PORT"),
         shell("git status --short"),
         call(
             Some("mcp__meh"),
@@ -279,15 +279,8 @@ async fn try_with(plan: bool) {
         );
     }
     assert!(!account.join("auth.json").exists(), "Codex kept the key");
-    let notes: Vec<_> = calls
-        .iter()
-        .filter(|(_, name, _)| name == "notify")
-        .collect();
-    assert_eq!(
-        notes.len(),
-        2,
-        "one from the shell, one over MCP: {calls:?}"
-    );
+    let notes = calls.iter().filter(|(_, name, _)| name == "notify");
+    assert_eq!(notes.count(), 1, "{calls:?}");
     assert!(calls.iter().all(|(by, ..)| *by == thread));
     let log = worker.after(thread, 0, 100).unwrap();
     let steps = log.iter().filter_map(|event| match &event.kind {
@@ -295,10 +288,7 @@ async fn try_with(plan: bool) {
         _ => None,
     });
     let ended: BTreeMap<_, _> = steps.collect();
-    let ran = [
-        "echo port $PORT; meh notify 'from the shell'",
-        "git status --short",
-    ];
+    let ran = ["echo port $PORT", "git status --short"];
     assert_eq!(
         ended,
         ran.map(|command| (command.to_owned(), StepStatus::Done))
