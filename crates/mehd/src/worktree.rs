@@ -29,12 +29,6 @@ pub struct Unsaved {
     pub unpushed: u32,
 }
 
-impl Unsaved {
-    pub fn is_empty(self) -> bool {
-        self == Self::default()
-    }
-}
-
 pub const DEVICES: &str = "devices";
 const MOST_PACKED: usize = 32 * 1024 * 1024;
 
@@ -698,7 +692,7 @@ mod tests {
     fn knows_what_would_be_lost() {
         let repo = Repo::new();
         let tree = repo.thread("Work");
-        assert!(unsaved(&tree).unwrap().is_empty());
+        assert_eq!(unsaved(&tree).unwrap(), Unsaved::default());
         fs::write(tree.path.join("new"), "x").unwrap();
         assert_eq!(
             unsaved(&tree).unwrap(),
@@ -716,7 +710,7 @@ mod tests {
             }
         );
         git(&tree.path, ["push", "--quiet", "origin", "HEAD"]).unwrap();
-        assert!(unsaved(&tree).unwrap().is_empty());
+        assert_eq!(unsaved(&tree).unwrap(), Unsaved::default());
     }
 
     #[test]
