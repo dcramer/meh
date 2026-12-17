@@ -52,14 +52,31 @@ test("the work before a question folds, and what the agent said about it stays a
   assert.deepEqual(shown(turn).map((item) => item.key), ["a", "m", "q"]);
   assert.deepEqual(is(work(turn)), ["said", "steps"]);
   const later = turnsOf(...before, answer, step("2", "read", "b"), said("n")).last!;
-  assert.deepEqual(stretches(later).map(({ settled }) => settled), [true, false]);
-  assert.deepEqual(is(shown(later)), ["message", "said", "question", "steps", "said"]);
+  assert.deepEqual(stretches(later).map(({ settled }) => settled), [true, true, false]);
+  assert.deepEqual(is(shown(later)), ["message", "said", "question", "message", "steps", "said"]);
+});
+
+test("your answer is a message of yours, after all the agent said before you gave it", () => {
+  const going: EventKind[] = [you("a"), started, said("m", "It subtracts."), asked, said("n", "I'd go with A."), finished];
+  const waits = turnsOf(...going);
+  assert.deepEqual(shown(waits.last!).map((item) => item.key), ["a", "m", "q", "n"]);
+  const { all } = turnsOf(...going, answer, started, step("1", "read", "a"), said("o"), finished);
+  assert.deepEqual(all.map((turn) => shown(turn).map((item) => item.key)), [["a", "m", "q", "n"], ["answer q", "o"]]);
+  const { from, content, answers } = lead(all[1]!)[0] as ItemOf<"message">;
+  assert.deepEqual([from, content[0]!.block], ["you", { type: "text", text: "A" }]);
+  assert.deepEqual([answers?.question, answers?.device], ["Which?", "phone"]);
+});
+
+test("a turn that went on after your answer is still working", () => {
+  const turn = turnsOf(you("a"), started, step("1", "read", "a"), asked, answer).last!;
+  assert.deepEqual(stretches(turn).map(({ settled }) => settled), [true, true, false]);
+  assert.notEqual(turn.workingSince, null);
 });
 
 test("each stretch of work has its own time and steps", () => {
   const turn = turnsOf(you("a"), started, step("1", "read", "a"), step("2", "read", "b"), asked, answer, step("3", "read", "c"), said("m"), finished).last!;
-  assert.deepEqual(stretches(turn).map(({ workedMs, steps }) => [workedMs / MINUTE, steps]), [[3, 2], [3, 1]]);
-  assert.equal(new Set(stretches(turn).map(({ key }) => key)).size, 2);
+  assert.deepEqual(stretches(turn).map(({ workedMs, steps }) => [workedMs / MINUTE, steps]), [[3, 2], [0, 0], [3, 1]]);
+  assert.equal(new Set(stretches(turn).map(({ key }) => key)).size, 3);
 });
 
 test("a turn with nothing but an answer has no work to show", () => {
@@ -128,7 +145,7 @@ test("what you need is never in the work: questions, failures, news to act on, m
     { kind: "subthread_started", thread: "t", title: "T" }, { kind: "shown", content: [file], by: "show" }, news("Checks failed."),
     note("Something to know."), said("m"), failed,
   ).last!;
-  assert.deepEqual(is(shown(turn)), ["message", "gallery", "question", "message", "subthread", "pr", "note", "said", "card", "failed"]);
+  assert.deepEqual(is(shown(turn)), ["message", "gallery", "question", "message", "message", "subthread", "pr", "note", "said", "card", "failed"]);
 });
 
 test("a message for a busy agent waits outside of the conversation until it's taken", () => {
@@ -211,7 +228,7 @@ test("a question nobody can answer any more isn't left open", () => {
   const last = (...events: EventKind[]) => {
     const turns = turnsOf(started, asked, ...events);
     assert.equal(turns.question, null);
-    return only(turns.all.flatMap((turn) => turn.items), "question").answer;
+    return only(turns.all.flatMap((turn) => turn.items), "question").state;
   };
   assert.equal(last(interrupted), "dropped");
   assert.equal(last(finished, you("m"), started), "dropped");
@@ -221,7 +238,7 @@ test("a question nobody can answer any more isn't left open", () => {
 test("a question asked just before finishing stays open", () => {
   assert.equal(turnsOf(started, asked).question?.item.id, "q");
   assert.equal(turnsOf(started, asked, finished).question?.item.id, "q");
-  assert.deepEqual(only(items(started, asked, finished, answer, started), "question").answer, { text: "A", device: "phone", at: 3 * MINUTE });
+  assert.equal(only(items(started, asked, finished, answer, started), "question").state, "answered");
 });
 
 test("the time you take to answer isn't time it worked", () => {

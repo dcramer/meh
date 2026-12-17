@@ -1,31 +1,8 @@
-import { el, setIcon } from "./dom.ts";
-import { type ItemView, type ViewContext, drawParts } from "./item-view.ts";
-import type { Item, ItemOf } from "./items.ts";
+import { el } from "./dom.ts";
+import type { ItemOf } from "./items.ts";
 import { MarkdownView, type Send, drawSaid } from "./markdown-view.ts";
 import type { Id } from "./proto.ts";
 import { looksSecret } from "./secret.ts";
-import * as words from "./words.ts";
-
-export class AnsweredView implements ItemView {
-  readonly el: HTMLElement;
-  #context: ViewContext;
-
-  constructor(item: ItemOf<"question">, context: ViewContext) {
-    this.#context = context;
-    this.el = el("div", { class: "entry line", key: item.key });
-    this.update(item);
-  }
-
-  update(item: Item) {
-    const asked = item as ItemOf<"question">;
-    const { answer } = asked;
-    if (answer === "open") return;
-    const { agent, names, send } = this.#context;
-    const mark = el("span", { class: "mark" });
-    setIcon(mark, answer !== "dropped" ? "done" : "note");
-    this.el.replaceChildren(mark, el("div", {}, ...drawParts(words.answered({ ...asked, answer }, agent, names, Date.now()), send)));
-  }
-}
 
 const ANSWER_MS = 10_000;
 

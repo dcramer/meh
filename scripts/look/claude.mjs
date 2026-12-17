@@ -164,6 +164,7 @@ async function turn(thread, words) {
     await step('Bash', { command: 'python3 -m unittest' }, 'FAILED (failures=1)', what === 'slow' ? 600_000 : 1000);
     await say('`add` subtracts. I can fix it in place or write it again.');
     await tool('ask_user', { question: 'Should I fix `add` in place?', choices: ['Fix it in place', 'Write it again'], pick: 0 });
+    await say("I'd fix it in place, since only one character is wrong. Nothing has changed yet.");
     end();
   } catch (cause) {
     if (cause !== 'stopped') throw cause;

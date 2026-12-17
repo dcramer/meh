@@ -2,9 +2,10 @@ import { drawCard } from "./cards.ts";
 import { el } from "./dom.ts";
 import { Tiles } from "./gallery.ts";
 import { type ItemView, type ViewContext, row } from "./item-view.ts";
-import { type Item, type ItemOf, type Placed, isPicture } from "./items.ts";
-import { MarkdownView, copyButton } from "./markdown-view.ts";
+import { type Item, type ItemOf, type Placed, answersOf, isPicture } from "./items.ts";
+import { MarkdownView, copyButton, drawSaid } from "./markdown-view.ts";
 import { clock, fully } from "./time.ts";
+import { asks } from "./words.ts";
 
 const LINES_BEFORE_CUT = 12;
 
@@ -23,7 +24,8 @@ export class MessageView implements ItemView {
     this.#context = context;
     this.#key = item.key;
     this.#yours = item.is === "message";
-    this.el = row(item, ...from(item), this.#words);
+    const answers = answersOf(item);
+    this.el = row(item, ...from(item), answers !== null && this.#asked(answers.question), this.#words);
     this.el.classList.add(item.is === "message" ? "you" : "agent");
     this.el.firstElementChild!.append(copyButton(context.send, () => this.#said, "Copy message"));
     this.update(item);
@@ -43,7 +45,8 @@ export class MessageView implements ItemView {
       view.update(text, what.is === "said" && what.live);
     });
     const when = this.el.querySelector("time")!;
-    when.textContent = clock(what.at);
+    const device = this.#context.names.devices[answersOf(item)?.device ?? ""];
+    when.textContent = device ? `${clock(what.at)}, from ${device}` : clock(what.at);
     when.title = fully(what.at);
     this.#attach(content.filter(({ block }) => block.type !== "text"));
   }
@@ -80,6 +83,30 @@ export class MessageView implements ItemView {
     });
     const width = Math.ceil(Math.max(...rights, left) - left) + room;
     if (width < what.clientWidth) what.style.width = `${width}px`;
+  }
+
+  #asked(question: string): HTMLElement {
+    const { opened, keep, send } = this.#context;
+    const key = `question ${this.#key}`;
+    const short = asks(question);
+    const node = el("blockquote", { class: "asked" });
+    const showAll = () => {
+      const whole = new MarkdownView(send);
+      whole.update(question);
+      node.replaceChildren(whole.el);
+    };
+    if (opened.has(key)) showAll();
+    else {
+      const more = el("button", { class: "link", onclick: () => {
+        keep(node, () => {
+          opened.add(key);
+          showAll();
+          this.fit();
+        });
+      } }, "Show all");
+      node.append(el("p", {}, ...drawSaid(short, send), ...(short.length < question.trim().length ? [" ", more] : [])));
+    }
+    return node;
   }
 
   #cut() {
