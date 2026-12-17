@@ -27,6 +27,7 @@ declare global {
 }
 
 const ASK_AGAIN_MS = 3000;
+const MINUTES_CHANGE_MS = 10_000;
 
 let token: string | null = null;
 let thread: Id | null = null;
@@ -239,12 +240,12 @@ function keepTime() {
   clearTimeout(ticking);
   const { last } = turns;
   const since = (last?.state === "running" ? last.workingSince : null) ?? turns.background[0]?.since ?? null;
-  if (document.hidden || since === null) return;
+  if (document.hidden || (since === null && !turns.hasRunningSubthread)) return;
   ticking = setTimeout(() => {
     tick();
     tellState();
     keepTime();
-  }, 1000 - ((Date.now() - since) % 1000));
+  }, since === null ? MINUTES_CHANGE_MS : 1000 - ((Date.now() - since) % 1000));
 }
 function tick() {
   conversation.tick(Date.now());

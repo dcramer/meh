@@ -1,5 +1,5 @@
 import type { Names } from "./bridge.ts";
-import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Turn, elapsed, isRunning } from "./items.ts";
+import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Subthread, type Turn, elapsed, hasEnded, isRunning } from "./items.ts";
 import type { Action, ModelChoice, PlanItem, PullRequest, Step, Summary, Wait } from "./proto.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
 
@@ -65,8 +65,13 @@ export function worked({ items, workedMs, steps }: Stretch): string {
 
 export type Made = { said: Part[]; opens: "changes" | "pr" | "subthread"; about: string; verb?: string };
 
+export function folded(turn: Turn): Subthread[] {
+  const groups = turn.items.slice(turn.leadCount).flatMap((item) => (item.is === "subthreads" ? [item.threads] : []));
+  return [...new Set(groups.filter((threads) => threads.every(hasEnded)).flat())];
+}
+
 export function made(turn: Turn): Made[] {
-  const subthreads = turn.items.filter((item) => item.is === "subthread");
+  const subthreads = folded(turn);
   const files = [...turn.files.entries()].filter(([, { added, removed }]) => added || removed);
   const { card, passedPrOn } = turn;
   const pr = card ? null : turn.pr;
@@ -92,6 +97,7 @@ export function repository(url: string): string {
 export function nothingForYou(turn: Turn): string {
   const news = turn.items.slice(0, turn.leadCount).findLast((item) => item.is === "pr" || item.is === "quiet");
   const said = news?.is === "pr" ? news.note || pullRequest(news.pr) : news?.is === "quiet" ? news.text : "";
+  if (!said) return "Nothing needed you.";
   const since = turn.sinceLastMs ?? 0;
   if (since < 60_000) return `${said} Nothing needed you.`;
   const lower = /^[A-Z][a-z]/.test(said) ? said.charAt(0).toLowerCase() + said.slice(1) : said;
@@ -310,6 +316,12 @@ export function waiting(wait: Wait, now: number): string {
 
 export function withoutColours(output: string): string {
   return output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
+}
+
+export function took({ began, ended }: Subthread, now: number): string {
+  const ms = Math.max(0, (ended ?? now) - began);
+  if (ms >= 60_000) return brief(ms);
+  return ended === null ? "" : spent(ms);
 }
 
 const SILENT_MS = 5 * 60_000;

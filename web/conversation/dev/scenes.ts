@@ -96,6 +96,17 @@ function scene(title: string, lines: Line[], now: number, more: Partial<Summary>
   return { thread, summary, events, ...(live && { live }) };
 }
 
+const INSTALLS = { windows: "01JTHREADINSTALLWINDOWS000", linux: "01JTHREADINSTALLLINUX00000", macos: "01JTHREADINSTALLMACOS00000" };
+const handedOut: Line[] = [
+  [12, { kind: "user_message", id: "m1", device: DESK, content: text("Check that 2.5 installs everywhere, and fix what doesn't.") }],
+  [12, { kind: "turn_started" }],
+  [11, { kind: "agent_message", id: "m2", content: text("I'll start a thread on each system, and fix the signing step here.") }],
+  [10, { kind: "subthread_started", thread: INSTALLS.windows, title: "Install on Windows" }],
+  [9.9, { kind: "subthread_started", thread: INSTALLS.linux, title: "Install on Linux" }],
+  [9.8, { kind: "subthread_started", thread: INSTALLS.macos, title: "Install on macOS" }],
+  [8, { kind: "step", id: "s1", action: "edit", subject: ".github/workflows/release.yml", status: "done", files: [{ path: ".github/workflows/release.yml", added: 12, removed: 3 }] }],
+];
+
 export const card: PrCard = {
   number: 482, url: "https://github.com/acme/api-server/pull/482", title: "fix(auth): Refresh each token once", state: "draft",
   size: { files: 4, added: 182, removed: 40 },
@@ -230,6 +241,25 @@ export function scenes(now: number): Record<string, Scene> {
       [0.8, { kind: "step", id: "s4", action: "edit", subject: "src/Settings.tsx", status: "done", files: [{ path: "src/Settings.tsx", added: 190, removed: 136 }] }],
       [0.3, { kind: "step", id: "s5", action: "run", subject: "npm test", status: "running" }],
     ], now, { running: true }),
+
+    handedOut: scene("Release 2.5", [...handedOut,
+      [6, { kind: "subthread_finished", thread: INSTALLS.windows, summary: "Installs and updates. SmartScreen warns once." }],
+      [1, { kind: "step", id: "s2", action: "run", subject: "./dev test", status: "running" }],
+    ], now, { running: true }),
+
+    handedBack: scene("Release 2.5", [...handedOut,
+      [6, { kind: "subthread_finished", thread: INSTALLS.windows, summary: "Installs and updates. SmartScreen warns once." }],
+      [5, { kind: "subthread_finished", thread: INSTALLS.macos, summary: "The build isn't notarized, so macOS won't open it. The release job skips that step when [`APPLE_ID`](.github/workflows/release.yml:88) isn't set." }],
+      [4, { kind: "waiting", id: "w1", for: { what: "threads", threads: [INSTALLS.linux] }, text: "\"Install on Linux\"", until_ms: now + 56 * MINUTE }],
+      [4, { kind: "agent_message", id: "m3", content: text("Windows works, and macOS needs notarizing. Linux is still going.") }],
+      [4, { kind: "turn_finished", outcome: "finished", usage }],
+      [2, { kind: "subthread_finished", thread: INSTALLS.linux, summary: "The .deb installs. The tarball has no updater." }],
+      [2, { kind: "wait_over", id: "w1", end: "happened", note: "\"Install on Linux\" is finished." }],
+      [2, { kind: "turn_started" }],
+      [1.5, { kind: "step", id: "s3", action: "edit", subject: ".github/workflows/release.yml", status: "done", files: [{ path: ".github/workflows/release.yml", added: 2, removed: 9 }] }],
+      [1, { kind: "agent_message", id: "m4", content: text("Linux works from the .deb, so I dropped the tarball from the release.") }],
+      [1, { kind: "turn_finished", outcome: "finished", usage }],
+    ], now),
 
     quiet: scene("Release 2.5", [
       [40, { kind: "user_message", id: "m1", device: DESK, content: text("Open a pull request for 2.5 and keep an eye on its checks.") }],

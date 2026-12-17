@@ -1,0 +1,87 @@
+import { el, icon } from "./dom.ts";
+import { type ItemView, type ViewContext, row } from "./item-view.ts";
+import type { Item, ItemOf, Subthread } from "./items.ts";
+import { drawSaid } from "./markdown-view.ts";
+import type { Id } from "./proto.ts";
+import { took } from "./words.ts";
+
+export class SubthreadsView implements ItemView {
+  readonly el: HTMLElement;
+  #list: SubthreadList;
+
+  constructor(item: ItemOf<"subthreads">, context: ViewContext) {
+    this.#list = new SubthreadList(context);
+    this.el = row(item, this.#list.el);
+    this.update(item);
+  }
+
+  update(item: Item) {
+    this.#list.update((item as ItemOf<"subthreads">).threads);
+  }
+
+  tick(now: number) {
+    this.#list.tick(now);
+  }
+}
+
+export class SubthreadList {
+  readonly el = el("ul", { class: "subthreads", label: "Subthreads" });
+  #context: ViewContext;
+  #rows = new Map<Id, Row>();
+
+  constructor(context: ViewContext) {
+    this.#context = context;
+  }
+
+  update(threads: readonly Subthread[]) {
+    const now = Date.now();
+    for (const thread of threads) {
+      let row = this.#rows.get(thread.thread);
+      if (!row) {
+        row = new Row(thread, this.#context);
+        this.#rows.set(thread.thread, row);
+        this.el.append(row.el);
+      }
+      row.update(now);
+    }
+  }
+
+  tick(now: number) {
+    for (const row of this.#rows.values()) row.tick(now);
+  }
+}
+
+class Row {
+  readonly el: HTMLElement;
+  #thread: Subthread;
+  #context: ViewContext;
+  #mark = el("span", { class: "mark" });
+  #time = el("span", { class: "took" });
+  #said = el("p");
+  #drawn = "";
+
+  constructor(thread: Subthread, context: ViewContext) {
+    this.#thread = thread;
+    this.#context = context;
+    const open = () => context.send({ call: "openPanel", name: "thread", detail: thread.thread });
+    const title = el("button", { class: "title", title: "Open this subthread", onclick: open }, thread.title);
+    this.el = el("li", {}, this.#mark, title, this.#time, icon("opens"), this.#said);
+  }
+
+  update(now: number) {
+    const { ended, said } = this.#thread;
+    const drawn = `${ended === null} ${said}`;
+    if (drawn !== this.#drawn) {
+      this.#drawn = drawn;
+      this.#mark.replaceChildren(ended === null ? icon("running") : icon("done"));
+      this.#said.hidden = !said;
+      this.#said.replaceChildren(...drawSaid(said, this.#context.send));
+    }
+    this.tick(now);
+  }
+
+  tick(now: number) {
+    const time = took(this.#thread, now);
+    if (this.#time.textContent !== time) this.#time.textContent = time;
+  }
+}

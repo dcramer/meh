@@ -57,7 +57,7 @@ export function drawNumbered(said: string, pr: PullRequest, send: Send): Node[] 
 
 const TRY_AGAIN_MS = 10_000;
 
-type Line = "question" | "subthread" | "pause" | "pr" | "model" | "note" | "quiet" | "stopped" | "failed";
+type Line = "question" | "pause" | "pr" | "model" | "note" | "quiet" | "stopped" | "failed";
 
 export class LineView implements ItemView {
   readonly el: HTMLElement;
@@ -83,10 +83,6 @@ export class LineView implements ItemView {
     switch (item.is) {
       case "question":
         return ["note", ...drawParts(words.unanswered(item.question, agent), send)];
-      case "subthread": {
-        const open = el("button", { class: "link", title: "Open this subthread", onclick: () => send({ call: "openPanel", name: "thread", detail: item.thread }) }, item.title);
-        return ["subthread", "Started a subthread, ", open, item.finished ? ". It finished." : ". It's running."];
-      }
       case "pause": {
         const said = words.paused(item, words.profileName(names, profile), now);
         const signIn = el("button", { class: "button", onclick: () => send({ call: "signIn" }) }, "Sign in");

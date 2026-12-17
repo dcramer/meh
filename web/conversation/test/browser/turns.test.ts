@@ -238,12 +238,38 @@ test("the work before a question folds, and what comes after your answer goes un
   assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /2 steps, 1 failed .*How should I handle it\?.* Keep the macros on 0\.8 for now Worked for .*, 1 step .*It builds\. 4 files \+4 −4/);
 });
 
-test("a reply shows at once, and a subthread is one row that opens it", async () => {
+test("a reply shows at once, and a subthread is a card that opens it", async () => {
   const { tab } = await host.open("delegated");
   const turn = await tab.run<string>("return document.querySelector('.turn:last-child').innerText.replace(/\\s+/g, ' ')");
-  assert.match(turn, /one long page[^]*Started a subthread, Phone-size check\. It's running\.[^]*Splitting it into four tabs now\.[^]*Edited Settings\.tsx \+190 −136 Running npm test \d\ds$/);
+  assert.match(turn, /one long page[^]*Phone-size check 1m [^]*Splitting it into four tabs now\.[^]*Edited Settings\.tsx \+190 −136 Running npm test \d\ds$/);
   await tab.run(`${button("Phone-size check")}.click()`);
   assert.deepEqual((await calls(tab)).map((call) => call.call === "openPanel" && call.name), ["thread"]);
+});
+
+test("a card has what each subthread said, and one that ends says so in place", async () => {
+  const { tab, scene } = await host.open("handedOut");
+  const tell = teller(tab, scene);
+  const rows = () => tab.run<string[]>("return [...document.querySelectorAll('.turn:last-child .subthreads li')].map((row) => row.innerText.replace(/\\s+/g, ' '))");
+  const [windows, linux, macos] = await rows();
+  assert.deepEqual([windows, linux], ["Install on Windows 4m Installs and updates. SmartScreen warns once.", "Install on Linux 9m"]);
+  assert.equal(await tab.run("return document.querySelectorAll('.subthreads [aria-label=Running]').length"), 2);
+  await tab.run("window.row = document.querySelectorAll('.subthreads li')[1]");
+  await tell({ kind: "subthread_finished", thread: "01JTHREADINSTALLLINUX00000", summary: "It installs." });
+  assert.deepEqual(await rows(), [windows, "Install on Linux 9m It installs.", macos]);
+  assert.equal(await tab.run("return window.row === document.querySelectorAll('.subthreads li')[1]"), true);
+});
+
+test("finished subthreads fold into a button that lists them, and keeps the keyboard", async () => {
+  const { tab } = await host.open("handedBack");
+  const lists = () => tab.run<number[]>("return [...document.querySelectorAll('.subthreads')].map((list) => list.children.length)");
+  assert.deepEqual(await lists(), [1], "only the result that woke it");
+  await tab.run(`${button("3 subthreads")}.click(); ${frame}`);
+  assert.deepEqual(await lists(), [3, 1]);
+  assert.deepEqual(await calls(tab), []);
+  assert.equal(await tab.run("return document.activeElement.textContent"), "3 subthreads");
+  await tab.run(`${button("Install on macOS")}.click(); document.activeElement.click(); ${frame}`);
+  assert.deepEqual((await calls(tab)).map((call) => call.call === "openPanel" && call.detail), ["01JTHREADINSTALLMACOS00000"]);
+  assert.deepEqual(await lists(), [1]);
 });
 
 test("a turn that had nothing for you is one quiet line, and nobody hears about it", async () => {

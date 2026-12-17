@@ -156,10 +156,23 @@ main { max-width: 700px; margin: 0 auto; padding-top: 4px; padding-bottom: calc(
 :is(.now-line, .background) .act > span:first-child { display: block; min-width: 0; padding-right: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .made { display: flex; flex-wrap: wrap; gap: 8px; font-size: 13px; line-height: 20px; font-variant-numeric: tabular-nums; }
-.made button { display: flex; flex-wrap: wrap; gap: 0 12px; padding: 7px var(--bleed); border-radius: 8px; background: var(--raise); color: var(--quiet); }
-.made button:hover { background: var(--raise-2); }
+.made > button { display: flex; flex-wrap: wrap; gap: 0 12px; padding: 7px var(--bleed); border-radius: 8px; background: var(--raise); color: var(--quiet); }
+.made > button:hover { background: var(--raise-2); }
 .made code { font-size: 12px; }
+:is(.made, .subthreads) .is-opens { align-self: center; margin: 0; }
 .made .verb { color: var(--text); }
+.subthreads { list-style: none; margin-inline: var(--hang, 0px); padding: 4px; border-radius: 8px; background: var(--raise); font-size: 13px; line-height: 20px; color: var(--quiet); }
+.made .subthreads { width: 100%; margin-inline: 0; }
+.subthreads li { position: relative; display: grid; grid-template-columns: var(--mark) minmax(0, 1fr) auto auto; align-items: center; gap: 0 8px; padding: 5px calc(var(--bleed) - 4px); border-radius: 6px; }
+.subthreads li:hover { background: var(--raise-2); }
+.subthreads .mark { display: grid; place-items: center; }
+.subthreads .title { padding: 0; border-radius: 6px; background: none; color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.subthreads .title::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.subthreads .title:focus-visible { outline: none; }
+.subthreads .title:focus-visible::after { outline: 2px solid var(--focus); outline-offset: -2px; }
+.subthreads p { grid-column: 2 / -1; text-wrap: pretty; overflow-wrap: anywhere; }
+.subthreads p .link { position: relative; z-index: 1; }
+.subthreads p code { font-size: 12px; }
 .made .pr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0 10px; width: 100%; }
 .pr > .icon { grid-row: span 2; width: 16px; height: 16px; }
 .pr .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 600; }

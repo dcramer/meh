@@ -67,7 +67,6 @@ export type IconName = keyof typeof ICONS;
 
 const ICONS = {
   steps: ["M4 7h16M4 12h10M4 17h13", 2],
-  subthread: ["M6 4v8a4 4 0 0 0 4 4h8M14 12l4 4-4 4", 2],
   run: ["M5 7l5 5-5 5M12 17h7", 2],
   done: ["M5 12l5 5 9-10", 2.4],
   failed: ["M6 6l12 12M18 6L6 18", 2.6],

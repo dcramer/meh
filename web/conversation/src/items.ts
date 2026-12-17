@@ -4,6 +4,7 @@ import type { Block, CutOff, Id, ModelChoice, PlanItem, PrCard, PullRequest, Ste
 export type Placed = { block: Block; ref: BlockRef };
 export type PlacedStep = Step & { seq: number; began: number | null; took: number | null; cutOff?: boolean };
 export type Answers = { question: string; device: Id; workedMs: number; steps: number };
+export type Subthread = { thread: Id; title: string; began: number; ended: number | null; said: string };
 export type Picture = Placed & { key: string; by: Step | string };
 
 export type Item = { key: string; at: number; rev: number } & (
@@ -15,7 +16,7 @@ export type Item = { key: string; at: number; rev: number } & (
   | { is: "gallery"; pictures: Picture[] }
   | { is: "card"; placed: Placed; by: Step | string }
   | { is: "question"; id: Id; question: string; choices: string[]; pick: number | null; state: "open" | "answered" | "dropped"; workedMs: number; steps: number }
-  | { is: "subthread"; thread: Id; title: string; finished: boolean }
+  | { is: "subthreads"; threads: Subthread[] }
   | { is: "pause"; window: string; until: number; auto: boolean; tries?: boolean; cutOff?: CutOff; signIn?: string; resumed: number | null; over: boolean }
   | { is: "pr"; pr: PullRequest; note: string; seq: number; canAct: boolean }
   | { is: "model"; choice: ModelChoice }
@@ -57,6 +58,8 @@ export function isPicture(block: Block): boolean {
   return block.type === "image" || (block.type === "resource" && /^image\//.test(block.mime));
 }
 
+export const hasEnded = ({ ended }: Subthread) => ended !== null;
+
 export const isRunning = (step: Pick<PlacedStep, "status" | "cutOff">) => step.status === "running" && !step.cutOff;
 
 export function elapsed(turn: Turn, now: number): number {
@@ -97,10 +100,11 @@ export interface Stretch {
   steps: number;
 }
 
+export const isNews = (item: Item) => item.is === "pr" || item.is === "quiet" || item.is === "subthreads";
+
 export function lead({ items, begun, leadCount, quiet }: Turn): Item[] {
   if (!begun) return items;
-  const isNews = (item: Item) => item.is === "pr" || item.is === "quiet";
-  return items.slice(0, leadCount).filter((item) => !quiet || !isNews(item));
+  return items.slice(0, leadCount).filter((item) => !quiet || !isNews(item) || item.is === "subthreads");
 }
 
 export function stretches(turn: Turn): Stretch[] {
@@ -130,7 +134,7 @@ function settle(turn: Turn, items: Item[]): Pick<Stretch, "items" | "work"> {
   const isLast = (item: Item) => item.is === "question" || answersOf(item) !== null || item === turn.end;
   const answer = turn.quiet || items.some((item) => item.is === "reply") ? null : items.findLast((item) => item.is === "said");
   const said = turn.quiet ? items.filter((item) => item !== turn.answer) : items;
-  const stays = (item: Item) => isTalk(item) || isMade(item) || isLast(item) || item === answer || (item.is === "subthread" && !item.finished);
+  const stays = (item: Item) => isTalk(item) || isMade(item) || isLast(item) || item === answer || (item.is === "subthreads" && !item.threads.every(hasEnded));
   return {
     items: [...said.filter((item) => !isMade(item) && !isLast(item)), ...said.filter(isMade), ...said.filter(isLast)],
     work: new Set(said.filter((item) => !stays(item))),
