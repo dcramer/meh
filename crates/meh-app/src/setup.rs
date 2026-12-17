@@ -723,11 +723,15 @@ impl Shell {
     }
 
     pub fn share_from_the_start(&mut self, share: bool, cx: &mut Context<Self>) {
+        let mut is_for_the_next_gateway = false;
         if let Some(setup) = &mut self.setup {
             setup.shares = Some(share);
+            is_for_the_next_gateway = setup.leaving.is_some() && !setup.is_paired;
         }
-        self.hub
-            .update(cx, |hub, cx| hub.answer_diagnostics(share, cx));
+        if !is_for_the_next_gateway {
+            self.hub
+                .update(cx, |hub, cx| hub.answer_diagnostics(share, cx));
+        }
         cx.notify();
     }
 
@@ -872,6 +876,7 @@ impl Shell {
                     if let Some(setup) = &mut shell.setup {
                         setup.is_paired = true;
                     }
+                    shell.keep_diagnostics_answer(cx);
                     shell.hub.update(cx, |_, cx| cx.notify());
                 }
                 Err(error) => shell.setup_failed(error, cx),
