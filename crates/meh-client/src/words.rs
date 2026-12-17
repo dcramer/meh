@@ -163,13 +163,6 @@ pub fn choice(choice: &ModelChoice, models: &[Model]) -> String {
     }
 }
 
-pub fn choice_short(of: &ModelChoice, models: &[Model]) -> String {
-    let words = choice(of, models);
-    words
-        .strip_suffix(" effort")
-        .map_or(words.clone(), str::to_owned)
-}
-
 pub fn model_only(of: &ModelChoice, models: &[Model]) -> String {
     let bare = ModelChoice {
         effort: None,
