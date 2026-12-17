@@ -17,6 +17,7 @@ use too.
 | `/v1/news` | Everything, then each change |
 | `/v1/threads/…/events` | One thread, as it happens |
 | `/v1/threads/…` | To send, answer or stop |
+| `/v1/search` | To find what was said and done |
 
 The types are in [`api.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-link/src/api.rs)
 and [`meh-proto`](https://github.com/dcramer/meh/tree/main/crates/meh-proto). Where this page and
@@ -181,6 +182,19 @@ A blob never changes. Agents make them, so never trust one as a page of your own
 | `panels`, `panel` | `panel`, `action` | The side panel's tools |
 | `app` | `seq`, `index`, `method`, `params` | A call from an MCP app in the conversation |
 | `fetch` | `fetch` | Load something from a port on the thread's device |
+
+## Search
+
+`GET /v1/search?words=refresh+token` looks in [every thread](/docs/search/), or only in one project's with
+`&project=`. It streams what each device finds, as it comes in:
+
+| `search` | Has |
+| --- | --- |
+| `hits` | `worker`, `hits`: at most 20, one for each thread, newest first. A hit has `thread`, `seq`, `at_ms`, the `line` it's in, and `found`: where the words are in that line, each a `start` and `end` in bytes of UTF-8 |
+| `no_answer` | `worker`: it's offline, too old or too slow |
+| `done` | Every device was asked, and nothing more comes |
+
+Each word has to be there, or be the start of a longer one.
 
 ## Settings
 

@@ -27,6 +27,7 @@ use meh_link::{
     listen::encrypt,
     pairing::PairError,
     release::Version as Release,
+    search::{Results, Search},
     shared::{Refused, Signed},
 };
 use meh_proto::{
@@ -120,6 +121,7 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/threads/{thread}/log", get(log))
         .route("/v1/threads/{thread}/events", get(events))
         .route("/v1/threads/{thread}/blobs/{blob}", get(blob))
+        .route("/v1/search", get(search))
         .route("/v1/workers/{worker}", post(worker))
         .route("/v1/projects/{project}/secrets", post(set_secret))
         .route(
@@ -659,6 +661,32 @@ async fn events(
         }
     });
     Ok(stream(received))
+}
+
+async fn search(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Query(search): Query<Search>,
+) -> Response {
+    let (out, received) = mpsc::channel(16);
+    let mut answers = gateway.search(Some(device), &search);
+    let mut session = gateway.session(device);
+    tokio::spawn(async move {
+        let pass_on = async {
+            while let Some(results) = answers.recv().await {
+                if out.send(sent(&results)).await.is_err() {
+                    return;
+                }
+            }
+            let _ = out.send(sent(&Results::Done)).await;
+        };
+        tokio::select! {
+            () = pass_on => {}
+            () = out.closed() => {}
+            _ = session.changed() => {}
+        }
+    });
+    stream(received)
 }
 
 async fn terminal(

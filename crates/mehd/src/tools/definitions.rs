@@ -165,7 +165,22 @@ pub const TOOLS: &[Tool] = &[
         arguments: &[
             THREAD,
             argument("limit", Kind::Number, "How many messages. Default 3"),
+            argument(
+                "at",
+                Kind::Number,
+                "Read around this number from thread_search, not the latest",
+            ),
         ],
+    },
+    Tool {
+        name: "thread_search",
+        about: "Find what was said and done before in this project's threads, archived ones too: \
+                messages, answers, commands, files and pull requests. Newest first.",
+        arguments: &[text(
+            "words",
+            "A few words. Each has to be there, or the start of a longer one",
+        )
+        .required()],
     },
     Tool {
         name: "thread_list",
@@ -271,7 +286,7 @@ mod tests {
 
     #[test]
     fn every_tool_has_a_short_description() {
-        assert_eq!(TOOLS.len(), 15);
+        assert_eq!(TOOLS.len(), 16);
         for tool in TOOLS {
             assert!(tool.about.len() < 220, "{}", tool.name);
         }

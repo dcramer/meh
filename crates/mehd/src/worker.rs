@@ -8,7 +8,11 @@ use crate::{
     worktree::{self, GitError},
 };
 use actor::{Actor, folder::nothing_lost};
-use meh_link::{api::UnsavedFolder, shared::Setup};
+use meh_link::{
+    api::UnsavedFolder,
+    search::{Hit, Search},
+    shared::Setup,
+};
 use meh_proto::{
     content::Block,
     event::{
@@ -401,6 +405,10 @@ impl Worker {
 
     pub fn local(&self, thread: ThreadId) -> Result<Local> {
         Ok(self.shared.store.with(|store| store.local(thread))?)
+    }
+
+    pub fn search(&self, search: &Search) -> Result<Vec<Hit>> {
+        Ok(self.shared.store.with(|store| store.search(search))?)
     }
 
     pub fn last_message(&self, thread: ThreadId) -> Result<Option<String>> {

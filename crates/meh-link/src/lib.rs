@@ -10,5 +10,6 @@ pub mod place;
 pub mod pretend;
 pub mod recent;
 pub mod release;
+pub mod search;
 pub mod shared;
 pub mod tls;

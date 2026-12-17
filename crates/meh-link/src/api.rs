@@ -4,6 +4,7 @@ use crate::{
     load::Load,
     pairing::{Bytes, Introduction, Welcome},
     release::name,
+    search::Search,
     shared::{McpServer, Profile, State, Where},
 };
 use meh_proto::{
@@ -765,6 +766,11 @@ pub enum What {
     Describe {
         thread: ThreadId,
         limit: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<u64>,
+    },
+    Search {
+        search: Search,
     },
     Commits {
         thread: ThreadId,
@@ -802,6 +808,11 @@ pub enum Ask {
     Describe {
         thread: ThreadId,
         limit: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<u64>,
+    },
+    Search {
+        search: Search,
     },
     Commits {
         thread: ThreadId,

@@ -1378,8 +1378,12 @@ impl Session {
                 desk.answered(ask, Some(result));
                 Ok(Value::Null)
             }
-            What::Describe { thread, limit } => {
-                tools::describe(desk, thread, limit).map(Value::from)
+            What::Describe { thread, limit, at } => {
+                tools::describe(desk, thread, limit, at).map(Value::from)
+            }
+            What::Search { search } => {
+                let hits = desk.worker().search(&search).map_err(say)?;
+                Ok(json!(hits))
             }
             What::Commits { thread } => desk.commits(thread).await.map(|commits| json!(commits)),
             What::Finished { finished } => pin!(desk.child_finished(finished)).await,
