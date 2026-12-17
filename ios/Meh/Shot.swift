@@ -6,7 +6,6 @@ enum Screen: String, CaseIterable, Sendable {
     case sidebar
     case jump
     case thread
-    case panel
     case new
     case settings
     case devices
@@ -18,7 +17,6 @@ enum Screen: String, CaseIterable, Sendable {
 
 @MainActor
 enum ShotMarks {
-    static var panelShown = false
     static var answered = false
 }
 
@@ -28,8 +26,9 @@ struct Shot: Sendable {
     let file: URL
     let thread: String?
     let typed: String?
-    let tab: String?
     let say: String?
+    let size: CGSize?
+    let seam: Bool
 
     static let asked: Shot? = {
         #if DEBUG
@@ -45,11 +44,19 @@ struct Shot: Sendable {
             return Shot(
                 screen: screen, scheme: scheme, file: URL(fileURLWithPath: path),
                 thread: said.string(forKey: "MehShotThread"), typed: said.string(forKey: "MehShotTyped"),
-                tab: said.string(forKey: "MehShotTab"), say: said.string(forKey: "MehShotSay"))
+                say: said.string(forKey: "MehShotSay"),
+                size: said.string(forKey: "MehShotSize").flatMap(Self.size(from:)),
+                seam: said.bool(forKey: "MehShotSeam"))
         #else
             return nil
         #endif
     }()
+
+    private static func size(from text: String) -> CGSize? {
+        let sides = text.split(separator: "x").compactMap { Double($0) }
+        guard sides.count == 2 else { return nil }
+        return CGSize(width: sides[0], height: sides[1])
+    }
 
     @MainActor
     func take(when ready: () -> Bool, saying state: () -> String) async {
