@@ -4,7 +4,7 @@ export const repository = 'acme/calc';
 
 export async function serve() {
   const prs = new Map();
-  let [asked, denied] = [0, false];
+  let denied = false;
 
   const seconds = (pr) => (Date.now() - pr.opened) / 1000;
   const check = (pr, name, takes) => {
@@ -53,22 +53,25 @@ export async function serve() {
   function answer(path, body) {
     if (path === '/graphql') return graphql(JSON.parse(body));
     if (path === '/user') return { login: 'dana' };
-    if (path === '/login/device/code') {
-      [asked, denied] = [0, !denied && process.env.LOOK_GITHUB === 'no'];
-      return { device_code: 'pretend', user_code: '5C4E-1234', verification_uri: `${at}/login/device`, expires_in: 900, interval: 2 };
-    }
-    if (denied) return { error: 'access_denied' };
-    if (new URLSearchParams(body).get('grant_type') !== 'refresh_token' && ++asked < 5) return { error: 'authorization_pending' };
+    if (path.startsWith('/applications/')) return {};
     return { access_token: 'pretend', refresh_token: 'pretend', expires_in: 8 * 60 * 60 };
   }
 
+  function sendBack(asked) {
+    denied = !denied && process.env.LOOK_GITHUB === 'no';
+    const back = new URL(asked.get('redirect_uri'));
+    back.search = new URLSearchParams({ ...(denied ? { error: 'access_denied' } : { code: 'pretend' }), state: asked.get('state') });
+    return back.href;
+  }
+
   const server = createServer(async (request, response) => {
+    const { pathname, searchParams } = new URL(request.url, 'http://github');
+    if (pathname === '/login/oauth/authorize') return response.writeHead(302, { location: sendBack(searchParams) }).end();
     let body = '';
     for await (const part of request.setEncoding('utf8')) body += part;
     response.setHeader('content-type', 'application/json');
     response.end(JSON.stringify(answer(request.url, body)));
   });
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
-  const at = `http://127.0.0.1:${server.address().port}`;
-  return at;
+  return `http://127.0.0.1:${server.address().port}`;
 }

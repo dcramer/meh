@@ -567,8 +567,8 @@ impl Shell {
     }
 
     fn confirm_leaving_github(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let what = "meh stops following pull requests, and agents can't open them. To end its access \
-                    too, revoke meh on GitHub, under Settings, Applications.";
+        let what = "meh stops following pull requests, and agents can't open them. Any other \
+                    gateway you signed in on is signed out too.";
         let leave = then(|shell, _, cx| {
             if let Some(link) = shell.link(cx) {
                 let asked = link.leave_github();

@@ -45,7 +45,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use {
     add_device::NewDevice,
     bring::Bring,
-    github::{SigningIn, Went},
+    github::SigningIn,
     profile::Adding,
     reach::{Reaching, SwitchTo},
 };
@@ -136,7 +136,6 @@ pub struct Setup {
 pub enum Moved {
     No,
     Done,
-    SignedIn,
     Connected(DeviceId),
     AskAccounts(DeviceId),
     Installed,
@@ -321,14 +320,6 @@ impl Setup {
                 }
                 Status::Connecting | Status::TooOld => Moved::No,
             },
-            Step::GitHub(signing_in) => match signing_in.github_changed(&hub.index.github) {
-                Went::On => Moved::No,
-                Went::Well => Moved::SignedIn,
-                Went::Wrong(why) => {
-                    self.trouble = Some(why);
-                    Moved::No
-                }
-            },
             Step::Profile(adding) if adding.has_its_agent(hub) => Moved::Installed,
             Step::Computer(new) => new
                 .has_joined(&hub.index.workers)
@@ -366,7 +357,6 @@ impl Shell {
                 self.say_it_shares_anyway(cx);
                 self.close_setup(window, cx);
             }
-            Moved::SignedIn => self.close_setup(window, cx),
             Moved::Connected(gateway) => {
                 self.say_it_shares_anyway(cx);
                 self.settling = Some(Settling {
@@ -664,11 +654,11 @@ impl Shell {
             }
             Step::Profile(_) => self.profile_next(window, cx),
             Step::Connector => self.connector_next(&typed, window, cx),
-            Step::GitHub(_) => {
-                if setup.trouble.is_some() {
-                    self.sign_in_to_github(window, cx);
-                }
+            Step::GitHub(SigningIn::Failed) => self.sign_in_to_github(window, cx),
+            Step::GitHub(SigningIn::Browser { .. }) if !typed.is_empty() => {
+                self.back_from_github(typed, window, cx);
             }
+            Step::GitHub(_) => {}
         }
         cx.notify();
     }

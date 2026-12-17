@@ -2,9 +2,10 @@ use super::{
     Core, Gateway, GatewayError, Result,
     github::{GitHub, Pace, Session},
     kept::{Held, Kept, Trouble},
+    sign_in::NOT_OPEN,
 };
 use crate::{now_ms, secrets::GITHUB};
-use meh_link::api::{GitHub as Account, GitHubStarted, News, What};
+use meh_link::api::{FinishSignIn, GitHub as Account, News, SignInStarted, StartSignIn, What};
 use meh_proto::{
     event::{Awaited, PrState},
     id::DeviceId,
@@ -16,9 +17,11 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
 };
-use tokio::task::AbortHandle;
 
 pub type Prs = Kept<GitHub>;
+
+const STILL_ALLOWED: &str = "you're signed out here, but GitHub couldn't be told. To end meh's access, \
+                             revoke it on GitHub, under Settings, Applications";
 
 const LOOK: Duration = Duration::from_secs(5);
 const WAITED_FOR: Duration = Duration::from_secs(30);
@@ -196,76 +199,46 @@ impl Gateway {
         self.0.prs.refresh(&due).await;
     }
 
-    pub async fn begin_github(&self, device: DeviceId) -> Result<GitHubStarted> {
-        {
-            let mut core = self.changing()?;
-            only_clients(&core, device)?;
-            self.audit(&mut core, device, "started signing in to GitHub", false);
-        }
-        let (started, attempt) = self.0.github.begin().await?;
-        let number = {
-            let mut core = self.core();
-            let account = Account {
-                trouble: None,
-                ..core.index.github.clone()
-            };
-            self.show_github(&mut core, account);
-            core.github_attempt = core.next();
-            core.github_attempt
-        };
-        let gateway = self.clone();
-        let waiting = tokio::spawn(async move {
-            let finished = gateway.0.github.finish(attempt).await;
-            gateway.finish_github(device, number, finished).await;
-        });
-        let before = self.core().github_waits.replace(waiting.abort_handle());
-        before.inspect(AbortHandle::abort);
-        Ok(started)
-    }
-
-    async fn finish_github(
-        &self,
-        device: DeviceId,
-        number: u64,
-        finished: std::result::Result<Session, Trouble>,
-    ) {
-        let _one = self.0.renewing.lock().await;
-        let Ok(mut core) = self.changing() else {
-            return;
-        };
-        if core.github_attempt != number {
-            return;
-        }
-        let saved = finished.map_err(|error| error.to_string());
-        let saved = saved.and_then(|session| {
-            let saved = core.secrets.set(GITHUB, &session.kept());
-            saved.map_err(|error| error.to_string())?;
-            Ok(session)
-        });
-        match saved {
-            Ok(session) => {
-                self.audit(&mut core, device, "signed in to GitHub", false);
-                self.use_github(&mut core, Some(&session));
-            }
-            Err(trouble) => {
-                let account = Account {
-                    trouble: Some(trouble),
-                    ..core.index.github.clone()
-                };
-                self.show_github(&mut core, account);
-            }
-        }
-    }
-
-    pub fn leave_github(&self, device: DeviceId) -> Result<()> {
+    pub fn begin_github(&self, device: DeviceId, start: StartSignIn) -> Result<SignInStarted> {
         let mut core = self.changing()?;
         only_clients(&core, device)?;
-        core.secrets.set(GITHUB, "")?;
-        core.github_attempt = 0;
-        core.github_waits.take().inspect(AbortHandle::abort);
-        self.audit(&mut core, device, "signed out of GitHub", false);
-        self.use_github(&mut core, None);
+        let (url, attempt) = self.0.github.begin(start.redirect)?;
+        self.audit(&mut core, device, "started signing in to GitHub", false);
+        core.githubs.insert(device, attempt);
+        Ok(SignInStarted { url })
+    }
+
+    pub async fn finish_github(&self, device: DeviceId, finish: FinishSignIn) -> Result<()> {
+        let attempt = self.core().githubs.remove(&device);
+        let attempt = attempt.ok_or_else(|| Trouble::Refused(NOT_OPEN.into()))?;
+        let session = self.0.github.finish(attempt, &finish.back).await?;
+        let _one = self.0.renewing.lock().await;
+        let mut core = self.changing()?;
+        core.secrets.set(GITHUB, &session.kept())?;
+        self.audit(&mut core, device, "signed in to GitHub", false);
+        self.use_github(&mut core, Some(&session));
         Ok(())
+    }
+
+    pub async fn leave_github(&self, device: DeviceId) -> Result<()> {
+        let session = {
+            let _one = self.0.renewing.lock().await;
+            let mut core = self.changing()?;
+            only_clients(&core, device)?;
+            let kept = core.secrets.get(GITHUB);
+            core.secrets.set(GITHUB, "")?;
+            core.githubs.clear();
+            self.audit(&mut core, device, "signed out of GitHub", false);
+            self.use_github(&mut core, None);
+            kept.and_then(|kept| Session::read(&kept))
+        };
+        let Some(session) = session.filter(|session| !session.account().is_over) else {
+            return Ok(());
+        };
+        self.0.github.revoke(&session).await.map_err(|error| {
+            tracing::warn!("exception.message" = %error, "couldn't end the GitHub sign-in");
+            GatewayError::Worker(STILL_ALLOWED.into())
+        })
     }
 
     fn show_github(&self, core: &mut Core, account: Account) {

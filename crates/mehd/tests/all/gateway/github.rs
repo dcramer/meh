@@ -1,15 +1,17 @@
 use super::*;
 use axum::{
     Json, Router,
-    extract::State as Shared,
+    extract::{Path, State as Shared},
     http::{HeaderMap, StatusCode},
-    routing::{get, post},
+    routing::{delete, get, post},
 };
-use meh_link::api::GitHubStarted;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use meh_link::api::SignInStarted;
 use meh_proto::{
     known::Known,
     pr::{PrCard, PrChange, PrId},
 };
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 #[derive(Clone)]
@@ -21,7 +23,7 @@ struct GitHub {
 #[derive(Default)]
 struct How {
     prs: BTreeMap<u64, Value>,
-    answer: Option<&'static str>,
+    challenge: String,
     issued: u32,
     revoked: bool,
     is_down: bool,
@@ -39,9 +41,9 @@ impl GitHub {
             how: Arc::default(),
         };
         let router = Router::new()
-            .route("/login/device/code", post(device_code))
             .route("/login/oauth/access_token", post(access_token))
             .route("/user", get(user))
+            .route("/applications/{client}/grant", delete(end))
             .route("/graphql", post(graphql))
             .with_state(github.clone());
         tokio::spawn(async move { axum::serve(listener, router).await });
@@ -96,32 +98,21 @@ fn checked(conclusion: Option<&str>) -> Value {
     json!({"commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": contexts}}}]}})
 }
 
-async fn device_code(Shared(github): Shared<GitHub>, body: String) -> Json<Value> {
-    let sent = openai::fields(&body);
-    assert_eq!(sent["client_id"], "Ov23li0zPDiCabbw6SrG");
-    assert_eq!(sent["scope"], "repo workflow");
-    Json(json!({
-        "device_code": "device-1", "user_code": "5C4E-1234", "expires_in": 900, "interval": 0,
-        "verification_uri": format!("{}/login/device", github.at),
-    }))
-}
-
 async fn access_token(Shared(github): Shared<GitHub>, body: String) -> Json<Value> {
     let sent = openai::fields(&body);
-    assert!(!sent.contains_key("client_secret"));
+    assert_eq!(sent["client_id"], "Ov23li0zPDiCabbw6SrG");
+    assert!(sent.contains_key("client_secret"));
     let mut how = github.how.lock().unwrap();
-    let is_renewal = sent["grant_type"] == "refresh_token";
-    let is_known = match is_renewal {
-        true => sent["refresh_token"] == format!("ghr-{}", how.issued) && !how.revoked,
-        false => sent["device_code"] == "device-1",
-    };
-    if !is_known {
-        return Json(json!({"error": "bad_refresh_token"}));
-    }
-    if let (false, answer) = (is_renewal, how.answer)
-        && answer != Some("yes")
-    {
-        return Json(json!({"error": answer.unwrap_or("authorization_pending")}));
+    if sent.get("grant_type").map(String::as_str) == Some("refresh_token") {
+        if sent["refresh_token"] != format!("ghr-{}", how.issued) || how.revoked {
+            return Json(json!({"error": "bad_refresh_token"}));
+        }
+    } else {
+        assert_eq!(sent["redirect_uri"], BACK);
+        let proof = URL_SAFE_NO_PAD.encode(Sha256::digest(&sent["code_verifier"]));
+        if sent["code"] != "c0de" || proof != how.challenge {
+            return Json(json!({"error": "bad_verification_code"}));
+        }
     }
     how.issued += 1;
     how.revoked = false;
@@ -130,6 +121,23 @@ async fn access_token(Shared(github): Shared<GitHub>, body: String) -> Json<Valu
         "access_token": format!("gho-{number}"), "refresh_token": format!("ghr-{number}"),
         "expires_in": 8 * 60 * 60, "token_type": "bearer",
     }))
+}
+
+async fn end(
+    Shared(github): Shared<GitHub>,
+    Path(client): Path<String>,
+    headers: HeaderMap,
+    Json(sent): Json<Value>,
+) -> StatusCode {
+    let mut how = github.how.lock().unwrap();
+    let sign_in = headers["authorization"].to_str().unwrap();
+    assert!(sign_in.starts_with("Basic "));
+    assert_eq!(client, "Ov23li0zPDiCabbw6SrG");
+    if how.is_down || sent["access_token"] != format!("gho-{}", how.issued) {
+        return StatusCode::UNPROCESSABLE_ENTITY;
+    }
+    how.revoked = true;
+    StatusCode::NO_CONTENT
 }
 
 async fn user(Shared(github): Shared<GitHub>, headers: HeaderMap) -> Json<Value> {
@@ -224,12 +232,27 @@ fn card(index: &Index) -> Option<&PrCard> {
     index.prs.get(&number(482))
 }
 
+const BACK: &str = "http://127.0.0.1:5000/auth/callback";
+
+async fn begin(github: &GitHub, app: &Client) -> openai::Fields {
+    let start = json!({"redirect": BACK});
+    let started = app.post::<SignInStarted>("/v1/github", &start).await;
+    let url = started.unwrap().url;
+    let (page, query) = url.split_once('?').unwrap();
+    assert_eq!(page, format!("{}/login/oauth/authorize", github.at));
+    let asked = openai::fields(query);
+    github.set(|how| how.challenge = asked["code_challenge"].clone());
+    asked
+}
+
+async fn finish(app: &Client, state: &str, answer: &str) -> Result<Value, ClientError> {
+    let back = json!({"back": format!("{BACK}?{answer}&state={state}")});
+    app.post::<Value>("/v1/github/finish", &back).await
+}
+
 async fn sign_in(github: &GitHub, app: &Client, news: &mut Stream<News>, index: &mut Index) {
-    github.set(|how| how.answer = None);
-    app.post::<GitHubStarted>("/v1/github", &json!({}))
-        .await
-        .unwrap();
-    github.set(|how| how.answer = Some("yes"));
+    let asked = begin(github, app).await;
+    finish(app, &asked["state"], "code=c0de").await.unwrap();
     until(news, index, |index| index.github.is_signed_in()).await;
 }
 
@@ -264,35 +287,41 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
     let remote = remote_in(Net::with_github(&github.at).await).await;
     let (mut news, mut index) = remote.ready().await;
     let (gateway, app) = (&remote.net.gateway, &remote.app);
-    let begin = async || {
-        app.post::<GitHubStarted>("/v1/github", &json!({}))
-            .await
-            .unwrap()
-    };
 
-    let refused = remote.client.post::<Value>("/v1/github", &json!({})).await;
+    let start = json!({"redirect": BACK});
+    let refused = remote.client.post::<Value>("/v1/github", &start).await;
     assert!(refusal(refused).contains("only a client"));
-    let started = begin().await;
-    assert_eq!(started.code, "5C4E-1234");
-    assert_eq!(started.page, format!("{}/login/device", github.at));
-    for (answer, why) in [
-        ("access_denied", "you said no"),
-        ("expired_token", "too old"),
+    let elsewhere = json!({"redirect": "http://evil.example/auth/callback"});
+    let refused = app.post::<Value>("/v1/github", &elsewhere).await;
+    assert!(refusal(refused).contains("isn't an address"));
+    let asked = begin(&github, app).await;
+    let sent = [
+        "client_id",
+        "redirect_uri",
+        "scope",
+        "code_challenge_method",
+    ];
+    let sent = sent.map(|name| asked[name].as_str());
+    assert_eq!(
+        sent,
+        ["Ov23li0zPDiCabbw6SrG", BACK, "repo workflow", "S256"]
+    );
+    for (is_ours, answer, why) in [
+        (false, "code=c0de", "another sign-in"),
+        (true, "error=access_denied", "you said no"),
+        (true, "code=old", "too long"),
     ] {
-        github.set(|how| how.answer = None);
-        begin().await;
-        github.set(|how| how.answer = Some(answer));
-        let is_told = |index: &Index| {
-            let trouble = index.github.trouble.as_ref();
-            trouble.is_some_and(|trouble| trouble.contains(why))
-        };
-        until(&mut news, &mut index, is_told).await;
-        assert!(!index.github.is_signed_in());
+        let state = begin(&github, app).await["state"].clone();
+        let state = if is_ours { state } else { "made-up".into() };
+        let said = refusal(finish(app, &state, answer).await);
+        assert!(said.contains(why), "{said}");
+        let again = refusal(finish(app, &state, "code=c0de").await);
+        assert!(again.contains("isn't open any more"), "{again}");
+        assert!(gateway.github_token().unwrap().is_none());
     }
 
     sign_in(&github, app, &mut news, &mut index).await;
     assert_eq!(index.github.who.as_deref(), Some("dana"));
-    assert_eq!(index.github.trouble, None);
     let shown = serde_json::to_string(&index).unwrap();
     assert!(!shown.contains("gho-") && !shown.contains("ghr-"));
 
@@ -317,9 +346,13 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
     assert!(gateway.github_token().unwrap().is_none());
     sign_in(&github, app, &mut news, &mut index).await;
 
-    app.post::<()>("/v1/github/leave", &json!({}))
-        .await
-        .unwrap();
+    let leave = async || app.post::<Value>("/v1/github/leave", &json!({})).await;
+    leave().await.unwrap();
+    assert!(github.how.lock().unwrap().revoked);
+    until(&mut news, &mut index, |index| index.github.who.is_none()).await;
+    sign_in(&github, app, &mut news, &mut index).await;
+    github.set(|how| how.is_down = true);
+    assert!(refusal(leave().await).contains("GitHub couldn't be told"));
     until(&mut news, &mut index, |index| index.github.who.is_none()).await;
     let kept = std::fs::read_to_string(folder.join("secrets.json")).unwrap();
     assert!(!kept.contains("gho-") && !kept.contains("ghr-"));
