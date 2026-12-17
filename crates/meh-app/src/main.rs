@@ -68,7 +68,7 @@ actions!(
 
 #[derive(Clone, PartialEq, Action)]
 #[action(namespace = meh, no_json)]
-pub struct Pick(pub usize);
+pub struct Pick(pub char);
 
 pub fn decode(text: &str) -> Option<Vec<u8>> {
     let text: String = text
