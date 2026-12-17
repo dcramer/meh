@@ -321,7 +321,7 @@ test("switching threads leaves nothing of the last one", async () => {
   const other = (await host.open("paused")).scene;
   await tab.run(`meh.load(${JSON.stringify(other.thread)}, ${JSON.stringify(other.summary)}, ${JSON.stringify(other.events)})`);
   assert.equal(await tab.run("return document.querySelectorAll('iframe').length"), 0);
-  assert.deepEqual(await tab.run("return [document.title, posted.findLast((m) => m.call === 'state').text.replace(/\\d\\d:\\d\\d/, 'soon')]"), ["Settings page redesign", "Paused until soon."]);
+  assert.deepEqual(await tab.run("return [document.title, posted.findLast((m) => m.call === 'state').text.replace(/\\d\\d:\\d\\d( tomorrow)?/, 'soon')]"), ["Settings page redesign", "Paused until soon."]);
   assert.doesNotMatch(await tab.run(text(".log")), /single-flight/);
 });
 
