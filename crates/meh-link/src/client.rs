@@ -12,7 +12,7 @@ use crate::{
 use meh_proto::id::DeviceId;
 use reqwest::{
     Method, Response, StatusCode,
-    header::{HeaderName, HeaderValue},
+    header::{HeaderMap, HeaderName, HeaderValue},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
@@ -101,6 +101,7 @@ pub const USER_AGENT: &str = "meh/";
 pub const SYSTEM: &str = "meh-system";
 const CONNECT: Duration = Duration::from_secs(5);
 const SILENCE: Duration = Duration::from_secs(40);
+const KEEP_ALIVE: Duration = Duration::from_secs(15);
 
 pub async fn can_reach(addresses: &[String]) -> bool {
     const REACH: Duration = Duration::from_secs(3);
@@ -128,6 +129,14 @@ pub async fn hand_in(to: &Moved, ticket: &str, take: &TakeIn) -> Result<()> {
 }
 
 fn http(tls: rustls::ClientConfig) -> Result<reqwest::Client> {
+    built(builder(tls).read_timeout(SILENCE))
+}
+
+fn built(client: reqwest::ClientBuilder) -> Result<reqwest::Client> {
+    client.build().map_err(|e| ClientError::Tls(e.to_string()))
+}
+
+fn builder(tls: rustls::ClientConfig) -> reqwest::ClientBuilder {
     let system = HeaderValue::from_static(std::env::consts::OS);
     reqwest::Client::builder()
         .tls_backend_preconfigured(tls)
@@ -141,9 +150,6 @@ fn http(tls: rustls::ClientConfig) -> Result<reqwest::Client> {
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(CONNECT)
-        .read_timeout(SILENCE)
-        .build()
-        .map_err(|e| ClientError::Tls(e.to_string()))
 }
 
 fn failed(error: &reqwest::Error, address: &str) -> ClientError {
@@ -251,6 +257,8 @@ fn template(path: &str) -> String {
             "threads" | "blobs" | "workers" | "terminals" => {
                 out.push_str(&format!("{{{}}}", above.trim_end_matches('s')));
             }
+            "git" => out.push_str("{owner}"),
+            _ if out.ends_with("/git/{owner}/") => out.push_str("{repository}"),
             _ => out.push_str(part),
         }
         above = part;
@@ -384,6 +392,7 @@ struct Inner {
     addresses: std::sync::Mutex<Vec<String>>,
     key: DeviceKey,
     http: reqwest::Client,
+    patient: reqwest::Client,
     token: Mutex<Option<(String, Instant)>>,
 }
 
@@ -397,6 +406,7 @@ impl Client {
             addresses: std::sync::Mutex::new(paired.addresses.clone()),
             paired,
             key,
+            patient: built(builder(tls.clone()).tcp_keepalive(KEEP_ALIVE))?,
             http: http(tls)?,
             token,
         })))
@@ -444,6 +454,25 @@ impl Client {
         let kind = kind.unwrap_or("application/octet-stream").to_owned();
         let body = response.bytes().await.map_err(|_| ClientError::Lost)?;
         Ok((kind, body.to_vec()))
+    }
+
+    pub async fn carry(
+        &self,
+        method: Method,
+        path: &str,
+        headers: HeaderMap,
+        body: reqwest::Body,
+    ) -> Result<Response> {
+        let address = self
+            .addresses()
+            .into_iter()
+            .next()
+            .ok_or(ClientError::Lost)?;
+        let token = self.token(&address, false).await?;
+        let url = format!("https://{address}{path}");
+        let request = self.0.patient.request(method.clone(), url);
+        let request = request.headers(headers).bearer_auth(token).body(body);
+        send(request, &method, &address, path).await
     }
 
     pub async fn stream<T: DeserializeOwned>(&self, path: &str) -> Result<Stream<T>> {

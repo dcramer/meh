@@ -1,8 +1,6 @@
-use meh_link::{
-    api::{Commits, Hidden},
-    pairing::Bytes,
-};
-use meh_proto::event::FileChange;
+use crate::passage::Passage;
+use meh_link::{api::Commits, pairing::Bytes};
+use meh_proto::{event::FileChange, pr::github_repository};
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
@@ -35,12 +33,17 @@ pub struct Unsaved {
 pub const DEVICES: &str = "devices";
 const MOST_PACKED: usize = 32 * 1024 * 1024;
 
-const TOKEN: &str = "MEH_LENT_TOKEN";
-const SIGN_IN: [&str; 2] = [
-    "-c",
-    "credential.https://github.com.helper=!f() { test \"$1\" = get && \
-     printf 'username=x-access-token\\npassword=%s\\n' \"$MEH_LENT_TOKEN\"; }; f",
-];
+pub enum Toward {
+    Fetching,
+    Pushing,
+    Url(String),
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Remote {
+    pub written: String,
+    pub repository: String,
+}
 
 fn git<S: AsRef<OsStr>>(dir: &Path, args: impl IntoIterator<Item = S>) -> Result<String> {
     Ok(String::from_utf8_lossy(&git_bytes(dir, args)?)
@@ -66,13 +69,14 @@ fn git_bytes<S: AsRef<OsStr>>(dir: &Path, args: impl IntoIterator<Item = S>) -> 
 fn git_with<S: AsRef<OsStr>>(
     dir: &Path,
     args: impl IntoIterator<Item = S>,
-    token: Option<&Hidden>,
+    passage: Option<&Passage>,
 ) -> Result<Vec<u8>> {
     let args: Vec<S> = args.into_iter().collect();
     let span = meh_telemetry::process("git", &verb(&args));
     let mut git = Command::new("git");
-    if let Some(token) = token {
-        git.args(SIGN_IN).env(TOKEN, &token.0);
+    if let Some(passage) = passage {
+        let (name, key) = passage.key();
+        git.args(passage.settings()).env(name, key);
     }
     let out = git
         .arg("-C")
@@ -402,7 +406,7 @@ pub fn receive(
     repo: &Path,
     commits: &Commits,
     name: Option<&str>,
-    token: Option<&Hidden>,
+    passage: Option<&Passage>,
 ) -> Result<()> {
     let Commits {
         branch,
@@ -414,7 +418,7 @@ pub fn receive(
     }
     let known = || git(repo, ["cat-file", "-e", &format!("{commit}^{{commit}}")]).is_ok();
     if !known() {
-        let _ = git_with(repo, ["fetch", "--quiet", "origin"], token);
+        let _ = git_with(repo, ["fetch", "--quiet", "origin"], passage);
     }
     if !known() && !bundle.0.is_empty() {
         let file = std::env::temp_dir().join(format!("meh-{commit}-{}.bundle", std::process::id()));
@@ -448,7 +452,7 @@ pub fn receive(
     Ok(())
 }
 
-pub fn clone(remote: &str, to: &Path, token: Option<&Hidden>) -> Result<()> {
+pub fn clone(remote: &str, to: &Path, passage: Option<&Passage>) -> Result<()> {
     let args = [
         "clone".as_ref(),
         "--quiet".as_ref(),
@@ -456,17 +460,40 @@ pub fn clone(remote: &str, to: &Path, token: Option<&Hidden>) -> Result<()> {
         remote.as_ref(),
         to.as_os_str(),
     ];
-    git_with(Path::new("."), args, token).map(drop)
+    git_with(Path::new("."), args, passage).map(drop)
 }
 
 pub fn top(path: &Path) -> Result<PathBuf> {
     git(path, ["rev-parse", "--show-toplevel"]).map(PathBuf::from)
 }
 
-pub fn push(tree: &Worktree, token: Option<&Hidden>) -> Result<()> {
+pub fn push(tree: &Worktree, passage: Option<&Passage>) -> Result<()> {
     let to = format!("HEAD:refs/heads/{}", tree.branch);
     let args = ["push", "--quiet", "--set-upstream", "origin", &to];
-    git_with(&tree.path, args, token).map(drop)
+    git_with(&tree.path, args, passage).map(drop)
+}
+
+pub fn on_github(folder: &Path, toward: &Toward) -> Option<Remote> {
+    let ask = |args: &[&str]| {
+        let said = git(folder, args).ok()?;
+        said.lines().next().map(str::to_owned)
+    };
+    let fetches_from = || ask(&["config", "--get-all", "remote.origin.url"]);
+    let (written, leads_to) = match toward {
+        Toward::Fetching => (fetches_from()?, ask(&["ls-remote", "--get-url", "origin"])?),
+        Toward::Pushing => (
+            ask(&["config", "--get-all", "remote.origin.pushurl"]).or_else(fetches_from)?,
+            ask(&["remote", "get-url", "--push", "origin"])?,
+        ),
+        Toward::Url(url) => (url.clone(), ask(&["ls-remote", "--get-url", "--", url])?),
+    };
+    let repository = leads_to
+        .starts_with("https://")
+        .then(|| github_repository(&leads_to))??;
+    Some(Remote {
+        written,
+        repository,
+    })
 }
 
 pub fn remote(repo: &Path) -> Option<String> {
@@ -483,7 +510,7 @@ pub fn remote_called(repo: &Path, name: &str) -> Option<String> {
     Some(format!("{scheme}://{host}/{path}"))
 }
 
-pub fn start_point(repo: &Path, token: Option<&Hidden>) -> Result<String> {
+pub fn start_point(repo: &Path, passage: Option<&Passage>) -> Result<String> {
     let slow = "http.lowSpeedTime=10";
     let _ = git_with(
         repo,
@@ -496,7 +523,7 @@ pub fn start_point(repo: &Path, token: Option<&Hidden>) -> Result<String> {
             "--quiet",
             "origin",
         ],
-        token,
+        passage,
     );
     mainline(repo).map_or_else(|| git(repo, ["rev-parse", "HEAD"]), Ok)
 }
