@@ -14,7 +14,6 @@
 | What it did, how long that took and what it logged | `./dev trace` |
 | Lint | `cargo clippy --locked -p <crate> --all-targets` |
 | Look for comments | `web/conversation/node_modules/.bin/ast-grep scan --no-ignore hidden` |
-| Delete outdated builds, but not what `--staged` built | `./dev clean` |
 
 ## Leave the user's own meh alone
 - It runs on this computer: `~/.meh`, `~/.local/bin/mehd`, port 7433. Never test against it,
@@ -31,6 +30,11 @@
 - Then read the code it points at. Repeat a test to confirm a fix, not to look for the cause: other
   sessions share this computer, and a loop makes their tests fail too.
 - Nothing there for what you need to know? Add a span or a log line, and leave it in.
+
+## Builds
+- `cargo` runs through [mbx](https://mr-boxington.jdx.dev), which shares compiled packages between worktrees
+  and deletes old builds by itself. `target` is a link into its cache.
+- `output file … is not writeable` means this shell's `cargo` isn't mbx's. `./dev setup --check` says why.
 
 ## Git
 - Commit to `main`, one finished slice at a time. `type(scope): Subject`, then why.
