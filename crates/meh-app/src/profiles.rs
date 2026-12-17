@@ -320,7 +320,7 @@ impl Shell {
         lines.push(Line {
             danger: true,
             ..Line::new("Remove…", move |shell, window, cx| {
-                shell.confirm_with(
+                shell.confirm_removal(
                     format!("Remove {remove}?"),
                     format!("Threads that use it can't take new turns.{agent} {kept}"),
                     sign_outs.clone(),

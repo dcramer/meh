@@ -637,9 +637,10 @@ impl Shell {
         lines.push(Line {
             danger: true,
             ..Line::new("Delete…", move |shell, window, cx| {
-                shell.confirm(
+                shell.confirm_removal(
                     format!("Delete “{title}”?"),
                     format!("{what} and anything not committed go for good, {when}. {branch} in the repository."),
+                    vec![],
                     "Delete thread",
                     then(move |shell, window, cx| {
                         shell.tell(thread, ThreadCommand::Delete, cx);

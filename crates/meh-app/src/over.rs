@@ -101,6 +101,7 @@ pub struct Dialog {
     pub commands: Vec<(String, String)>,
     pub field: Option<Entity<InputState>>,
     other: Other,
+    removes: bool,
     pub button: String,
     pub then: Submit,
 }
@@ -238,10 +239,28 @@ impl Shell {
             commands,
             field: None,
             other: Other::Cancel,
+            removes: false,
             button: button.into(),
             then: Rc::new(move |shell, _, window, cx| run(shell, window, cx)),
         }));
         cx.notify();
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    pub fn confirm_removal(
+        &mut self,
+        title: impl Into<String>,
+        text: impl Into<String>,
+        commands: Vec<(String, String)>,
+        button: &str,
+        run: Then,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.confirm_with(title, text, commands, button, run, window, cx);
+        if let Some(Over::Dialog(dialog)) = &mut self.over {
+            dialog.removes = true;
+        }
     }
 
     pub fn explain(
@@ -280,6 +299,7 @@ impl Shell {
             commands: vec![],
             field: Some(field),
             other: Other::Cancel,
+            removes: false,
             button: button.into(),
             then: Rc::new(run),
         }));
@@ -371,7 +391,18 @@ impl Shell {
                     cx.notify();
                 }
             }
-            Some(Over::Dialog(_)) => self.agree(window, cx),
+            Some(Over::Dialog(dialog)) => {
+                let typing = dialog
+                    .field
+                    .as_ref()
+                    .is_some_and(|field| field.focus_handle(cx).is_focused(window));
+                let on_a_button = !typing && !self.list_focus.is_focused(window);
+                if on_a_button || dialog.removes {
+                    cx.propagate();
+                } else {
+                    self.agree(window, cx);
+                }
+            }
             None => {}
         }
     }

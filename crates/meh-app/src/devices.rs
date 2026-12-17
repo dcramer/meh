@@ -1014,7 +1014,7 @@ impl Shell {
             lines.push(Line {
                 danger: true,
                 ..Line::new("Remove…", move |shell, window, cx| {
-                    shell.confirm_with(
+                    shell.confirm_removal(
                         format!("Remove {name}?"),
                         what.clone(),
                         sign_outs.clone(),

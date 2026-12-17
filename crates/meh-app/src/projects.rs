@@ -109,9 +109,10 @@ impl Shell {
             );
         });
         let remove = Line::new("Remove…", move |shell, window, cx| {
-            shell.confirm(
+            shell.confirm_removal(
                 format!("Remove {remove}?"),
                 "It leaves meh on every device. Its folders stay where they are, and so do its threads' branches.",
+                vec![],
                 "Remove project",
                 then(move |shell, window, cx| {
                     shell.change(Op::ProjectGone { id }, cx);

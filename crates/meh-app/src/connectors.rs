@@ -446,9 +446,10 @@ impl Shell {
         lines.push(Line {
             danger: true,
             ..Line::new("Remove…", move |shell, window, cx| {
-                shell.confirm(
+                shell.confirm_removal(
                     format!("Remove {name}?"),
                     "Agents lose its tools in every project. Your gateway forgets its key or ends its sign-in.",
+                    vec![],
                     "Remove",
                     then(move |shell, window, cx| {
                         shell.change(Op::ConnectorGone { id }, cx);
