@@ -338,7 +338,7 @@ impl Shell {
                     true => format!("{name} is one of your devices already"),
                     false => format!("{host} is {name}, one of your devices already"),
                 };
-                return self.toast(words, None, cx);
+                return self.mention(words, cx);
             }
             SshError::Windows => (
                 format!("{host} is a Windows PC"),

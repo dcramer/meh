@@ -252,12 +252,7 @@ impl Shell {
                     return;
                 }
                 match accepted {
-                    Ok(()) => {
-                        if let Some(setup) = &mut shell.setup {
-                            setup.waiting = false;
-                        }
-                        shell.toast("Code accepted. It joins in a moment.", None, cx);
-                    }
+                    Ok(()) => {}
                     Err(error) => shell.setup_failed(error, cx),
                 }
             },
@@ -396,10 +391,10 @@ impl Shell {
                 Stands::Failed(why) => format!("Couldn't add {name}. {why}"),
                 _ => continue,
             };
-            return self.toast(words, None, cx);
+            return self.failed(words, cx);
         }
         let names: Vec<_> = self.adding.iter().map(|it| name_of(&it.what)).collect();
-        self.toast(format!("{} added", words::all(&names)), None, cx);
+        self.mention(format!("{} added", words::all(&names)), cx);
     }
 
     fn use_own_gateway(&mut self, what: Pick, cx: &mut Context<Self>) {
@@ -1014,8 +1009,6 @@ impl Shell {
             self.composer.start.on = Some(Where::Computer { id: worker });
             self.ask_for_models(window, cx);
         }
-        let name = self.hub.read(cx).device_name(worker);
-        self.toast(format!("{name} added"), None, cx);
     }
 }
 

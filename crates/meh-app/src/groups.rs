@@ -96,7 +96,7 @@ impl Shell {
                     let state = &shell.hub.read(cx).index.state;
                     match place::group(state, &typed) {
                         Ok(group) => pick(shell, Some(group), cx),
-                        Err(why) => shell.toast(sentence(&why), None, cx),
+                        Err(why) => shell.mention(sentence(&why), cx),
                     }
                 },
                 window,

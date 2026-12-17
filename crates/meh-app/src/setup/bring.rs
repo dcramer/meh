@@ -193,7 +193,7 @@ impl Shell {
             match joined {
                 Ok(_) => {
                     shell.use_what_is_there(there, window, cx);
-                    shell.toast(format!("{old} runs threads for {new} now"), None, cx);
+                    shell.mention(format!("{old} runs threads for {new} now"), cx);
                 }
                 Err(why) => {
                     let words = format!("Joining {new} didn't work. {}", sentence(&why));
@@ -204,7 +204,7 @@ impl Shell {
                         }
                         None => {
                             shell.forget_there(there.0, there.1, cx);
-                            shell.toast(words, None, cx)
+                            shell.failed(words, cx)
                         }
                     }
                 }
@@ -241,7 +241,7 @@ impl Shell {
                     if is_open {
                         shell.show_joined(device, window, cx);
                     } else {
-                        shell.toast(format!("{name} runs threads for {gateway} now"), None, cx);
+                        shell.mention(format!("{name} runs threads for {gateway} now"), cx);
                     }
                 }
                 Err(why) => {
@@ -251,7 +251,7 @@ impl Shell {
                             bring.doing = Doing::Nothing;
                             shell.setup_failed(words, cx);
                         }
-                        None => shell.toast(words, None, cx),
+                        None => shell.failed(words, cx),
                     }
                 }
             }
@@ -310,7 +310,7 @@ impl Shell {
                         shell.setup = None;
                     }
                     shell.reopen(cx);
-                    shell.toast(format!("{name} is your gateway now"), None, cx);
+                    shell.mention(format!("{name} is your gateway now"), cx);
                     cx.notify();
                 }
                 Err(error) => shell.didnt_move(&error, &old, cx),
@@ -333,7 +333,7 @@ impl Shell {
                 bring.doing = Doing::Nothing;
                 self.setup_failed(words, cx);
             }
-            None => self.toast(words, None, cx),
+            None => self.failed(words, cx),
         }
     }
 

@@ -1,6 +1,6 @@
 # Motion and small words
 
-How meh moves, and what it says when it doesn't strictly have to. The pieces are ready;
+How meh moves, when it says something, and what it says when it doesn't strictly have to. The pieces are ready;
 this is when to use which.
 
 | | |
@@ -8,6 +8,7 @@ this is when to use which.
 | `crates/meh-app/src/motion.rs` | The app's pieces |
 | `crates/meh-app/src/peek.rs` | The moon or sun on a new thread |
 | `crates/meh-app/src/places.rs` | Rows that change places in a list |
+| `crates/meh-app/src/toasts.rs` | What it says over the screen |
 | `web/conversation/src/motion.ts`, `style.css` | The conversation page's |
 | `crates/meh-client/src/pleasantries.rs` | Every greeting and quiet-moment line |
 | `crates/meh-app/src/tips.rs` | The tips under a new thread's message box |
@@ -42,6 +43,33 @@ For the conversation page, run `npm run dev` in `web/conversation` and choose th
 There are three lengths. `QUICK` answers something you did, `USUAL` is for what turns up by
 itself, and `SLOW` is for what happens once and is worth seeing. The app and the page each
 have a copy of the numbers, and a test fails if they differ.
+
+## What you change shows right away
+
+Archive a thread, flip a switch, give something a new name: you know what comes of it, so the app shows
+that at once and tells the gateway meanwhile. Send it with `Hub::tell` or `Hub::change`, and it does. They
+lay the change over what the gateway says (`crates/meh-client/src/changes.rs`). If it fails, they put
+things back and say so. Never change `Hub::index` by hand: the next news undoes it.
+
+When you can't know what comes of it, such as an update or a sign-in, show that it's under way on what was
+clicked: `ui::working` in the button, or in its row. It stays there until there's an answer.
+
+## When to say something
+
+A toast covers what someone is reading, so it's for what they can't see. Find the first row that fits:
+
+| What happened | Say it |
+| --- | --- |
+| The screen shows it: a row went, a switch moved, a page opened | Nowhere |
+| It's under way | On the button or the row |
+| A button copied something | On the button: `copy_button`, then `copy` |
+| What someone typed won't do | Under the field, with the dialog still open |
+| It didn't work, and nothing on screen says so | `failed`: what didn't happen, then why |
+| It worked, and nothing on screen says so: a file was saved, a move you walked away from is done | `mention` |
+| It can't be done now, such as sending to a device that's offline | `mention`: why, and what to do |
+
+A toast stays for as long as it takes to read. A failure stays twice as long, and can be closed. Time only
+counts while the window is in front and the pointer is somewhere else. There are never more than three.
 
 ## Rules
 

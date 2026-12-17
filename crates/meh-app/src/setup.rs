@@ -413,7 +413,7 @@ impl Shell {
     fn say_it_shares_anyway(&mut self, cx: &mut Context<Self>) {
         let setup = self.setup.as_ref();
         if let Some(words) = setup.and_then(|setup| self.shares_anyway(setup, cx)) {
-            self.toast(words, None, cx);
+            self.mention(words, cx);
         }
     }
 
@@ -481,7 +481,7 @@ impl Shell {
         let asked = link.ask_worker::<Vec<FoundAccount>>(worker, WorkerCommand::FindAccounts);
         self.ask_either(asked, window, cx, move |shell, accounts, window, cx| {
             let accounts = accounts.unwrap_or_else(|error| {
-                shell.toast(sentence(&error), None, cx);
+                shell.failed(sentence(&error), cx);
                 vec![]
             });
             let agents = shell.new_agents(worker);
@@ -1280,16 +1280,10 @@ impl Shell {
                     ),
             )
             .child(
-                ui::button(
-                    SharedString::from(format!("copy {command}")),
-                    "Copy",
-                    Weight::Plain,
-                    cx,
-                )
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
-                    shell.toast("Copied", None, cx);
-                })),
+                self.copy_button(format!("copy {command}"), "Copy", cx)
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        shell.copy(format!("copy {copy}"), copy.clone(), cx);
+                    })),
             )
             .into_any_element()
     }

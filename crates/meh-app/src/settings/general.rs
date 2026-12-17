@@ -15,6 +15,8 @@ use meh_link::{
 };
 use meh_proto::id::DeviceId;
 
+const DEBUG_REPORT: &str = "debug-report";
+
 #[derive(Default)]
 pub struct UnsharedDiagnostics {
     chose_own_sentry: bool,
@@ -210,7 +212,8 @@ impl Shell {
         } else {
             "Copy"
         };
-        let copy = ui::button("debug-report", words, Weight::Plain, cx)
+        let copy = self
+            .copy_button(DEBUG_REPORT, words, cx)
             .when(asking, |button| button.opacity(0.5))
             .children(names::off(asking))
             .on_click(cx.listener(Self::copy_debug_report));
@@ -308,7 +311,7 @@ impl Shell {
                 .map(|(_, name, _)| format!("== {name}\nOffline")),
         );
         if online.is_empty() {
-            return self.toast("None of your devices is online.", None, cx);
+            return self.mention("None of your devices is online.", cx);
         }
         self.fields.report = Some((parts, online.len()));
         for (worker, name, _) in online {
@@ -323,8 +326,7 @@ impl Shell {
                 if *waiting == 0 {
                     let text = parts.join("\n\n");
                     shell.fields.report = None;
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
-                    shell.toast("Copied the debug report", None, cx);
+                    shell.copy(DEBUG_REPORT, text, cx);
                 }
             });
         }

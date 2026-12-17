@@ -43,7 +43,7 @@ impl Shell {
         };
         let large = match Page::new(window, cx) {
             Ok(page) => page,
-            Err(error) => return self.toast(format!("Couldn't open it: {error}"), None, cx),
+            Err(error) => return self.failed(format!("Couldn't open it: {error}"), cx),
         };
         large.update(cx, |page, _| {
             page.open_only(&link, thread, event, at, block.clone())

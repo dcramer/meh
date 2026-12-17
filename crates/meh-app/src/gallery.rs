@@ -253,7 +253,7 @@ impl Gallery {
             .py(px(9.))
             .rounded(px(10.))
             .bg(look.raise_3)
-            .child("Archived");
+            .child("Copied the link");
         let toast = if self.leaving {
             motion::leave(toast, ("leaves", self.round), cx)
         } else {

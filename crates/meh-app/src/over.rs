@@ -1,7 +1,6 @@
 use crate::{
     chips, keys,
     look::look,
-    motion,
     names::{self, Named as _},
     setup::Setup,
     shell::Shell,
@@ -66,7 +65,7 @@ impl Line {
     pub fn refused(self, why: String) -> Self {
         let said = format!("{why}.");
         let about = said.clone();
-        let tell = then(move |shell, _, cx| shell.toast(said.clone(), None, cx));
+        let tell = then(move |shell, _, cx| shell.mention(said.clone(), cx));
         let after = why
             .strip_prefix(&format!("{} is ", self.title))
             .map(str::to_owned);
@@ -173,14 +172,6 @@ enum Other {
 pub enum Over {
     List(List),
     Dialog(Dialog),
-}
-
-pub struct Toast {
-    pub text: String,
-    pub undo: Option<Then>,
-    opened: usize,
-    leaving: bool,
-    _leaves: Task<()>,
 }
 
 impl Shell {
@@ -526,33 +517,6 @@ impl Shell {
         } else if self.setup.as_ref().is_some_and(Setup::closable) {
             self.close_setup(window, cx);
         }
-    }
-
-    pub fn toast(&mut self, text: impl Into<String>, undo: Option<Then>, cx: &mut Context<Self>) {
-        let leaving = motion::paced(motion::QUICK, cx);
-        let leaves = cx.spawn(async move |shell, cx| {
-            cx.background_executor().timer(Duration::from_secs(6)).await;
-            let _ = shell.update(cx, |shell, cx| {
-                if let Some(toast) = &mut shell.toast {
-                    toast.leaving = true;
-                    cx.notify();
-                }
-            });
-            cx.background_executor().timer(leaving).await;
-            let _ = shell.update(cx, |shell, cx| {
-                shell.toast = None;
-                cx.notify();
-            });
-        });
-        let opened = self.next_opened();
-        self.toast = Some(Toast {
-            text: text.into(),
-            undo,
-            opened,
-            leaving: false,
-            _leaves: leaves,
-        });
-        cx.notify();
     }
 
     fn lines(&self, cx: &App) -> Vec<Line> {
@@ -1100,53 +1064,6 @@ impl Shell {
             .on_mouse_down_out(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)));
         let box_ = ui::float(box_, ("dialog", dialog.opened), &self.holes, cx);
         centred(px(160.), box_).into_any_element()
-    }
-
-    pub fn render_toast(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let toast = self.toast.as_ref()?;
-        let look = look(cx);
-        let undo = toast.undo.clone();
-        let box_ = div()
-            .id("toast")
-            .relative()
-            .occlude()
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .max_w(px(560.))
-            .px(px(14.))
-            .py(px(9.))
-            .rounded(px(10.))
-            .bg(look.raise_3)
-            .text_size(px(13.))
-            .role(Role::Status)
-            .child(div().min_w_0().child(toast.text.clone()))
-            .when_some(undo, |toast, undo| {
-                toast.child(
-                    ui::button("undo", "Undo", Weight::Quiet, cx)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .on_click(cx.listener(move |shell, _, window, cx| {
-                            shell.toast = None;
-                            undo(shell, window, cx);
-                            cx.notify();
-                        })),
-                )
-            });
-        let box_ = if toast.leaving {
-            motion::leave(box_, ("toast-leaves", toast.opened), cx)
-        } else {
-            motion::arrive(box_, ("toast", toast.opened), motion::USUAL, cx)
-        };
-        let box_ = div().relative().child(self.holes.record()).child(box_);
-        let place = div()
-            .absolute()
-            .top(px(52.))
-            .left_0()
-            .right_0()
-            .flex()
-            .justify_center()
-            .child(box_);
-        Some(deferred(place).with_priority(20).into_any_element())
     }
 }
 

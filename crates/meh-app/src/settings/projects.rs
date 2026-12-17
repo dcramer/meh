@@ -334,7 +334,7 @@ impl Shell {
                 let Some(link) = shell.link(cx) else { return };
                 let asked = link.set_secret(project, name.clone(), value);
                 shell.ask(asked, window, cx, |shell, (), _, cx| {
-                    shell.toast("Saved", None, cx)
+                    shell.mention("Saved", cx)
                 });
             },
             window,

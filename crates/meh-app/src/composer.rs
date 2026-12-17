@@ -385,19 +385,16 @@ impl Shell {
             return;
         };
         if let Some(words) = hub.cut_off() {
-            return self.toast(words, None, cx);
+            return self.mention(words, cx);
         }
         if !sidebar::is_online(&hub.index, listed) {
             let name = hub.device_name(listed.worker);
-            return self.toast(
-                format!("{name} is offline. Your message stays here until you send it."),
-                None,
-                cx,
-            );
+            let words = format!("{name} is offline. Your message stays here until you send it.");
+            return self.mention(words, cx);
         }
         if is_starting(listed) {
             let words = "Still getting this thread's worktree ready. Send it in a moment.";
-            return self.toast(words, None, cx);
+            return self.mention(words, cx);
         }
         let project = listed.project;
         if listed.summary.question.is_some() && self.composer.attached.is_empty() {
@@ -412,7 +409,7 @@ impl Shell {
         if !compose::is_signed_in(&hub.index, worker, profile) {
             let Some(shared) = hub.index.state.profiles.get(&profile) else {
                 let words = "This thread's profile was removed, so it can't take new messages.";
-                return self.toast(words, None, cx);
+                return self.mention(words, cx);
             };
             let place = if shared.account.is_shared() {
                 "Your gateway".to_owned()
@@ -444,7 +441,7 @@ impl Shell {
         self.say_to(thread, content, window, cx, |_, _, _| {});
     }
 
-    fn say_to(
+    pub fn say_to(
         &mut self,
         thread: ThreadId,
         content: Vec<Block>,
@@ -482,7 +479,7 @@ impl Shell {
             let page = shell.page.as_ref();
             let arrived = page.is_some_and(|page| page.read(cx).has_message(thread, id));
             if let (Err(error), false) = (answer, arrived) {
-                shell.toast(sentence(&error), None, cx);
+                shell.failed(format!("Couldn't send that. {}", sentence(&error)), cx);
                 wasnt_sent(shell, window, cx);
                 let unconfirmed = &mut shell.composer.unconfirmed;
                 unconfirmed.message_failed(thread, id, content);
@@ -523,12 +520,12 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if let Some(words) = self.hub.read(cx).cut_off() {
-            return self.toast(words, None, cx);
+            return self.mention(words, cx);
         }
         let Some(profile) = self.composer.start.profile else {
             if self.is_getting_agents_ready(cx) {
                 let words = "Still getting your agents ready. Send it in a moment.";
-                return self.toast(words, None, cx);
+                return self.mention(words, cx);
             }
             return self.add_profile(window, cx);
         };
@@ -536,11 +533,11 @@ impl Shell {
             return;
         };
         let Some(on) = self.composer.start.on.clone() else {
-            return self.toast("Choose a device to run this on.", None, cx);
+            return self.mention("Choose a device to run this on.", cx);
         };
         let worker = match place::pick(&self.hub.read(cx).index, project, profile, &on) {
             Ok(worker) => worker,
-            Err(why) => return self.toast(sentence(&why), None, cx),
+            Err(why) => return self.mention(sentence(&why), cx),
         };
         let last = on.clone();
         let (content, attached) = self.content(&text);
@@ -578,7 +575,7 @@ impl Shell {
             let failed = answer.is_err() && shell.hub.update(cx, |hub, _| hub.thread_failed(id));
             if let (Err(error), true) = (answer, failed) {
                 shell.didnt_start(id, project, before, window, cx);
-                shell.toast(sentence(&error), None, cx);
+                shell.failed(format!("Couldn't start that. {}", sentence(&error)), cx);
                 shell.put_back(At::New(Some(project)), text, attached, window, cx);
                 return shell.composer.unconfirmed.start_failed(start);
             }
@@ -628,7 +625,7 @@ impl Shell {
         if let Some(start) = self.composer.unconfirmed.started(index) {
             let at = At::New(Some(start.project));
             self.take_back(at, &start.content, window, cx);
-            self.toast("That thread did start after all", None, cx);
+            self.mention("That thread did start after all", cx);
         }
     }
 
@@ -713,7 +710,7 @@ impl Shell {
                         shell.composer.attached.push(attached);
                         cx.notify();
                     }
-                    Err(error) => shell.toast(sentence(&error), None, cx),
+                    Err(error) => shell.failed(sentence(&error), cx),
                 });
             }
         })

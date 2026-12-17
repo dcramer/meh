@@ -1,5 +1,5 @@
 use crate::{project_name, words};
-use meh_link::api::{Index, Listed};
+use meh_link::api::{Index, Listed, family};
 use meh_proto::{
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     thread::{Mark, Summary},
@@ -392,6 +392,12 @@ pub fn is_archived(index: &Index, thread: ThreadId) -> bool {
     listed.is_some_and(|listed| listed.summary.archived.is_some())
 }
 
+pub fn project_left(index: &Index, open: ThreadId, away: ThreadId) -> Option<ProjectId> {
+    let goes_too = open == away || family(&index.threads, away).contains(&open);
+    let listed = index.threads.get(&open).filter(|_| goes_too)?;
+    Some(listed.project)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
     pub place: Place,
@@ -651,6 +657,20 @@ pub(crate) mod tests {
             self.index.threads.insert(id, listed);
             id
         }
+    }
+
+    #[test]
+    fn only_putting_away_the_open_thread_or_one_above_it_leaves_it() {
+        let mut bench = Bench::new();
+        let above = bench.thread("Fix the race", |_| {});
+        let open = bench.thread("Write the test", |s| s.parent = Some(above));
+        let below = bench.thread("Find the file", |s| s.parent = Some(open));
+        let other = bench.thread("Bump the version", |_| {});
+        let left = |away| project_left(&bench.index, open, away);
+        assert_eq!(left(open), Some(bench.project));
+        assert_eq!(left(above), Some(bench.project));
+        assert_eq!(left(below), None);
+        assert_eq!(left(other), None);
     }
 
     fn lines(sections: &[Section]) -> Vec<String> {

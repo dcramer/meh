@@ -261,7 +261,7 @@ impl Shell {
                 }),
             ) if !state.projects.is_empty() => {
                 let words = format!("No project is in {group} yet. Set that on a project's page.");
-                self.toast(words, None, cx);
+                self.mention(words, cx);
             }
             _ => self.add_project(window, cx),
         }

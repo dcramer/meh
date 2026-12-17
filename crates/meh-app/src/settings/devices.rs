@@ -607,7 +607,6 @@ impl Shell {
             rows.push(row.render(cx));
         }
         let hub = self.hub.read(cx);
-        let device = hub.device_name(id);
         let its = hub.index.state.devices.get(&id);
         let mehs_copies = its.map(|its| its.mehs_copies.clone()).unwrap_or_default();
         for of in Harness::ALL {
@@ -617,9 +616,7 @@ impl Shell {
             for line in devices::agent_lines(of.name(), about, mehs_copies.contains(&of)) {
                 let row = Row::new(line.name).detail(line.words);
                 let row = match line.update {
-                    Some(command) => {
-                        row.control(copy_update(rows.len(), command, device.clone(), cx))
-                    }
+                    Some(command) => row.control(self.copy_update(rows.len(), command, cx)),
                     None => row,
                 };
                 let row = match line.can_choose {
@@ -630,6 +627,14 @@ impl Shell {
             }
         }
         rows
+    }
+
+    fn copy_update(&self, at: usize, command: String, cx: &Context<Self>) -> Stateful<Div> {
+        let key = SharedString::from(format!("copy-update-{at}"));
+        self.copy_button(key.clone(), "Copy update command", cx)
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.copy(key.clone(), command.clone(), cx);
+            }))
     }
 
     fn copy_picker(
@@ -694,7 +699,7 @@ impl Shell {
                     shell.hub.update(cx, |hub, _| hub.updates.wants.clear());
                 }
                 let name = shell.hub.read(cx).device_name(id);
-                shell.toast(format!("Couldn't update {name}: {error}."), None, cx);
+                shell.failed(format!("Couldn't update {name}: {error}."), cx);
             }
         });
     }
@@ -750,7 +755,7 @@ impl Shell {
             let name = self.hub.read(cx).device_name(*id);
             let asked = link.ask_worker::<()>(*id, WorkerCommand::Update);
             self.ask(asked, window, cx, move |shell, (), _, cx| {
-                shell.toast(format!("{name} is starting its new version."), None, cx);
+                shell.mention(format!("{name} is starting its new version."), cx);
             });
         }
     }
@@ -813,10 +818,10 @@ impl Shell {
                     "Add tag",
                     move |shell, typed, _, cx| match place::tag(&typed) {
                         Ok(tag) if automatic.contains(&tag) => {
-                            shell.toast(format!("{name} is tagged {tag} already."), None, cx)
+                            shell.mention(format!("{name} is tagged {tag} already."), cx)
                         }
                         Ok(tag) => shell.change(Op::DeviceTag { id, tag, on: true }, cx),
-                        Err(why) => shell.toast(sentence(&why), None, cx),
+                        Err(why) => shell.mention(sentence(&why), cx),
                     },
                     window,
                     cx,
@@ -845,11 +850,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let Some(link) = self.link(cx) else { return };
-        self.toast(format!("Moving your gateway to {name}…"), None, cx);
+        self.mention(format!("Moving your gateway to {name}…"), cx);
         let asked = link.move_gateway(to, name);
         self.ask_either(asked, window, cx, |shell, moved, _, cx| {
             if let Err(error) = moved {
-                shell.toast(sentence(&error), None, cx);
+                shell.failed(sentence(&error), cx);
             }
         });
     }
@@ -870,7 +875,7 @@ impl Shell {
                 "{name} is in WSL, where only its own PC can connect to it. {} couldn't. Install Tailscale in it first.",
                 words::all(&names)
             );
-            return self.toast(words, None, cx);
+            return self.mention(words, cx);
         }
         self.confirm(
             format!("Make {name} your gateway?"),
@@ -892,7 +897,7 @@ impl Shell {
             return Some(Line {
                 detail: "None online".into(),
                 off: true,
-                ..Line::new(title, move |shell, _, cx| shell.toast(why, None, cx))
+                ..Line::new(title, move |shell, _, cx| shell.mention(why, cx))
             });
         }
         Some(Line::new(title, move |shell, window, cx| {
@@ -1016,19 +1021,6 @@ fn joined(parts: &[String]) -> String {
         true => words + ".",
         false => words,
     }
-}
-
-fn copy_update(at: usize, command: String, device: String, cx: &Context<Shell>) -> Stateful<Div> {
-    ui::button(
-        ("copy-update", at),
-        "Copy update command",
-        Weight::Plain,
-        cx,
-    )
-    .on_click(cx.listener(move |shell, _, _, cx| {
-        cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
-        shell.toast(format!("Copied “{command}”. Run it on {device}."), None, cx);
-    }))
 }
 
 fn version(release: &str, is_behind: bool, cx: &App) -> Option<Div> {

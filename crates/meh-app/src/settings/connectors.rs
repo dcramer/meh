@@ -342,7 +342,7 @@ impl Shell {
                         let words = words.trim_end_matches('.').to_owned();
                         shell.fields.connectors.refused.insert(id, words);
                     }
-                    Err(error) => shell.toast(sentence(&error.to_string()), None, cx),
+                    Err(error) => shell.failed(sentence(&error.to_string()), cx),
                 }
                 cx.notify();
             });
@@ -381,10 +381,9 @@ impl Shell {
                 shell.fields.connectors.signing_in = None;
                 match done {
                     Ok(()) => {
-                        shell.toast(format!("Signed in to {}", connector.name), None, cx);
                         shell.try_connector_after(id, std::future::ready(Ok(())), window, cx);
                     }
-                    Err(error) => shell.toast(sentence(&error), None, cx),
+                    Err(error) => shell.failed(sentence(&error), cx),
                 }
                 cx.notify();
             });

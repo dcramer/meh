@@ -151,7 +151,7 @@ impl Shell {
         });
         match worker {
             Some(worker) => self.add_profile_on(worker, window, cx),
-            None => self.toast(NOWHERE, None, cx),
+            None => self.mention(NOWHERE, cx),
         }
     }
 
@@ -207,7 +207,7 @@ impl Shell {
             .or_else(|| index.workers.keys().copied().find(could));
         match worker {
             Some(worker) => self.sign_in_on(worker, profile, window, cx),
-            None => self.toast(NOWHERE, None, cx),
+            None => self.mention(NOWHERE, cx),
         }
     }
 
@@ -258,8 +258,10 @@ impl Shell {
             let is_it = |found: &FoundAccount| {
                 found.harness == profile.harness && found.account.is(&profile.account)
             };
-            let said = match found {
-                Ok(found) if found.iter().any(is_it) => format!("{on} can use {}", profile.name),
+            let why = match found {
+                Ok(found) if found.iter().any(is_it) => {
+                    return shell.mention(format!("{on} can use {}", profile.name), cx);
+                }
                 Ok(_) => {
                     let way = words::account(profile.harness, &profile.account);
                     let agent = profile.harness.name();
@@ -267,9 +269,9 @@ impl Shell {
                         "{agent} on {on} isn't set up for {way}. Do that there, then try again."
                     )
                 }
-                Err(error) => error,
+                Err(error) => ui::sentence(&error),
             };
-            shell.toast(said, None, cx);
+            shell.failed(why, cx);
         });
     }
 
@@ -385,7 +387,7 @@ impl Shell {
                         .is_some_and(|p| p.account.is(&account.account));
                     let name = profile.map(|profile| profile.name).unwrap_or_default();
                     if right {
-                        shell.use_profile(Some(id), format!("Signed in to {name}"), window, cx);
+                        shell.use_profile(Some(id), window, cx);
                     } else {
                         let error = format!("That's another {another}, not the one {name} uses.");
                         shell.profile_failed(back, error, cx);
@@ -423,8 +425,7 @@ impl Shell {
                     found.harness == harness && found.account.is(&profile.account)
                 };
                 if found.iter().any(is_it) {
-                    let said = format!("Signed in to {}", profile.name);
-                    return shell.use_profile(again, said, window, cx);
+                    return shell.use_profile(again, window, cx);
                 }
                 return shell.begin(window, cx);
             }
@@ -498,10 +499,7 @@ impl Shell {
             move |shell, account, window, cx| match (account, again) {
                 (Err(error), _) => shell.profile_failed(Stage::Kind, error, cx),
                 (Ok(_), Some(id)) => {
-                    let profile = shell.hub.read(cx).index.state.profiles.get(&id);
-                    let name = profile.map(|profile| profile.name.clone());
-                    let said = format!("Signed in to {}", name.unwrap_or_default());
-                    shell.use_profile(Some(id), said, window, cx);
+                    shell.use_profile(Some(id), window, cx);
                 }
                 (Ok(account), None) => shell.found_account(account, window, cx),
             },
@@ -551,7 +549,7 @@ impl Shell {
             if let Some(profile) = again.and_then(|id| state.profiles.get(&id)) {
                 let (wanted, name) = (profile.account.clone(), profile.name.clone());
                 return if mine.any(|account| account.account.is(&wanted)) {
-                    shell.use_profile(again, format!("Signed in to {name}"), window, cx);
+                    shell.use_profile(again, window, cx);
                 } else if let Some(complaint) = complaint {
                     shell.profile_failed(Stage::Kind, complaint, cx);
                 } else {
@@ -583,7 +581,6 @@ impl Shell {
         let Some(link) = self.link(cx) else { return };
         let group = self.setup.as_ref().and_then(|setup| setup.group.clone());
         let state = &self.hub.read(cx).index.state;
-        let name = setup::name_for(account.harness, &account.account, state);
         let is_first_chatgpt = setup::is_first_chatgpt(&account.account, state);
         let (id, mut ops) = setup::profile_for(&account, state);
         if !ops.is_empty() && group.is_some() {
@@ -600,7 +597,7 @@ impl Shell {
             cx,
             move |shell, added, window, cx| match added {
                 Ok(()) => {
-                    shell.use_profile(Some(id), format!("Added {name}"), window, cx);
+                    shell.use_profile(Some(id), window, cx);
                     if is_first_chatgpt {
                         shell.say_chatgpt_pays(window, cx);
                     }
@@ -668,13 +665,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn use_profile(
-        &mut self,
-        id: Option<ProfileId>,
-        said: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn use_profile(&mut self, id: Option<ProfileId>, window: &mut Window, cx: &mut Context<Self>) {
         let is_new = self.adding().is_some_and(|adding| adding.again.is_none());
         self.close_setup(window, cx);
         match (self.at, id) {
@@ -683,11 +674,10 @@ impl Shell {
                 self.composer.choice = None;
             }
             (at, Some(id)) if is_new && at.page().is_some() => {
-                return self.go(At::Profile(id), window, cx);
+                self.go(At::Profile(id), window, cx);
             }
             _ => {}
         }
-        self.toast(said, None, cx);
     }
 
     fn pick_an_account_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {

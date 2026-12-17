@@ -8,7 +8,7 @@ use crate::{
     look::{SLAB, look},
     motion::{News, pace},
     names,
-    over::{Kind, Over, Toast},
+    over::{Kind, Over},
     page::{self, PageEvent, Said, ThreadsPr, Waiting},
     panel::{Region, Side},
     peek::Peek,
@@ -16,6 +16,7 @@ use crate::{
     settings::Fields,
     setup::{Settling, Setup, add_device::Added, first_run::own_name},
     tips::Tips,
+    toasts::Toasts,
     ui::{self, Holes, Spots, Weight, heading, sentence},
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -32,7 +33,7 @@ use meh_link::api::{Index, ThreadCommand, UsageReport};
 use meh_proto::{
     content::{Block, Data},
     event::EventKind,
-    id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, ThreadId},
+    id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     pr::PrId,
     profile::Model,
 };
@@ -116,7 +117,7 @@ pub struct Shell {
     pub opened: usize,
     pub news: News,
     pub places: Places,
-    pub toast: Option<Toast>,
+    pub toasts: Toasts,
     pub side: Side,
     pub setup: Option<Setup>,
     pub adding: Vec<Added>,
@@ -190,13 +191,16 @@ impl Shell {
                 &hub,
                 window,
                 |shell, _, event: &HubEvent, window, cx| match event {
-                    HubEvent::Problem(problem) if window.is_window_active() => {
-                        shell.toast(problem.clone(), None, cx)
+                    HubEvent::Problem(problem) => {
+                        if shell.is_the_last_used(window, cx) {
+                            shell.failed(problem.clone(), cx);
+                        }
                     }
-                    HubEvent::Problem(_) => {}
                     HubEvent::Moved(name) => {
                         shell.reopen(cx);
-                        shell.toast(format!("{name} is your gateway now"), None, cx)
+                        if shell.is_the_last_used(window, cx) {
+                            shell.mention(format!("{name} is your gateway now"), cx);
+                        }
                     }
                     HubEvent::Open(thread) => {
                         window.activate_window();
@@ -211,6 +215,7 @@ impl Shell {
                 next.focus(window, cx);
             }),
             cx.observe_window_activation(window, |shell, window, cx| {
+                shell.see_if_its_front(window, cx);
                 shell.read_open(window, cx);
             }),
             cx.observe_window_appearance(window, |shell, _, cx| {
@@ -282,7 +287,7 @@ impl Shell {
             opened: 0,
             news: News::default(),
             places: Places::default(),
-            toast: None,
+            toasts: Toasts::default(),
             side: Side::default(),
             setup: None,
             adding: vec![],
@@ -317,8 +322,28 @@ impl Shell {
             });
         }
         shell.focus.focus(window, cx);
+        shell.see_if_its_front(window, cx);
         shell.hub_changed(window, cx);
         shell
+    }
+
+    fn see_if_its_front(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.toasts.is_front = window.is_window_active();
+        if self.toasts.is_front {
+            let id = window.window_handle().window_id();
+            self.hub.update(cx, |hub, _| hub.last_used = Some(id));
+        }
+    }
+
+    fn is_the_last_used(&self, window: &Window, cx: &App) -> bool {
+        let last = self.hub.read(cx).last_used;
+        let open: Vec<_> = cx
+            .windows()
+            .iter()
+            .map(AnyWindowHandle::window_id)
+            .collect();
+        let last = last.filter(|last| open.contains(last));
+        last.or(open.first().copied()) == Some(window.window_handle().window_id())
     }
 
     pub fn link(&self, cx: &App) -> Option<Link> {
@@ -327,6 +352,24 @@ impl Shell {
 
     pub fn tell(&self, thread: ThreadId, command: ThreadCommand, cx: &mut Context<Self>) {
         self.hub.update(cx, |hub, cx| hub.tell(thread, command, cx));
+    }
+
+    pub fn put_away(
+        &mut self,
+        thread: ThreadId,
+        command: ThreadCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let index = &self.hub.read(cx).index;
+        let left = match self.at {
+            At::Thread(open) => sidebar::project_left(index, open, thread),
+            _ => None,
+        };
+        self.tell(thread, command, cx);
+        if let Some(project) = left {
+            self.go(At::New(Some(project)), window, cx);
+        }
     }
 
     pub fn ask<T: Send + 'static>(
@@ -342,7 +385,7 @@ impl Shell {
             cx,
             |shell, answer, window, cx| match answer {
                 Ok(answer) => then(shell, answer, window, cx),
-                Err(error) => shell.toast(sentence(&error), None, cx),
+                Err(error) => shell.failed(sentence(&error), cx),
             },
         );
     }
@@ -355,8 +398,9 @@ impl Shell {
         then: impl FnOnce(&mut Self, Result<T, String>, &mut Window, &mut Context<Self>) + 'static,
     ) {
         cx.spawn_in(window, async move |shell, cx| {
-            let answer = asked.await.map_err(|error| error.to_string());
+            let answer = asked.await;
             let _ = shell.update_in(cx, |shell, window, cx| {
+                let answer = answer.map_err(|error| shell.hub.read(cx).why(&error));
                 then(shell, answer, window, cx);
                 cx.notify();
             });
@@ -739,7 +783,7 @@ impl Shell {
         let next = waiting.get(here.map_or(0, |at| (at + 1) % waiting.len()));
         match next {
             Some(thread) => self.go(At::Thread(*thread), window, cx),
-            None => self.toast(say(Moment::AllQuiet, meh_client::now_ms()), None, cx),
+            None => self.mention(say(Moment::AllQuiet, meh_client::now_ms()), cx),
         }
     }
 
@@ -803,10 +847,9 @@ impl Shell {
                 "exception.stacktrace" = stack,
                 "the conversation page broke"
             ),
-            Said::AskToFix { seq } => self.ask_to_fix(thread, *seq, cx),
+            Said::AskToFix { seq } => self.ask_to_fix(thread, *seq, window, cx),
             Said::Copy { text } => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                self.toast("Copied", None, cx);
             }
             Said::CopyBlock { block } => self.with_block(*block, window, cx, Self::copy_block),
             Said::SaveBlock { block } => self.with_block(*block, window, cx, Self::save_block),
@@ -924,7 +967,13 @@ impl Shell {
         }
     }
 
-    fn ask_to_fix(&mut self, thread: ThreadId, seq: u64, cx: &mut Context<Self>) {
+    fn ask_to_fix(
+        &mut self,
+        thread: ThreadId,
+        seq: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let event = self
             .page
             .as_ref()
@@ -936,15 +985,7 @@ impl Shell {
             "{note}\n\nPlease look at pull request #{} and fix this. Fix only what this pull request caused, and never skip a check.",
             pr.number
         );
-        self.tell(
-            thread,
-            ThreadCommand::Send {
-                id: Some(MessageId::made_at(meh_client::now_ms())),
-                content: vec![Block::text(text)],
-            },
-            cx,
-        );
-        self.toast("Asked the agent to fix it", None, cx);
+        self.say_to(thread, vec![Block::text(text)], window, cx, |_, _, _| {});
     }
 
     fn with_block(
@@ -994,7 +1035,6 @@ impl Shell {
             None => ClipboardItem::new_string(String::from_utf8_lossy(&bytes).into_owned()),
         };
         cx.write_to_clipboard(item);
-        self.toast("Copied", None, cx);
     }
 
     fn save_block(
@@ -1025,8 +1065,8 @@ impl Shell {
                 .background_spawn(async move { std::fs::write(path, bytes) })
                 .await;
             let _ = shell.update(cx, |shell, cx| match saved {
-                Ok(()) => shell.toast(format!("Saved {name}"), None, cx),
-                Err(error) => shell.toast(format!("Couldn't save {name}: {error}"), None, cx),
+                Ok(()) => shell.mention(format!("Saved {name}"), cx),
+                Err(error) => shell.failed(format!("Couldn't save {name}: {error}"), cx),
             });
         })
         .detach();
@@ -1225,9 +1265,12 @@ impl Shell {
             .child(div().min_w_0().truncate().child(note.text().to_owned()));
         for (at, (label, commands)) in note.choices().into_iter().enumerate() {
             row = row.child(ui::button(("note", at), label, Weight::Quiet, cx).on_click(
-                cx.listener(move |shell, _, _, cx| {
+                cx.listener(move |shell, _, window, cx| {
                     for (thread, command) in commands.clone() {
-                        shell.tell(thread, command, cx);
+                        match command {
+                            ThreadCommand::Archive => shell.put_away(thread, command, window, cx),
+                            _ => shell.tell(thread, command, cx),
+                        }
                     }
                 }),
             ));
@@ -1647,7 +1690,7 @@ impl Render for Shell {
             .child(body)
             .children(self.render_setup_dialog(window, cx))
             .children(self.render_over(window, cx))
-            .children(self.render_toast(cx))
+            .children(self.render_toasts(cx))
             .child(deferred(canvas(place, watch).absolute().size_0()).with_priority(100))
     }
 }

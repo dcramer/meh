@@ -13,7 +13,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{Index, Listed, News, StartThread, ThreadCommand, Why},
-    client::{Paired, is_on_a_tailnet},
+    client::{ClientError, Paired, is_on_a_tailnet},
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::Op,
@@ -64,6 +64,7 @@ pub struct Hub {
     following: Option<Task<()>>,
     saving: Option<Task<()>>,
     notified: BTreeSet<ThreadId>,
+    pub last_used: Option<WindowId>,
 }
 
 impl EventEmitter<HubEvent> for Hub {}
@@ -111,6 +112,7 @@ impl Hub {
             following: None,
             saving: None,
             notified: BTreeSet::new(),
+            last_used: None,
         });
         cx.set_global(Shared(hub.clone()));
         let clicked = hub.downgrade();
@@ -499,7 +501,7 @@ impl Hub {
                 if let Err(error) = answer
                     && (was_there || shown.is_none())
                 {
-                    let why = sentence(&error.to_string());
+                    let why = sentence(&hub.why(&error));
                     let failed = failed.map(|failed| format!("{failed}. {why}"));
                     cx.emit(HubEvent::Problem(failed.unwrap_or(why)));
                 }
@@ -524,11 +526,21 @@ impl Hub {
     pub fn report<T: Send + 'static>(&self, asked: Asked<T>, cx: &mut Context<Self>) {
         cx.spawn(async move |hub, cx| {
             if let Err(error) = asked.await {
-                let why = sentence(&error.to_string());
-                let _ = hub.update(cx, |_, cx| cx.emit(HubEvent::Problem(why)));
+                let _ = hub.update(cx, |hub, cx| {
+                    cx.emit(HubEvent::Problem(sentence(&hub.why(&error))));
+                });
             }
         })
         .detach();
+    }
+
+    pub fn why(&self, error: &ClientError) -> String {
+        match error {
+            ClientError::Unreachable { .. } | ClientError::Lost => {
+                format!("can't reach {}", self.gateway_name())
+            }
+            error => error.to_string(),
+        }
     }
 
     pub fn answer_diagnostics(&mut self, share: bool, cx: &mut Context<Self>) {
