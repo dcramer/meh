@@ -1,3 +1,8 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the phone has no Hub, and shows what it is sending from its own Sending"
+)]
+
 use crate::{
     page::{Heard, Page},
     view,
@@ -620,6 +625,7 @@ impl Actor {
             ThreadCommand::Send {
                 id: Some(message),
                 content: vec![Block::Text { text }],
+                from: None,
             },
         );
         let done = self.done.clone();
