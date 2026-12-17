@@ -175,14 +175,21 @@ export class Turns {
         break;
       }
       case "paused": {
-        const { window, until_ms: until, auto_resume: auto } = event;
+        const { window, until_ms: until, auto_resume: auto, tries_again: tries = false } = event;
+        if (tries && this.#triedInVain()) {
+          const { turn, item } = this.#pause!;
+          Object.assign(item, { until, auto, resumed: null, over: false });
+          this.#rest(turn, at);
+          this.#touch(turn, item);
+          break;
+        }
         if (this.#pause && !this.#pause.item.over) {
           const { turn, item } = this.#pause;
           Object.assign(item, { until, auto, window: window || item.window });
           this.#touch(turn, item);
           break;
         }
-        this.#hold({ key, is: "pause", window, until, auto, resumed: null, over: false }, at, seq);
+        this.#hold({ key, is: "pause", window, until, auto, tries, resumed: null, over: false }, at, seq);
         break;
       }
       case "sign_in_needed":
@@ -341,6 +348,16 @@ export class Turns {
   #hold(pause: Extract<Fresh, { is: "pause" }>, at: number, seq: number) {
     const turn = this.#between(seq);
     this.#pause = this.#say(pause, at, turn);
+    this.#rest(turn, at);
+  }
+
+  #triedInVain(): boolean {
+    if (!this.#pause) return false;
+    const { turn, item } = this.#pause;
+    return Boolean(item.over && item.tries) && turn === this.last && turn.state === "running" && turn.items.at(-1) === item;
+  }
+
+  #rest(turn: Turn, at: number) {
     this.#stopClock(turn, at);
     if (turn.state === "running") turn.state = "paused";
     this.#cutOffSteps(turn);

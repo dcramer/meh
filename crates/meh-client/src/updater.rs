@@ -182,7 +182,7 @@ impl Updater {
             .get(version, &package, self.keys, &download)
             .await?;
         let place = self.place.clone();
-        tokio::task::spawn_blocking(move || place.unpack(&download, version))
+        meh_telemetry::blocking(move || place.unpack(&download, version))
             .await
             .unwrap_or(Err(UpdateError::Stopped))
     }

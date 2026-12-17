@@ -272,10 +272,13 @@ export function paused(pause: Omit<ItemOf<"pause">, "is" | "key" | "rev">, profi
     if (pause.resumed === null) return `${pause.signIn}, and it carries on where it stopped.`;
     return `${profile}'s sign-in stopped working. It picked up again at ${clockOn(pause.resumed, now)}.`;
   }
+  if (pause.tries && pause.resumed === null && pause.auto) {
+    return `${profile} hit its limit, so the thread paused at ${clockOn(pause.at, now)}. OpenAI doesn't say when it resets, so meh tries again at ${clockOn(pause.until, now)}, or when you send something.`;
+  }
   const limit = pause.window ? `its ${pause.window} limit` : "its limit";
   const what = `${profile} hit ${limit}, so the thread paused at ${clockOn(pause.at, now)}.`;
   if (pause.resumed !== null) return `${what} It picked up again at ${clockOn(pause.resumed, now)}.`;
-  if (!pause.auto) return `${what} It won't pick up by itself.`;
+  if (!pause.auto) return `${what} It won't pick up until you send something.`;
   return `${what} It picks up by itself at ${clockOn(pause.until, now)}.`;
 }
 
@@ -326,6 +329,7 @@ export function stateLine(summary: Summary, times: { created: number | null; sta
   const background = summary.background?.length ?? 0;
   if (background) return background === 1 ? "Running something in the background." : `Running ${background} things in the background.`;
   if (summary.paused_until_ms !== null) {
+    if (summary.auto_resume && summary.tries_again) return `Paused. It tries again at ${clockOn(summary.paused_until_ms, now)}.`;
     return summary.auto_resume ? `Paused until ${clockOn(summary.paused_until_ms, now)}.` : "Paused.";
   }
   const said = summary.pr ? [pullRequest(summary.pr)] : [];

@@ -1,5 +1,6 @@
 use sentry::{metrics, protocol::SpanStatus};
 use std::time::Duration;
+use tokio::task::{JoinHandle, spawn_blocking};
 use tracing::{Span, field::Empty};
 
 pub fn here() -> Option<String> {
@@ -37,6 +38,15 @@ pub fn process(program: &str, verb: &str) -> Span {
         process.executable.name = program,
         process.exit.code = Empty,
     )
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the one place that keeps the trace"
+)]
+pub fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> JoinHandle<T> {
+    let span = Span::current();
+    spawn_blocking(move || span.in_scope(work))
 }
 
 pub fn exited(span: &Span, code: Option<i32>) {
@@ -85,6 +95,21 @@ pub fn timed(name: &'static str, took: Duration, about: &[(&'static str, &str)])
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn work_on_another_thread_stays_in_the_trace() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        crate::testing::spans(false, || {
+            let _asked = tracing::info_span!("asked").entered();
+            let work = || (std::thread::current().id(), here());
+            let (thread, trace) = runtime.block_on(async { blocking(work).await.unwrap() });
+            assert_ne!(thread, std::thread::current().id());
+            assert!(trace.is_some());
+            assert_eq!(trace, here());
+        });
+    }
 
     #[test]
     fn a_trace_keeps_its_ids_on_the_way() {

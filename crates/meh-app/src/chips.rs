@@ -13,10 +13,7 @@ use meh_client::{
     limits,
     words::{self, Room},
 };
-use meh_link::{
-    api::{UsageReport, WorkerCommand},
-    shared::Where,
-};
+use meh_link::api::{UsageReport, WorkerCommand};
 use meh_proto::{id::ProfileId, profile::Harness};
 
 const GAP: f32 = 4.;
@@ -34,6 +31,7 @@ struct Chip {
     id: &'static str,
     lead: Lead,
     words: String,
+    aside: Option<String>,
     limit: limits::Chip,
     name: String,
     opens: Option<Kind>,
@@ -48,6 +46,7 @@ impl Chip {
             lead,
             name: words.clone(),
             words,
+            aside: None,
             limit: limits::Chip::default(),
             opens: None,
             open_ended: false,
@@ -73,6 +72,9 @@ impl Chip {
         }
         if !self.words.is_empty() {
             parts.push(text_width(&self.words, window));
+        }
+        if let Some(aside) = &self.aside {
+            parts.push(text_width(aside, window));
         }
         if self.limit.meter.is_some() {
             parts.push(METER);
@@ -182,12 +184,13 @@ impl Shell {
             _ => None,
         };
         if let Some(name) = place {
-            let device = match &self.composer.start.on {
-                _ if started => self.worker(cx),
-                Some(Where::Computer { id }) => Some(*id),
-                _ => None,
+            let icon = match &self.composer.start.on {
+                _ if started => self
+                    .worker(cx)
+                    .map_or("monitor", |id| logos::device(hub, id)),
+                Some(on) => logos::place(hub, on),
+                None => "monitor",
             };
-            let icon = device.map_or("monitor", |id| logos::device(hub, id));
             let mut chip = Chip::new("where", Lead::Icon(icon), name);
             if started || self.composer.start.on.is_some() {
                 chip.name = format!("Runs on {}", chip.words);
@@ -231,13 +234,12 @@ impl Shell {
             }
         }
         if let Some(full) = model {
-            let short = said(words::choice_short).unwrap_or_default();
-            let words = if shorter(Fit::ShortModel) {
-                short
-            } else {
-                full.clone()
-            };
+            let words = said(words::model_only).unwrap_or_default();
             let mut chip = Chip::new("model", Lead::None, words).opens(Kind::Models);
+            let effort = choice.and_then(|(choice, _)| choice.effort);
+            chip.aside = effort
+                .filter(|_| !shorter(Fit::ModelAlone))
+                .map(|effort| words::effort_name(&effort));
             chip.name = full;
             chips.push(chip);
         }
@@ -306,6 +308,10 @@ impl Shell {
             .when(!chip.words.is_empty(), |row| {
                 row.child(div().min_w_0().truncate().child(chip.words))
             })
+            .children(
+                chip.aside
+                    .map(|aside| div().flex_none().text_color(look.quiet).child(aside)),
+            )
             .children(
                 chip.limit
                     .meter
@@ -383,12 +389,12 @@ impl Shell {
                     Lead::Agent(harness) => (None, Some(harness)),
                     Lead::None => (Some("cpu"), None),
                 };
+                let words = [Some(chip.words), chip.aside, chip.limit.words];
                 let line = Line {
                     icon,
                     harness,
-                    title: chip.words,
-                    detail: about.into(),
-                    right: chip.limit.words.unwrap_or_default(),
+                    title: about.into(),
+                    right: words.into_iter().flatten().collect::<Vec<_>>().join(", "),
                     ..Line::default()
                 };
                 match chip.opens {
@@ -427,7 +433,7 @@ impl Shell {
         }
     }
 
-    pub fn render_limits(&self, cx: &App) -> Option<AnyElement> {
+    pub fn render_limits(&self, alone: bool, cx: &App) -> Option<AnyElement> {
         let look = look(cx);
         let id: ProfileId = self.profile(cx)?;
         let index = &self.hub.read(cx).index;
@@ -478,14 +484,16 @@ impl Shell {
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(profile.name.clone()),
                         )
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(12.))
-                                .text_color(look.quiet)
-                                .child(words::account(profile.harness, &profile.account)),
-                        ),
+                        .when(alone, |head| {
+                            head.child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(12.))
+                                    .text_color(look.quiet)
+                                    .child(words::account(profile.harness, &profile.account)),
+                            )
+                        }),
                 )
                 .children(rows)
                 .children(limits.pace.map(|pace| {

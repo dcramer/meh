@@ -75,9 +75,15 @@ actions!(
         Quit,
         Up,
         Down,
+        GoIn,
+        GoOut,
         Confirm
     ]
 );
+
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = meh, no_json)]
+pub struct Pick(pub usize);
 
 pub fn decode(text: &str) -> Option<Vec<u8>> {
     let text: String = text

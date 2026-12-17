@@ -12,7 +12,7 @@ use axum::{
 use meh_proto::{
     content::Block,
     event::{EventKind, ModelChoice, StepStatus, TurnEnd},
-    id::{ProfileId, ProjectId, ThreadId},
+    id::{DeviceId, ProfileId, ProjectId, ThreadId},
     profile::Harness,
 };
 use mehd::{
@@ -337,18 +337,51 @@ async fn try_with(plan: bool) {
     if plan {
         *model.out.lock().unwrap() = true;
         let thread = worker.create(new("gpt-5.5")).await.unwrap();
-        let end = loop {
+        let mut seen = vec![];
+        while !matches!(seen.last(), Some(EventKind::TurnFinished { .. })) {
             let update = tokio::time::timeout(Duration::from_secs(90), updates.recv());
             if let Update::Event { event, .. } = update.await.expect("Codex took too long").unwrap()
-                && let EventKind::TurnFinished { end, .. } = event.kind
             {
-                break end;
+                seen.push(event.kind);
             }
+        }
+        let is_pause = |kind: &EventKind| {
+            matches!(
+                kind,
+                EventKind::Paused {
+                    tries_again: true,
+                    ..
+                }
+            )
         };
-        let TurnEnd::Failed { error } = end else {
-            panic!("{end:?}");
-        };
-        assert!(error.contains("chatgpt.com/settings/usage"), "{error}");
+        assert!(seen.iter().any(is_pause), "{seen:?}");
+
+        *model.out.lock().unwrap() = false;
+        model.asked.lock().unwrap().clear();
+        let person = Some(DeviceId::made_at(1));
+        let content = vec![Block::text("There's room again.")];
+        worker.send(thread, content, person).await.unwrap();
+        while !matches!(
+            seen.last(),
+            Some(EventKind::TurnFinished {
+                end: TurnEnd::Finished,
+                ..
+            })
+        ) {
+            let update = tokio::time::timeout(Duration::from_secs(90), updates.recv());
+            if let Update::Event { event, .. } = update.await.expect("Codex took too long").unwrap()
+            {
+                seen.push(event.kind);
+            }
+        }
+        let asked = model.asked.lock().unwrap()[0]["input"].to_string();
+        for said in ["Go", "There's room again."] {
+            let said = format!("\"text\":{}", json!(said));
+            assert!(
+                asked.contains(&said),
+                "Codex remembers what it was asked: {asked}"
+            );
+        }
         worker.delete(thread).await.unwrap();
     }
     std::fs::remove_dir_all(dir).unwrap();

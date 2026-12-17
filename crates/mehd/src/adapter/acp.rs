@@ -148,6 +148,7 @@ impl Translator {
                             window: "usage".to_owned(),
                             until_ms: now_ms + wait_ms,
                             auto_resume: true,
+                            tries_again: false,
                         }));
                         TurnEnd::Interrupted
                     }

@@ -73,9 +73,7 @@ fn is_signed_out(info: &Value) -> bool {
     info == "unauthorized" || status.is_some_and(|status| status == 401)
 }
 
-const PLAN_USED_UP: &str = "OpenAI is refusing requests on your ChatGPT plan. Usually that means \
-the plan is used up, or a limit you set for meh is. You can see both at \
-https://chatgpt.com/settings/usage";
+const TRY_AGAIN_MS: u64 = 30 * 60 * 1000;
 
 impl Translator {
     pub fn new(thread: impl Into<String>, folder: impl Into<PathBuf>) -> Self {
@@ -215,43 +213,48 @@ impl Translator {
             let over = EventKind::TurnFinished { end, usage };
             return vec![Output::SignedOut, Output::Event(over)];
         }
-        let mut paused = None;
+        let error = &turn["error"];
+        let paused = match turn["status"].as_str() {
+            Some("completed" | "interrupted") => None,
+            _ => self.pause(&error["codexErrorInfo"], now_ms),
+        };
         let end = match turn["status"].as_str() {
             Some("completed") => TurnEnd::Finished,
             Some("interrupted") => TurnEnd::Interrupted,
+            _ if paused.is_some() => TurnEnd::Interrupted,
             _ => {
-                let error = &turn["error"];
-                if error["codexErrorInfo"] == "usageLimitExceeded" {
-                    paused = self.full_window(now_ms);
-                }
-                let info = &error["codexErrorInfo"];
-                let refused = info == "usageLimitExceeded"
-                    || info["responseTooManyFailedAttempts"]["httpStatusCode"] == 429;
-                let error = if self.on_plan && refused {
-                    PLAN_USED_UP
-                } else {
-                    let said = error["message"].as_str();
-                    said.unwrap_or("Codex stopped without saying why")
-                };
+                let said = error["message"].as_str();
+                let error = said.unwrap_or("Codex stopped without saying why");
                 TurnEnd::Failed {
                     error: error.to_owned(),
                 }
             }
         };
-        let Some((window, until_ms)) = paused else {
-            return vec![Output::Event(EventKind::TurnFinished { end, usage })];
-        };
-        vec![
-            Output::Event(EventKind::Paused {
+        let over = EventKind::TurnFinished { end, usage };
+        paused
+            .into_iter()
+            .chain([over])
+            .map(Output::Event)
+            .collect()
+    }
+
+    fn pause(&self, why: &Value, now_ms: u64) -> Option<EventKind> {
+        let is_limit = why == "usageLimitExceeded";
+        let is_refused = why["responseTooManyFailedAttempts"]["httpStatusCode"] == 429;
+        if let Some((window, until_ms)) = self.full_window(now_ms).filter(|_| is_limit) {
+            return Some(EventKind::Paused {
                 window,
                 until_ms,
                 auto_resume: true,
-            }),
-            Output::Event(EventKind::TurnFinished {
-                end: TurnEnd::Interrupted,
-                usage,
-            }),
-        ]
+                tries_again: false,
+            });
+        }
+        (self.on_plan && (is_limit || is_refused)).then(|| EventKind::Paused {
+            window: String::new(),
+            until_ms: now_ms + TRY_AGAIN_MS,
+            auto_resume: true,
+            tries_again: true,
+        })
     }
 
     fn full_window(&self, now_ms: u64) -> Option<(String, u64)> {
@@ -676,6 +679,7 @@ mod tests {
             window: "5-hour".into(),
             until_ms: reset * 1000,
             auto_resume: true,
+            tries_again: false,
         };
         assert_eq!(out_of_room(&mut codex)[0], Output::Event(paused));
     }
@@ -709,6 +713,33 @@ mod tests {
                 ..
             })]
         ));
+    }
+
+    #[test]
+    fn a_used_up_chatgpt_plan_pauses_and_tries_again() {
+        let refused = json!({"responseTooManyFailedAttempts": {"httpStatusCode": 429}});
+        for info in [json!("usageLimitExceeded"), refused] {
+            let turn = json!({"status": "failed", "error": {"message": "exceeded retry limit",
+                "codexErrorInfo": info}});
+            let turn = json!({"threadId": "main", "turn": turn});
+            let over = |codex: &mut Translator| codex.notification("turn/completed", &turn, NOW);
+            let mut on_plan = codex();
+            on_plan.on_plan = true;
+            let paused = EventKind::Paused {
+                window: String::new(),
+                until_ms: NOW + TRY_AGAIN_MS,
+                auto_resume: true,
+                tries_again: true,
+            };
+            assert_eq!(over(&mut on_plan)[0], Output::Event(paused));
+            assert!(matches!(
+                over(&mut codex())[..],
+                [Output::Event(EventKind::TurnFinished {
+                    end: TurnEnd::Failed { .. },
+                    ..
+                })]
+            ));
+        }
     }
 
     #[test]

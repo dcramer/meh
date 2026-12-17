@@ -1,6 +1,6 @@
 use crate::{
-    Back, CloseWindow, Confirm, Dismiss, Down, Forward, Jump, NewThread, NextThread, NextWaiting,
-    OpenSettings, PreviousThread, ShowKeys, ToggleSidebar, ToggleTerminal, Up,
+    Back, CloseWindow, Confirm, Dismiss, Down, Forward, GoIn, GoOut, Jump, NewThread, NextThread,
+    NextWaiting, OpenSettings, Pick, PreviousThread, ShowKeys, ToggleSidebar, ToggleTerminal, Up,
     add_device::Added,
     composer::Composer,
     decode,
@@ -1542,6 +1542,11 @@ impl Render for Shell {
             .on_action(cx.listener(|shell, _: &Dismiss, window, cx| shell.escape(window, cx)))
             .on_action(cx.listener(|shell, _: &Up, _, cx| shell.move_choice(-1, cx)))
             .on_action(cx.listener(|shell, _: &Down, _, cx| shell.move_choice(1, cx)))
+            .on_action(cx.listener(|shell, _: &GoIn, _, cx| shell.go_in(cx)))
+            .on_action(cx.listener(|shell, _: &GoOut, _, cx| shell.go_out(cx)))
+            .on_action(cx.listener(|shell, Pick(key): &Pick, window, cx| {
+                shell.pick_by_key(*key, window, cx)
+            }))
             .on_action(cx.listener(|shell, _: &Confirm, window, cx| shell.take_choice(window, cx)))
             .capture_any_mouse_down(cx.listener(|shell, _, _, cx| shell.let_go_of_page(cx)))
             .when(self.is_covered() && !is_first_run, |shell| {

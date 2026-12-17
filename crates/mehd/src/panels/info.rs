@@ -58,7 +58,7 @@ impl Panel for Info {
                 ("Folder".to_owned(), folder),
                 ("Sandbox".to_owned(), sandbox),
             ];
-            let using = tokio::task::spawn_blocking(move || crate::processes::memory(thread));
+            let using = meh_telemetry::blocking(move || crate::processes::memory(thread));
             let using = using.await.map_err(say)?;
             if using > 0 {
                 rows.push(("Memory".to_owned(), format!("{} MB", using / 1_000_000)));

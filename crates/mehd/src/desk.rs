@@ -1,6 +1,5 @@
 use crate::{
     adapter::{Cloud, Launcher, SignIn},
-    aside::blocking,
     clones::{self, Spot},
     connectors::{self, Connectors, Serving, Source},
     doctor,
@@ -553,7 +552,9 @@ impl Desk {
         let folder = folder.filter(|folder| *folder != own);
         if let Some(folder) = folder.clone() {
             let (user, meh) = (user.clone(), self.0.home.0.clone());
-            blocking(move || clones::make_ready(&folder, &user, &meh)).await??;
+            meh_telemetry::blocking(move || clones::make_ready(&folder, &user, &meh))
+                .await
+                .map_err(say)??;
         }
         self.0.worker.set_setting(CLONES_TO, &folder).map_err(say)?;
         let shown = clones::shown(folder.as_ref().unwrap_or(&own), &user);
@@ -583,7 +584,7 @@ impl Desk {
         }
         let folder = chosen.unwrap_or_else(|| self.0.home.repositories());
         let own_name = clones::repository_name(&remote, name);
-        let cloned = blocking(move || {
+        let cloned = meh_telemetry::blocking(move || {
             let spot = clones::spot(&folder, &own_name, &remote);
             match spot.ok_or("every name for it is taken")? {
                 Spot::Here(path) => Ok(path),
@@ -593,7 +594,7 @@ impl Desk {
                 },
             }
         });
-        let cloned: Result<_, String> = cloned.await?;
+        let cloned: Result<_, String> = cloned.await.map_err(say)?;
         cloned.map_err(|why| format!("couldn't clone {name} here: {why}"))
     }
 
@@ -679,14 +680,16 @@ impl Desk {
             (Some(Ok(parent)), _) => parent.worktree.branch,
             (Some(Err(_)), Some(commits)) => {
                 let commit = commits.commit.clone();
-                blocking(move || worktree::receive(&at, &commits, None))
-                    .await?
+                meh_telemetry::blocking(move || worktree::receive(&at, &commits, None))
+                    .await
+                    .map_err(say)?
                     .map_err(say)?;
                 commit
             }
             (Some(Err(error)), None) => return Err(say(error)),
-            (None, _) => blocking(move || worktree::start_point(&at))
-                .await?
+            (None, _) => meh_telemetry::blocking(move || worktree::start_point(&at))
+                .await
+                .map_err(say)?
                 .map_err(say)?,
         };
         let root = self.0.home.worktrees().join(worktree::slug(&project.name));
@@ -1074,7 +1077,7 @@ impl Desk {
             return;
         }
         let desk = self.clone();
-        tokio::task::spawn_blocking(move || {
+        meh_telemetry::blocking(move || {
             for found in desk.repositories_here() {
                 let its = |remote: &str| {
                     found
@@ -1189,13 +1192,19 @@ impl Desk {
         match command {
             WorkerCommand::FindRepositories => {
                 let desk = self.clone();
-                Ok(json!(blocking(move || desk.repositories_here()).await?))
+                Ok(json!(
+                    meh_telemetry::blocking(move || desk.repositories_here())
+                        .await
+                        .map_err(say)?
+                ))
             }
             WorkerCommand::FindCloneFolders => {
                 let user = home_folder();
                 let own = clones::shown(&self.0.home.repositories(), &user);
-                let found = blocking(move || clones::folders(&find_repositories(&user), &user));
-                let found = found.await?;
+                let found = meh_telemetry::blocking(move || {
+                    clones::folders(&find_repositories(&user), &user)
+                });
+                let found = found.await.map_err(say)?;
                 Ok(json!(CloneFolders { own, found }))
             }
             WorkerCommand::CloneTo { folder } => Ok(json!(self.clone_to(folder).await?)),
@@ -1205,7 +1214,9 @@ impl Desk {
                     None => PathBuf::from(path),
                 };
                 let at = path.clone();
-                let top = blocking(move || worktree::top(&at)).await?;
+                let top = meh_telemetry::blocking(move || worktree::top(&at))
+                    .await
+                    .map_err(say)?;
                 self.set_checkout(
                     project,
                     top.map_err(|_| format!("{} isn't a git repository", path.display()))?,
@@ -1472,7 +1483,9 @@ impl Desk {
             let folders = held.places.iter().filter_map(|place| place.folder.clone());
             Places::of_the_agents(&home_folder(), folders.collect(), &held.checkouts)
         };
-        blocking(move || places.look()).await
+        meh_telemetry::blocking(move || places.look())
+            .await
+            .map_err(say)
     }
 
     async fn secrets_of_found(&self, id: &str) -> Answer {

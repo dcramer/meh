@@ -92,7 +92,7 @@ export type EventKind =
   | { kind: "subthread_started"; thread: Id; title: string }
   | { kind: "subthread_finished"; thread: Id; summary: string }
   | { kind: "model_changed"; choice: ModelChoice }
-  | { kind: "paused"; window: string; until_ms: number; auto_resume: boolean }
+  | { kind: "paused"; window: string; until_ms: number; auto_resume: boolean; tries_again?: boolean }
   | { kind: "resumed" }
   | { kind: "sign_in_needed"; text: string; told?: boolean }
   | {
@@ -124,6 +124,7 @@ export interface Summary {
   waiting_since_ms: number | null;
   paused_until_ms: number | null;
   auto_resume: boolean;
+  tries_again?: boolean;
   failed: boolean;
   pr: PullRequest | null;
   usage: Usage;

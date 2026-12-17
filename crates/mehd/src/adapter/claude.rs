@@ -400,6 +400,7 @@ impl Translator {
                     window,
                     until_ms,
                     auto_resume: true,
+                    tries_again: false,
                 }));
                 TurnEnd::Interrupted
             }
@@ -814,6 +815,7 @@ mod tests {
             window,
             until_ms: reset * 1000,
             auto_resume: true,
+            tries_again: false,
         };
         assert_eq!(
             events(claude.message(&failed(), NOW)),

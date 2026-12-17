@@ -232,6 +232,7 @@ pub fn diff(tree: &Worktree, path: &str) -> Result<String> {
             ["diff", "--no-color", "--no-ext-diff", &since, "--", path],
         );
     }
+    let _span = meh_telemetry::process("git", "diff").entered();
     let output = Command::new("git")
         .arg("-C")
         .arg(&tree.path)
