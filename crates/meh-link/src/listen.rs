@@ -1,3 +1,4 @@
+use crate::pretend;
 use axum::serve::Listener;
 use std::{
     io,
@@ -64,7 +65,8 @@ pub fn encrypt(listener: TcpListener, tls: TlsAcceptor) -> io::Result<Encrypted>
 }
 
 pub fn addresses(listen: &[IpAddr], port: u16) -> Vec<SocketAddr> {
-    let mut found: Vec<IpAddr> = if listen.is_empty() {
+    let is_alone = pretend::name().is_some();
+    let mut found: Vec<IpAddr> = if listen.is_empty() && !is_alone {
         let towards = |target: &str| {
             let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
             socket.connect(target).ok()?;

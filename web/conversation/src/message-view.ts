@@ -62,6 +62,27 @@ export class MessageView implements ItemView {
   }
 
   placed() {
+    this.#cut();
+    this.fit();
+  }
+
+  fit() {
+    if (!this.#yours) return;
+    const what = this.el.lastElementChild as HTMLElement;
+    what.style.width = "";
+    if (this.#rest || what.querySelector(":scope > .card, .md > :not(p)")) return;
+    const range = document.createRange();
+    const { left } = this.#words.getBoundingClientRect();
+    const room = what.clientWidth - this.#words.clientWidth;
+    const rights = [...what.querySelectorAll("p")].flatMap((line) => {
+      range.selectNodeContents(line);
+      return [...range.getClientRects()].map(({ right }) => right);
+    });
+    const width = Math.ceil(Math.max(...rights, left) - left) + room;
+    if (width < what.clientWidth) what.style.width = `${width}px`;
+  }
+
+  #cut() {
     const { opened, keep } = this.#context;
     const key = `whole ${this.#key}`;
     if (!this.#yours || opened.has(key) || (this.#said.length < 300 && this.#said.split("\n").length <= LINES_BEFORE_CUT)) return;
