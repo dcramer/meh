@@ -28,7 +28,7 @@ test('a crate has its folder\'s name, the shared lints, and is never published',
 });
 
 test('words build nothing', () => {
-  assert.deepEqual(tested('README.md', 'docs/design.md', 'web/site/src/content/docs/docs/api.mdx', 'scripts/look/look.mjs'), []);
+  assert.deepEqual(tested('README.md', 'docs/design.md', 'web/site/src/content/docs/docs/api.mdx', 'scripts/look/look.mjs', 'ios/Meh/MehApp.swift'), []);
 });
 
 test('the page is tested in a browser and in the app', () => {

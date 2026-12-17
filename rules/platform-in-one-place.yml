@@ -1,0 +1,8 @@
+id: mac-catalyst-only-in-platform
+language: swift
+severity: error
+message: Every difference between the iPhone and the Mac goes in ios/Platform, so the Mac build tells the truth about the phone.
+ignores: ['ios/Platform/**']
+rule:
+  kind: directive
+  regex: targetEnvironment
