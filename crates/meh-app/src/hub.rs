@@ -1,4 +1,4 @@
-use crate::{look, tunnel::Tunnels, updates::AppUpdates};
+use crate::{look, setup::Pick, tunnel::Tunnels, updates::AppUpdates};
 use gpui_kit::*;
 use meh_client::sidebar::State;
 use meh_client::{
@@ -510,6 +510,28 @@ impl Hub {
 
     pub fn is_here(&self, worker: DeviceId) -> bool {
         self.here == Some(worker) || self.in_wsl(worker).is_some()
+    }
+
+    fn system_of(&self, device: DeviceId) -> Option<String> {
+        let known = self.prefs.awake.iter().find(|it| it.device == device);
+        let known = known.map(|known| known.system.clone());
+        known.or_else(|| devices::system_on(&self.index, device, &setup::own_name()))
+    }
+
+    pub fn place_here(&self, device: DeviceId) -> Option<Pick> {
+        if wsl::is_here() {
+            return self.system_of(device).map(Pick::Wsl);
+        }
+        (setup::worker_here() == Some(device)).then_some(Pick::Here)
+    }
+
+    pub fn device_in(&self, place: &Pick) -> Option<DeviceId> {
+        let ours = self.index.state.devices.keys().copied();
+        let mut its: Vec<_> = ours
+            .filter(|id| self.place_here(*id).as_ref() == Some(place))
+            .collect();
+        its.sort_by_key(|id| (devices::is_online(&self.index, *id), *id));
+        its.pop()
     }
 
     pub fn gateway_name(&self) -> String {

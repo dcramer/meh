@@ -151,6 +151,22 @@ impl Config {
         }
     }
 
+    pub async fn still_belongs_at(&self, home: &Home, address: &str) -> io::Result<bool> {
+        let Role::Worker { paired, .. } = &self.role else {
+            return Ok(false);
+        };
+        let there = Paired {
+            addresses: vec![address.to_owned()],
+            ..(**paired).clone()
+        };
+        let key = DeviceKey::load_or_create(&home.0.join("device.key"))?;
+        let Ok(client) = Client::new(there, key) else {
+            return Ok(false);
+        };
+        let asked = tokio::time::timeout(ANSWERS, client.get::<Index>("/v1/index")).await;
+        Ok(matches!(asked, Ok(Ok(_))))
+    }
+
     pub async fn has_lost_its_gateway(&self, home: &Home) -> io::Result<bool> {
         let Role::Worker { paired, .. } = &self.role else {
             return Ok(false);

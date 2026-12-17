@@ -98,6 +98,18 @@ If your gateway is on another device, **Add device** also lists the computer the
 **Add device** lists the WSL systems on your PC that aren't added yet. If there are many, **Choose…** lets you
 search and add several at once. The app keeps the ones you add running while it's open, which takes memory.
 
+## Bring a device back
+
+If a device stays offline while it's on, choose it in **Settings > Devices**:
+
+| | |
+| --- | --- |
+| **Start** | It's the computer the app is on, or in WSL there. The app starts mehd, and puts it back if it's gone |
+| **Set up again…** | It's another computer. The app does the same through SSH, or gives you a command to run there |
+
+It's the same device as before, with its threads. If its `~/.meh` folder is gone too, it joins as a new one, and the
+app asks if it should take the old one's place.
+
 ## Remove meh
 
 `meh setup uninstall` removes mehd from a device, and asks before it deletes your threads and worktrees.

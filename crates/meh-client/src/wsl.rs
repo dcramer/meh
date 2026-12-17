@@ -112,8 +112,11 @@ fn read_default(listed: &[u8]) -> Option<String> {
     line.split_whitespace().next().map(str::to_owned)
 }
 
-pub fn join(system: &str, to: &Joining) -> Result<Awake, LocalError> {
-    bring(system)?;
+pub fn join(system: &str, to: &Joining, is_back: bool) -> Result<Awake, LocalError> {
+    match is_back {
+        true => bring_if(system, "renew")?,
+        false => bring(system)?,
+    }
     let output = ask(system, "join", &to.in_one_word())?;
     let joined = read_standing(&output.stdout).filter(|_| output.status.success());
     let (_, device) = joined.ok_or_else(|| complaint(&output))?;
@@ -330,7 +333,7 @@ echo "Joined atlas""#;
 
         assert!(join(&to).status.success());
         let again = "setup join atlas:7433 --code K7Q4M2 --leave\n";
-        assert!(asked().ends_with(again), "it was removed from this gateway");
+        assert!(asked().ends_with(again), "it belonged to this gateway");
 
         let taken = Joining {
             addresses: vec!["taken:1".into()],
