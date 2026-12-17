@@ -19,8 +19,11 @@ General**, and every device follows it.
 | **Metrics:** how long turns and tools take | Email addresses, network addresses, links and paths |
 | **Runs:** when meh started, and if it crashed | Anything that looks like a key |
 
-Reports are cleaned on your device, before they leave it. Reports from one run can be linked to each other, but not to
-you.
+Reports are cleaned on your device, before they leave it.
+
+Each one carries an **install ID**, so we can tell one person's bad day from everybody's. It's a random number your
+gateway made up, the same for all its devices, and it moves along when the gateway does. It links your reports to each
+other, but says nothing about who you are.
 
 An error's own text stays on your device, because git and your scripts write what they like in it. We only hear that git
 failed, not what it said.

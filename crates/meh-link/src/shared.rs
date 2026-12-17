@@ -7,6 +7,7 @@ use meh_proto::{
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::{Account, Harness},
 };
+use meh_telemetry::Uuid;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -120,7 +121,7 @@ impl State {
         let projects = self.projects.values().map(|project| project.name.clone());
         let profiles = self.profiles.values().map(|profile| profile.name.clone());
         meh_telemetry::set_names(computers.chain(projects).chain(profiles));
-        self.diagnostics.apply();
+        self.diagnostics.apply(self.install);
     }
 }
 
@@ -137,11 +138,12 @@ impl Diagnostics {
         self.share == Some(true)
     }
 
-    pub fn apply(&self) {
+    pub fn apply(&self, install: Option<Uuid>) {
         meh_telemetry::follow(&meh_telemetry::Setting {
             share: self.is_on(),
             dsn: self.dsn.clone(),
             full: self.is_full(),
+            install,
         });
     }
 
@@ -488,6 +490,8 @@ pub struct State {
     pub diagnostics: Diagnostics,
     #[serde(default)]
     pub no_updates: bool,
+    #[serde(default)]
+    pub install: Option<Uuid>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -530,6 +534,12 @@ impl Shared {
         };
         shared.state = shared.fold();
         Ok(shared)
+    }
+
+    #[must_use]
+    pub fn of_install(mut self, install: Uuid) -> Self {
+        self.state.install = Some(install);
+        self
     }
 
     pub fn state(&self) -> &State {
@@ -610,7 +620,10 @@ impl Shared {
     }
 
     fn fold(&self) -> State {
-        let mut state = State::default();
+        let mut state = State {
+            install: self.state.install,
+            ..State::default()
+        };
         for (change, _) in self.slots.values() {
             apply(&mut state, change.op.clone());
         }

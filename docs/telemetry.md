@@ -125,6 +125,10 @@ meh sees people's code and conversations, so:
   kind: the names of its type and variants, such as `Git(Git(…))`. Log an error with
   `meh_telemetry::report!(error, "couldn't save")`, which adds that. Without it, or when the error is only
   text, a report has the title and the stack.
+- **Every report has the install's ID**, a random UUID the gateway keeps in its database and sends along with
+  the settings. In Sentry it's the user (`user.id`, and a session's `did`), so "users" there counts installs.
+  Each device saves it in `diagnostics.json`, for reports from before it finds the gateway. A device that has
+  never found one sends none.
 - A title is sent, so it's always the same words. A name, a path or an ID goes in a field.
 - What meh says when it crashes is sent up to the first thing it quotes, because Rust quotes the text it was
   working on.

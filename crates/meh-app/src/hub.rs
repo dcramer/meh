@@ -79,7 +79,7 @@ impl Hub {
             .device
             .get_or_insert_with(|| DeviceId::made_at(meh_client::now_ms()));
         folder.save(&prefs)?;
-        prefs.diagnostics.apply();
+        prefs.diagnostics.apply(prefs.install);
         let network = Network::start()?;
         let tunnels = Tunnels::new(network.handle());
         let updates = AppUpdates::new(Updater::new(&folder));
@@ -459,7 +459,7 @@ impl Hub {
 
     pub fn answer_diagnostics(&mut self, share: bool, cx: &mut Context<Self>) {
         self.remember(cx, |prefs| prefs.diagnostics.share = Some(share));
-        self.prefs.diagnostics.apply();
+        self.prefs.diagnostics.apply(self.prefs.install);
         if self.status == Status::Online {
             self.follow_diagnostics(cx);
         }
@@ -469,7 +469,10 @@ impl Hub {
         let theirs = self.index.state.diagnostics.clone();
         let ours = self.prefs.diagnostics.clone();
         if theirs.share.is_some() || ours.share.is_none() {
-            self.remember(cx, |prefs| prefs.diagnostics = theirs);
+            let install = self.index.state.install;
+            self.remember(cx, |prefs| {
+                (prefs.diagnostics, prefs.install) = (theirs, install);
+            });
             self.index.state.apply_to_reports();
         } else if !std::mem::replace(&mut self.answered, true) {
             self.change(vec![Op::Diagnostics { diagnostics: ours }], cx);

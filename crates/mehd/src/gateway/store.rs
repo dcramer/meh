@@ -12,6 +12,7 @@ use meh_proto::{
     id::{DeviceId, ProfileId, ThreadId},
     quota::Reading,
 };
+use meh_telemetry::Uuid;
 use rusqlite::{Connection, Params, Statement, params};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{collections::BTreeMap, path::Path, str::FromStr, time::Duration};
@@ -28,7 +29,7 @@ pub enum StoreError {
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 3] = [
+const STEPS: [Step; 4] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -51,6 +52,12 @@ const STEPS: [Step; 3] = [
              STRICT, WITHOUT ROWID;",
     ),
     Step::Sql("CREATE TABLE apps (id TEXT PRIMARY KEY, info TEXT NOT NULL) STRICT, WITHOUT ROWID;"),
+    Step::Code(|tx| {
+        tx.execute_batch("CREATE TABLE install (id TEXT NOT NULL) STRICT;")?;
+        let id = Uuid::new_v4().to_string();
+        tx.execute("INSERT INTO install VALUES (?1)", [id])?;
+        Ok(())
+    }),
 ];
 const STRETCH_MS: i64 = 5 * 60 * 1000;
 const AUDIT_ROWS: i64 = 50_000;
@@ -144,6 +151,13 @@ impl Store {
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn install(&self) -> Result<Uuid> {
+        let all = "SELECT id FROM install";
+        let id: String = self.durable.0.query_row(all, [], |row| row.get(0))?;
+        id.parse()
+            .map_err(|_| StoreError::Unreadable("the install's ID".to_owned()))
     }
 
     pub fn put_change(&self, slot: &str, signed: &Signed) -> Result<()> {
@@ -311,7 +325,7 @@ mod tests {
     fn steps_that_shipped_stay_as_they_were() {
         assert_eq!(
             crate::migrate::tests::shapes(&STEPS),
-            ["819f5eb3", "99a6b15f", "7401c3d7"],
+            ["819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d"],
             "add a step instead of changing one, and its shape here"
         );
     }
@@ -341,6 +355,9 @@ mod tests {
             .unwrap();
         drop(store);
         let store = Store::open(&path).unwrap();
+        let install = store.install().unwrap();
+        assert_eq!(install.get_version_num(), 4);
+        assert_eq!(Store::open(&path).unwrap().install().unwrap(), install);
         assert_eq!(store.audited(10).unwrap()[0].what, "paired");
         assert_eq!(store.quotas().unwrap()[&profile], [reading]);
         store.remove_quota(profile).unwrap();

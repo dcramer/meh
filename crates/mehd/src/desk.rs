@@ -724,8 +724,8 @@ impl Desk {
             }
         }
         state.apply_to_reports();
-        if state.diagnostics != held.state.diagnostics {
-            let saved = reporting::save(&self.0.home, &state.diagnostics);
+        if (&state.diagnostics, state.install) != (&held.state.diagnostics, held.state.install) {
+            let saved = reporting::save(&self.0.home, &state);
             log_error("couldn't save the diagnostics setting", saved);
         }
         let mut known = held.known_profiles.clone();

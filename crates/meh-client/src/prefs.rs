@@ -8,6 +8,7 @@ use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     profile::Model,
 };
+use meh_telemetry::Uuid;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io, path::PathBuf};
 
@@ -72,6 +73,7 @@ pub struct Prefs {
     pub tunnels: Vec<String>,
     pub other_tunnels: Vec<Tunnel>,
     pub diagnostics: Diagnostics,
+    pub install: Option<Uuid>,
     pub no_updates: bool,
     pub models: BTreeMap<ProfileId, Vec<Model>>,
 }

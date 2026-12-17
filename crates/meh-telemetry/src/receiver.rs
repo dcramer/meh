@@ -4,6 +4,7 @@ use sentry::{
     types::Dsn,
 };
 use std::sync::{Arc, RwLock};
+use uuid::Uuid;
 
 static OURS: RwLock<Ours> = RwLock::new(Ours::BuiltIn);
 
@@ -38,6 +39,7 @@ pub struct Setting {
     pub share: bool,
     pub dsn: Option<String>,
     pub full: bool,
+    pub install: Option<Uuid>,
 }
 
 impl Setting {
@@ -45,10 +47,14 @@ impl Setting {
         if !self.share {
             return None;
         }
-        match &self.dsn {
-            Some(dsn) => Some(Receiver::new(dsn.trim().parse().ok()?, self.full)),
-            None => Some(Receiver::new(ours()?, false)),
-        }
+        let receiver = match &self.dsn {
+            Some(dsn) => Receiver::new(dsn.trim().parse().ok()?, self.full),
+            None => Receiver::new(ours()?, false),
+        };
+        Some(Receiver {
+            install: self.install,
+            ..receiver
+        })
     }
 }
 
@@ -80,6 +86,7 @@ fn is_here(dsn: &Dsn) -> bool {
 pub struct Receiver {
     dsn: Dsn,
     full: bool,
+    install: Option<Uuid>,
 }
 
 impl Receiver {
@@ -90,6 +97,7 @@ impl Receiver {
         Self {
             full: full && !is_ours,
             dsn,
+            install: None,
         }
     }
 
@@ -97,7 +105,12 @@ impl Receiver {
         Some(Self {
             dsn: address.parse().ok()?,
             full: true,
+            install: None,
         })
+    }
+
+    pub(crate) fn install(&self) -> Option<Uuid> {
+        self.install
     }
 
     pub fn is_here(&self) -> bool {
@@ -157,6 +170,7 @@ mod tests {
             share: true,
             dsn: Some(" https://a@example.com/2 ".into()),
             full: true,
+            install: None,
         };
         let found = yes.receiver().unwrap();
         assert_eq!(
@@ -174,6 +188,7 @@ mod tests {
             share: true,
             dsn: Some("example.com".into()),
             full: false,
+            install: None,
         };
         assert_eq!(garbled.receiver(), None);
     }
@@ -210,6 +225,7 @@ mod tests {
             share: true,
             dsn: Some(local.into()),
             full: false,
+            install: None,
         };
         assert_eq!(setting.receiver().unwrap().place(), "sentry local");
     }

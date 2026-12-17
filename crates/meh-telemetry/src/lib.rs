@@ -13,6 +13,7 @@ pub use kind::kind_of;
 pub use outbox::{content, follow, follow_ours, is_on, test};
 pub use receiver::{Ours, Receiver, Setting, is_built_in, is_dsn};
 pub use trace::{blocking, exited, failed, here, process, resume, timed};
+pub use uuid::Uuid;
 
 use meh_version::VERSION;
 use outbox::Outbox;

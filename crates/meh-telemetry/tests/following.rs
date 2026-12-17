@@ -1,4 +1,4 @@
-use meh_telemetry::{Setting, follow, start, test};
+use meh_telemetry::{Setting, Uuid, follow, start, test};
 use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -48,6 +48,7 @@ fn a_device_follows_the_setting_without_starting_again() {
         share: false,
         dsn: Some(format!("http://key@127.0.0.1:{port}/7")),
         full: false,
+        install: Some(Uuid::from_u128(7)),
     };
     let trying = tokio::runtime::Builder::new_current_thread();
     let trying = { trying }.enable_all().build().unwrap();
@@ -84,6 +85,8 @@ fn a_device_follows_the_setting_without_starting_again() {
     }
     let report = heard(5000).expect("a trace wasn't sent");
     assert!(report.contains("invoke_agent Codex"), "{report}");
+    let install = r#""user":{"id":"00000000-0000-0000-0000-000000000007"}"#;
+    assert!(report.contains(install), "{report}");
     assert!(report.contains("gpt-6-luna"), "{report}");
     assert!(report.contains(r#""public_key":"key""#), "{report}");
     assert!(!report.contains("secret"), "{report}");

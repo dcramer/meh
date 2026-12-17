@@ -1,6 +1,6 @@
 use crate::{Ours, Receiver, Setting, clean, developing::Developing};
 use sentry::{Envelope, Transport, types::Dsn};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     sync::{Arc, OnceLock, RwLock},
     time::{Duration, SystemTime},
@@ -158,6 +158,14 @@ pub(crate) fn repacked(
             };
             body
         };
+        let mut body = body;
+        if let Some(install) = receiver.install() {
+            match kind.as_str() {
+                "event" | "transaction" => body["user"] = json!({ "id": install }),
+                "session" => body["did"] = json!(install),
+                _ => {}
+            }
+        }
         let body = body.to_string();
         if head.get("length").is_some() {
             head["length"] = body.len().into();
@@ -231,6 +239,7 @@ pub(crate) fn began() -> SystemTime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Uuid;
     use sentry::protocol::{Breadcrumb, Event};
 
     fn sent(receiver: &Receiver) -> String {
@@ -247,6 +256,7 @@ mod tests {
             share: true,
             dsn: Some("https://key@example.com/7".into()),
             full,
+            install: Some(Uuid::from_u128(7)),
         };
         setting.receiver().unwrap()
     }
@@ -259,6 +269,28 @@ mod tests {
         let text = sent(&receiver(true));
         assert!(text.contains("/home/dana/plan.md with [key]"), "{text}");
         assert!(text.contains("breadcrumbs"));
+    }
+
+    #[test]
+    fn everything_from_one_install_says_so_and_nothing_else_about_whose_it_is() {
+        let mut event = Event::default();
+        let secret = sentry::User {
+            email: Some("dana@example.com".into()),
+            ..sentry::User::default()
+        };
+        event.user = Some(secret);
+        let id = "00000000-0000-0000-0000-000000000007";
+        for full in [false, true] {
+            let bytes = repacked(&event.clone().into(), &receiver(full), Reader::Anybody);
+            let bytes = bytes.unwrap();
+            let sent = Envelope::from_slice(&bytes).unwrap();
+            let user = sent.event().unwrap().user.clone().unwrap();
+            let expected = sentry::User {
+                id: Some(id.into()),
+                ..sentry::User::default()
+            };
+            assert_eq!(user, expected);
+        }
     }
 
     #[test]
@@ -305,6 +337,7 @@ mod tests {
             share: true,
             dsn: Some("https://key@example.com/7".into()),
             full: false,
+            install: None,
         };
         assert!(!on());
         outbox.follow(&setting);

@@ -296,6 +296,8 @@ async fn another_computer_becomes_the_gateway() {
         .await
         .unwrap();
     assert!(client::can_reach(&there.addresses).await);
+    let install = old.get::<Index>("/v1/index").await.unwrap().state.install;
+    assert!(install.is_some());
     let ports = [&there.addresses[0], &old.paired().addresses[0]];
     let wanted = ports.map(|address| Wanted::by_another_program(address));
     let name = "workshop".to_owned();
@@ -312,6 +314,11 @@ async fn another_computer_becomes_the_gateway() {
 
     let index = linked(&new, &[&net.atlas, &net.gpu, &net.laptop]).await;
     assert_eq!(index.state.projects[&id].name, "notes");
+    assert_eq!(index.state.install, install);
+    for computer in [&net.atlas, &net.gpu, &net.laptop] {
+        let saved = std::fs::read_to_string(computer.home.join("diagnostics.json")).unwrap();
+        assert!(saved.contains(&install.unwrap().to_string()), "{saved}");
+    }
     let hosts = |id| index.state.devices[&id].gateway.is_some();
     assert!(hosts(gpu));
     let settled = async {

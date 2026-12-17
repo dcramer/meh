@@ -83,6 +83,7 @@ pub fn reports(full: bool, run: impl FnOnce()) -> Vec<Value> {
         share: true,
         dsn: Some("https://key@example.com/7".to_owned()),
         full,
+        install: None,
     };
     let receiver = setting.receiver().unwrap();
     let sent = envelopes.iter().map(|envelope| {

@@ -295,7 +295,8 @@ impl Gateway {
         openai: String,
     ) -> Result<Self> {
         let store = Store::open(&dir.join("gateway.db"))?;
-        let mut shared = Shared::load(own, store.changes()?)?;
+        let shared = Shared::load(own, store.changes()?)?;
+        let mut shared = shared.of_install(store.install()?);
         let certificate = GatewayCertificate::load_or_create(dir)?;
         if !shared.state().devices.contains_key(&own) {
             let (name, kind) = (name.to_owned(), DeviceKind::Computer);
