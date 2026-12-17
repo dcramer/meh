@@ -1,5 +1,5 @@
 use crate::{project_name, words};
-use meh_link::api::{Index, Listed};
+use meh_link::api::{Index, Listed, family};
 use meh_proto::{
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     thread::{Mark, Summary},
@@ -389,6 +389,23 @@ pub fn is_archived(index: &Index, thread: ThreadId) -> bool {
     listed.is_some_and(|listed| listed.summary.archived.is_some())
 }
 
+pub fn archiving_stops(index: &Index, thread: ThreadId) -> Option<String> {
+    let is_busy = |id: &ThreadId| {
+        let listed = index.threads.get(id);
+        listed.is_some_and(|listed| listed.summary.archived.is_none() && listed.summary.is_busy())
+    };
+    let below = family(&index.threads, thread);
+    let below = below.iter().filter(|id| is_busy(id)).count() as u64;
+    let subthreads = words::count(below, "subthread");
+    let are = if below == 1 { "is" } else { "are" };
+    match (is_busy(&thread), below) {
+        (false, 0) => None,
+        (true, 0) => Some("It's running.".into()),
+        (true, _) => Some(format!("It's running, and so {are} {subthreads}.")),
+        (false, _) => Some(format!("{subthreads} {are} running.")),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
     pub place: Place,
@@ -700,6 +717,35 @@ pub(crate) mod tests {
                 "  Retry on 502s #479",
             ],
         );
+    }
+
+    #[test]
+    fn archiving_asks_only_when_it_would_stop_something() {
+        let mut bench = Bench::new();
+        let top = bench.thread("Top", |_| {});
+        assert_eq!(archiving_stops(&bench.index, top), None);
+
+        let child = bench.thread("Child", |s| s.parent = Some(top));
+        bench.thread("Grandchild", |s| {
+            (s.parent, s.running) = (Some(child), true)
+        });
+        bench.thread("Another", |s| s.running = true);
+        let stops = |bench: &Bench| archiving_stops(&bench.index, top).unwrap();
+        assert_eq!(stops(&bench), "1 subthread is running.");
+
+        let mut change = |thread, change: fn(&mut Summary)| {
+            change(&mut bench.index.threads.get_mut(&thread).unwrap().summary);
+        };
+        change(top, |s| {
+            s.background = vec![BackgroundTask {
+                id: "b1".into(),
+                subject: "Run the tests".into(),
+                since_ms: None,
+            }]
+        });
+        assert_eq!(stops(&bench), "It's running, and so is 1 subthread.");
+        bench.index.threads.get_mut(&child).unwrap().summary.running = true;
+        assert_eq!(stops(&bench), "It's running, and so are 2 subthreads.");
     }
 
     #[test]

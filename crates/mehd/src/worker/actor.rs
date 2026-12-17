@@ -586,6 +586,8 @@ impl Actor {
                 self.log(EventKind::Unread { unread: true })?;
             }
             Command::Archive(why) if self.summary.archived.is_none() => {
+                let queued = self.queued()?;
+                self.hold(queued.as_ref());
                 self.stop(TurnEnd::Interrupted).await;
                 self.log(EventKind::Archived { why })?;
             }

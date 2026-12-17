@@ -2235,6 +2235,27 @@ async fn an_archived_folder_goes_only_when_nothing_is_lost_and_comes_back() {
 }
 
 #[tokio::test]
+async fn an_archived_thread_doesnt_start_on_what_was_queued() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.say_as_a_person(thread, "two").await;
+    let worker = bench.worker.clone();
+    worker.archive(thread, Archived::ByHand).await.unwrap();
+    bench.rests().await;
+    let summary = worker.summary(thread).unwrap();
+    assert_eq!(
+        (summary.archived, summary.running),
+        (Some(Archived::ByHand), false)
+    );
+    assert_eq!(bench.fake.heard(), ["send one"]);
+
+    bench.say_as_a_person(thread, "three").await;
+    bench.started().await;
+    assert_eq!(bench.fake.heard(), ["send one", "send two+three"]);
+}
+
+#[tokio::test]
 async fn deleting_stops_the_agent_and_leaves_the_branch() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
