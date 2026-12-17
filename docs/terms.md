@@ -8,7 +8,7 @@ or `agents/claude.mjs`. It's our reading, not legal advice. Checked on 17 Decemb
 
 | | Allows | Doesn't allow | Expects |
 | --- | --- | --- | --- |
-| **Anthropic** | Running the unmodified Claude Code from another product. A person signing in to it with their own subscription. Settings, hooks and MCP servers are documented for that | Changing the program. Taking away a way to sign in. Passing on or storing a Claude sign-in. Paying for or reselling someone's use | API keys from products. "Ordinary, individual usage" of a plan. Approval before a product built on the Agent SDK offers claude.ai login. **meh isn't clearly fine here,** see [Open](#open) |
+| **Anthropic** | Running the unmodified Claude Code from another product. A person signing in to it with their own subscription. Settings, hooks and MCP servers are documented for that | Changing the program. Taking away a way to sign in. Passing on or storing a Claude sign-in. Paying for or reselling someone's use | API keys from products. "Ordinary, individual usage" of a plan. Approval before a product built on the Agent SDK offers claude.ai login. We're told [signing in the way meh does](#signing-in-to-claude) is fine |
 | **OpenAI** | Building on `codex app-server`, "a deep integration inside your own product". Using a ChatGPT plan from an open-source app, through "Sign in with ChatGPT" | Getting around limits by switching or splitting accounts. Using one person's plan for another's work | The app says who it is, in `clientInfo`. The plan is only used by the app it was connected to |
 | **Google** | Running the unmodified `agy` through ACP, with MCP servers, hooks and plugins. It says so in as many words | Using its sign-in outside `agy`. Changing or bypassing it. Using it as a plain model behind another agent | One person per account |
 
@@ -23,9 +23,9 @@ Some are stricter than the terms, so nobody has to argue about where the line is
 | --- | --- |
 | **The program is the maker's own.** meh gets it from them, checks their checksum, and never writes to it | `install/npm.rs`, `install/google.rs`. Nothing checks it again after that |
 | **Its prompt is its own.** meh adds nothing to it and replaces nothing, for threads or for titles | The lists below, and a look at what the real programs send |
-| **Its list of tools is its own.** An MCP server and hooks are all meh brings. Where a program puts an MCP server's tools is up to it | The same |
+| **Its list of tools is its own.** meh's tools only come from its MCP server, never from an option that adds tools, such as Codex's `dynamicTools`. Where a program puts an MCP server's tools is up to it | The same |
 | **Only supported ways in.** The Agent SDK, `codex app-server` and `agy acp`, with options on a list | The lists below. Environment variables aren't on them |
-| **Signing in is the maker's own flow.** meh runs their command, or OpenAI's "Sign in with ChatGPT". It never reads Claude's or Google's sign-in | `Agents::sign_in`. Nothing at runtime |
+| **Signing in is the maker's own flow.** meh runs their command, or OpenAI's "Sign in with ChatGPT". It never reads Claude's or Google's tokens | `Agents::sign_in`. Nothing at runtime |
 | **One person's account does that person's work.** No sharing, and no switching accounts to get past a limit. A thread keeps its profile and pauses | A thread's profile can't change |
 | **The agent says it's run by meh.** Codex and Antigravity get `clientInfo`, and Claude Code says it's run through the Agent SDK | `initialize` in both adapters |
 
@@ -36,7 +36,7 @@ here, not something that slips in.
 
 | | List | Refuses |
 | --- | --- | --- |
-| **Codex** | `CODEX` and `CODEX_SETTINGS` in `adapter/terms.rs` | Any other method, field or `-c` setting, such as `developerInstructions`, `baseInstructions` or `model_instructions_file` |
+| **Codex** | `CODEX` and `CODEX_SETTINGS` in `adapter/terms.rs` | Any other method, field or `-c` setting, such as `developerInstructions`, `baseInstructions`, `dynamicTools` or `model_instructions_file` |
 | **Antigravity** | `ANTIGRAVITY` in `adapter/terms.rs` | Any other method or field, such as `_meta`, which can change its prompt and which tools it lists |
 | **Claude Code** | `MAY_SET` in `agents/claude.mjs` | Any other option. `claudeCode()` is the only way to start it, and always asks for its own prompt |
 
@@ -75,7 +75,9 @@ Changing a thread's model halfway starts the cache again. That's the person's ch
 
 ### How agents learn about meh
 
-meh's MCP server says it, in the `instructions` that MCP has for this. Each program decides where that goes:
+Codex and Antigravity start meh's MCP server as a program, `meh mcp`. Claude Code gets it
+[inside the Agent SDK's process](https://code.claude.com/docs/en/agent-sdk/custom-tools), and sees an MCP server like any
+other. It also says what meh is, in the `instructions` that MCP has for this. Each program decides where that goes:
 
 | | Where it ends up |
 | --- | --- |
@@ -97,13 +99,27 @@ From [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance
 | Nobody may "remove, disable, or restrict any authentication method built into it" | Every way works, as a profile. Within one profile the others are blanked, so that only the account you picked pays |
 | "Each end user must authenticate with their own" key, subscription or cloud | Does that |
 | Developers may not "collect, store, or intermediate Claude.ai credentials or session tokens" | They stay with Claude Code, on each device |
-| Developers may not "offer Claude.ai login into their own applications, or … route requests through Free, Pro, Max, or Ultra plan credentials" | **Open,** below |
+| Developers may not "offer Claude.ai login into their own applications, or … route requests through Free, Pro, Max, or Ultra plan credentials" | meh has no Claude login of its own, and makes no requests with a plan. Claude Code does both |
 | An end user may sign in "to the unmodified Claude Code binary with their own Claude subscription" | What meh relies on |
 
 The [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) forbid using a plan "through automated or non-human
 means", unless with an API key or "where we otherwise explicitly permit it". Anthropic
 [says](https://support.claude.com/en/articles/15036540) that the Agent SDK, `claude -p` and third-party apps "still draw
 from your subscription limits". So they work with a plan, but that isn't the same as a permission for meh.
+
+#### Signing in to Claude
+
+meh's maintainer was told that signing in with a subscription is fine for an app that keeps to these rules, as
+[T3 Code](https://github.com/pingdotgg/t3code) does. We have nothing in writing from Anthropic. How meh does it:
+
+- It runs Claude Code's own `claude auth login`, unmodified, on the device where Claude Code will run.
+- You sign in on Anthropic's page, in your own browser. meh opens the link that Claude Code prints.
+- The page ends with a code. You paste it into meh, and meh types it into that command.
+- Claude Code gets the tokens and stores them. meh only looks whether it's signed in. It never reads the tokens,
+  sends them anywhere or calls Anthropic with them.
+
+T3 Code signs people in the same way. meh is stricter in two others: T3 Code adds to Claude Code's prompt, and reads
+Claude's token to ask Anthropic about limit resets. Don't copy those.
 
 The Agent SDK [documents](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts) both adding to a prompt and
 replacing it. So neither counts as changing the program.
@@ -141,21 +157,21 @@ From the [Antigravity terms](https://antigravity.google/terms):
 
 Only their makers, or the person who publishes meh, can settle these. Most important first.
 
-1. **Claude subscriptions.** One page lets people sign in to an unmodified Claude Code that another product runs.
-   The [Agent SDK's](https://code.claude.com/docs/en/agent-sdk/overview) says that products need approval to offer
-   "claude.ai login or rate limits", and meh uses the SDK and shows both. Ask Anthropic. API keys are fine either way.
-2. **Logos.** The app shows all three makers', in one colour. Anthropic's
+1. **Logos.** The app shows all three makers', in one colour. Anthropic's
    [guidelines](https://www.anthropic.com/legal/trademark-guidelines) want approval first and allow no change of
    colour. [Google](https://about.google/brand-resource-center/rules/) also wants its own artwork, unaltered. Plain
    names need no permission.
-3. **Commercial terms.** Anthropic asks whoever runs Claude Code in a product to agree to its
+2. **Commercial terms.** Anthropic asks whoever runs Claude Code in a product to agree to its
    [Commercial Terms](https://www.anthropic.com/legal/commercial-terms).
-4. **Codex's hook.** Codex wants a person to [look at a hook](https://learn.chatgpt.com/docs/hooks) before it runs. meh
+3. **Codex's hook.** Codex wants a person to [look at a hook](https://learn.chatgpt.com/docs/hooks) before it runs. meh
    tells it that meh's own is fine, with `hooks.state`, which isn't documented. It never does that for others. The
    documented way, `--dangerously-bypass-hook-trust`, would let all of them run.
-5. **A Gemini API key.** [Its terms](https://aistudio.google.com/docs/terms) say, for agentic services: "You will not
+4. **A Gemini API key.** [Its terms](https://aistudio.google.com/docs/terms) say, for agentic services: "You will not
    automatically bypass any requests for human confirmation." meh runs `agy` with `--dangerously-skip-permissions`,
    which is Google's own option, and says yes to what it still asks.
-6. **Titles on a ChatGPT plan.** They use a little of the plan after a turn. meh doesn't say so when you connect it.
-7. **Antigravity's switches.** `--gemini-dir` and `AGY_CLI_DISABLE_AUTO_UPDATE` aren't in Google's documentation. They
+5. **Titles on a ChatGPT plan.** They use a little of the plan after a turn. meh doesn't say so when you connect it.
+6. **Antigravity's switches.** `--gemini-dir` and `AGY_CLI_DISABLE_AUTO_UPDATE` aren't in Google's documentation. They
    say where its settings are and that meh updates it.
+7. **Claude subscriptions, in writing.** The [Agent SDK's page](https://code.claude.com/docs/en/agent-sdk/overview) still
+   says that products need approval to offer "claude.ai login or rate limits". meh uses the SDK and shows both. We're
+   [told it's fine](#signing-in-to-claude). API keys are fine either way.

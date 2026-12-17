@@ -282,12 +282,7 @@ And before anybody uses it:
   installer, mehd as a systemd or launchd service, a profile with a valid API key, and a thread
   that pauses at a real usage limit.
 - Put the licenses of what meh is built from in the downloads. Most ask for their notice to go along.
-- Ask Anthropic if an app like meh may start people's own Claude Code through the Agent SDK, with
-  their own subscription. meh does what its [terms](https://code.claude.com/docs/en/legal-and-compliance)
-  say about running Claude Code: the program is unmodified, every way of signing in works, and signing
-  in is Anthropic's own flow. But the Agent SDK's page says that apps need approval to offer claude.ai
-  login. API keys work either way.
-- Settle the rest of what's [open in the makers' terms](docs/terms.md#open), such as showing their logos.
+- Settle what's [open in the makers' terms](docs/terms.md#open), such as showing their logos.
 
 What can be built where:
 

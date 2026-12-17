@@ -129,6 +129,20 @@ mod tests {
     }
 
     #[test]
+    fn tools_only_come_from_mcp_servers() {
+        let asked = json!({"config": {"mcp_servers": {"meh": {"command": "meh"}}}});
+        assert_eq!(unlisted(CODEX, "thread/start", &asked), None);
+        let asked = json!({"dynamicTools": [{"name": "ask_user"}]});
+        let expected = "thread/start with dynamicTools".to_owned();
+        assert_eq!(unlisted(CODEX, "thread/start", &asked), Some(expected));
+        let asked = json!({"mcpServers": [{"name": "meh"}]});
+        assert_eq!(unlisted(ANTIGRAVITY, "session/new", &asked), None);
+        let asked = json!({"tools": [{"name": "ask_user"}]});
+        let expected = "session/new with tools".to_owned();
+        assert_eq!(unlisted(ANTIGRAVITY, "session/new", &asked), Some(expected));
+    }
+
+    #[test]
     fn what_isnt_listed_is_refused_even_if_its_new() {
         let found = unlisted(CODEX, "thread/rewrite", &Value::Null);
         assert_eq!(found.as_deref(), Some("thread/rewrite"));
