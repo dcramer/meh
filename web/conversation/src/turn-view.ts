@@ -1,11 +1,10 @@
 import { el, icon, inUse, patch, setIcon } from "./dom.ts";
 import { GalleryView } from "./gallery.ts";
 import { CardView, type ItemView, LineView, PlanView, type ViewContext, drawParts } from "./item-view.ts";
-import { type Item, type ItemOf, type Stretch, type Turn, isRunning, lead, runningNow, stretches } from "./items.ts";
+import { type Item, type ItemOf, type Stretch, type Turn, answersOf, isRunning, lead, runningNow, stretches } from "./items.ts";
 import { drawSaid } from "./markdown-view.ts";
 import { MessageView } from "./message-view.ts";
 import { arrive } from "./motion.ts";
-import { AnsweredView } from "./question.ts";
 import { StepsView } from "./step-view.ts";
 import { spent } from "./time.ts";
 import * as words from "./words.ts";
@@ -48,7 +47,7 @@ export class TurnView {
 
   rename() {
     for (const { view } of this.#items.values()) {
-      if (view instanceof LineView || view instanceof AnsweredView) for (const item of this.turn.items) if (item.key === view.el.dataset.key) view.update(item);
+      if (view instanceof LineView) for (const item of this.turn.items) if (item.key === view.el.dataset.key) view.update(item);
     }
   }
 
@@ -72,7 +71,7 @@ export class TurnView {
   #draw(news: boolean) {
     const { turn } = this;
     const { opened, reading } = this.#context;
-    const nodes = lead(turn).map((item) => this.#item(item, news));
+    const nodes = lead(turn).map((item) => this.#item(item, false));
     const all = stretches(turn);
     const isOver = !!all.length && all.every((stretch) => stretch.settled);
     const folds = new Set<string>();
@@ -86,7 +85,7 @@ export class TurnView {
         folds.add(key);
       }
       for (const item of stretch.items) {
-        if ((!open && stretch.work.has(item)) || isOpen(item)) continue;
+        if ((!open && stretch.work.has(item)) || isElsewhere(item)) continue;
         if (isOver && item === lastWord(turn, all)) nodes.push(...this.#drawMade(news));
         const node = this.#item(item, news);
         node.classList.toggle("past", stretch.work.has(item));
@@ -172,7 +171,7 @@ export class TurnView {
     const view = this.#create(item);
     this.#items.set(item.key, { view, rev: item.rev });
     if (view.placed) this.#fresh.push(view);
-    if (news && (item.is === "question" || item.is === "reply")) arrive(view.el);
+    if (news && (item.is === "question" || item.is === "reply" || answersOf(item))) arrive(view.el);
     return view.el;
   }
 
@@ -191,8 +190,6 @@ export class TurnView {
         return new CardView(item, context);
       case "plan":
         return new PlanView(item, context);
-      case "question":
-        return new AnsweredView(item, context);
       default:
         return new LineView(item, context);
     }
@@ -204,7 +201,7 @@ function lastWord(turn: Turn, all: Stretch[]): Item | null {
   return last && last === turn.end ? last : null;
 }
 
-const isOpen = (item: Item) => item.is === "question" && item.answer === "open";
+const isElsewhere = (item: Item) => item.is === "question" && item.state !== "dropped";
 
 class Fold {
   readonly el: HTMLElement;
@@ -267,11 +264,12 @@ class NowLine {
 
 export function guess(turn: Turn, width: number): number {
   const across = Math.max(20, width / 7.4);
+  const quoted = (item: Item) => 20 * Math.ceil(words.asks(answersOf(item)?.question ?? "").length / across);
   const text = (item: Item) =>
     "content" in item ? item.content.reduce((sum, { block }) => {
       if (block.type !== "text") return sum + 260;
       return sum + 24 * Math.ceil(block.text.length / across) + 14 * (block.text.split("\n").length - 1);
-    }, 20) : item.is === "gallery" ? 240 : item.is === "card" ? 300 : isOpen(item) ? 0 : 40;
+    }, 20 + quoted(item)) : item.is === "gallery" ? 240 : item.is === "card" ? 300 : isElsewhere(item) ? 0 : 40;
   const all = stretches(turn);
   const shown = [...lead(turn), ...all.flatMap(({ items, work }) => items.filter((item) => !work.has(item)))];
   const folds = all.filter(({ work }) => work.size).length;

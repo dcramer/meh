@@ -5,7 +5,7 @@ import { type ItemOf, type Turn, needsFix, stretches } from "../src/items.ts";
 import type { Block, EventKind, PullRequest, Step, Summary } from "../src/proto.ts";
 import { spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
-import { answered, asks, gallery, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, stateLine, status, stepLine, stepsSentence, testResult, waiting, worked } from "../src/words.ts";
+import { asks, gallery, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, stateLine, status, stepLine, stepsSentence, testResult, unanswered, waiting, worked } from "../src/words.ts";
 import { MINUTE, finished, log, said, started, step, turnsOf, words, you } from "./log-of.ts";
 
 const names: Names = {
@@ -183,11 +183,8 @@ test("a folded question is the sentence that asks", () => {
   assert.equal(asks("Tell me the branch. I'll wait."), "Tell me the branch.");
 });
 
-test("an answered question folds to what was chosen, where and when", () => {
-  const asked = { question: "Which?", choices: ["A", "B"], answer: { text: "A", device: "phone", at: at(13, 15) } };
-  assert.equal(words(answered(asked, "Claude", names, today)), "Claude asked, “Which?” You chose *A*, from your phone, at 13:15.");
-  const own = { ...asked, answer: { text: "Neither", device: "gone", at: at(13, 15) } };
-  assert.equal(words(answered(own, "Claude", names, today)), "Claude asked, “Which?” You said *“Neither”* at 13:15.");
+test("a question it stopped asking says so", () => {
+  assert.equal(words(unanswered("Which?", "Claude")), "Claude asked, “Which?” It stopped before you answered.");
 });
 
 test("a pause says whose limit, and whether it picks up by itself", () => {

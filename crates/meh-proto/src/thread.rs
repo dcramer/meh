@@ -399,6 +399,7 @@ mod tests {
             id,
             answer: "1".into(),
             device: DeviceId::made_at(1),
+            queued: false,
         };
         assert_eq!(
             log.push(answer(QuestionId::made_at(2))),
@@ -597,6 +598,7 @@ mod tests {
             id,
             answer: "Yes".into(),
             device: DeviceId::made_at(1),
+            queued: false,
         };
         assert_eq!(after(answer), (None, None));
         after(said("Fixed."));

@@ -8,7 +8,7 @@ use meh_link::shared::Setup;
 use meh_proto::{
     content::{Block, Data, INLINE_LIMIT, Size},
     event::{Event, EventKind, Usage},
-    id::{BlobId, MessageId, ProjectId, ThreadId},
+    id::{BlobId, MessageId, ProjectId, QuestionId, ThreadId},
     thread::{ApplyError, Summary},
 };
 use rusqlite::{
@@ -122,6 +122,8 @@ pub struct Local {
     pub titled: bool,
     #[serde(default)]
     pub nudge: Option<String>,
+    #[serde(default)]
+    pub answers: Vec<QuestionId>,
     #[serde(default)]
     pub wakes: u32,
     #[serde(default)]

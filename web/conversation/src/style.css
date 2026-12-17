@@ -63,14 +63,12 @@
 
 .arrives { animation: arrive var(--usual) var(--curve) backwards; }
 .opens, .latest, .warning, .viewer[open] { animation: arrive var(--quick) var(--curve) backwards; }
-.arrives > .mark .is-done path { stroke-dasharray: 1; animation: draw var(--slow) var(--curve) backwards; }
 .arrives .needs-you::after { content: ""; position: absolute; inset: 0; border: 1px solid var(--needs-you); border-radius: 50%; opacity: 0; animation: ripple var(--slow) var(--curve); }
 .icon.is-running { animation: spin 1.6s linear infinite; }
 button, .link { transition: background-color var(--quick), color var(--quick), opacity var(--quick), text-decoration-color var(--quick), scale var(--quick) var(--curve); }
 :is(.option, .button, .copy, .latest):active:enabled { scale: 0.98; }
 
 @keyframes arrive { from { opacity: 0; translate: 0 var(--rise); } }
-@keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 @keyframes ripple { from { opacity: 0.8; } to { inset: -7px; opacity: 0; } }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -122,6 +120,8 @@ main { max-width: 700px; margin: 0 auto; padding-top: 4px; padding-bottom: calc(
 .you .words p { text-wrap: inherit; }
 .you .from { margin-bottom: -6px; }
 .words.cut { max-height: calc(12 * 1.6em); overflow: hidden; }
+.what > .asked { font-size: 13px; line-height: 20px; color: var(--quiet); }
+.asked .md { gap: 8px; }
 .what > .link { font-size: 13px; color: var(--quiet); align-self: flex-start; }
 
 .entry.line { display: grid; grid-template-columns: var(--mark) minmax(0, 1fr); gap: 6px; margin-left: calc(-6px - var(--mark)); font-size: 13px; line-height: 20px; color: var(--quiet); overflow-wrap: anywhere; }

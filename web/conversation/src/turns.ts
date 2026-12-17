@@ -1,4 +1,4 @@
-import { type Item, type ItemOf, type Placed, type PlacedStep, type Turn, isPicture, isRunning, standsAlone } from "./items.ts";
+import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Turn, isPicture, isRunning, standsAlone } from "./items.ts";
 import type { BackgroundTask, Block, Event, Id, Live, PullRequest, Step, Wait } from "./proto.ts";
 
 export interface Queued {
@@ -7,6 +7,7 @@ export interface Queued {
   content: Block[];
   seq: number;
   isSending?: boolean;
+  answers?: Pick<Answers, "question" | "device">;
 }
 
 const NOTHING_FOR_YOU = /^\W*nothing for you\W*$/i;
@@ -69,7 +70,7 @@ export class Turns {
         break;
       }
       case "delivered":
-        this.#take(event.messages.flatMap((id) => this.#unqueue(id)), at);
+        this.#take(this.#unqueue(...event.messages, ...(event.answers ?? [])), at);
         break;
       case "message_edited": {
         const queued = this.queue.find((message) => message.id === event.id);
@@ -140,7 +141,7 @@ export class Turns {
       case "asked": {
         const { id, question, choices, pick } = event;
         this.#dropQuestions();
-        const asked = this.#say({ key: id, is: "question", id, question, choices, pick, answer: "open", workedMs: 0, steps: 0 }, at);
+        const asked = this.#say({ key: id, is: "question", id, question, choices, pick, state: "open", workedMs: 0, steps: 0 }, at);
         this.#questions.set(id, asked);
         this.#stopClock(asked.turn, at);
         Object.assign(asked.item, { workedMs: asked.turn.workedMs, steps: asked.turn.steps });
@@ -150,9 +151,15 @@ export class Turns {
         const asked = this.#questions.get(event.id);
         if (!asked) break;
         this.#questions.delete(event.id);
-        asked.item.answer = { text: event.answer, device: event.device, at };
-        this.#startClock(asked.turn, at);
+        asked.item.state = "answered";
         this.#touch(asked.turn, asked.item);
+        const answers = { question: asked.item.question, device: event.device };
+        const message: Queued = { id: event.id, from: "you", content: [{ type: "text", text: event.answer }], seq, answers };
+        if (event.queued) {
+          this.#startClock(asked.turn, at);
+          this.queue.push(message);
+          this.asideRev++;
+        } else this.#take([message], at);
         break;
       }
       case "subthread_started": {
@@ -264,20 +271,33 @@ export class Turns {
   #take(messages: Queued[], at: number) {
     if (!messages.length) return;
     this.#goesOn();
-    let turn = this.last;
-    if (turn?.state !== "running") {
-      this.#dropQuestions();
-      const joins = turn?.state === "ahead" && turn.items.some((item) => item.is === "message");
-      if (!joins) turn = this.#open(String(messages[0]!.seq));
+    const turn = this.#taking(messages[0]!.seq);
+    for (const { id, from, content, seq, answers } of messages) {
+      const message = { key: answers ? `answer ${id}` : id, is: "message", from, content: place(content, seq) } as const;
+      if (!answers) {
+        this.#say(message, at, turn);
+        continue;
+      }
+      this.#stopClock(turn, at);
+      this.#say({ ...message, answers: { ...answers, workedMs: turn.workedMs, steps: turn.steps } }, at, turn);
+      this.#startClock(turn, at);
     }
-    for (const { id, from, content, seq } of messages) this.#say({ key: id, is: "message", from, content: place(content, seq) }, at, turn);
   }
 
-  #unqueue(id: Id): Queued[] {
-    const at = this.queue.findIndex((message) => message.id === id);
-    if (at < 0) return [];
+  #taking(seq: number): Turn {
+    const { last } = this;
+    if (last?.state === "running") return last;
+    this.#dropQuestions();
+    const joins = last?.state === "ahead" && last.items.some((item) => item.is === "message");
+    return joins ? last : this.#open(String(seq));
+  }
+
+  #unqueue(...ids: Id[]): Queued[] {
+    const taken = this.queue.filter(({ id }) => ids.includes(id));
+    if (!taken.length) return [];
     this.asideRev++;
-    return this.queue.splice(at, 1);
+    this.queue.splice(0, this.queue.length, ...this.queue.filter((message) => !taken.includes(message)));
+    return taken;
   }
 
   #stopWaiting(is: (wait: Wait) => boolean) {
@@ -487,7 +507,7 @@ export class Turns {
 
   #dropQuestions() {
     for (const { turn, item } of this.#questions.values()) {
-      item.answer = "dropped";
+      item.state = "dropped";
       this.#touch(turn, item);
     }
     this.#questions.clear();

@@ -73,7 +73,7 @@ export type EventKind =
   | { kind: "created"; title: string; profile: Id; choice: ModelChoice; parent?: Id }
   | { kind: "renamed"; title: string }
   | { kind: "user_message"; id: Id; content: Block[]; device: Id | null; queued?: boolean }
-  | { kind: "delivered"; messages: Id[] }
+  | { kind: "delivered"; messages: Id[]; answers?: Id[] }
   | { kind: "message_edited"; id: Id; content: Block[] }
   | { kind: "message_removed"; id: Id }
   | { kind: "turn_started" }
@@ -88,7 +88,7 @@ export type EventKind =
   | { kind: "shown"; content: Block[]; by: string }
   | { kind: "note"; text: string }
   | { kind: "asked"; id: Id; question: string; choices: string[]; pick: number | null }
-  | { kind: "answered"; id: Id; answer: string; device: Id }
+  | { kind: "answered"; id: Id; answer: string; device: Id; queued?: boolean }
   | { kind: "subthread_started"; thread: Id; title: string }
   | { kind: "subthread_finished"; thread: Id; summary: string }
   | { kind: "model_changed"; choice: ModelChoice }
