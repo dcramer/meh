@@ -23,15 +23,19 @@ pub fn stop(thread: ThreadId) {
 }
 
 pub fn stop_all(threads: &[ThreadId]) {
+    stop_within(GRACE, threads);
+}
+
+fn stop_within(grace: Duration, threads: &[ThreadId]) {
     let started = Instant::now();
     let mut asked = BTreeSet::new();
     loop {
         let found = find(threads);
         let waited = started.elapsed();
-        if found.is_empty() || waited >= GRACE + DYING {
+        if found.is_empty() || waited >= grace + DYING {
             return;
         }
-        let insists = waited >= GRACE;
+        let insists = waited >= grace;
         let signal = if insists { "-KILL" } else { "-TERM" };
         let is_next = |pid: &&String| insists || !asked.contains(*pid);
         let next: Vec<_> = found.iter().filter(is_next).cloned().collect();
@@ -137,17 +141,18 @@ mod tests {
             command.args(["-c", "trap '' TERM; sleep 60 & wait; sleep 60"]);
             command.envs(environment(thread, Some(1))).spawn().unwrap()
         };
+        let grace = Duration::from_millis(500);
         let (ours, other) = (ThreadId::made_at(1), ThreadId::made_at(1));
         let (mut stubborn, mut untouched) = (start(ours), start(other));
         while find(&[ours]).len() < 2 || find(&[other]).len() < 2 {
             sleep(Duration::from_millis(10));
         }
         let reaper = std::thread::spawn(move || stubborn.wait());
-        stop(ours);
+        stop_within(grace, &[ours]);
         reaper.join().unwrap().unwrap();
         assert_eq!(find(&[ours]), Vec::<String>::new());
         assert!(untouched.try_wait().unwrap().is_none());
-        stop(other);
+        stop_within(grace, &[other]);
         untouched.wait().unwrap();
     }
 }
