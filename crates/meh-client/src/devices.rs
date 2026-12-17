@@ -366,16 +366,11 @@ fn new_version(new: &NewVersion, is_automatic: bool, now: u64) -> String {
     }
 }
 
-fn newest(index: &Index) -> Option<Version> {
-    let workers = || index.workers.values();
-    let offered = workers().filter_map(coming);
-    let running = workers().filter_map(|info| read(&info.release));
-    offered.chain(running).max()
-}
-
-pub fn is_old_app(index: &Index, release: &str) -> bool {
-    let own = read(release);
-    own.is_some() && own < newest(index)
+pub fn versions(info: &WorkerInfo) -> String {
+    let own = (!info.release.is_empty()).then(|| format!("meh {}", version_name(&info.release)));
+    let agents = info.versions.iter();
+    let agents = agents.map(|(name, about)| format!("{name} {}", about.version));
+    own.into_iter().chain(agents).collect::<Vec<_>>().join(", ")
 }
 
 pub fn seen(info: &AppInfo, now: u64) -> String {
@@ -528,6 +523,7 @@ pub fn needs_github(index: &Index) -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use meh_link::api::AgentVersion;
     use meh_link::build::Running;
     use meh_link::load::Room;
     use meh_link::shared::{Device, Project};
@@ -545,13 +541,23 @@ pub(crate) mod tests {
         };
         assert_eq!(seen(&app(true, 90_000_000), NOW), "Connected");
         assert_eq!(seen(&app(false, 5 * 60_000), NOW), "Seen 5 minutes ago");
-        let mut bench = Bench::new();
-        assert!(!is_old_app(&bench.index, "0.4.3"));
-        let first = bench.index.workers.entry(bench.first).or_default();
-        first.release = "0.4.4".into();
-        assert!(is_old_app(&bench.index, "0.4.3"));
-        assert!(!is_old_app(&bench.index, "0.4.4"));
-        assert!(!is_old_app(&bench.index, ""), "it never said");
+    }
+
+    #[test]
+    fn a_devices_versions_fit_on_one_line() {
+        assert_eq!(versions(&WorkerInfo::default()), "");
+        let codex = AgentVersion {
+            version: "0.178.0".into(),
+        };
+        let mut info = WorkerInfo {
+            versions: [("Codex".to_owned(), codex)].into(),
+            ..WorkerInfo::default()
+        };
+        assert_eq!(versions(&info), "Codex 0.178.0");
+        info.release = "0.5.0-dev.404+31f001a".into();
+        assert_eq!(versions(&info), "meh build 404, Codex 0.178.0");
+        info.release = "0.5.0".into();
+        assert_eq!(versions(&info), "meh 0.5.0, Codex 0.178.0");
     }
 
     pub fn carries(version: &str) -> Carried {
@@ -1015,8 +1021,6 @@ pub(crate) mod tests {
         bench.at(second).release = "0.5.0-dev.99+698edcc".into();
         assert!(bench.says(second).is_behind);
         assert!(!bench.says(first).is_behind);
-        assert!(is_old_app(&bench.index, "0.4.3"));
-        assert!(!is_old_app(&bench.index, "0.5.0"));
         bench.at(first).update = Some(NewVersion {
             version: "0.5.0-dev.120".into(),
             ..NewVersion::default()
