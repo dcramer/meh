@@ -77,6 +77,21 @@ The docs are in `web/site/src/content/docs/docs`, and their drawings in `web/sit
 a change makes a page wrong, change the page along with it. `npm test` there fails when a command
 or an agent's tool isn't on its page, and `npm run build` when a link is broken.
 
+### Using your own build
+
+```
+./dev install
+```
+
+This builds the app the way people get it, and installs it where theirs goes, in place of the one that's
+there. It doesn't open it. If meh was open, quit it and open it again. On Windows, close it when the installer
+starts, or it gives up after a minute.
+
+It has no release keys, so it doesn't update itself. Run `./dev install` again for a newer one, or install a
+release to go back. Like the app `./dev run` opens, it brings a mehd of this build, and
+[sends it to your devices](#mehd-on-another-device) unless **Update automatically** is off. A mehd from a
+release doesn't take it, since it only takes signed ones. Replace that one with `./dev send` first.
+
 ### The Windows app, from WSL
 
 mehd runs on Linux and macOS only. On Windows there's just the app, and it uses a mehd in

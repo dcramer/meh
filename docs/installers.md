@@ -22,6 +22,7 @@ A computer that only runs agents gets mehd and no app.
 | **mehd** | `mehd-<system>-<chip>` | `~/.local/bin` | Nothing: it's one file |
 
 [`package.sh`](../scripts/package.sh) makes all of them, on GitHub and for `./dev package`.
+[`install-built.sh`](../scripts/install-built.sh) installs one on this computer, for `./dev install`.
 [`install.sh`](../scripts/install.sh) is the install command. It puts mehd in place, or with `--app`
 the Linux app and its menu entry.
 
