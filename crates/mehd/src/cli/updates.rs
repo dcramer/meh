@@ -163,8 +163,8 @@ fn list(reach: &Reach, known: &[(DeviceId, WorkerInfo)], out: Out) -> Result<()>
     let is_none = known.iter().all(|(_, info)| info.update.is_none());
     if is_none && KEYS.is_none() {
         out.say(
-            "This is a build of your own, and those don't update themselves. The app \
-             can put its own mehd on it, if that's newer.",
+            "This is a build of your own, and those don't look for updates. An app that \
+             comes with a newer mehd sends it.",
         );
     } else if is_none {
         out.say("Your gateway looks for one every few hours, and just did.");
@@ -184,6 +184,7 @@ mod tests {
             by_ms,
             problem: problem.map(str::to_owned),
             was_sent: false,
+            sum: String::new(),
         };
         assert_eq!(
             say(&update(None, None), false, now),

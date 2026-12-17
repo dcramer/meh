@@ -6,6 +6,7 @@ use crate::{
 use meh_link::pairing::DeviceKind;
 use meh_link::{
     api::{AppInfo, Index, NewVersion, WorkerInfo},
+    build::Build,
     load::Load,
     release::{Version, name as version_name},
 };
@@ -53,7 +54,7 @@ pub fn update(
     let Some(version) = sends.build.version() else {
         return said;
     };
-    if said.is_proving || (coming(info) >= Some(version) && !said.went_wrong) {
+    if said.is_proving || (is_coming(info, &sends.build) && !said.went_wrong) {
         return said;
     }
     let has = version.name();
@@ -94,6 +95,16 @@ fn that_fit<'a>(
         takes.is_some_and(|(running, own)| it.build.fits(running, *own).is_ok())
     };
     carried.iter().filter(fits)
+}
+
+pub fn can_send(
+    index: &Index,
+    gateway: Option<DeviceId>,
+    id: DeviceId,
+    carried: &[Carried],
+) -> bool {
+    let after = |gateway| after_its_gateway(index, gateway, id, carried).is_some();
+    to_send(index, gateway, id, carried).is_some() || gateway.is_some_and(after)
 }
 
 fn after_its_gateway<'a>(
@@ -240,6 +251,23 @@ fn coming(info: &WorkerInfo) -> Option<Version> {
     read(&new.version).filter(|_| !went_back)
 }
 
+fn is_coming(info: &WorkerInfo, build: &Build) -> bool {
+    let (Some(new), coming) = (&info.update, coming(info)) else {
+        return false;
+    };
+    let is_it = new.sum.is_empty() || new.sum == build.sum;
+    coming > build.version() || (coming == build.version() && is_it)
+}
+
+pub fn went_back(info: &WorkerInfo, build: &Build) -> bool {
+    let new = info.update.as_ref();
+    let failed = new.filter(|new| new.was_sent && new.problem.is_some());
+    failed.is_some_and(|new| match new.sum.is_empty() {
+        true => read(&new.version) == build.version(),
+        false => new.sum == build.sum,
+    })
+}
+
 fn without_this_app(
     index: &Index,
     gateway: Option<DeviceId>,
@@ -363,8 +391,7 @@ pub fn older_than_this_app(index: &Index, carried: &[Carried]) -> Vec<DeviceId> 
             return false;
         };
         let news = |carried: &Carried| {
-            let version = carried.build.fits(running, own).ok();
-            version.is_some_and(|version| coming(info) < Some(version))
+            carried.build.fits(running, own).is_ok() && !is_coming(info, &carried.build)
         };
         info.online && carried.iter().any(news)
     };
@@ -499,9 +526,9 @@ pub fn needs_github(index: &Index) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use meh_link::build::{Build, Running};
+    use meh_link::build::Running;
     use meh_link::load::Room;
     use meh_link::shared::{Device, Project};
     use meh_proto::id::ProjectId;
@@ -527,7 +554,7 @@ mod tests {
         assert!(!is_old_app(&bench.index, ""), "it never said");
     }
 
-    fn carries(version: &str) -> Carried {
+    pub fn carries(version: &str) -> Carried {
         Carried {
             path: "mehd-linux-x64".into(),
             build: Build {
@@ -693,6 +720,7 @@ mod tests {
             by_ms,
             problem: problem.map(str::to_owned),
             was_sent: true,
+            sum: String::new(),
         };
         bench.at(first).update = Some(sent(Some(NOW), None));
         assert_eq!(
@@ -705,6 +733,38 @@ mod tests {
         assert_eq!(says.words, "Build 142 crashed, so it went back.");
         assert_eq!((says.act, says.went_wrong), (None, true));
         assert_eq!(bench.says_with(first, "0.5.0-dev.143").act, Some(Act::Send));
+    }
+
+    #[test]
+    fn another_build_of_the_same_number_isnt_the_one_thats_waiting() {
+        let mut bench = Bench::new();
+        let first = bench.first;
+        bench.takes(first, "0.5.0-dev.141", true);
+        let ours = carries("0.5.0-dev.142");
+        let offers = |bench: &Bench| {
+            !older_than_this_app(&bench.index, std::slice::from_ref(&ours)).is_empty()
+        };
+        let waits = |sum: &str, problem: Option<&str>| {
+            Some(NewVersion {
+                version: "0.5.0-dev.142".into(),
+                by_ms: None,
+                problem: problem.map(str::to_owned),
+                was_sent: true,
+                sum: sum.into(),
+            })
+        };
+        bench.at(first).update = waits(&ours.build.sum, None);
+        assert!(!offers(&bench));
+        bench.at(first).update = waits("", None);
+        assert!(!offers(&bench), "an older mehd doesn't say which it is");
+        bench.at(first).update = waits("the one before", None);
+        assert!(offers(&bench));
+
+        let crashed = "It went back, because it crashed";
+        bench.at(first).update = waits("the one before", Some(crashed));
+        assert!(!went_back(bench.at(first), &ours.build));
+        bench.at(first).update = waits(&ours.build.sum, Some(crashed));
+        assert!(went_back(bench.at(first), &ours.build));
     }
 
     #[test]
@@ -739,6 +799,7 @@ mod tests {
             by_ms: None,
             problem: None,
             was_sent: true,
+            sum: String::new(),
         });
         assert_eq!(older(&bench), [second], "the first has it, and waits");
         bench.at(second).online = false;
@@ -808,14 +869,14 @@ mod tests {
         assert_eq!(was_here_before(&bench.index, new), None, "it was removed");
     }
 
-    struct Bench {
-        index: Index,
-        first: DeviceId,
-        second: DeviceId,
+    pub struct Bench {
+        pub index: Index,
+        pub first: DeviceId,
+        pub second: DeviceId,
     }
 
     impl Bench {
-        fn new() -> Self {
+        pub fn new() -> Self {
             let (first, second) = (DeviceId::made_at(1), DeviceId::made_at(2));
             let mut index = Index::default();
             for (id, name) in [(first, "linux-01"), (second, "linux-02")] {
@@ -844,7 +905,7 @@ mod tests {
             }
         }
 
-        fn at(&mut self, id: DeviceId) -> &mut WorkerInfo {
+        pub fn at(&mut self, id: DeviceId) -> &mut WorkerInfo {
             self.index.workers.get_mut(&id).unwrap()
         }
 
@@ -854,6 +915,7 @@ mod tests {
                 by_ms,
                 problem: problem.map(str::to_owned),
                 was_sent: false,
+                sum: String::new(),
             });
         }
 
@@ -861,7 +923,7 @@ mod tests {
             update(&self.index, Some(self.first), id, &[], NOW)
         }
 
-        fn takes(&mut self, id: DeviceId, release: &str, takes_any: bool) {
+        pub fn takes(&mut self, id: DeviceId, release: &str, takes_any: bool) {
             let info = self.at(id);
             info.release = release.into();
             info.build = Some(Running {

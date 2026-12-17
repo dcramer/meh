@@ -22,6 +22,8 @@ pub struct Trial {
     agents: BTreeSet<String>,
     #[serde(default)]
     was_sent: bool,
+    #[serde(default)]
+    sum: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -31,6 +33,8 @@ pub struct Failed {
     at_ms: u64,
     #[serde(default)]
     was_sent: bool,
+    #[serde(default)]
+    pub sum: String,
 }
 
 impl Failed {
@@ -51,7 +55,7 @@ fn save(file: &Path, what: &impl Serialize) -> io::Result<()> {
     std::fs::write(file, serde_json::to_vec(what)?)
 }
 
-pub fn begin(home: &Home, own: &Path, to: Version, was_sent: bool) -> io::Result<()> {
+pub fn begin(home: &Home, own: &Path, to: Version, sent: Option<&str>) -> io::Result<()> {
     let folder = folder(home);
     std::fs::create_dir_all(&folder)?;
     match std::fs::remove_dir_all(before(home, &to.to_string())) {
@@ -68,7 +72,8 @@ pub fn begin(home: &Home, own: &Path, to: Version, was_sent: bool) -> io::Result
         agents: agents
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .collect(),
-        was_sent,
+        was_sent: sent.is_some(),
+        sum: sent.unwrap_or_default().to_owned(),
     };
     save(&folder.join("trial.json"), &trial)
 }
@@ -137,6 +142,7 @@ impl Trial {
             why: why.to_owned(),
             at_ms: now_ms(),
             was_sent: self.was_sent,
+            sum: self.sum.clone(),
         };
         save(&folder.join("failed.json"), &failed)?;
         restore(home, &self.to)?;
@@ -253,7 +259,7 @@ pub mod tests {
         let (own, store) = (home.0.join("mehd"), home.0.join("threads.db"));
         std::fs::write(&own, "the old one").unwrap();
         std::fs::create_dir_all(home.0.join("agents/codex-1")).unwrap();
-        begin(&home, &own, Version::own(), false).unwrap();
+        begin(&home, &own, Version::own(), None).unwrap();
         assert_eq!(agents(&home.0), ["codex-1".to_owned()].into());
         std::fs::write(&own, "the new one").unwrap();
 
@@ -292,12 +298,13 @@ pub mod tests {
         std::fs::write(kept.join("threads.db"), "from last week").unwrap();
         std::fs::write(&store, "from today").unwrap();
 
-        begin(&home, &own, Version::own(), true).unwrap();
+        begin(&home, &own, Version::own(), Some("its sum")).unwrap();
         let trial = Trial::resume(&home).unwrap();
         trial.give_up(&home, &own, "it crashed").unwrap();
         assert_eq!(std::fs::read_to_string(&store).unwrap(), "from today");
         let failed = sent_one_failed(&home).unwrap();
         assert_eq!(failed.why, "it crashed");
+        assert_eq!(failed.sum, "its sum");
         std::fs::remove_dir_all(home.0).unwrap();
     }
 
@@ -306,7 +313,7 @@ pub mod tests {
         let home = home();
         let own = home.0.join("mehd");
         std::fs::write(&own, "the old one").unwrap();
-        begin(&home, &own, Version::own(), false).unwrap();
+        begin(&home, &own, Version::own(), None).unwrap();
         for _ in 0..STARTS * 2 {
             let trial = Trial::resume(&home).unwrap();
             assert_eq!(trial.is_hopeless(), None);
@@ -320,7 +327,7 @@ pub mod tests {
         let home = home();
         let own = home.0.join("mehd");
         std::fs::write(&own, "the old one").unwrap();
-        begin(&home, &own, Version::own(), false).unwrap();
+        begin(&home, &own, Version::own(), None).unwrap();
         for _ in 0..STARTS {
             assert_eq!(Trial::resume(&home).unwrap().is_hopeless(), None);
         }
@@ -330,7 +337,7 @@ pub mod tests {
         works.was_stopped(&home);
         assert_eq!(Trial::resume(&home), None);
 
-        begin(&home, &own, "99.0.0".parse().unwrap(), false).unwrap();
+        begin(&home, &own, "99.0.0".parse().unwrap(), None).unwrap();
         assert_eq!(Trial::resume(&home), None);
         std::fs::remove_dir_all(home.0).unwrap();
     }

@@ -304,6 +304,7 @@ impl Updates {
                     by_ms: None,
                     problem: Some(went_back(&failed.why)),
                     was_sent: true,
+                    sum: failed.sum,
                 });
                 desk.set_info(|info| info.update = failed);
                 if wanted.changed().await.is_err() {
@@ -318,6 +319,7 @@ impl Updates {
                     by_ms,
                     problem,
                     was_sent: sent.is_some(),
+                    sum: sent.as_ref().map_or("", |sent| sent.sum()).to_owned(),
                 };
                 desk.set_info(|info| info.update = Some(update));
             };
@@ -448,7 +450,8 @@ fn says_it_is(said: &str, version: Version) -> bool {
 }
 
 pub fn become_new(ready: &Ready, home: &Home, own: &Path) -> io::Error {
-    let replaced = trial::begin(home, own, ready.version, ready.sent.is_some())
+    let sum = ready.sent.as_ref().map(|sent| sent.sum());
+    let replaced = trial::begin(home, own, ready.version, sum)
         .and_then(|()| trial::replace(&ready.program, own))
         .and_then(|()| std::fs::remove_file(&ready.program));
     if let Err(error) = replaced {
@@ -766,7 +769,7 @@ mod tests {
         std::fs::create_dir_all(&home.0).unwrap();
         let own = home.0.join("mehd");
         std::fs::write(&own, "old").unwrap();
-        trial::begin(&home, &own, Version::own(), false).unwrap();
+        trial::begin(&home, &own, Version::own(), None).unwrap();
         let trial = Trial::resume(&home);
         let updates = Updates::default();
         let why = updates.prove(trial.as_ref(), &home).await;

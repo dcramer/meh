@@ -1,4 +1,5 @@
 use crate::{
+    builds::Percent,
     carried::Carried,
     catching_up::{CatchUp, Stuck},
     now_ms,
@@ -544,7 +545,12 @@ impl Link {
         self.post(format!("/v1/workers/{worker}"), command)
     }
 
-    pub fn send_build(&self, worker: DeviceId, carried: Carried) -> Asked<()> {
+    pub fn send_build(
+        &self,
+        worker: DeviceId,
+        carried: Carried,
+        has_taken: impl Fn(Percent) + Send + Sync + 'static,
+    ) -> Asked<()> {
         let link = self.clone();
         self.ask(async move {
             let bytes = tokio::fs::read(&carried.path).await;
@@ -554,12 +560,15 @@ impl Link {
                 let why = "it changed since this app opened. Open the app again first";
                 return Err(ClientError::NoBuild(std::io::Error::other(why)));
             }
+            let whole = build.size;
             let begin = WorkerCommand::TakeBuild { build };
             link.ask_worker_now::<()>(worker, &begin).await?;
             for (part, bytes) in bytes.chunks(PART).enumerate() {
-                let (at, bytes) = ((part * PART) as u64, Bytes(bytes.to_vec()));
+                let (at, size) = ((part * PART) as u64, bytes.len() as u64);
+                let bytes = Bytes(bytes.to_vec());
                 let take = WorkerCommand::TakePart { at, bytes };
                 link.ask_worker_now::<bool>(worker, &take).await?;
+                has_taken(((at + size) * 100 / whole) as Percent);
             }
             Ok(())
         })
