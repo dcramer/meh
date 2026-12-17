@@ -107,7 +107,7 @@ const conversation = new Conversation(context);
 const onItsWay = new SendingView(context);
 
 const waits = new Waits(send);
-const background = new Background();
+const background = new Background(context);
 const tray = new Tray(send, tellClosable);
 const aloud = new Aloud();
 const catchingUp = el("div", { class: "entry line", hidden: true }, el("span"), el("div", {}, "Catching up."));
@@ -199,14 +199,14 @@ function drawAside() {
   drawnAside = now;
   tray.update([...queue, ...late.map(inTray)], agent, running, last?.state === "paused");
   waits.update(running ? [] : turns.waits);
-  background.update(running ? [] : turns.background);
+  background.update(turns.background);
 }
 
 let toldState = "";
 function tellState() {
   if (!summary) return;
   const now = Date.now();
-  const times = { created: log.events[0]?.at_ms ?? null, started };
+  const times = { created: log.events[0]?.at_ms ?? null, started, background: turns.background[0]?.since ?? null };
   const said = stateLine(summary, times, now);
   if (document.title !== summary.title) document.title = summary.title;
   if (said === toldState) return;
@@ -233,15 +233,20 @@ let ticking: ReturnType<typeof setTimeout> | undefined;
 function keepTime() {
   clearTimeout(ticking);
   const { last } = turns;
-  if (document.hidden || last?.state !== "running" || last.workingSince === null) return;
+  const since = (last?.state === "running" ? last.workingSince : null) ?? turns.background[0]?.since ?? null;
+  if (document.hidden || since === null) return;
   ticking = setTimeout(() => {
-    conversation.tick(Date.now());
+    tick();
     tellState();
     keepTime();
-  }, 1000 - ((Date.now() - last.workingSince) % 1000));
+  }, 1000 - ((Date.now() - since) % 1000));
+}
+function tick() {
+  conversation.tick(Date.now());
+  background.tick(Date.now());
 }
 document.addEventListener("visibilitychange", () => {
-  conversation.tick(Date.now());
+  tick();
   keepTime();
 });
 
@@ -361,6 +366,7 @@ const page: Page = {
     if (!thread) return;
     if (next.live === "trouble") return setMood(false, next.text);
     if (next.live === "thinking") return setMood(true);
+    if (next.live === "background") return background.hear(next);
     if (next.live !== "text") return;
     setMood();
     turns.hear(next, Date.now());

@@ -3,7 +3,7 @@ mod actor;
 use crate::{
     adapter::Launcher,
     aside::Aside,
-    now_ms,
+    log_error, now_ms,
     store::{Local, Store, StoreError},
     worktree::{self, GitError},
 };
@@ -138,6 +138,7 @@ enum Command {
     Wait(Wait),
     WaitsOver(Vec<Over>),
     CancelWait(WaitId),
+    StopTask(String),
     DontResume,
     SignedIn,
     Ask {
@@ -225,7 +226,7 @@ impl Worker {
                     usage: Usage::default(),
                 });
             }
-            actor.forget_background();
+            actor.cut_off_background("mehd restarted while this ran in the background");
             worker.run(thread, actor);
         }
         Ok(worker)
@@ -236,11 +237,22 @@ impl Worker {
     }
 
     pub fn hold_turns(&self) -> bool {
-        self.shared
-            .slots
-            .try_acquire_many(self.shared.most)
-            .map(SemaphorePermit::forget)
-            .is_ok()
+        let slots = self.shared.slots.try_acquire_many(self.shared.most);
+        if slots.map(SemaphorePermit::forget).is_err() {
+            return false;
+        }
+        let is_busy = self.runs_in_the_background();
+        if is_busy {
+            self.let_turns();
+        }
+        !is_busy
+    }
+
+    fn runs_in_the_background(&self) -> bool {
+        let all = log_error("couldn't look for what's in the background", self.all());
+        let all = all.unwrap_or_default();
+        all.values()
+            .any(|(_, summary)| !summary.background.is_empty())
     }
 
     pub fn let_turns(&self) {
@@ -478,6 +490,10 @@ impl Worker {
 
     pub async fn cancel_wait(&self, thread: ThreadId, wait: WaitId) -> Result<()> {
         self.ask(thread, Command::CancelWait(wait)).await
+    }
+
+    pub async fn stop_task(&self, thread: ThreadId, task: String) -> Result<()> {
+        self.ask(thread, Command::StopTask(task)).await
     }
 
     pub async fn dont_resume(&self, thread: ThreadId) -> Result<()> {

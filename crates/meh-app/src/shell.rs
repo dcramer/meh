@@ -695,6 +695,9 @@ impl Shell {
             Said::CancelWait { wait } => {
                 self.tell(thread, ThreadCommand::CancelWait { wait: *wait }, cx)
             }
+            Said::StopTask { task } => {
+                self.tell(thread, ThreadCommand::StopTask { task: task.clone() }, cx)
+            }
             Said::Broke { kind, error, stack } => tracing::error!(
                 "exception.type" = kind,
                 "exception.message" = error,

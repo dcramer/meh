@@ -376,12 +376,28 @@ impl Shell {
         let title = SharedString::from(row.title.clone());
         let state = match row.mark {
             Mark::NeedsYou => ", needs you",
+            Mark::Running if row.background.is_some() => ", running in the background",
             Mark::Running => ", running",
             Mark::Failed => ", failed",
             Mark::Done => ", done",
             Mark::Paused => ", paused",
             Mark::Waiting => ", waiting",
             Mark::Idle => "",
+        };
+        let lasted = row
+            .background
+            .and_then(|background| background.lasted(meh_client::now_ms()))
+            .map(|lasted| {
+                div()
+                    .flex_none()
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(look.faint)
+                    .child(lasted)
+            });
+        let (beside_title, beside_news) = match row.news {
+            Some(_) => (None, lasted),
+            None => (lasted, None),
         };
         let own = SharedString::from(format!("menu-{key}"));
         let more = ui::more(own.clone(), &self.spots, &self.holes, cx)
@@ -453,6 +469,7 @@ impl Shell {
                     .justify_center()
                     .child(ui::live_mark(
                         row.mark,
+                        row.background.is_some(),
                         format!("mark-{key}"),
                         &self.news,
                         &look,
@@ -483,6 +500,7 @@ impl Shell {
                                     .text_color(look.faint)
                                     .child(row.detail.clone()),
                             ))
+                            .children(beside_title.map(at_rest))
                             .child(pointed_at(
                                 div()
                                     .absolute()
@@ -501,12 +519,15 @@ impl Shell {
                     )
                     .children(row.news.clone().map(|news| {
                         div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
                             .h(px(18.))
-                            .truncate()
                             .text_size(px(12.))
                             .font_weight(FontWeight::NORMAL)
                             .text_color(look.quiet)
-                            .child(news)
+                            .child(div().flex_1().min_w_0().truncate().child(news))
+                            .children(beside_news)
                     })),
             )
             .on_click(

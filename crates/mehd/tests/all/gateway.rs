@@ -82,6 +82,12 @@ impl Agent for Echo {
     fn interrupt(&self) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
     }
+    fn close(&self) -> Reply<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
     fn answer(&self, _: QuestionId, _: &str) -> Result<(), String> {
         Ok(())
     }

@@ -62,6 +62,9 @@ pub enum Said {
     CancelWait {
         wait: WaitId,
     },
+    StopTask {
+        task: String,
+    },
     Broke {
         kind: String,
         error: String,

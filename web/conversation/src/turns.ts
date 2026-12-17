@@ -18,6 +18,8 @@ const ARCHIVED: Record<string, string> = {
   with_parent: ", along with the thread that started it",
 };
 
+export type Task = BackgroundTask & { since: number };
+
 type Of<K extends Item["is"]> = { turn: Turn; item: ItemOf<K> };
 type Fresh = Item extends infer I ? (I extends Item ? Omit<I, "at" | "rev"> : never) : never;
 
@@ -25,7 +27,7 @@ export class Turns {
   readonly all: Turn[] = [];
   readonly queue: Queued[] = [];
   readonly waits: Wait[] = [];
-  background: BackgroundTask[] = [];
+  background: Task[] = [];
   asideRev = 0;
   news = 0;
   #changed = new Set<Turn>();
@@ -125,7 +127,7 @@ export class Turns {
         this.asideRev++;
         break;
       case "background":
-        this.background = event.tasks;
+        this.background = event.tasks.map((task) => ({ ...task, since: this.background.find((one) => one.id === task.id)?.since ?? at }));
         this.asideRev++;
         break;
       case "wait_over":

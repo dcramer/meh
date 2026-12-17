@@ -39,8 +39,21 @@ pub struct Row {
     pub subthread: bool,
     pub detail: String,
     pub news: Option<String>,
+    pub background: Option<InBackground>,
     pub folded: usize,
     pub unfolded: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InBackground {
+    pub since_ms: Option<u64>,
+}
+
+impl InBackground {
+    pub fn lasted(self, now: u64) -> Option<String> {
+        let since = self.since_ms?;
+        Some(words::lasted(now.saturating_sub(since)))
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -139,7 +152,7 @@ fn news(index: &Index, listed: &Listed) -> Option<String> {
             format!("{what} on #{}", pr.number)
         }),
         Mark::Running if !is_online(index, listed) => Some("Its device is offline".into()),
-        Mark::Running if !summary.running => in_the_background(&summary.background),
+        Mark::Running if !summary.running => what_runs(&summary.background),
         Mark::Running => {
             let doing = said().or_else(|| summary.step.clone());
             Some(doing.unwrap_or_else(|| "Working".into()))
@@ -148,11 +161,20 @@ fn news(index: &Index, listed: &Listed) -> Option<String> {
     }
 }
 
-fn in_the_background(tasks: &[BackgroundTask]) -> Option<String> {
+fn what_runs(tasks: &[BackgroundTask]) -> Option<String> {
     let first = &tasks.first()?.subject;
     Some(match tasks.len() - 1 {
-        0 => format!("In the background: {first}"),
-        more => format!("In the background: {first}, and {more} more"),
+        0 => first.clone(),
+        more => format!("{first}, and {more} more"),
+    })
+}
+
+fn in_background(index: &Index, listed: &Listed) -> Option<InBackground> {
+    let summary = &listed.summary;
+    let first = summary.background.first()?;
+    let only_that = summary.mark() == Mark::Running && !summary.running;
+    only_that.then(|| InBackground {
+        since_ms: first.since_ms.filter(|_| is_online(index, listed)),
     })
 }
 
@@ -222,6 +244,7 @@ fn row(index: &Index, thread: ThreadId, subthread: bool) -> Row {
         subthread,
         detail: detail(index, listed),
         news: None,
+        background: in_background(index, listed),
         folded: 0,
         unfolded: false,
     }
@@ -232,7 +255,7 @@ fn detail(index: &Index, listed: &Listed) -> String {
     if summary.archived.is_some() {
         return "archived".into();
     }
-    if summary.running && !is_online(index, listed) {
+    if summary.is_busy() && !is_online(index, listed) {
         return "offline".into();
     }
     if let Some(until) = summary.paused_until_ms {
@@ -673,6 +696,7 @@ pub(crate) mod tests {
             let task = |subject: &str| BackgroundTask {
                 id: subject.into(),
                 subject: subject.into(),
+                since_ms: None,
             };
             s.background = vec![task("Run the tests"), task("Build the docs")];
         });
@@ -702,7 +726,7 @@ pub(crate) mod tests {
                 "  Talking api-server",
                 "    \"Nearly there.\"",
                 "  Testing api-server",
-                "    \"In the background: Run the tests, and 1 more\"",
+                "    \"Run the tests, and 1 more\"",
                 "  Stepping api-server",
                 "    \"Running cargo test\"",
                 "api-server (1 archived)",
@@ -710,6 +734,33 @@ pub(crate) mod tests {
                 "web-app",
             ]
         );
+    }
+
+    #[test]
+    fn a_row_says_how_long_something_has_run_in_the_background() {
+        let mut bench = Bench::new();
+        let tests = BackgroundTask {
+            id: "b1".into(),
+            subject: "Run the tests".into(),
+            since_ms: Some(60_000),
+        };
+        let left = bench.thread("Left", |s| s.background = vec![tests.clone()]);
+        let beside = bench.thread("Beside", |s| {
+            (s.running, s.background) = (true, vec![tests.clone()]);
+        });
+        let asks = bench.thread("Asks", |s| {
+            s.question = Some(QuestionId::made_at(1));
+            s.background = vec![tests.clone()];
+        });
+        let behind = |index: &Index, id| row(index, id, false).background;
+        let left_running = behind(&bench.index, left).unwrap();
+        assert_eq!(left_running.lasted(17 * 60_000).unwrap(), "16m");
+        assert_eq!(left_running.lasted(0).unwrap(), "<1m", "clocks can differ");
+        assert_eq!(behind(&bench.index, beside), None, "the agent works too");
+        assert_eq!(behind(&bench.index, asks), None, "it needs you first");
+        bench.index.workers.get_mut(&bench.worker).unwrap().online = false;
+        let lost = behind(&bench.index, left).unwrap();
+        assert_eq!(lost.since_ms, None, "nobody knows whether it still runs");
     }
 
     #[test]

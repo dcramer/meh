@@ -703,7 +703,7 @@ impl Shell {
             return None;
         };
         let listed = self.hub.read(cx).index.threads.get(&thread)?;
-        listed.summary.running.then_some(thread)
+        listed.summary.is_busy().then_some(thread)
     }
 
     fn is_composer_empty(&self, cx: &App) -> bool {

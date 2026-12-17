@@ -130,7 +130,7 @@ impl Desk {
                 continue;
             };
             let busy = |id: ThreadId| {
-                self.is_open(id) || self.worker().summary(id).is_ok_and(|s| s.running)
+                self.is_open(id) || self.worker().summary(id).is_ok_and(|s| s.is_busy())
             };
             let quiet = !busy(thread) && !self.family(thread)?.into_iter().any(busy);
             if quiet && !self.has_busy_family(thread).await {
@@ -295,8 +295,15 @@ mod tests {
 
     #[test]
     fn never_while_someone_might_still_want_it() {
-        let busy: [fn(&mut Summary); 7] = [
+        let busy: [fn(&mut Summary); 8] = [
             |s| s.running = true,
+            |s| {
+                s.background = vec![meh_proto::event::BackgroundTask {
+                    id: "b1".into(),
+                    subject: "Run the tests".into(),
+                    since_ms: None,
+                }];
+            },
             |s| s.question = Some(meh_proto::id::QuestionId::made_at(1)),
             |s| s.paused_until_ms = Some(1),
             |s| s.waits = vec![a_wait()],
