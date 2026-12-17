@@ -66,6 +66,7 @@ impl IntoResponse for GatewayError {
             Self::NoThread => StatusCode::NOT_FOUND,
             Self::Offline(_) | Self::Moving(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Moved(_) => StatusCode::MISDIRECTED_REQUEST,
+            Self::TooSlow(_) => StatusCode::GATEWAY_TIMEOUT,
             Self::Worker(_) | Self::ChatGpt(_) | Self::SignIn(_) | Self::SetUpAlready(_) => {
                 StatusCode::CONFLICT
             }

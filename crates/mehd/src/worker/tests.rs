@@ -199,7 +199,12 @@ impl Bench {
     }
 
     async fn thread(&self, text: &str) -> ThreadId {
-        let new = NewThread {
+        let new = self.new_thread(text);
+        self.worker.create(new).await.unwrap()
+    }
+
+    fn new_thread(&self, text: &str) -> NewThread {
+        NewThread {
             id: ThreadId::made_at(now_ms()),
             title: None,
             setup: self.setup.clone(),
@@ -215,8 +220,7 @@ impl Bench {
             parent: None,
             content: vec![Block::text(text)],
             device: None,
-        };
-        self.worker.create(new).await.unwrap()
+        }
     }
 
     async fn tell(&self, thread: ThreadId, text: &str) {
@@ -377,6 +381,91 @@ async fn an_update_waits_for_what_runs_in_the_background() {
         .until(|kind| *kind == EventKind::Background { tasks: vec![] })
         .await;
     assert!(bench.worker.hold_turns(), "it gave its places back");
+}
+
+fn people_said(bench: &Bench, thread: ThreadId) -> Vec<String> {
+    let log = bench.worker.after(thread, 0, 100).unwrap();
+    let said = log.iter().filter_map(|event| match &event.kind {
+        EventKind::UserMessage { content, .. } => match &content[..] {
+            [Block::Text { text }] => Some(text.clone()),
+            other => panic!("{other:?}"),
+        },
+        _ => None,
+    });
+    said.collect()
+}
+
+#[tokio::test]
+async fn a_message_sent_again_after_a_lost_reply_arrives_once() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.finish().await;
+
+    let (id, person) = (MessageId::made_at(1), Some(DeviceId::made_at(1)));
+    let send = |worker: Worker, id, text: &str| {
+        let content = vec![Block::text(text)];
+        async move { worker.send_once(thread, id, content, person).await }
+    };
+    send(bench.worker.clone(), Some(id), "two").await.unwrap();
+    bench.started().await;
+    send(bench.worker.clone(), Some(id), "two").await.unwrap();
+    bench.finish().await;
+    bench.restart();
+    send(bench.worker.clone(), Some(id), "two").await.unwrap();
+    assert_eq!(people_said(&bench, thread), ["one", "two"]);
+    assert_eq!(bench.fake.0.lock().unwrap().heard.len(), 2);
+
+    let other = Some(MessageId::made_at(1));
+    send(bench.worker.clone(), other, "two").await.unwrap();
+    send(bench.worker.clone(), None, "two").await.unwrap();
+    assert_eq!(
+        people_said(&bench, thread),
+        ["one", "two", "two", "two"],
+        "saying the same thing twice on purpose still works"
+    );
+}
+
+#[tokio::test]
+async fn a_thread_started_again_while_it_still_starts_is_one_thread() {
+    let bench = Bench::new();
+    let first = bench.new_thread("one");
+    let again = NewThread {
+        id: first.id,
+        ..bench.new_thread("one")
+    };
+    let thread = first.id;
+    let (first, again) = tokio::join!(bench.worker.create(first), bench.worker.create(again));
+    assert_eq!((first.unwrap(), again.unwrap()), (thread, thread));
+    assert_eq!(people_said(&bench, thread), ["one"]);
+    let trees = std::fs::read_dir(bench.dir.join("trees")).unwrap();
+    assert_eq!(trees.count(), 1);
+}
+
+#[tokio::test]
+async fn a_thread_that_never_got_its_message_gets_it_when_started_again() {
+    let mut bench = Bench::new();
+    let new = bench.new_thread("one");
+    let thread = new.id;
+    let created = EventKind::Created {
+        title: "one".into(),
+        profile: new.profile,
+        choice: new.choice.clone(),
+        parent: None,
+    };
+    let local = Local {
+        repo: new.repo.clone(),
+        delivered: 1,
+        ..Local::default()
+    };
+    let mut store = Store::open(&bench.dir.join("threads.db")).unwrap();
+    store
+        .create(thread, new.project, 1, created, &local)
+        .unwrap();
+    drop(store);
+    bench.restart();
+    bench.worker.create(new).await.unwrap();
+    assert_eq!(people_said(&bench, thread), ["one"]);
 }
 
 #[tokio::test]

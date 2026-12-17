@@ -333,6 +333,7 @@ impl Actor {
     async fn command(&mut self, command: Command) -> Result<()> {
         match command {
             Command::Send {
+                id,
                 content,
                 device,
                 traceparent,
@@ -340,13 +341,19 @@ impl Actor {
                 if content.is_empty() {
                     return Err(WorkerError::Empty);
                 }
+                let store = &self.shared.store;
+                if let Some(id) = id
+                    && store.with(|store| store.has_message(self.thread, id))?
+                {
+                    return Ok(());
+                }
                 self.traced.asked_by(traceparent);
                 let needs_sign_in = self.summary.sign_in.is_some();
                 if device.is_some() && (needs_sign_in || self.summary.goes_on_when_told()) {
                     self.log(EventKind::Resumed)?;
                     self.tries_again |= needs_sign_in;
                 }
-                let id = MessageId::made_at(now_ms());
+                let id = id.unwrap_or_else(|| MessageId::made_at(now_ms()));
                 let queued = self.summary.running
                     || self.summary.paused_until_ms.is_some()
                     || self.summary.sign_in.is_some()

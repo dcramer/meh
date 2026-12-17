@@ -32,7 +32,7 @@ use meh_link::api::{ThreadCommand, UsageReport};
 use meh_proto::{
     content::{Block, Data},
     event::EventKind,
-    id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
+    id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, ThreadId},
     profile::Model,
 };
 use serde_json::json;
@@ -203,19 +203,26 @@ impl Shell {
                 shell.keep(cx, |kept| kept.bounds = Some(bounds));
             }));
         }
-        let (page, page_failed) = match page::Page::new(window, cx) {
-            Ok(page) => {
-                watching.push(cx.observe(&page, |_, _, cx| cx.notify()));
-                watching.push(
-                    cx.subscribe_in(&page, window, |shell, page, event, window, cx| {
-                        let PageEvent::Said(thread, said) = event;
-                        shell.page_said(page, *thread, said, window, cx);
-                    }),
-                );
-                (Some(page), None)
-            }
-            Err(error) => (None, Some(error.to_string())),
-        };
+        let (page, page_failed) =
+            match page::Page::new(window, cx) {
+                Ok(page) => {
+                    watching.push(cx.observe(&page, |_, _, cx| cx.notify()));
+                    watching.push(cx.subscribe_in(
+                        &page,
+                        window,
+                        |shell, page, event, window, cx| match event {
+                            PageEvent::Said(thread, said) => {
+                                shell.page_said(page, *thread, said, window, cx);
+                            }
+                            PageEvent::Arrived(thread, id) => {
+                                shell.message_arrived(*thread, *id, window, cx);
+                            }
+                        },
+                    ));
+                    (Some(page), None)
+                }
+                Err(error) => (None, Some(error.to_string())),
+            };
         let paired = hub.read(cx).link.is_some();
         let last = hub.read(cx).prefs.thread.map(At::Thread);
         let ticking = cx.spawn(async |shell, cx| {
@@ -335,6 +342,7 @@ impl Shell {
     }
 
     fn hub_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_arrived(window, cx);
         let hub = self.hub.read(cx);
         if hub.status == Status::Online {
             self.shows_trouble = false;
@@ -840,6 +848,7 @@ impl Shell {
         self.tell(
             thread,
             ThreadCommand::Send {
+                id: Some(MessageId::made_at(meh_client::now_ms())),
                 content: vec![Block::text(text)],
             },
             cx,

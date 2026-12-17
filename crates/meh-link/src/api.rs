@@ -359,6 +359,8 @@ pub struct StartThread {
 #[strum(serialize_all = "snake_case")]
 pub enum ThreadCommand {
     Send {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<MessageId>,
         content: Vec<Block>,
     },
     Edit {
@@ -955,6 +957,13 @@ mod tests {
             let json = serde_json::to_string(&order).unwrap();
             assert_eq!(serde_json::from_str::<Order>(&json).unwrap(), order);
         }
+    }
+
+    #[test]
+    fn an_older_apps_message_has_no_id() {
+        let command: ThreadCommand = serde_json::from_str(r#"{"do":"send","content":[]}"#).unwrap();
+        let content = vec![];
+        assert_eq!(command, ThreadCommand::Send { id: None, content });
     }
 
     #[test]

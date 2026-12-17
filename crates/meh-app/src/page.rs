@@ -169,8 +169,20 @@ pub struct Page {
 
 pub enum PageEvent {
     Said(ThreadId, Said),
+    Arrived(ThreadId, MessageId),
 }
 impl EventEmitter<PageEvent> for Page {}
+
+fn said_by_a_person(event: &Event) -> Option<MessageId> {
+    match event.kind {
+        EventKind::UserMessage {
+            id,
+            device: Some(_),
+            ..
+        } => Some(id),
+        _ => None,
+    }
+}
 
 impl Page {
     pub fn new(window: &mut Window, cx: &mut App) -> anyhow::Result<Entity<Self>> {
@@ -352,7 +364,7 @@ impl Page {
 
     pub fn starts(&mut self, thread: ThreadId, summary: &Summary, content: &[Block]) {
         self.starting.insert(thread, summary.clone());
-        self.sends(thread, summary, content);
+        self.sends(thread, summary, None, content);
     }
 
     pub fn started(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
@@ -376,12 +388,18 @@ impl Page {
         self.drop_unsent();
     }
 
-    pub fn sends(&mut self, thread: ThreadId, summary: &Summary, content: &[Block]) -> u64 {
+    pub fn sends(
+        &mut self,
+        thread: ThreadId,
+        summary: &Summary,
+        id: Option<MessageId>,
+        content: &[Block],
+    ) -> u64 {
         let now = meh_client::now_ms();
         let (content, unsent) = lift(content, now);
         self.lock().unsent.extend(unsent);
         let is_open = self.shown && self.thread() == Some(thread);
-        let message = self.sending.add(thread, summary, content, now).clone();
+        let message = self.sending.add(thread, summary, id, content, now).clone();
         if is_open {
             self.call("sending", &[&message]);
         }
@@ -399,6 +417,16 @@ impl Page {
         self.sending.forget(number);
         self.drop_unsent();
         self.call("unsent", &[&number]);
+    }
+
+    pub fn has_message(&self, thread: ThreadId, id: MessageId) -> bool {
+        let is_it = |event: &Event| said_by_a_person(event) == Some(id);
+        let served = self.lock();
+        if served.thread == Some(thread) {
+            return served.events.iter().any(is_it);
+        }
+        let mut kept = self.kept.iter().filter(|kept| kept.thread == thread);
+        kept.any(|kept| kept.events.iter().any(is_it))
     }
 
     fn drop_unsent(&self) {
@@ -466,7 +494,13 @@ impl Page {
     fn news(&mut self, news: Vec<ThreadNews>, cx: &mut Context<Self>) {
         for news in news {
             match news {
-                ThreadNews::Event { event } => self.event(event),
+                ThreadNews::Event { event } => {
+                    let arrived = self.thread().zip(said_by_a_person(&event));
+                    self.event(event);
+                    if let Some((thread, id)) = arrived {
+                        cx.emit(PageEvent::Arrived(thread, id));
+                    }
+                }
                 ThreadNews::Live { live } => self.call("live", &[&live]),
                 ThreadNews::CaughtUp => {
                     self.waiting = Waiting::No;

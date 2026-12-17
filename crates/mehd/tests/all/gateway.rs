@@ -501,11 +501,12 @@ impl Remote {
 
     async fn send(&self, thread: ThreadId, text: &str) -> Result<Value, ClientError> {
         let command = ThreadCommand::Send {
+            id: Some(MessageId::made_at(1)),
             content: vec![Block::text(text)],
         };
-        self.app
-            .post(&format!("/v1/threads/{thread}"), &command)
-            .await
+        let path = format!("/v1/threads/{thread}");
+        self.app.post::<Value>(&path, &command).await?;
+        self.app.post(&path, &command).await
     }
 }
 
@@ -2061,7 +2062,7 @@ async fn a_device_that_runs_no_threads_takes_no_messages() {
     let path = format!("/v1/threads/{thread}");
     let sent = remote
         .app
-        .post::<Value>(&path, &ThreadCommand::Send { content })
+        .post::<Value>(&path, &ThreadCommand::Send { id: None, content })
         .await;
     let refused = sent.unwrap_err().to_string();
     assert!(

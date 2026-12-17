@@ -137,7 +137,7 @@ impl Tools {
                 if listed.worker == desk.own() {
                     worker.send(to, content, None).await.map_err(say)?;
                 } else {
-                    let command = ThreadCommand::Send { content };
+                    let command = ThreadCommand::Send { id: None, content };
                     tell(desk, to, command).await?;
                 }
                 Ok("Sent.".to_owned())

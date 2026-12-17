@@ -20,7 +20,7 @@ use meh_proto::{
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::PathBuf,
-    sync::{Arc, Mutex, atomic::AtomicU32},
+    sync::{Arc, Mutex, Weak, atomic::AtomicU32},
 };
 use tokio::sync::{Semaphore, SemaphorePermit, broadcast, mpsc, oneshot};
 
@@ -115,6 +115,7 @@ pub enum Cleanup {
 
 enum Command {
     Send {
+        id: Option<MessageId>,
         content: Vec<Block>,
         device: Option<DeviceId>,
         traceparent: Option<String>,
@@ -184,6 +185,20 @@ struct Shared {
     updates: broadcast::Sender<Update>,
     traces: Mutex<HashMap<ThreadId, String>>,
     signed_out: Mutex<HashSet<ProfileId>>,
+    starting: Mutex<HashMap<ThreadId, Weak<tokio::sync::Mutex<()>>>>,
+}
+
+impl Shared {
+    fn starts(&self, thread: ThreadId) -> Arc<tokio::sync::Mutex<()>> {
+        let mut starting = self.starting.lock().unwrap();
+        starting.retain(|_, start| start.strong_count() > 0);
+        let known = starting.get(&thread).and_then(Weak::upgrade);
+        known.unwrap_or_else(|| {
+            let start = Arc::default();
+            starting.insert(thread, Arc::downgrade(&start));
+            start
+        })
+    }
 }
 
 #[derive(Clone)]
@@ -213,6 +228,7 @@ impl Worker {
             updates,
             traces: Mutex::default(),
             signed_out: Mutex::default(),
+            starting: Mutex::default(),
         });
         let worker = Self {
             shared,
@@ -366,7 +382,16 @@ impl Worker {
             return Err(WorkerError::Empty);
         }
         let thread = new.id;
+        let start = self.shared.starts(thread);
+        let _only_one = start.lock().await;
         if self.summary(thread).is_ok() {
+            let was_told = self
+                .shared
+                .store
+                .with(|store| store.was_told_anything(thread))?;
+            if !was_told {
+                self.send(thread, new.content, new.device).await?;
+            }
             return Ok(thread);
         }
         let title = new.title.filter(|title| !title.trim().is_empty());
@@ -417,7 +442,18 @@ impl Worker {
         content: Vec<Block>,
         device: Option<DeviceId>,
     ) -> Result<()> {
+        self.send_once(thread, None, content, device).await
+    }
+
+    pub async fn send_once(
+        &self,
+        thread: ThreadId,
+        id: Option<MessageId>,
+        content: Vec<Block>,
+        device: Option<DeviceId>,
+    ) -> Result<()> {
         let command = Command::Send {
+            id,
             content,
             device,
             traceparent: meh_telemetry::here(),

@@ -8,7 +8,7 @@ use meh_link::shared::Setup;
 use meh_proto::{
     content::{Block, Data, INLINE_LIMIT, Size},
     event::{Event, EventKind, Usage},
-    id::{BlobId, ProjectId, ThreadId},
+    id::{BlobId, MessageId, ProjectId, ThreadId},
     thread::{ApplyError, Summary},
 };
 use rusqlite::{
@@ -274,6 +274,26 @@ impl Store {
              ORDER BY body ->> '$.kind' = 'replied' DESC, seq DESC LIMIT 1",
         )?;
         said(&mut query, thread)
+    }
+
+    pub fn has_message(&self, thread: ThreadId, id: MessageId) -> Result<bool> {
+        let mut query = self.db.prepare_cached(
+            "SELECT EXISTS (
+                 SELECT 1 FROM events
+                 WHERE thread = ?1 AND body ->> '$.kind' = 'user_message' AND body ->> '$.id' = ?2
+             )",
+        )?;
+        let its = [thread.to_string(), id.to_string()];
+        Ok(query.query_row(its, |row| row.get(0))?)
+    }
+
+    pub fn was_told_anything(&self, thread: ThreadId) -> Result<bool> {
+        let mut query = self.db.prepare_cached(
+            "SELECT EXISTS (
+                 SELECT 1 FROM events WHERE thread = ?1 AND body ->> '$.kind' = 'user_message'
+             )",
+        )?;
+        Ok(query.query_row([thread.to_string()], |row| row.get(0))?)
     }
 
     pub fn question(&self, thread: ThreadId) -> Result<Option<String>> {
@@ -571,7 +591,7 @@ mod tests {
     use super::*;
     use meh_proto::{
         event::{ModelChoice, TurnEnd},
-        id::{MessageId, ProfileId},
+        id::ProfileId,
         thread::Mark,
     };
 
