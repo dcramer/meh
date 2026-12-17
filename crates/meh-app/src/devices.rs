@@ -112,7 +112,8 @@ impl Shell {
     pub fn a_device_needs_you(&self, cx: &App) -> bool {
         let hub = self.hub.read(cx);
         let (gateway, now) = (self.gateway(cx), meh_client::now_ms());
-        let went_wrong = |id| devices::update(&hub.index, gateway, id, now).went_wrong;
+        let went_wrong =
+            |id| devices::update(&hub.index, gateway, id, &hub.updates.carried, now).went_wrong;
         let mut workers = hub.index.workers.iter();
         workers.any(|(id, info)| {
             let has_problem = info.online && !info.problems.is_empty();
@@ -131,7 +132,7 @@ impl Shell {
         let device = hub.index.state.devices.get(&id)?.clone();
         let info = hub.index.workers.get(&id).cloned().unwrap_or_default();
         let (gateway, now) = (self.gateway(cx), meh_client::now_ms());
-        let update = devices::update(&hub.index, gateway, id, now);
+        let update = devices::update(&hub.index, gateway, id, &hub.updates.carried, now);
         let needs_github = !update.went_wrong && self.needs_github(id, cx);
         let problem = info.problems.first().filter(|_| info.online);
         let mut about = vec![];
@@ -160,6 +161,7 @@ impl Shell {
         };
         let running = Some(self.running_on(id, cx)).filter(|n| info.online && *n > 0);
         let state = match update.is_proving {
+            _ if hub.updates.sending.contains(&id) => Some("Sending it".to_owned()),
             true => Some("Making sure it works".to_owned()),
             false => running.map(|n| format!("{n} running")),
         };
@@ -293,7 +295,7 @@ impl Shell {
         };
         let info = hub.index.workers.get(&id).cloned().unwrap_or_default();
         let (gateway, now) = (self.gateway(cx), meh_client::now_ms());
-        let update = devices::update(&hub.index, gateway, id, now);
+        let update = devices::update(&hub.index, gateway, id, &hub.updates.carried, now);
         let mut about = vec![];
         if gateway == Some(id) {
             let addresses = device.gateway.as_ref().map(|its| &its.addresses);
@@ -395,7 +397,9 @@ impl Shell {
         if !info.release.is_empty() {
             let row = Row::new(format!("meh {}", release::name(&info.release)))
                 .detail(update.words.clone());
+            let is_sending = self.hub.read(cx).updates.sending.contains(&id);
             let row = match update.is_proving {
+                _ if is_sending => row.show(busy_state("Sending it".into(), "sending", cx)),
                 true => row.show(busy_state("Making sure it works".into(), "proving", cx)),
                 false => row,
             };
@@ -425,16 +429,54 @@ impl Shell {
         update: &Update,
         cx: &Context<Self>,
     ) -> Option<Stateful<Div>> {
-        let words = match update.act? {
+        if self.hub.read(cx).updates.sending.contains(&id) {
+            return None;
+        }
+        let act = update.act?;
+        let words = match act {
             Act::Update => "Update now",
             Act::TryAgain => "Try again",
+            Act::Send => "Update from this app",
         };
         let key = SharedString::from(format!("update-{id}"));
         let button = ui::button(key, words, Weight::Plain, cx);
         Some(button.on_click(cx.listener(move |shell, _, window, cx| {
             cx.stop_propagation();
-            shell.update_devices(vec![id], window, cx)
+            match act {
+                Act::Send => shell.send_build(id, window, cx),
+                Act::Update | Act::TryAgain => shell.update_devices(vec![id], window, cx),
+            }
         })))
+    }
+
+    fn send_build(&mut self, id: DeviceId, window: &mut Window, cx: &mut Context<Self>) {
+        let gateway = self.gateway(cx);
+        let hub = self.hub.read(cx);
+        let carried = devices::to_send(&hub.index, gateway, id, &hub.updates.carried);
+        let (Some(carried), Some(link)) = (carried.cloned(), self.link(cx)) else {
+            return;
+        };
+        let asked = link.send_build(id, carried);
+        self.set_sending(id, true, cx);
+        self.ask_either(asked, window, cx, move |shell, sent, _, cx| {
+            shell.set_sending(id, false, cx);
+            let name = shell.hub.read(cx).device_name(id);
+            let words = match sent {
+                Ok(()) => format!("{name} has it, and starts it when nothing is running."),
+                Err(error) => format!("Couldn't update {name}: {error}."),
+            };
+            shell.toast(words, None, cx);
+        });
+    }
+
+    fn set_sending(&self, id: DeviceId, on: bool, cx: &mut Context<Self>) {
+        self.hub.update(cx, |hub, cx| {
+            match on {
+                true => hub.updates.sending.insert(id),
+                false => hub.updates.sending.remove(&id),
+            };
+            cx.notify();
+        });
     }
 
     pub fn update_devices(

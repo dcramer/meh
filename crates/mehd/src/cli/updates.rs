@@ -24,14 +24,19 @@ pub enum Whose {
 pub fn say(update: &NewVersion, is_automatic: bool, now: u64) -> String {
     let version = version_name(&update.version);
     match (&update.problem, update.by_ms) {
+        (Some(problem), _) if update.was_sent => format!("{version} didn't work. {problem}"),
         (Some(problem), _) => format!("{version} is out, but: {problem}"),
         (None, Some(by)) => format!(
             "{version} starts once nothing is running, or by {} at the latest",
             words::when(by, now)
         ),
-        (None, None) if is_automatic => format!("{version} is on its way"),
+        (None, None) if is_automatic || update.was_sent => format!("{version} is on its way"),
         (None, None) => format!("{version} is out, and waits for you to say so"),
     }
+}
+
+fn is_startable(update: &NewVersion) -> bool {
+    !(update.was_sent && update.problem.is_some())
 }
 
 pub async fn run(whose: Whose, check: bool, yes: bool, out: Out) -> Result<()> {
@@ -64,7 +69,7 @@ pub async fn run(whose: Whose, check: bool, yes: bool, out: Out) -> Result<()> {
     }
     let (ready, away): (Vec<_>, Vec<_>) = known
         .iter()
-        .filter(|(_, info)| info.update.is_some())
+        .filter(|(_, info)| info.update.as_ref().is_some_and(is_startable))
         .partition(|(_, info)| info.online);
     if ready.is_empty() && away.is_empty() {
         return list(&reach, &known, out);
@@ -133,8 +138,7 @@ async fn newest(reach: &Reach) -> Option<NewVersion> {
     let version = found.ok()??;
     Some(NewVersion {
         version,
-        by_ms: None,
-        problem: None,
+        ..NewVersion::default()
     })
 }
 
@@ -158,7 +162,10 @@ fn list(reach: &Reach, known: &[(DeviceId, WorkerInfo)], out: Out) -> Result<()>
     out.data(&data);
     let is_none = known.iter().all(|(_, info)| info.update.is_none());
     if is_none && KEYS.is_none() {
-        out.say("This is a build of your own, and those don't update themselves.");
+        out.say(
+            "This is a build of your own, and those don't update themselves. The app \
+             can put its own mehd on it, if that's newer.",
+        );
     } else if is_none {
         out.say("Your gateway looks for one every few hours, and just did.");
     }
@@ -176,6 +183,7 @@ mod tests {
             version: "0.4.3".into(),
             by_ms,
             problem: problem.map(str::to_owned),
+            was_sent: false,
         };
         assert_eq!(
             say(&update(None, None), false, now),

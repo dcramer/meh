@@ -20,13 +20,23 @@ pub struct Trial {
     to: String,
     starts: u32,
     agents: BTreeSet<String>,
+    #[serde(default)]
+    was_sent: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Failed {
-    version: String,
+    pub version: String,
     pub why: String,
     at_ms: u64,
+    #[serde(default)]
+    was_sent: bool,
+}
+
+impl Failed {
+    fn is_recent(&self) -> bool {
+        now_ms().saturating_sub(self.at_ms) < REST.as_millis() as u64
+    }
 }
 
 fn folder(home: &Home) -> PathBuf {
@@ -41,9 +51,13 @@ fn save(file: &Path, what: &impl Serialize) -> io::Result<()> {
     std::fs::write(file, serde_json::to_vec(what)?)
 }
 
-pub fn begin(home: &Home, own: &Path, to: Version) -> io::Result<()> {
+pub fn begin(home: &Home, own: &Path, to: Version, was_sent: bool) -> io::Result<()> {
     let folder = folder(home);
     std::fs::create_dir_all(&folder)?;
+    match std::fs::remove_dir_all(before(home, &to.to_string())) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
     std::fs::copy(own, folder.join("previous"))?;
     let agents = std::fs::read_dir(home.0.join("agents"));
     let agents = agents.into_iter().flatten().flatten();
@@ -54,6 +68,7 @@ pub fn begin(home: &Home, own: &Path, to: Version) -> io::Result<()> {
         agents: agents
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .collect(),
+        was_sent,
     };
     save(&folder.join("trial.json"), &trial)
 }
@@ -65,8 +80,17 @@ pub fn agents(home: &Path) -> BTreeSet<String> {
 
 pub fn failed(home: &Home, version: Version) -> Option<Failed> {
     let failed: Failed = load(&folder(home).join("failed.json"))?;
-    let rests = now_ms().saturating_sub(failed.at_ms) < REST.as_millis() as u64;
-    (failed.version == version.to_string() && rests).then_some(failed)
+    (failed.version == version.to_string() && failed.is_recent()).then_some(failed)
+}
+
+pub fn sent_one_failed(home: &Home) -> Option<Failed> {
+    let failed: Option<Failed> = load(&folder(home).join("failed.json"));
+    let is_past = |version: &str| version.parse().is_ok_and(|it: Version| it < Version::own());
+    failed.filter(|failed| failed.was_sent && failed.is_recent() && !is_past(&failed.version))
+}
+
+fn before(home: &Home, version: &str) -> PathBuf {
+    folder(home).join(format!("before-{version}"))
 }
 
 impl Trial {
@@ -112,6 +136,7 @@ impl Trial {
             version: self.to.clone(),
             why: why.to_owned(),
             at_ms: now_ms(),
+            was_sent: self.was_sent,
         };
         save(&folder.join("failed.json"), &failed)?;
         restore(home, &self.to)?;
@@ -141,8 +166,7 @@ pub fn back_up(db: &Connection, path: &Path) -> rusqlite::Result<()> {
 }
 
 fn restore(home: &Home, version: &str) -> io::Result<()> {
-    let folder = folder(home).join(format!("before-{version}"));
-    let Ok(kept) = std::fs::read_dir(&folder) else {
+    let Ok(kept) = std::fs::read_dir(before(home, version)) else {
         return Ok(());
     };
     for store in kept {
@@ -194,7 +218,7 @@ mod tests {
         let (own, store) = (home.0.join("mehd"), home.0.join("threads.db"));
         std::fs::write(&own, "the old one").unwrap();
         std::fs::create_dir_all(home.0.join("agents/codex-1")).unwrap();
-        begin(&home, &own, Version::own()).unwrap();
+        begin(&home, &own, Version::own(), false).unwrap();
         assert_eq!(agents(&home.0), ["codex-1".to_owned()].into());
         std::fs::write(&own, "the new one").unwrap();
 
@@ -224,11 +248,30 @@ mod tests {
     }
 
     #[test]
+    fn going_back_never_restores_what_an_earlier_build_of_that_number_kept() {
+        let home = home();
+        let (own, store) = (home.0.join("mehd"), home.0.join("threads.db"));
+        std::fs::write(&own, "the old one").unwrap();
+        let kept = before(&home, &Version::own().to_string());
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(kept.join("threads.db"), "from last week").unwrap();
+        std::fs::write(&store, "from today").unwrap();
+
+        begin(&home, &own, Version::own(), true).unwrap();
+        let trial = Trial::resume(&home).unwrap();
+        trial.give_up(&home, &own, "it crashed").unwrap();
+        assert_eq!(std::fs::read_to_string(&store).unwrap(), "from today");
+        let failed = sent_one_failed(&home).unwrap();
+        assert_eq!(failed.why, "it crashed");
+        std::fs::remove_dir_all(home.0).unwrap();
+    }
+
+    #[test]
     fn stopping_it_yourself_isnt_held_against_it() {
         let home = home();
         let own = home.0.join("mehd");
         std::fs::write(&own, "the old one").unwrap();
-        begin(&home, &own, Version::own()).unwrap();
+        begin(&home, &own, Version::own(), false).unwrap();
         for _ in 0..STARTS * 2 {
             let trial = Trial::resume(&home).unwrap();
             assert_eq!(trial.is_hopeless(), None);
@@ -242,7 +285,7 @@ mod tests {
         let home = home();
         let own = home.0.join("mehd");
         std::fs::write(&own, "the old one").unwrap();
-        begin(&home, &own, Version::own()).unwrap();
+        begin(&home, &own, Version::own(), false).unwrap();
         for _ in 0..STARTS {
             assert_eq!(Trial::resume(&home).unwrap().is_hopeless(), None);
         }
@@ -252,7 +295,7 @@ mod tests {
         works.was_stopped(&home);
         assert_eq!(Trial::resume(&home), None);
 
-        begin(&home, &own, "99.0.0".parse().unwrap()).unwrap();
+        begin(&home, &own, "99.0.0".parse().unwrap(), false).unwrap();
         assert_eq!(Trial::resume(&home), None);
         std::fs::remove_dir_all(home.0).unwrap();
     }

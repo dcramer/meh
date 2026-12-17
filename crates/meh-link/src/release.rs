@@ -55,7 +55,7 @@ pub struct Release {
 }
 
 impl Release {
-    fn read(text: &[u8], signature: &[u8], keys: &str) -> Result<Self, ReleaseError> {
+    pub(crate) fn read(text: &[u8], signature: &[u8], keys: &str) -> Result<Self, ReleaseError> {
         let mut keys = keys.split_whitespace();
         if !keys.any(|key| is_signed(text, signature, key)) {
             return Err(ReleaseError::Signature);
@@ -73,6 +73,12 @@ impl Release {
             version,
             sums: sums.collect(),
         })
+    }
+
+    pub(crate) fn sum(&self, file: &str) -> Result<&str, ReleaseError> {
+        let sum = self.sums.get(file);
+        sum.map(String::as_str)
+            .ok_or_else(|| ReleaseError::System(file.to_owned()))
     }
 }
 
@@ -100,18 +106,20 @@ impl Feed {
         keys: &str,
         to: &Path,
     ) -> Result<(), ReleaseError> {
-        let at = format!("{}/{version}", self.0);
-        let text = fetch(&format!("{at}/release.txt")).await?;
-        let signature = fetch(&format!("{at}/release.txt.sig")).await?;
+        let (text, signature) = self.signed(version).await?;
         let release = Release::read(&text, &signature, keys)?;
         if release.version != version {
             return Err(ReleaseError::Unreadable);
         }
-        let sum = release
-            .sums
-            .get(name)
-            .ok_or_else(|| ReleaseError::System(name.to_owned()))?;
-        Ok(download(&format!("{at}/{name}"), sum, to).await?)
+        let from = format!("{}/{version}/{name}", self.0);
+        Ok(download(&from, release.sum(name)?, to).await?)
+    }
+
+    pub async fn signed(&self, version: Version) -> Result<(Vec<u8>, Vec<u8>), ReleaseError> {
+        let at = format!("{}/{version}", self.0);
+        let text = fetch(&format!("{at}/release.txt")).await?;
+        let signature = fetch(&format!("{at}/release.txt.sig")).await?;
+        Ok((text, signature))
     }
 }
 

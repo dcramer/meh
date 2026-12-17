@@ -4,9 +4,13 @@ use crate::{
     ui::{self, Weight},
 };
 use gpui_kit::*;
-use meh_client::updater::{Prepared, Then, UpdateError, Updater};
+use meh_client::{
+    carried::{self, Carried},
+    updater::{Prepared, Then, UpdateError, Updater},
+};
 use meh_link::release::{LOOK, Version};
-use std::sync::Arc;
+use meh_proto::id::DeviceId;
+use std::{collections::BTreeSet, sync::Arc};
 
 const DOWNLOAD: &str = "https://meh.tools";
 
@@ -25,6 +29,8 @@ pub enum Standing {
 pub struct AppUpdates {
     updater: Option<Arc<Updater>>,
     pub standing: Standing,
+    pub carried: Vec<Carried>,
+    pub sending: BTreeSet<DeviceId>,
     prepared: Option<Prepared>,
     work: Option<Task<()>>,
 }
@@ -39,6 +45,8 @@ impl AppUpdates {
         Self {
             updater: updater.map(Arc::new),
             standing,
+            carried: vec![],
+            sending: BTreeSet::new(),
             prepared: None,
             work: None,
         }
@@ -46,6 +54,34 @@ impl AppUpdates {
 }
 
 impl Hub {
+    pub fn find_carried(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |hub, cx| {
+            let carried = cx.background_executor().spawn(async { carried::all() });
+            let carried = carried.await;
+            let _ = hub.update(cx, |hub, cx| {
+                hub.updates.carried = carried;
+                hub.prove_carried(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn prove_carried(&self, cx: &mut Context<Self>) {
+        let Some(updater) = self.updates.updater.clone() else {
+            return;
+        };
+        let network = self.runtime();
+        cx.spawn(async move |hub, cx| {
+            let proof = network.spawn(async move { updater.proof().await }).await;
+            let _ = hub.update(cx, |hub, cx| {
+                carried::prove(&mut hub.updates.carried, proof.ok().flatten().as_ref());
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub fn keep_app_updated(&mut self, cx: &mut Context<Self>) {
         if self.updates.updater.is_none() {
             return;
@@ -91,6 +127,7 @@ impl Hub {
             let looking = updater.clone();
             let found = network.spawn(async move { looking.newer().await }).await;
             let found = found.unwrap_or(Err(UpdateError::Stopped));
+            let _ = hub.update(cx, |hub, cx| hub.prove_carried(cx));
             if let Some(ready) = ready {
                 if is_still_right(ready, &found) {
                     return;

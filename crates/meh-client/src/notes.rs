@@ -194,6 +194,7 @@ mod tests {
                 version: "0.4.3".into(),
                 by_ms,
                 problem: None,
+                was_sent: false,
             });
         };
         due(&mut bench, Some(NOW + SOON_MS + 1));

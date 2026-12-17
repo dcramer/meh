@@ -192,6 +192,15 @@ newer than `newest` in the index: use the later of your clock and its `ms`, and 
 repositories and accounts it has, usage, a debug report, adding or removing an agent. The requests are
 `WorkerCommand` in [`api.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-link/src/api.rs).
 
+To update mehd on one, look at its `build` in the index: which file it needs, the SHA-256 of what it runs,
+and `takes_any` if it doesn't need [our signature](/docs/mehd/#from-the-app). Without a `build` it can't be
+updated this way.
+
+1. Send `take_build` with `{"build": {"file", "version", "sum", "size", "proof"}}`. It says no here if it
+   won't take that one.
+2. Send the file with `take_part` `{"at", "bytes"}`, in order, at most 512 KB at a time. The last one
+   answers `true`. If one is refused, start again.
+
 ## Keys and secrets
 
 You can set these, but nothing gives them back. The gateway keeps them, and lends each to the workers

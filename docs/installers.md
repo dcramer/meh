@@ -59,6 +59,10 @@ the Linux app and its menu entry.
 | **Linux** | The app unpacks next to itself, then swaps the files |
 | **mehd** | It replaces its own file, and goes back if the new one doesn't work |
 
+The app can also put the mehd it comes with on your devices. [`build.rs`](../crates/meh-link/src/build.rs)
+has the rules for that, and both sides use them: a release takes only what `release.txt` and the notice
+prove, and the app passes those on. A build without release keys takes any.
+
 The app's part is in [`updater.rs`](../crates/meh-client/src/updater.rs), and mehd's in
 [`update.rs`](../crates/mehd/src/update.rs) and [`trial.rs`](../crates/mehd/src/trial.rs).
 [App](https://meh.tools/docs/app/#new-versions) and [mehd](https://meh.tools/docs/mehd/#updates) in
@@ -67,7 +71,7 @@ the docs say what people see.
 ## Changing a file's name, or adding one
 
 These have to agree: `package.sh`, the names [`release.sh`](../scripts/release.sh) accepts, `package()`
-in `updater.rs`, `file_name()` in `update.rs`, `install.sh`, and the redirects in
+in `updater.rs`, `NAMES` in `carried.rs`, `file_name()` in `update.rs`, `install.sh`, and the redirects in
 [`vercel.json`](../web/site/vercel.json). Versions that are already out look for the old name, so
 renaming a file stops them from updating.
 

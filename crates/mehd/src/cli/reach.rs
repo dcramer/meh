@@ -138,6 +138,7 @@ pub fn problem(error: ClientError, gateway_is_here: bool) -> Problem {
         ClientError::Moved(_)
         | ClientError::Pairing(_)
         | ClientError::Unreadable(_)
+        | ClientError::NoBuild(_)
         | ClientError::Tls(_) => text.into(),
     }
 }

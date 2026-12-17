@@ -1,5 +1,6 @@
 pub mod adapter;
 pub mod agent_versions;
+pub mod arriving;
 pub mod cli;
 pub mod config;
 pub mod connectors;

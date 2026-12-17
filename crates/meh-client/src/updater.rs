@@ -1,6 +1,8 @@
 use crate::{prefs::Folder, without_window};
 use meh_link::{
+    build::Proof,
     notice::Notices,
+    pairing::Bytes,
     release::{Feed, KEYS, ReleaseError, Version},
 };
 use std::{
@@ -103,6 +105,7 @@ pub struct Updater {
     program: PathBuf,
     place: Place,
     downloads: PathBuf,
+    proof: PathBuf,
     notices: Notices,
     feed: Feed,
     keys: &'static str,
@@ -115,6 +118,7 @@ impl Updater {
             place: Place::of(&program),
             program,
             downloads: folder.0.join("updates"),
+            proof: folder.0.join("release.json"),
             notices: Notices::new(&folder.0)?,
             feed: Feed::default(),
             keys: KEYS?,
@@ -142,6 +146,25 @@ impl Updater {
         notice.apply_to_reports();
         let offered = notice.version;
         Ok(Some(offered).filter(|offered| *offered > Version::own()))
+    }
+
+    pub async fn proof(&self) -> Option<Proof> {
+        let own = Version::own();
+        let notice = self.notices.kept().filter(|it| it.version == own)?.text;
+        let kept = std::fs::read(&self.proof).ok();
+        let kept = kept.and_then(|kept| serde_json::from_slice::<(String, Proof)>(&kept).ok());
+        if let Some((_, proof)) = kept.filter(|(version, _)| *version == own.to_string()) {
+            return Some(Proof { notice, ..proof });
+        }
+        let (release, signature) = self.feed.signed(own).await.ok()?;
+        let proof = Proof {
+            release: String::from_utf8(release).ok()?,
+            signature: Bytes(signature),
+            notice,
+        };
+        let kept = serde_json::to_vec(&(own.to_string(), &proof)).ok()?;
+        let _ = std::fs::write(&self.proof, kept);
+        Some(proof)
     }
 
     pub async fn prepare(&self, version: Version) -> Result<Prepared> {

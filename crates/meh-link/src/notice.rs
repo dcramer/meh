@@ -74,11 +74,15 @@ pub struct Notices {
 
 impl Notices {
     pub fn new(folder: &Path) -> Option<Self> {
-        Some(Self {
+        Some(Self::checked_with(KEYS?, folder))
+    }
+
+    pub fn checked_with(keys: &'static str, folder: &Path) -> Self {
+        Self {
             feed: Feed::default(),
-            keys: KEYS?,
+            keys,
             file: folder.join("notice"),
-        })
+        }
     }
 
     pub fn kept(&self) -> Option<Notice> {
@@ -116,11 +120,7 @@ mod tests {
     fn notices(keys: String) -> Notices {
         let folder = std::env::temp_dir().join(format!("meh-notice-{:x}", rand::random::<u64>()));
         std::fs::create_dir_all(&folder).unwrap();
-        Notices {
-            feed: Feed::default(),
-            keys: keys.leak(),
-            file: folder.join("notice"),
-        }
+        Notices::checked_with(keys.leak(), &folder)
     }
 
     #[test]

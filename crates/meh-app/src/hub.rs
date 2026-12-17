@@ -112,6 +112,7 @@ impl Hub {
                 hub.connect(paired, cx);
             }
             hub.keep_app_updated(cx);
+            hub.find_carried(cx);
         });
         Ok(hub)
     }

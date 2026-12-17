@@ -117,7 +117,14 @@ into the app. To have it join yours instead, say so with what you'd type after `
 ./dev send atlas setup join <address> --code <code>
 ```
 
-A mehd built here doesn't update itself, so send it again after a change.
+A mehd built here doesn't update itself. After a change, send it again, or let the app do it:
+
+```
+./dev run --with-mehd
+```
+
+Then **Settings > Devices** has **Update from this app** for the devices that run an older build. That
+needs no SSH, waits for running turns, and goes back if the new build doesn't work.
 
 ## Releasing
 

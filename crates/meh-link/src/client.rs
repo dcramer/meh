@@ -86,6 +86,8 @@ pub enum ClientError {
     Pairing(#[from] PairError),
     #[error("the gateway sent something this version can't read: {0}")]
     Unreadable(String),
+    #[error("couldn't read the mehd this app has: {0}")]
+    NoBuild(std::io::Error),
     #[error("couldn't set up a secure connection: {0}")]
     Tls(String),
 }

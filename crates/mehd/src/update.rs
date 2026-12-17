@@ -1,10 +1,12 @@
 use crate::{
+    arriving::{self, Arriving},
     desk::{Desk, Home},
     now_ms,
     trial::{self, Trial},
 };
 use meh_link::{
     api::NewVersion,
+    build::{Build, Running, Unfit, sum_of},
     notice::{Notice, Notices},
     release::{Feed, KEYS, LOOK, ReleaseError, Version},
 };
@@ -12,12 +14,14 @@ use std::{
     io,
     os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::{sync::watch, time::Instant};
 
 const QUIET: Duration = Duration::from_secs(5);
 const PATIENCE: Duration = Duration::from_secs(24 * 60 * 60);
+const SENT: &str = "sent";
 
 #[derive(Debug, thiserror::Error)]
 pub enum UpdateError {
@@ -43,9 +47,24 @@ pub fn file_name() -> String {
     format!("mehd-{system}-{chip}")
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct Wanted {
+    version: Version,
+    sent: Option<PathBuf>,
+}
+
+impl Wanted {
+    fn from_us(version: Version) -> Self {
+        Self {
+            version,
+            sent: None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Updates {
-    wanted: watch::Sender<Option<Version>>,
+    wanted: watch::Sender<Option<Wanted>>,
     now: watch::Sender<bool>,
     reached: watch::Sender<bool>,
     proven: watch::Sender<bool>,
@@ -53,11 +72,15 @@ pub struct Updates {
     notice: watch::Sender<Option<Notice>>,
     notices: Option<Notices>,
     feed: Feed,
+    keys: Option<&'static str>,
+    running: watch::Sender<Option<Running>>,
+    arriving: Arc<Mutex<Option<Arriving>>>,
 }
 
 pub struct Ready {
     pub program: PathBuf,
     pub version: Version,
+    was_sent: bool,
 }
 
 impl Default for Updates {
@@ -71,6 +94,9 @@ impl Default for Updates {
             notice: watch::Sender::new(None),
             notices: None,
             feed: Feed::default(),
+            keys: KEYS,
+            running: watch::Sender::new(None),
+            arriving: Arc::default(),
         }
     }
 }
@@ -84,7 +110,70 @@ impl Updates {
         if let Some(kept) = updates.notices.as_ref().and_then(Notices::kept) {
             updates.heed(kept);
         }
+        for left_over in [arriving::FILE, SENT] {
+            let _ = std::fs::remove_file(home.0.join("updates").join(left_over));
+        }
         updates
+    }
+
+    pub fn look_at_itself(&self) -> Option<Running> {
+        let own = std::env::current_exe().ok()?.canonicalize().ok()?;
+        if Version::own().is_local() || !can_replace(&own) {
+            return None;
+        }
+        let running = Running {
+            file: file_name(),
+            sum: sum_of(&own).ok()?,
+            takes_any: self.keys.is_none(),
+        };
+        self.running.send_replace(Some(running.clone()));
+        Some(running)
+    }
+
+    pub fn take_build(&self, home: &Home, build: Build) -> Result<(), String> {
+        let running = self.running.borrow().clone();
+        let running = running.ok_or("this meh was built on its own device, so update it there")?;
+        let say = |error: Unfit| error.to_string();
+        build.fits(&running, Version::own()).map_err(say)?;
+        if let (Some(keys), Some(notices)) = (self.keys, &self.notices) {
+            let proof = build.proof.as_ref().ok_or(Unfit::Unsigned).map_err(say)?;
+            let notice = notices.take(&proof.notice).map_err(|e| e.to_string())?;
+            let offered = notice.version;
+            self.heed(notice);
+            let is_withdrawn = self.version().is_some_and(|wanted| wanted != offered);
+            if is_withdrawn && *self.decides.borrow() {
+                self.offer(offered);
+            }
+            build.is_released(offered, keys).map_err(say)?;
+        } else if !running.takes_any {
+            return Err(say(Unfit::Unsigned));
+        }
+        let arriving = Arriving::start(&home.0.join("updates"), build);
+        *self.arriving.lock().unwrap() = Some(arriving.map_err(|error| error.to_string())?);
+        Ok(())
+    }
+
+    pub async fn take_part(&self, at: u64, bytes: &[u8]) -> Result<bool, String> {
+        let whole = {
+            let mut held = self.arriving.lock().unwrap();
+            let mut arriving = held.take().ok_or("nothing is being sent. Send it again")?;
+            if !arriving.take(at, bytes)? {
+                *held = Some(arriving);
+                return Ok(false);
+            }
+            arriving.finish()?
+        };
+        let (build, path) = whole;
+        let version = build
+            .version()
+            .ok_or("it doesn't say which version it is")?;
+        let program = path.with_file_name(SENT);
+        starts(&path, version).await.map_err(|e| e.to_string())?;
+        std::fs::rename(&path, &program).map_err(|error| error.to_string())?;
+        tracing::info!("{version} was sent here");
+        let sent = Some(program);
+        self.wanted.send_replace(Some(Wanted { version, sent }));
+        Ok(true)
     }
 
     fn heed(&self, notice: Notice) {
@@ -110,8 +199,10 @@ impl Updates {
     fn offer(&self, version: Version) {
         let offered = Some(version).filter(|version| *version > Version::own());
         self.wanted.send_if_modified(|wanted| {
-            let is_new = *wanted != offered;
-            *wanted = offered;
+            let is_new = wanted.as_ref().map(|wanted| wanted.version) != offered;
+            if is_new {
+                *wanted = offered.map(Wanted::from_us);
+            }
             is_new
         });
     }
@@ -125,11 +216,19 @@ impl Updates {
         Ok(())
     }
 
+    fn version(&self) -> Option<Version> {
+        self.wanted.borrow().as_ref().map(|wanted| wanted.version)
+    }
+
     pub fn want(&self, version: Version) {
+        if self.keys.is_none() {
+            return;
+        }
         self.wanted.send_if_modified(|wanted| {
-            let newer = version > wanted.unwrap_or(Version::own());
+            let now = wanted.as_ref().map(|wanted| wanted.version);
+            let newer = version > now.unwrap_or(Version::own());
             if newer {
-                *wanted = Some(version);
+                *wanted = Some(Wanted::from_us(version));
             }
             newer
         });
@@ -163,7 +262,7 @@ impl Updates {
             let looked = self.look_for_notice().await;
             looked.map_err(|error| format!("Couldn't look for updates: {error}"))?;
         }
-        Ok(*self.wanted.borrow())
+        Ok(self.version())
     }
 
     pub async fn look(self) {
@@ -180,17 +279,20 @@ impl Updates {
     }
 
     pub async fn ready(&self, home: &Home, desk: &Desk) -> Ready {
-        let Some(keys) = KEYS else {
-            return std::future::pending().await;
-        };
         self.proven().await;
         let mut wanted = self.wanted.subscribe();
         let mut since: Option<(Instant, u64)> = None;
         loop {
-            let Some(version) = *wanted.borrow_and_update() else {
+            let Some(Wanted { version, sent }) = wanted.borrow_and_update().clone() else {
                 since = None;
                 self.now.send_replace(false);
-                desk.set_info(|info| info.update = None);
+                let failed = trial::sent_one_failed(home).map(|failed| NewVersion {
+                    version: failed.version,
+                    by_ms: None,
+                    problem: Some(went_back(&failed.why)),
+                    was_sent: true,
+                });
+                desk.set_info(|info| info.update = failed);
                 if wanted.changed().await.is_err() {
                     return std::future::pending().await;
                 }
@@ -202,12 +304,13 @@ impl Updates {
                     version,
                     by_ms,
                     problem,
+                    was_sent: sent.is_some(),
                 };
                 desk.set_info(|info| info.update = Some(update));
             };
-            if !*self.now.borrow() {
+            if !*self.now.borrow() && sent.is_none() {
                 if let Some(failed) = trial::failed(home, version) {
-                    say(None, Some(format!("It went back, because {}", failed.why)));
+                    say(None, Some(went_back(&failed.why)));
                     self.asked_within(LOOK / 6, &mut wanted).await;
                     continue;
                 }
@@ -217,7 +320,11 @@ impl Updates {
                     continue;
                 }
             }
-            match self.get(version, keys, home).await {
+            let program = match &sent {
+                Some(program) => Ok(program.clone()),
+                None => self.get(version, home).await,
+            };
+            match program {
                 Ok(program) => {
                     let day = || {
                         (
@@ -229,7 +336,7 @@ impl Updates {
                     say(Some(by_ms), None);
                     tracing::info!("{version} is ready, and starts once nothing is running");
                     tokio::select! {
-                        () = self.quiet(desk, end) => return Ready { program, version },
+                        () = self.quiet(desk, end) => return Ready { program, version, was_sent: sent.is_some() },
                         _ = wanted.changed() => {}
                     }
                 }
@@ -243,7 +350,7 @@ impl Updates {
         }
     }
 
-    async fn asked_within(&self, time: Duration, wanted: &mut watch::Receiver<Option<Version>>) {
+    async fn asked_within(&self, time: Duration, wanted: &mut watch::Receiver<Option<Wanted>>) {
         let mut now = self.now.subscribe();
         tokio::select! {
             _ = now.wait_for(|now| *now) => {}
@@ -263,22 +370,13 @@ impl Updates {
         }
     }
 
-    async fn get(&self, version: Version, keys: &str, home: &Home) -> Result<PathBuf, UpdateError> {
+    async fn get(&self, version: Version, home: &Home) -> Result<PathBuf, UpdateError> {
+        let keys = self.keys.ok_or(ReleaseError::Signature)?;
         let folder = home.0.join("updates");
         tokio::fs::create_dir_all(&folder).await?;
         let program = folder.join(format!("mehd-{version}"));
         self.feed.get(version, &file_name(), keys, &program).await?;
-        tokio::fs::set_permissions(&program, PermissionsExt::from_mode(0o755)).await?;
-        let output = tokio::process::Command::new(&program)
-            .arg("--version")
-            .output()
-            .await?;
-        let said = String::from_utf8_lossy(&output.stdout);
-        if !output.status.success() || !says_it_is(&said, version) {
-            return Err(UpdateError::Broken(
-                String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-            ));
-        }
+        starts(&program, version).await?;
         Ok(program)
     }
 
@@ -295,13 +393,31 @@ impl Updates {
     }
 }
 
+async fn starts(program: &Path, version: Version) -> Result<(), UpdateError> {
+    tokio::fs::set_permissions(program, PermissionsExt::from_mode(0o755)).await?;
+    let output = tokio::process::Command::new(program)
+        .arg("--version")
+        .output()
+        .await?;
+    let said = String::from_utf8_lossy(&output.stdout);
+    if output.status.success() && says_it_is(&said, version) {
+        return Ok(());
+    }
+    let why = String::from_utf8_lossy(&output.stderr);
+    Err(UpdateError::Broken(why.trim().to_owned()))
+}
+
+fn went_back(why: &str) -> String {
+    format!("It went back, because {why}")
+}
+
 fn says_it_is(said: &str, version: Version) -> bool {
     let last = said.split_whitespace().last();
     last.and_then(|last| last.parse().ok()) == Some(version)
 }
 
 pub fn become_new(ready: &Ready, home: &Home, own: &Path) -> io::Error {
-    let replaced = trial::begin(home, own, ready.version)
+    let replaced = trial::begin(home, own, ready.version, ready.was_sent)
         .and_then(|()| trial::replace(&ready.program, own))
         .and_then(|()| std::fs::remove_file(&ready.program));
     if let Err(error) = replaced {
@@ -335,21 +451,34 @@ pub fn can_replace(own: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aws_lc_rs::{
+        rand::SystemRandom,
+        signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair},
+    };
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use meh_link::{build::Proof, pairing::Bytes};
 
     fn version(text: &str) -> Version {
         text.parse().unwrap()
     }
 
+    fn released() -> Updates {
+        Updates {
+            keys: Some(""),
+            ..Updates::default()
+        }
+    }
+
     #[test]
     fn it_never_wants_an_older_version() {
-        let updates = Updates::default();
+        let updates = released();
         updates.want(version("0.0.1"));
         updates.want(Version::own());
-        assert_eq!(*updates.wanted.borrow(), None);
+        assert_eq!(updates.version(), None);
         assert!(updates.now().is_err(), "there's nothing to update to");
         updates.want(version("99.1.0"));
         updates.want(version("99.0.0"));
-        assert_eq!(*updates.wanted.borrow(), Some(version("99.1.0")));
+        assert_eq!(updates.version(), Some(version("99.1.0")));
         assert!(updates.now().is_err(), "this one isn't proven yet");
         updates.proven.send_replace(true);
         assert_eq!(updates.now(), Ok(()));
@@ -358,7 +487,7 @@ mod tests {
     #[test]
     fn a_withdrawn_version_isnt_wanted_any_more() {
         let updates = Updates::default();
-        let wanted = || *updates.wanted.borrow();
+        let wanted = || updates.version();
         updates.offer(version("99.1.0"));
         assert_eq!(wanted(), Some(version("99.1.0")));
         updates.offer(version("99.0.0"));
@@ -369,10 +498,144 @@ mod tests {
 
     #[tokio::test]
     async fn only_a_gateway_looks_for_what_is_new() {
-        let updates = Updates::default();
+        let updates = released();
         assert_eq!(updates.look_now().await, Ok(None));
         updates.want(version("99.0.0"));
         assert_eq!(updates.look_now().await, Ok(Some(version("99.0.0"))));
+    }
+
+    fn sent(program: &Path, version: &str) -> Build {
+        Build {
+            file: file_name(),
+            version: version.into(),
+            sum: sum_of(program).unwrap(),
+            size: program.metadata().unwrap().len(),
+            proof: None,
+        }
+    }
+
+    fn new_home() -> Home {
+        let name = format!("meh-sent-{:x}", rand::random::<u64>());
+        let home = Home(std::env::temp_dir().join(name));
+        std::fs::create_dir_all(&home.0).unwrap();
+        home
+    }
+
+    #[tokio::test]
+    async fn a_build_that_was_sent_is_kept_once_it_starts() {
+        let (home, updates) = (new_home(), Updates::default());
+        let program = home.0.join("new");
+        std::fs::write(&program, "#!/bin/sh\necho mehd 99.0.0-dev.7+abc\n").unwrap();
+        let build = sent(&program, "99.0.0-dev.7+abc");
+        let bytes = std::fs::read(&program).unwrap();
+        assert!(updates.take_build(&home, build.clone()).is_err());
+        assert!(updates.take_part(0, &bytes).await.is_err());
+
+        updates.running.send_replace(Some(Running {
+            file: file_name(),
+            sum: "own".into(),
+            takes_any: true,
+        }));
+        updates.want(version("99.0.0"));
+        assert_eq!(updates.version(), None, "it has no keys to check one with");
+        updates.take_build(&home, build.clone()).unwrap();
+        assert_eq!(updates.take_part(0, &bytes[..9]).await, Ok(false));
+        assert_eq!(updates.version(), None);
+        assert_eq!(updates.take_part(9, &bytes[9..]).await, Ok(true));
+        assert_eq!(updates.version(), Some(version("99.0.0-dev.7")));
+
+        let lies = Build {
+            version: "99.0.0-dev.8".into(),
+            ..build
+        };
+        updates.take_build(&home, lies).unwrap();
+        let said = updates.take_part(0, &bytes).await.unwrap_err();
+        assert!(said.contains("doesn't start"), "{said}");
+        let waiting = std::fs::read(home.0.join("updates").join(SENT)).unwrap();
+        assert_eq!(waiting, bytes, "the good one is still there");
+        assert_eq!(updates.version(), Some(version("99.0.0-dev.7")));
+        std::fs::remove_dir_all(home.0).unwrap();
+    }
+
+    #[test]
+    fn a_release_takes_nothing_without_proof() {
+        let (home, updates) = (new_home(), released());
+        updates.running.send_replace(Some(Running {
+            file: file_name(),
+            sum: "own".into(),
+            takes_any: false,
+        }));
+        let program = home.0.join("new");
+        std::fs::write(&program, "new").unwrap();
+        let said = updates.take_build(&home, sent(&program, "99.0.0"));
+        assert!(said.unwrap_err().contains("signed"));
+        std::fs::remove_dir_all(home.0).unwrap();
+    }
+
+    struct Signer(EcdsaKeyPair);
+
+    impl Signer {
+        fn new() -> Self {
+            let kind = &ECDSA_P256_SHA256_ASN1_SIGNING;
+            let pair = EcdsaKeyPair::generate_pkcs8(kind, &SystemRandom::new()).unwrap();
+            Self(EcdsaKeyPair::from_pkcs8(kind, pair.as_ref()).unwrap())
+        }
+
+        fn sign(&self, text: &str) -> Vec<u8> {
+            let signature = self.0.sign(&SystemRandom::new(), text.as_bytes());
+            signature.unwrap().as_ref().to_vec()
+        }
+
+        fn notice(&self, at: u64, version: &str) -> String {
+            let said = format!("meh notice {at}\nversion {version}\n");
+            format!("{said}signed {}\n", STANDARD.encode(self.sign(&said)))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_release_takes_the_one_thats_on_offer_from_anyone() {
+        let (home, ours, other) = (new_home(), Signer::new(), Signer::new());
+        let keys: &str = STANDARD.encode(ours.0.public_key().as_ref()).leak();
+        let updates = Updates {
+            keys: Some(keys),
+            notices: Some(Notices::checked_with(keys, &home.0)),
+            ..Updates::default()
+        };
+        updates.running.send_replace(Some(Running {
+            file: file_name(),
+            sum: "own".into(),
+            takes_any: false,
+        }));
+        let program = home.0.join("new");
+        std::fs::write(&program, "#!/bin/sh\necho mehd 99.0.0\n").unwrap();
+        let bytes = std::fs::read(&program).unwrap();
+        let build = sent(&program, "99.0.0");
+        let release = format!("mehd 99.0.0\n{}  {}\n", build.sum, build.file);
+        let proven = |signer: &Signer, notice: String| Build {
+            proof: Some(Proof {
+                release: release.clone(),
+                signature: Bytes(signer.sign(&release)),
+                notice,
+            }),
+            ..build.clone()
+        };
+
+        updates.decides.send_replace(true);
+        let forged = proven(&other, ours.notice(1, "99.0.0"));
+        assert!(updates.take_build(&home, forged).is_err());
+        let unheard = proven(&ours, other.notice(1, "99.0.0"));
+        assert!(updates.take_build(&home, unheard).is_err());
+        let good = proven(&ours, ours.notice(1, "99.0.0"));
+        updates.take_build(&home, good.clone()).unwrap();
+        assert_eq!(updates.take_part(0, &bytes).await, Ok(true));
+        assert!(updates.wanted.borrow().as_ref().unwrap().sent.is_some());
+
+        let withdrawn = proven(&ours, ours.notice(2, "98.0.0"));
+        assert!(updates.take_build(&home, withdrawn).is_err());
+        assert_eq!(updates.version(), Some(version("98.0.0")));
+        let replayed = updates.take_build(&home, good).unwrap_err();
+        assert!(replayed.contains("98.0.0 is on offer"), "{replayed}");
+        std::fs::remove_dir_all(home.0).unwrap();
     }
 
     #[test]
@@ -396,7 +659,7 @@ mod tests {
         std::fs::create_dir_all(&home.0).unwrap();
         let own = home.0.join("mehd");
         std::fs::write(&own, "old").unwrap();
-        trial::begin(&home, &own, Version::own()).unwrap();
+        trial::begin(&home, &own, Version::own(), false).unwrap();
         let trial = Trial::resume(&home);
         let updates = Updates::default();
         let why = updates.prove(trial.as_ref(), &home).await;

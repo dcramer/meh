@@ -1,6 +1,8 @@
 use crate::{
+    build::{Build, Running},
     keys::PublicKey,
     pairing::{Bytes, Introduction, Welcome},
+    release::name,
     shared::{McpServer, State, Where},
 };
 use meh_proto::{
@@ -176,6 +178,7 @@ pub struct WorkerInfo {
     pub machine: Option<String>,
     pub versions: BTreeMap<String, AgentVersion>,
     pub sign_outs: BTreeMap<ProfileId, String>,
+    pub build: Option<Running>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,13 +223,15 @@ impl ConnectorUse {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct NewVersion {
     pub version: String,
     #[serde(default)]
     pub by_ms: Option<u64>,
     #[serde(default)]
     pub problem: Option<String>,
+    #[serde(default)]
+    pub was_sent: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -394,6 +399,13 @@ pub enum WorkerCommand {
     DebugReport,
     LookForUpdate,
     Update,
+    TakeBuild {
+        build: Build,
+    },
+    TakePart {
+        at: u64,
+        bytes: Bytes,
+    },
     CouldHost,
     Terminal {
         terminal: String,
@@ -466,6 +478,7 @@ impl WorkerCommand {
             Self::UseAgent { harness, on: true } => format!("added {}", harness.name()),
             Self::UseAgent { harness, on: false } => format!("removed {}", harness.name()),
             Self::Update => "started a newer version of meh".into(),
+            Self::TakeBuild { build } => format!("sent meh {}", name(&build.version)),
             Self::SignInToGitHub => "started signing in to GitHub".into(),
             Self::Terminal {
                 terminal,
@@ -486,6 +499,7 @@ impl WorkerCommand {
             | Self::WhoOnGitHub
             | Self::DebugReport
             | Self::LookForUpdate
+            | Self::TakePart { .. }
             | Self::CouldHost
             | Self::Usage { .. } => return None,
         })

@@ -32,6 +32,10 @@ impl Version {
         })
     }
 
+    pub fn is_local(self) -> bool {
+        self.stage == Stage::Build(0)
+    }
+
     pub fn four_numbers(self) -> [u32; 4] {
         let [major, minor, patch] = self.numbers;
         let build = match self.stage {

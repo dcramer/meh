@@ -313,6 +313,7 @@ mod tests {
             version: "0.4.3".into(),
             by_ms,
             problem: problem.map(str::to_owned),
+            was_sent: false,
         };
         assert!(!needs_a_word(&update(Some(5), None), true));
         assert!(!needs_a_word(&update(None, None), true));

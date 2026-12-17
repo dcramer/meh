@@ -89,6 +89,23 @@ went back. **Try again** there doesn't wait for the day to pass.
 With **Update automatically** turned off there, mehd still looks, but waits until you say so. `MEH_RELEASES`
 points it at a mirror of your own, for closed networks. What's there has to be signed all the same.
 
+### From the app
+
+The app comes with a mehd for one kind of computer: x86-64 Linux with the Windows app, and the Mac's or
+PC's own kind with the others. If a device could use it, **Settings > Devices** shows **Update from this
+app**. Nothing is downloaded, so it also works where a device can't reach meh.tools. The gateway goes
+first, and then you can do the same for the others.
+
+Where it comes from changes nothing about what a device takes:
+
+| The device runs | It takes |
+| --- | --- |
+| **A release** | A newer one signed by us, as long as it's the version on offer |
+| **A build of your own** | Any build that isn't older, and releases too |
+
+It waits for running turns and goes back if it doesn't work, like any other. A build of your own never
+updates by itself, not even to a release.
+
 ### What it asks meh.tools
 
 Looking is one request for a [small file](https://meh.tools/releases/notice), with nothing in it about
@@ -103,4 +120,4 @@ checks the signature itself.
 
 The agents don't come with mehd. [They have their own versions](/docs/agents/#versions).
 
-<Source files={["crates/mehd/src/daemon.rs", "crates/mehd/src/update.rs", "crates/mehd/src/trial.rs"]} />
+<Source files={["crates/mehd/src/daemon.rs", "crates/mehd/src/update.rs", "crates/mehd/src/trial.rs", "crates/meh-link/src/build.rs"]} />

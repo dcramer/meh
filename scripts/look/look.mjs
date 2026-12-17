@@ -139,7 +139,8 @@ async function inside({ app, mehd, size }) {
   let running;
   const open = () => {
     fs.rmSync(names, { force: true });
-    const env = { ...environment(display), MEHD: mehd };
+    const { MEH_CARRIES, MEH_CARRIES_VERSION } = process.env;
+    const env = { ...environment(display), MEHD: mehd, ...(MEH_CARRIES && { MEH_CARRIES, MEH_CARRIES_VERSION }) };
     const user = ['--map-user', '1000', '--map-group', '1000', app];
     running = spawn('unshare', user, { cwd: home, env, stdio: ['ignore', log('app'), log('app')] });
   };

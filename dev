@@ -23,6 +23,8 @@ usage() {
 The app is windows, linux or mac. Without one it's this computer's: on Linux in WSL,
 that's windows, and it opens on your Windows desktop.
 
+--with-mehd also gives ./dev run a mehd of this build, for Settings > Devices to put on your other
+devices of this computer's kind. It takes longer to build.
 --release builds it the way people get it. Anything after -- goes to the app:
 ./dev run windows -- --gallery
 USAGE
@@ -82,11 +84,13 @@ esac
 
 app=''
 release=''
+carries=''
 changes=''
 while [ $# -gt 0 ]; do
   case "$1" in
     windows | linux | mac) app=$1 ;;
     --release) release=$1 ;;
+    --with-mehd) carries=yes ;;
     --changes) changes=${2:?}; shift ;;
     --) shift; break ;;
     *) fail "don't know $1. ./dev says what there is" ;;
@@ -118,7 +122,9 @@ case "$app-$system" in
 esac
 [ "$app" != linux ] || pkg-config --exists webkit2gtk-4.1 || fail 'run ./dev setup first'
 
-if [ "$command" = package ]; then
+[ -z "$carries" ] || [ "$command" = run ] || fail "--with-mehd is for ./dev run"
+
+if [ "$command" = package ] || [ -n "$carries" ]; then
   case "$app-$(uname -m)" in
     windows-*) target=x86_64-unknown-linux-musl name=mehd-linux-x64 ;;
     linux-x86_64) target=x86_64-unknown-linux-musl name=mehd-linux-x64 ;;
@@ -127,12 +133,15 @@ if [ "$command" = package ]; then
     mac-*) target=aarch64-apple-darwin name=mehd-darwin-arm64 ;;
   esac
   rustup target list --installed | grep -qx "$target" || fail 'run ./dev setup first'
-  MEH_VERSION=${MEH_VERSION:-$(scripts/version.sh)}
-  export MEH_VERSION
-  echo "packing meh $MEH_VERSION"
-  cargo build --locked --release -p mehd --target "$target"
-  mkdir -p target/packages
+  number=${MEH_VERSION:-$(scripts/version.sh)}
+  echo "building mehd $number"
+  MEH_VERSION=$number cargo build --locked --release -p mehd --target "$target"
   built=${CARGO_TARGET_DIR:-target}/$target/release/mehd
+fi
+
+if [ "$command" = package ]; then
+  export MEH_VERSION="$number"
+  mkdir -p target/packages
   trap 'rm -f "target/packages/$name"' EXIT
   scripts/symbols.sh "$built" "target/packages/$name"
   if [ "$app" = windows ]; then
@@ -141,6 +150,12 @@ if [ "$command" = package ]; then
     scripts/package.sh "target/packages/$name" target/packages
   fi
   exit
+fi
+
+if [ -n "$carries" ]; then
+  mkdir -p target/carried
+  scripts/symbols.sh "$built" "target/carried/$name"
+  export MEH_CARRIES="$PWD/target/carried/$name" MEH_CARRIES_VERSION="$number"
 fi
 
 if [ "$app" = windows ]; then

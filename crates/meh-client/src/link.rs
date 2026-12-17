@@ -1,4 +1,4 @@
-use crate::now_ms;
+use crate::{carried::Carried, now_ms};
 use meh_link::{
     api::{
         ChatGptStarted, ConnectorUse, FinishChatGpt, FinishSignIn, FoundAccount, Index,
@@ -6,8 +6,10 @@ use meh_link::{
         StartThread, TakeSecrets, TerminalChunk, ThreadCommand, ThreadNews, WantCode,
         WorkerCommand,
     },
+    build::PART,
     client::{Client, ClientError, Paired, can_reach},
     keys::DeviceKey,
+    pairing::Bytes,
     shared::{Change, Op, Signed, State},
 };
 use meh_proto::{
@@ -237,7 +239,7 @@ impl Link {
                     action: meh_link::api::TerminalAction::Read,
                 };
                 let Ok(so_far) = link.ask_worker_now::<TerminalChunk>(worker, &read).await else {
-                    let bytes = meh_link::pairing::Bytes(vec![]);
+                    let bytes = Bytes(vec![]);
                     let _ = out.send(TerminalChunk { at: seen, bytes });
                     return;
                 };
@@ -392,6 +394,23 @@ impl Link {
         self.post(format!("/v1/workers/{worker}"), command)
     }
 
+    pub fn send_build(&self, worker: DeviceId, carried: Carried) -> Asked<()> {
+        let link = self.clone();
+        self.ask(async move {
+            let bytes = tokio::fs::read(&carried.path).await;
+            let bytes = bytes.map_err(ClientError::NoBuild)?;
+            let build = carried.build;
+            let begin = WorkerCommand::TakeBuild { build };
+            link.ask_worker_now::<()>(worker, &begin).await?;
+            for (part, bytes) in bytes.chunks(PART).enumerate() {
+                let (at, bytes) = ((part * PART) as u64, Bytes(bytes.to_vec()));
+                let take = WorkerCommand::TakePart { at, bytes };
+                link.ask_worker_now::<bool>(worker, &take).await?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn set_secret(&self, project: ProjectId, name: String, value: String) -> Asked<()> {
         let path = format!("/v1/projects/{project}/secrets");
         self.post(path, SetSecret { name, value })
@@ -474,7 +493,7 @@ fn pass_on(chunk: TerminalChunk, seen: &mut u64, out: &UnboundedSender<TerminalC
     let skip = seen.saturating_sub(chunk.at) as usize;
     let fresh = TerminalChunk {
         at: chunk.at.max(*seen),
-        bytes: meh_link::pairing::Bytes(chunk.bytes.0[skip..].to_vec()),
+        bytes: Bytes(chunk.bytes.0[skip..].to_vec()),
     };
     *seen = end;
     out.send(fresh).is_ok()

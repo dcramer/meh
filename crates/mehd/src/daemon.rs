@@ -87,6 +87,11 @@ impl Daemon {
         std::fs::write(home.0.join("run/mehd.pid"), std::process::id().to_string())?;
 
         let updates = desk.updates().clone();
+        let (looking, telling) = (updates.clone(), desk.clone());
+        tokio::task::spawn_blocking(move || {
+            let running = looking.look_at_itself();
+            telling.set_info(|info| info.build = running);
+        });
         trial::tidy(&home);
         let (told, passing_on) = (installer.clone(), gateway.clone());
         let mut notice = updates.notice();
