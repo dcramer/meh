@@ -20,7 +20,7 @@ It's a SwiftUI app in `ios/`, with one target for iPhone and one for Mac Catalys
 
 The first design was made as screenshots in December 2026. These are its decisions:
 
-- **Threads are in a sidebar on the left,** as on the desktop: Now first, then each project. The app opens
+- **Threads are in a sidebar on the left,** as on the desktop: Pinned first, then each project. The app opens
   with it out. The button at the top left of every screen, or a swipe from the left, brings it back.
 - **Jump to anything** is the field at the top of the sidebar. It narrows the list in place, and finds
   archived threads too.

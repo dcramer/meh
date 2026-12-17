@@ -9,6 +9,7 @@ import { png } from './png.mjs';
 
 const USAGE = `./dev look start            build meh and open it as someone new would
   --ready                   already set up, with a project to start threads in
+  --projects web,api        more projects than calc, by the names you give them
   --agents claude,codex     who's signed in: any of them, antigravity too, or none
   --look light              or dark, which it is without this
   --size 1280x860           the window's size
@@ -88,7 +89,7 @@ case "$1 $2" in
 esac
 `;
 
-function furnish({ agents, look, wsl, size: [width, height] }) {
+function furnish({ agents, look, wsl, projects, size: [width, height] }) {
   if (wsl) {
     put(join(base, 'wsl/running'), `${wsl[0]}\n`);
     put(join(base, 'bin/wsl.exe'), PRETEND_WSL(wsl), 0o755);
@@ -126,6 +127,7 @@ function furnish({ agents, look, wsl, size: [width, height] }) {
   git('init');
   git('add', '.');
   git('commit', '-m', 'Add a calculator');
+  for (const name of projects) fs.cpSync(join(home, 'code/calc'), join(home, 'code', name), { recursive: true });
   fs.mkdirSync(join(base, 'run'), { mode: 0o700 });
 }
 
@@ -381,15 +383,17 @@ async function stop() {
   fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 
+const add = (name) => ['click:Jump to anything', 'type:Add a project', 'key:enter', `click:${name}`, 'wait:Message'];
 const setup = ['click:Continue', 'click:This device', 'click:calc', 'wait:Message', 'gone:Getting your agents ready'];
 
 async function start([app, mehd, ...options]) {
-  const wanted = { agents: ['claude', 'codex'], look: 'dark', size: [1280, 860] };
+  const wanted = { agents: ['claude', 'codex'], look: 'dark', projects: [], size: [1280, 860] };
   let ready = false;
   for (let at = 0; at < options.length; at++) {
     const value = () => options[++at] ?? fail(`${options[at - 1]} needs a value`);
     if (options[at] === '--ready') ready = true;
     else if (options[at] === '--wsl') wanted.wsl = value().split(',');
+    else if (options[at] === '--projects') wanted.projects = value().split(',');
     else if (options[at] === '--asks') wanted.asks = true;
     else if (options[at] === '--agents') wanted.agents = value().split(',');
     else if (options[at] === '--look') wanted.look = value();
@@ -399,6 +403,7 @@ async function start([app, mehd, ...options]) {
   if (!wanted.agents.every((name) => ['claude', 'codex', 'antigravity', 'none'].includes(name))) fail('--agents is claude, codex and antigravity, with commas between them, or none');
   if (!['light', 'dark'].includes(wanted.look)) fail('--look is light or dark');
   if (wanted.size.length !== 2 || !wanted.size.every((side) => side > 0)) fail('--size is like 1280x860');
+  if (!wanted.projects.every((name) => /^[\w.-]+$/.test(name) && name !== 'calc')) fail('--projects is names of folders, with commas between them. calc is always there');
   if (ready && wanted.agents.includes('none')) fail('--ready needs an agent');
 
   await stop();
@@ -418,7 +423,7 @@ async function start([app, mehd, ...options]) {
     fail(read(join(base, 'look.log')).trim() || "it didn't start");
   }
   const steps = setup.map((step) => (wanted.wsl && step === 'click:This device' ? `click:${wanted.wsl[0]}, in WSL` : step));
-  await tell(ready ? steps : []);
+  await tell(ready ? [...steps, ...wanted.projects.flatMap(add)] : []);
   console.log('meh is open. ./dev look see lists what can be clicked');
 }
 

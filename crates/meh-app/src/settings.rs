@@ -8,6 +8,7 @@ mod projects;
 mod usage;
 
 use crate::{
+    archive::ArchiveList,
     rows::Standing,
     shell::{At, Shell},
     ui,
@@ -32,6 +33,7 @@ pub struct Fields {
     held: BTreeMap<String, Held>,
     pub diagnostics: general::UnsharedDiagnostics,
     pub licenses: Option<Entity<licenses::LicenseList>>,
+    pub archive: Option<Entity<ArchiveList>>,
     pub connectors: connectors::State,
     pub usage: BTreeMap<DeviceId, UsageReport>,
     pub usage_known: bool,
@@ -61,6 +63,7 @@ impl Fields {
             load_reports: self.load_reports,
             measure: self.measure,
             github: self.github,
+            archive: self.archive,
             ..Self::default()
         }
     }
@@ -89,6 +92,7 @@ impl Shell {
                 self.ask_load(id, window, cx);
             }
             At::Settings(Page::Connectors) => self.arrive_at_connectors(window, cx),
+            At::Archived => self.arrive_at_archive(window, cx),
             At::Licenses => {
                 let list = cx.new(|cx| licenses::LicenseList::new(window, cx));
                 self.fields.licenses = Some(list);

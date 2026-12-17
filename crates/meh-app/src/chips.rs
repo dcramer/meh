@@ -180,29 +180,21 @@ impl Shell {
         let place = match (self.at, &self.composer.start.on) {
             (At::New(_), Some(on)) => Some(compose::where_name(&hub.index, on)),
             (At::New(_), None) => Some("Choose a device".to_owned()),
-            _ if hub.index.workers.len() > 1 => self.worker_name(cx),
             _ => None,
         };
         if let Some(name) = place {
             let icon = match &self.composer.start.on {
-                _ if started => self
-                    .worker(cx)
-                    .map_or("monitor", |id| logos::device(hub, id)),
                 Some(on) => logos::place(hub, on),
                 None => "monitor",
             };
             let mut chip = Chip::new("where", Lead::Icon(icon), name);
-            if started || self.composer.start.on.is_some() {
+            if self.composer.start.on.is_some() {
                 chip.name = format!("Runs on {}", chip.words);
             }
             if shorter(Fit::IconForPlace) {
                 chip.words.clear();
             }
-            chips.push(if started {
-                chip
-            } else {
-                chip.opens(Kind::Computers)
-            });
+            chips.push(chip.opens(Kind::Computers));
         }
         match profile {
             Some(_) if started && limit.meter.is_none() => {}

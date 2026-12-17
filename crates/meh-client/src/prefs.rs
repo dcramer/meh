@@ -10,7 +10,11 @@ use meh_proto::{
 };
 use meh_telemetry::Uuid;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, io, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+    path::PathBuf,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -34,6 +38,7 @@ pub struct Window {
     pub panel: Option<String>,
     pub last_panel: Option<String>,
     pub panel_width: Option<f32>,
+    pub folded: BTreeSet<ProjectId>,
     pub bounds: Option<[f32; 4]>,
 }
 

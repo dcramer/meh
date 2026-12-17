@@ -13,6 +13,7 @@ pictures. Do it before saying a change to a screen is done.
 ```sh
 ./dev look start                 # as someone new sees it, from the welcome on
 ./dev look start --ready         # set up, with a project called calc
+./dev look start --ready --projects customer-portal-frontend,api   # and more projects
 ./dev look start --wsl Ubuntu,Debian   # as on Windows, with these systems in WSL
 ./dev look start --asks          # a build that asks about diagnostics, on the first question
 ./dev look do click:Message "type:Fix it" key:enter "wait:Fix it in place" shot:asks
