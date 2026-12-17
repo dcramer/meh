@@ -49,20 +49,30 @@ fn stop_within(grace: Duration, threads: &[ThreadId]) {
 }
 
 pub fn memory(thread: ThreadId) -> u64 {
-    let found = find(&[thread]);
-    if found.is_empty() {
-        return 0;
+    memory_of_each().remove(&thread).unwrap_or(0)
+}
+
+pub fn memory_of_each() -> BTreeMap<ThreadId, u64> {
+    let mut each = BTreeMap::new();
+    for Found { pid, thread } in all() {
+        *each.entry(thread).or_default() += memory_of(&pid);
     }
-    let output = Command::new("ps")
-        .args(["-o", "rss=", "-p", &found.join(",")])
-        .output();
-    let output = output.map(|output| output.stdout).unwrap_or_default();
-    let kilobytes = String::from_utf8_lossy(&output);
-    kilobytes
-        .split_whitespace()
-        .filter_map(|n| n.parse::<u64>().ok())
-        .sum::<u64>()
-        * 1024
+    each
+}
+
+struct Found {
+    pid: Pid,
+    thread: ThreadId,
+}
+
+fn find(threads: &[ThreadId]) -> Vec<String> {
+    let all = all().into_iter();
+    let theirs = all.filter(|found| threads.contains(&found.thread));
+    theirs.map(|found| found.pid.to_string()).collect()
+}
+
+fn marked(variable: &str) -> Option<ThreadId> {
+    variable.strip_prefix(MARK)?.strip_prefix('=')?.parse().ok()
 }
 
 pub async fn stop_soon(thread: ThreadId) {
@@ -70,11 +80,28 @@ pub async fn stop_soon(thread: ThreadId) {
 }
 
 #[cfg(target_os = "linux")]
-fn find(threads: &[ThreadId]) -> Vec<String> {
-    let marks: Vec<_> = threads
-        .iter()
-        .map(|id| format!("{MARK}={id}").into_bytes())
-        .collect();
+type Pid = String;
+
+#[cfg(target_os = "linux")]
+fn memory_of(pid: &Pid) -> u64 {
+    let read = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup"));
+    not_given_back(&read.unwrap_or_default()) * 1024
+}
+
+#[cfg(target_os = "linux")]
+fn not_given_back(rollup: &str) -> u64 {
+    let field = |name: &str| {
+        let line = rollup.lines().find_map(|line| line.strip_prefix(name))?;
+        line.split_whitespace().next()?.parse::<u64>().ok()
+    };
+    match (field("Pss_Anon:"), field("Pss_Shmem:")) {
+        (Some(own), shared) => own + shared.unwrap_or(0),
+        (None, _) => field("Pss:").unwrap_or(0),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn all() -> Vec<Found> {
     let own = std::process::id().to_string();
     let Ok(processes) = std::fs::read_dir("/proc") else {
         return vec![];
@@ -82,40 +109,90 @@ fn find(threads: &[ThreadId]) -> Vec<String> {
     processes
         .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
         .filter(|name| name.bytes().all(|b| b.is_ascii_digit()) && *name != own)
-        .filter(|pid| {
-            let environment = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
-            environment
-                .split(|&b| b == 0)
-                .any(|var| marks.iter().any(|mark| mark == var))
+        .filter_map(|pid| {
+            let environment = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
+            let mut variables = environment.split(|&b| b == 0);
+            let thread = variables.find_map(|it| marked(std::str::from_utf8(it).ok()?))?;
+            Some(Found { pid, thread })
         })
         .collect()
 }
 
 #[cfg(not(target_os = "linux"))]
-fn find(threads: &[ThreadId]) -> Vec<String> {
-    let marks: Vec<_> = threads.iter().map(|id| format!("{MARK}={id}")).collect();
+struct Pid {
+    number: String,
+    kilobytes: u64,
+}
+
+#[cfg(not(target_os = "linux"))]
+impl std::fmt::Display for Pid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.number)
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn memory_of(pid: &Pid) -> u64 {
+    pid.kilobytes * 1024
+}
+
+#[cfg(not(target_os = "linux"))]
+fn all() -> Vec<Found> {
     let own = std::process::id().to_string();
     let Ok(output) = Command::new("ps")
-        .args(["-Eww", "-o", "pid=,command="])
+        .args(["-Eww", "-o", "pid=,rss=,command="])
         .output()
     else {
         return vec![];
     };
     String::from_utf8_lossy(&output.stdout)
         .lines()
-        .filter(|line| {
-            line.split_whitespace()
-                .any(|word| marks.iter().any(|mark| mark == word))
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let number = words.next().filter(|pid| *pid != own)?.to_owned();
+            let kilobytes = words.next()?.parse().ok()?;
+            let thread = words.find_map(marked)?;
+            let pid = Pid { number, kilobytes };
+            Some(Found { pid, thread })
         })
-        .filter_map(|line| line.split_whitespace().next())
-        .filter(|pid| *pid != own)
-        .map(str::to_owned)
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_threads_memory_is_that_of_everything_it_started() {
+        const MANY: u64 = 60_000_000;
+        let thread = ThreadId::made_at(1);
+        let program = "import time; held = bytearray(b'x' * 60_000_000); time.sleep(60)";
+        if Command::new("python3").arg("-V").output().is_err() {
+            return;
+        }
+        let mut command = Command::new("python3");
+        command.args(["-c", program]);
+        let mut greedy = command.envs(environment(thread, None)).spawn().unwrap();
+        let started = Instant::now();
+        while memory(thread) < MANY {
+            assert!(started.elapsed() < Duration::from_secs(20));
+            sleep(Duration::from_millis(20));
+        }
+        let using = memory(thread);
+        greedy.kill().unwrap();
+        greedy.wait().unwrap();
+        assert!(using < MANY * 2, "{using}");
+        assert_eq!(memory(thread), 0);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_programs_share_and_the_system_can_take_back_isnt_counted() {
+        let rollup = "Rss: 900 kB\nPss: 500 kB\nPss_Dirty: 1 kB\nPss_Anon: 300 kB\nPss_File: 180 kB\nPss_Shmem: 20 kB\n";
+        assert_eq!(not_given_back(rollup), 320);
+        assert_eq!(not_given_back("Rss: 9 kB\nPss: 5 kB\n"), 5);
+        assert_eq!(not_given_back(""), 0);
+    }
 
     #[test]
     fn asks_what_starts_meanwhile_to_stop_too() {

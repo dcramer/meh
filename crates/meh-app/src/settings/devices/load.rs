@@ -55,10 +55,10 @@ impl Shell {
         &self,
         id: DeviceId,
         info: &WorkerInfo,
-        cx: &App,
+        cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let index = &self.hub.read(cx).index;
-        let load = index.loads.get(&id)?;
+        let load = &index.loads.get(&id)?.clone();
         let threads = index.threads.values();
         let turns = threads.filter(|it| it.worker == id && it.summary.running);
         let turns = format!("{} of {} turns running", turns.count(), load.most_turns);
@@ -123,7 +123,9 @@ impl Shell {
             .gap_x(px(24.))
             .gap_y(px(16.))
             .children(meters);
-        Some(section_with("Load", ui::quiet(turns, cx), [meters]))
+        let day = self.render_day(id, load, cx);
+        let rows: Vec<_> = std::iter::once(meters).chain(day).collect();
+        Some(section_with("Load", ui::quiet(turns, cx), rows))
     }
 }
 

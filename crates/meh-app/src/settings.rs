@@ -12,12 +12,13 @@ use crate::{
     shell::{At, Shell},
     ui,
 };
+use devices::Measure;
 use gpui_kit::{
     component::input::{Input, InputEvent, InputState},
     *,
 };
 use meh_client::sidebar::Page;
-use meh_link::{api::UsageReport, shared::Op};
+use meh_link::{api::UsageReport, load::LoadReport, shared::Op};
 use meh_proto::id::DeviceId;
 use std::{
     cell::{Cell, RefCell},
@@ -36,6 +37,9 @@ pub struct Fields {
     pub usage_known: bool,
     pub report: Option<(Vec<String>, usize)>,
     pub usage_waiting: usize,
+    pub load_reports: BTreeMap<DeviceId, LoadReport>,
+    pub asks_load: Option<Task<()>>,
+    pub measure: Measure,
     pub github: BTreeMap<DeviceId, Result<String, String>>,
     pub check: Option<devices::Check>,
     pub turned: BTreeSet<String>,
@@ -54,6 +58,8 @@ impl Fields {
             usage: self.usage,
             usage_known: self.usage_known,
             connectors: self.connectors.start_over(),
+            load_reports: self.load_reports,
+            measure: self.measure,
             github: self.github,
             ..Self::default()
         }
@@ -77,7 +83,11 @@ impl Shell {
     pub fn arrive_at_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.at {
             At::Settings(Page::Profiles) | At::Profile(_) => self.ask_usage(window, cx),
-            At::Settings(Page::Devices) | At::Device(_) => self.ask_github(window, cx),
+            At::Settings(Page::Devices) => self.ask_github(window, cx),
+            At::Device(id) => {
+                self.ask_github(window, cx);
+                self.ask_load(id, window, cx);
+            }
             At::Settings(Page::Connectors) => self.arrive_at_connectors(window, cx),
             At::Licenses => {
                 let list = cx.new(|cx| licenses::LicenseList::new(window, cx));
