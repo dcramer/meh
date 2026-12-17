@@ -104,7 +104,7 @@ impl Computer {
             let said = String::from_utf8(output.stdout).unwrap();
             let link = said.lines().next().unwrap_or_default();
             if let Some((_, code)) = link.split_once("/#") {
-                return code.to_owned();
+                return code.split(',').next().unwrap_or_default().to_owned();
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
