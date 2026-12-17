@@ -6,6 +6,7 @@ export interface Queued {
   from: "you" | "thread";
   content: Block[];
   seq: number;
+  isSending?: boolean;
 }
 
 const NOTHING_FOR_YOU = /^\W*nothing for you\W*$/i;

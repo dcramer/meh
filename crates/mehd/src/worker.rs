@@ -12,6 +12,7 @@ use meh_proto::{
         Archived, Event, EventKind, Live, ModelChoice, PrState, Step, StepKind, StepStatus,
         TurnEnd, Usage, Wait, WaitEnd,
     },
+    gist,
     id::{BlobId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
     quota::Reading,
     thread::Summary,
@@ -227,30 +228,6 @@ pub struct Worker {
     threads: Arc<Mutex<HashMap<ThreadId, mpsc::UnboundedSender<Ask>>>>,
 }
 
-pub fn first_title(content: &[Block]) -> String {
-    const MAX: usize = 48;
-    let text = content.iter().find_map(|block| match block {
-        Block::Text { text } => text.lines().map(str::trim).find(|line| !line.is_empty()),
-        _ => None,
-    });
-    let Some(line) = text else {
-        return "New thread".to_owned();
-    };
-    let end = line
-        .match_indices(['.', '?', '!'])
-        .map(|(at, _)| at + 1)
-        .find(|&end| line[end..].chars().next().is_none_or(char::is_whitespace));
-    let sentence = line[..end.unwrap_or(line.len())].trim_end_matches(['.', '!']);
-    if sentence.chars().count() <= MAX {
-        return sentence.to_owned();
-    }
-    let cut: String = sentence.chars().take(MAX).collect();
-    let words = cut
-        .rsplit_once(' ')
-        .map_or(cut.as_str(), |(words, _)| words);
-    format!("{}…", words.trim_end_matches([',', ';', ':']))
-}
-
 impl Worker {
     pub fn start(store: Store, launcher: Arc<dyn Launcher>) -> Result<Self> {
         let cores = std::thread::available_parallelism().map_or(4, usize::from);
@@ -404,7 +381,7 @@ impl Worker {
         }
         let title = new.title.filter(|title| !title.trim().is_empty());
         let titled = title.is_some();
-        let title = title.unwrap_or_else(|| first_title(&new.content));
+        let title = title.unwrap_or_else(|| gist::title(&new.content));
         let (repo, root, from, name) = (new.repo.clone(), new.root, new.from, title.clone());
         let tree = blocking(move || worktree::create(&repo, &root, &name, &from)).await??;
 
@@ -1883,20 +1860,6 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
-    }
-
-    #[test]
-    fn titles_are_short() {
-        let title = |text: &str| first_title(&[Block::text(text)]);
-        assert_eq!(title("\n Fix the race. Then test it."), "Fix the race");
-        assert_eq!(title("Why is CI red?"), "Why is CI red?");
-        assert_eq!(
-            title("Make index.html teal. Then commit."),
-            "Make index.html teal"
-        );
-        let long = title("Two concurrent requests can both see an expired token and refresh");
-        assert_eq!(long, "Two concurrent requests can both see an expired…");
-        assert_eq!(first_title(&[]), "New thread");
     }
 
     #[tokio::test]

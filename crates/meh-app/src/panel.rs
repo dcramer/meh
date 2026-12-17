@@ -17,7 +17,7 @@ use gpui_kit::{
     component::input::{Input, InputEvent, InputState},
     *,
 };
-use meh_client::words;
+use meh_client::{sending::is_starting, words};
 use meh_proto::{
     id::ThreadId,
     ui::{Button, Does, Icon, Row, Tab, View},
@@ -102,7 +102,16 @@ impl Shell {
             preview,
             ..Side::default()
         };
-        if thread.is_some() {
+        let threads = &self.hub.read(cx).index.threads;
+        let there = thread.and_then(|thread| threads.get(&thread));
+        if thread.is_some() && !there.is_some_and(is_starting) {
+            self.ask_tabs(window, cx);
+            self.show_tool(Value::Null, window, cx);
+        }
+    }
+
+    pub fn side_started(&mut self, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.side.thread == Some(thread) {
             self.ask_tabs(window, cx);
             self.show_tool(Value::Null, window, cx);
         }

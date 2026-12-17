@@ -9,7 +9,6 @@ use crate::{
     problem::{self, Exit, Problem},
     proxy::Refusal,
     traced, words,
-    worker::first_title,
 };
 use definitions::definitions;
 use meh_link::{
@@ -20,6 +19,7 @@ use meh_link::{
 use meh_proto::{
     content::{Block, Data},
     event::{EventKind, ModelChoice},
+    gist,
     id::{MessageId, ThreadId},
     thread::{Mark, Summary},
 };
@@ -655,7 +655,7 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
     let title = new
         .title
         .clone()
-        .unwrap_or_else(|| first_title(&new.content));
+        .unwrap_or_else(|| gist::title(&new.content));
     let mut computer = desk.own();
     if on == here {
         desk.start(new, None, None).await?;

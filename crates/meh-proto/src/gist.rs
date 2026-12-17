@@ -5,6 +5,30 @@ use crate::{
 
 const MOST: usize = 160;
 
+pub fn title(content: &[Block]) -> String {
+    const MAX: usize = 48;
+    let text = content.iter().find_map(|block| match block {
+        Block::Text { text } => text.lines().map(str::trim).find(|line| !line.is_empty()),
+        _ => None,
+    });
+    let Some(line) = text else {
+        return "New thread".to_owned();
+    };
+    let end = line
+        .match_indices(['.', '?', '!'])
+        .map(|(at, _)| at + 1)
+        .find(|&end| line[end..].chars().next().is_none_or(char::is_whitespace));
+    let sentence = line[..end.unwrap_or(line.len())].trim_end_matches(['.', '!']);
+    if sentence.chars().count() <= MAX {
+        return sentence.to_owned();
+    }
+    let cut: String = sentence.chars().take(MAX).collect();
+    let words = cut
+        .rsplit_once(' ')
+        .map_or(cut.as_str(), |(words, _)| words);
+    format!("{}…", words.trim_end_matches([',', ';', ':']))
+}
+
 pub fn question(asked: &str) -> Option<String> {
     let all = sentences(asked);
     let asks = all.iter().rfind(|one| one.ends_with('?'));
@@ -217,5 +241,19 @@ mod tests {
             Some("Running cargo test")
         );
         assert_eq!(step(&running("")), None);
+    }
+
+    #[test]
+    fn titles_are_short() {
+        let title = |text: &str| title(&[Block::text(text)]);
+        assert_eq!(title("\n Fix the race. Then test it."), "Fix the race");
+        assert_eq!(title("Why is CI red?"), "Why is CI red?");
+        assert_eq!(
+            title("Make index.html teal. Then commit."),
+            "Make index.html teal"
+        );
+        let long = title("Two concurrent requests can both see an expired token and refresh");
+        assert_eq!(long, "Two concurrent requests can both see an expired…");
+        assert_eq!(super::title(&[]), "New thread");
     }
 }

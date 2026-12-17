@@ -40,7 +40,7 @@ export class Conversation {
     this.#place();
   }
 
-  update() {
+  update(isKnown = false) {
     const all = this.#turns?.all ?? [];
     for (const turn of this.#turns?.changes() ?? []) {
       const at = all.lastIndexOf(turn);
@@ -48,7 +48,9 @@ export class Conversation {
       const view = isNew ? null : this.#at(at);
       if (view) view.sync(true);
       else this.#heights[at] = guess(turn, this.#width);
-      if (isNew) arrive(this.#build(at, true).el);
+      if (!isNew) continue;
+      const { el } = this.#build(at, true);
+      if (!isKnown) arrive(el);
     }
     this.#place();
     this.#measure();

@@ -4,12 +4,13 @@ use meh_client::{
     devices,
     link::{Asked, Link, Network, Told},
     prefs::{Folder, Prefs},
+    sending::Starting,
     setup,
     updater::Updater,
     wsl,
 };
 use meh_link::{
-    api::{Index, News, ThreadCommand, Why},
+    api::{Index, Listed, News, StartThread, ThreadCommand, Why},
     client::{Paired, is_on_a_tailnet},
     keys::DeviceKey,
     pairing::DeviceKind,
@@ -44,6 +45,7 @@ pub struct Hub {
     network: Network,
     pub link: Option<Link>,
     pub index: Index,
+    new_threads: Starting,
     pub status: Status,
     pub tunnels: Tunnels,
     pub updates: AppUpdates,
@@ -89,6 +91,7 @@ impl Hub {
             network,
             link: None,
             index: Index::default(),
+            new_threads: Starting::default(),
             status: Status::Connecting,
             tunnels,
             updates,
@@ -173,6 +176,7 @@ impl Hub {
         self.prefs.device = Some(self.device);
         (self.prefs.wsl, self.prefs.thread) = (wsl, None);
         self.index = Index::default();
+        self.new_threads.clear();
         self.pair(paired, cx);
         Ok(())
     }
@@ -315,6 +319,7 @@ impl Hub {
                 self.start_failed = None;
                 self.tried = true;
                 meh_client::apply(&mut self.index, news);
+                self.new_threads.show(&mut self.index);
                 if settings {
                     self.follow_diagnostics(cx);
                     self.follow_automatic_updates(cx);
@@ -433,6 +438,14 @@ impl Hub {
         {
             self.report(asked, cx);
         }
+    }
+
+    pub fn thread_starts(&mut self, start: &StartThread, listed: Listed) {
+        self.new_threads.add(&mut self.index, start, listed);
+    }
+
+    pub fn thread_failed(&mut self, thread: ThreadId) -> bool {
+        self.new_threads.failed(&mut self.index, thread)
     }
 
     pub fn report<T: Send + 'static>(&self, asked: Asked<T>, cx: &mut Context<Self>) {

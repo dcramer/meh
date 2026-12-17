@@ -13,7 +13,9 @@ use gpui_kit::{
 };
 use meh_client::{
     compose::{self, Start},
-    limits, prefs, sidebar,
+    limits, prefs,
+    sending::{self, is_starting},
+    sidebar,
     words::{self, Room},
 };
 use meh_link::{
@@ -43,7 +45,6 @@ pub struct Composer {
     attached: Vec<Attached>,
     pub start: Start,
     pub choice: Option<ModelChoice>,
-    pub starting: Option<ThreadId>,
     asked: BTreeSet<(DeviceId, ProfileId)>,
 }
 
@@ -73,7 +74,6 @@ impl Composer {
             attached: vec![],
             start: Start::default(),
             choice: None,
-            starting: None,
             asked: BTreeSet::new(),
         }
     }
@@ -81,6 +81,10 @@ impl Composer {
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Shell>) {
         self.field.update(cx, |field, cx| field.focus(window, cx));
     }
+}
+
+fn new_row(project: ProjectId) -> String {
+    format!("new-{project}")
 }
 
 fn draft_key(at: At) -> Option<String> {
@@ -347,13 +351,18 @@ impl Shell {
                 cx,
             );
         }
+        if is_starting(listed) {
+            let words = "Still getting this thread's worktree ready. Send it in a moment.";
+            return self.toast(words, None, cx);
+        }
         if listed.summary.question.is_some() && self.composer.attached.is_empty() {
             if let Some(page) = &self.page {
                 page.read(cx).reply(&text);
             }
             return self.clear_composer(window, cx);
         }
-        let (worker, profile) = (listed.worker, listed.summary.profile);
+        let (worker, summary) = (listed.worker, listed.summary.clone());
+        let profile = summary.profile;
         if !compose::is_signed_in(&hub.index, worker, profile) {
             let Some(shared) = hub.index.state.profiles.get(&profile) else {
                 let words = "This thread's profile was removed, so it can't take new messages.";
@@ -375,12 +384,21 @@ impl Shell {
         }
         let content = self.content(&text);
         let Some(link) = self.link(cx) else { return };
+        let number = self.page.as_ref().map(|page| {
+            page.update(cx, |page, _| {
+                page.latest();
+                page.sends(thread, &summary, &content)
+            })
+        });
         let sent = link.tell_thread(thread, ThreadCommand::Send { content });
-        if let Some(page) = &self.page {
-            page.read(cx).latest();
-        }
         self.clear_composer(window, cx);
         self.ask_either(sent, window, cx, move |shell, answer, window, cx| {
+            if let (Some(page), Some(number)) = (&shell.page, number) {
+                page.update(cx, |page, _| match &answer {
+                    Ok(_) => page.sent(thread, number),
+                    Err(_) => page.wasnt_sent(number),
+                });
+            }
             if let Err(error) = answer {
                 shell.toast(sentence(&error), None, cx);
                 shell.put_back(At::Thread(thread), text, window, cx);
@@ -443,9 +461,10 @@ impl Shell {
         let Some(on) = self.composer.start.on.clone() else {
             return self.toast("Choose a device to run this on.", None, cx);
         };
-        if let Err(why) = place::pick(&self.hub.read(cx).index, project, profile, &on) {
-            return self.toast(sentence(&why), None, cx);
-        }
+        let worker = match place::pick(&self.hub.read(cx).index, project, profile, &on) {
+            Ok(worker) => worker,
+            Err(why) => return self.toast(sentence(&why), None, cx),
+        };
         let last = on.clone();
         let id = ThreadId::made_at(meh_client::now_ms());
         let start = StartThread {
@@ -458,33 +477,56 @@ impl Shell {
             parent: None,
             title: None,
         };
-        self.composer.starting = Some(id);
+        let before = (self.composer.start.clone(), self.composer.choice.clone());
+        let listed = sending::listed(&start, worker, meh_client::now_ms());
         self.hub.update(cx, |hub, cx| {
             hub.remember(cx, |prefs| {
                 prefs.last_place.insert(project, last);
             });
         });
         self.clear_composer(window, cx);
+        if let Some(listed) = listed {
+            if let Some(page) = &self.page {
+                page.update(cx, |page, _| {
+                    page.starts(id, &listed.summary, &start.content)
+                });
+            }
+            self.hub
+                .update(cx, |hub, _| hub.thread_starts(&start, listed));
+            self.places.became(&new_row(project), id.to_string());
+            self.go(At::Thread(id), window, cx);
+        }
         let asked = link.start_thread(start);
-        self.ask_either(
-            asked,
-            window,
-            cx,
-            move |shell, answer, window, cx| match answer {
-                Ok(thread) => {
-                    if shell.at == At::New(project) {
-                        let row = format!("new-{project}");
-                        shell.places.became(&row, thread.to_string());
-                        shell.go(At::Thread(thread), window, cx);
-                    }
-                }
-                Err(error) => {
-                    shell.composer.starting = None;
-                    shell.toast(sentence(&error), None, cx);
-                    shell.put_back(At::New(project), text, window, cx);
-                }
-            },
-        );
+        self.ask_either(asked, window, cx, move |shell, answer, window, cx| {
+            let failed = answer.is_err() && shell.hub.update(cx, |hub, _| hub.thread_failed(id));
+            if let (Err(error), true) = (answer, failed) {
+                shell.didnt_start(id, project, before, window, cx);
+                shell.toast(sentence(&error), None, cx);
+                return shell.put_back(At::New(project), text, window, cx);
+            }
+            if let Some(page) = &shell.page {
+                page.update(cx, |page, cx| page.started(id, cx));
+            }
+            shell.side_started(id, window, cx);
+        });
+    }
+
+    fn didnt_start(
+        &mut self,
+        thread: ThreadId,
+        project: ProjectId,
+        (start, choice): (Start, Option<ModelChoice>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(page) = &self.page {
+            page.update(cx, |page, _| page.didnt_start(thread));
+        }
+        if self.at == At::Thread(thread) {
+            self.places.became(&thread.to_string(), new_row(project));
+            self.go_back_to(At::New(project), window, cx);
+            (self.composer.start, self.composer.choice) = (start, choice);
+        }
     }
 
     fn content(&mut self, text: &str) -> Vec<Block> {

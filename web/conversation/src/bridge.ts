@@ -34,13 +34,22 @@ export interface Place {
   offset: number;
 }
 
+export interface Sending {
+  number: number;
+  at_ms: number;
+  queued: boolean;
+  content: Block[];
+}
+
 export type AppReply = { result: unknown } | { error: string };
 
 export interface Page {
   start(setup: Setup): void;
-  load(thread: Id, summary: Summary, events: Event[], place?: Place | null): void;
+  load(thread: Id, summary: Summary, events: Event[], place?: Place | null, sending?: Sending[]): void;
   only(thread: Id, ref: BlockRef, block: Block): void;
-  append(event: Event, summary: Summary): void;
+  append(event: Event, summary: Summary, landed?: number | null): void;
+  sending(message: Sending): void;
+  unsent(number: number): void;
   live(live: Live): void;
   theme(theme: Theme): void;
   motion(motion: Motion): void;

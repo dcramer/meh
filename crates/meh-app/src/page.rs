@@ -4,6 +4,7 @@ use meh_client::{
     frames,
     link::{Following, Link},
     prefs::Place,
+    sending::Sending,
 };
 use meh_link::api::ThreadNews;
 use meh_proto::{
@@ -17,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     borrow::Cow,
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     rc::Rc,
     sync::{Arc, Mutex},
 };
@@ -112,11 +113,14 @@ enum Posted {
     Said(ThreadId, Said),
 }
 
+type Unsent = BTreeMap<BlobId, (String, Vec<u8>)>;
+
 #[derive(Default)]
 struct Served {
     link: Option<Link>,
     thread: Option<ThreadId>,
     events: Vec<Event>,
+    unsent: Unsent,
 }
 
 struct Kept {
@@ -143,6 +147,8 @@ pub struct Page {
     pub waiting: Waiting,
     place: Option<Place>,
     kept: VecDeque<Kept>,
+    sending: Sending,
+    starting: BTreeMap<ThreadId, Summary>,
     following: Option<Task<()>>,
     setup: Value,
     inset: (f32, bool),
@@ -194,6 +200,8 @@ impl Page {
             waiting: Waiting::No,
             place: None,
             kept: VecDeque::new(),
+            sending: Sending::default(),
+            starting: BTreeMap::new(),
             following: None,
             setup: Value::Null,
             inset: (0., false),
@@ -294,24 +302,95 @@ impl Page {
             return;
         }
         self.close();
+        if let Some(summary) = self.starting.get(&thread).cloned() {
+            self.serve(link, thread, vec![]);
+            self.summary = Some(summary);
+            self.place = None;
+            self.load();
+            return cx.notify();
+        }
         let at = self.kept.iter().position(|kept| kept.thread == thread);
         let kept = at.and_then(|at| self.kept.remove(at));
         let (events, summary) = kept.map_or((vec![], None), |kept| (kept.events, kept.summary));
         let after = events.last().map_or(0, |event| event.seq);
-        *self.lock() = Served {
-            link: Some(link.clone()),
-            thread: Some(thread),
-            events,
-        };
+        self.serve(link, thread, events);
         self.summary = summary;
         self.waiting = Waiting::Loading;
         self.place = place;
         if after > 0 {
             self.load();
         }
+        self.follow(link, thread, after, cx);
+        cx.notify();
+    }
+
+    fn serve(&self, link: &Link, thread: ThreadId, events: Vec<Event>) {
+        let mut served = self.lock();
+        served.link = Some(link.clone());
+        served.thread = Some(thread);
+        served.events = events;
+    }
+
+    fn follow(&mut self, link: &Link, thread: ThreadId, after: u64, cx: &mut Context<Self>) {
         let following = link.follow_thread(thread, after);
         self.following = Some(cx.spawn(async move |page, cx| follow(following, page, cx).await));
-        cx.notify();
+    }
+
+    pub fn starts(&mut self, thread: ThreadId, summary: &Summary, content: &[Block]) {
+        self.starting.insert(thread, summary.clone());
+        self.sends(thread, summary, content);
+    }
+
+    pub fn started(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
+        self.starting.remove(&thread);
+        if self.thread() != Some(thread) {
+            return self.forget_unsent(thread);
+        }
+        let link = self.lock().link.clone();
+        if let Some(link) = link {
+            self.follow(&link, thread, 0, cx);
+        }
+    }
+
+    pub fn didnt_start(&mut self, thread: ThreadId) {
+        self.starting.remove(&thread);
+        self.forget_unsent(thread);
+    }
+
+    fn forget_unsent(&mut self, thread: ThreadId) {
+        self.sending.forget_thread(thread);
+        self.drop_unsent();
+    }
+
+    pub fn sends(&mut self, thread: ThreadId, summary: &Summary, content: &[Block]) -> u64 {
+        let now = meh_client::now_ms();
+        let (content, unsent) = lift(content, now);
+        self.lock().unsent.extend(unsent);
+        let is_open = self.shown && self.thread() == Some(thread);
+        let message = self.sending.add(thread, summary, content, now).clone();
+        if is_open {
+            self.call("sending", &[&message]);
+        }
+        message.number
+    }
+
+    pub fn sent(&mut self, thread: ThreadId, number: u64) {
+        if self.thread() != Some(thread) {
+            self.sending.forget(number);
+            self.drop_unsent();
+        }
+    }
+
+    pub fn wasnt_sent(&mut self, number: u64) {
+        self.sending.forget(number);
+        self.drop_unsent();
+        self.call("unsent", &[&number]);
+    }
+
+    fn drop_unsent(&self) {
+        if self.sending.is_empty() {
+            self.lock().unsent.clear();
+        }
     }
 
     pub fn open_only(
@@ -322,11 +401,7 @@ impl Page {
         at: BlockRef,
         block: Block,
     ) {
-        *self.lock() = Served {
-            link: Some(link.clone()),
-            thread: Some(thread),
-            events: vec![event],
-        };
+        self.serve(link, thread, vec![event]);
         self.only = Some((at, block));
         self.load();
     }
@@ -336,12 +411,17 @@ impl Page {
         self.shown = false;
         self.waiting = Waiting::No;
         self.state.clear();
-        let served = std::mem::take(&mut *self.lock());
-        if let Some(thread) = served.thread {
+        let (thread, events) = {
+            let mut served = self.lock();
+            served.link = None;
+            (served.thread.take(), std::mem::take(&mut served.events))
+        };
+        let summary = self.summary.take();
+        if let Some(thread) = thread.filter(|_| !events.is_empty()) {
             self.kept.push_front(Kept {
                 thread,
-                events: served.events,
-                summary: self.summary.take(),
+                events,
+                summary,
             });
             self.kept.truncate(KEPT);
         }
@@ -357,7 +437,13 @@ impl Page {
         let events = serde_json::to_string(&self.lock().events).unwrap_or_else(|_| "[]".into());
         self.call(
             "load",
-            &[&thread, summary, &erased::Ready(events), &self.place],
+            &[
+                &thread,
+                summary,
+                &erased::Ready(events),
+                &self.place,
+                &self.sending.to(thread),
+            ],
         );
         self.shown = true;
     }
@@ -385,19 +471,31 @@ impl Page {
 
     fn event(&mut self, event: Event) {
         let applied = match &mut self.summary {
-            Some(summary) => summary.apply(&event),
-            None => Summary::start(&event).map(|summary| self.summary = Some(summary)),
+            Some(summary) if summary.seq > 0 => summary.apply(&event),
+            _ => Summary::start(&event).map(|summary| self.summary = Some(summary)),
         };
         if applied.is_err() {
             return;
         }
+        let landed = self.landed(&event);
         if self.shown {
-            self.call("append", &[&event, &self.summary]);
+            self.call("append", &[&event, &self.summary, &landed]);
+        }
+        if landed.is_some() {
+            self.drop_unsent();
         }
         let mut served = self.lock();
         if served.events.last().is_none_or(|last| last.seq < event.seq) {
             served.events.push(event);
         }
+    }
+
+    fn landed(&mut self, event: &Event) -> Option<u64> {
+        let (thread, own) = {
+            let served = self.lock();
+            (served.thread?, served.link.as_ref()?.paired().device)
+        };
+        self.sending.landed(thread, own, event)
     }
 
     fn post(&mut self, posted: Posted, cx: &mut Context<Self>) {
@@ -531,6 +629,31 @@ mod erased {
     }
 }
 
+fn lift(content: &[Block], now_ms: u64) -> (Vec<Block>, Unsent) {
+    let mut lifted = BTreeMap::new();
+    let mut content = content.to_vec();
+    for block in &mut content {
+        let (Block::Image { mime, data, .. }
+        | Block::Audio { mime, data }
+        | Block::Resource { mime, data, .. }) = block
+        else {
+            continue;
+        };
+        let Data::Base64(text) = data else { continue };
+        let Some(bytes) = crate::decode(text) else {
+            continue;
+        };
+        let id = BlobId::made_at(now_ms);
+        *data = Data::Blob {
+            id,
+            bytes: bytes.len() as u64,
+            text: false,
+        };
+        lifted.insert(id, (mime.clone(), bytes));
+    }
+    (content, lifted)
+}
+
 async fn follow(mut following: Following<ThreadNews>, page: WeakEntity<Page>, cx: &mut AsyncApp) {
     while let Some(first) = following.news.recv().await {
         let mut news = vec![first];
@@ -623,6 +746,11 @@ fn missing() -> Response<Cow<'static, [u8]>> {
     answer(404, "text/plain", None, Cow::Borrowed(b"Not here."))
 }
 
+fn blob_answer(mime: &str, bytes: Vec<u8>) -> Response<Cow<'static, [u8]>> {
+    let policy = Some("default-src 'none'; sandbox".into());
+    answer(200, mime, policy, bytes.into())
+}
+
 fn serve_page(served: Arc<Mutex<Served>>) -> Serve {
     Box::new(move |_, request, responder| {
         let path = request.uri().path();
@@ -637,6 +765,13 @@ fn serve_page(served: Arc<Mutex<Served>>) -> Serve {
         let blob = path
             .strip_prefix("/blob/")
             .and_then(|id| id.parse::<BlobId>().ok());
+        let unsent = served
+            .lock()
+            .ok()
+            .and_then(|served| served.unsent.get(&blob?).cloned());
+        if let Some((mime, bytes)) = unsent {
+            return responder.respond(blob_answer(&mime, bytes));
+        }
         let open = served
             .lock()
             .ok()
@@ -647,12 +782,7 @@ fn serve_page(served: Arc<Mutex<Served>>) -> Serve {
         let asked = link.blob(thread, blob);
         link.spawn(async move {
             responder.respond(match asked.await {
-                Ok((mime, bytes)) => answer(
-                    200,
-                    &mime,
-                    Some("default-src 'none'; sandbox".into()),
-                    bytes.into(),
-                ),
+                Ok((mime, bytes)) => blob_answer(&mime, bytes),
                 Err(_) => missing(),
             });
         });
@@ -732,6 +862,26 @@ mod tests {
         assert!(
             matches!(&heard[..], [Posted::Said(_, Said::OpenLink { url })] if url == "https://x.dev")
         );
+    }
+
+    #[test]
+    fn a_picture_on_its_way_is_served_from_here() {
+        let picture = Block::Image {
+            mime: "image/png".into(),
+            data: Data::Base64("aGk=".into()),
+            name: None,
+            size: None,
+        };
+        let (content, lifted) = lift(&[Block::text("Look"), picture], 1);
+        assert_eq!(content[0], Block::text("Look"));
+        let Block::Image {
+            data: Data::Blob { id, bytes: 2, .. },
+            ..
+        } = &content[1]
+        else {
+            panic!("{content:?}");
+        };
+        assert_eq!(lifted[id], ("image/png".to_owned(), b"hi".to_vec()));
     }
 
     #[test]

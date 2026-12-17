@@ -344,7 +344,6 @@ impl Shell {
         if let At::Thread(thread) = self.at
             && self.hub.read(cx).status == Status::Online
             && !self.hub.read(cx).index.threads.contains_key(&thread)
-            && self.composer.starting != Some(thread)
         {
             self.at = At::Nothing;
             self.new_thread(window, cx);
@@ -491,6 +490,11 @@ impl Shell {
             });
         }
         self.side_lost();
+    }
+
+    pub fn go_back_to(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
+        self.back.pop_if(|last| *last == at);
+        self.arrive(at, window, cx);
     }
 
     fn arrive(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {

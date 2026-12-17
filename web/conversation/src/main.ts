@@ -1,14 +1,16 @@
 import { Aloud } from "./aloud.ts";
 import { AppFrames } from "./app-frame.ts";
-import type { AppReply, BlockRef, Call, Capabilities, Motion, Names, Page, Place, Posted, Setup, Theme } from "./bridge.ts";
+import type { AppReply, BlockRef, Call, Capabilities, Motion, Names, Page, Place, Posted, Sending, Setup, Theme } from "./bridge.ts";
 import { drawWhole } from "./cards.ts";
 import { Dock } from "./dock.ts";
 import { el, icon } from "./dom.ts";
 import { Log } from "./log.ts";
+import type { ViewContext } from "./item-view.ts";
 import { onSystemMotion } from "./motion.ts";
 import { setPlace } from "./place.ts";
 import type { Event, Id, Summary } from "./proto.ts";
 import { Scroll } from "./scroll.ts";
+import { SendingView, inTray } from "./sending.ts";
 import { Tray } from "./tray.ts";
 import { Turns } from "./turns.ts";
 import { Conversation } from "./view.ts";
@@ -35,6 +37,8 @@ let whole = false;
 let log = new Log();
 let turns = new Turns();
 let started: number | null = null;
+let sending: Sending[] = [];
+let hasLanded = false;
 
 const post = (message: Posted) => window.ipc?.postMessage(JSON.stringify(message));
 const send = (call: Call) => {
@@ -79,7 +83,7 @@ const frames = new AppFrames({
 const viewer = new Viewer(send);
 const opened = new Set<string>();
 const mood: Mood = { thinking: false, trouble: "" };
-const conversation = new Conversation({
+const context: ViewContext = {
   send,
   frames,
   opened,
@@ -96,13 +100,15 @@ const conversation = new Conversation({
   keep: (node, change, isGrowing) => scroll.keep(node, change, isGrowing),
   reading: (node) => scroll.isReading(node),
   look: (pictures, at, from) => viewer.look(pictures, at, from),
-});
+};
+const conversation = new Conversation(context);
+const onItsWay = new SendingView(context);
 
 const waits = new Waits(send);
 const tray = new Tray(send);
 const aloud = new Aloud();
 const catchingUp = el("div", { class: "entry line", hidden: true }, el("span"), el("div", {}, "Catching up."));
-const column = el("main", {}, conversation.el, waits.el, catchingUp);
+const column = el("main", {}, conversation.el, onItsWay.el, waits.el, catchingUp);
 const latest = el("button", { class: "latest", hidden: true, onclick: () => scroll.toBottom() }, icon("down"), el("span"));
 const box = el("div", { class: "scroll" }, column, el("div", { class: "fade" }));
 box.tabIndex = -1;
@@ -151,7 +157,11 @@ function drawNow() {
   cancelAnimationFrame(drawing);
   drawing = 0;
   if (!summary) return;
-  scroll.resize(() => conversation.update());
+  scroll.resize(() => {
+    conversation.update(hasLanded);
+    drawSending();
+  });
+  hasLanded = false;
   dock.update(turns.question?.item ?? null, agentName(names, summary.profile), !opening);
   drawAside();
   tellState();
@@ -162,15 +172,27 @@ function drawNow() {
   keepTime();
 }
 
+let drawnSending: Sending[] | null = null;
+function drawSending() {
+  if (sending === drawnSending) return;
+  drawnSending = sending;
+  onItsWay.update(sending.filter((message) => !message.queued), summary!.seq === 0);
+}
+
+function isGone(number: number) {
+  sending = sending.filter((message) => message.number !== number);
+}
+
 let drawnAside = "";
 function drawAside() {
   const { last, queue, asideRev } = turns;
   const agent = agentName(names, summary!.profile);
   const running = last?.state === "running";
-  const now = `${asideRev} ${last?.state} ${agent}`;
+  const late = sending.filter((message) => message.queued);
+  const now = `${asideRev} ${last?.state} ${agent} ${late.map((message) => message.number)}`;
   if (now === drawnAside) return;
   drawnAside = now;
-  tray.update(queue, agent, running, last?.state === "paused");
+  tray.update([...queue, ...late.map(inTray)], agent, running, last?.state === "paused");
   waits.update(running ? [] : turns.waits);
 }
 
@@ -266,7 +288,7 @@ const page: Page = {
     setMotion(setup.motion);
     root.style.setProperty("--pace", String(setup.pace ?? 1));
   },
-  load(id, next, events, place) {
+  load(id, next, events, place, unsent = []) {
     for (const resolve of waiting.values()) resolve({ error: "The thread was closed." });
     waiting.clear();
     frames.clear();
@@ -278,6 +300,8 @@ const page: Page = {
     turns = new Turns();
     drawnAside = toldState = "";
     summary = asked = started = null;
+    sending = unsent;
+    hasLanded = false;
     add(events, next, false);
     conversation.show(turns);
     seen = turns.news;
@@ -293,9 +317,22 @@ const page: Page = {
     frames.clear();
     document.body.replaceChildren(drawWhole(block, ref, { send, frames }));
   },
-  append(event, next) {
+  append(event, next, landed = null) {
     if (!thread || !summary) return;
+    if (landed !== null) {
+      isGone(landed);
+      hasLanded = true;
+    }
     add([event], next, true);
+    draw();
+  },
+  sending(message) {
+    if (!thread) return;
+    sending = [...sending, message];
+    draw();
+  },
+  unsent(number) {
+    isGone(number);
     draw();
   },
   live(next) {

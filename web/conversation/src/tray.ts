@@ -79,7 +79,7 @@ class TrayRow {
   #line: HTMLElement;
   #plain: boolean;
   #text = "";
-  #seq = 0;
+  #seq = -1;
   #edit: HTMLButtonElement;
   #remove: HTMLButtonElement;
   #field: HTMLTextAreaElement | null = null;
@@ -101,7 +101,7 @@ class TrayRow {
     this.el = el("li", {}, this.#line);
   }
 
-  show({ content, seq }: Queued) {
+  show({ content, seq, isSending = false }: Queued) {
     if (seq === this.#seq) return;
     this.#seq = seq;
     this.#text = textOf(content);
@@ -112,6 +112,7 @@ class TrayRow {
     this.#say(this.#text);
     this.#with.textContent = !with_ ? "" : this.#text ? ` With ${with_}.` : initial(with_);
     this.#waitForLog(false);
+    if (isSending) this.#holdOn();
   }
 
   #say(text: string) {
@@ -133,14 +134,18 @@ class TrayRow {
   }
 
   #waitForLog(on = true) {
-    this.el.classList.toggle("sending", on);
-    this.#edit.disabled = this.#remove.disabled = on;
     clearTimeout(this.#again);
+    this.#holdOn(on);
     if (!on) return;
     this.#again = setTimeout(() => {
       this.#say(this.#text);
       this.#waitForLog(false);
     }, TRY_AGAIN_MS);
+  }
+
+  #holdOn(on = true) {
+    this.el.classList.toggle("sending", on);
+    this.#edit.disabled = this.#remove.disabled = on;
   }
 
   #change() {

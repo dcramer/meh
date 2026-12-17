@@ -10,6 +10,7 @@ pub mod link;
 pub mod notes;
 pub mod pleasantries;
 pub mod prefs;
+pub mod sending;
 pub mod servers;
 pub mod setup;
 pub mod sidebar;

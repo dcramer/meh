@@ -1,0 +1,67 @@
+import type { Sending } from "./bridge.ts";
+import { el, setIcon } from "./dom.ts";
+import type { ViewContext } from "./item-view.ts";
+import type { ItemOf } from "./items.ts";
+import { MessageView } from "./message-view.ts";
+import { arrive } from "./motion.ts";
+import type { Queued } from "./turns.ts";
+
+const SLOW_MS = 1000;
+
+export class SendingView {
+  readonly el = el("section", { class: "turn sending", label: "On its way", hidden: true });
+  #context: ViewContext;
+  #views = new Map<number, MessageView>();
+  #said = el("div");
+  #line: HTMLElement;
+  #slow: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(context: ViewContext) {
+    this.#context = context;
+    const mark = el("span", { class: "mark" });
+    setIcon(mark, "running");
+    this.#line = el("div", { class: "entry line", hidden: true }, mark, this.#said);
+    this.el.append(this.#line);
+  }
+
+  update(messages: readonly Sending[], isStarting: boolean) {
+    const numbers = new Set(messages.map(({ number }) => number));
+    for (const [number, view] of this.#views) {
+      if (numbers.has(number)) continue;
+      view.el.remove();
+      this.#views.delete(number);
+    }
+    this.el.hidden = !messages.length;
+    for (const message of messages) {
+      if (this.#views.has(message.number)) continue;
+      const view = new MessageView(itemOf(message), this.#context);
+      this.#views.set(message.number, view);
+      arrive(view.el);
+      this.#line.before(view.el);
+      view.placed();
+    }
+    this.#said.textContent = isStarting ? "Getting its worktree ready." : "Sending.";
+    this.#tellWhenSlow(messages);
+  }
+
+  #tellWhenSlow(messages: readonly Sending[]) {
+    clearTimeout(this.#slow);
+    this.#line.hidden = true;
+    if (!messages.length) return;
+    const left = SLOW_MS - (Date.now() - Math.min(...messages.map((message) => message.at_ms)));
+    if (left <= 0) this.#line.hidden = false;
+    else this.#slow = setTimeout(() => (this.#line.hidden = false), left);
+  }
+}
+
+const itemOf = ({ number, at_ms, content }: Sending): ItemOf<"message"> => ({
+  key: `sending ${number}`,
+  at: at_ms,
+  rev: 0,
+  is: "message",
+  from: "you",
+  content: content.map((block, index) => ({ block, ref: { seq: 0, index } })),
+  duringWork: false,
+});
+
+export const inTray = ({ number, content }: Sending): Queued => ({ id: `sending ${number}`, from: "you", content, seq: 0, isSending: true });
