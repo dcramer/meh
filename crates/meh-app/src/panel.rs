@@ -459,7 +459,7 @@ impl Shell {
                     .min_w_0()
                     .pl(px(9.))
                     .truncate()
-                    .font_weight(FontWeight::BOLD)
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(15.))
                     .child(name)
                     .into_any_element(),

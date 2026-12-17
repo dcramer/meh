@@ -7,18 +7,16 @@ import esbuild from "esbuild";
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 
 const FONTS = [
-  ["Next", 400],
-  ["Next", 600],
-  ["Next", 700],
-  ["Mono", 400],
-  ["Mono", 600],
+  ["Geist", "geist-sans", 400],
+  ["Geist", "geist-sans", 600],
+  ["Geist Mono", "geist-mono", 400],
+  ["Geist Mono", "geist-mono", 600],
 ];
 
 async function fonts() {
-  const faces = FONTS.map(async ([family, weight]) => {
-    const name = `atkinson-hyperlegible-${family.toLowerCase()}`;
+  const faces = FONTS.map(async ([family, name, weight]) => {
     const file = await readFile(here(`node_modules/@fontsource/${name}/files/${name}-latin-${weight}-normal.woff2`));
-    return `@font-face{font-family:"Atkinson Hyperlegible ${family}";font-weight:${weight};font-display:block;src:url(data:font/woff2;base64,${file.toString("base64")}) format("woff2")}`;
+    return `@font-face{font-family:"${family}";font-weight:${weight};font-display:block;src:url(data:font/woff2;base64,${file.toString("base64")}) format("woff2")}`;
   });
   return (await Promise.all(faces)).join("");
 }

@@ -317,7 +317,7 @@ impl Render for Gallery {
                 .gap(px(10.))
                 .child(
                     div()
-                        .child(div().font_weight(FontWeight::BOLD).child(name))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
                         .child(div().text_color(look.quiet).text_size(px(13.)).child(about)),
                 )
                 .child(what)

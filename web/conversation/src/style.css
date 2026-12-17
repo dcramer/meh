@@ -45,8 +45,8 @@
   --dock: 0px;
   --dock-seen: 0px;
   --curve: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --sans: "Atkinson Hyperlegible Next", system-ui, sans-serif;
-  --mono: "Atkinson Hyperlegible Mono", ui-monospace, monospace;
+  --sans: "Geist", system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, monospace;
 }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
@@ -145,8 +145,8 @@ strong { font-weight: 600; color: var(--text); }
 .link:hover { text-decoration-color: currentColor; }
 
 .md { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.md h2 { font-size: 18px; line-height: 1.35; font-weight: 700; margin-top: 6px; }
-.md h3 { font-size: 15px; line-height: 1.5; font-weight: 700; margin-top: 4px; }
+.md h2 { font-size: 18px; line-height: 1.35; font-weight: 600; margin-top: 6px; }
+.md h3 { font-size: 15px; line-height: 1.5; font-weight: 600; margin-top: 4px; }
 .md :is(h4, h5, h6) { font-size: 15px; font-weight: 600; }
 .md > :first-child { margin-top: 0; }
 .md :is(ul, ol) { padding-left: 22px; display: flex; flex-direction: column; gap: 4px; }

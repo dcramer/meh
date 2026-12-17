@@ -69,7 +69,7 @@ fn section(name: &'static str, cx: &App) -> AnyElement {
     div()
         .pt(px(14.))
         .text_size(px(15.))
-        .font_weight(FontWeight::BOLD)
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(look(cx).text)
         .child(name)
         .into_any_element()

@@ -676,7 +676,7 @@ impl Shell {
             .child(
                 div()
                     .text_size(px(15.))
-                    .font_weight(FontWeight::BOLD)
+                    .font_weight(FontWeight::SEMIBOLD)
                     .child(dialog.title.clone()),
             )
             .when(!dialog.text.is_empty(), |popup| {

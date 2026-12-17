@@ -135,7 +135,7 @@ impl LicenseList {
                 .pt(px(if row == 0 { 4. } else { 22. }))
                 .pb(px(6.))
                 .text_size(px(15.))
-                .font_weight(FontWeight::BOLD)
+                .font_weight(FontWeight::SEMIBOLD)
                 .child(*name)
                 .into_any_element(),
             Some(Row::Package(package)) => {

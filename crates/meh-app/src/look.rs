@@ -32,8 +32,8 @@ pub struct Look {
 
 impl Global for Look {}
 
-pub const SANS: &str = "Atkinson Hyperlegible Next";
-pub const MONO: &str = "Atkinson Hyperlegible Mono";
+pub const SANS: &str = "Geist";
+pub const MONO: &str = "Geist Mono";
 pub const SLAB: &str = "Besley";
 
 const DARK: Look = Look {
@@ -116,13 +116,12 @@ pub fn look(cx: &App) -> Look {
 }
 
 pub fn load_fonts(cx: &App) -> anyhow::Result<()> {
-    let fonts: [&'static [u8]; 7] = [
-        include_bytes!("../fonts/AtkinsonHyperlegibleNext-Regular.ttf"),
-        include_bytes!("../fonts/AtkinsonHyperlegibleNext-Medium.ttf"),
-        include_bytes!("../fonts/AtkinsonHyperlegibleNext-SemiBold.ttf"),
-        include_bytes!("../fonts/AtkinsonHyperlegibleNext-Bold.ttf"),
-        include_bytes!("../fonts/AtkinsonHyperlegibleMono-Regular.ttf"),
-        include_bytes!("../fonts/AtkinsonHyperlegibleMono-SemiBold.ttf"),
+    let fonts: [&'static [u8]; 6] = [
+        include_bytes!("../fonts/Geist-Regular.ttf"),
+        include_bytes!("../fonts/Geist-Medium.ttf"),
+        include_bytes!("../fonts/Geist-SemiBold.ttf"),
+        include_bytes!("../fonts/GeistMono-Regular.ttf"),
+        include_bytes!("../fonts/GeistMono-SemiBold.ttf"),
         include_bytes!("../fonts/Besley-ExtraBold.ttf"),
     ];
     cx.text_system()

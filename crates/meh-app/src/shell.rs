@@ -1024,7 +1024,7 @@ impl Shell {
                                     div()
                                         .min_w_0()
                                         .truncate()
-                                        .font_weight(FontWeight::BOLD)
+                                        .font_weight(FontWeight::SEMIBOLD)
                                         .child(title),
                                 ),
                         )
@@ -1502,7 +1502,7 @@ pub fn wordmark() -> Div {
         .flex_none()
         .font_family(SLAB)
         .text_size(px(18.))
-        .font_weight(FontWeight::BOLD)
+        .font_weight(FontWeight::EXTRA_BOLD)
         .child("meh")
 }
 
@@ -1518,7 +1518,7 @@ pub fn heading(text: impl Into<SharedString>) -> Div {
     div()
         .text_size(px(22.))
         .line_height(relative(1.2))
-        .font_weight(FontWeight::BOLD)
+        .font_weight(FontWeight::SEMIBOLD)
         .child(text.into())
 }
 

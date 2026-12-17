@@ -147,7 +147,7 @@ pub fn tile(harness: Harness, look: &Look) -> Div {
         .bg(look.tile)
         .text_color(look.code)
         .text_size(px(8.5))
-        .font_weight(FontWeight::BOLD)
+        .font_weight(FontWeight::SEMIBOLD)
         .child(meh_client::words::tile(harness))
 }
 

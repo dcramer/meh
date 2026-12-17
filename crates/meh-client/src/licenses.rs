@@ -151,14 +151,11 @@ pub const BUILT_ON: [Credit; 8] = [
 
 pub const TYPE: [Credit; 2] = [
     Credit {
-        name: "Atkinson Hyperlegible Next and Mono",
-        by: "Braille Institute",
+        name: "Geist and Geist Mono",
+        by: "Vercel",
         does: "Every word in meh.",
         license: "OFL-1.1",
-        packages: &[
-            "@fontsource/atkinson-hyperlegible-next",
-            "@fontsource/atkinson-hyperlegible-mono",
-        ],
+        packages: &["@fontsource/geist-sans", "@fontsource/geist-mono"],
     },
     Credit {
         name: "Besley",

@@ -17,7 +17,7 @@ test("the page asks the network for nothing but itself", async () => {
   const { tab } = await host.open("question");
   await sleep(300);
   assert.deepEqual(tab.requests.filter((url) => !url.startsWith("data:")), [`${host.server.url}conversation.html`]);
-  assert.equal(await tab.run(`return document.fonts.check('600 15px "Atkinson Hyperlegible Next"') && document.fonts.check('13px "Atkinson Hyperlegible Mono"')`), true);
+  assert.equal(await tab.run(`return document.fonts.check('600 15px "Geist"') && document.fonts.check('13px "Geist Mono"')`), true);
   assert.deepEqual(tab.errors, []);
 });
 
