@@ -59,7 +59,7 @@ test("while the agent works, a message on its way waits in the tray and can't be
   await send(tab, message(1, "And one more thing", { queued: true }));
   assert.match(await seen(tab, ".tray"), /And one more thing/);
   assert.equal(await seen(tab, ".sending"), "");
-  assert.equal(await tab.run("return [...document.querySelectorAll('.tray li:last-child .tray-actions .link')].filter((b) => b.textContent !== 'Stop and send').every((b) => b.disabled)"), true);
+  assert.deepEqual(await tab.run("return [...document.querySelectorAll('.tray li:last-child button')].map((b) => b.disabled)"), [true, true]);
   await tab.run("meh.unsent(1)");
   assert.doesNotMatch(await seen(tab, ".tray"), /And one more thing/);
 });

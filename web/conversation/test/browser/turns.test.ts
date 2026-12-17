@@ -10,7 +10,7 @@ before(async () => void (host = await start()));
 after(() => host.close());
 
 const frame = "await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame);";
-const button = (words: string) => `[...document.querySelectorAll("button")].find((b) => b.textContent.endsWith(${JSON.stringify(words)}))`;
+const button = (words: string) => `[...document.querySelectorAll("button")].find((b) => (b.textContent || b.title).endsWith(${JSON.stringify(words)}))`;
 
 function teller(tab: Tab, scene: { events: Event[]; summary: Summary }) {
   let seq = scene.events.length;
@@ -271,14 +271,15 @@ test("messages the agent hasn't taken wait in the tray, and can be changed there
   const tell = teller(tab, scene);
   const tray = () => tab.run<string>("const t = document.querySelector('.tray'); return t.hidden ? '' : t.innerText");
   assert.doesNotMatch(await tab.run("return document.querySelector('.log').innerText"), /on a phone/);
-  assert.match(await tray(), /Claude gets these after its current step\.[^]*Also make it work on a phone\.[^]*From another thread[^]*With 1 image\./);
+  assert.match(await tray(), /^Also make it work on a phone\.\s+The billing[^]*From another thread\s+It should look like this\.\s+1 image$/);
+  assert.deepEqual(await tab.run("return [...document.querySelectorAll('.tray-said')].map((said) => said.title)"), Array(3).fill("Claude gets this after its current step"));
 
   await tab.run(`${button("Edit")}.click()`);
   await tab.key("x");
   await tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", windowsVirtualKeyCode: 27 });
   await tab.run(`${button("Edit")}.click(); document.activeElement.value = "Make it work on a phone, too."`);
   await tab.key("Enter");
-  await tab.run(`[...document.querySelectorAll("button")].filter((b) => b.textContent === "Remove")[1].click(); ${button("Stop and send")}.click()`);
+  await tab.run(`[...document.querySelectorAll("button")].filter((b) => b.title === "Remove")[1].click(); ${button("Stop and send all")}.click()`);
   const made = (await calls(tab)).filter((call) => call.call !== "closable").map(({ token: _t, thread: _h, ...call }) => call);
   assert.deepEqual(made, [
     { call: "editMessage", message: "q1", text: "Make it work on a phone, too." },
@@ -333,11 +334,29 @@ test("the end of the conversation clears the tray, however tall it gets", async 
   assert.ok((await clear()) > 0);
 });
 
+test("editing a message moves nothing, and a double click only counts once", async () => {
+  const { tab } = await host.open("queue");
+  const tops = () => tab.run<number[]>("return [...document.querySelectorAll('.tray li')].map((row) => row.getBoundingClientRect().top)");
+  const twice = async (title: string) => {
+    const { x, y } = await tab.run<{ x: number; y: number }>(`const at = document.querySelector('.tray [title="${title}"]').getBoundingClientRect(); return { x: at.x + 14, y: at.y + 14 }`);
+    for (const clickCount of [1, 2]) for (const type of ["mousePressed", "mouseReleased"]) await tab.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount });
+    await tab.run(frame);
+  };
+  const before = await tops();
+  await twice("Edit");
+  assert.equal(await tab.run("return document.querySelectorAll('.tray textarea').length"), 1);
+  assert.deepEqual(await tops(), before);
+  await twice("Cancel");
+  assert.equal(await tab.run("return document.querySelectorAll('.tray textarea').length"), 0);
+  assert.ok(!(await calls(tab)).some((call) => call.call === "removeMessage"));
+});
+
 test("what you were writing isn't lost when the agent takes the message first", async () => {
   const { tab, scene } = await host.open("queue");
   await tab.run(`${button("Edit")}.click(); document.activeElement.value = "Half a thought"`);
   await teller(tab, scene)({ kind: "delivered", messages: ["q1", "q2", "q3"] });
   assert.match(await tab.run("return document.querySelector('.tray').innerText"), /The agent took this before you saved it\./);
+  assert.equal(await tab.run("return document.querySelector('.tray [title^=Stop]').hidden"), true);
   await tab.run("meh.dismiss(); document.querySelector('.tray textarea').focus()");
   await tab.key("Escape");
   await tab.run(`${button("Copy and close")}.click()`);
@@ -581,7 +600,8 @@ test("an answer waits above the composer while the agent finishes what it's sayi
   const tell = teller(tab, scene);
   await tell({ kind: "answered", id: "q1", answer: "Keep the macros on 0.8 for now", device: "phone", queued: true }, { question: null });
   const tray = () => tab.run<string>("const t = document.querySelector('.tray'); return t.hidden ? '' : t.innerText.replace(/\\s+/g, ' ').trim()");
-  assert.equal(await tray(), "Claude gets this after its current step. How should I handle it? Keep the macros on 0.8 for now Stop and send");
+  assert.equal(await tray(), "How should I handle it? Keep the macros on 0.8 for now");
+  assert.deepEqual(await tab.run("return [...document.querySelectorAll('.tray button')].map((b) => b.title)"), ["Stop and send"]);
   assert.equal(await tab.run("return document.querySelectorAll('.log .asked').length"), 0);
   assert.match(await tab.run("return document.querySelector('.now-line').innerText"), /^Working for 13m \d\ds\.$/);
   await tell(said("m9", "I'd keep 0.8."));
@@ -726,8 +746,9 @@ test("what's beside a question and a queued message lines up with it, and never 
 
   const { tab } = await host.open("queue");
   const rows = await tab.run<number[]>(`
-    const bottom = (node) => { const range = document.createRange(); range.selectNodeContents(node); return range.getClientRects()[0].bottom };
-    return [...document.querySelectorAll(".tray-line")].map((line) => Math.abs(bottom(line.querySelector(".tray-said")) - bottom(line.querySelector(".tray-actions .link"))));`);
+    const middle = ({ top, bottom }) => (top + bottom) / 2;
+    const words = (node) => { const range = document.createRange(); range.selectNodeContents(node); return range.getClientRects()[0] };
+    return [...document.querySelectorAll(".tray li")].map((row) => Math.abs(middle(words(row.querySelector(".tray-said"))) - middle(row.querySelector("button").getBoundingClientRect())));`);
   assert.equal(rows.length, 3);
   assert.ok(rows.every((off) => off < 1), `${rows}`);
 });
