@@ -227,6 +227,19 @@ that may use it.
    `{"gateway", "key", "name", "addresses", "certificate"}`. If you missed it, `moved` has the same.
 3. Go on there with the device ID and key you have. Accept only that certificate.
 
+### To a gateway of its own
+
+If the new device already runs a gateway, your client has to be paired with both. The old gateway makes
+all the connections, so this works even if the new one can't reach it.
+
+1. Ask the new gateway: `POST /v1/gateway/expect` `{"from"}`, with the old gateway's ID. You get
+   `{"to", "release", "ticket"}`. The ticket works once, for 10 minutes.
+2. Send all of step 1's answer to the old gateway: `POST /v1/gateway/out`. When it's done you get the same
+   as above.
+
+This replaces what the new gateway keeps. Other apps that were paired only with it have to pair again. If
+anything fails before the new gateway runs with everything, both go back to what they had.
+
 ## Terminals
 
 1. Open `GET /v1/terminals/{terminal}`. It streams `{"at", "bytes"}`, where `at` counts bytes from

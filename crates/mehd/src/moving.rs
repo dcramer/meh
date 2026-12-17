@@ -46,7 +46,7 @@ pub async fn start_again() {
     AGAIN.notified().await;
 }
 
-fn again_in(wait: Duration) {
+pub(crate) fn again_in(wait: Duration) {
     tokio::spawn(async move {
         tokio::time::sleep(wait).await;
         AGAIN.notify_one();
@@ -291,12 +291,16 @@ pub async fn hand_over(
         }
         return Err(error);
     }
+    pass_it_on(&gateway, &new).await;
+    Ok(new)
+}
+
+pub(crate) async fn pass_it_on(gateway: &Gateway, new: &Moved) {
     gateway.step_down(new.clone());
     let paired = new.paired(gateway.id());
     let _ = timeout(ASK, there_for_everybody(&paired, gateway.key())).await;
     gateway.point_to(new.clone());
     again_in(Duration::from_secs(2));
-    Ok(new)
 }
 
 pub async fn finish(home: &Home, key: &DeviceKey) -> io::Result<Config> {
@@ -312,7 +316,7 @@ pub async fn finish(home: &Home, key: &DeviceKey) -> io::Result<Config> {
     Config::load(home)
 }
 
-fn step_back(home: &Home) -> io::Result<()> {
+pub(crate) fn step_back(home: &Home) -> io::Result<()> {
     let mut config = Config::load(home)?;
     if let Role::Gateway { to, .. } = &mut config.role {
         *to = None;
@@ -320,8 +324,9 @@ fn step_back(home: &Home) -> io::Result<()> {
     config.save(home)
 }
 
-fn step_down(home: &Home, paired: Paired) -> io::Result<()> {
+pub(crate) fn step_down(home: &Home, paired: Paired) -> io::Result<()> {
     let mut config = Config::load(home)?;
+    config.calls_off.retain(|it| it.gateway != paired.gateway);
     if let Role::Gateway { listen, port, .. } = &config.role {
         config.role = Role::Worker {
             paired: Box::new(paired),
@@ -337,7 +342,7 @@ fn step_down(home: &Home, paired: Paired) -> io::Result<()> {
     Ok(())
 }
 
-async fn answers(to: &Paired, key: &DeviceKey) -> bool {
+pub(crate) async fn answers(to: &Paired, key: &DeviceKey) -> bool {
     let Ok(client) = Client::new(to.clone(), key.clone()) else {
         return false;
     };
@@ -384,7 +389,7 @@ pub fn forget(home: &Home, points: bool) {
     }
 }
 
-fn remove(path: &Path) {
+pub(crate) fn remove(path: &Path) {
     match std::fs::remove_file(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => {
             tracing::error!("exception.message" = %error, "couldn't remove {}", path.display());

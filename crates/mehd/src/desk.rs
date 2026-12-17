@@ -1152,6 +1152,9 @@ impl Desk {
                 Ok(json!(report))
             }
             WorkerCommand::CouldHost => Ok(json!(moving::could_host(self.home(), self.0.own)?)),
+            WorkerCommand::CanReach { addresses } => {
+                Ok(json!(meh_link::client::can_reach(&addresses).await))
+            }
             WorkerCommand::LookForUpdate => {
                 let version = self.0.updates.look_now().await?;
                 Ok(json!(version.map(|version| version.to_string())))

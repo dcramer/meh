@@ -2,7 +2,7 @@ use mehd::{
     cli::{self, Begin, Run},
     config::{self, Config},
     daemon::Daemon,
-    moving, service,
+    moving, moving_out, service,
     trial::Trial,
     update,
 };
@@ -73,7 +73,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 return Err(error.into());
             }
             tracing::error!("exception.message" = %error, "couldn't start");
-            if moving::give_up(&home).await {
+            if moving_out::give_up(&home) || moving::give_up(&home).await {
                 drop(telemetry);
                 return Err(update::start_over(&own).into());
             }

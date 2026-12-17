@@ -1,4 +1,7 @@
-use crate::migrate::{MigrateError, Step, migrate};
+use crate::{
+    migrate::{MigrateError, Step, migrate},
+    secrets::write_private,
+};
 use meh_link::{
     api::{AppInfo, Listed, WorkerInfo},
     pairing::Bytes,
@@ -101,6 +104,18 @@ impl Store {
         self.durable
             .execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
         let bytes = std::fs::read(&path).map_err(unreadable);
+        std::fs::remove_file(&path).map_err(unreadable)?;
+        bytes
+    }
+
+    pub fn copy_with(&self, beside: &Path, slot: &str, signed: &Signed) -> Result<Vec<u8>> {
+        let path = beside.join("gateway.with");
+        let unreadable = |error: std::io::Error| StoreError::Unreadable(error.to_string());
+        write_private(&path, &self.copy(beside)?).map_err(unreadable)?;
+        let copy = Self::open(&path)?;
+        copy.put_change(slot, signed)?;
+        let bytes = copy.copy(beside);
+        drop(copy);
         std::fs::remove_file(&path).map_err(unreadable)?;
         bytes
     }

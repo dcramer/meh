@@ -7,7 +7,7 @@ use crate::{
     door::{Door, Owner},
     gateway::{Gateway, http},
     install::{self, Installer},
-    link, moving, now_ms, processes, reporting,
+    link, moving, moving_out, now_ms, processes, reporting,
     store::Store,
     tools::Tools,
     trial::{self, Trial},
@@ -50,6 +50,7 @@ impl Daemon {
         std::fs::create_dir_all(&home.0)?;
         reporting::resume(&home);
         let key = DeviceKey::load_or_create(&home.0.join("device.key"))?;
+        moving_out::put_in_place(&home)?;
         let config = moving::finish(&home, &key).await?;
         let program = std::env::current_exe()?;
         let door = Door::new(&home.0.join("run"), program);
@@ -72,6 +73,9 @@ impl Daemon {
         } = &config.role
         {
             gateway.iter().for_each(|it| it.only(before.paired.gateway));
+        }
+        if let (Some(_), Some(gateway)) = (&config.taken, &gateway) {
+            gateway.let_nobody_in();
         }
         if let Role::Worker { hosted, .. } = &config.role {
             moving::forget(&home, hosted.is_some());
@@ -108,6 +112,7 @@ impl Daemon {
                 heed(notice.borrow_and_update().clone());
             }
         });
+        moving_out::call_off(&home, &key);
         match (&config.role, &gateway) {
             (
                 Role::Gateway {
@@ -121,7 +126,11 @@ impl Daemon {
                 tokio::spawn(link::stay_here(gateway.clone(), desk.clone()));
                 tokio::spawn(http::drop_silent(gateway.clone()));
                 let (hosting, before, its_home) = (gateway.clone(), from.clone(), home.clone());
+                let taken = config.taken.clone();
                 tokio::spawn(async move {
+                    if let Some(taken) = taken {
+                        moving_out::settle_in(&hosting, &taken).await;
+                    }
                     if let Some(before) = before
                         && !moving::settle_in(&hosting, &its_home, &before).await
                     {

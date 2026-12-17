@@ -1,5 +1,5 @@
 use super::{Gateway, GatewayError};
-use crate::moving;
+use crate::{moving, moving_out};
 use axum::{
     Json, Router,
     body::Bytes as Body,
@@ -15,10 +15,10 @@ use axum::{
 };
 use meh_link::{
     api::{
-        BlobReply, ChatGptStarted, FinishChatGpt, FinishSignIn, Linked, MoveGateway, Moved, News,
-        OLDEST_API, PairFinish, PairStart, Problem, Report, SetSecret, SignIn, SignInStarted,
-        StartChatGpt, StartSignIn, StartThread, TakeSecrets, ThreadCommand, WantCode,
-        WorkerCommand,
+        BlobReply, ChatGptStarted, Expect, Expected, FinishChatGpt, FinishSignIn, Linked,
+        MoveGateway, Moved, News, OLDEST_API, PairFinish, PairStart, Problem, Report, SetSecret,
+        Settle, SignIn, SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets,
+        ThreadCommand, WantCode, WorkerCommand,
     },
     client::{SYSTEM, USER_AGENT},
     pairing::PairError,
@@ -81,19 +81,18 @@ impl IntoResponse for GatewayError {
     }
 }
 
+fn bearer(parts: &Parts) -> Option<&str> {
+    let header = parts.headers.get(header::AUTHORIZATION)?;
+    header.to_str().ok()?.strip_prefix("Bearer ")
+}
+
 struct Caller(DeviceId);
 
 impl FromRequestParts<Gateway> for Caller {
     type Rejection = GatewayError;
 
     async fn from_request_parts(parts: &mut Parts, gateway: &Gateway) -> Result<Self> {
-        let header = parts
-            .headers
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok());
-        let token = header
-            .and_then(|v| v.strip_prefix("Bearer "))
-            .ok_or(GatewayError::SignedOut)?;
+        let token = bearer(parts).ok_or(GatewayError::SignedOut)?;
         let device = gateway.check(token)?;
         gateway.admits(device, parts.uri.path().starts_with("/link/"))?;
         Ok(Self(device))
@@ -132,6 +131,10 @@ pub fn router(gateway: Gateway) -> Router {
         )
         .route("/v1/connectors/{connector}/look", post(look_at_connector))
         .route("/v1/gateway", post(move_gateway))
+        .route("/v1/gateway/out", post(move_out))
+        .route("/v1/gateway/expect", post(expect))
+        .route("/v1/gateway/take", post(take_in))
+        .route("/v1/gateway/settle", post(settle))
         .route("/v1/chatgpt", post(begin_chatgpt))
         .route("/v1/chatgpt/finish", post(finish_chatgpt))
         .route("/v1/terminals/{terminal}", get(terminal))
@@ -294,6 +297,52 @@ async fn move_gateway(
     let moving = tokio::spawn(moving::hand_over(gateway, device, to));
     let moved = moving.await.map_err(io::Error::other)?;
     moved.map(Json)
+}
+
+async fn move_out(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Json(expected): Json<Expected>,
+) -> Result<Json<Moved>> {
+    let moving = tokio::spawn(moving_out::move_out(gateway, device, expected));
+    let moved = moving.await.map_err(io::Error::other)?;
+    moved.map(Json)
+}
+
+async fn expect(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Json(Expect { from }): Json<Expect>,
+) -> Result<Json<Expected>> {
+    gateway.expect(device, from).map(Json)
+}
+
+struct HasTicket;
+
+impl FromRequestParts<Gateway> for HasTicket {
+    type Rejection = GatewayError;
+
+    async fn from_request_parts(parts: &mut Parts, gateway: &Gateway) -> Result<Self> {
+        let ticket = bearer(parts).filter(|ticket| gateway.expects(ticket));
+        ticket.map(|_| Self).ok_or(GatewayError::SignedOut)
+    }
+}
+
+async fn take_in(
+    State(gateway): State<Gateway>,
+    _: HasTicket,
+    Json(take): Json<TakeIn>,
+) -> Result<Json<()>> {
+    let taking = tokio::task::spawn_blocking(move || moving_out::take_in(&gateway, &take));
+    taking.await.map_err(io::Error::other)?.map(Json)
+}
+
+async fn settle(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Json(Settle { stays }): Json<Settle>,
+) -> Result<Json<()>> {
+    moving_out::settle(&gateway, device, stays).map(Json)
 }
 
 async fn set_secret(

@@ -20,6 +20,7 @@ pub mod link;
 pub mod machine;
 pub mod migrate;
 pub mod moving;
+pub mod moving_out;
 pub mod names;
 pub mod npm;
 pub mod own_agents;

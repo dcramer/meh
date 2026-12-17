@@ -107,6 +107,31 @@ pub struct MoveGateway {
     pub to: DeviceId,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Expect {
+    pub from: DeviceId,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Expected {
+    pub to: Moved,
+    pub release: String,
+    pub ticket: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct TakeIn {
+    pub from: DeviceId,
+    pub name: String,
+    pub database: Bytes,
+    pub secrets: Lent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settle {
+    pub stays: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Index {
     pub state: State,
@@ -410,6 +435,9 @@ pub enum WorkerCommand {
         bytes: Bytes,
     },
     CouldHost,
+    CanReach {
+        addresses: Vec<String>,
+    },
     Terminal {
         terminal: String,
         action: TerminalAction,
@@ -504,6 +532,7 @@ impl WorkerCommand {
             | Self::LookForUpdate
             | Self::TakePart { .. }
             | Self::CouldHost
+            | Self::CanReach { .. }
             | Self::Usage { .. } => return None,
         })
     }

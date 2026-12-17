@@ -25,6 +25,20 @@ pub struct Config {
     pub name: String,
     #[serde(default)]
     pub role: Role,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken: Option<Taken>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calls_off: Vec<Paired>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Taken {
+    pub from: DeviceId,
+    pub name_before: String,
+    #[serde(default)]
+    pub started: bool,
+    #[serde(default)]
+    pub undo: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -101,6 +115,8 @@ impl Config {
                     device,
                     name: host_name(),
                     role: Role::default(),
+                    taken: None,
+                    calls_off: vec![],
                 };
                 config.save(home)?;
                 Ok(config)
@@ -150,6 +166,8 @@ impl Config {
 
     pub fn leave(&mut self, home: &Home) -> io::Result<()> {
         self.role = Role::Undecided;
+        self.taken = None;
+        self.calls_off.clear();
         self.save(home)?;
         moving::forget(home, false);
         Ok(())

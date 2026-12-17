@@ -1,7 +1,7 @@
 use crate::{
     api::{
         Challenge, DEFAULT_PORT, Moved, PairFinish, PairFinished, PairStart, PairStarted, Problem,
-        SignIn, Token, proof_of_key,
+        SignIn, TakeIn, Token, proof_of_key,
     },
     keys::{DeviceKey, PublicKey, Purpose},
     pairing::{Bytes, Code, Fingerprint, Introduction, Joining, PairError},
@@ -111,6 +111,20 @@ pub async fn can_reach(addresses: &[String]) -> bool {
         }
     }
     false
+}
+
+pub async fn hand_in(to: &Moved, ticket: &str, take: &TakeIn) -> Result<()> {
+    let expected = crate::shared::certificate(&to.certificate)
+        .ok_or_else(|| ClientError::Tls("the gateway's certificate is damaged".to_owned()))?;
+    let http = http(tls::pinned(expected).map_err(|e| ClientError::Tls(e.to_string()))?)?;
+    let address = to.addresses.first().ok_or(ClientError::Lost)?;
+    let (path, body) = ("/v1/gateway/take", serde_json::to_vec(take));
+    let request = http
+        .post(format!("https://{address}{path}"))
+        .bearer_auth(ticket)
+        .header("content-type", "application/json")
+        .body(body.expect("requests always serialize"));
+    read(send(request, &Method::POST, address, path).await?).await
 }
 
 fn http(tls: rustls::ClientConfig) -> Result<reqwest::Client> {

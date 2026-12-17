@@ -14,10 +14,11 @@ use crate::{
 use chatgpt::Session;
 use meh_link::{
     api::{
-        AppInfo, Ask, Challenge, ChatGptStarted, Commits, FinishChatGpt, Index, KnownProject, Lent,
-        Listed, Moved, NewCode, News, Order, PairFinish, PairFinished, PairStart, PairStarted,
-        Report, SignIn, StartChatGpt, StartThread, TerminalChunk, ThreadCommand, ThreadNews, Token,
-        What, Why, WorkerCommand, WorkerInfo, family, proof_of_key,
+        AppInfo, Ask, Challenge, ChatGptStarted, Commits, Expected, FinishChatGpt, Index,
+        KnownProject, Lent, Listed, Moved, NewCode, News, Order, PairFinish, PairFinished,
+        PairStart, PairStarted, Report, SignIn, StartChatGpt, StartThread, TerminalChunk,
+        ThreadCommand, ThreadNews, Token, What, Why, WorkerCommand, WorkerInfo, family,
+        proof_of_key,
     },
     keys::{DeviceKey, Purpose},
     pairing::{Attempt, Bytes, Code, DeviceKind, Introduction, Offer, PairError, Welcome},
@@ -43,6 +44,7 @@ use store::Store;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 const TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
+const TICKET_LIFE: Duration = Duration::from_secs(10 * 60);
 const CHALLENGE_LIFE: Duration = Duration::from_secs(60);
 const WORKER_SILENCE: Duration = Duration::from_secs(45);
 const ORDER_LIMIT: Duration = Duration::from_secs(15 * 60);
@@ -122,6 +124,7 @@ struct Core {
     chatgpts: HashMap<DeviceId, chatgpt::Attempt>,
     signing_in: HashMap<(DeviceId, ConnectorId), sign_in::Attempt>,
     moving: Moving,
+    expecting: Option<Expecting>,
     is_proven: bool,
     notice: Option<String>,
     next: u64,
@@ -138,8 +141,15 @@ impl Drop for OpenApp {
     }
 }
 
+struct Expecting {
+    from: DeviceId,
+    ticket: String,
+    until: Instant,
+}
+
 enum Moving {
     No,
+    Taking,
     From(DeviceId),
     To(String),
     Done(Box<Moved>),
@@ -178,6 +188,15 @@ impl Core {
     fn device_name(&self, id: DeviceId) -> String {
         let device = self.shared.state().devices.get(&id);
         device.map_or_else(|| "that device".to_owned(), |d| d.name.clone())
+    }
+
+    fn only_an_app(&self, id: DeviceId) -> Result<()> {
+        let device = self.shared.state().devices.get(&id);
+        if device.is_some_and(|device| device.kind == DeviceKind::App) {
+            return Ok(());
+        }
+        let why = "only an app can choose the gateway";
+        Err(GatewayError::Worker(why.into()))
     }
 
     fn send(
@@ -319,6 +338,7 @@ impl Gateway {
             chatgpts: HashMap::new(),
             signing_in: HashMap::new(),
             moving: Moving::No,
+            expecting: None,
             is_proven: false,
             notice: None,
             next: 0,
@@ -363,14 +383,7 @@ impl Gateway {
     pub fn may_move(&self, device: DeviceId, to: DeviceId) -> Result<(String, String)> {
         let core = self.core();
         let refuse = |why: String| Err(GatewayError::Worker(why));
-        let state = core.shared.state();
-        let is_app = |id| {
-            let device = state.devices.get(&id);
-            device.is_some_and(|device| device.kind == DeviceKind::App)
-        };
-        if !is_app(device) {
-            return refuse("only an app can choose the gateway".into());
-        }
+        core.only_an_app(device)?;
         let (own, name) = (core.device_name(self.0.own), core.device_name(to));
         if to == self.0.own {
             return refuse(format!("{own} is the gateway already"));
@@ -400,6 +413,122 @@ impl Gateway {
             ));
         }
         Ok((own, name))
+    }
+
+    pub fn may_move_out(&self, app: DeviceId) -> Result<String> {
+        let core = self.changing()?;
+        core.only_an_app(app)?;
+        let own = core.device_name(self.0.own);
+        let mut threads = core.index.threads.values();
+        if threads.any(|listed| listed.worker == self.0.own && listed.summary.running) {
+            return Err(GatewayError::Worker(format!(
+                "{own} is running a thread. Wait for it to finish, or stop it"
+            )));
+        }
+        Ok(own)
+    }
+
+    pub fn other_workers(&self) -> Vec<(DeviceId, String)> {
+        let core = self.core();
+        let others = core.links.keys().filter(|id| **id != self.0.own);
+        others.map(|id| (*id, core.device_name(*id))).collect()
+    }
+
+    pub fn expect(&self, app: DeviceId, from: DeviceId) -> Result<Expected> {
+        let mut core = self.changing()?;
+        core.only_an_app(app)?;
+        let own = core.shared.state().devices.get(&self.0.own);
+        let to = own.and_then(|own| {
+            let gateway = own.gateway.as_ref()?;
+            Some(Moved {
+                gateway: self.0.own,
+                key: self.0.key.public(),
+                name: own.name.clone(),
+                addresses: gateway.addresses.clone(),
+                certificate: gateway.certificate.clone(),
+            })
+        });
+        let to = to.ok_or_else(|| GatewayError::Worker("it hasn't started yet".into()))?;
+        let ticket = secret();
+        core.expecting = Some(Expecting {
+            from,
+            ticket: ticket.clone(),
+            until: Instant::now() + TICKET_LIFE,
+        });
+        self.audit(&mut core, app, "asked to take over another gateway", false);
+        Ok(Expected {
+            to,
+            release: Version::own().to_string(),
+            ticket,
+        })
+    }
+
+    pub fn expects(&self, ticket: &str) -> bool {
+        let core = self.core();
+        let expecting = core.expecting.as_ref();
+        expecting.is_some_and(|it| it.ticket == ticket && it.until > Instant::now())
+    }
+
+    pub fn wait_for(&self, from: DeviceId) -> Result<()> {
+        let mut core = self.changing()?;
+        let expected = core.expecting.take().filter(|it| it.from == from);
+        expected.ok_or(GatewayError::SignedOut)?;
+        core.moving = Moving::Taking;
+        Ok(())
+    }
+
+    pub fn let_nobody_in(&self) {
+        self.core().moving = Moving::Taking;
+    }
+
+    pub fn waits_for(&self, from: DeviceId) -> bool {
+        matches!(self.core().moving, Moving::From(it) if it == from)
+    }
+
+    pub fn is_linked(&self, worker: DeviceId) -> bool {
+        self.core().links.contains_key(&worker)
+    }
+
+    pub fn is_known_in(&self, folder: &Path) -> Result<()> {
+        let store = Store::open(&folder.join("gateway.db"))?;
+        let shared = Shared::load(self.0.own, store.changes()?)?;
+        let this = shared.state().devices.get(&self.0.own);
+        match this {
+            Some(this) if this.key == self.0.key.public() => Ok(()),
+            _ => Err(GatewayError::NotPaired),
+        }
+    }
+
+    pub fn all_it_keeps_for(&self, new: &Moved) -> Result<(String, Bytes, Lent)> {
+        let mut core = self.core();
+        let secrets = Lent(core.secrets.all());
+        let state = core.shared.state();
+        if let Some(known) = state.devices.get(&new.gateway) {
+            if known.key != new.key {
+                return Err(GatewayError::NotPaired);
+            }
+            let name = known.name.clone();
+            let database = core.store.copy(&self.0.folder)?;
+            return Ok((name, Bytes(database), secrets));
+        }
+        if core.shared.is_gone(new.gateway) {
+            return Err(Refused::Removed.into());
+        }
+        let mut device = Introduction {
+            id: new.gateway,
+            key: new.key,
+            name: new.name.clone(),
+            kind: DeviceKind::Computer,
+        };
+        if let Some(name) = another_name(state, &device) {
+            device.name = name;
+        }
+        let name = device.name.clone();
+        let op = Op::Device { device };
+        let slot = op.slot();
+        let signed = core.shared.sign(op, &self.0.key, now_ms());
+        let database = core.store.copy_with(&self.0.folder, &slot, &signed)?;
+        Ok((name, Bytes(database), secrets))
     }
 
     pub fn hold(&self, name: &str) -> Result<()> {
@@ -478,7 +607,7 @@ impl Gateway {
     fn stays(&self, moving: &Moving) -> Result<()> {
         match moving {
             Moving::No => Ok(()),
-            Moving::From(_) => Err(GatewayError::Moving(self.0.name.clone())),
+            Moving::Taking | Moving::From(_) => Err(GatewayError::Moving(self.0.name.clone())),
             Moving::To(name) => Err(GatewayError::Moving(name.clone())),
             Moving::Done(to) => Err(GatewayError::Moved(to.clone())),
         }
@@ -599,7 +728,11 @@ impl Gateway {
             .filter(|until| *until > Instant::now())
             .ok_or(GatewayError::SignedOut)?;
         let device = core.shared.state().devices.get(&sign_in.device);
-        let key = device.ok_or(GatewayError::NotPaired)?.key;
+        let key = match (device, &core.moving) {
+            (Some(device), _) => device.key,
+            (None, Moving::Taking) => return Err(GatewayError::Moving(self.0.name.clone())),
+            (None, _) => return Err(GatewayError::NotPaired),
+        };
         let proof = proof_of_key(self.0.own, &sign_in.challenge);
         key.verify(Purpose::SignIn, &proof, &sign_in.signature.0)
             .map_err(|_| GatewayError::NotPaired)?;
