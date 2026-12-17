@@ -102,6 +102,7 @@ impl Place {
             home: self.folder.clone(),
             cloud: self.account.as_ref().and_then(Cloud::of),
             as_it_is: self.as_it_is,
+            on_plan: self.account.as_ref().is_some_and(|its| !its.pays_per_use()),
             ..SignIn::default()
         }
     }
