@@ -898,7 +898,9 @@ impl Shell {
             _ => None,
         });
         let notice = notice.or_else(|| self.too_old_for_the_model(cx));
-        let joined = notice.is_none() && self.question(cx).is_some();
+        let has_a_queue = matches!(self.at, At::Thread(_))
+            && (self.page.as_ref()).is_some_and(|page| page.read(cx).has_a_queue());
+        let joined = notice.is_none() && (has_a_queue || self.question(cx).is_some());
         self.joined = joined;
         let number = self.number_typed(cx);
         if let Some(page) = &self.page {

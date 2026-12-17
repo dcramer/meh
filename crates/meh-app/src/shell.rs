@@ -763,7 +763,7 @@ impl Shell {
                     cx,
                 );
             }
-            Said::State { .. } => cx.notify(),
+            Said::State { .. } | Said::Queues { .. } => cx.notify(),
             Said::OpenPanel { name, detail } => self.open_from_page(name, detail, window, cx),
             Said::OpenLink { url } => self.open_link(url, window, cx),
             Said::DontResume => self.tell(thread, ThreadCommand::DontResume, cx),
@@ -790,6 +790,10 @@ impl Shell {
             }
             Said::RemoveMessage { message } => {
                 self.tell(thread, ThreadCommand::Remove { message: *message }, cx)
+            }
+            Said::MoveMessage { message, before } => {
+                let (message, before) = (*message, *before);
+                self.tell(thread, ThreadCommand::Move { message, before }, cx)
             }
             Said::StopAndSend => self.tell(thread, ThreadCommand::Interrupt, cx),
             Said::CancelWait { wait } => {

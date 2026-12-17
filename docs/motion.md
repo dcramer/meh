@@ -34,7 +34,7 @@ For the conversation page, run `npm run dev` in `web/conversation` and choose th
 | You opened it: a menu, a dialog | `ui::float` | `open` |
 | It goes away | `leave` | |
 | A value changes: a switch, a meter | `follow` | a CSS transition |
-| A list's order changes | `Places` | |
+| A list's order changes | `Places` | `slide` |
 | A thread needs you | `ui::live_mark`. Its other marks don't move | in the styles already |
 | Something finished | `pop` | |
 | Something needs you | `ripple` | in the styles already |
