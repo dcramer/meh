@@ -168,7 +168,7 @@ strong { font-weight: 600; color: var(--text); }
 .link:hover { text-decoration-color: currentColor; }
 
 .md { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.md p, .entry.line, .hint, .warning p { text-wrap: pretty; }
+.md p, .entry.line, .act, .hint, .warning p { text-wrap: pretty; }
 .md :is(h2, h3, h4, h5, h6) { margin: 8px 0 -6px; font-size: 15px; font-weight: 600; color: var(--text); text-wrap: balance; }
 .md :is(h2, h3) { margin: 14px 0 -4px; font-size: 18px; line-height: 24px; }
 .md :is(h5, h6) { margin-bottom: -8px; font-size: 13px; line-height: 20px; color: var(--quiet); }
@@ -202,7 +202,7 @@ th { font-weight: 600; color: var(--quiet); }
 .when > .copy { margin-right: -6px; padding: 0 6px; background: none; opacity: 1; }
 .codebox:hover > .copy, .copy:focus-visible { opacity: 1; }
 .copy:hover { color: var(--text); }
-@media (hover: none) { .codebox > .copy { position: static; display: block; margin: 6px 0 0 auto; opacity: 1; } }
+@media (hover: none) { .codebox > .copy { position: static; display: block; margin: 6px 0 0 auto; box-shadow: none; opacity: 1; } }
 
 .steps { list-style: none; display: flex; flex-direction: column; gap: 4px; }
 .steps .step-line { width: 100%; }

@@ -260,7 +260,7 @@ test("a step opens to the end of what it printed, and all of it is a click away"
   const lines = () => tab.run<string[]>("return document.querySelector('.output .code').textContent.split('\\n')");
   const some = await lines();
   assert.deepEqual([some[0], some.length, some.at(-1)], ["$ bun test", 21, `test/build.test.ts: Cannot find module "sharp"`]);
-  assert.equal(await tab.run("return document.querySelector('.output').parentElement.querySelector('.said').textContent"), "Ran bun test. It ended with exit code 1.");
+  assert.equal(await tab.run("return document.querySelector('.output').parentElement.querySelector('.said').textContent"), "Ran bun test. It ended with exit code\u00a01.");
   await tab.run(`${button("Show all 61 lines")}.click(); ${frame}`);
   assert.equal((await lines()).length, 62);
 });

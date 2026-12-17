@@ -170,9 +170,11 @@ export function isTrouble(step: Step): boolean {
   return step.status === "failed" && exitCode(step) === null;
 }
 
+export const withCode = (code: number) => `exit code\u00a0${code}`;
+
 function failure(step: Step): string {
   const code = exitCode(step);
-  return code === null ? "It failed." : `It ended with exit code ${code}.`;
+  return code === null ? "It failed." : `It ended with ${withCode(code)}.`;
 }
 
 function ending(steps: PlacedStep[]): Part[] {
@@ -183,7 +185,7 @@ function ending(steps: PlacedStep[]): Part[] {
   const tests = last && last.status !== "running" ? testResult(output(last)) : null;
   if (tests) return [` ${tests}`];
   if (steps.length === 1) return failed || codes.length ? [` ${failure(steps[0]!)}`] : cut ? [" It didn't finish."] : [];
-  const ended = codes.length > 1 ? `${codes.length} commands ended with an exit code.` : `1 command ended with exit code ${codes[0]}.`;
+  const ended = codes.length > 1 ? `${codes.length} commands ended with an exit code.` : `1 command ended with ${withCode(codes[0]!)}.`;
   return [codes.length ? ` ${ended}` : "", failed ? ` ${count(failed, "step")} failed.` : "", cut ? ` ${count(cut, "step")} didn't finish.` : ""];
 }
 

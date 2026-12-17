@@ -162,7 +162,7 @@ function drawDetails(step: PlacedStep, context: ViewContext): HTMLElement {
     : !text ? null
     : step.action === "edit" && /^@@ /m.test(text) ? diff(cut(text))
     : drawOutput("", text, step.id, context);
-  return el("div", { class: "output" }, ...files, shown, code !== null && words.testResult(text) && el("p", {}, `It ended with exit code ${code}.`), ...values);
+  return el("div", { class: "output" }, ...files, shown, code !== null && words.testResult(text) && el("p", {}, `It ended with ${words.withCode(code)}.`), ...values);
 }
 
 function drawOutput(command: string, text: string, id: string, { send, opened }: ViewContext): HTMLElement {
