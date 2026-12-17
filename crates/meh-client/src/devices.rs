@@ -6,6 +6,7 @@ use crate::{
 use meh_link::pairing::DeviceKind;
 use meh_link::{
     api::{AgentVersion, AppInfo, Index, NewVersion, OldAgent, WorkerInfo},
+    load::Load,
     release::{Version, name as version_name},
 };
 use meh_proto::id::DeviceId;
@@ -448,6 +449,14 @@ pub fn by_pc(index: &Index, devices: &[DeviceId]) -> Vec<Home> {
     homes
 }
 
+pub fn load_of_pc(index: &Index, systems: &[DeviceId]) -> Option<Load> {
+    let loads = || systems.iter().filter_map(|id| index.loads.get(id));
+    let disks = loads().map(|load| load.disk);
+    let disk = disks.min_by_key(|disk| disk.left_bytes)?;
+    let load = loads().next()?.clone();
+    Some(Load { disk, ..load })
+}
+
 pub fn without_its_pc(name: &str, pc: &str) -> String {
     let short = name.strip_suffix(&format!(" on {pc}"));
     short.unwrap_or(name).to_owned()
@@ -525,6 +534,7 @@ pub fn uses_github(index: &Index) -> bool {
 mod tests {
     use super::*;
     use meh_link::build::{Build, Running};
+    use meh_link::load::Room;
     use meh_link::shared::{Device, Project};
     use meh_proto::id::ProjectId;
 
@@ -844,6 +854,19 @@ mod tests {
         };
         assert_eq!(by_pc(&bench.index, &ids), [pc]);
         assert!(cut_off_by(&bench.index, first).is_empty());
+        assert_eq!(load_of_pc(&bench.index, &ids), None);
+        let load = |cpu_percent, left_bytes| Load {
+            cpu_percent,
+            disk: Room {
+                left_bytes,
+                all_bytes: 9,
+            },
+            ..Load::default()
+        };
+        bench.index.loads.insert(first, load(40, 7));
+        bench.index.loads.insert(second, load(41, 3));
+        let shared = load_of_pc(&bench.index, &ids);
+        assert_eq!(shared, Some(load(40, 3)), "one PC, and its fullest disk");
         assert_eq!(without_its_pc("Ubuntu on desk", "desk"), "Ubuntu");
         assert_eq!(without_its_pc("work", "desk"), "work");
     }

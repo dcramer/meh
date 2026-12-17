@@ -14,7 +14,7 @@ use crate::{
 use definitions::definitions;
 use meh_link::{
     api::{Ask as AskGateway, Listed, StartThread, ThreadCommand, family},
-    load::{Load, Short},
+    load::Load,
     place,
     shared::{State, Where},
 };
@@ -570,11 +570,8 @@ fn said(load: &Load) -> String {
         load.memory_in_all(),
         load.disk_left()
     );
-    let trouble = |short| match short {
-        Short::Disk => " Its disk is nearly full.".to_owned(),
-        short => format!(" {}.", load.trouble(short)),
-    };
-    room + &load.short_of().into_iter().map(trouble).collect::<String>()
+    let trouble = load.trouble().map(|words| format!(" {words}."));
+    room + &trouble.unwrap_or_default()
 }
 
 async fn nowhere(desk: &Desk, thread: ThreadId, on: &Where, wanted: &str, why: String) -> Problem {

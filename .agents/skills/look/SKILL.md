@@ -32,6 +32,8 @@ pictures. Do it before saying a change to a screen is done.
   alone, and its requests to the internet fail. It costs nothing, and needs no password or special
   rights. Its traces go to `sentry local` on this computer.
 - A web page never opens. `do` says which one would have.
+- The device shows how busy this computer really is. For another load, start it with `MEH_PRETEND_LOAD` set to a
+  `Load` from `crates/meh-link/src/load.rs`, as JSON.
 
 What you type decides what the pretend agents do:
 

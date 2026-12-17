@@ -4,14 +4,14 @@ const GB: u64 = 1_000_000_000;
 const GIB: u64 = 1 << 30;
 const LOW_DISK: u64 = 20 * GB;
 const BUSY_CPU: u8 = 90;
-const WAITING_PER_CORE: f32 = 1.5;
+const WAITING_PER_CORE: f64 = 1.5;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Load {
     pub cores: u32,
     pub cpu_percent: u8,
-    pub average: f32,
+    pub average: f64,
     pub memory: Room,
     pub disk: Room,
     pub most_turns: u32,
@@ -50,7 +50,7 @@ impl Load {
             Short::Disk => !self.disk.has_a_tenth_left() && self.disk.left_bytes < LOW_DISK,
             Short::Memory => !self.memory.has_a_tenth_left(),
             Short::Cpu => {
-                let most = self.cores as f32 * WAITING_PER_CORE;
+                let most = f64::from(self.cores) * WAITING_PER_CORE;
                 self.cpu_percent >= BUSY_CPU && self.average > most
             }
         }
@@ -61,12 +61,16 @@ impl Load {
         all.into_iter().filter(|it| self.is_short_of(*it)).collect()
     }
 
-    pub fn trouble(&self, what: Short) -> String {
-        match what {
-            Short::Disk => format!("{} of disk left", self.disk_left()),
-            Short::Memory => "Nearly out of memory".to_owned(),
-            Short::Cpu => "Its CPU can't keep up".to_owned(),
-        }
+    pub fn trouble(&self) -> Option<String> {
+        let words = |what| match what {
+            Short::Disk => "low disk",
+            Short::Memory => "low memory",
+            Short::Cpu => "CPU overloaded",
+        };
+        let short: Vec<_> = self.short_of().into_iter().map(words).collect();
+        let mut all = short.join(", ");
+        all.get_mut(..1)?.make_ascii_uppercase();
+        Some(all)
     }
 
     pub fn memory_left(&self) -> String {
@@ -158,7 +162,6 @@ mod tests {
         assert_eq!(disk(60, 1_000).short_of(), [], "a tenth isn't low there");
         assert_eq!(disk(9, 64).short_of(), [], "it's a small disk");
         assert_eq!(disk(5, 64).short_of(), [Short::Disk]);
-        assert_eq!(disk(9, 1_000).trouble(Short::Disk), "9 GB of disk left");
     }
 
     #[test]
@@ -171,6 +174,9 @@ mod tests {
             ..quiet()
         };
         assert_eq!(all.short_of(), [Short::Disk, Short::Memory, Short::Cpu]);
+        let words = "Low disk, low memory, CPU overloaded";
+        assert_eq!(all.trouble().as_deref(), Some(words));
+        assert_eq!(quiet().trouble(), None);
     }
 
     #[test]

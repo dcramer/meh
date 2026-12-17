@@ -1,5 +1,8 @@
 use crate::{desk::Desk, pc::is_wsl};
-use meh_link::load::{Load, Room};
+use meh_link::{
+    load::{Load, Room},
+    pretend,
+};
 use std::{
     collections::VecDeque,
     path::{Path, PathBuf},
@@ -23,6 +26,7 @@ pub async fn measure(desk: Desk) {
         });
         let (back, load) = measured.await.expect("measuring doesn't panic");
         meter = back;
+        let load = pretend::load().unwrap_or(load);
         desk.set_load(Load { most_turns, ..load });
     }
 }
@@ -59,7 +63,7 @@ impl Meter {
             self.busy.pop_front();
         }
         let busy = self.busy.iter().sum::<f32>() / self.busy.len() as f32;
-        let average = System::load_average().five as f32;
+        let average = System::load_average().five;
         Load {
             cores: self.system.cpus().len() as u32,
             cpu_percent: busy.round().clamp(0., 100.) as u8,
