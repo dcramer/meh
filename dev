@@ -144,6 +144,7 @@ if [ "$command" = package ]; then
   mkdir -p target/packages
   trap 'rm -f "target/packages/$name"' EXIT
   scripts/symbols.sh "$built" "target/packages/$name"
+  [ "$app" != mac ] || scripts/mac-sign.sh --identifier tools.meh.mehd "target/packages/$name"
   if [ "$app" = windows ]; then
     scripts/package.sh --windows "target/packages/$name" target/packages
   else

@@ -8,7 +8,7 @@ How to make a release is in the [README](../README.md#releasing).
 | | Runs on | Comes from |
 | --- | --- | --- |
 | **The app** | Windows, macOS, Linux | An installer |
-| **mehd** | macOS, Linux, WSL | The app, which carries one for its own computer, or the install command |
+| **mehd** | macOS, Linux, WSL | The app, which carries one for every kind of device, or the install command |
 
 A computer that only runs agents gets mehd and no app.
 
@@ -40,6 +40,12 @@ the Linux app and its menu entry.
   that, and on Windows nothing does until the installer is signed.
 - **Every macOS program is signed by the same Apple team,** also the mehd that updates download.
   macOS remembers what people allowed by that signature.
+- **The app carries every kind of mehd,** so nothing it sets up needs meh.tools. It sends mehd through SSH or
+  into WSL, or serves it to the command it shows, from [`installer.rs`](../crates/meh-client/src/installer.rs).
+  That command pins the app's key, so nobody else can answer it. An app you build yourself only has the kind
+  that its computer can build.
+- **mehd for macOS is signed where it's built,** before the apps pack it. Signing changes the file, and an
+  app's copy needs the checksum that's in `release.txt`.
 - **The installer gets what the app can't open without,** or says what's missing: WebView2 on Windows,
   libraries on Linux.
 - **Nothing holds the Windows app's folder open.** The app moves to the user's folder when it starts,

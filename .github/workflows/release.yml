@@ -52,6 +52,8 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    env:
+      SIGN: ${{ secrets.MAC_CERTIFICATE != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,6 +61,12 @@ jobs:
           fetch-depth: 0
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      - name: Get Apple's certificate ready
+        if: runner.os == 'macOS' && env.SIGN == 'true'
+        env:
+          CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+        run: scripts/mac-certificate.sh
       - name: Build it
         env:
           MEH_RELEASE_KEYS: ${{ vars.MEH_RELEASE_KEYS }}
@@ -74,6 +82,9 @@ jobs:
           cargo build --locked --release -p mehd --target "$TARGET"
           mkdir out
           scripts/symbols.sh "target/$TARGET/release/mehd" "out/$NAME"
+          case "$NAME" in
+            mehd-darwin-*) scripts/mac-sign.sh --identifier tools.meh.mehd "out/$NAME" ;;
+          esac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.name }}
@@ -108,8 +119,9 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ matrix.mehd }}
+          pattern: mehd-*
           path: mehds
+          merge-multiple: true
       - if: runner.os == 'Linux'
         run: scripts/bootstrap.sh --build
       - if: runner.os == 'macOS'
@@ -124,22 +136,7 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM: ${{ secrets.APPLE_TEAM }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-        run: |
-          # A keychain of its own, which goes away with this machine.
-          keychain="$RUNNER_TEMP/meh.keychain-db"
-          security create-keychain -p meh "$keychain"
-          security set-keychain-settings -lut 7200 "$keychain"
-          security unlock-keychain -p meh "$keychain"
-          security list-keychains -d user -s "$keychain"
-          echo "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
-          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$PASSWORD" -T /usr/bin/codesign
-          rm "$RUNNER_TEMP/certificate.p12"
-          security set-key-partition-list -S apple-tool:,apple: -s -k meh "$keychain" > /dev/null
-          xcrun notarytool store-credentials meh --keychain "$keychain" \
-            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM" --password "$APPLE_PASSWORD"
-          identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(.*\)"/\1/p' | head -n 1)
-          echo "MAC_IDENTITY=$identity" >> "$GITHUB_ENV"
-          echo "MAC_NOTARY=--keychain-profile meh --keychain $keychain" >> "$GITHUB_ENV"
+        run: scripts/mac-certificate.sh
       - name: Build it and pack it
         env:
           MEHD: ${{ matrix.mehd }}
@@ -148,7 +145,7 @@ jobs:
           MEH_SENTRY_DSN: ${{ vars.MEH_SENTRY_DSN }}
         run: |
           [ -n "$MEH_RELEASE_KEYS" ] || unset MEH_RELEASE_KEYS
-          chmod +x "mehds/$MEHD"
+          chmod +x mehds/*
           scripts/package.sh ${FOR:+"$FOR"} "mehds/$MEHD" out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -195,7 +192,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: mehd-linux-*
+          pattern: mehd-*
           path: built
           merge-multiple: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
