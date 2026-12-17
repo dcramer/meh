@@ -1,6 +1,7 @@
 use crate::{
     desk::{Desk, Session},
     gateway::Gateway,
+    passage::Way,
     update::Updates,
 };
 use meh_link::{
@@ -31,6 +32,7 @@ async fn follow_orders(session: &Session, mut orders: mpsc::UnboundedReceiver<Or
 }
 
 pub async fn stay_here(gateway: Gateway, desk: Desk) {
+    desk.reach_through(Way::Here(gateway.clone()));
     loop {
         let (link, orders) = gateway.link(gateway.id());
         let (session, mut reports) = desk.open();
@@ -61,6 +63,7 @@ pub async fn stay_linked(
     updates: Updates,
     found: impl Fn(Vec<String>) + Sync,
 ) -> Moved {
+    desk.reach_through(Way::There(client.clone()));
     let mut wait = Duration::from_secs(1);
     let mut last_error = String::new();
     loop {

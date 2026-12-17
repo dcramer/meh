@@ -1,11 +1,12 @@
 use crate::{
     desk::Desk,
     log_error,
+    passage::{Passage, Way},
     words::say,
     worker::WorkerError,
-    worktree::{self, Worktree},
+    worktree::{self, Toward, Worktree},
 };
-use meh_link::api::{Ask, Hidden, Report, Why};
+use meh_link::api::{Ask, Report, Why};
 use meh_proto::{
     event::{Awaited, Checks, EventKind},
     id::ThreadId,
@@ -13,7 +14,7 @@ use meh_proto::{
     pr::{NewPr, PrChange, PrDetail, PrId, github_repository},
     thread::Summary,
 };
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 
 const RECENT: Duration = Duration::from_secs(60);
 
@@ -41,13 +42,26 @@ impl Desk {
             .flatten()
     }
 
-    pub async fn github_token(&self) -> Option<Hidden> {
-        self.ask_for(Ask::GitHubToken).await.unwrap_or_default()
+    pub fn reach_through(&self, way: Way) {
+        *self.0.way.lock().unwrap() = Some(way);
+    }
+
+    pub(super) async fn passage(&self, folder: &Path, toward: Toward) -> Option<Passage> {
+        let way = self.0.way.lock().unwrap().clone()?;
+        let folder = folder.to_owned();
+        let find = move || worktree::on_github(&folder, &toward);
+        let remote = meh_telemetry::blocking(find).await.ok().flatten()?;
+        if !way.carries(&remote.repository).await {
+            return None;
+        }
+        let passage = Passage::open(way, remote).await;
+        log_error("couldn't open a way to GitHub", passage)
     }
 
     async fn push(&self, tree: &Worktree) -> Result<(), String> {
-        let (tree, token) = (tree.clone(), self.github_token().await);
-        meh_telemetry::blocking(move || worktree::push(&tree, token.as_ref()))
+        let passage = self.passage(&tree.path, Toward::Pushing).await;
+        let tree = tree.clone();
+        meh_telemetry::blocking(move || worktree::push(&tree, passage.as_ref()))
             .await
             .map_err(say)?
             .map_err(say)

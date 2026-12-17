@@ -3,7 +3,7 @@ use crate::{
     log_error,
     words::say,
     worker::WorkerError,
-    worktree,
+    worktree::{self, Toward},
 };
 use meh_link::api::{Ask, Commits, Finished, Listed, Report, Threads, family};
 use meh_proto::{
@@ -99,8 +99,8 @@ impl Desk {
             commits.branch.trim_start_matches("meh/")
         );
         let to = name.clone();
-        let token = self.github_token().await;
-        let receive = move || worktree::receive(&repo, &commits, Some(&to), token.as_ref());
+        let passage = self.passage(&repo, Toward::Fetching).await;
+        let receive = move || worktree::receive(&repo, &commits, Some(&to), passage.as_ref());
         meh_telemetry::blocking(receive)
             .await
             .map_err(say)?

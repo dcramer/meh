@@ -16,6 +16,7 @@ use crate::{
     home::{Home, home_folder},
     log_error, machine, moving, now_ms,
     panels::{self, preview},
+    passage::Way,
     pc,
     processes::Environment,
     proxy::{self, Proxy},
@@ -27,7 +28,7 @@ use crate::{
     update::Updates,
     words::say,
     worker::{NewThread, Update, Worker, WorkerError},
-    worktree,
+    worktree::{self, Toward},
 };
 use accounts::Place;
 use clones::Spot;
@@ -88,6 +89,7 @@ struct Inner {
     heard_prs: tokio::sync::Mutex<HashMap<ThreadId, u64>>,
     agents: Notify,
     cloning: tokio::sync::Mutex<()>,
+    way: Mutex<Option<Way>>,
 }
 
 #[derive(Default)]
@@ -235,6 +237,7 @@ impl Desk {
             heard_prs: tokio::sync::Mutex::default(),
             agents: Notify::new(),
             cloning: tokio::sync::Mutex::default(),
+            way: Mutex::default(),
         };
         let desk = Self(Arc::new(inner));
         desk.show_branches();
@@ -559,12 +562,14 @@ impl Desk {
         }
         let folder = chosen.unwrap_or_else(|| self.0.home.repositories());
         let own_name = clones::repository_name(&remote, name);
-        let token = self.github_token().await;
+        let passage = self
+            .passage(&home_folder(), Toward::Url(remote.clone()))
+            .await;
         let cloned = meh_telemetry::blocking(move || {
             let spot = clones::spot(&folder, &own_name, &remote);
             match spot.ok_or("every name for it is taken")? {
                 Spot::Here(path) => Ok(path),
-                Spot::Free(path) => match worktree::clone(&remote, &path, token.as_ref()) {
+                Spot::Free(path) => match worktree::clone(&remote, &path, passage.as_ref()) {
                     Ok(()) => Ok(path),
                     Err(error) => Err(format!("{error}. Does this device have access to it?")),
                 },
@@ -656,8 +661,8 @@ impl Desk {
             (Some(Ok(parent)), _) => parent.worktree.branch,
             (Some(Err(_)), Some(commits)) => {
                 let commit = commits.commit.clone();
-                let token = self.github_token().await;
-                let receive = move || worktree::receive(&at, &commits, None, token.as_ref());
+                let passage = self.passage(&at, Toward::Fetching).await;
+                let receive = move || worktree::receive(&at, &commits, None, passage.as_ref());
                 meh_telemetry::blocking(receive)
                     .await
                     .map_err(say)?
@@ -666,8 +671,8 @@ impl Desk {
             }
             (Some(Err(error)), None) => return Err(say(error)),
             (None, _) => {
-                let token = self.github_token().await;
-                meh_telemetry::blocking(move || worktree::start_point(&at, token.as_ref()))
+                let passage = self.passage(&at, Toward::Fetching).await;
+                meh_telemetry::blocking(move || worktree::start_point(&at, passage.as_ref()))
                     .await
                     .map_err(say)?
                     .map_err(say)?

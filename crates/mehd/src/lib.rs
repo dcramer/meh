@@ -19,6 +19,7 @@ pub mod moving;
 mod names;
 mod panels;
 mod panics;
+mod passage;
 mod pc;
 pub mod ports;
 pub mod problem;

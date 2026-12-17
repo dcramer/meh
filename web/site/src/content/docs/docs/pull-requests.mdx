@@ -83,9 +83,14 @@ you archive it.
   when it looks. See [If an agent is tricked](/docs/security/#if-an-agent-is-tricked).
 - **The main branch isn't locked.** An agent is told when it may push there, but nothing stops it. For a lock,
   protect the branch on GitHub.
-- **Only the gateway has your GitHub sign-in.** GitHub gives it a token that lasts 8 hours, and it gets new ones. It
-  lends a worker that token for each push, clone or fetch. The worker doesn't save it, but a
-  [tricked agent](/docs/security/#if-an-agent-is-tricked) there could catch it in that moment.
+- **Only the gateway has your GitHub sign-in.** GitHub gives it a token that lasts 8 hours, and it gets new ones. No
+  worker gets the token. When meh pushes, clones or fetches, git goes through the gateway, which adds it.
+- **The gateway only passes on what a worker needs:** the repositories of projects it may run, and pushes to its own
+  threads' branches. `meh audit` lists those pushes. That stops a script in a repository, but not someone who took the
+  [worker's own key](/docs/security/#if-an-agent-is-tricked). They can still push through the gateway, until you remove
+  that worker.
+- **Anything else uses the worker's own git sign-in,** if it has one. That's when an agent runs `git push` itself, when
+  you aren't signed in to GitHub here, and for repositories that aren't on GitHub.
 - **GitHub's answer goes to your own computer,** never to a server of ours. Paste that last page's address only into meh.
 - **meh's name on GitHub's page doesn't prove it's meh.** Anyone can copy what identifies an open-source app. Say yes
   only when you just chose **Sign in** yourself.

@@ -160,6 +160,8 @@ pub struct GitHub(Arc<Inner>);
 
 struct Inner {
     http: reqwest::Client,
+    git: reqwest::Client,
+    renamed: Mutex<BTreeMap<String, String>>,
     places: Places,
     token: Mutex<Option<Hidden>>,
     points: Mutex<Option<Points>>,
@@ -183,7 +185,13 @@ impl GitHub {
         let http = meh_link::tls::internet()
             .timeout(Duration::from_secs(30))
             .user_agent("meh");
+        let git = meh_link::tls::internet()
+            .connect_timeout(Duration::from_secs(10))
+            .tcp_keepalive(Duration::from_secs(15))
+            .redirect(reqwest::redirect::Policy::none());
         Self(Arc::new(Inner {
+            git: git.build().expect("the client's settings are fixed"),
+            renamed: Mutex::default(),
             http: http.build().expect("the client's settings are fixed"),
             places,
             token: Mutex::default(),
@@ -192,7 +200,26 @@ impl GitHub {
     }
 
     pub fn is_broken(&self) -> bool {
-        self.0.token.is_poisoned() || self.0.points.is_poisoned()
+        self.0.token.is_poisoned() || self.0.points.is_poisoned() || self.0.renamed.is_poisoned()
+    }
+
+    pub fn git_client(&self) -> &reqwest::Client {
+        &self.0.git
+    }
+
+    pub fn site(&self) -> &str {
+        &self.0.places.site
+    }
+
+    pub fn now_called(&self, repository: &str) -> String {
+        let renamed = self.0.renamed.lock().unwrap();
+        let now = renamed.get(repository).cloned();
+        now.unwrap_or_else(|| repository.to_owned())
+    }
+
+    pub fn is_now_called(&self, before: &str, now: &str) {
+        let mut renamed = self.0.renamed.lock().unwrap();
+        renamed.insert(before.to_owned(), now.to_owned());
     }
 
     pub fn use_token(&self, token: Option<Hidden>) {
