@@ -6,7 +6,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{collections::BTreeMap, io, path::Path, time::Duration};
 use tokio::io::AsyncWriteExt;
 
-pub use meh_version::{VERSION, Version, name, name_and_commit};
+pub use meh_version::{VERSION, Version, name, name_and_commit, title};
 
 pub const KEYS: Option<&str> = option_env!("MEH_RELEASE_KEYS");
 const RELEASES: &str = "https://meh.tools/releases";

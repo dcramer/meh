@@ -63,11 +63,19 @@ If nobody opens a terminal on a device, let meh keep the agent current there: on
 
 ## By hand
 
-**Settings > Devices** has every version, and what an update is waiting for. Turn off **Update
-automatically** there to decide each time, or use [`meh update`](/docs/command/#running-a-device).
+In **Settings > Devices**, a device shows an icon when there's something to say. Hover over it for the words:
 
-- **A device that can't reach meh.tools** can take the mehd that came with your app: **Update from this
-  app**. If several need it, **Update all** does the gateway first, then the others.
+| | |
+| --- | --- |
+| **An arrow** | There's an update. Click to start it |
+| **A clock** | It starts by itself, once nothing is running. Click to start it now |
+| **Turning arrows** | It's updating |
+
+The versions are on each device's own page. Turn off **Update automatically** to decide each time, or use
+[`meh update`](/docs/command/#running-a-device).
+
+- **A device that can't reach meh.tools** can take the mehd that came with your app. It has the same arrow. If
+  several need it, **Update all** does the gateway first, then the others.
 - **A closed network** can have a mirror. Put its address in `MEH_RELEASES`, for the app and for mehd's service: on
   Linux with `systemctl --user edit mehd`. Agents still come from their makers.
 - **A build of your own** never updates by itself.
