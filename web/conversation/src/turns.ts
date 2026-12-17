@@ -1,5 +1,5 @@
 import { type Item, type ItemOf, type Placed, type PlacedStep, type Turn, isPicture, isRunning, standsAlone } from "./items.ts";
-import type { Block, Event, Id, Live, PullRequest, Step, Wait } from "./proto.ts";
+import type { BackgroundTask, Block, Event, Id, Live, PullRequest, Step, Wait } from "./proto.ts";
 
 export interface Queued {
   id: Id;
@@ -25,6 +25,7 @@ export class Turns {
   readonly all: Turn[] = [];
   readonly queue: Queued[] = [];
   readonly waits: Wait[] = [];
+  background: BackgroundTask[] = [];
   asideRev = 0;
   news = 0;
   #changed = new Set<Turn>();
@@ -120,6 +121,10 @@ export class Turns {
         break;
       case "waiting":
         this.waits.push({ id: event.id, for: event.for, text: event.text, until_ms: event.until_ms });
+        this.asideRev++;
+        break;
+      case "background":
+        this.background = event.tasks;
         this.asideRev++;
         break;
       case "wait_over":

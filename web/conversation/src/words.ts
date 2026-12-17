@@ -317,6 +317,8 @@ export function stateLine(summary: Summary, times: { created: number | null; sta
   if (summary.question && summary.waiting_since_ms !== null) return `Waiting for you since ${clockOn(summary.waiting_since_ms, now)}.`;
   if (summary.sign_in) return "Waiting for you to sign in.";
   if (summary.running) return times.started === null ? "Running." : `Running for ${duration(now - times.started)}.`;
+  const background = summary.background?.length ?? 0;
+  if (background) return background === 1 ? "Running something in the background." : `Running ${background} things in the background.`;
   if (summary.paused_until_ms !== null) {
     return summary.auto_resume ? `Paused until ${clockOn(summary.paused_until_ms, now)}.` : "Paused.";
   }

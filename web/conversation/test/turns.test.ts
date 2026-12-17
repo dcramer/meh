@@ -281,6 +281,14 @@ test("what it waits for is known between turns, and a wait that's over starts it
   assert.equal(turns.all[1]!.sinceLastMs, 2 * MINUTE);
 });
 
+test("what runs in the background is known after the turn ends, and isn't part of it", () => {
+  const tasks = (...subjects: string[]): EventKind => ({ kind: "background", tasks: subjects.map((subject) => ({ id: subject, subject })) });
+  const turns = turnsOf(you("a"), started, tasks("Run the tests"), said("m"), finished);
+  assert.deepEqual(turns.background.map((task) => task.subject), ["Run the tests"]);
+  assert.deepEqual(is(shown(turns.last!)), ["message", "said"]);
+  assert.deepEqual(turnsOf(you("a"), started, tasks("Run the tests"), finished, tasks()).background, []);
+});
+
 test("a turn that a wait started may end without a word, and only its line is left", () => {
   const over: EventKind = { kind: "wait_over", id: "w", end: "happened", note: "The checks passed." };
   const ends = (...kinds: EventKind[]) => {

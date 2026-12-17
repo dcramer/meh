@@ -267,6 +267,14 @@ test("what you were writing isn't lost when the agent takes the message first", 
   assert.equal(await tab.run("return document.querySelector('.tray').hidden"), true);
 });
 
+test("what still runs in the background is shown under the conversation until it ends", async () => {
+  const { tab, scene } = await host.open("background");
+  const below = () => tab.run<string>("const b = document.querySelector('[aria-label=\"Running in the background\"]'); return b.hidden ? '' : b.innerText");
+  assert.equal(await below(), "In the background: Run the whole test suite");
+  await teller(tab, scene)({ kind: "background", tasks: [] });
+  assert.equal(await below(), "");
+});
+
 test("what it waits for can be cancelled", async () => {
   const { tab, scene } = await host.open("waiting");
   assert.match(await tab.run("return document.querySelector('.waits').innerText"), /^Waiting for checks on #482, until \d\d:\d\d( tomorrow)?\. Cancel$/);

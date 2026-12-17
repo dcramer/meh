@@ -49,6 +49,11 @@ export interface PlanItem {
   status: "pending" | "doing" | "done";
 }
 
+export interface BackgroundTask {
+  id: string;
+  subject: string;
+}
+
 export interface Wait {
   id: Id;
   for: { what: "threads"; threads: Id[] } | { what: "checks" | "review" | "time" | "unknown" };
@@ -79,6 +84,7 @@ export type EventKind =
   | ({ kind: "waiting" } & Wait)
   | { kind: "wait_over"; id: Id; end: "happened" | "too_late" | "cancelled"; note: string }
   | ({ kind: "step" } & Step)
+  | { kind: "background"; tasks: BackgroundTask[] }
   | { kind: "shown"; content: Block[]; by: string }
   | { kind: "note"; text: string }
   | { kind: "asked"; id: Id; question: string; choices: string[]; pick: number | null }
@@ -123,4 +129,5 @@ export interface Summary {
   usage: Usage;
   last_active_ms: number;
   sign_in?: string;
+  background?: BackgroundTask[];
 }
