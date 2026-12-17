@@ -1725,6 +1725,7 @@ impl Gateway {
             ThreadCommand::Send { .. } => "sent a message to",
             ThreadCommand::Edit { .. } => "changed a queued message in",
             ThreadCommand::Remove { .. } => "removed a queued message from",
+            ThreadCommand::Move { .. } => "moved a queued message in",
             ThreadCommand::CancelWait { .. } => "cancelled a wait in",
             ThreadCommand::StopTask { .. } => "stopped something in the background of",
             ThreadCommand::Interrupt => "interrupted",

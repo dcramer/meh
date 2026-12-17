@@ -228,8 +228,12 @@ async fn join_as_computer(
     };
     let address = address.or(tried).ok_or_else(which_gateway)?;
     if matches!(config.role, Role::Worker { .. }) {
-        if !client::can_reach(&[client::read_address(&address)]).await {
-            return Err(cant_reach(&[client::read_address(&address)]));
+        let at = client::read_address(&address);
+        if !client::can_reach(std::slice::from_ref(&at)).await {
+            return Err(cant_reach(&[at]));
+        }
+        if config.still_belongs_at(home, &at).await? {
+            return bring_back(home, &config, out).await;
         }
         leave_to_join(home, &mut config, leave).await?;
     }
@@ -237,6 +241,17 @@ async fn join_as_computer(
     start_service(home, out)?;
     let gateway = config.belongs_to().unwrap_or_default();
     out.say(format!("Joined {gateway} as {}", config.name));
+    out.data(&json!({"gateway": gateway, "name": config.name, "device": config.device}));
+    Ok(())
+}
+
+async fn bring_back(home: &Home, config: &Config, out: Out) -> Result<()> {
+    let status = owner(home, "status", Value::Null).await;
+    if !status.is_ok_and(|status| status["linked"] == true) {
+        start_service(home, out)?;
+    }
+    let gateway = config.belongs_to().unwrap_or_default();
+    out.say(format!("{} still belongs to {gateway}", config.name));
     out.data(&json!({"gateway": gateway, "name": config.name, "device": config.device}));
     Ok(())
 }

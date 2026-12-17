@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { type Tab, sleep } from "./chrome.ts";
-import { card } from "../../dev/scenes.ts";
+import { type Scene, card } from "../../dev/scenes.ts";
 import { start } from "./host.ts";
 
 const folder = process.argv[2] ?? "dist/shots";
@@ -15,6 +15,11 @@ const checks = ["licenses  1.3 s", "format  1.4 s", "conversation  1.4 s", "clip
 const tests = { live: "background", task: "b1", command: "./dev test --staged", output: `${checks.join("\n")}\n`, last_output_ms: Date.now() - 7 * 60_000 };
 
 const pull = (change: Partial<typeof card>) => `meh.pullRequest(THREAD, ${JSON.stringify({ ...card, ...change })})`;
+
+const taken = ({ events, summary }: Scene) => {
+  const seq = events.length + 1;
+  return `${JSON.stringify({ seq, at_ms: Date.now(), kind: "delivered", messages: ["q1", "q2", "q3"] })}, ${JSON.stringify({ ...summary, seq })}`;
+};
 
 const SHOTS: { name: string; scene: string; height: number; do?: string; inset?: number; joined?: boolean }[] = [
   { name: "running", scene: "running", height: 760, do: `meh.live({ live: "thinking" })` },
@@ -34,8 +39,11 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "question-much", scene: "asksMuch", height: 760, inset: 96, joined: true },
   { name: "answered", scene: "answered", height: 900, inset: 96 },
   { name: "failure", scene: "failure", height: 560 },
-  { name: "queue", scene: "queue", height: 900, inset: 96 },
-  { name: "editing", scene: "queue", height: 900, inset: 96, do: `[...document.querySelectorAll(".tray button")].find((b) => b.textContent === "Edit").click()` },
+  { name: "queue", scene: "queue", height: 900, inset: 96, joined: true },
+  { name: "editing", scene: "queue", height: 900, inset: 96, joined: true, do: `[...document.querySelectorAll(".tray button")].find((b) => b.title === "Edit").click()` },
+  { name: "editing-picture", scene: "queue", height: 900, inset: 96, joined: true, do: `[...document.querySelectorAll(".tray button")].findLast((b) => b.title === "Edit").click()` },
+  { name: "queue-apart", scene: "queue", height: 900, inset: 130 },
+  { name: "taken", scene: "queue", height: 900, inset: 96, joined: true, do: `document.querySelector(".tray [title=Edit]").click(); meh.append(TAKEN, SUMMARY)` },
   { name: "waiting", scene: "waiting", height: 760 },
   { name: "background", scene: "background", height: 560 },
   { name: "background-open", scene: "background", height: 560, do: `meh.live(${JSON.stringify(tests)}); document.querySelector(".background .steps button").click()` },
@@ -64,7 +72,7 @@ try {
       const { tab, scene: open } = await host.open(scene, { theme, height: width === 360 ? Math.round(height * 1.15) : height, width });
       if (inset) await tab.run(`meh.inset(${inset}, ${joined})`);
       await sleep(400);
-      if (act) await tab.run(act.replace("THREAD", JSON.stringify(open.thread)));
+      if (act) await tab.run(act.replace("THREAD", JSON.stringify(open.thread)).replace("TAKEN, SUMMARY", taken(open)));
       await sleep(900);
       await shoot(tab, `${name}-${theme}-${width}`);
       await tab.close();

@@ -444,6 +444,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
         let mut rows = vec![];
+        if !info.online {
+            let row = match self.hub.read(cx).place_here(id) {
+                Some(_) => {
+                    Row::new("It's on this computer").detail("This puts mehd back if it's gone.")
+                }
+                None => Row::new("Check that it's on")
+                    .detail("Setting it up again keeps the threads that are still on it."),
+            };
+            rows.push(row.control(self.way_back(id, cx)).render(cx));
+        }
         for problem in info.problems.iter().filter(|_| info.online) {
             rows.push(failed(capital(problem), cx).render(cx));
         }

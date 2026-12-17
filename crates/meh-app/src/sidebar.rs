@@ -243,7 +243,15 @@ impl Shell {
             .h(px(48.))
             .pl(room_for_lights(window, px(17.)))
             .pr(px(8.))
-            .child(div().flex_1().child(wordmark()))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .items_center()
+                    .gap(px(7.))
+                    .child(ui::icon("meh-face").size(px(18.)).text_color(look(cx).text))
+                    .child(wordmark()),
+            )
             .child(
                 ui::icon_button("jump", "search", jump, &self.holes, cx)
                     .on_click(cx.listener(|shell, _, window, cx| shell.show_jump(window, cx))),

@@ -87,6 +87,7 @@ export type EventKind =
   | { kind: "delivered"; messages: Id[]; answers?: Id[] }
   | { kind: "message_edited"; id: Id; content: Block[] }
   | { kind: "message_removed"; id: Id }
+  | { kind: "message_moved"; id: Id; before?: Id | null }
   | { kind: "turn_started" }
   | { kind: "agent_message"; id: Id; content: Block[] }
   | { kind: "replied"; id: Id; content: Block[] }

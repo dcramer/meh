@@ -1,8 +1,10 @@
-import { el, patch } from "./dom.ts";
+import { el, icon, iconButton, name, patch } from "./dom.ts";
 import { type Send, drawSaid } from "./markdown-view.ts";
+import { slide } from "./motion.ts";
 import type { Block, Id } from "./proto.ts";
 import { count } from "./time.ts";
-import type { Queued } from "./turns.ts";
+import { Drag } from "./tray/drag.ts";
+import { type Move, type Queued, moved } from "./turns.ts";
 import { asks } from "./words.ts";
 
 const TRY_AGAIN_MS = 10_000;
@@ -11,26 +13,30 @@ export class Tray {
   readonly el: HTMLElement;
   #send: Send;
   #rows = new Map<Id, TrayRow>();
-  #title = el("p");
+  #queue: readonly Queued[] = [];
+  #moves: Move[] = [];
   #list = el("ul");
-  #head: HTMLElement;
-  #now: HTMLButtonElement;
+  #isStopping = false;
+  #isRunning = false;
+  #drag: Drag;
   #changed: () => void;
+  #shown: (on: boolean) => void;
 
-  constructor(send: Send, changed: () => void) {
+  constructor(send: Send, changed: () => void, shown: (on: boolean) => void) {
     this.#send = send;
     this.#changed = changed;
-    this.#now = el("button", { class: "link", onclick: () => this.#stop() }, "Stop and send");
-    this.#head = el("div", { class: "tray-head" }, this.#title);
-    this.el = el("section", { class: "tray", label: "Waiting to be sent", hidden: true }, this.#head, this.#list);
+    this.#shown = shown;
+    this.#drag = new Drag(this.#list, (node) => this.#sortable.some((row) => row.el === node && !row.isEditing), (node, next) => this.#drop(node, next), changed);
+    this.el = el("section", { class: "tray", label: "Waiting to be sent", hidden: true }, this.#list);
   }
 
-  get isEditing(): boolean {
-    return this.#edited !== undefined;
+  get isBusy(): boolean {
+    return this.#drag.isOn || this.#edited !== undefined;
   }
 
-  cancelEdit() {
-    this.#edited?.cancel();
+  cancel() {
+    if (this.#drag.isOn) this.#drag.cancel();
+    else this.#edited?.cancel();
   }
 
   get #edited(): TrayRow | undefined {
@@ -38,7 +44,15 @@ export class Tray {
     return rows.find((row) => row.el.contains(document.activeElement)) ?? rows.at(-1);
   }
 
+  get #sortable(): TrayRow[] {
+    const rows = [...this.#list.children].flatMap((node) => [...this.#rows.values()].filter((row) => row.el === node && row.canMove));
+    return rows.length > 1 ? rows : [];
+  }
+
   update(queue: readonly Queued[], agent: string, running: boolean, paused: boolean) {
+    const isSame = queue.length === this.#queue.length && queue.every(({ id, seq }, i) => id === this.#queue[i]!.id && seq === this.#queue[i]!.seq);
+    if (!isSame) this.#drag.cancel();
+    this.#queue = queue.map((message) => ({ ...message }));
     const ids = new Set(queue.map((message) => message.id));
     for (const [id, row] of this.#rows) {
       if (ids.has(id) || row.taken()) continue;
@@ -46,78 +60,171 @@ export class Tray {
       this.#rows.delete(id);
     }
     for (const message of queue) {
-      let row = this.#rows.get(message.id);
+      const { id } = message;
+      let row = this.#rows.get(id);
       if (!row) {
-        const { id } = message;
         const gone = () => {
           this.#rows.get(id)?.el.remove();
           this.#rows.delete(id);
-          this.el.hidden = this.#rows.size === 0;
+          this.#show();
         };
-        row = new TrayRow(message, this.#send, gone, this.#changed);
+        row = new TrayRow(message, this.#send, gone, this.#changed, () => this.#stop(), (by) => this.#step(id, by));
         this.#rows.set(id, row);
-        this.#list.append(row.el);
       }
       row.show(message);
+      row.when(`${agent} gets this ${paused ? "when it picks up again" : running ? "after its current step" : "next"}`);
     }
-    this.el.hidden = this.#rows.size === 0;
-    if (!queue.length) return;
-    const them = queue.length > 1 ? "these" : "this";
-    this.#title.textContent = `${agent} gets ${them} ${paused ? "when it picks up again" : running ? "after its current step" : "next"}.`;
-    this.#now.hidden = !running;
-    this.#now.disabled = false;
-    const place = queue.length > 1 ? this.#head : this.#rows.get(queue[0]!.id)!.actions;
-    if (this.#now.parentElement !== place) place.append(this.#now);
+    this.#arrange();
+    this.#isRunning = running;
+    this.#isStopping = false;
+    this.#offerToSend();
+    this.#show();
   }
 
   clear() {
+    this.#drag.cancel();
     this.#rows.clear();
+    this.#queue = this.#moves = [];
     this.#list.replaceChildren();
-    this.el.hidden = true;
+    this.#show();
+  }
+
+  #show() {
+    const isEmpty = this.#rows.size === 0;
+    if (this.el.hidden === isEmpty) return;
+    this.el.hidden = isEmpty;
+    this.#shown(!isEmpty);
   }
 
   #stop() {
     this.#send({ call: "stopAndSend" });
-    this.#now.disabled = true;
-    setTimeout(() => (this.#now.disabled = false), TRY_AGAIN_MS);
+    this.#isStopping = true;
+    this.#offerToSend();
+    setTimeout(() => {
+      this.#isStopping = false;
+      this.#offerToSend();
+    }, TRY_AGAIN_MS);
+  }
+
+  #offerToSend() {
+    const label = this.#queue.length > 1 ? "Stop and send all" : "Stop and send";
+    for (const row of this.#rows.values()) row.offerToSend(this.#isRunning && label, !this.#isStopping);
+  }
+
+  #drop(node: HTMLElement, next: Element | null) {
+    const rows = [...this.#rows.values()];
+    let after = next;
+    while (after && !rows.some((row) => row.el === after && row.canMove)) after = after.nextElementSibling;
+    const message = rows.find((row) => row.el === node)!.id;
+    this.#move({ message, before: rows.find((row) => row.el === after)?.id ?? null });
+  }
+
+  #step(id: Id, by: -1 | 1) {
+    const rows = this.#sortable;
+    const at = rows.findIndex((row) => row.id === id);
+    if (at < 0 || !rows[at + by]) return;
+    this.#move({ message: id, before: rows[by < 0 ? at - 1 : at + 2]?.id ?? null });
+  }
+
+  #move(move: Move) {
+    this.#moves = [...this.#moves, move];
+    this.#send({ call: "moveMessage", ...move });
+    this.#arrange();
+    setTimeout(() => {
+      if (!this.#moves.includes(move)) return;
+      this.#moves = this.#moves.filter((one) => one !== move);
+      this.#arrange();
+    }, TRY_AGAIN_MS);
+  }
+
+  #arrange() {
+    const queued = (id: Id | null) => id === null || this.#queue.some((message) => message.id === id);
+    this.#moves = this.#moves.filter(({ message, before }) => queued(message) && queued(before));
+    while (this.#moves[0] && isInOrder(this.#queue, moved(this.#queue, this.#moves[0]))) this.#moves.shift();
+    const order = this.#moves.reduce<readonly Queued[]>(moved, this.#queue).map(({ id }) => this.#rows.get(id)!.el);
+    const there = [...this.#list.children].filter((node) => order.includes(node as HTMLElement));
+    const place = () => {
+      const focused = document.activeElement;
+      const late = this.#list.children.length - there.length;
+      order.forEach((node, i) => {
+        const at = this.#list.children[late + i] ?? null;
+        if (at !== node) this.#list.insertBefore(node, at);
+      });
+      if (focused instanceof HTMLElement && this.#list.contains(focused)) focused.focus({ preventScroll: true });
+    };
+    const isMoving = there.some((node, i) => node !== order.filter((one) => there.includes(one))[i]);
+    if (isMoving && !this.#drag.isOn) slide(there as HTMLElement[], place);
+    else place();
+    const sortable = this.#sortable;
+    for (const row of this.#rows.values()) row.el.classList.toggle("movable", sortable.includes(row));
   }
 }
 
+const isInOrder = (queue: readonly Queued[], wanted: readonly Queued[]) => queue.every(({ id }, i) => id === wanted[i]!.id);
+
 class TrayRow {
   readonly el: HTMLElement;
-  readonly actions: HTMLElement;
-  #id: Id;
+  readonly id: Id;
   #send: Send;
   #gone: () => void;
   #changed: () => void;
-  #words = el("span");
-  #with = el("span", { class: "with" });
-  #from: HTMLElement;
-  #line: HTMLElement;
+  #said = el("p", { class: "tray-said" });
+  #note = el("p", { class: "tray-note" });
+  #actions: HTMLElement;
+  #mark: HTMLElement;
+  #buttons: HTMLButtonElement[];
   #plain: boolean;
+  #isAnswer: boolean;
+  #isSending = false;
   #text = "";
   #seq = -1;
+  #now: HTMLButtonElement;
   #edit: HTMLButtonElement;
   #remove: HTMLButtonElement;
   #field: HTMLTextAreaElement | null = null;
   #again: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(message: Queued, send: Send, gone: () => void, changed: () => void) {
-    this.#id = message.id;
+  constructor(message: Queued, send: Send, gone: () => void, changed: () => void, stop: () => void, step: (by: -1 | 1) => void) {
+    this.id = message.id;
     this.#send = send;
     this.#gone = gone;
     this.#changed = changed;
     this.#plain = message.from === "you";
-    this.#edit = el("button", { class: "link", onclick: () => this.#change() }, "Edit");
-    this.#remove = el("button", { class: "link", onclick: () => {
-      send({ call: "removeMessage", message: this.#id });
+    this.#now = iconButton("send", "Stop and send", stop);
+    this.#edit = iconButton("edit", "Edit", () => this.#change());
+    this.#remove = iconButton("remove", "Remove", () => {
+      send({ call: "removeMessage", message: this.id });
       this.#waitForLog();
-    } }, "Remove");
+    });
     const { answers } = message;
-    this.#from = el("p", { class: "from", hidden: this.#plain && !answers }, ...(answers ? drawSaid(asks(answers.question), send) : ["From another thread"]));
-    this.actions = el("div", { class: "tray-actions" }, ...(answers ? [] : [this.#edit, this.#remove]));
-    this.#line = el("div", { class: "tray-line" }, this.#from, el("div", { class: "tray-words" }, el("p", { class: "tray-said" }, this.#words, this.#with)), this.actions);
-    this.el = el("li", {}, this.#line);
+    this.#buttons = answers ? [this.#now] : [this.#now, this.#edit, this.#remove];
+    if (answers) this.#note.append(...drawSaid(asks(answers.question), send));
+    const words = el("div", { class: "tray-words" }, this.#said, this.#note);
+    this.#actions = el("div", { class: "tray-actions" }, ...this.#buttons);
+    this.#isAnswer = answers !== undefined;
+    const grip = el("button", { class: "grip", title: "Drag to move. Or press ↑ or ↓", label: "Move" }, icon("grip"));
+    grip.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+      event.preventDefault();
+      event.stopPropagation();
+      step(event.key === "ArrowUp" ? -1 : 1);
+    });
+    this.#mark = el("span", { class: "mark" }, icon("wait"));
+    this.el = el("li", {}, this.#mark, !answers && grip, words, this.#actions);
+  }
+
+  get canMove(): boolean {
+    return !this.#isAnswer && !this.#isSending && !this.el.classList.contains("late");
+  }
+
+  when(words: string) {
+    if (this.#mark.title !== words) this.#mark.title = words;
+  }
+
+  offerToSend(label: string | false, isReady: boolean) {
+    this.#now.hidden = !label;
+    this.#now.disabled = !isReady;
+    if (label) name(this.#now, label);
   }
 
   show({ content, seq, isSending = false }: Queued) {
@@ -127,15 +234,15 @@ class TrayRow {
     const others = content.filter((block) => block.type !== "text");
     const pictures = others.filter((block) => block.type === "image").length;
     const files = others.length - pictures;
-    const with_ = [pictures && count(pictures, "image"), files && count(files, "file")].filter(Boolean).join(" and ");
     this.#say(this.#text);
-    this.#with.textContent = !with_ ? "" : this.#text ? ` With ${with_}.` : initial(with_);
+    if (!this.#isAnswer) this.#note.textContent = [!this.#plain && "From another thread", pictures && count(pictures, "image"), files && count(files, "file")].filter(Boolean).join(" · ");
     this.#waitForLog(false);
+    this.#isSending = isSending;
     if (isSending) this.#holdOn();
   }
 
   #say(text: string) {
-    patch(this.#words, this.#plain ? [text] : drawSaid(text, this.#send));
+    patch(this.#said, this.#plain ? [text] : drawSaid(text, this.#send));
   }
 
   get isEditing(): boolean {
@@ -152,12 +259,12 @@ class TrayRow {
     if (this.el.classList.contains("late")) return true;
     this.el.classList.add("late");
     this.#changed();
-    const copy = el("button", { class: "button", onclick: () => {
+    const copy = iconButton("copy", "Copy and close", () => {
       this.#send({ call: "copy", text: field.value });
       this.#gone();
-    } }, "Copy and close");
-    const close = el("button", { class: "button", onclick: this.#gone }, "Close");
-    this.el.replaceChildren(el("p", { class: "from" }, "The agent took this before you saved it."), field, el("div", { class: "tray-actions" }, copy, close));
+    });
+    field.before(el("p", { class: "tray-note" }, "The agent took this before you saved it."));
+    this.#actions.replaceChildren(copy, iconButton("remove", "Close", this.#gone));
     return true;
   }
 
@@ -193,10 +300,11 @@ class TrayRow {
       event.preventDefault();
       event.stopPropagation();
     });
-    const save = el("button", { class: "button main", onclick: () => this.#done(field.value) }, "Save");
-    const cancel = el("button", { class: "button", onclick: () => this.#done(null) }, "Cancel");
-    this.#line.hidden = true;
-    this.el.append(el("div", { class: "tray-edit" }, field, el("div", { class: "tray-actions" }, save, cancel)));
+    const save = iconButton("done", "Save", () => this.#done(field.value));
+    const cancel = iconButton("remove", "Cancel", () => this.cancel());
+    this.#said.replaceWith(field);
+    this.el.classList.add("open");
+    this.#actions.replaceChildren(save, cancel);
     fit();
     field.focus();
     field.setSelectionRange(field.value.length, field.value.length);
@@ -204,18 +312,18 @@ class TrayRow {
   }
 
   #done(text: string | null) {
-    if (this.el.classList.contains("late")) return;
+    if (!this.isEditing) return;
+    this.#field!.replaceWith(this.#said);
+    this.el.classList.remove("open");
     this.#field = null;
-    this.el.lastElementChild!.remove();
-    this.#line.hidden = false;
+    this.#actions.replaceChildren(...this.#buttons);
     this.#edit.focus();
     this.#changed();
     if (text === null || text === this.#text) return;
-    this.#send({ call: "editMessage", message: this.#id, text });
+    this.#send({ call: "editMessage", message: this.id, text });
     this.#say(text);
     this.#waitForLog();
   }
 }
 
-const initial = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 const textOf = (content: Block[]) => content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n\n");

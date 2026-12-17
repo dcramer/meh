@@ -128,6 +128,7 @@ pub struct Setup {
     pub shows_every_system: bool,
     pub is_a_device: bool,
     pub is_a_copy: bool,
+    pub is_back: bool,
     pub before: Option<Box<Setup>>,
     pub installer: Option<Result<Installer, String>>,
 }
@@ -217,6 +218,7 @@ impl Setup {
             shows_every_system: false,
             is_a_device: false,
             is_a_copy: false,
+            is_back: false,
             before: None,
             installer: None,
         }
@@ -321,7 +323,7 @@ impl Setup {
             },
             Step::Profile(adding) if adding.has_its_agent(hub) => Moved::Installed,
             Step::Computer(new) => new
-                .has_joined(&hub.index.workers)
+                .has_joined(&hub.index.workers, self.reaching.is_some())
                 .map_or(Moved::No, Moved::Joined),
             Step::Joined { worker, agents } => match agents.asks(info(worker)) {
                 true => Moved::AskAccounts(*worker),
@@ -374,6 +376,7 @@ impl Shell {
             Moved::Joined(worker) => {
                 if let Some(setup) = &mut self.setup {
                     (setup.waiting, setup.trouble, setup.reaching) = (false, None, None);
+                    setup.is_back = matches!(&setup.step, Step::Computer(new) if new.knew(worker));
                     setup.step = Step::Joined {
                         worker,
                         agents: Agents::default(),

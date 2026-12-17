@@ -470,6 +470,62 @@ async fn a_script_joins_as_a_device_of_its_own() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn joining_again_brings_a_device_back_unless_it_was_removed() {
+    let place = Place::with_a_gateway().await;
+    let home = place.folder.join("worker");
+    let shown = home.display().to_string();
+    let on_worker = [("MEH_HOME", shown.as_str())];
+    let device = || {
+        let settings = std::fs::read(home.join("meh.json")).unwrap();
+        let settings: Value = serde_json::from_slice(&settings).unwrap();
+        settings["device"].as_str().unwrap().to_owned()
+    };
+    let join = |more: &str| {
+        let code = place.done("meh setup code --json").json();
+        let link = code["link"].as_str().unwrap();
+        let said = place.run_with(&format!("meh setup join '{link}'{more}"), &on_worker);
+        assert_eq!(said.code, 0, "{}", said.problem);
+        said.out
+    };
+    let is_linked = async || {
+        for _ in 0..300 {
+            if place.run_with("meh status", &on_worker).code == 0 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("it never linked");
+    };
+    let pid = || std::fs::read_to_string(home.join("run/mehd.pid")).unwrap();
+
+    join("");
+    is_linked().await;
+    let (first, running) = (device(), pid());
+    let said = join("");
+    assert!(said.contains("still belongs to atlas"), "{said}");
+    assert_eq!(pid(), running, "one that's connected isn't interrupted");
+
+    for more in ["", " --leave"] {
+        assert_eq!(place.run_with("meh stop", &on_worker).code, 0);
+        join(more);
+        is_linked().await;
+        assert_eq!(device(), first, "it's still the same device");
+    }
+
+    assert_eq!(place.run_with("meh stop", &on_worker).code, 0);
+    let name = place.run_with("meh setup join", &on_worker);
+    assert_ne!(name.code, 0, "it still has to know where");
+    let settings = std::fs::read_to_string(home.join("meh.json")).unwrap();
+    let settings: Value = serde_json::from_str(&settings).unwrap();
+    let name = settings["name"].as_str().unwrap();
+    place.done(&format!("meh device remove '{name}' --yes"));
+    join(" --leave");
+    is_linked().await;
+    assert_ne!(device(), first, "a removed one is let in as a new one");
+    assert_eq!(place.run_with("meh stop", &on_worker).code, 0);
+}
+
 #[test]
 fn mehd_takes_only_flags() {
     let place = Place::new();

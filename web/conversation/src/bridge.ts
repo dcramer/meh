@@ -75,6 +75,7 @@ export type Call =
   | { call: "signIn" }
   | { call: "editMessage"; message: Id; text: string }
   | { call: "removeMessage"; message: Id }
+  | { call: "moveMessage"; message: Id; before: Id | null }
   | { call: "stopAndSend" }
   | { call: "cancelWait"; wait: Id }
   | { call: "stopTask"; task: string }
@@ -85,6 +86,7 @@ export type Call =
   | { call: "key"; key: string; ctrl: boolean; meta: boolean; alt: boolean; shift: boolean }
   | { call: "releasedEscape" }
   | { call: "closable"; on: boolean }
+  | { call: "queues"; on: boolean }
   | { call: "pressed" }
   | { call: "entered" }
   | { call: "askToFix"; seq: number }

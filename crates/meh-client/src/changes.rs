@@ -266,6 +266,7 @@ fn means(command: &ThreadCommand, summary: &Summary) -> Option<EventKind> {
         | ThreadCommand::Send { .. }
         | ThreadCommand::Edit { .. }
         | ThreadCommand::Remove { .. }
+        | ThreadCommand::Move { .. }
         | ThreadCommand::CancelWait { .. }
         | ThreadCommand::StopTask { .. }
         | ThreadCommand::Interrupt
@@ -303,6 +304,7 @@ impl Change {
             ThreadCommand::Send { .. } => "send that".into(),
             ThreadCommand::Edit { .. } => "change that message".into(),
             ThreadCommand::Remove { .. } => "remove that message".into(),
+            ThreadCommand::Move { .. } => "move that message".into(),
             ThreadCommand::CancelWait { .. } => "stop that wait".into(),
             ThreadCommand::StopTask { .. } => "stop that".into(),
             ThreadCommand::Answer { .. } => "answer that".into(),
