@@ -1,4 +1,7 @@
-use meh_link::{api::FoundServer, shared::McpServer};
+use meh_link::{
+    api::{FoundServer, Lent},
+    shared::McpServer,
+};
 use meh_proto::id::ProjectId;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -14,7 +17,7 @@ pub const IN_REPOSITORY: &str = ".mcp.json";
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
     pub is: FoundServer,
-    pub secrets: BTreeMap<String, String>,
+    pub secrets: Lent,
 }
 
 #[derive(Default)]
@@ -104,6 +107,7 @@ fn add(
             from: from.to_owned(),
             project,
         };
+        let secrets = Lent(secrets);
         all.push(Found { is, secrets });
     }
 }
@@ -246,9 +250,9 @@ mod tests {
                 .unwrap()
                 .contains("hush")
         );
-        assert_eq!(found[0].secrets["X-Key"], "hush");
-        assert_eq!(found[1].secrets["TOKEN"], "hush");
-        assert!(found[4].secrets.is_empty(), "it only names a variable");
+        assert_eq!(found[0].secrets.0["X-Key"], "hush");
+        assert_eq!(found[1].secrets.0["TOKEN"], "hush");
+        assert!(found[4].secrets.0.is_empty(), "it only names a variable");
         let McpServer::Http { secrets, .. } = &found[3].is.server else {
             panic!("an address");
         };

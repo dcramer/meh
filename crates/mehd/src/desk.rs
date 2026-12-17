@@ -1245,7 +1245,7 @@ impl Desk {
                 Ok(Value::Null)
             }
             WorkerCommand::Models { profile } => self.models(profile).await,
-            WorkerCommand::SetKey { harness, key } => self.try_key(harness, key.trim()).await,
+            WorkerCommand::SetKey { harness, key } => self.try_key(harness, key.0.trim()).await,
             WorkerCommand::UseAgentPlatform { project, location } => {
                 let cloud = Cloud { project, location };
                 self.try_agent_platform(cloud).await
@@ -1494,7 +1494,7 @@ impl Desk {
         let mut all = self.found_servers().await?.into_iter();
         let found = all.find(|found| found.is.id == id);
         Ok(json!(
-            found.ok_or("it isn't set up there any more")?.secrets
+            found.ok_or("it isn't set up there any more")?.secrets.0
         ))
     }
 

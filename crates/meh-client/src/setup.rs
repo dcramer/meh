@@ -186,7 +186,7 @@ fn read_address_here(config: &[u8], gateway: DeviceId) -> Option<String> {
     Some(format!("127.0.0.1:{port}"))
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Joining {
     pub gateway: DeviceId,
     pub code: String,

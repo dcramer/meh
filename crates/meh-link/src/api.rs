@@ -51,13 +51,13 @@ pub struct PairFinished {
     pub confirmation: Bytes,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WantCode {
     pub code: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 pub struct NewCode {
     pub code: String,
     pub expires_ms: u64,
@@ -76,7 +76,7 @@ pub struct SignIn {
     pub signature: Bytes,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 pub struct Token {
     pub token: String,
     pub expires_in_ms: u64,
@@ -127,7 +127,7 @@ pub struct TakeIn {
     pub secrets: Lent,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BecomeWorker {
     pub of: DeviceId,
     pub addresses: Vec<String>,
@@ -430,7 +430,7 @@ pub enum WorkerCommand {
     },
     SetKey {
         harness: Harness,
-        key: String,
+        key: Hidden,
     },
     SignIn {
         harness: Harness,
@@ -860,6 +860,16 @@ pub struct FinishChatGpt {
     pub worker: DeviceId,
 }
 
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Hidden(pub String);
+
+impl std::fmt::Debug for Hidden {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("…")
+    }
+}
+
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Lent(pub BTreeMap<String, String>);
 
@@ -886,12 +896,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_audit_log_never_describes_a_secret() {
+    fn secrets_are_never_described_or_printed() {
         let bytes = Bytes(b"sk-ant-secret".into());
         let commands = [
             WorkerCommand::SetKey {
                 harness: Harness::Codex,
-                key: "sk-ant-secret".into(),
+                key: Hidden("sk-ant-secret".into()),
             },
             WorkerCommand::Terminal {
                 terminal: "t".into(),
@@ -901,7 +911,13 @@ mod tests {
         for command in commands {
             let described = command.describe().unwrap();
             assert!(!described.contains("secret"), "{described}");
+            let printed = format!("{command:?}");
+            assert!(!printed.contains("sk-ant"), "{printed}");
+            assert!(!printed.contains("115, 107"), "{printed}");
         }
+        let sent = r#"{"do":"set_key","harness":"codex","key":"sk-1"}"#;
+        let read: WorkerCommand = serde_json::from_str(sent).unwrap();
+        assert_eq!(serde_json::to_string(&read).unwrap(), sent);
         let lent = Lent(BTreeMap::from([("a key".into(), "sk-ant-secret".into())]));
         assert_eq!(format!("{lent:?}"), r#"Lent {"a key"}"#);
     }

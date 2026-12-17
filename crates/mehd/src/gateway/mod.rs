@@ -1776,9 +1776,9 @@ impl Gateway {
             );
         }
         let key = match &command {
-            WorkerCommand::SetKey { harness, key } => match Account::key(key.trim()) {
+            WorkerCommand::SetKey { harness, key } => match Account::key(key.0.trim()) {
                 Account::ApiKey { ends, .. } => {
-                    Some((key_name(*harness, &ends), key.trim().to_owned()))
+                    Some((key_name(*harness, &ends), key.0.trim().to_owned()))
                 }
                 Account::Subscription { .. }
                 | Account::ChatGpt { .. }

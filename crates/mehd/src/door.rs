@@ -23,7 +23,7 @@ pub const SOCKET: &str = "MEH_SOCKET";
 pub const KEY: &str = "MEH_KEY";
 const LARGEST: u64 = 64 * 1024 * 1024;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct Ask {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<String>,

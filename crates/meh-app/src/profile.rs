@@ -15,7 +15,7 @@ use meh_client::{
     setup, words,
 };
 use meh_link::{
-    api::{FoundAccount, WorkerCommand},
+    api::{FoundAccount, Hidden, WorkerCommand},
     place,
     shared::{Op, Profile, State},
 };
@@ -641,7 +641,7 @@ impl Shell {
                 let (worker, harness) = (adding.worker, adding.harness);
                 let key = WorkerCommand::SetKey {
                     harness,
-                    key: typed,
+                    key: Hidden(typed),
                 };
                 let asked = link.ask_worker::<FoundAccount>(worker, key);
                 self.try_account(asked, Stage::Key, "key", window, cx);

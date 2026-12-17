@@ -121,7 +121,7 @@ pub struct Launch {
 
 pub type Running = (Box<dyn Agent>, mpsc::UnboundedReceiver<Output>);
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct SignIn {
     pub home: Option<PathBuf>,
     pub api_key: Option<String>,

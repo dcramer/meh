@@ -31,7 +31,7 @@ const UNREACHABLE: &str = "4";
 const HAS_ANOTHER: [&str; 2] = ["which doesn't answer", "already belongs to"];
 const LAST_WORDS: Duration = Duration::from_secs(3);
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub enum Goal {
     Join {
         to: Joining,
@@ -334,7 +334,7 @@ impl There {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(PartialEq)]
 struct Order<'a> {
     brings: Option<&'a Carried>,
     what: &'static str,
