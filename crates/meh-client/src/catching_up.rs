@@ -116,7 +116,7 @@ async fn catch_up(
     let before = index.workers.get(&own).cloned().unwrap_or_default();
     let is_updating = match devices::to_send(&index, Some(own), own, carried) {
         Some(newer) => link
-            .send_build(own, newer.clone(), |_| {})
+            .send_build(own, newer.clone(), devices::unpacks(&index, own), |_| {})
             .await
             .map(|()| true)?,
         None => match (start_what_is_out(link, own).await, here) {

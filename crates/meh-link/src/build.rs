@@ -2,10 +2,11 @@ use crate::{
     pairing::Bytes,
     release::{Release, ReleaseError, Version, name},
 };
+use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    io::{self, Read as _},
+    io::{self, Read as _, Write as _},
     path::Path,
 };
 
@@ -18,6 +19,7 @@ pub struct Running {
     pub file: String,
     pub sum: String,
     pub takes_any: bool,
+    pub unpacks: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +118,25 @@ pub fn sum_of(program: &Path) -> io::Result<String> {
     }
 }
 
+pub fn pack(part: &[u8]) -> io::Result<Vec<u8>> {
+    const QUICK_AND_SMALL: u32 = 4;
+    let mut packed = DeflateEncoder::new(vec![], Compression::new(QUICK_AND_SMALL));
+    packed.write_all(part)?;
+    packed.finish()
+}
+
+pub fn unpack(packed: &[u8]) -> io::Result<Vec<u8>> {
+    let mut part = vec![];
+    let most = PART as u64 + 1;
+    let read = DeflateDecoder::new(packed)
+        .take(most)
+        .read_to_end(&mut part)?;
+    match read > PART {
+        true => Err(io::Error::other("it's bigger than a part can be")),
+        false => Ok(part),
+    }
+}
+
 pub fn hex(hash: Sha256) -> String {
     let bytes = hash.finalize();
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -141,6 +162,7 @@ mod tests {
             file: "mehd-linux-x64".into(),
             sum: "own".into(),
             takes_any,
+            unpacks: true,
         }
     }
 
@@ -150,6 +172,24 @@ mod tests {
             signature: Bytes(signer.sign(release.as_bytes())),
             notice: String::new(),
         }
+    }
+
+    #[test]
+    fn a_part_comes_out_as_it_went_in_and_never_bigger() {
+        let part: Vec<u8> = (0..PART).map(|at| (at / 7) as u8).collect();
+        let packed = pack(&part).unwrap();
+        assert!(packed.len() * 4 < part.len(), "{}", packed.len());
+        assert_eq!(unpack(&packed).unwrap(), part);
+        assert!(unpack(&packed[..packed.len() / 2]).is_err());
+        assert!(unpack(b"not packed").is_err());
+        let bomb = pack(&vec![0; PART * 100]).unwrap();
+        assert!(unpack(&bomb).is_err());
+    }
+
+    #[test]
+    fn an_older_mehd_doesnt_say_it_unpacks() {
+        let older: Running = serde_json::from_str(r#"{"file":"a","sum":"b"}"#).unwrap();
+        assert!(!older.unpacks);
     }
 
     #[test]

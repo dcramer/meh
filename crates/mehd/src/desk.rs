@@ -39,6 +39,7 @@ use meh_link::{
         StartThread, TerminalAction, TerminalChunk, ThreadCommand, UsageReport, UsedTurn, What,
         Why, WorkerCommand, WorkerInfo,
     },
+    build::unpack,
     load::{Load, Moment},
     pairing::Bytes,
     place,
@@ -969,8 +970,12 @@ impl Desk {
                 self.0.updates.take_build(self.home(), build)?;
                 Ok(Value::Null)
             }
-            WorkerCommand::TakePart { at, bytes } => {
-                Ok(json!(self.0.updates.take_part(at, &bytes.0).await?))
+            WorkerCommand::TakePart { at, bytes, packed } => {
+                let part = match packed {
+                    true => unpack(&bytes.0).map_err(|error| error.to_string())?,
+                    false => bytes.0,
+                };
+                Ok(json!(self.0.updates.take_part(at, &part).await?))
             }
             WorkerCommand::DebugReport => Ok(json!(doctor::report(self.home()).await)),
             WorkerCommand::Terminal { terminal, action } => self.terminal(&terminal, action),

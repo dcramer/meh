@@ -83,6 +83,11 @@ pub fn to_send<'a>(
     fits.find(|it| first.is_none_or(|first| first >= it.build.version()))
 }
 
+pub fn unpacks(index: &Index, id: DeviceId) -> bool {
+    let build = index.workers.get(&id).and_then(|info| info.build.as_ref());
+    build.is_some_and(|build| build.unpacks)
+}
+
 fn that_fit<'a>(
     index: &Index,
     id: DeviceId,
@@ -936,6 +941,7 @@ pub(crate) mod tests {
                 file: "mehd-linux-x64".into(),
                 sum: format!("sum of {release}"),
                 takes_any,
+                unpacks: true,
             });
         }
 

@@ -8,7 +8,7 @@ use gpui_kit::*;
 use meh_client::{
     builds::{Builds, By},
     carried::{self, Carried},
-    devices::Asked,
+    devices::{self, Asked},
     updater::{Prepared, Then, UpdateError, Updater},
 };
 use meh_link::{
@@ -135,9 +135,14 @@ impl Hub {
             let version = carried.build.version.clone();
             tracing::info!(%id, version, "sending a device its new mehd");
             let (tells, mut told) = unbounded_channel();
-            let sent = link.send_build(id, carried, move |percent| {
-                let _ = tells.send(percent);
-            });
+            let sent = link.send_build(
+                id,
+                carried,
+                devices::unpacks(&self.index, id),
+                move |percent| {
+                    let _ = tells.send(percent);
+                },
+            );
             cx.spawn(async move |hub, cx| {
                 while let Some(percent) = told.recv().await {
                     let _ = hub.update(cx, |hub, cx| {

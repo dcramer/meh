@@ -122,6 +122,7 @@ impl Updates {
             file: file_name(),
             sum: sum_of(&own).ok()?,
             takes_any: self.keys.is_none(),
+            unpacks: true,
         };
         self.running.send_replace(Some(running.clone()));
         Some(running)
@@ -587,6 +588,7 @@ mod tests {
             file: file_name(),
             sum: "own".into(),
             takes_any: true,
+            unpacks: true,
         }));
         updates.want(version("99.0.0"));
         assert_eq!(updates.version(), None, "it has no keys to check one with");
@@ -617,6 +619,7 @@ mod tests {
             file: file_name(),
             sum: "own".into(),
             takes_any: true,
+            unpacks: true,
         }));
         let [slow, other] = ["sleep 0.3", "exit 1"].map(|does| {
             let program = home.0.join("new");
@@ -652,6 +655,7 @@ mod tests {
             file: file_name(),
             sum: "own".into(),
             takes_any: false,
+            unpacks: true,
         }));
         let program = home.0.join("new");
         std::fs::write(&program, "new").unwrap();
@@ -693,6 +697,7 @@ mod tests {
             file: file_name(),
             sum: "own".into(),
             takes_any: false,
+            unpacks: true,
         }));
         let program = home.0.join("new");
         std::fs::write(&program, "#!/bin/sh\necho mehd 99.0.0\n").unwrap();

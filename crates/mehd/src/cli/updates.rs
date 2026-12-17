@@ -10,7 +10,7 @@ use crate::{
 };
 use meh_link::{
     api::{NewVersion, WorkerCommand, WorkerInfo},
-    build::PART,
+    build::{PART, pack},
     pairing::Bytes,
     release::{KEYS, name as version_name},
 };
@@ -66,6 +66,7 @@ pub async fn send(device: Option<&str>, from: &Path, out: Out) -> Result<()> {
     }
     let version = build.version.clone();
     let shown = version_name(&version);
+    let packed = info.build.as_ref().is_some_and(|running| running.unpacks);
     let is_running = info.build.is_some_and(|running| running.sum == build.sum);
     if is_running {
         out.say(format!("{name} runs {shown} already."));
@@ -74,8 +75,12 @@ pub async fn send(device: Option<&str>, from: &Path, out: Out) -> Result<()> {
         reach.worker::<Value>(id, &begin).await?;
         for (part, bytes) in bytes.chunks(PART).enumerate() {
             let at = (part * PART) as u64;
-            let bytes = Bytes(bytes.to_vec());
-            let take = WorkerCommand::TakePart { at, bytes };
+            let bytes = match packed {
+                true => pack(bytes)?,
+                false => bytes.to_vec(),
+            };
+            let bytes = Bytes(bytes);
+            let take = WorkerCommand::TakePart { at, bytes, packed };
             reach.worker::<bool>(id, &take).await?;
         }
         out.say(format!(

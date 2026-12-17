@@ -11,7 +11,7 @@ use meh_link::{
         StartChatGpt, StartSignIn, StartThread, TakeSecrets, TerminalChunk, ThreadCommand,
         ThreadNews, WantCode, WorkerCommand,
     },
-    build::PART,
+    build::{PART, pack},
     client::{Client, ClientError, Paired, can_reach},
     keys::DeviceKey,
     pairing::Bytes,
@@ -549,6 +549,7 @@ impl Link {
         &self,
         worker: DeviceId,
         carried: Carried,
+        packed: bool,
         has_taken: impl Fn(Percent) + Send + Sync + 'static,
     ) -> Asked<()> {
         let link = self.clone();
@@ -565,8 +566,12 @@ impl Link {
             link.ask_worker_now::<()>(worker, &begin).await?;
             for (part, bytes) in bytes.chunks(PART).enumerate() {
                 let (at, size) = ((part * PART) as u64, bytes.len() as u64);
-                let bytes = Bytes(bytes.to_vec());
-                let take = WorkerCommand::TakePart { at, bytes };
+                let bytes = match packed {
+                    true => pack(bytes).map_err(ClientError::NoBuild)?,
+                    false => bytes.to_vec(),
+                };
+                let bytes = Bytes(bytes);
+                let take = WorkerCommand::TakePart { at, bytes, packed };
                 link.ask_worker_now::<bool>(worker, &take).await?;
                 has_taken(((at + size) * 100 / whole) as Percent);
             }

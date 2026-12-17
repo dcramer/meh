@@ -494,6 +494,8 @@ pub enum WorkerCommand {
     TakePart {
         at: u64,
         bytes: Bytes,
+        #[serde(default)]
+        packed: bool,
     },
     CouldHost,
     CanReach {
