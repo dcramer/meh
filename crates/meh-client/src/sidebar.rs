@@ -80,8 +80,7 @@ pub struct Row {
     pub project: Option<String>,
     pub detail: String,
     pub background: Option<InBackground>,
-    pub folded: usize,
-    pub unfolded: bool,
+    pub branch_goes_on: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,7 +98,6 @@ impl InBackground {
 #[derive(Clone, Debug, Default)]
 pub struct Showing {
     pub open: Option<ThreadId>,
-    pub unfolded: BTreeSet<ThreadId>,
     pub folded: BTreeSet<ProjectId>,
     pub held: Option<(ThreadId, State)>,
 }
@@ -214,18 +212,18 @@ fn families(index: &Index) -> BTreeMap<ThreadId, Vec<ThreadId>> {
 }
 
 fn family_rows(index: &Index, showing: &Showing, top: ThreadId, below: &[ThreadId]) -> Vec<Row> {
-    let unfolded = showing.unfolded.contains(&top);
     let is_going = |id: &ThreadId| {
         let summary = &index.threads[id].summary;
         let finished = State::of(summary) == State::Quiet && summary.mark() != Mark::Failed;
-        unfolded || !finished || showing.open == Some(*id)
+        !finished || showing.open == Some(*id)
     };
-    let shown: Vec<_> = below.iter().copied().filter(is_going).collect();
-    let folded = below.len() - shown.len();
-    let mut first = row(index, top, false);
-    (first.folded, first.unfolded) = (folded, unfolded && !below.is_empty());
-    let mut rows = vec![first];
-    rows.extend(shown.into_iter().map(|id| row(index, id, true)));
+    let mut rows = vec![row(index, top, false)];
+    let shown = below.iter().filter(|id| is_going(id));
+    rows.extend(shown.map(|id| row(index, *id, true)));
+    let last = rows.len() - 1;
+    for row in &mut rows[..last] {
+        row.branch_goes_on = true;
+    }
     rows
 }
 
@@ -241,8 +239,7 @@ fn row(index: &Index, thread: ThreadId, subthread: bool) -> Row {
         project: None,
         detail: detail(index, listed),
         background: in_background(index, listed),
-        folded: 0,
-        unfolded: false,
+        branch_goes_on: false,
     }
 }
 
@@ -703,27 +700,37 @@ pub(crate) mod tests {
                 "  Retry on 502s #479",
             ],
         );
-        assert_eq!(
-            sections[0].rows[1].folded, 1,
-            "a finished subthread is out of the way"
-        );
     }
 
     #[test]
-    fn finished_subthreads_come_back_when_asked_for() {
+    fn a_finished_subthread_shows_only_while_its_open() {
         let mut bench = Bench::new();
         let top = bench.thread("Top", |_| {});
         let child = bench.thread("Child", |s| s.parent = Some(top));
-        bench.thread("Grandchild", |s| s.parent = Some(child));
-        let showing = Showing {
-            unfolded: [top].into(),
-            ..Showing::default()
-        };
+        let mut showing = Showing::default();
+        let titles = |showing: &Showing| lines(&sections(&bench.index, showing));
+        assert_eq!(titles(&showing), ["api-server", "  Top"]);
+        showing.open = Some(child);
+        assert_eq!(titles(&showing), ["api-server", "  Top", "    Child"]);
+    }
+
+    #[test]
+    fn a_branch_goes_on_until_the_last_subthread_shown() {
+        let mut bench = Bench::new();
+        let top = bench.thread("Top", |_| {});
+        let child = bench.thread("Child", |s| (s.parent, s.running) = (Some(top), true));
+        bench.thread("Grandchild", |s| {
+            (s.parent, s.running) = (Some(child), true)
+        });
+        bench.thread("Finished", |s| s.parent = Some(top));
+        let sections = sections(&bench.index, &Showing::default());
         assert_eq!(
-            lines(&sections(&bench.index, &showing)),
+            lines(&sections),
             ["api-server", "  Top", "    Child", "    Grandchild"],
             "deeper ones indent no further"
         );
+        let goes_on: Vec<_> = sections[0].rows.iter().map(|r| r.branch_goes_on).collect();
+        assert_eq!(goes_on, [true, true, false]);
     }
 
     #[test]
@@ -984,7 +991,6 @@ pub(crate) mod tests {
         bench.thread("Child", |s| (s.parent, s.due) = (Some(top), true));
         let sections = sections(&bench.index, &Showing::default());
         assert_eq!(lines(&sections), ["api-server", "  Top", "    Child"]);
-        assert_eq!(sections[0].rows[0].folded, 0);
     }
 
     #[test]

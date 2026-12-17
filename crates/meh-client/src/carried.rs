@@ -25,13 +25,25 @@ pub struct Carried {
 }
 
 pub fn all() -> Vec<Carried> {
-    let given = std::env::var_os("MEH_CARRIES").map(PathBuf::from);
-    let version = std::env::var("MEH_CARRIES_VERSION").ok();
-    if let Some((given, version)) = given.zip(version) {
-        return read(&given, &version).into_iter().collect();
+    let version = version();
+    let paths = NAMES.iter().filter_map(|name| find(name));
+    paths.filter_map(|path| read(&path, &version)).collect()
+}
+
+pub fn version() -> String {
+    given().map_or_else(|| VERSION.to_owned(), |(_, version)| version)
+}
+
+pub fn find(name: &str) -> Option<PathBuf> {
+    match given() {
+        Some((path, _)) => Some(path).filter(|path| path.file_name().is_some_and(|it| it == name)),
+        None => crate::setup::brought(name),
     }
-    let beside = NAMES.iter().filter_map(|name| crate::setup::brought(name));
-    beside.filter_map(|path| read(&path, VERSION)).collect()
+}
+
+fn given() -> Option<(PathBuf, String)> {
+    let path = std::env::var_os("MEH_CARRIES").map(PathBuf::from);
+    path.zip(std::env::var("MEH_CARRIES_VERSION").ok())
 }
 
 pub fn prove(all: &mut [Carried], proof: Option<&Proof>) {

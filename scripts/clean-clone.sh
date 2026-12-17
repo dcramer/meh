@@ -10,7 +10,7 @@ trap 'exit 1' INT TERM
 
 echo "testing $(git log -1 --format='%h %s')"
 [ -z "$(git status --porcelain)" ] || echo "without what isn't committed yet"
-git clone --quiet --depth 1 "file://$repo" "$work/meh"
+git clone --quiet "file://$repo" "$work/meh"
 mkdir "$work/home"
 
 folder_of() { dirname "$(command -v "$1")"; }

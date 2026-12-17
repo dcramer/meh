@@ -273,7 +273,11 @@ pub async fn status(out: Out) -> Result<()> {
     ));
     if let Some(addresses) = gateway {
         let addresses: Vec<_> = addresses.iter().filter_map(Value::as_str).collect();
-        out.say(format!("Listening on {}.", addresses.join(", ")));
+        out.say(if addresses.is_empty() {
+            "Not listening yet.".to_owned()
+        } else {
+            format!("Listening on {}.", addresses.join(", "))
+        });
     }
     let running = status["running"].as_u64().unwrap_or_default();
     let running = usize::try_from(running).unwrap_or_default();

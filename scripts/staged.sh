@@ -44,6 +44,7 @@ for folder in web/conversation web/site; do
 done
 
 unset CARGO_TARGET_DIR
+export MEH_VERSION=0.1.0-dev.1+staged
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 cd "$copy"
 "$repo/scripts/keep-log.sh" staged "$@"

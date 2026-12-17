@@ -52,7 +52,7 @@ don't hold back a tricked agent.
 | --- | --- | --- |
 | **A device's key** | That device | Do all you can, until you remove it |
 | **A thread's key** | The thread's agent | Use [meh's tools](/docs/agent-tools/) in its own project |
-| **Your GitHub sign-in** | The gateway. Workers borrow it to push | Do what you can in your [repositories](/docs/pull-requests/#security), until you sign out |
+| **Your GitHub sign-in** | The gateway. No worker gets it | Do what you can in your [repositories](/docs/pull-requests/#security), until you sign out |
 | **The gateway's certificate** | The gateway | Prove that it's the one you paired with |
 | **The release keys** | Us. The other half is in every app and mehd | Sign updates |
 
@@ -61,7 +61,7 @@ don't hold back a tricked agent.
 | | To |
 | --- | --- |
 | Your conversations and code | The agent's maker, or the provider you chose, from the agent itself |
-| Pushes, from the worker, and pull requests, from the gateway | GitHub |
+| Pushes and pull requests, from the gateway, or from a worker with its own git sign-in | GitHub |
 | What an agent looks up, fetches or sends | Anywhere. Nothing stops it yet |
 | What it passes to a [connector](/docs/mcp/) | That connector's server |
 | Updates, and installing agents | meh.tools and GitHub, and where the agents come from |

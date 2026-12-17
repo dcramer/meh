@@ -1,6 +1,7 @@
 use super::{Gateway, GatewayError};
 use crate::{
     moving::{self, moving_out, stepping_in},
+    passage::Errand,
     ports,
 };
 use axum::{
@@ -13,7 +14,7 @@ use axum::{
         IntoResponse, Response,
         sse::{Event as Sent, KeepAlive, Sse},
     },
-    routing::{get, post},
+    routing::{any, get, post},
 };
 use meh_link::{
     api::{
@@ -147,6 +148,8 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/terminals/{terminal}", get(terminal))
         .route("/link/orders", get(orders))
         .route("/link/reports", post(reports))
+        .route("/link/git/{owner}/{repository}", get(carries))
+        .route("/link/git/{owner}/{repository}/{*rest}", any(carry))
         .layer(DefaultBodyLimit::max(LARGE));
     open.merge(members)
         .fallback(nothing_here)
@@ -457,6 +460,32 @@ async fn finish_github(
 
 async fn leave_github(State(gateway): State<Gateway>, Caller(device): Caller) -> Result<Json<()>> {
     gateway.leave_github(device).await.map(Json)
+}
+
+async fn carries(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path((owner, repository)): Path<(String, String)>,
+) -> Json<bool> {
+    Json(gateway.carries(device, &format!("{owner}/{repository}")))
+}
+
+async fn carry(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path((owner, repository, rest)): Path<(String, String, String)>,
+    request: Request,
+) -> Result<Response> {
+    let (parts, body) = request.into_parts();
+    let errand = Errand {
+        method: parts.method,
+        repository: format!("{owner}/{repository}"),
+        rest,
+        query: parts.uri.query().map(str::to_owned),
+        headers: parts.headers,
+        body,
+    };
+    gateway.carry(device, errand).await
 }
 
 #[derive(Deserialize)]

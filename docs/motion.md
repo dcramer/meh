@@ -35,7 +35,8 @@ For the conversation page, run `npm run dev` in `web/conversation` and choose th
 | It goes away | `leave` | |
 | A value changes: a switch, a meter | `follow` | a CSS transition |
 | A list's order changes | `Places` | `slide` |
-| A thread needs you | `ui::live_mark`. Its other marks don't move | in the styles already |
+| A thread needs you | `ui::live_mark` | in the styles already |
+| An agent is working | `breathe`, which `ui::mark` does by itself | |
 | Something finished | `pop` | |
 | Something needs you | `ripple` | in the styles already |
 
@@ -52,6 +53,11 @@ have a copy of the numbers, and a test fails if they differ.
   message box. It follows the pointer, reads along and falls asleep, and none of that is news. It's
   the only thing that moves for company, on the one screen where nothing is going on yet, and it
   has nothing to say. Don't add a second.
+- **Work going on breathes.** A small grey dot comes and goes in the ring, once every 2.4 seconds, and
+  all of them together. It says that the agent is alive, not that you should look, so it has no colour
+  and never fills the ring. What goes on later stays still. It can last for hours, so it
+  changes 15 times a second at most, and nothing is laid out again for it. Do the same for anything
+  else that never ends.
 - **A tip takes its turn.** Under the same box, another one arrives every 15 seconds. It stays put while
   you type, and with less motion until you come back.
 - **IDs last.** An ID made from what's shown is a new thing at each change, and starts over

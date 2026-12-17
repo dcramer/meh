@@ -81,10 +81,9 @@ or an agent's tool isn't on its page, and `npm run build` when a link is broken.
 
 mehd runs on Linux and macOS only. On Windows there's just the app, and it uses a mehd in
 WSL. `./dev run windows` builds the app here and opens it on your Windows desktop. Choose
-your WSL system in the first step, and it uses the mehd from this checkout. So the Windows
-and Linux apps can share one gateway and its threads.
-
-An app that people download has mehd with it, and puts it into WSL by itself.
+your WSL system in the first step. The app brings the mehd from this checkout and puts it in
+`~/.local/bin` there, as one that people download does. While an older mehd runs, it stays until you
+click its arrow in **Settings > Devices**. The Windows and Linux apps can share one gateway and its threads.
 
 To keep a test gateway apart from your own, give both programs a folder:
 
@@ -172,7 +171,7 @@ builds, run the first one by hand: `gh workflow run release.yml`.
 
 ### Builds between releases
 
-What `./dev package` and the release workflow make knows which build it is, from
+Every build knows which one it is, also what plain `cargo build` makes, from
 [`scripts/version.sh`](scripts/version.sh):
 
 | | `--version` says | People see |
@@ -180,11 +179,11 @@ What `./dev package` and the release workflow make knows which build it is, from
 | The commit tagged `v0.1.0` | `0.1.0` | 0.1.0 |
 | A commit before that | `0.1.0-dev.114+e3a62bd` | build 114 |
 | A commit after it | `0.1.1-dev.131+698edcc` | build 131 |
-| `cargo build` or `./dev run` | `0.1.0-dev.0` | local build |
 
 The number counts the commits, so it only goes up on `main`, and a build is older than the release it
 leads to. After the `+` is the commit, with `.changed` when there was uncommitted work in it. It says
-which code it is, not which is newer.
+which code it is, not which is newer. `cargo` only looks again after a commit, so there `.changed` can be out
+of date. Without git's history, `MEH_VERSION` has to say which build it is.
 
 ### Changing something without a release
 

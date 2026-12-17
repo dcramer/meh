@@ -253,8 +253,6 @@ pub struct AgentVersion {
     pub version: String,
     pub is_own: bool,
     pub yours: Option<OldAgent>,
-    pub can_choose: bool,
-    pub problem: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

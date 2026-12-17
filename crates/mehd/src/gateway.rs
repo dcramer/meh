@@ -1,5 +1,6 @@
 mod chatgpt;
 mod connectors;
+mod git;
 pub mod github;
 pub mod http;
 pub mod kept;
@@ -42,6 +43,7 @@ use meh_proto::{
     quota::Reading,
 };
 use serde_json::{Value, json};
+pub(crate) use sign_in::random;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
@@ -1708,7 +1710,7 @@ impl Gateway {
             }
             Ask::OpenPr { new } => Ok(json!(self.open_pr(worker, *new).await?)),
             Ask::ChangePr { pr, change } => Ok(json!(self.change_pr(worker, &pr, change).await?)),
-            Ask::GitHubToken => Ok(json!(self.github_token()?)),
+            Ask::GitHubToken => Ok(Value::Null),
         }
     }
 

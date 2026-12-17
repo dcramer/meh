@@ -293,7 +293,6 @@ impl Gateway {
     }
 
     pub fn github_token(&self) -> Result<Option<meh_link::api::Hidden>> {
-        drop(self.changing()?);
         Ok(self.0.github.token())
     }
 }

@@ -1,6 +1,7 @@
 use crate::{
     api::Index,
     load::Load,
+    pairing::DeviceKind,
     shared::{Device, Project, State, Where, shares},
 };
 use meh_proto::id::{DeviceId, ProfileId, ProjectId};
@@ -298,7 +299,9 @@ pub fn named(state: &State, on: &str) -> Where {
     if on.eq_ignore_ascii_case("anywhere") {
         return Where::Anywhere;
     }
-    let is = |device: &Device| device.name.eq_ignore_ascii_case(on);
+    let is = |device: &Device| {
+        device.kind == DeviceKind::Computer && device.name.eq_ignore_ascii_case(on)
+    };
     let computer = state
         .devices
         .iter()
@@ -317,7 +320,6 @@ mod tests {
     use crate::{
         api::{Listed, WorkerInfo},
         keys::DeviceKey,
-        pairing::DeviceKind,
         shared::Profile,
     };
     use meh_proto::{
@@ -365,7 +367,6 @@ mod tests {
                 tags,
                 group: None,
                 no_threads: false,
-                mehs_copies: BTreeSet::new(),
             };
             self.index.state.devices.insert(id, device);
             let info = WorkerInfo {
@@ -478,6 +479,17 @@ mod tests {
             bench.pick(codex, "small"),
             refused("small doesn't run threads")
         );
+    }
+
+    #[test]
+    fn an_app_with_a_computers_name_isnt_taken_for_it() {
+        let mut bench = Bench::new();
+        let (app, worker) = (bench.computer("DESK", &[]), bench.computer("desk", &[]));
+        bench.device(app).kind = DeviceKind::App;
+        bench.index.workers.remove(&app);
+        let codex = bench.profile("Codex", None, &[worker]);
+        assert_eq!(bench.pick(codex, "desk"), Ok(worker));
+        assert_eq!(bench.pick(codex, "DESK"), Ok(worker));
     }
 
     #[test]

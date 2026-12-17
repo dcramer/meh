@@ -24,6 +24,9 @@ pub const WIDTH: f32 = 280.;
 const BETWEEN: Pixels = px(1.);
 const LINE: Pixels = px(28.);
 const ROW: Pixels = px(26.);
+const SUBTHREAD: Pixels = px(24.);
+const BRANCH: Pixels = px(14.);
+const UNDER_MARK: Pixels = px(20.);
 const TITLE: Pixels = px(18.);
 const UNDER_TITLE: Pixels = px(16.);
 const MORE: Pixels = px(22.);
@@ -405,6 +408,7 @@ impl Shell {
 
     fn render_row(&self, row: Row, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
+        let branches = branches(&row, &look);
         let thread = row.thread;
         let key = thread.to_string();
         let selected = self.at == At::Thread(thread) && !self.shows_trouble;
@@ -456,14 +460,6 @@ impl Shell {
                 let at = shell.spots.menu(own.clone());
                 shell.show_thread_menu(thread, at, window, cx);
             }));
-        let folded = (row.folded > 0 || row.unfolded).then(|| {
-            let words = if row.unfolded {
-                "Fold finished".into()
-            } else {
-                format!("{} finished", words::count(row.folded as u64, "subthread"))
-            };
-            self.render_folded(thread, &key, words, cx)
-        });
         let has_menu = self.has_menu_of(thread);
         let at_rest = |it: Div| {
             if has_menu {
@@ -491,7 +487,7 @@ impl Shell {
             .gap(px(8.))
             .map(|line| match (is_one_line, row.subthread) {
                 (false, _) => line.items_start().pt(px(3.)).pb(px(4.)),
-                (true, true) => line.items_center().h(px(24.)),
+                (true, true) => line.items_center().h(SUBTHREAD),
                 (true, false) => line.items_center().h(ROW),
             })
             .pl(if row.subthread { px(26.) } else { px(7.) })
@@ -509,7 +505,7 @@ impl Shell {
             .lit(selected.then_some(look.pick), look.hover)
             .when(has_menu && !selected, |line| line.bg(look.hover))
             .ring(look.focus)
-            .when(row.subthread, |line| line.child(branch(&look)))
+            .children(branches)
             .child(
                 div()
                     .w(px(16.))
@@ -575,44 +571,9 @@ impl Shell {
                     cx.new(|_| dragged.clone())
                 })
             });
-        let row = div().child(line).children(folded);
+        let row = div().child(line);
         self.places
             .row(thread.to_string(), row, look.rail, cx)
-            .into_any_element()
-    }
-
-    fn render_folded(
-        &self,
-        thread: ThreadId,
-        key: &str,
-        words: String,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let look = look(cx);
-        div()
-            .id(SharedString::from(format!("fold-{key}")))
-            .role(Role::Button)
-            .named(words.clone())
-            .tab_index(0)
-            .h(px(22.))
-            .pl(px(50.))
-            .relative()
-            .rounded(px(6.))
-            .ring(look.focus)
-            .child(branch(&look))
-            .flex()
-            .items_center()
-            .text_color(look.faint)
-            .text_size(px(12.))
-            .cursor_pointer()
-            .hover(|style| style.text_color(look.text))
-            .child(words)
-            .on_click(cx.listener(move |shell, _, _, cx| {
-                if !shell.showing.unfolded.remove(&thread) {
-                    shell.showing.unfolded.insert(thread);
-                }
-                cx.notify();
-            }))
             .into_any_element()
     }
 
@@ -753,14 +714,27 @@ impl Shell {
     }
 }
 
-fn branch(look: &Look) -> Div {
-    div()
-        .absolute()
-        .left(px(15.))
-        .top(px(-1.) - BETWEEN)
-        .bottom(px(-1.))
-        .w(px(1.))
-        .bg(look.line)
+fn branches(row: &Row, look: &Look) -> Vec<Div> {
+    let line = || div().absolute().left(BRANCH).border_color(look.bar);
+    let above = px(-1.) - BETWEEN;
+    let below = px(-1.);
+    let has_mark = row.state != State::Quiet;
+    let turn = row.subthread.then(|| {
+        line()
+            .top(above)
+            .h(SUBTHREAD / 2. - above)
+            .w(px(if has_mark { 10. } else { 28. }))
+            .border_l_1()
+            .border_b_1()
+            .rounded_bl(px(5.))
+    });
+    let from = match row.subthread {
+        true => Some(above),
+        false => has_mark.then_some(UNDER_MARK),
+    };
+    let on = from.filter(|_| row.branch_goes_on);
+    let on = on.map(|from| line().top(from).bottom(below).border_l_1());
+    turn.into_iter().chain(on).collect()
 }
 
 fn line(

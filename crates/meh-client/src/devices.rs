@@ -172,7 +172,6 @@ pub fn sign(update: &Update, sending: Option<Sending>, name: &str) -> Option<Sig
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stuck {
-    BuiltThere,
     NothingToSend,
     OtherKind,
 }
@@ -180,7 +179,6 @@ pub enum Stuck {
 impl Stuck {
     pub fn words(self) -> &'static str {
         match self {
-            Self::BuiltThere => "You built it on the device itself, so update it there.",
             Self::NothingToSend => {
                 "It doesn't update by itself, and this app has no mehd to send. One opened with ./dev run does."
             }
@@ -195,9 +193,6 @@ pub fn stuck(index: &Index, id: DeviceId, carried: &[Carried]) -> Option<Stuck> 
     let info = index.workers.get(&id).filter(|info| info.online)?;
     if info.is_proving || info.update.is_some() {
         return None;
-    }
-    if read(&info.release)?.is_local() {
-        return Some(Stuck::BuiltThere);
     }
     let running = info.build.as_ref().filter(|build| build.takes_any)?;
     if carried.iter().any(|it| it.build.file == running.file) {
@@ -268,7 +263,7 @@ fn after_the_gateway(
     };
     let offered = coming(first);
     let updates_itself = !info.build.as_ref().is_some_and(|build| build.takes_any);
-    let (own, its) = (numbered(&info.release), read(&first.release));
+    let (own, its) = (read(&info.release), read(&first.release));
     let is_behind = own.is_some() && own < its.max(offered);
     let has_to_wait = first.is_proving || own >= its;
     let words = match (is_behind, info.online) {
@@ -288,10 +283,6 @@ fn after_the_gateway(
 
 fn read(version: &str) -> Option<Version> {
     version.parse().ok()
-}
-
-fn numbered(version: &str) -> Option<Version> {
-    read(version).filter(|version| !version.is_local())
 }
 
 fn new_version(new: &NewVersion, is_automatic: bool, now: u64) -> String {
@@ -320,12 +311,12 @@ fn new_version(new: &NewVersion, is_automatic: bool, now: u64) -> String {
 fn newest(index: &Index) -> Option<Version> {
     let workers = || index.workers.values();
     let offered = workers().filter_map(coming);
-    let running = workers().filter_map(|info| numbered(&info.release));
+    let running = workers().filter_map(|info| read(&info.release));
     offered.chain(running).max()
 }
 
 pub fn is_old_app(index: &Index, release: &str) -> bool {
-    let own = numbered(release);
+    let own = read(release);
     own.is_some() && own < newest(index)
 }
 
@@ -342,57 +333,26 @@ pub struct AgentLine {
     pub words: String,
     pub whose: &'static str,
     pub update: Option<String>,
-    pub can_choose: bool,
 }
 
 const YOURS: &str = "Yours";
 const MEHS_COPY: &str = "meh's copy";
 
-pub fn copies(updates_itself: bool) -> [(bool, &'static str, &'static str); 2] {
-    let how = match updates_itself {
-        true => "meh keeps it up to date",
-        false => "Automatic updates are off",
-    };
-    [
-        (false, YOURS, "You keep it up to date"),
-        (true, MEHS_COPY, how),
-    ]
-}
-
-pub fn agent_lines(name: &str, about: &AgentVersion, wants_mehs: bool) -> Vec<AgentLine> {
+pub fn agent_lines(name: &str, about: &AgentVersion) -> Vec<AgentLine> {
     let line = |version: &str, whose| AgentLine {
         name: format!("{name} {version}"),
         words: String::new(),
         whose,
         update: None,
-        can_choose: false,
     };
-    if about.can_choose && wants_mehs {
-        let words = match (about.is_own, &about.problem) {
-            (false, _) => String::new(),
-            (true, None) => "Installing meh's copy. Yours runs until it's here.".to_owned(),
-            (true, Some(why)) => {
-                format!("Couldn't install meh's copy: {why}. Yours runs while it keeps trying.")
-            }
-        };
-        return vec![AgentLine {
-            words,
-            can_choose: true,
-            ..line(&about.version, MEHS_COPY)
-        }];
-    }
     let old = about.yours.as_ref().map(|old| AgentLine {
         words: too_old(old),
         update: Some(old.update.clone()),
-        can_choose: about.can_choose,
-        ..line(&old.version, if about.can_choose { YOURS } else { "" })
+        ..line(&old.version, "")
     });
     let in_use = match about.is_own {
         true if old.is_some() => None,
-        true => Some(AgentLine {
-            can_choose: about.can_choose,
-            ..line(&about.version, YOURS)
-        }),
+        true => Some(line(&about.version, YOURS)),
         false => Some(line(&about.version, MEHS_COPY)),
     };
     old.into_iter().chain(in_use).collect()
@@ -554,9 +514,8 @@ mod tests {
                 version,
                 is_own,
                 yours,
-                ..AgentVersion::default()
             };
-            agent_lines("Claude Code", &about, false)
+            agent_lines("Claude Code", &about)
         };
         let fine = lines("2.1.348", true, None);
         assert_eq!((fine.len(), fine[0].whose), (1, "Yours"));
@@ -578,35 +537,6 @@ mod tests {
 
         let ancient = lines("2.1.348", false, old(&["meh"]));
         assert!(ancient[0].words.contains("too old for meh"));
-    }
-
-    #[test]
-    fn mehs_copy_can_be_chosen_only_where_yours_would_do() {
-        let lines = |is_own, can_choose, problem: Option<&str>, wants_mehs| {
-            let about = AgentVersion {
-                version: "2.1.348".into(),
-                is_own,
-                can_choose,
-                problem: problem.map(str::to_owned),
-                yours: None,
-            };
-            let mut lines = agent_lines("Claude Code", &about, wants_mehs);
-            assert_eq!(lines.len(), 1);
-            lines.remove(0)
-        };
-        let yours = lines(true, true, None, false);
-        assert_eq!((yours.whose, yours.can_choose), ("Yours", true));
-        let coming = lines(true, true, None, true);
-        assert_eq!((coming.whose, coming.can_choose), ("meh's copy", true));
-        assert!(coming.words.starts_with("Installing"));
-        let failed = lines(true, true, Some("npm can't be reached"), true);
-        assert!(failed.words.contains("npm can't be reached"));
-        let here = lines(false, true, None, true);
-        assert_eq!((here.whose, &*here.words), ("meh's copy", ""));
-        let only = lines(false, false, None, true);
-        assert_eq!((only.whose, only.can_choose), ("meh's copy", false));
-        let older_mehd = lines(true, false, None, true);
-        assert_eq!((older_mehd.whose, older_mehd.can_choose), ("Yours", false));
     }
 
     #[test]
@@ -744,27 +674,6 @@ mod tests {
         bench.at(first).is_proving = false;
         bench.at(first).online = false;
         assert_eq!(says(&bench, &[]), None);
-
-        *bench.at(first) = WorkerInfo {
-            online: true,
-            release: "0.5.0-dev.0".into(),
-            ..WorkerInfo::default()
-        };
-        assert_eq!(says(&bench, &[]), Some(Stuck::BuiltThere));
-    }
-
-    #[test]
-    fn a_local_build_is_never_called_older() {
-        let mut bench = Bench::new();
-        let (first, second) = (bench.first, bench.second);
-        bench.takes(first, "0.5.0-dev.153", true);
-        bench.at(second).release = "0.5.0-dev.0".into();
-        assert_eq!(bench.says(second), Update::default());
-        bench.at(second).online = false;
-        assert_eq!(bench.says(second), Update::default());
-        assert!(!is_old_app(&bench.index, "0.5.0-dev.0"));
-        bench.at(second).release = "0.6.0-dev.0".into();
-        assert!(!is_old_app(&bench.index, "0.5.0-dev.153"));
     }
 
     #[test]
@@ -905,7 +814,6 @@ mod tests {
                     tags: Default::default(),
                     group: None,
                     no_threads: false,
-                    mehs_copies: Default::default(),
                 };
                 index.state.devices.insert(id, device);
                 let info = WorkerInfo {
