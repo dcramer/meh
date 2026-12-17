@@ -424,7 +424,7 @@ impl Shell {
             .into_any_element()
     }
 
-    fn room_beside(&self, window: &Window) -> f32 {
+    pub fn room_beside(&self, window: &Window) -> f32 {
         let sidebar = if self.kept.sidebar_hidden {
             GAP
         } else {

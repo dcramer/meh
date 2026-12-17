@@ -1,0 +1,189 @@
+use serde::{Deserialize, Serialize};
+
+const GB: u64 = 1_000_000_000;
+const GIB: u64 = 1 << 30;
+const LOW_DISK: u64 = 20 * GB;
+const BUSY_CPU: u8 = 90;
+const WAITING_PER_CORE: f64 = 1.5;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Load {
+    pub cores: u32,
+    pub cpu_percent: u8,
+    pub average: f64,
+    pub memory: Room,
+    pub disk: Room,
+    pub most_turns: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Room {
+    pub left_bytes: u64,
+    pub all_bytes: u64,
+}
+
+impl Room {
+    pub fn percent_used(self) -> u8 {
+        let used = self.all_bytes.saturating_sub(self.left_bytes);
+        let percent = used.saturating_mul(100) / self.all_bytes.max(1);
+        percent.min(100) as u8
+    }
+
+    fn has_a_tenth_left(self) -> bool {
+        self.left_bytes >= self.all_bytes / 10
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Short {
+    Disk,
+    Memory,
+    Cpu,
+}
+
+impl Short {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Disk => "Low disk",
+            Self::Memory => "Low memory",
+            Self::Cpu => "High load",
+        }
+    }
+}
+
+impl Load {
+    pub fn is_short_of(&self, what: Short) -> bool {
+        match what {
+            Short::Disk => !self.disk.has_a_tenth_left() && self.disk.left_bytes < LOW_DISK,
+            Short::Memory => !self.memory.has_a_tenth_left(),
+            Short::Cpu => {
+                let most = f64::from(self.cores) * WAITING_PER_CORE;
+                self.cpu_percent >= BUSY_CPU && self.average > most
+            }
+        }
+    }
+
+    pub fn short_of(&self) -> Vec<Short> {
+        let all = [Short::Disk, Short::Memory, Short::Cpu];
+        all.into_iter().filter(|it| self.is_short_of(*it)).collect()
+    }
+
+    pub fn memory_left(&self) -> String {
+        size(self.memory.left_bytes, GIB)
+    }
+
+    pub fn memory_in_all(&self) -> String {
+        size(self.memory.all_bytes.next_multiple_of(GIB), GIB)
+    }
+
+    pub fn disk_left(&self) -> String {
+        size(self.disk.left_bytes, GB)
+    }
+
+    pub fn disk_in_all(&self) -> String {
+        size(self.disk.all_bytes, GB)
+    }
+}
+
+pub fn disk_size(bytes: u64) -> String {
+    size(bytes, GB)
+}
+
+fn size(bytes: u64, unit: u64) -> String {
+    let (tenths, name) = match bytes.saturating_mul(10) / unit {
+        many @ 10_000.. => (many / 1_000, "TB"),
+        few => (few, "GB"),
+    };
+    let (whole, tenth) = (tenths / 10, tenths % 10);
+    match whole < 10 && tenth > 0 {
+        true => format!("{whole}.{tenth} {name}"),
+        false => format!("{whole} {name}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn quiet() -> Load {
+        Load {
+            cores: 16,
+            cpu_percent: 23,
+            average: 4.2,
+            memory: Room {
+                left_bytes: 41 * GIB,
+                all_bytes: 62 * GIB + GIB / 2,
+            },
+            disk: Room {
+                left_bytes: 395 * GB,
+                all_bytes: 1_000 * GB,
+            },
+            most_turns: 16,
+        }
+    }
+
+    fn room(left: u64, all: u64) -> Room {
+        Room {
+            left_bytes: left * GB,
+            all_bytes: all * GB,
+        }
+    }
+
+    #[test]
+    fn a_device_with_room_for_everything_is_short_of_nothing() {
+        assert_eq!(quiet().short_of(), []);
+        assert_eq!(Load::default().short_of(), [], "it never measured");
+    }
+
+    #[test]
+    fn a_busy_cpu_is_only_short_when_work_is_waiting_for_it() {
+        let load = |cpu_percent, average| Load {
+            cpu_percent,
+            average,
+            ..quiet()
+        };
+        assert_eq!(load(100, 16.).short_of(), [], "it keeps up");
+        assert_eq!(load(30, 41.).short_of(), [], "it waits for something else");
+        assert_eq!(load(98, 41.).short_of(), [Short::Cpu]);
+    }
+
+    #[test]
+    fn disk_is_low_at_20_gb_or_at_a_tenth_of_a_small_one() {
+        let disk = |left, all| Load {
+            disk: room(left, all),
+            ..quiet()
+        };
+        assert_eq!(disk(9, 1_000).short_of(), [Short::Disk]);
+        assert_eq!(disk(60, 1_000).short_of(), [], "a tenth isn't low there");
+        assert_eq!(disk(9, 64).short_of(), [], "it's a small disk");
+        assert_eq!(disk(5, 64).short_of(), [Short::Disk]);
+    }
+
+    #[test]
+    fn what_a_person_can_fix_is_named_first() {
+        let all = Load {
+            cpu_percent: 98,
+            average: 41.,
+            memory: room(3, 64),
+            disk: room(9, 1_000),
+            ..quiet()
+        };
+        assert_eq!(all.short_of(), [Short::Disk, Short::Memory, Short::Cpu]);
+    }
+
+    #[test]
+    fn sizes_are_short_and_memory_is_counted_the_way_its_sold() {
+        assert_eq!(quiet().memory_left(), "41 GB");
+        assert_eq!(quiet().memory_in_all(), "63 GB");
+        assert_eq!(quiet().disk_in_all(), "1 TB");
+        assert_eq!(disk_size(1_560 * GB), "1.5 TB");
+        assert_eq!(disk_size(3_140_000_000), "3.1 GB");
+        assert_eq!(disk_size(3_000_000_000), "3 GB");
+        assert_eq!(disk_size(40_000_000), "0 GB");
+        assert_eq!(room(395, 1_000).percent_used(), 60);
+        assert_eq!(room(0, 0).percent_used(), 0);
+    }
+}

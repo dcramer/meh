@@ -11,6 +11,7 @@ use crate::{
 };
 use meh_link::{
     api::{WorkerCommand, WorkerInfo},
+    load::Load,
     place,
     shared::Op,
 };
@@ -123,6 +124,7 @@ fn list(reach: &Reach, tag: Option<&str>, out: Out) {
         let is_gateway = id == reach.gateway();
         let device = reach.index.state.devices.get(&id);
         let group = device.and_then(|device| device.group.clone());
+        let load = reach.index.loads.get(&id);
         rows.push(vec![
             name.clone(),
             state(info),
@@ -131,6 +133,12 @@ fn list(reach: &Reach, tag: Option<&str>, out: Out) {
             } else {
                 String::new()
             },
+            load.map(|load| format!("{}% CPU", load.cpu_percent))
+                .unwrap_or_default(),
+            load.map(|load| format!("{} memory left", load.memory_left()))
+                .unwrap_or_default(),
+            load.map(|load| format!("{} disk left", load.disk_left()))
+                .unwrap_or_default(),
             tags.join(", "),
             if is_gateway { "gateway" } else { "" }.to_owned(),
             info.release.clone(),
@@ -140,7 +148,8 @@ fn list(reach: &Reach, tag: Option<&str>, out: Out) {
             "device": id, "name": name, "online": info.online, "gone_ms": info.gone_ms,
             "running": running, "tags": tags, "group": group, "gateway": is_gateway,
             "this": reach.own() == Some(id), "release": info.release, "system": info.system,
-            "problems": info.problems, "update": info.update,
+            "problems": info.problems, "update": info.update, "load": load,
+            "short_of": load.map(Load::short_of).unwrap_or_default(),
         }));
     }
     match &tag {

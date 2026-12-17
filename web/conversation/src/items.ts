@@ -3,18 +3,18 @@ import type { Block, Id, ModelChoice, PlanItem, PullRequest, Step } from "./prot
 
 export type Placed = { block: Block; ref: BlockRef };
 export type PlacedStep = Step & { seq: number; began: number | null; took: number | null; cutOff?: boolean };
-export type Answer = { text: string; device: Id; at: number };
+export type Answers = { question: string; device: Id; workedMs: number; steps: number };
 export type Picture = Placed & { key: string; by: Step | string };
 
 export type Item = { key: string; at: number; rev: number } & (
-  | { is: "message"; from: "you" | "thread"; content: Placed[] }
+  | { is: "message"; from: "you" | "thread"; content: Placed[]; answers?: Answers }
   | { is: "said"; content: Placed[]; live: boolean }
   | { is: "reply"; content: Placed[] }
   | { is: "steps"; helper: string | null; steps: PlacedStep[] }
   | { is: "plan"; items: PlanItem[] }
   | { is: "gallery"; pictures: Picture[] }
   | { is: "card"; placed: Placed; by: Step | string }
-  | { is: "question"; id: Id; question: string; choices: string[]; pick: number | null; answer: Answer | "open" | "dropped"; workedMs: number; steps: number }
+  | { is: "question"; id: Id; question: string; choices: string[]; pick: number | null; state: "open" | "answered" | "dropped"; workedMs: number; steps: number }
   | { is: "subthread"; thread: Id; title: string; finished: boolean }
   | { is: "pause"; window: string; until: number; auto: boolean; tries?: boolean; signIn?: string; resumed: number | null; over: boolean }
   | { is: "pr"; pr: PullRequest; note: string; seq: number; canAct: boolean }
@@ -60,6 +60,8 @@ export const isRunning = (step: Pick<PlacedStep, "status" | "cutOff">) => step.s
 export function elapsed(turn: Turn, now: number): number {
   return turn.workedMs + (turn.workingSince === null ? 0 : Math.max(0, now - turn.workingSince));
 }
+
+export const answersOf = (item: Item | undefined) => (item?.is === "message" ? (item.answers ?? null) : null);
 
 const isMade = (item: Item) => item.is === "gallery" || item.is === "card";
 
@@ -113,14 +115,17 @@ export function stretches(turn: Turn): Stretch[] {
   };
   for (const item of turn.items.slice(turn.leadCount)) {
     items.push(item);
-    if (item.is === "question") end(true, item);
+    const ends = item.is === "question" ? item : answersOf(item);
+    if (ends) end(true, ends);
   }
-  if (items.length || !found.length) end(turn.state === "done", turn);
+  const last = turn.items.at(-1);
+  const goesOn = answersOf(last) !== null || (last?.is === "question" && last.state === "answered");
+  if (items.length || !found.length || goesOn) end(turn.state === "done", turn);
   return found;
 }
 
 function settle(turn: Turn, items: Item[]): Pick<Stretch, "items" | "work"> {
-  const isLast = (item: Item) => item.is === "question" || item === turn.end;
+  const isLast = (item: Item) => item.is === "question" || answersOf(item) !== null || item === turn.end;
   const answer = turn.quiet || items.some((item) => item.is === "reply") ? null : items.findLast((item) => item.is === "said");
   const said = turn.quiet ? items.filter((item) => item !== turn.answer) : items;
   const stays = (item: Item) => isTalk(item) || isMade(item) || isLast(item) || item === answer || (item.is === "subthread" && !item.finished);

@@ -116,7 +116,11 @@ const latest = el("button", { class: "latest", hidden: true, onclick: () => scro
 const box = el("div", { class: "scroll" }, column, el("div", { class: "fade" }));
 box.tabIndex = -1;
 const root = document.documentElement;
-const dock = new Dock(send, (full, seen) => {
+const answer = (call: Call) => {
+  if (call.call === "answer") scroll.toBottom();
+  send(call);
+};
+const dock = new Dock(answer, (full, seen) => {
   scroll.resize(() => {
     root.style.setProperty("--dock", `${full}px`);
     root.style.setProperty("--dock-seen", `${seen}px`);

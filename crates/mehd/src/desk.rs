@@ -37,6 +37,7 @@ use meh_link::{
         StartThread, TerminalAction, TerminalChunk, ThreadCommand, UsageReport, UsedTurn, What,
         Why, WorkerCommand, WorkerInfo,
     },
+    load::Load,
     pairing::Bytes,
     place,
     shared::{self, Profile, Project, State, shares},
@@ -96,6 +97,7 @@ struct Asked {
 struct Held {
     state: State,
     info: WorkerInfo,
+    load: Option<Load>,
     checkouts: BTreeMap<ProjectId, PathBuf>,
     known: BTreeMap<ProjectId, KnownProject>,
     known_profiles: BTreeMap<ProfileId, Profile>,
@@ -183,6 +185,7 @@ impl Desk {
         let held = Mutex::new(Held {
             state,
             info,
+            load: None,
             checkouts,
             known: worker.setting("projects")?,
             known_profiles: worker.setting(KNOWN_PROFILES)?,
@@ -428,8 +431,14 @@ impl Desk {
     ) -> Result<(), String> {
         let mut say_hello = true;
         loop {
-            if std::mem::take(&mut say_hello) && out.send(self.hello()?).await.is_err() {
-                return Ok(());
+            if std::mem::take(&mut say_hello) {
+                let load = self.0.held.lock().unwrap().load.clone();
+                let load = load.map(|load| Report::Load { load });
+                for report in std::iter::once(self.hello()?).chain(load) {
+                    if out.send(report).await.is_err() {
+                        return Ok(());
+                    }
+                }
             }
             let reports = tokio::select! {
                 update = updates.recv() => match update {
@@ -694,6 +703,14 @@ impl Desk {
         if info != held.info {
             held.info = info.clone();
             self.report(Report::Info { info });
+        }
+    }
+
+    pub fn set_load(&self, load: Load) {
+        let mut held = self.0.held.lock().unwrap();
+        if held.load.as_ref() != Some(&load) {
+            held.load = Some(load.clone());
+            self.report(Report::Load { load });
         }
     }
 

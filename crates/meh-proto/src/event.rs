@@ -180,6 +180,8 @@ pub enum EventKind {
     },
     Delivered {
         messages: Vec<MessageId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        answers: Vec<QuestionId>,
     },
     MessageEdited {
         id: MessageId,
@@ -228,6 +230,8 @@ pub enum EventKind {
         id: QuestionId,
         answer: String,
         device: DeviceId,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        queued: bool,
     },
     SubthreadStarted {
         thread: ThreadId,
@@ -366,6 +370,7 @@ mod tests {
             },
             EventKind::Delivered {
                 messages: vec![message],
+                answers: vec![question],
             },
             EventKind::MessageEdited {
                 id: message,
@@ -424,6 +429,7 @@ mod tests {
                 id: question,
                 answer: text(),
                 device,
+                queued: true,
             },
             EventKind::SubthreadStarted {
                 thread,

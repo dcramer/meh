@@ -182,7 +182,7 @@ impl Shell {
             At::Settings(Page::Projects) => self.render_projects(cx),
             At::Settings(Page::Connectors) => self.render_connectors(cx),
             At::Connector(id) => self.render_connector(id, cx),
-            At::Settings(Page::Devices) => self.render_devices(cx),
+            At::Settings(Page::Devices) => self.render_devices(self.room_on_a_page(window), cx),
             At::Device(id) => self.render_device(id, cx),
             At::Project(project) => self.render_project(project, window, cx),
             _ => vec![],

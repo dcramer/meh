@@ -325,6 +325,7 @@ impl Gateway {
             quotas: store.quotas()?,
             sign_ins: BTreeMap::new(),
             apps,
+            loads: BTreeMap::new(),
         };
         let core = Core {
             shared,
@@ -1068,6 +1069,7 @@ impl Gateway {
         core.links.remove(&device);
         core.store.remove_worker(device)?;
         let gone = core.index.workers.remove(&device);
+        core.index.loads.remove(&device);
         if let Some(machine) = gone.and_then(|gone| gone.machine) {
             let took_its_place = core.index.workers.iter();
             let took_its_place = took_its_place
@@ -1155,6 +1157,7 @@ impl Gateway {
             return;
         }
         core.links.remove(&worker);
+        core.index.loads.remove(&worker);
         if let Some(info) = core.index.workers.get_mut(&worker) {
             (info.online, info.gone_ms) = (false, Some(now_ms()));
             let info = info.clone();
@@ -1277,6 +1280,10 @@ impl Gateway {
                 self.wake(core, worker, &Wake::Back);
             }
             Report::Info { info } => self.set_info(core, worker, info)?,
+            Report::Load { load } => {
+                core.index.loads.insert(worker, load.clone());
+                self.tell(News::Load { worker, load });
+            }
             Report::Answer { order, result } => {
                 let link = core.links.get_mut(&worker);
                 if let Some(reply) = link.and_then(|link| link.pending.remove(&order)) {

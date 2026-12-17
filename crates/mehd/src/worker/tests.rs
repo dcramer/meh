@@ -874,6 +874,7 @@ async fn a_working_agent_hears_between_two_tool_calls() {
             *kind
                 == EventKind::Delivered {
                     messages: messages.clone(),
+                    answers: vec![],
                 }
         })
         .await;
@@ -1679,6 +1680,54 @@ async fn a_tools_question_is_answered_with_a_message() {
         .until(|kind| *kind == finished(TurnEnd::Interrupted))
         .await;
     assert_eq!(stopped.mark(), Mark::Idle, "stopping withdraws it");
+}
+
+#[tokio::test]
+async fn an_answer_waits_until_the_agent_can_hear_it() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let person = DeviceId::made_at(1);
+    let delivered = |log: &[Event]| -> Vec<_> {
+        let taken = log.iter().filter_map(|event| match &event.kind {
+            EventKind::Delivered { messages, answers } => Some((messages.len(), answers.clone())),
+            _ => None,
+        });
+        taken.collect()
+    };
+    let queued = |log: &[Event]| -> Vec<_> {
+        let answers = log.iter().filter_map(|event| match event.kind {
+            EventKind::Answered { queued, .. } => Some(queued),
+            _ => None,
+        });
+        answers.collect()
+    };
+
+    let ask = bench.worker.ask_user(thread, "Which?".into(), vec![], None);
+    ask.await.unwrap();
+    let early = bench.worker.summary(thread).unwrap().question.unwrap();
+    let answer = bench.worker.answer(thread, early, "This".into(), person);
+    answer.await.unwrap();
+    let log = bench.worker.after(thread, 0, 100).unwrap();
+    assert_eq!((queued(&log), delivered(&log)), (vec![true], vec![]));
+
+    bench.fake.say(finished(TurnEnd::Finished));
+    bench.started().await;
+    let log = bench.worker.after(thread, 0, 100).unwrap();
+    assert_eq!(delivered(&log), [(0, vec![early])]);
+    let place = |is: fn(&EventKind) -> bool| log.iter().rposition(|event| is(&event.kind));
+    let ended = place(|kind| matches!(kind, EventKind::TurnFinished { .. }));
+    assert!(place(|kind| matches!(kind, EventKind::Delivered { .. })) > ended);
+
+    let ask = bench.worker.ask_user(thread, "And?".into(), vec![], None);
+    ask.await.unwrap();
+    let late = bench.finish().await.question.unwrap();
+    let answer = bench.worker.answer(thread, late, "That".into(), person);
+    answer.await.unwrap();
+    bench.started().await;
+    let log = bench.worker.after(thread, 0, 100).unwrap();
+    assert_eq!(queued(&log), [true, false]);
+    assert_eq!(delivered(&log).len(), 1, "it heard the second one at once");
 }
 
 #[tokio::test]

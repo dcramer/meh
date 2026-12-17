@@ -1,3 +1,6 @@
+mod list;
+mod load;
+
 use crate::{
     groups::Grouped,
     hub::Status,
@@ -6,14 +9,14 @@ use crate::{
     names::Named as _,
     over::{Line, then},
     rows::{Head, Row, group, needs_you, panel, section},
-    shell::{At, Shell},
+    shell::Shell,
     ui::{self, Ring as _, Weight, sentence},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     compose::{self, Presence},
-    devices::{self, Act, Home, Sending, Shows, Sign, Stuck, Update},
+    devices::{self, Act, Sending, Shows, Sign, Stuck, Update},
     limits::capital,
     sidebar::Page,
     words,
@@ -21,16 +24,16 @@ use meh_client::{
 use meh_link::{
     api::{WorkerCommand, WorkerInfo},
     client::is_on_a_tailnet,
+    load::Short,
     pairing::DeviceKind,
     place, release,
     shared::Op,
 };
-use meh_proto::{id::DeviceId, profile::Harness, thread::Mark};
+use meh_proto::{id::DeviceId, profile::Harness};
 use std::collections::BTreeSet;
 
 const GITHUB_SIGN_OUT: &str = "gh auth logout --hostname github.com";
 const UNINSTALL: &str = "meh setup uninstall";
-const FEW: usize = 4;
 const ONE_BY_ONE: &str = "Updating one by one. Keep this app open.";
 const NOTHING_TO_SEND: &str =
     "It has no mehd to update your devices with. One opened with ./dev run does.";
@@ -41,17 +44,8 @@ pub enum Check {
 }
 
 impl Shell {
-    pub fn render_devices(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub fn render_devices(&self, width: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let hub = self.hub.read(cx);
-        let gateway = self.gateway(cx);
-        let mut workers: Vec<_> = hub.index.state.devices.iter().collect();
-        workers.retain(|(id, device)| {
-            Some(**id) != gateway
-                && (device.kind == DeviceKind::Computer || hub.index.workers.contains_key(id))
-        });
-        workers.sort_by_key(|(_, device)| device.name.to_lowercase());
-        let workers: Vec<_> = workers.into_iter().map(|(id, _)| *id).collect();
-        let homes = devices::by_pc(&hub.index, &workers);
         let is_sending = !hub.updates.wants.is_empty();
         let ours = hub.prefs.tunnels.iter().map(|host| (host.clone(), None));
         let others = hub.prefs.other_tunnels.iter();
@@ -69,25 +63,7 @@ impl Shell {
             (false, None) => head,
         };
         let mut content = vec![head.action(add).render()];
-        let first = gateway.and_then(|id| self.device_row(id, None, cx));
-        content.push(section("Gateway", first));
-        let mut rows = vec![];
-        for home in homes {
-            match home {
-                Home::Device(id) => rows.extend(self.device_row(id, None, cx)),
-                Home::Pc { name, systems } => {
-                    let is_open = (systems.len() <= FEW) != self.fields.turned.contains(&name);
-                    rows.push(self.pc_row(&name, &systems, is_open, cx));
-                    if is_open {
-                        let its = |id: &DeviceId| self.device_row(*id, Some(&name), cx);
-                        rows.extend(systems.iter().filter_map(its).collect::<Vec<_>>());
-                    }
-                }
-            }
-        }
-        if !rows.is_empty() {
-            content.push(section("Also run threads", rows));
-        }
+        content.push(self.device_list(width, cx));
         if !tunnels.is_empty() {
             let rows = tunnels.into_iter().enumerate();
             let rows: Vec<_> = rows
@@ -155,78 +131,6 @@ impl Shell {
         for id in now {
             self.send_build(id, window, cx);
         }
-    }
-
-    fn pc_row(
-        &self,
-        name: &str,
-        systems: &[DeviceId],
-        is_open: bool,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let hub = self.hub.read(cx);
-        let is_kept = |id: &DeviceId| hub.prefs.awake.iter().any(|it| it.device == *id);
-        let is_here = systems.iter().any(is_kept);
-        let what = if is_here { "This PC" } else { "Windows PC" };
-        let online = |id: &&DeviceId| hub.index.workers.get(id).is_some_and(|it| it.online);
-        let online = systems.iter().filter(online).count();
-        let needs_you = systems.iter().filter(|id| self.needs_you(**id, cx)).count();
-        let is_ready = |id: &&DeviceId| {
-            let sign = self.sign(**id, &self.update_of(**id, cx), cx);
-            sign.is_some_and(|sign| sign.shows == Shows::Ready)
-        };
-        let updates = systems.iter().filter(is_ready).count() as u64;
-        let state = match (needs_you, online == systems.len()) {
-            (0, true) if updates > 0 && !is_open => words::count(updates, "update"),
-            (0, true) => String::new(),
-            (0, false) => format!("{online} online"),
-            (1, _) => "1 needs you".to_owned(),
-            (n, _) => format!("{n} need you"),
-        };
-        let arrow = if is_open {
-            "chevron-down"
-        } else {
-            "chevron-right"
-        };
-        let pc = name.to_owned();
-        panel(cx)
-            .id(SharedString::from(format!("pc-{name}")))
-            .role(Role::Button)
-            .named(name.to_owned())
-            .tab_index(0)
-            .cursor_pointer()
-            .hover(|style| style.bg(look(cx).raise_2))
-            .ring(look(cx).focus)
-            .min_h(px(60.))
-            .child(
-                div()
-                    .flex()
-                    .w(px(20.))
-                    .justify_center()
-                    .child(ui::icon("system-windows").text_color(look(cx).quiet)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(name.to_owned()),
-                    )
-                    .child(ui::quiet(
-                        format!("{what}, {} WSL systems", systems.len()),
-                        cx,
-                    )),
-            )
-            .child(ui::quiet(state, cx))
-            .child(ui::icon(arrow).text_color(look(cx).faint))
-            .on_click(cx.listener(move |shell, _, _, cx| {
-                if !shell.fields.turned.remove(&pc) {
-                    shell.fields.turned.insert(pc.clone());
-                }
-                cx.notify();
-            }))
     }
 
     fn gateway(&self, cx: &App) -> Option<DeviceId> {
@@ -327,84 +231,15 @@ impl Shell {
         let update = self.update_of(id, cx);
         let info = hub.index.workers.get(&id);
         let has_problem = info.is_some_and(|info| info.online && !info.problems.is_empty());
-        has_problem || update.went_wrong || self.needs_github(id, cx)
+        let load = hub.index.loads.get(&id);
+        let has_low_disk = load.is_some_and(|load| load.is_short_of(Short::Disk));
+        has_problem || has_low_disk || update.went_wrong || self.needs_github(id, cx)
     }
 
     fn running_on(&self, id: DeviceId, cx: &App) -> usize {
         let threads = self.hub.read(cx).index.threads.values();
         let running = threads.filter(|it| it.worker == id && it.summary.is_busy());
         running.count()
-    }
-
-    fn device_row(
-        &self,
-        id: DeviceId,
-        pc: Option<&str>,
-        cx: &mut Context<Self>,
-    ) -> Option<Stateful<Div>> {
-        let hub = self.hub.read(cx);
-        let device = hub.index.state.devices.get(&id)?.clone();
-        let info = hub.index.workers.get(&id).cloned().unwrap_or_default();
-        let (gateway, now) = (self.gateway(cx), meh_client::now_ms());
-        let update = self.update_of(id, cx);
-        let sign = self.sign(id, &update, cx);
-        let needs_github = !update.went_wrong && self.needs_github(id, cx);
-        let problem = info.problems.first().filter(|_| info.online);
-        let mut about = vec![];
-        if gateway == Some(id) && devices::is_shut_in(&hub.index, id) {
-            about.push("Only this PC can connect to it".to_owned());
-        }
-        if !info.online {
-            about.push(offline(&info, now));
-            about.push(update.words.clone());
-        } else if let Some(problem) = problem {
-            about.push(capital(problem));
-        } else if needs_github {
-            about.push("GitHub isn't signed in".to_owned());
-        } else if update.went_wrong {
-            about.push(update.words.clone());
-        } else if device.no_threads {
-            about.push("Doesn't run threads".to_owned());
-        } else if info.to_stay_on.is_some() {
-            about.push("Doesn't start by itself after a restart".to_owned());
-        }
-        let name = pc.map_or_else(
-            || device.name.clone(),
-            |pc| devices::without_its_pc(&device.name, pc),
-        );
-        let row = Row::new(name).detail(joined(&about));
-        let row = if problem.is_some() || update.went_wrong {
-            row.lead(ui::icon("x").text_color(look(cx).failed))
-        } else if needs_github {
-            row.lead(needs_you(cx))
-        } else {
-            row.icon(logos::device(hub, id), cx)
-        };
-        let running = Some(self.running_on(id, cx)).filter(|n| info.online && *n > 0);
-        let state = running.map(|n| format!("{n} running"));
-        let row = row
-            .faint(!info.online)
-            .show_some(
-                state.map(|words| busy_state(words, SharedString::from(format!("busy-{id}")), cx)),
-            )
-            .show_some(device.group.map(|group| ui::tag(group, true, cx)));
-        let row = match needs_github {
-            true => row.control(self.github_button(id, cx)),
-            false => row,
-        };
-        let row = match sign {
-            Some(sign) => row.control(self.sign_icon(id, sign, cx)),
-            None => row,
-        };
-        let row = row.opens(
-            SharedString::from(format!("device-{id}")),
-            cx.listener(move |shell, _, window, cx| shell.go(At::Device(id), window, cx)),
-        );
-        let row = match pc {
-            Some(_) => row.nested(),
-            None => row,
-        };
-        Some(row.render(cx))
     }
 
     fn app_row(&self, at: usize, id: DeviceId, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -543,6 +378,10 @@ impl Shell {
         if !info.online {
             about.push(offline(&info, now));
         }
+        if let Some(load) = hub.index.loads.get(&id) {
+            let cores = words::count(load.cores.into(), "core");
+            about.push(format!("{cores} and {} of memory", load.memory_in_all()));
+        }
         let more = ui::more("device", &self.spots, &self.holes, cx)
             .bg(look(cx).raise_2)
             .on_click(cx.listener(move |shell, _, window, cx| {
@@ -591,7 +430,9 @@ impl Shell {
                 .child(name)
                 .child(tags),
         );
-        let mut content = vec![head.render(), group(rows)];
+        let mut content = vec![head.render()];
+        content.extend(self.render_load(id, &info, cx));
+        content.push(group(rows));
         let versions = self.version_rows(id, &info, &update, cx);
         if !versions.is_empty() {
             content.push(section("Versions", versions));
@@ -1156,17 +997,6 @@ fn joined(parts: &[String]) -> String {
         true => words + ".",
         false => words,
     }
-}
-
-fn busy_state(words: String, id: impl Into<ElementId>, cx: &App) -> Div {
-    let look = look(cx);
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(7.))
-        .child(ui::mark(Mark::Running, id, &look))
-        .child(ui::quiet(words, cx))
 }
 
 fn copy_update(at: usize, command: String, device: String, cx: &Context<Shell>) -> Stateful<Div> {

@@ -7,7 +7,7 @@ use crate::{
     gateway::{Gateway, http},
     home::Home,
     install::{self, Installer, agent_versions::oldest},
-    link, log_error,
+    link, load, log_error,
     moving::{self, moving_out, stepping_in},
     now_ms,
     panics::{self, keep},
@@ -234,6 +234,10 @@ impl Daemon {
         });
         let its = desk.clone();
         keep("tidying up", move || its.clone().tidy());
+        let its = desk.clone();
+        keep("measuring how busy this device is", move || {
+            load::measure(its.clone())
+        });
         let its = desk.clone();
         keep("following threads", move || its.clone().follow());
         let (agents, telling) = (installer.watch(), desk.clone());

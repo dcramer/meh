@@ -96,13 +96,15 @@ pub const TOOLS: &[Tool] = &[
             text("effort", "Defaults to yours"),
             text(
                 "on",
-                "A device, a tag such as gpu, or anywhere. Defaults to this device",
+                "A device, a tag such as gpu, or anywhere, which ignores CPU, memory and disk. \
+                 Defaults to this device. Check devices first",
             ),
         ],
     },
     Tool {
         name: "devices",
-        about: "List devices that could run a subthread in this project, with their tags.",
+        about: "List devices that could run a subthread: tags, turns running, and CPU, memory and \
+                disk left. Check before starting subthreads, and avoid one that's low or full.",
         arguments: &[text("tag", "Only ones with this tag")],
     },
     Tool {

@@ -95,7 +95,7 @@ Send the token as `Authorization: Bearer …` with everything below. It lasts 10
 ## Everything at a glance
 
 `GET /v1/index` is one `Index`: the shared settings, every thread's summary, what each device
-says about itself, each profile's limits, and each app's version and when it was last connected.
+says about itself and how busy it is, each profile's limits, and each app's version and when it was last connected.
 
 `GET /v1/news` streams the same as server-sent events, one JSON object in each. The first is
 `{"news": "all", "index"}`. It can come again if you fall behind, and then it replaces
@@ -108,6 +108,7 @@ nothing for 40. After it:
 | `thread` | `thread`, `listed`: a thread is new or changed |
 | `thread_gone` | `thread` |
 | `worker` | `worker`, `info`: a device came, went, or changed |
+| `load` | `worker`, `load`: how busy a device is. `load` has `cores`, `cpu_percent` over the last minute, `average` (the load average over five), `most_turns`, and `memory` and `disk`, each with `left_bytes` and `all_bytes`. Forget it once the device goes offline |
 | `app` | `app`, `info`: a client connected or left. `info` has `online`, `seen_ms`, `release` and `system`, which is what it sent as `meh-system` when it asked for the news: `macos`, `linux` or `windows` |
 | `quota` | `profile`, `readings` |
 | `sign_ins` | `sign_ins`: how each connector's sign-in is doing |

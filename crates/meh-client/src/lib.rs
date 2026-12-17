@@ -79,7 +79,13 @@ pub fn apply(index: &mut Index, news: News) {
         }
         News::Thread { thread, listed } => drop(index.threads.insert(thread, *listed)),
         News::ThreadGone { thread } => drop(index.threads.remove(&thread)),
-        News::Worker { worker, info } => drop(index.workers.insert(worker, *info)),
+        News::Worker { worker, info } => {
+            if !info.online {
+                index.loads.remove(&worker);
+            }
+            index.workers.insert(worker, *info);
+        }
+        News::Load { worker, load } => drop(index.loads.insert(worker, load)),
         News::App { app, info } => drop(index.apps.insert(app, info)),
         News::Quota { profile, readings } => drop(index.quotas.insert(profile, readings)),
         News::SignIns { sign_ins } => index.sign_ins = sign_ins,

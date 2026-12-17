@@ -1542,8 +1542,11 @@ with numbers of their own.
   sun when it's light, near-black with the moon when it's dark. The docs follow the reader's system,
   not the time of day. On a phone, only the first page has the face.
 - **An open question sits on the composer** (this changes NY2), so it's always in reach. It folds to one
-  line while you scroll back, and a number key then opens it before it answers. Once answered, its line
-  is in the conversation where it was asked. A thread has one open question at a time.
+  line while you scroll back, and a number key then opens it before it answers. A thread has one open
+  question at a time.
+- **Your answer is a message of yours** (this changes NY5), with the question above it. It's where you
+  gave it, not where the question was asked, because agents often go on to explain after they ask. If
+  the agent is still at it, your answer waits in the queue as any message does.
 - **A turn with nothing for you** ends with the words “Nothing for you.”, which meh asks for when it
   wakes a thread. `mehd` then skips the notification, and the page shows its one line instead. A
   subthread isn't asked, because its last message goes to its parent.
