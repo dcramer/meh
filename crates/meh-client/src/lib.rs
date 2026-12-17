@@ -6,6 +6,7 @@ pub mod changes;
 pub mod claim;
 pub mod compose;
 pub mod connectors;
+pub mod crowd;
 pub mod devices;
 pub mod frames;
 pub mod installer;

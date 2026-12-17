@@ -14,6 +14,7 @@ pictures. Do it before saying a change to a screen is done.
 ./dev look start                 # as someone new sees it, from the welcome on
 ./dev look start --ready         # set up, with a project called calc
 ./dev look start --ready --projects customer-portal-frontend,api   # and more projects
+./dev look start --ready --many 100   # and 100 more devices, profiles and projects, which only the app knows
 ./dev look start --wsl Ubuntu,Debian   # as on Windows, with these systems in WSL
 ./dev look start --ready --github   # calc is on a pretend GitHub, for signing in and pull requests
 ./dev look start --asks          # a build that asks about diagnostics, on the first question
@@ -89,6 +90,7 @@ been called done got it wrong.
 | Light and dark | `--look light` | Can you read it all? |
 | By day and at night | `TZ=Asia/Tokyo ./dev look start`, or another place where it's that time | Does the sun fit where the moon did? |
 | Empty, full and long | first thread, several, `long` | Does it still line up? |
+| With a hundred of each | `--ready --many 100` | Can you find one without scrolling? |
 | Running, failed, waiting for you | `slow`, `fail`, any message | Can you tell which is which? |
 | Closed and opened again | `reopen` | Are you back where you were? |
 | By keyboard | `key:tab`, `key:enter`, `key:esc` | Can you see where you are? |

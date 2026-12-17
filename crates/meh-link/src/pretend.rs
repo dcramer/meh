@@ -10,3 +10,9 @@ pub fn name() -> Option<String> {
     let name = std::env::var("MEH_PRETEND").ok()?;
     (cfg!(debug_assertions) && !name.is_empty()).then_some(name)
 }
+
+pub fn crowd() -> Option<usize> {
+    let size = std::env::var("MEH_PRETEND_MANY").ok()?;
+    let size = cfg!(debug_assertions).then(|| size.parse())?;
+    Some(size.expect("MEH_PRETEND_MANY is a number"))
+}

@@ -11,6 +11,8 @@ import { png } from './png.mjs';
 const USAGE = `./dev look start            build meh and open it as someone new would
   --ready                   already set up, with a project to start threads in
   --projects web,api        more projects than calc, by the names you give them
+  --many 100                pretend there are 100 more devices, profiles, projects and connectors.
+                            They're only in the app, so nothing runs on them
   --agents claude,codex     who's signed in: any of them, antigravity too, or none
   --look light              or dark, which it is without this
   --size 1280x860           the window's size
@@ -167,7 +169,7 @@ const KEYS = {
   ',': 'comma', '.': 'period', '/': 'slash',
 };
 
-async function inside({ app, mehd, size, wsl, github: isOnGitHub }) {
+async function inside({ app, mehd, size, wsl, many, github: isOnGitHub }) {
   const itsGitHub = isOnGitHub ? await github.serve() : nowhere;
   const [width, height] = size;
   const log = (name) => fs.openSync(join(base, `${name}.log`), 'a');
@@ -188,7 +190,7 @@ async function inside({ app, mehd, size, wsl, github: isOnGitHub }) {
     if (!fs.existsSync(carries)) fs.symlinkSync(mehd, carries);
     const own = { MEH_CARRIES: carries, MEH_CARRIES_VERSION: execFileSync(mehd, ['--version'], { encoding: 'utf8' }).trim().split(' ').pop() };
     const { MEH_CARRIES, MEH_CARRIES_VERSION, MEH_PRETEND_LOAD } = process.env;
-    const env = { ...environment(display), MEH_PRETEND: wsl ? 'desk' : 'atlas', MEH_GITHUB: itsGitHub, ...(!wsl && { MEHD: mehd }), ...own, ...(wsl && { MEH_PRETEND_WSL: '1' }), ...(MEH_CARRIES && { MEH_CARRIES, MEH_CARRIES_VERSION }), ...(MEH_PRETEND_LOAD && { MEH_PRETEND_LOAD }) };
+    const env = { ...environment(display), MEH_PRETEND: wsl ? 'desk' : 'atlas', MEH_GITHUB: itsGitHub, ...(!wsl && { MEHD: mehd }), ...own, ...(wsl && { MEH_PRETEND_WSL: '1' }), ...(many && { MEH_PRETEND_MANY: many }), ...(MEH_CARRIES && { MEH_CARRIES, MEH_CARRIES_VERSION }), ...(MEH_PRETEND_LOAD && { MEH_PRETEND_LOAD }) };
     running = spawn(app, { cwd: home, env, stdio: ['ignore', log('app'), log('app')] });
   };
   open();
@@ -406,6 +408,7 @@ async function start([app, mehd, ...options]) {
     if (options[at] === '--ready') ready = true;
     else if (options[at] === '--wsl') wanted.wsl = value().split(',');
     else if (options[at] === '--projects') wanted.projects = value().split(',');
+    else if (options[at] === '--many') wanted.many = value();
     else if (options[at] === '--asks') wanted.asks = true;
     else if (options[at] === '--github') wanted.github = true;
     else if (options[at] === '--agents') wanted.agents = value().split(',');
@@ -417,13 +420,14 @@ async function start([app, mehd, ...options]) {
   if (!['light', 'dark'].includes(wanted.look)) fail('--look is light or dark');
   if (wanted.size.length !== 2 || !wanted.size.every((side) => side > 0)) fail('--size is like 1280x860');
   if (!wanted.projects.every((name) => /^[\w.-]+$/.test(name) && name !== 'calc')) fail('--projects is names of folders, with commas between them. calc is always there');
+  if (wanted.many && !/^[1-9]\d*$/.test(wanted.many)) fail('--many is a number');
   if (ready && wanted.agents.includes('none')) fail('--ready needs an agent');
 
   await stop();
   fs.mkdirSync(base, { recursive: true, mode: 0o700 });
   furnish(wanted);
   const log = fs.openSync(join(base, 'look.log'), 'a');
-  const what = JSON.stringify({ app: resolve(app), mehd: resolve(mehd), size: wanted.size, wsl: wanted.wsl, github: wanted.github });
+  const what = JSON.stringify({ app: resolve(app), mehd: resolve(mehd), size: wanted.size, wsl: wanted.wsl, many: wanted.many, github: wanted.github });
   const child = spawn(process.execPath, [import.meta.filename, 'inside', what], {
     detached: true,
     env: { ...process.env, MEH_LOOK: names },

@@ -3,6 +3,7 @@ use gpui_kit::*;
 use meh_client::sidebar::State;
 use meh_client::{
     changes::{Change, Shown},
+    crowd::Crowd,
     devices,
     link::{Asked, Link, Network, Told},
     prefs::{Folder, Prefs},
@@ -55,6 +56,7 @@ pub struct Hub {
     network: Network,
     pub link: Option<Link>,
     pub index: Shown,
+    crowd: Option<Crowd>,
     new_threads: Starting,
     pub status: Status,
     pub tunnels: Tunnels,
@@ -104,6 +106,7 @@ impl Hub {
             network,
             link: None,
             index: Shown::default(),
+            crowd: Crowd::pretended(),
             new_threads: Starting::default(),
             status: Status::Connecting,
             tunnels,
@@ -329,9 +332,10 @@ impl Hub {
                 self.status = Status::Online;
                 self.start_failed = None;
                 self.tried = true;
-                let new_threads = &mut self.new_threads;
+                let (new_threads, crowd) = (&mut self.new_threads, &self.crowd);
                 self.index.beneath(|index| {
                     meh_client::apply(index, news);
+                    crowd.iter().for_each(|crowd| crowd.join(index));
                     new_threads.show(index);
                 });
                 if settings {
