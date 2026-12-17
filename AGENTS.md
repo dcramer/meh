@@ -37,8 +37,9 @@
 ## Builds
 - `./dev test` runs Rust tests with [nextest](https://nexte.st), each in a process of its own. It stops
   one after 3 minutes and names it. `.config/nextest.toml` has the limits.
-- `cargo` runs through [mbx](https://mr-boxington.jdx.dev), which shares compiled packages between worktrees
-  and deletes old builds by itself. `target` is a link into its cache.
+- `./dev` runs `cargo` through [mbx](https://mr-boxington.jdx.dev), which shares compiled packages between
+  worktrees and deletes old builds by itself. `target` is a link into its cache. The `cargo` you type has to
+  be mbx's too.
 - `output file … is not writeable` means this shell's `cargo` isn't mbx's. `./dev setup --check` says why.
 
 ## Git
