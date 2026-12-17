@@ -14,6 +14,7 @@ use crate::{
 use definitions::definitions;
 use meh_link::{
     api::{Ask as AskGateway, Listed, StartThread, ThreadCommand, family},
+    load::{Load, Short},
     place,
     shared::{State, Where},
 };
@@ -552,10 +553,28 @@ async fn devices(desk: &Desk, thread: ThreadId, tag: Option<&str>) -> Answer {
         } else {
             format!("Profiles that can run there: {}", its.profiles.join(", "))
         };
-        let (name, tags) = (&its.name, tags.join(", "));
-        format!("{name}{own}: {state}. Tags: {tags}. {profiles}")
+        let load = its.load.as_ref().filter(|_| its.online);
+        let load = load.map(|load| format!(" {}", said(load)));
+        let (name, tags, load) = (&its.name, tags.join(", "), load.unwrap_or_default());
+        format!("{name}{own}: {state}.{load} Tags: {tags}. {profiles}")
     };
     Ok(or_none(all.iter().map(line).collect()))
+}
+
+fn said(load: &Load) -> String {
+    let room = format!(
+        "{} cores, {}% in use. {} of {} of memory left, and {} of disk.",
+        load.cores,
+        load.cpu_percent,
+        load.memory_left(),
+        load.memory_in_all(),
+        load.disk_left()
+    );
+    let trouble = |short| match short {
+        Short::Disk => " Its disk is nearly full.".to_owned(),
+        short => format!(" {}.", load.trouble(short)),
+    };
+    room + &load.short_of().into_iter().map(trouble).collect::<String>()
 }
 
 async fn nowhere(desk: &Desk, thread: ThreadId, on: &Where, wanted: &str, why: String) -> Problem {

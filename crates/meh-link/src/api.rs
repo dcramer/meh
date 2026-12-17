@@ -1,6 +1,7 @@
 use crate::{
     build::{Build, Running},
     keys::PublicKey,
+    load::Load,
     pairing::{Bytes, Introduction, Welcome},
     release::name,
     shared::{McpServer, Profile, State, Where},
@@ -150,6 +151,8 @@ pub struct Index {
     pub sign_ins: BTreeMap<ConnectorId, ConnectorSignIn>,
     #[serde(default)]
     pub apps: BTreeMap<DeviceId, AppInfo>,
+    #[serde(default)]
+    pub loads: BTreeMap<DeviceId, Load>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -304,6 +307,10 @@ pub enum News {
     App {
         app: DeviceId,
         info: AppInfo,
+    },
+    Load {
+        worker: DeviceId,
+        load: Load,
     },
     Quota {
         profile: ProfileId,
@@ -772,6 +779,9 @@ pub enum Report {
     },
     Info {
         info: WorkerInfo,
+    },
+    Load {
+        load: Load,
     },
     Answer {
         order: u64,

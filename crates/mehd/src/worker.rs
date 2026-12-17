@@ -236,6 +236,10 @@ impl Worker {
         *self.shared.name.lock().unwrap() = name;
     }
 
+    pub fn most_turns(&self) -> u32 {
+        self.shared.most
+    }
+
     pub fn hold_turns(&self) -> bool {
         let slots = self.shared.slots.try_acquire_many(self.shared.most);
         if slots.map(SemaphorePermit::forget).is_err() {

@@ -102,7 +102,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "devices",
-        about: "List devices that could run a subthread in this project, with their tags.",
+        about: "List devices that could run a subthread in this project, with their tags and how much CPU, memory and disk each has left.",
         arguments: &[text("tag", "Only ones with this tag")],
     },
     Tool {

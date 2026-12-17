@@ -33,6 +33,21 @@ A thread has one turn at a time, so two clients can't start two. What you write 
 A worker runs as many turns at once as it has cores, from 4 to 16. A thread that's waiting for you gives up its place,
 but its agent stays in memory until the thread is archived.
 
+## How busy it is
+
+Every 15 seconds a worker measures its CPU, its memory and the disk its threads' folders are on, and tells the
+gateway if something changed. You see it under **Settings > Devices**, on each device's page and in `meh device`.
+Agents see it too, when they pick a device for a [subthread](/docs/agent-tools/#handing-work-on).
+
+| | What it shows | Short of it when |
+| --- | --- | --- |
+| **CPU** | How much was in use over the last minute | It's at 90% or more, and for 5 minutes over 1.5 programs per core wanted it |
+| **Memory** | What programs can still get. That's more than what's free, because the system gives back what it only keeps to be quick | Under 10% is left |
+| **Disk** | What's left. In WSL that can be the Windows drive, if it's the fuller one | Under 20 GB is left, or under 10% of a small disk |
+
+A device that's short of something says so in the list. It still gets threads: [where one runs](/docs/placement/)
+doesn't depend on this.
+
 ## When something stops
 
 | What stops | What happens |

@@ -1,5 +1,6 @@
 use crate::{
     api::Index,
+    load::Load,
     shared::{Device, Project, State, Where, shares},
 };
 use meh_proto::id::{DeviceId, ProfileId, ProjectId};
@@ -229,6 +230,8 @@ pub struct Computer {
     pub online: bool,
     pub profiles: Vec<String>,
     pub running: usize,
+    #[serde(default)]
+    pub load: Option<Load>,
 }
 
 pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
@@ -250,6 +253,7 @@ pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
                     .filter_map(|p| Some(index.state.profiles.get(p)?.name.clone()))
                     .collect(),
                 running: index.threads.values().filter(running).count(),
+                load: index.loads.get(&id).cloned(),
             }
         })
         .collect();
