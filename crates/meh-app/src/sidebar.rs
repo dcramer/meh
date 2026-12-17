@@ -1,4 +1,5 @@
 use crate::{
+    edge::Edge,
     hub::{Hub, Status},
     look::{Look, look},
     names::Named as _,
@@ -18,8 +19,6 @@ use meh_client::{
 };
 use meh_link::api::{ThreadCommand, UnsavedFolder};
 use meh_proto::id::{ProjectId, ThreadId};
-
-pub const WIDTH: f32 = 280.;
 
 const BETWEEN: Pixels = px(1.);
 const ABOVE_PINS: Pixels = px(16.);
@@ -98,10 +97,11 @@ impl Shell {
             });
         let pages: Vec<_> = pages.collect();
         div()
+            .relative()
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(WIDTH))
+            .w(px(self.widths(window).sidebar()))
             .h_full()
             .bg(look.rail)
             .text_size(px(13.))
@@ -132,6 +132,7 @@ impl Shell {
             .child(div().flex_1())
             .children(self.render_trouble_line(cx))
             .child(div().h(px(8.)))
+            .child(self.render_edge(Edge::Sidebar, cx))
             .into_any_element()
     }
 
@@ -169,7 +170,7 @@ impl Shell {
             .overflow_y_scrollbar()
             .px(px(8.))
             .pb(px(12.));
-        if !has_pinned && cx.has_active_drag() {
+        if !has_pinned && cx.has_active_drag() && self.held_edge(cx).is_none() {
             let drop = div().child(self.render_drop_to_pin(cx));
             list = list.child(self.places.label("drop", drop, cx));
         }
@@ -183,10 +184,11 @@ impl Shell {
             );
         }
         div()
+            .relative()
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(WIDTH))
+            .w(px(self.widths(window).sidebar()))
             .h_full()
             .bg(look.rail)
             .text_size(px(13.))
@@ -228,6 +230,7 @@ impl Shell {
                             })),
                     ),
             )
+            .child(self.render_edge(Edge::Sidebar, cx))
             .into_any_element()
     }
 

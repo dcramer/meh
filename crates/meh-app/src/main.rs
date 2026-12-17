@@ -3,6 +3,7 @@
 mod archive;
 mod chips;
 mod composer;
+mod edge;
 mod engraving;
 mod escape;
 mod face;

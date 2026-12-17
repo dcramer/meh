@@ -2,6 +2,7 @@ mod overview;
 mod strip;
 
 use crate::{
+    edge::Edge,
     large::Large,
     look::{Look, look},
     motion,
@@ -9,7 +10,7 @@ use crate::{
     over::then,
     page::{BlockRef, Page, Waiting},
     preview::{Preview, read_url},
-    shell::{At, GAP, Shell, room_for_lights},
+    shell::{At, Shell, room_for_lights},
     terminal::Terminal,
     ui::{self, Ring as _, Weight, mono, sentence},
     web::Web,
@@ -31,10 +32,6 @@ use meh_proto::{
 };
 use serde_json::{Value, json};
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
-
-const NARROWEST: f32 = 300.;
-const READABLE: f32 = 320.;
-const USUAL: f32 = 440.;
 
 pub type Region = Rc<Cell<Option<Bounds<Pixels>>>>;
 
@@ -61,13 +58,6 @@ pub struct Side {
     pub wide: bool,
     is_brief: bool,
     scroll: ScrollHandle,
-}
-
-struct Dragging;
-impl Render for Dragging {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
 }
 
 impl Side {
@@ -458,12 +448,16 @@ impl Shell {
         self.focus_main(window, cx);
     }
 
+    pub fn is_side_open(&self) -> bool {
+        self.kept.panel_open && self.side.thread.is_some()
+    }
+
     pub fn is_side_wide(&self) -> bool {
-        self.kept.panel_open && self.side.thread.is_some() && self.side.wide
+        self.is_side_open() && self.side.wide
     }
 
     pub fn is_side_brief(&self) -> bool {
-        self.kept.panel_open && self.side.thread.is_some() && self.side.is_brief
+        self.is_side_open() && self.side.is_brief
     }
 
     pub fn render_side_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -598,43 +592,23 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let is_open = self.side.thread.is_some() && self.kept.panel_open;
-        is_open.then(|| self.render_tool(window, cx))
+        self.is_side_open().then(|| self.render_tool(window, cx))
     }
 
     pub fn room_beside(&self, window: &Window) -> f32 {
-        let sidebar = if self.kept.sidebar_hidden {
-            GAP
-        } else {
-            crate::sidebar::WIDTH
-        };
-        f32::from(window.viewport_size().width) - sidebar - GAP * 2.
+        self.widths(window).beside_sidebar()
     }
 
     pub fn is_side_alone(&self, window: &Window) -> bool {
-        let is_tight = self.room_beside(window) < READABLE + NARROWEST;
-        self.kept.panel_open && self.side.thread.is_some() && (self.side.wide || is_tight)
+        let is_tight = !self.widths(window).has_room_for_both();
+        self.is_side_open() && (self.side.wide || is_tight)
     }
 
     fn render_tool(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
-        let most = self.room_beside(window) * 0.62;
-        let width = self
-            .kept
-            .panel_width
-            .unwrap_or(USUAL)
-            .clamp(NARROWEST, most.max(NARROWEST));
+        let width = self.widths(window).panel();
         let wide = self.is_side_alone(window);
         let deep = !self.side.looking.is_null();
-        let edge = div()
-            .id("panel-edge")
-            .absolute()
-            .left(px(-GAP))
-            .top_0()
-            .bottom_0()
-            .w(px(GAP))
-            .cursor(CursorStyle::ResizeLeftRight)
-            .on_drag((), |(), _, _, cx| cx.new(|_| Dragging));
         let lone = wide && self.kept.sidebar_hidden;
         let start = if lone {
             room_for_lights(window, px(10.))
@@ -744,13 +718,9 @@ impl Shell {
             .child(head)
             .children(up)
             .child(div().flex_1().min_h_0().child(body))
-            .when(!wide, |panel| panel.child(edge))
-            .on_drag_move(cx.listener(move |shell, event: &DragMoveEvent<()>, _, cx| {
-                let wanted = f32::from(event.bounds.right() - event.event.position.x);
-                shell.keep(cx, |kept| {
-                    kept.panel_width = Some(wanted.clamp(NARROWEST, most.max(NARROWEST)))
-                });
-            }))
+            .when(!wide, |panel| {
+                panel.child(self.render_edge(Edge::Panel, cx))
+            })
             .into_any_element()
     }
 

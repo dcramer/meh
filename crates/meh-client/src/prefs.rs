@@ -38,6 +38,7 @@ pub struct Notify {
 #[serde(default)]
 pub struct Window {
     pub sidebar_hidden: bool,
+    pub sidebar_width: Option<f32>,
     pub panel_open: bool,
     pub panel_width: Option<f32>,
     pub folded: BTreeSet<ProjectId>,

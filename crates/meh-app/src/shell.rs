@@ -3,6 +3,7 @@ use crate::{
     NextWaiting, OpenSettings, Pick, PreviousThread, ShowKeys, ToggleSidebar, ToggleTerminal, Up,
     composer::Composer,
     decode,
+    edge::Held,
     escape::Escape,
     hub::{Hub, HubEvent, Problem, Status, hub},
     leaving, logos,
@@ -122,6 +123,7 @@ pub struct Shell {
     pub places: Places,
     pub toasts: Toasts,
     pub side: Side,
+    pub held: Option<WeakEntity<Held>>,
     pub setup: Option<Setup>,
     pub adding: Vec<Added>,
     pub settling: Option<Settling>,
@@ -345,6 +347,7 @@ impl Shell {
             places: Places::default(),
             toasts: Toasts::default(),
             side: Side::default(),
+            held: None,
             setup: None,
             adding: vec![],
             settling: None,
@@ -1700,6 +1703,9 @@ impl Render for Shell {
                 .flex()
                 .py(px(GAP))
                 .pr(px(GAP))
+                .on_drag_move(
+                    cx.listener(|shell, event, window, cx| shell.drag_edge(event, window, cx)),
+                )
                 .when(self.kept.sidebar_hidden, |row| row.pl(px(GAP)))
                 .when(!self.kept.sidebar_hidden, |row| {
                     row.child(self.render_sidebar(window, cx))
