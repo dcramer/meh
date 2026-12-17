@@ -16,7 +16,7 @@ use crate::{
     places::Places,
     settings::Fields,
     setup::{Settling, Setup},
-    ui::{self, Holes, Spots, Weight},
+    ui::{self, Holes, Spots, Weight, heading, sentence},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -393,7 +393,12 @@ impl Shell {
         let profiles: BTreeMap<_, _> = state
             .profiles
             .iter()
-            .map(|(id, p)| (*id, json!({"agent": agent_name(p.harness), "name": p.name})))
+            .map(|(id, p)| {
+                (
+                    *id,
+                    json!({"agent": p.harness.short_name(), "name": p.name}),
+                )
+            })
             .collect();
         let models: BTreeMap<_, _> = self
             .models
@@ -1550,30 +1555,6 @@ pub fn room_for_lights(window: &Window, usual: Pixels) -> Pixels {
         px(84.)
     } else {
         usual
-    }
-}
-
-pub fn heading(text: impl Into<SharedString>) -> Div {
-    div()
-        .text_size(px(22.))
-        .line_height(relative(1.2))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(text.into())
-}
-
-pub fn sentence(why: &str) -> String {
-    let mut letters = why.trim_end_matches('.').chars();
-    let end = if why.ends_with(['?', '!']) { "" } else { "." };
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().collect::<String>() + letters.as_str() + end
-    })
-}
-
-pub fn agent_name(harness: meh_proto::profile::Harness) -> &'static str {
-    match harness {
-        meh_proto::profile::Harness::ClaudeCode => "Claude",
-        meh_proto::profile::Harness::Codex => "Codex",
-        meh_proto::profile::Harness::Antigravity => "Antigravity",
     }
 }
 

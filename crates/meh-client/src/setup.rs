@@ -306,7 +306,7 @@ fn on_one_line(complaint: &str) -> String {
 }
 
 pub fn name_for(harness: Harness, account: &Account, state: &State) -> String {
-    let agent = crate::words::agent(harness);
+    let agent = harness.short_name();
     let taken = |name: &str| state.profiles.values().any(|profile| profile.name == name);
     if !taken(agent) {
         return agent.to_owned();

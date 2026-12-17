@@ -7,8 +7,8 @@ use crate::{
     names::Named as _,
     over::{Line, then},
     rows::{Head, Row, group, needs_you, panel, section, section_with},
-    shell::{At, Shell, sentence},
-    ui::{self, Ring as _, Weight},
+    shell::{At, Shell},
+    ui::{self, Ring as _, Weight, sentence},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;

@@ -4,9 +4,9 @@ use crate::{
     look::look,
     names::{self, Named as _},
     rows::{self, Row, group},
-    setup::{Agents, Pick, Setup, Step, busy, done, failed, field, text, working},
-    shell::{At, Shell, sentence},
-    ui::{self, Weight},
+    setup::{Agents, Pick, Setup, Step},
+    shell::{At, Shell},
+    ui::{self, Weight, busy, done, failed, field, sentence, text, working},
 };
 use gpui_kit::{
     component::{input::Input, scroll::ScrollableElement as _},

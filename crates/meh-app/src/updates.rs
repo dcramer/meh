@@ -1,7 +1,7 @@
 use crate::{
     hub::{Hub, HubEvent},
-    shell::{Shell, sentence},
-    ui::{self, Weight},
+    shell::Shell,
+    ui::{self, Weight, sentence},
 };
 use gpui_kit::*;
 use meh_client::{

@@ -2,9 +2,8 @@ use crate::{
     look::look,
     motion,
     rows::{Row, panel, section_with},
-    setup::busy,
     shell::{At, Shell},
-    ui,
+    ui::{self, busy},
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;

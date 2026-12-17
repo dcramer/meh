@@ -722,12 +722,7 @@ fn apply(state: &mut State, op: Op) {
             harness,
             account,
         } => {
-            let name = match harness {
-                Harness::ClaudeCode => "Claude",
-                Harness::Codex => "Codex",
-                Harness::Antigravity => "Antigravity",
-            };
-            let name = name.to_owned();
+            let name = harness.short_name().to_owned();
             state.profiles.insert(
                 id,
                 Profile {

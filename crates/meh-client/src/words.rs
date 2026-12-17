@@ -74,14 +74,6 @@ pub fn dollars(micros: u64) -> String {
     format!("${:.2}", micros as f64 / 1e6)
 }
 
-pub fn agent(harness: Harness) -> &'static str {
-    match harness {
-        Harness::ClaudeCode => "Claude",
-        Harness::Codex => "Codex",
-        Harness::Antigravity => "Antigravity",
-    }
-}
-
 pub fn account(harness: Harness, account: &Account) -> String {
     match account {
         Account::Subscription { email, plan } => {

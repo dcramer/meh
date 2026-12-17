@@ -1,9 +1,9 @@
 use crate::{
     look::look,
-    setup::{Setup, Step, busy, field, terminal_box, text},
+    setup::{Setup, Step, terminal_box},
     shell::Shell,
     terminal::Terminal,
-    ui::{self, Weight},
+    ui::{self, Weight, busy, field, text},
 };
 use gpui_kit::*;
 use meh_link::api::WorkerCommand;

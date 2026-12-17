@@ -3,9 +3,9 @@ use crate::{
     look::{SLAB, look},
     names::{self, Named as _},
     reach::NAME_OR_LINK,
-    setup::{Pick, Setup, Step, busy, field, online, text, trouble_line},
-    shell::{Shell, heading, sentence},
-    ui::{self, Ring as _, Weight},
+    setup::{Pick, Setup, Step, online},
+    shell::Shell,
+    ui::{self, Ring as _, Weight, busy, field, heading, sentence, text, trouble_line},
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Sizable as _, input::Input};

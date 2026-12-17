@@ -2,9 +2,8 @@ use crate::{
     groups::{Grouped, waits_for_a_project},
     look::look,
     names::{self, Named as _},
-    setup::done,
-    shell::{Shell, heading},
-    ui::{self, Ring as _},
+    shell::Shell,
+    ui::{self, Ring as _, done, heading},
 };
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::FluentBuilder as _;

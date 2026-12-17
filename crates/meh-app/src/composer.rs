@@ -3,8 +3,8 @@ use crate::{
     names::{self, Named as _},
     over::{Kind, then},
     peek,
-    shell::{At, Shell, agent_name, sentence},
-    ui::{self, Weight, shortcut},
+    shell::{At, Shell},
+    ui::{self, Weight, sentence, shortcut},
 };
 use base64::prelude::*;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -170,7 +170,7 @@ impl Shell {
         let agent = self
             .profile(cx)
             .and_then(|id| index.state.profiles.get(&id))
-            .map(|profile| agent_name(profile.harness));
+            .map(|profile| profile.harness.short_name());
         let summary = match self.at {
             At::Thread(thread) => index.threads.get(&thread).map(|listed| &listed.summary),
             _ => None,
