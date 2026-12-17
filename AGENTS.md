@@ -35,6 +35,12 @@
 - Ask before each push. Pushing `main` publishes `web/site` to meh.tools.
 - Never push a tag, run the Release workflow or publish a release unless asked to.
 
+## Bugs
+- Tracked in GitHub Issues. File one you find but won't fix now, after a look at `gh issue list`:
+  what happens, what should, and how to see it.
+- The commit that fixes one says `Fixes #12`. That closes it once `main` is pushed.
+- Issues go public with the repo. Leave out private details, such as device names and addresses.
+
 ## Conventions
 - No code comments, doc comments included. Say it with names, types and tests, and put why in
   the commit message. Only what a tool reads may stay, such as `@ts-expect-error` and shebangs.
