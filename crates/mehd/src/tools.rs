@@ -536,8 +536,10 @@ fn said(load: &Load) -> String {
         load.memory_in_all(),
         load.disk_left()
     );
-    let trouble = load.trouble().map(|words| format!(" {words}."));
-    room + &trouble.unwrap_or_default()
+    let short = load.short_of().into_iter();
+    room + &short
+        .map(|it| format!(" {}.", it.words()))
+        .collect::<String>()
 }
 
 async fn nowhere(desk: &Desk, thread: ThreadId, on: &Where, wanted: &str, why: String) -> Problem {

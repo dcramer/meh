@@ -44,6 +44,16 @@ pub enum Short {
     Cpu,
 }
 
+impl Short {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Disk => "Low disk",
+            Self::Memory => "Low memory",
+            Self::Cpu => "High load",
+        }
+    }
+}
+
 impl Load {
     pub fn is_short_of(&self, what: Short) -> bool {
         match what {
@@ -59,18 +69,6 @@ impl Load {
     pub fn short_of(&self) -> Vec<Short> {
         let all = [Short::Disk, Short::Memory, Short::Cpu];
         all.into_iter().filter(|it| self.is_short_of(*it)).collect()
-    }
-
-    pub fn trouble(&self) -> Option<String> {
-        let words = |what| match what {
-            Short::Disk => "low disk",
-            Short::Memory => "low memory",
-            Short::Cpu => "CPU overloaded",
-        };
-        let short: Vec<_> = self.short_of().into_iter().map(words).collect();
-        let mut all = short.join(", ");
-        all.get_mut(..1)?.make_ascii_uppercase();
-        Some(all)
     }
 
     pub fn memory_left(&self) -> String {
@@ -174,9 +172,6 @@ mod tests {
             ..quiet()
         };
         assert_eq!(all.short_of(), [Short::Disk, Short::Memory, Short::Cpu]);
-        let words = "Low disk, low memory, CPU overloaded";
-        assert_eq!(all.trouble().as_deref(), Some(words));
-        assert_eq!(quiet().trouble(), None);
     }
 
     #[test]

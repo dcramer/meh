@@ -3,7 +3,7 @@ use crate::{
     logos,
     look::look,
     names::Named as _,
-    rows::{group, needs_you, panel},
+    rows::{group, panel},
     shell::{At, Shell},
     ui::{self, Ring as _},
 };
@@ -19,6 +19,7 @@ use meh_link::{
     pairing::DeviceKind,
 };
 use meh_proto::{id::DeviceId, thread::Mark};
+use std::cmp::Reverse;
 
 const FEW: usize = 4;
 const NARROW: f32 = 560.;
@@ -65,12 +66,51 @@ impl Columns {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Tone {
+    Note,
+    Short,
+    NeedsYou,
+    Failed,
+}
+
+#[derive(Default)]
+struct Warnings(Vec<(Tone, String)>);
+
+impl Warnings {
+    fn add(&mut self, tone: Tone, words: impl Into<String>) {
+        self.0.push((tone, words.into()));
+    }
+
+    fn add_load(&mut self, load: Option<&Load>) {
+        for what in load.map(Load::short_of).unwrap_or_default() {
+            let tone = match what {
+                Short::Disk => Tone::NeedsYou,
+                Short::Memory | Short::Cpu => Tone::Short,
+            };
+            self.add(tone, what.words());
+        }
+    }
+
+    fn add_all_of(&mut self, name: &str, others: Self) {
+        for (tone, words) in others.0 {
+            self.add(tone, format!("{name}: {words}"));
+        }
+    }
+
+    fn worst_first(mut self) -> Option<(Tone, Vec<String>)> {
+        self.0.sort_by_key(|(tone, _)| Reverse(*tone));
+        let worst = self.0.first()?.0;
+        Some((worst, self.0.into_iter().map(|(_, words)| words).collect()))
+    }
+}
+
 struct Line {
     id: SharedString,
     name: String,
-    lead: AnyElement,
+    icon: &'static str,
     beside: Vec<AnyElement>,
-    words: Option<String>,
+    warnings: Warnings,
     running: usize,
     load: Option<Load>,
     is_nested: bool,
@@ -127,21 +167,8 @@ impl Shell {
         let info = hub.index.workers.get(&id).cloned().unwrap_or_default();
         let load = hub.index.loads.get(&id).filter(|_| pc.is_none()).cloned();
         let update = self.update_of(id, cx);
-        let needs_github = self.needs_github(id, cx);
-        let problem = info.problems.first().filter(|_| info.online);
-
-        let is_shut_in = self.gateway(cx) == Some(id) && devices::is_shut_in(&hub.index, id);
-        let has_no_autostart = info.online && info.to_stay_on.is_some();
-        let trouble = load.as_ref().and_then(Load::trouble);
-        let has_low_disk = has_low_disk(load.as_ref());
-        let wrong = problem
-            .map(|problem| capital(problem))
-            .or_else(|| update.went_wrong.then(|| update.words.clone()))
-            .or_else(|| trouble.clone().filter(|_| has_low_disk))
-            .or_else(|| needs_github.then(|| "GitHub signed out".to_owned()))
-            .or(trouble)
-            .or_else(|| is_shut_in.then(|| "Only reachable from this PC".to_owned()))
-            .or_else(|| has_no_autostart.then(|| "No autostart".to_owned()));
+        let mut warnings = self.warnings(id, cx);
+        warnings.add_load(load.as_ref());
 
         let mut about = vec![];
         if self.gateway(cx) == Some(id) {
@@ -160,7 +187,7 @@ impl Shell {
             let keep = |_: &MouseDownEvent, _: &mut Window, cx: &mut App| cx.stop_propagation();
             div()
                 .my(px(-4.))
-                .ml(px(-6.))
+                .mx(px(-6.))
                 .on_mouse_down(MouseButton::Left, keep)
                 .child(self.sign_icon(id, sign, cx))
         });
@@ -170,24 +197,15 @@ impl Shell {
             .chain(group.map(IntoElement::into_any_element))
             .chain(sign.map(IntoElement::into_any_element));
 
-        let lead = if problem.is_some() || update.went_wrong {
-            let mark = ui::icon("x").text_color(look(cx).failed);
-            mark.into_any_element()
-        } else if needs_github || has_low_disk {
-            needs_you(cx).into_any_element()
-        } else {
-            let mark = ui::icon(logos::device(hub, id)).text_color(look(cx).quiet);
-            mark.into_any_element()
-        };
         let line = Line {
             id: format!("device-{id}").into(),
             name: pc.map_or_else(
                 || device.name.clone(),
                 |pc| devices::without_its_pc(&device.name, pc),
             ),
-            lead,
+            icon: logos::device(hub, id),
             beside: beside.collect(),
-            words: wrong,
+            warnings,
             running: if info.online {
                 self.running_on(id, cx)
             } else {
@@ -200,6 +218,29 @@ impl Shell {
         };
         let open = cx.listener(move |shell, _, window, cx| shell.go(At::Device(id), window, cx));
         Some(self.line(line, columns, cx).role(Role::Link).on_click(open))
+    }
+
+    fn warnings(&self, id: DeviceId, cx: &App) -> Warnings {
+        let index = &self.hub.read(cx).index;
+        let update = self.update_of(id, cx);
+        let mut warnings = Warnings::default();
+        let info = index.workers.get(&id).filter(|info| info.online);
+        for problem in info.iter().flat_map(|info| &info.problems) {
+            warnings.add(Tone::Failed, capital(problem));
+        }
+        if update.went_wrong {
+            warnings.add(Tone::Failed, update.words);
+        }
+        if self.needs_github(id, cx) {
+            warnings.add(Tone::NeedsYou, "GitHub signed out");
+        }
+        if self.gateway(cx) == Some(id) && devices::is_shut_in(index, id) {
+            warnings.add(Tone::Note, "Only reachable from this PC");
+        }
+        if info.is_some_and(|info| info.to_stay_on.is_some()) {
+            warnings.add(Tone::Note, "No autostart");
+        }
+        warnings
     }
 
     fn pc_row(
@@ -216,7 +257,6 @@ impl Shell {
         let what = if is_here { "This PC" } else { "Windows PC" };
         let online = |id: &&DeviceId| hub.index.workers.get(id).is_some_and(|it| it.online);
         let online = systems.iter().filter(online).count();
-        let needs_you_count = systems.iter().filter(|id| self.needs_you(**id, cx)).count();
         let is_ready = |id: &&DeviceId| {
             let sign = self.sign(**id, &self.update_of(**id, cx), cx);
             sign.is_some_and(|sign| sign.shows == Shows::Ready)
@@ -231,29 +271,19 @@ impl Shell {
         if updates > 0 && !is_open {
             about.push(words::count(updates, "update"));
         }
-        let needs_you_words = match needs_you_count {
-            _ if is_open => None,
-            0 => None,
-            1 => Some("1 needs you".to_owned()),
-            n => Some(format!("{n} need you")),
-        };
-        let trouble = load.as_ref().and_then(Load::trouble);
-        let has_low_disk = has_low_disk(load.as_ref());
-        let wrong = trouble.clone().filter(|_| has_low_disk);
-        let wrong = wrong.or(needs_you_words).or(trouble);
-        let lead = match has_low_disk || (needs_you_count > 0 && !is_open) {
-            true => needs_you(cx).into_any_element(),
-            false => ui::icon("system-windows")
-                .text_color(look(cx).quiet)
-                .into_any_element(),
-        };
+        let mut warnings = Warnings::default();
+        warnings.add_load(load.as_ref());
+        for id in systems.iter().filter(|_| !is_open) {
+            let its = devices::without_its_pc(&hub.device_name(*id), name);
+            warnings.add_all_of(&its, self.warnings(*id, cx));
+        }
         let running = systems.iter().map(|id| self.running_on(*id, cx));
         let line = Line {
             id: format!("pc-{name}").into(),
             name: name.to_owned(),
-            lead,
+            icon: "system-windows",
             beside: vec![small(about.join(", "), cx).into_any_element()],
-            words: wrong,
+            warnings,
             running: if is_open { 0 } else { running.sum() },
             load,
             is_nested: false,
@@ -286,31 +316,23 @@ impl Shell {
             })
             .when(line.is_faint, |name| name.text_color(look.quiet))
             .child(line.name.clone());
-        let first = div()
+        let warning = self.warning(&line.id, line.warnings, cx);
+        let words = div()
+            .flex_1()
+            .min_w_0()
             .flex()
             .flex_wrap()
             .items_center()
             .gap_x(px(8.))
             .child(name)
-            .children(line.beside);
-        let words = line.words.map(|words| small(words, cx).truncate());
-        let (beneath, below) = match columns.is_wide {
-            true => (words, None),
-            false => (None, words.map(|words| words.w_full().pl(px(30.)))),
-        };
-        let words = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .child(first)
-            .children(beneath);
-        let lead = div()
+            .children(line.beside)
+            .children(warning);
+        let icon = div()
             .flex()
             .flex_none()
             .w(px(18.))
             .justify_center()
-            .child(line.lead);
+            .child(ui::icon(line.icon).text_color(look.quiet));
         let running = (line.running > 0).then(|| {
             let mark = SharedString::from(format!("busy-{}", line.id));
             div()
@@ -347,8 +369,7 @@ impl Shell {
             .named(line.name)
             .relative()
             .tab_index(0)
-            .content_center()
-            .gap_y(px(2.))
+            .flex_nowrap()
             .min_h(px(40.))
             .py(px(6.))
             .pr(px(14.))
@@ -364,13 +385,31 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .child(lead)
+                    .child(icon)
                     .child(words),
             )
             .child(running)
             .children(gauges)
             .children(arrow)
-            .children(below)
+    }
+
+    fn warning(&self, of: &str, warnings: Warnings, cx: &App) -> Option<Stateful<Div>> {
+        let look = look(cx);
+        let (tone, lines) = warnings.worst_first()?;
+        let colour = match tone {
+            Tone::Note => look.faint,
+            Tone::Short => look.text,
+            Tone::NeedsYou => look.needs_you,
+            Tone::Failed => look.failed,
+        };
+        let warning = div()
+            .id(SharedString::from(format!("warning-{of}")))
+            .role(Role::Image)
+            .named(lines.join(". "))
+            .flex_none()
+            .tooltip(ui::tip(lines.join("\n"), &self.holes))
+            .child(ui::icon("triangle-alert").text_color(colour));
+        Some(warning)
     }
 
     fn gauge(
@@ -440,6 +479,38 @@ fn small(words: impl Into<SharedString>, cx: &App) -> Div {
     ui::quiet(words, cx).text_size(SMALL)
 }
 
-fn has_low_disk(load: Option<&Load>) -> bool {
-    load.is_some_and(|load| load.is_short_of(Short::Disk))
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_link::load::Room;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn a_warning_looks_like_the_worst_of_them_and_names_that_first() {
+        assert!(Warnings::default().worst_first().is_none());
+        let nearly_full = Room {
+            left_bytes: 1,
+            all_bytes: 100,
+        };
+        let load = Load {
+            memory: nearly_full,
+            disk: nearly_full,
+            ..Load::default()
+        };
+        let mut warnings = Warnings::default();
+        warnings.add(Tone::Note, "No autostart");
+        warnings.add_load(Some(&load));
+        let (tone, lines) = warnings.worst_first().unwrap();
+        assert_eq!(tone, Tone::NeedsYou);
+        assert_eq!(lines, ["Low disk", "Low memory", "No autostart"]);
+
+        let mut pc = Warnings::default();
+        let mut its = Warnings::default();
+        its.add(Tone::Failed, "Its folder is gone");
+        pc.add_load(Some(&load));
+        pc.add_all_of("Ubuntu", its);
+        let (tone, lines) = pc.worst_first().unwrap();
+        assert_eq!(tone, Tone::Failed);
+        assert_eq!(lines[0], "Ubuntu: Its folder is gone");
+    }
 }
