@@ -90,9 +90,6 @@ pub enum Update {
         thread: ThreadId,
         text: String,
     },
-    PrCard {
-        thread: ThreadId,
-    },
     Gone {
         thread: ThreadId,
     },
@@ -324,10 +321,6 @@ impl Worker {
 
     pub fn traceparent(&self, thread: ThreadId) -> Option<String> {
         self.shared.traces.lock().unwrap().get(&thread).cloned()
-    }
-
-    pub fn pr_card_changed(&self, thread: ThreadId) {
-        let _ = self.shared.updates.send(Update::PrCard { thread });
     }
 
     pub fn updates(&self) -> broadcast::Receiver<Update> {

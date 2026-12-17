@@ -14,7 +14,6 @@ pub enum Site {
     Claude,
     ChatGpt,
     Google,
-    GitHub,
 }
 
 impl Site {
@@ -31,7 +30,6 @@ impl Site {
             Self::Claude => "Claude",
             Self::ChatGpt => "ChatGPT",
             Self::Google => "Google",
-            Self::GitHub => "GitHub",
         }
     }
 
@@ -42,7 +40,6 @@ impl Site {
             Self::Claude => ["claude.ai", "claude.com", "platform.claude.com"].contains(&host),
             Self::ChatGpt => host == "auth.openai.com",
             Self::Google => host == "accounts.google.com",
-            Self::GitHub => link == "https://github.com/login/device",
         }
     }
 
@@ -55,7 +52,7 @@ impl Site {
             Self::Google => shown
                 .contains("paste the authorization code")
                 .then_some((page, None)),
-            Self::ChatGpt | Self::GitHub => find_code(shown).map(|code| (page, Some(code))),
+            Self::ChatGpt => find_code(shown).map(|code| (page, Some(code))),
         }
     }
 }
@@ -87,7 +84,6 @@ impl Shell {
     pub fn handoff(&mut self) -> Option<&mut Handoff> {
         match &mut self.setup.as_mut()?.step {
             Step::Profile(adding) => adding.handoff(),
-            Step::GitHub { handoff, .. } => handoff.as_mut(),
             _ => None,
         }
     }
@@ -116,7 +112,6 @@ impl Shell {
                 harness: Harness::Antigravity,
                 profile,
             },
-            Site::GitHub => WorkerCommand::SignInToGitHub,
         };
         let asked = link.ask_worker::<String>(worker, command);
         self.ask_either(asked, window, cx, move |shell, id, window, cx| {
@@ -265,10 +260,6 @@ fn find_code(text: &str) -> Option<String> {
 }
 
 fn find_complaint(text: &str) -> Option<String> {
-    if let Some((_, after)) = text.rsplit_once("error connecting to ") {
-        let host = after.split_whitespace().next()?;
-        return Some(format!("Couldn't reach {host}"));
-    }
     let starts = [
         "Couldn't log in: ",
         "Error logging in",
@@ -295,15 +286,6 @@ mod tests {
             Some("https://a.dev/longer/path")
         );
         assert_eq!(find_link("nothing here"), None);
-    }
-
-    #[test]
-    fn being_offline_is_a_complaint_too() {
-        let said = "\nerror connecting to github.com\ncheck your internet connection or https://githubstatus.com\n";
-        assert_eq!(
-            find_complaint(said).as_deref(),
-            Some("Couldn't reach github.com")
-        );
     }
 
     #[test]
@@ -341,14 +323,6 @@ mod tests {
             Site::ChatGpt.read(codex),
             Some((page, Some("AB12-CD34E".into())))
         );
-        let gh = "! First copy your one-time code: 5C4E-1234\n\
-                  Open this URL to continue in your web browser: https://github.com/login/device\n";
-        let page = "https://github.com/login/device".to_owned();
-        assert_eq!(
-            Site::GitHub.read(gh),
-            Some((page, Some("5C4E-1234".into())))
-        );
-        assert_eq!(Site::GitHub.read(&gh[..gh.len() - 5]), None);
     }
 
     #[test]

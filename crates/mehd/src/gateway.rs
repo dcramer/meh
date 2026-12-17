@@ -1,6 +1,9 @@
 mod chatgpt;
 mod connectors;
+pub mod github;
 pub mod http;
+pub mod kept;
+mod prs;
 mod sign_in;
 mod store;
 
@@ -9,10 +12,13 @@ pub use store::{Audited, StoreError};
 use crate::{
     aside::Aside,
     now_ms,
-    secrets::{Secrets, chatgpt_name, is_chatgpt, key_name, key_of, project_secrets, secret_name},
+    secrets::{
+        GITHUB, Secrets, chatgpt_name, is_chatgpt, key_name, key_of, project_secrets, secret_name,
+    },
     worker::Worker,
 };
 use chatgpt::Session;
+use kept::{Held, Kept};
 use meh_link::{
     api::{
         AppInfo, Ask, Challenge, ChatGptStarted, Commits, Expected, FinishChatGpt, Index,
@@ -31,6 +37,7 @@ use meh_link::{
 use meh_proto::{
     event::{Archived, Event},
     id::{BlobId, ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
+    pr::{PrDetail, PrId},
     profile::Account,
     quota::Reading,
 };
@@ -38,7 +45,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
-    sync::{Arc, MutexGuard, OnceLock},
+    sync::{Arc, MutexGuard, OnceLock, Weak},
     time::{Duration, Instant},
 };
 use store::Store;
@@ -102,6 +109,8 @@ struct Inner {
     core: Aside<Core>,
     worker: OnceLock<Worker>,
     openai: chatgpt::OpenAi,
+    github: github::GitHub,
+    prs: prs::Prs,
     sign_ins: sign_in::SignIns,
     renewing: tokio::sync::Mutex<()>,
     news: broadcast::Sender<(Option<DeviceId>, News)>,
@@ -125,6 +134,8 @@ struct Core {
     secrets: Secrets,
     new_secrets: BTreeMap<String, String>,
     chatgpts: HashMap<DeviceId, chatgpt::Attempt>,
+    github_attempt: u64,
+    github_waits: Option<tokio::task::AbortHandle>,
     signing_in: HashMap<(DeviceId, ConnectorId), sign_in::Attempt>,
     moving: Moving,
     expecting: Option<Expecting>,
@@ -284,7 +295,8 @@ impl Core {
 
 impl Gateway {
     pub fn open(dir: &Path, own: DeviceId, key: DeviceKey, name: &str) -> Result<Self> {
-        Self::open_with(dir, own, key, name, chatgpt::OpenAi::address())
+        let (openai, github) = (chatgpt::OpenAi::address(), github::Places::usual());
+        Self::open_with(dir, own, key, name, openai, github)
     }
 
     pub fn open_with(
@@ -293,6 +305,7 @@ impl Gateway {
         key: DeviceKey,
         name: &str,
         openai: String,
+        github: github::Places,
     ) -> Result<Self> {
         let store = Store::open(&dir.join("gateway.db"))?;
         let shared = Shared::load(own, store.changes()?)?;
@@ -318,6 +331,17 @@ impl Gateway {
             (info.online, info.seen_ms) = (false, now_ms());
             store.put_app(*id, info)?;
         }
+        let secrets = Secrets::open(&dir.join("secrets.json"))?;
+        let session = secrets
+            .get(GITHUB)
+            .and_then(|kept| github::Session::read(&kept));
+        let github = github::GitHub::new(github);
+        github.use_token(session.as_ref().and_then(github::Session::access));
+        let held = store.kept::<PrId, Held<PrDetail>>("pr")?;
+        let cards = held
+            .iter()
+            .map(|(id, held)| (id.clone(), held.known.is.card()));
+        let prs = cards.collect();
         let index = Index {
             state: shared.state().clone(),
             newest: shared.newest(),
@@ -327,6 +351,11 @@ impl Gateway {
             sign_ins: BTreeMap::new(),
             apps,
             loads: BTreeMap::new(),
+            prs,
+            github: session
+                .as_ref()
+                .map(github::Session::account)
+                .unwrap_or_default(),
         };
         let core = Core {
             shared,
@@ -343,9 +372,11 @@ impl Gateway {
             terminals: HashMap::new(),
             used: HashMap::new(),
             placed: HashMap::new(),
-            secrets: Secrets::open(&dir.join("secrets.json"))?,
+            secrets,
             new_secrets: BTreeMap::new(),
             chatgpts: HashMap::new(),
+            github_attempt: 0,
+            github_waits: None,
             signing_in: HashMap::new(),
             moving: Moving::No,
             expecting: None,
@@ -355,7 +386,7 @@ impl Gateway {
         };
         let (news, _) = broadcast::channel(1024);
         let name = name.to_owned();
-        Ok(Self(Arc::new(Inner {
+        let inner = Arc::new_cyclic(|gateway: &Weak<Inner>| Inner {
             own,
             key,
             folder: dir.to_owned(),
@@ -364,14 +395,24 @@ impl Gateway {
             core: Aside::new(core),
             worker: OnceLock::new(),
             openai: chatgpt::OpenAi::new(openai),
+            prs: Kept::new(github.clone(), held, {
+                let gateway = gateway.clone();
+                move |id: &PrId, held: Option<&Held<PrDetail>>| {
+                    if let Some(gateway) = gateway.upgrade() {
+                        Gateway(gateway).pr_changed(id, held);
+                    }
+                }
+            }),
+            github,
             sign_ins: sign_in::SignIns::default(),
             renewing: Default::default(),
             news,
-        })))
+        });
+        Ok(Self(inner))
     }
 
     pub fn is_broken(&self) -> bool {
-        self.0.core.is_poisoned()
+        self.0.core.is_poisoned() || self.0.prs.is_broken() || self.0.github.is_broken()
     }
 
     fn core(&self) -> MutexGuard<'_, Core> {
@@ -1223,7 +1264,6 @@ impl Gateway {
             Report::Hello {
                 info,
                 threads,
-                mut prs,
                 projects,
                 profiles,
             } => {
@@ -1248,7 +1288,6 @@ impl Gateway {
                                 worker,
                                 project,
                                 summary,
-                                pr: prs.remove(&thread),
                             },
                         )?;
                     }
@@ -1277,6 +1316,7 @@ impl Gateway {
                     );
                 }
                 self.archive_along(core, |_, child| child.worker == worker);
+                self.catch_up_on_prs(core, worker);
                 self.wake(core, worker, &Wake::Back);
             }
             Report::Info { info } => self.set_info(core, worker, info)?,
@@ -1294,7 +1334,6 @@ impl Gateway {
                 thread,
                 project,
                 summary,
-                pr,
             } if owns(core, thread) => {
                 self.list(
                     core,
@@ -1303,7 +1342,6 @@ impl Gateway {
                         worker,
                         project,
                         summary: *summary,
-                        pr: pr.map(|pr| *pr),
                     },
                 )?;
             }
@@ -1666,6 +1704,13 @@ impl Gateway {
                 Ok(worker) => self.order(worker, None, What::Finished { finished }).await,
                 Err(_) => Ok(Value::Null),
             },
+            Ask::Pr { pr, at_most_ms } => {
+                let known = self.pr(&pr, Duration::from_millis(at_most_ms)).await?;
+                Ok(json!(known))
+            }
+            Ask::OpenPr { new } => Ok(json!(self.open_pr(worker, *new).await?)),
+            Ask::ChangePr { pr, change } => Ok(json!(self.change_pr(worker, &pr, change).await?)),
+            Ask::GitHubToken => Ok(json!(self.github_token()?)),
         }
     }
 

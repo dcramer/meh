@@ -35,7 +35,6 @@ use std::collections::BTreeSet;
 
 pub use day::Measure;
 
-const GITHUB_SIGN_OUT: &str = "gh auth logout --hostname github.com";
 const UNINSTALL: &str = "meh setup uninstall";
 const ONE_BY_ONE: &str = "Updating one by one. Keep this app open.";
 const NOTHING_TO_SEND: &str =
@@ -219,9 +218,7 @@ impl Shell {
 
     fn needs_github(&self, id: DeviceId, cx: &App) -> bool {
         let index = &self.hub.read(cx).index;
-        let is_online = index.workers.get(&id).is_some_and(|info| info.online);
-        let known = self.fields.github.get(&id);
-        is_online && known.is_some_and(is_signed_out) && devices::uses_github(index)
+        self.gateway(cx) == Some(id) && devices::needs_github(index)
     }
 
     pub fn a_device_needs_you(&self, cx: &App) -> bool {
@@ -408,7 +405,9 @@ impl Shell {
             rows.push(Row::new("Keep it on").detail(words).render(cx));
         }
         rows.push(self.group_row(Grouped::Device(id), cx));
-        rows.push(self.github_row(id, info.online, cx));
+        if gateway == Some(id) {
+            rows.push(self.github_row(cx));
+        }
         rows.extend(self.clones_row(id, &info, cx));
         let on = !device.no_threads;
         let still = self.running_on(id, cx);
@@ -502,28 +501,43 @@ impl Shell {
         section("Clients", rows)
     }
 
-    fn github_row(&self, id: DeviceId, is_online: bool, cx: &mut Context<Self>) -> Stateful<Div> {
-        let row = Row::new("GitHub");
-        let row = match self.fields.github.get(&id) {
-            _ if !is_online => row.state("Offline", cx),
-            None => row.state("Asking", cx),
-            Some(Ok(who)) => row.state(who.clone(), cx),
-            Some(signed_out) if is_signed_out(signed_out) => row
-                .show_some(self.needs_github(id, cx).then(|| needs_you(cx)))
-                .control(self.github_button(id, cx)),
-            Some(Err(why)) => row.detail(capital(why)).control(self.github_button(id, cx)),
+    fn github_row(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let index = &self.hub.read(cx).index;
+        let row = Row::new("GitHub").detail("To follow, open and merge pull requests");
+        let row = match index
+            .github
+            .who
+            .clone()
+            .filter(|_| index.github.is_signed_in())
+        {
+            Some(who) => {
+                let leave = ui::button("github", "Sign out", Weight::Plain, cx).on_click(
+                    cx.listener(|shell, _, window, cx| shell.confirm_leaving_github(window, cx)),
+                );
+                row.state(who, cx)
+                    .control(leave.named("Sign out of GitHub"))
+            }
+            None => {
+                let sign_in = ui::button("github", "Sign in", Weight::Plain, cx).on_click(
+                    cx.listener(|shell, _, window, cx| shell.sign_in_to_github(window, cx)),
+                );
+                row.show_some(devices::needs_github(index).then(|| needs_you(cx)))
+                    .control(sign_in.named("Sign in to GitHub"))
+            }
         };
         row.render(cx)
     }
 
-    fn github_button(&self, id: DeviceId, cx: &Context<Self>) -> Stateful<Div> {
-        let key = SharedString::from(format!("github-{id}"));
-        ui::button(key, "Sign in", Weight::Plain, cx).on_click(cx.listener(
-            move |shell, _, window, cx| {
-                cx.stop_propagation();
-                shell.sign_in_to_github(id, window, cx)
-            },
-        ))
+    fn confirm_leaving_github(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let what = "meh stops following pull requests, and agents can't open them. To end its access \
+                    too, revoke meh on GitHub, under Settings, Applications.";
+        let leave = then(|shell, _, cx| {
+            if let Some(link) = shell.link(cx) {
+                let asked = link.leave_github();
+                shell.hub.update(cx, |hub, cx| hub.report(asked, cx));
+            }
+        });
+        self.confirm("Sign out of GitHub?", what, "Sign out", leave, window, cx);
     }
 
     fn version_rows(
@@ -888,12 +902,6 @@ impl Shell {
                 cx,
             );
         })];
-        if let Some(Ok(_)) = self.fields.github.get(&id) {
-            lines.push(Line::new(
-                "Sign in to GitHub again",
-                move |shell, window, cx| shell.sign_in_to_github(id, window, cx),
-            ));
-        }
         let info = hub.index.workers.get(&id);
         if is_gateway {
             lines.extend(self.move_line(id, at, cx));
@@ -921,7 +929,6 @@ impl Shell {
             let mut sign_outs = vec![];
             if device.kind == DeviceKind::Computer {
                 sign_outs = compose::sign_outs_on(&hub.index, id);
-                sign_outs.push(("GitHub".to_owned(), GITHUB_SIGN_OUT.to_owned()));
                 sign_outs.push(("meh".to_owned(), UNINSTALL.to_owned()));
             }
             lines.push(Line {
@@ -945,18 +952,6 @@ impl Shell {
         self.show_menu(at, lines, window, cx);
     }
 
-    pub fn ask_github(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(link) = self.link(cx) else { return };
-        let workers = self.hub.read(cx).index.workers.iter();
-        for worker in workers
-            .filter(|(_, info)| info.online)
-            .map(|(id, _)| *id)
-            .collect::<Vec<_>>()
-        {
-            self.ask_who_on_github(&link, worker, window, cx);
-        }
-    }
-
     pub fn remove_agent(&mut self, harness: Harness, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
         self.hub.update(cx, |hub, cx| {
@@ -969,23 +964,6 @@ impl Shell {
             }
         });
     }
-
-    pub fn ask_who_on_github(
-        &mut self,
-        link: &meh_client::link::Link,
-        worker: DeviceId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let asked = link.ask_worker::<String>(worker, WorkerCommand::WhoOnGitHub);
-        self.ask_either(asked, window, cx, move |shell, who, _, _| {
-            drop(shell.fields.github.insert(worker, who))
-        });
-    }
-}
-
-fn is_signed_out(known: &Result<String, String>) -> bool {
-    matches!(known, Err(why) if why.contains("isn't signed in"))
 }
 
 fn offline(info: &WorkerInfo, now: u64) -> String {

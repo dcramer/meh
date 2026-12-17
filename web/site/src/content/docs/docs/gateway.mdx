@@ -20,8 +20,21 @@ port, and can be behind any router.
 | Keep the [shared settings](/docs/shared-settings/), and every thread's title and state | Keep conversations. Workers do |
 | [Pick a worker](/docs/placement/) for each new thread | Move a thread to another worker |
 | Lend [keys](/docs/profiles/) to workers | Show a key to a client |
+| Sign in to [GitHub](/docs/pull-requests/#signing-in), and ask it about pull requests | Push. Workers have the code |
 
 Its page in **Settings > Devices** shows where other devices reach it, and every client that can connect.
+
+## One copy for everyone
+
+What meh needs from another service, the gateway asks for and keeps. Clients, workers and agents ask the gateway.
+Today that's [pull requests](/docs/pull-requests/). The rules are the same for whatever comes next:
+
+- **One question at a time.** Whoever asks about the same thing meanwhile gets the same answer.
+- **You say how old an answer may be.** The gateway decides if it has to ask again.
+- **It first asks what changed,** which is cheap, and reads only that.
+- **News is sent, not fetched.** Clients and workers hear of a change once, and never have to look.
+- **If the service can't be reached,** you get the last answer, when it's from, and what's wrong.
+- **It slows down before it runs into a limit,** and stops at one until it's over.
 
 ## Away from home
 
@@ -42,13 +55,14 @@ If your Tailscale network has access rules, let your devices connect to the gate
 - **A worker is offline:** orders for it are refused, not saved for later. So a message can't surprise you
   hours after you sent it. Only deleting a thread waits until it's back.
 - **The gateway is off:** threads carry on, but you can't see or answer them until it's back. Ones that use Sign in
-  with ChatGPT stop within the hour, and a worker that restarts has no API keys. Put it on a device that stays on.
+  with ChatGPT stop within the hour, and a worker that restarts has no API keys. Nobody
+  looks at pull requests, so a failed check wakes the agent only once it's back. Put it on a device that stays on.
 
 [Changing gateways](/docs/moving/) says how to move it, and what to do if it's gone.
 
 ## Security
 
-**Whoever controls the gateway controls every worker,** and has your API keys. It belongs on the device you
+**Whoever controls the gateway controls every worker,** and has your API keys and your GitHub sign-in. It belongs on the device you
 trust most, with its disk encrypted. [If it's stolen](/docs/moving/#if-it-was-stolen), be quick.
 
 It listens on port 7433, on your local network and [Tailscale](https://tailscale.com). It never uses a public
@@ -67,4 +81,4 @@ Not decided:
 
 - **What a device changed just before you removed it.** Today that counts only if it arrives before the removal.
 - **A gateway that was off when you removed a device.** The device can still get in there.
-- **Who renews a ChatGPT sign-in.** If both do, it can stop working.
+- **Who renews a ChatGPT or GitHub sign-in.** If both do, it can stop working.

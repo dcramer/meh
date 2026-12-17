@@ -200,7 +200,6 @@ pub fn listed(start: &StartThread, worker: DeviceId, now_ms: u64) -> Option<List
         worker,
         project: start.project,
         summary: Summary { seq: 0, ..summary },
-        pr: None,
     })
 }
 

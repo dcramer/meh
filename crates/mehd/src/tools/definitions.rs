@@ -218,7 +218,8 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "pr_status",
-        about: "Read your pull request's checks, reviews and comments.",
+        about: "Read your pull request's checks, reviews and comments. Use this instead of gh, so \
+                GitHub is asked only once for everybody.",
         arguments: &[],
     },
 ];

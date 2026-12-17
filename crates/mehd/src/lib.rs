@@ -8,7 +8,6 @@ pub mod desk;
 mod doctor;
 pub mod door;
 pub mod gateway;
-pub mod github;
 pub mod home;
 pub mod install;
 pub mod link;

@@ -440,7 +440,6 @@ mod tests {
                 worker,
                 project: self.project,
                 summary,
-                pr: None,
             };
             self.index
                 .threads

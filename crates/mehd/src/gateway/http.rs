@@ -18,9 +18,9 @@ use axum::{
 use meh_link::{
     api::{
         BecomeWorker, BlobReply, ChatGptStarted, Expect, Expected, FinishChatGpt, FinishSignIn,
-        Linked, MoveGateway, Moved, News, OLDEST_API, PairFinish, PairStart, Problem, Report,
-        SetSecret, Settle, SignIn, SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeIn,
-        TakeSecrets, ThreadCommand, WantCode, WorkerCommand,
+        GitHubStarted, Linked, MoveGateway, Moved, News, OLDEST_API, PairFinish, PairStart,
+        Problem, Report, SetSecret, Settle, SignIn, SignInStarted, StartChatGpt, StartSignIn,
+        StartThread, TakeIn, TakeSecrets, ThreadCommand, WantCode, WorkerCommand,
     },
     client::{SYSTEM, USER_AGENT},
     listen::encrypt,
@@ -31,6 +31,8 @@ use meh_link::{
 use meh_proto::{
     event::Event,
     id::{BlobId, ConnectorId, DeviceId, ProjectId, ThreadId},
+    known::Known,
+    pr::{PrDetail, PrId},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -138,6 +140,9 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/gateway/settle", post(settle))
         .route("/v1/chatgpt", post(begin_chatgpt))
         .route("/v1/chatgpt/finish", post(finish_chatgpt))
+        .route("/v1/github", post(begin_github))
+        .route("/v1/github/leave", post(leave_github))
+        .route("/v1/pulls/{owner}/{repository}/{number}", get(pull_request))
         .route("/v1/terminals/{terminal}", get(terminal))
         .route("/link/orders", get(orders))
         .route("/link/reports", post(reports))
@@ -433,6 +438,41 @@ async fn finish_chatgpt(
     gateway.finish_chatgpt(device, finish).await.map(Json)
 }
 
+async fn begin_github(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+) -> Result<Json<GitHubStarted>> {
+    gateway.begin_github(device).await.map(Json)
+}
+
+async fn leave_github(State(gateway): State<Gateway>, Caller(device): Caller) -> Result<Json<()>> {
+    gateway.leave_github(device).map(Json)
+}
+
+#[derive(Deserialize)]
+struct AtMost {
+    #[serde(default = "a_minute")]
+    at_most: u64,
+}
+
+fn a_minute() -> u64 {
+    60
+}
+
+async fn pull_request(
+    State(gateway): State<Gateway>,
+    _: Caller,
+    Path((owner, repository, number)): Path<(String, String, u64)>,
+    Query(AtMost { at_most }): Query<AtMost>,
+) -> Result<Json<Known<PrDetail>>> {
+    let id = PrId::new(&format!("{owner}/{repository}"), number);
+    let id = id.map_err(|error| GatewayError::Worker(error.to_string()))?;
+    gateway
+        .pr(&id, Duration::from_secs(at_most))
+        .await
+        .map(Json)
+}
+
 #[derive(Deserialize)]
 struct After {
     #[serde(default)]
@@ -687,6 +727,7 @@ pub async fn renew_sign_ins(gateway: Gateway) {
     loop {
         gateway.renew_chatgpts().await;
         gateway.renew_sign_ins().await;
+        gateway.renew_github().await;
         tokio::time::sleep(Duration::from_secs(60)).await;
     }
 }

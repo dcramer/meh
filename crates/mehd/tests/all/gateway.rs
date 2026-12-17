@@ -14,7 +14,7 @@ use meh_proto::{
     event::{Awaited, Checks, Event, EventKind, ModelChoice, PrState, TurnEnd, Usage, Wait},
     hlc::Clock,
     id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
-    pr::{Check, CheckState, Mergeable, PrDetail, Review, Verdict},
+    pr::{Check, CheckState, MergeMethod, Mergeable, PrDetail, Review, Verdict},
     profile::{Account, Harness},
     thread::Mark,
 };
@@ -24,7 +24,7 @@ use mehd::{
     },
     config::{Config, Role},
     desk::Desk,
-    gateway::{Gateway, http},
+    gateway::{Gateway, github::Places, http},
     home::Home,
     install, link,
     problem::Exit,
@@ -42,6 +42,8 @@ use std::{
     time::Duration,
 };
 use tokio::{sync::mpsc, task::JoinHandle, time::timeout};
+
+mod github;
 
 struct Echo(mpsc::UnboundedSender<Output>);
 
@@ -240,6 +242,16 @@ async fn a_computer_has_only_the_agents_you_use() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+const NOWHERE: &str = "http://127.0.0.1:1";
+
+fn github_at(at: &str) -> Places {
+    let at = at.to_owned();
+    Places {
+        site: at.clone(),
+        api: at,
+    }
+}
+
 struct Net {
     dir: PathBuf,
     gateway: Gateway,
@@ -249,14 +261,30 @@ struct Net {
 
 impl Net {
     async fn new() -> Self {
-        Self::with_openai("http://127.0.0.1:1".to_owned()).await
+        Self::with_openai(NOWHERE.to_owned()).await
     }
 
     async fn with_openai(openai: String) -> Self {
+        Self::with(openai, NOWHERE).await
+    }
+
+    async fn with_github(github: &str) -> Self {
+        Self::with(NOWHERE.to_owned(), github).await
+    }
+
+    async fn with(openai: String, github: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("meh-net-{}", ThreadId::made_at(1)));
         std::fs::create_dir_all(dir.join("atlas")).unwrap();
         let (own, key) = (DeviceId::made_at(1), DeviceKey::generate());
-        let gateway = Gateway::open_with(&dir.join("atlas"), own, key, "atlas", openai).unwrap();
+        let gateway = Gateway::open_with(
+            &dir.join("atlas"),
+            own,
+            key,
+            "atlas",
+            openai,
+            github_at(github),
+        )
+        .unwrap();
         let listening = http::serve(gateway.clone(), &["127.0.0.1:0".parse().unwrap()])
             .await
             .unwrap();
@@ -348,6 +376,11 @@ fn until(
                 News::Load { worker, load } => drop(index.loads.insert(worker, load)),
                 News::App { app, info } => drop(index.apps.insert(app, info)),
                 News::SignIns { sign_ins } => index.sign_ins = sign_ins,
+                News::GitHub { github } => index.github = github,
+                News::Pr { pr, card } => {
+                    index.prs.remove(&pr);
+                    index.prs.extend(card.map(|card| (pr, *card)));
+                }
                 News::Quota { .. } | News::Alert { .. } | News::Moved { .. } => {}
             }
         }
@@ -2668,6 +2701,7 @@ async fn a_removed_device_cant_use_a_code_it_asked_for() {
 
 fn pull_request(test: CheckState) -> PrDetail {
     PrDetail {
+        node: String::new(),
         number: 482,
         url: "https://github.com/acme/api/pull/482".into(),
         title: "Fix it".into(),
@@ -2685,6 +2719,7 @@ fn pull_request(test: CheckState) -> PrDetail {
         size: None,
         yours: true,
         head: "a".repeat(40),
+        merges_by: MergeMethod::Merge,
     }
 }
 
@@ -2833,38 +2868,6 @@ async fn a_thread_follows_its_pull_request_even_without_news() {
     })
     .await;
     assert_eq!(notes(), told, "a new title isn't for the log");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_pull_requests_card_is_kept_beside_its_thread() {
-    let remote = remote().await;
-    let (mut news, mut index) = remote.ready().await;
-    let thread = remote.idle_with_a_pull_request().await;
-    let titled = |title: &str| PrDetail {
-        title: title.into(),
-        ..pull_request(CheckState::Passed)
-    };
-    let has = |title: &'static str| {
-        move |index: &Index| {
-            let listed = index.threads.get(&thread);
-            let card = listed.and_then(|listed| listed.pr.as_ref());
-            card.is_some_and(|card| card.title == title)
-        }
-    };
-    until(&mut news, &mut index, has("Fix it")).await;
-    let seq = remote.desk.worker().summary(thread).unwrap().seq;
-    remote.desk.heard(thread, &titled("New")).await.unwrap();
-    until(&mut news, &mut index, has("New")).await;
-    let summary = remote.desk.worker().summary(thread).unwrap();
-    assert_eq!(summary.seq, seq, "the log has no trace of it");
-
-    let worker = remote.desk.worker();
-    worker
-        .rename(thread, "Something else".into())
-        .await
-        .unwrap();
-    let (_, afresh) = remote.ready().await;
-    assert_eq!(afresh.threads[&thread].pr.as_ref().unwrap().title, "New");
 }
 
 #[tokio::test(flavor = "multi_thread")]

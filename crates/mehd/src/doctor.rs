@@ -91,14 +91,6 @@ async fn tools(programs: &Programs, info: Option<WorkerInfo>) -> Vec<Check> {
         let text = "no agents here. meh installs one when you first use it";
         checks.push((true, text.to_owned()));
     }
-    checks.push(match crate::github::signed_in().await {
-        Ok(()) => (true, "GitHub is signed in".to_owned()),
-        Err(_) => {
-            let text = "GitHub isn't signed in here, or can't be reached. Pull requests need it. \
-                        Run: gh auth login";
-            (false, text.to_owned())
-        }
-    });
     checks
 }
 

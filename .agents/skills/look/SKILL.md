@@ -15,6 +15,7 @@ pictures. Do it before saying a change to a screen is done.
 ./dev look start --ready         # set up, with a project called calc
 ./dev look start --ready --projects customer-portal-frontend,api   # and more projects
 ./dev look start --wsl Ubuntu,Debian   # as on Windows, with these systems in WSL
+./dev look start --ready --github   # calc is on a pretend GitHub, for signing in and pull requests
 ./dev look start --asks          # a build that asks about diagnostics, on the first question
 ./dev look do click:Message "type:Fix it" key:enter "wait:Fix it in place" shot:asks
 ./dev look see                   # what can be clicked now
@@ -48,6 +49,7 @@ What you type decides what the pretend agents do:
 | `wait` | A thread that waits 40 minutes for something. `wait short` takes 6 seconds, and then has nothing for you |
 | `background` | A thread whose tests run on in the background for 10 minutes, and print something every second or so. `background short` takes 6 seconds, and then goes on. From Claude only |
 | `reply` | A reply, with the work behind it. From Claude only |
+| `pull` | A pull request, with checks that take 15 seconds. `pull draft` makes it a draft. Needs `--github`, and to be signed in there. From Claude only |
 | `pictures` | Seven pictures in one turn. From Claude only |
 | `fail` | A turn that fails |
 | `low` | An account with 9% of a limit left. From Claude only |

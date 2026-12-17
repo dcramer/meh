@@ -9,7 +9,7 @@ use meh_link::{
     load::Load,
     release::{Version, name as version_name},
 };
-use meh_proto::id::DeviceId;
+use meh_proto::{id::DeviceId, pr::github_repository};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
@@ -522,12 +522,11 @@ pub fn own_settings(index: &Index, gateway: DeviceId) -> Option<String> {
     (!has.is_empty()).then(|| words::all(&has))
 }
 
-pub fn uses_github(index: &Index) -> bool {
+pub fn needs_github(index: &Index) -> bool {
     let mut projects = index.state.projects.values();
-    projects.any(|project| {
-        let remote = project.remote.as_deref();
-        remote.is_some_and(|remote| remote.contains("github.com"))
-    })
+    let is_there = |remote: &String| github_repository(remote).is_some();
+    let uses_it = projects.any(|project| project.remote.as_ref().is_some_and(is_there));
+    uses_it && !index.github.is_signed_in()
 }
 
 #[cfg(test)]

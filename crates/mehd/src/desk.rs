@@ -12,7 +12,7 @@ mod waits;
 use crate::{
     adapter::{Cloud, Launcher},
     connectors::{self, Connectors, Serving, Source},
-    doctor, github,
+    doctor,
     home::{Home, home_folder},
     log_error, machine, moving, now_ms,
     panels::{self, preview},
@@ -22,7 +22,7 @@ use crate::{
     reporting,
     secrets::{connector_secret, connector_sign_in, key_of, secret_name, server_secrets},
     service,
-    terminal::{Start, Terminals},
+    terminal::Terminals,
     tools,
     update::Updates,
     words::say,
@@ -46,7 +46,6 @@ use meh_link::{
 use meh_proto::{
     event::{Archived, EventKind, TurnEnd},
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
-    pr::PrCard,
     profile::Harness,
     quota::Reading,
     thread::Summary,
@@ -82,11 +81,11 @@ struct Inner {
     held: Mutex<Held>,
     reports: broadcast::Sender<Report>,
     terminals: Terminals,
-    pr_cards: Mutex<HashMap<ThreadId, Option<PrCard>>>,
     watched: Mutex<Vec<Weak<Mutex<HashSet<ThreadId>>>>>,
     gateways: Mutex<Vec<mpsc::WeakSender<Report>>>,
     asked: Mutex<Asked>,
     untold: tokio::sync::Mutex<()>,
+    heard_prs: tokio::sync::Mutex<HashMap<ThreadId, u64>>,
     agents: Notify,
     cloning: tokio::sync::Mutex<()>,
 }
@@ -229,11 +228,11 @@ impl Desk {
             held,
             reports,
             terminals,
-            pr_cards: Mutex::default(),
             watched,
             gateways: Mutex::default(),
             asked: Mutex::default(),
             untold: tokio::sync::Mutex::default(),
+            heard_prs: tokio::sync::Mutex::default(),
             agents: Notify::new(),
             cloning: tokio::sync::Mutex::default(),
         };
@@ -258,7 +257,6 @@ impl Desk {
             || own.asked.is_poisoned()
             || own.watched.is_poisoned()
             || own.gateways.is_poisoned()
-            || own.pr_cards.is_poisoned()
     }
 
     pub fn worker(&self) -> &Worker {
@@ -341,14 +339,9 @@ impl Desk {
             .map(|(id, profile)| (*id, profile.clone()))
             .collect();
         drop(held);
-        let threads = self.0.worker.all().map_err(say)?;
-        let card = |(id, (_, summary)): (&ThreadId, &(ProjectId, Summary))| {
-            Some((*id, self.pr_card(*id, summary)?))
-        };
         Ok(Report::Hello {
             info,
-            prs: threads.iter().filter_map(card).collect(),
-            threads,
+            threads: self.0.worker.all().map_err(say)?,
             projects,
             profiles,
         })
@@ -397,26 +390,15 @@ impl Desk {
         }
         for (thread, (project, summary)) in self.0.worker.all()? {
             if projects.contains(&project) {
-                self.report(self.listed(thread, project, Box::new(summary)));
+                let summary = Box::new(summary);
+                self.report(Report::Thread {
+                    thread,
+                    project,
+                    summary,
+                });
             }
         }
         Ok(())
-    }
-
-    fn listed(&self, thread: ThreadId, project: ProjectId, summary: Box<Summary>) -> Report {
-        let pr = self.pr_card(thread, &summary).map(Box::new);
-        Report::Thread {
-            thread,
-            project,
-            summary,
-            pr,
-        }
-    }
-
-    fn listed_now(&self, thread: ThreadId) -> Option<Report> {
-        let worker = self.worker();
-        let (project, summary) = (worker.project(thread).ok()?, worker.summary(thread).ok()?);
-        Some(self.listed(thread, project, Box::new(summary)))
     }
 
     pub fn open(&self) -> (Session, mpsc::Receiver<Report>) {
@@ -502,7 +484,11 @@ impl Desk {
                         || !self.worker().had_nothing_for_you(thread).unwrap_or(false)
                 };
                 let alert = alert(&event.kind, &summary).filter(|(why, _)| is_for_you(*why));
-                let mut reports = vec![self.listed(thread, project, summary)];
+                let mut reports = vec![Report::Thread {
+                    thread,
+                    project,
+                    summary,
+                }];
                 reports.extend(alert.map(|(why, text)| Report::Alert { thread, why, text }));
                 if watching(thread) {
                     reports.push(Report::Event { thread, event });
@@ -525,11 +511,7 @@ impl Desk {
                 let why = Why::Failed;
                 vec![Report::Alert { thread, why, text }]
             }
-            Update::PrCard { thread } => self.listed_now(thread).into_iter().collect(),
-            Update::Gone { thread } => {
-                self.0.pr_cards.lock().unwrap().remove(&thread);
-                vec![Report::ThreadGone { thread }]
-            }
+            Update::Gone { thread } => vec![Report::ThreadGone { thread }],
         }
     }
 
@@ -577,11 +559,12 @@ impl Desk {
         }
         let folder = chosen.unwrap_or_else(|| self.0.home.repositories());
         let own_name = clones::repository_name(&remote, name);
+        let token = self.github_token().await;
         let cloned = meh_telemetry::blocking(move || {
             let spot = clones::spot(&folder, &own_name, &remote);
             match spot.ok_or("every name for it is taken")? {
                 Spot::Here(path) => Ok(path),
-                Spot::Free(path) => match worktree::clone(&remote, &path) {
+                Spot::Free(path) => match worktree::clone(&remote, &path, token.as_ref()) {
                     Ok(()) => Ok(path),
                     Err(error) => Err(format!("{error}. Does this device have access to it?")),
                 },
@@ -673,17 +656,22 @@ impl Desk {
             (Some(Ok(parent)), _) => parent.worktree.branch,
             (Some(Err(_)), Some(commits)) => {
                 let commit = commits.commit.clone();
-                meh_telemetry::blocking(move || worktree::receive(&at, &commits, None))
+                let token = self.github_token().await;
+                let receive = move || worktree::receive(&at, &commits, None, token.as_ref());
+                meh_telemetry::blocking(receive)
                     .await
                     .map_err(say)?
                     .map_err(say)?;
                 commit
             }
             (Some(Err(error)), None) => return Err(say(error)),
-            (None, _) => meh_telemetry::blocking(move || worktree::start_point(&at))
-                .await
-                .map_err(say)?
-                .map_err(say)?,
+            (None, _) => {
+                let token = self.github_token().await;
+                meh_telemetry::blocking(move || worktree::start_point(&at, token.as_ref()))
+                    .await
+                    .map_err(say)?
+                    .map_err(say)?
+            }
         };
         let root = self.0.home.worktrees().join(worktree::slug(&project.name));
         std::fs::create_dir_all(&root).map_err(say)?;
@@ -957,22 +945,6 @@ impl Desk {
             WorkerCommand::SignIn { harness, profile } => {
                 Ok(json!(self.begin_sign_in(harness, profile).await?))
             }
-            WorkerCommand::SignInToGitHub => {
-                let id = "sign-in-github".to_owned();
-                let command = "gh auth login --hostname github.com --git-protocol https --web";
-                let command: Vec<_> = command.split(' ').map(str::to_owned).collect();
-                let folder = home_folder();
-                let quietly = ["GH_PROMPT_DISABLED", "GH_NO_UPDATE_NOTIFIER"];
-                let quietly = quietly.map(|name| (name.to_owned(), "1".to_owned()));
-                let start = Start {
-                    command: &command,
-                    folder: &folder,
-                    environment: &quietly.into_iter().collect(),
-                };
-                self.terminals().start(&id, &start)?;
-                Ok(json!(id))
-            }
-            WorkerCommand::WhoOnGitHub => Ok(json!(github::who().await.map_err(say)?)),
             WorkerCommand::Usage { since_ms } => {
                 let report = self.usage(since_ms).map_err(say)?;
                 Ok(json!(report))
@@ -1334,6 +1306,10 @@ impl Session {
                 Ok(Value::Null)
             }
             What::Moved { .. } => Ok(Value::Null),
+            What::Pr { pr } => {
+                desk.take_prs(&pr).await.map_err(say)?;
+                Ok(Value::Null)
+            }
             What::Start { start, from } => pin!(desk.start(*start, from, order.device)).await,
             What::Thread { thread, command } => desk.thread(thread, command, order.device).await,
             What::Worker { command } => desk.own_command(command).await,

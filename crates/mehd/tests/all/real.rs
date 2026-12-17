@@ -1,9 +1,10 @@
 use crate::host::Meh;
+use meh_link::api::Hidden;
 use meh_proto::{
     content::Block,
     event::{Event, EventKind, ModelChoice, PrState, StepKind, TurnEnd},
     id::{ProfileId, ProjectId, ThreadId},
-    pr::PrDetail,
+    pr::{PrDetail, PrId},
     profile::{Harness, Model},
 };
 use mehd::{
@@ -12,7 +13,10 @@ use mehd::{
         agents::{Agents, Programs},
     },
     door::Door,
-    github,
+    gateway::{
+        github::{GitHub, Places},
+        kept::Source,
+    },
     install::Installer,
     store::Store,
     worker::{NewThread, Update, Worker},
@@ -307,28 +311,33 @@ fn names(pr: &PrDetail) -> Vec<String> {
     names
 }
 
-fn checkout(repo: &str) -> PathBuf {
-    let folder = std::env::temp_dir().join(format!("meh-real-{}", ThreadId::made_at(1)));
-    std::fs::create_dir_all(&folder).unwrap();
-    let remote = format!("https://github.com/{repo}.git");
-    for args in [&["init", "-q"][..], &["remote", "add", "origin", &remote]] {
-        let git = Command::new("git").args(args).current_dir(&folder).status();
-        assert!(git.unwrap().success());
-    }
-    folder
+fn github_as_gh() -> GitHub {
+    let output = Command::new("gh").args(["auth", "token"]).output().unwrap();
+    assert!(output.status.success(), "not signed in");
+    let token = String::from_utf8(output.stdout).unwrap().trim().to_owned();
+    let github = GitHub::new(Places::usual());
+    github.use_token(Some(Hidden(token)));
+    github
+}
+
+async fn read(repo: &str, numbers: &[u64]) -> Vec<PrDetail> {
+    let ids = numbers.iter().map(|number| PrId::new(repo, *number));
+    let ids: Vec<_> = ids.collect::<Result<_, _>>().unwrap();
+    let github = github_as_gh();
+    let peeked = github.peek(&ids).await.unwrap();
+    assert!(peeked.values().all(Result::is_ok) && peeked.len() == ids.len());
+    let read = github.read(&ids).await.unwrap();
+    read.into_values().map(Result::unwrap).collect()
 }
 
 #[tokio::test]
 #[ignore = "reads from GitHub"]
 async fn github() {
-    github::signed_in().await.unwrap();
-    assert!(!github::who().await.unwrap().is_empty());
-    let folder = checkout("cli/cli");
     let mut all: Vec<_> = ["open", "merged", "closed"].map(listed).concat();
     all.sort_by_key(|pr| pr["number"].as_u64());
     all.dedup_by_key(|pr| pr["number"].as_u64());
     let numbers: Vec<_> = all.iter().filter_map(|pr| pr["number"].as_u64()).collect();
-    let read = github::read(&folder, &numbers).await.unwrap();
+    let read = read("cli/cli", &numbers).await;
     assert_eq!(read.len(), all.len());
     for pr in &all {
         let number = pr["number"].as_u64().unwrap();
@@ -359,8 +368,6 @@ async fn github() {
     }
     assert!(read.iter().any(|pr| !pr.checks.is_empty()));
     assert!(read.iter().any(|pr| !pr.reviews.is_empty()));
-    println!("  {:?}", github::merge_method(&folder).await.unwrap());
-    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 #[tokio::test]
@@ -383,12 +390,10 @@ async fn github_many_checks() {
     let (number, total) = (most["number"].as_u64().unwrap(), total(most).unwrap());
     assert!(total > 100, "none has that many just now");
 
-    let folder = checkout("pytorch/pytorch");
-    let read = github::read(&folder, &[number]).await.unwrap();
+    let read = read("pytorch/pytorch", &[number]).await;
     println!(
         "  {number}: {} checks in {total} runs",
         read[0].checks.len()
     );
     assert_eq!(names(&read[0]), checks("pytorch/pytorch", number));
-    std::fs::remove_dir_all(&folder).unwrap();
 }

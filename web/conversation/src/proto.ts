@@ -75,6 +75,7 @@ export interface PrCard {
   title: string;
   state: PullRequest["state"];
   size: { files: number; added: number; removed: number } | null;
+  trouble?: string | null;
 }
 
 export type CutOff = "meh" | "agent" | "unknown";

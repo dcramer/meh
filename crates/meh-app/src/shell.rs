@@ -33,6 +33,7 @@ use meh_proto::{
     content::{Block, Data},
     event::EventKind,
     id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, ThreadId},
+    pr::PrId,
     profile::Model,
 };
 use serde_json::json;
@@ -488,7 +489,9 @@ impl Shell {
             return None;
         };
         let index = &self.hub.read(cx).index;
-        let card = index.threads.get(&thread)?.pr.clone();
+        let pr = index.threads.get(&thread)?.summary.pr.as_ref();
+        let id = pr.and_then(|pr| PrId::of_url(&pr.url));
+        let card = id.and_then(|id| index.prs.get(&id).cloned());
         Some(ThreadsPr { thread, card })
     }
 

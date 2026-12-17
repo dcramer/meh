@@ -2,6 +2,7 @@ pub mod add_device;
 mod bring;
 mod clones;
 pub mod first_run;
+mod github;
 mod handoff;
 mod installer;
 mod profile;
@@ -15,9 +16,7 @@ use crate::{
     names::{self, Named as _},
     shell::{At, Shell},
     terminal::Terminal,
-    ui::{
-        self, Ring as _, Weight, busy, done, failed, mono, sentence, text, trouble_line, working,
-    },
+    ui::{self, Ring as _, Weight, busy, failed, mono, sentence, trouble_line, working},
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -46,7 +45,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use {
     add_device::NewDevice,
     bring::Bring,
-    handoff::{Handoff, Site},
+    github::{SigningIn, Went},
     profile::Adding,
     reach::{Reaching, SwitchTo},
 };
@@ -82,10 +81,7 @@ pub enum Step {
     },
     Profile(Adding),
     Connector,
-    GitHub {
-        worker: DeviceId,
-        handoff: Option<Handoff>,
-    },
+    GitHub(SigningIn),
 }
 
 #[derive(Default)]
@@ -140,6 +136,7 @@ pub struct Setup {
 pub enum Moved {
     No,
     Done,
+    SignedIn,
     Connected(DeviceId),
     AskAccounts(DeviceId),
     Installed,
@@ -265,7 +262,7 @@ impl Setup {
     pub fn worker(&self) -> Option<DeviceId> {
         match &self.step {
             Step::Profile(adding) => adding.signing_in_on(),
-            Step::GitHub { worker, .. } | Step::Joined { worker, .. } => Some(*worker),
+            Step::Joined { worker, .. } => Some(*worker),
             _ => None,
         }
     }
@@ -324,6 +321,14 @@ impl Setup {
                 }
                 Status::Connecting | Status::TooOld => Moved::No,
             },
+            Step::GitHub(signing_in) => match signing_in.github_changed(&hub.index.github) {
+                Went::On => Moved::No,
+                Went::Well => Moved::SignedIn,
+                Went::Wrong(why) => {
+                    self.trouble = Some(why);
+                    Moved::No
+                }
+            },
             Step::Profile(adding) if adding.has_its_agent(hub) => Moved::Installed,
             Step::Computer(new) => new
                 .has_joined(&hub.index.workers)
@@ -361,6 +366,7 @@ impl Shell {
                 self.say_it_shares_anyway(cx);
                 self.close_setup(window, cx);
             }
+            Moved::SignedIn => self.close_setup(window, cx),
             Moved::Connected(gateway) => {
                 self.say_it_shares_anyway(cx);
                 self.settling = Some(Settling {
@@ -472,7 +478,6 @@ impl Shell {
         let there = self
             .new_agents(worker)
             .and_then(|agents| agents.asked.clone());
-        self.ask_who_on_github(&link, worker, window, cx);
         let asked = link.ask_worker::<Vec<FoundAccount>>(worker, WorkerCommand::FindAccounts);
         self.ask_either(asked, window, cx, move |shell, accounts, window, cx| {
             let accounts = accounts.unwrap_or_else(|error| {
@@ -659,10 +664,9 @@ impl Shell {
             }
             Step::Profile(_) => self.profile_next(window, cx),
             Step::Connector => self.connector_next(&typed, window, cx),
-            Step::GitHub { worker, handoff } => {
-                if handoff.is_none() && setup.trouble.is_some() {
-                    let worker = *worker;
-                    self.sign_in_to_github(worker, window, cx);
+            Step::GitHub(_) => {
+                if setup.trouble.is_some() {
+                    self.sign_in_to_github(window, cx);
                 }
             }
         }
@@ -995,63 +999,6 @@ impl Shell {
         .detach();
     }
 
-    pub fn sign_in_to_github(
-        &mut self,
-        worker: DeviceId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.setup = Some(Setup::new(
-            Step::GitHub {
-                worker,
-                handoff: None,
-            },
-            "",
-            window,
-            cx,
-        ));
-        self.hand_off(
-            Site::GitHub,
-            worker,
-            window,
-            cx,
-            |shell, handoff, cx| match (handoff, &mut shell.setup) {
-                (
-                    Ok(now),
-                    Some(Setup {
-                        step: Step::GitHub { handoff, .. },
-                        ..
-                    }),
-                ) => *handoff = Some(now),
-                (Ok(now), _) => now.close(cx),
-                (Err(error), _) => shell.setup_failed(error, cx),
-            },
-            move |shell, complaint, window, cx| {
-                let is_early = shell.handoff().is_some_and(|handoff| !handoff.has_page());
-                let early =
-                    is_early.then(|| "gh stopped before it gave a page to sign in on".to_owned());
-                match complaint.or(early) {
-                    Some(complaint) => {
-                        if let Some(Setup {
-                            step: Step::GitHub { handoff, .. },
-                            ..
-                        }) = &mut shell.setup
-                        {
-                            *handoff = None;
-                        }
-                        shell.setup_failed(complaint, cx);
-                    }
-                    None => {
-                        shell.close_setup(window, cx);
-                        if let Some(link) = shell.link(cx) {
-                            shell.ask_who_on_github(&link, worker, window, cx);
-                        }
-                    }
-                }
-            },
-        );
-    }
-
     pub fn render_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let Some(setup) = &self.setup else {
@@ -1118,7 +1065,7 @@ impl Shell {
             Step::Connector => self.render_add_connector(setup, cx),
             Step::Computer(_) => self.render_add_device(cx),
             Step::Joined { worker, agents } => self.render_joined(*worker, agents, cx),
-            Step::GitHub { worker, handoff } => self.render_github(*worker, handoff.as_ref(), cx),
+            Step::GitHub(signing_in) => self.render_github(signing_in, cx),
             Step::Bring(_) => self.render_bring(cx),
             Step::Clones { worker, folders } => self.render_clones(*worker, folders.as_ref(), cx),
             _ => self.render_add_profile(cx),
@@ -1233,13 +1180,6 @@ impl Shell {
             .iter()
             .map(|problem| failed(problem.clone(), cx))
             .collect();
-        let github = self.fields.github.get(&worker);
-        if let Some(Ok(who)) = github {
-            lines.push(done(
-                format!("GitHub is already signed in here, as {who}"),
-                cx,
-            ));
-        }
         if info.installing.is_none() && info.agents.is_empty() {
             if info.problems.is_empty() {
                 lines.push(busy("Looking for the agents you use", cx));
@@ -1266,10 +1206,6 @@ impl Shell {
                 .children(rows)
                 .into_any_element(),
         );
-        if matches!(github, Some(Err(_))) {
-            let words = "GitHub asks to sign in the first time you use it.";
-            lines.push(text(words, cx).into_any_element());
-        }
         lines
     }
 
@@ -1317,23 +1253,6 @@ impl Shell {
             Some((_, profile)) => format!("{} works here, through your gateway.", profile.name),
             None => "Nobody's signed in here. It asks the first time you use it.".into(),
         }
-    }
-
-    fn render_github(
-        &self,
-        worker: DeviceId,
-        handoff: Option<&Handoff>,
-        cx: &mut Context<Self>,
-    ) -> (String, Vec<AnyElement>) {
-        let name = self.hub.read(cx).device_name(worker);
-        let failed = self.setup.as_ref().is_some_and(|s| s.trouble.is_some());
-        let content = if handoff.is_none() && failed {
-            let again = self.next_button("Try again", true, cx);
-            vec![self.foot(None, vec![again], cx)]
-        } else {
-            self.render_handoff(handoff, cx)
-        };
-        (format!("Sign in to GitHub on {name}"), content)
     }
 
     pub fn command_box(&self, command: String, cx: &mut Context<Self>) -> AnyElement {

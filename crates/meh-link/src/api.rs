@@ -14,7 +14,8 @@ use meh_proto::{
         BlobId, ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId,
         WaitId,
     },
-    pr::PrCard,
+    known::Known,
+    pr::{NewPr, PrCard, PrChange, PrDetail, PrId},
     profile::{Account, Harness, Model},
     quota::Reading,
     thread::Summary,
@@ -154,6 +155,31 @@ pub struct Index {
     pub apps: BTreeMap<DeviceId, AppInfo>,
     #[serde(default)]
     pub loads: BTreeMap<DeviceId, Load>,
+    #[serde(default)]
+    pub prs: BTreeMap<PrId, PrCard>,
+    #[serde(default)]
+    pub github: GitHub,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GitHub {
+    pub who: Option<String>,
+    pub is_over: bool,
+    pub trouble: Option<String>,
+}
+
+impl GitHub {
+    pub fn is_signed_in(&self) -> bool {
+        self.who.is_some() && !self.is_over
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitHubStarted {
+    pub page: String,
+    pub code: String,
+    pub ends_ms: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -187,8 +213,6 @@ pub struct Listed {
     pub worker: DeviceId,
     pub project: ProjectId,
     pub summary: Summary,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pr: Option<PrCard>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -321,6 +345,14 @@ pub enum News {
     },
     SignIns {
         sign_ins: BTreeMap<ConnectorId, ConnectorSignIn>,
+    },
+    Pr {
+        pr: PrId,
+        card: Option<Box<PrCard>>,
+    },
+    #[serde(rename = "github")]
+    GitHub {
+        github: GitHub,
     },
     Alert {
         thread: ThreadId,
@@ -460,8 +492,6 @@ pub enum WorkerCommand {
         project: String,
         location: String,
     },
-    SignInToGitHub,
-    WhoOnGitHub,
     Usage {
         since_ms: u64,
     },
@@ -556,7 +586,6 @@ impl WorkerCommand {
             Self::UseAgent { harness, on: false } => format!("removed {}", harness.name()),
             Self::Update => "started a newer version of meh".into(),
             Self::TakeBuild { build } => format!("sent meh {}", name(&build.version)),
-            Self::SignInToGitHub => "started signing in to GitHub".into(),
             Self::Terminal {
                 terminal,
                 action: TerminalAction::Type { .. },
@@ -574,7 +603,6 @@ impl WorkerCommand {
             | Self::FindAccounts
             | Self::FindServers
             | Self::Models { .. }
-            | Self::WhoOnGitHub
             | Self::DebugReport
             | Self::LookForUpdate
             | Self::TakePart { .. }
@@ -682,6 +710,9 @@ pub enum What {
     Moved {
         to: Box<Moved>,
     },
+    Pr {
+        pr: Box<Known<PrDetail>>,
+    },
     Start {
         start: Box<StartThread>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -753,6 +784,19 @@ pub enum Ask {
     Finished {
         finished: Finished,
     },
+    Pr {
+        pr: PrId,
+        at_most_ms: u64,
+    },
+    OpenPr {
+        new: Box<NewPr>,
+    },
+    ChangePr {
+        pr: PrId,
+        change: PrChange,
+    },
+    #[serde(rename = "github_token")]
+    GitHubToken,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -784,8 +828,6 @@ pub enum Report {
         info: WorkerInfo,
         threads: BTreeMap<ThreadId, (ProjectId, Summary)>,
         #[serde(default)]
-        prs: BTreeMap<ThreadId, PrCard>,
-        #[serde(default)]
         projects: BTreeMap<ProjectId, KnownProject>,
         #[serde(default)]
         profiles: BTreeMap<ProfileId, Profile>,
@@ -804,8 +846,6 @@ pub enum Report {
         thread: ThreadId,
         project: ProjectId,
         summary: Box<Summary>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pr: Option<Box<PrCard>>,
     },
     ThreadGone {
         thread: ThreadId,

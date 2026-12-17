@@ -90,6 +90,11 @@ pub fn apply(index: &mut Index, news: News) {
         News::App { app, info } => drop(index.apps.insert(app, info)),
         News::Quota { profile, readings } => drop(index.quotas.insert(profile, readings)),
         News::SignIns { sign_ins } => index.sign_ins = sign_ins,
+        News::Pr { pr, card } => match card {
+            Some(card) => drop(index.prs.insert(pr, *card)),
+            None => drop(index.prs.remove(&pr)),
+        },
+        News::GitHub { github } => index.github = github,
         News::Alert { .. } | News::Moved { .. } => {}
     }
 }

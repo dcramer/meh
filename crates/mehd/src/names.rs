@@ -194,7 +194,6 @@ pub mod tests {
                 worker: DeviceId::made_at(1),
                 project: ProjectId::made_at(1),
                 summary: Summary::start(&event).unwrap(),
-                pr: None,
             },
         }
     }

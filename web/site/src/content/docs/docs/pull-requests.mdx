@@ -21,10 +21,31 @@ A thread has at most one open pull request. meh watches the one it opened, not o
   ]}
 />
 
-The worker asks, so GitHub never has to reach your devices.
+## Signing in
+
+On your gateway's page in **Settings > Devices**, choose **Sign in** beside GitHub and enter the code on the page that
+opens. Once is enough for all your devices, and they don't need GitHub's `gh`.
+
+meh can then reach every repository you can. An organization may have to approve it first.
+
+## How it keeps up
+
+The [gateway](/docs/gateway/#one-copy-for-everyone) asks GitHub and keeps the answer for everyone, so GitHub never has to
+reach your devices.
+
+| A pull request | Is looked at |
+| --- | --- |
+| **That's open** | Every minute |
+| **An agent waits for** | Every 30 seconds |
+| **Of an archived thread** | Every hour |
+| **That's merged or closed** | No more |
+
+GitHub limits how much you can ask in an hour. When less than a fifth is left, the gateway looks every 5 minutes. When
+nothing is, it waits until there's more. Your own `gh` counts towards the same limit.
 
 Under the agent's newest answer that has it, a card shows the pull request's title, its size, and whether it's a
-draft, open, merged or closed. It keeps up by itself. Click it to open the pull request on GitHub.
+draft, open, merged or closed. If meh can't reach
+it, hold the mouse over the card to see why. Click it to open the pull request on GitHub.
 
 ## What wakes the agent
 
@@ -59,5 +80,9 @@ you archive it.
   when it looks. See [If an agent is tricked](/docs/security/#if-an-agent-is-tricked).
 - **The main branch isn't locked.** An agent is told when it may push there, but nothing stops it. For a lock,
   protect the branch on GitHub.
-- **meh has no GitHub access of its own.** It uses `gh` on the thread's worker. Sign in once per worker, on its
-  page in **Settings > Devices**.
+- **Only the gateway has your GitHub sign-in.** GitHub gives it a token that lasts 8 hours, and it gets new ones. It
+  lends a worker that token for each push, clone or fetch. The worker doesn't save it, but a
+  [tricked agent](/docs/security/#if-an-agent-is-tricked) there could catch it in that moment.
+- **Enter only a code you just asked for.** Somebody else's code would sign them in as you.
+- **Signing out** makes the gateway forget it. To end meh's access too, revoke it
+  [on GitHub](https://github.com/settings/applications).

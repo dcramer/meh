@@ -1,11 +1,12 @@
 use super::{Context, Panel, show};
 use crate::words::say;
-use crate::{adapter::Reply, github, worktree};
+use crate::{adapter::Reply, worktree};
 use meh_link::shared::Archiving;
 use meh_proto::{
     content::Block,
     event::{Checks, PrState},
-    pr::{CheckState, Comment, Mergeable, PrDetail, Verdict},
+    known::Known,
+    pr::{CheckState, Comment, Mergeable, PrChange, PrDetail, Verdict},
     ui::{Button, Icon, Row, Shown, View},
 };
 use serde::Deserialize;
@@ -85,25 +86,19 @@ async fn perform(context: &Context<'_>, action: Action) -> Result<String, String
             "Asked for a pull request".to_owned()
         }
         Action::Ready => {
-            let (folder, number) = desk.pr_place(thread)?;
-            github::mark_ready(&folder, number).await.map_err(say)?;
-            desk.refresh_pr(thread, number).await?;
+            desk.change_pr(thread, PrChange::Ready).await?;
             "Marked ready for review".to_owned()
         }
         Action::Approve => {
-            let (folder, number) = desk.pr_place(thread)?;
-            github::approve(&folder, number).await.map_err(say)?;
-            desk.refresh_pr(thread, number).await?;
-            format!("Approved #{number}")
+            let pr = desk.change_pr(thread, PrChange::Approve).await?;
+            format!("Approved #{}", pr.number)
         }
         Action::Merge => {
-            desk.merge_pr(thread).await?;
+            desk.change_pr(thread, PrChange::Merge).await?;
             "Merged".to_owned()
         }
         Action::Reply { text } => {
-            let (folder, number) = desk.pr_place(thread)?;
-            github::comment(&folder, number, &text).await.map_err(say)?;
-            desk.refresh_pr(thread, number).await?;
+            desk.change_pr(thread, PrChange::Comment { text }).await?;
             "Commented".to_owned()
         }
         Action::Fix { comment } => {
@@ -197,15 +192,11 @@ async fn overview(context: &Context<'_>) -> Result<View, String> {
     let rows: Vec<_> = rows.collect();
     let mut children = vec![];
     match desk.read_pr(thread).await {
-        Ok(Some(pr)) => {
-            let merge = match pr.state {
-                PrState::Open => desk
-                    .merge_method(thread)
-                    .await
-                    .ok()
-                    .map(|method| method.label()),
-                _ => None,
-            };
+        Ok(Some(Known {
+            is: pr, trouble, ..
+        })) => {
+            let is_ready = pr.state == PrState::Open;
+            let merge = is_ready.then(|| pr.merges_by.label());
             let summary = desk.worker().summary(thread).map_err(say)?;
             let stays = summary.pinned || summary.restored || summary.archived.is_some();
             let never = Archiving {
@@ -214,6 +205,7 @@ async fn overview(context: &Context<'_>) -> Result<View, String> {
                 empty_after_ms: None,
             };
             let times = if stays { never } else { Archiving::default() };
+            children.extend(trouble.map(|text| View::Quiet { text }));
             children.extend(pull_request(&pr, merge, &times));
         }
         Ok(None) if !rows.is_empty() => {
@@ -410,7 +402,7 @@ fn pull_request(pr: &PrDetail, merge: Option<&str>, rules: &Archiving) -> Vec<Vi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::pr::Check;
+    use meh_proto::pr::{Check, MergeMethod};
 
     #[test]
     fn it_says_when_a_merged_thread_goes() {
@@ -429,6 +421,7 @@ mod tests {
     #[test]
     fn it_offers_only_what_github_would_do() {
         let mut pr = PrDetail {
+            node: String::new(),
             number: 1,
             url: "https://github.com/acme/api/pull/1".into(),
             title: "Fix".into(),
@@ -446,6 +439,7 @@ mod tests {
             size: None,
             yours: false,
             head: String::new(),
+            merges_by: MergeMethod::Merge,
         };
         let shown = |pr: &PrDetail, merge| {
             let views = pull_request(pr, merge, &Archiving::default());
