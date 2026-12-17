@@ -278,7 +278,7 @@ test("messages the agent hasn't taken wait in the tray, and can be changed there
   await tab.run(`${button("Edit")}.click(); document.activeElement.value = "Make it work on a phone, too."`);
   await tab.key("Enter");
   await tab.run(`[...document.querySelectorAll("button")].filter((b) => b.textContent === "Remove")[1].click(); ${button("Stop and send")}.click()`);
-  const made = (await calls(tab)).map(({ token: _t, thread: _h, ...call }) => call);
+  const made = (await calls(tab)).filter((call) => call.call !== "closable").map(({ token: _t, thread: _h, ...call }) => call);
   assert.deepEqual(made, [
     { call: "editMessage", message: "q1", text: "Make it work on a phone, too." },
     { call: "removeMessage", message: "q2" },
@@ -294,6 +294,36 @@ test("messages the agent hasn't taken wait in the tray, and can be changed there
   assert.match(await tab.run("return document.querySelector('.log').innerText"), /^(?![^]*while it worked)[^]*Make it work on a phone, too\.[^]*It should look like this\./);
 });
 
+test("Esc cancels an edit and a warning, and leaves the agent alone", async () => {
+  const { tab } = await host.open("queue");
+  const heard = async (tab_: typeof tab) => (await calls(tab_)).flatMap<string | boolean>((call) => (call.call === "closable" ? [call.on] : call.call === "key" ? [call.key] : []));
+  await tab.run(`${button("Edit")}.click(); document.activeElement.value = "Never mind"; document.activeElement.blur()`);
+  assert.deepEqual(await heard(tab), [true]);
+  await tab.key("Escape");
+  assert.equal(await tab.run("return document.querySelectorAll('.tray textarea').length"), 0);
+  assert.deepEqual(await heard(tab), [true, false]);
+
+  const asked = (await host.open("question")).tab;
+  await asked.run("meh.reply('my password is hunter2hunter2')");
+  assert.equal(await asked.run("return document.querySelector('.warning').hidden"), false);
+  await asked.key("Escape");
+  assert.equal(await asked.run("return document.querySelector('.warning').hidden"), true);
+  assert.deepEqual(await heard(asked), [true, false]);
+  assert.ok(!(await calls(asked)).some((call) => call.call === "answer"));
+});
+
+test("a stopped turn goes on when you ask it to, and asks once", async () => {
+  const { tab, scene } = await host.open("running");
+  const tell = teller(tab, scene);
+  const resume = "[...document.querySelectorAll('.log button')].find((b) => b.textContent === 'Resume')";
+  assert.equal(await tab.run(`return ${resume} === undefined`), true);
+  await tell({ kind: "turn_finished", outcome: "interrupted", usage: scene.summary.usage });
+  await tab.run(`${resume}.click(); ${resume}.click()`);
+  assert.deepEqual((await calls(tab)).filter((call) => call.call === "resume").length, 1);
+  await tell({ kind: "user_message", id: "on", content: [{ type: "text", text: "Carry on where you left off." }], device: "phone", queued: false });
+  assert.equal(await tab.run(`return ${resume} === undefined`), true);
+});
+
 test("the end of the conversation clears the tray, however tall it gets", async () => {
   const { tab } = await host.open("queue");
   const clear = () => tab.run<number>("return document.querySelector('.tray').getBoundingClientRect().top - document.querySelector('.turn:last-child').lastElementChild.getBoundingClientRect().bottom");
@@ -307,8 +337,10 @@ test("what you were writing isn't lost when the agent takes the message first", 
   await tab.run(`${button("Edit")}.click(); document.activeElement.value = "Half a thought"`);
   await teller(tab, scene)({ kind: "delivered", messages: ["q1", "q2", "q3"] });
   assert.match(await tab.run("return document.querySelector('.tray').innerText"), /The agent took this before you saved it\./);
+  await tab.run("meh.dismiss(); document.querySelector('.tray textarea').focus()");
+  await tab.key("Escape");
   await tab.run(`${button("Copy and close")}.click()`);
-  assert.deepEqual((await calls(tab)).map((call) => call.call === "copy" && call.text), ["Half a thought"]);
+  assert.deepEqual((await calls(tab)).flatMap<string | boolean>((call) => (call.call === "copy" ? [call.text] : call.call === "closable" ? [call.on] : [])), [true, false, "Half a thought"]);
   assert.equal(await tab.run("return document.querySelector('.tray').hidden"), true);
 });
 

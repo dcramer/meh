@@ -14,12 +14,27 @@ export class Tray {
   #list = el("ul");
   #head: HTMLElement;
   #now: HTMLButtonElement;
+  #changed: () => void;
 
-  constructor(send: Send) {
+  constructor(send: Send, changed: () => void) {
     this.#send = send;
+    this.#changed = changed;
     this.#now = el("button", { class: "link", onclick: () => this.#stop() }, "Stop and send");
     this.#head = el("div", { class: "tray-head" }, this.#title);
     this.el = el("section", { class: "tray", label: "Waiting to be sent", hidden: true }, this.#head, this.#list);
+  }
+
+  get isEditing(): boolean {
+    return this.#edited !== undefined;
+  }
+
+  cancelEdit() {
+    this.#edited?.cancel();
+  }
+
+  get #edited(): TrayRow | undefined {
+    const rows = [...this.#rows.values()].filter((row) => row.isEditing);
+    return rows.find((row) => row.el.contains(document.activeElement)) ?? rows.at(-1);
   }
 
   update(queue: readonly Queued[], agent: string, running: boolean, paused: boolean) {
@@ -38,7 +53,7 @@ export class Tray {
           this.#rows.delete(id);
           this.el.hidden = this.#rows.size === 0;
         };
-        row = new TrayRow(message, this.#send, gone);
+        row = new TrayRow(message, this.#send, gone, this.#changed);
         this.#rows.set(id, row);
         this.#list.append(row.el);
       }
@@ -73,6 +88,7 @@ class TrayRow {
   #id: Id;
   #send: Send;
   #gone: () => void;
+  #changed: () => void;
   #words = el("span");
   #with = el("span", { class: "with" });
   #from: HTMLElement;
@@ -85,10 +101,11 @@ class TrayRow {
   #field: HTMLTextAreaElement | null = null;
   #again: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(message: Queued, send: Send, gone: () => void) {
+  constructor(message: Queued, send: Send, gone: () => void, changed: () => void) {
     this.#id = message.id;
     this.#send = send;
     this.#gone = gone;
+    this.#changed = changed;
     this.#plain = message.from === "you";
     this.#edit = el("button", { class: "link", onclick: () => this.#change() }, "Edit");
     this.#remove = el("button", { class: "link", onclick: () => {
@@ -119,11 +136,20 @@ class TrayRow {
     patch(this.#words, this.#plain ? [text] : drawSaid(text, this.#send));
   }
 
+  get isEditing(): boolean {
+    return this.#field !== null && !this.el.classList.contains("late");
+  }
+
+  cancel() {
+    this.#done(null);
+  }
+
   taken(): boolean {
     if (!this.#field) return false;
     const field = this.#field;
     if (this.el.classList.contains("late")) return true;
     this.el.classList.add("late");
+    this.#changed();
     const copy = el("button", { class: "button", onclick: () => {
       this.#send({ call: "copy", text: field.value });
       this.#gone();
@@ -159,7 +185,7 @@ class TrayRow {
     field.addEventListener("input", fit);
     field.addEventListener("keydown", (event) => {
       if (event.isComposing) return;
-      if (event.key === "Escape") this.#done(null);
+      if (event.key === "Escape") this.cancel();
       else if (event.key === "Enter" && !event.shiftKey) this.#done(field.value);
       else return;
       event.preventDefault();
@@ -172,6 +198,7 @@ class TrayRow {
     fit();
     field.focus();
     field.setSelectionRange(field.value.length, field.value.length);
+    this.#changed();
   }
 
   #done(text: string | null) {
@@ -180,6 +207,7 @@ class TrayRow {
     this.el.lastElementChild!.remove();
     this.#line.hidden = false;
     this.#edit.focus();
+    this.#changed();
     if (text === null || text === this.#text) return;
     this.#send({ call: "editMessage", message: this.#id, text });
     this.#say(text);

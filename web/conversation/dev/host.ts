@@ -76,6 +76,10 @@ function received(message: Posted) {
       scene.summary.auto_resume = false;
       push({ kind: "paused", window: "", until_ms: scene.summary.paused_until_ms, auto_resume: false, tries_again: scene.summary.tries_again });
       break;
+    case "resume":
+      push({ kind: "user_message", id: `resume ${scene.events.length}`, content: [{ type: "text", text: "Carry on where you left off." }], device: Object.keys(names.devices)[1], queued: false });
+      push({ kind: "turn_started" });
+      break;
     case "signIn":
       delete scene.summary.sign_in;
       push({ kind: "resumed" });
