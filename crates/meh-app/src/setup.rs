@@ -966,7 +966,7 @@ impl Shell {
             let _ = shell.update_in(cx, |shell, window, cx| match done {
                 Ok(()) => {
                     shell.setup = None;
-                    shell.go(At::New(project), window, cx);
+                    shell.go(At::New(Some(project)), window, cx);
                 }
                 Err(error) => {
                     shell.setup_failed(error, cx);

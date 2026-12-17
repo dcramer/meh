@@ -72,6 +72,7 @@
 | Colours, type, voice, drawings and logo | `DESIGN.md` |
 | The first design, a record | `docs/design.md` |
 | Installers and updates, before changing either | `docs/installers.md` |
+| The iPhone app: its design, and how agents build and check it | `docs/ios.md` |
 | Animation and tone | `docs/motion.md` |
 | Traces and logs | `docs/telemetry.md` |
 | API | `web/site/src/content/docs/docs/api.mdx` |

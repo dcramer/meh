@@ -7,6 +7,7 @@ mod store;
 pub use store::{Audited, StoreError};
 
 use crate::{
+    aside::Aside,
     now_ms,
     secrets::{Secrets, chatgpt_name, is_chatgpt, key_name, key_of, project_secrets, secret_name},
     worker::Worker,
@@ -37,7 +38,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, OnceLock},
+    sync::{Arc, MutexGuard, OnceLock},
     time::{Duration, Instant},
 };
 use store::Store;
@@ -96,7 +97,7 @@ struct Inner {
     folder: PathBuf,
     name: String,
     certificate: GatewayCertificate,
-    core: Mutex<Core>,
+    core: Aside<Core>,
     worker: OnceLock<Worker>,
     openai: chatgpt::OpenAi,
     sign_ins: sign_in::SignIns,
@@ -356,7 +357,7 @@ impl Gateway {
             folder: dir.to_owned(),
             name,
             certificate,
-            core: Mutex::new(core),
+            core: Aside::new(core),
             worker: OnceLock::new(),
             openai: chatgpt::OpenAi::new(openai),
             sign_ins: sign_in::SignIns::default(),
@@ -370,7 +371,7 @@ impl Gateway {
     }
 
     fn core(&self) -> MutexGuard<'_, Core> {
-        self.0.core.lock().unwrap()
+        self.0.core.lock()
     }
 
     pub fn id(&self) -> DeviceId {
@@ -1504,12 +1505,9 @@ impl Gateway {
                     .get(id)
                     .is_some_and(|s| s.receiver_count() > 0)
         };
-        let app = core
-            .used
-            .iter()
-            .filter(|(id, _)| open(id))
-            .max_by_key(|(_, at)| **at);
-        if let Some((app, _)) = app {
+        let connected = core.sessions.keys().filter(|id| open(id));
+        let app = connected.max_by_key(|id| core.used.get(id));
+        if let Some(app) = app {
             let _ = self
                 .0
                 .news
@@ -1974,4 +1972,37 @@ fn another_name(state: &State, device: &Introduction) -> Option<String> {
     taken(&device.name)
         .then(|| names.find(|name| !taken(name)))
         .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::aside::tests::goes_on_while_locked;
+    use meh_proto::profile::{Account, Harness};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_slow_database_holds_up_nothing_else() {
+        let folder = std::env::temp_dir().join(format!("meh-slow-{:x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (own, key) = (DeviceId::made_at(1), DeviceKey::generate());
+        let gateway = Gateway::open(&folder, own, key, "atlas").unwrap();
+        let adds = |at| {
+            let gateway = gateway.clone();
+            async move {
+                let account = Account::Subscription {
+                    email: None,
+                    plan: None,
+                };
+                let profile = Op::Profile {
+                    id: ProfileId::made_at(at),
+                    harness: Harness::Codex,
+                    account,
+                };
+                gateway.set(profile).unwrap();
+            }
+        };
+        goes_on_while_locked(&folder.join("gateway.db"), vec![adds(1), adds(2)]).await;
+        assert_eq!(gateway.index().state.profiles.len(), 2);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 }

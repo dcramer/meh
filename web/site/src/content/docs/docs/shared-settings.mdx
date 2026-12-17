@@ -22,9 +22,11 @@ both. For the same setting, the newest wins.
 | backend, from the laptop | 10:02 | |
 | server, from the desktop | 10:05 | **Wins,** even if it arrives first |
 
-Clocks don't have to agree for that. A client dates its change after the newest one it has seen, and the gateway
-refuses one from more than 5 minutes ahead.
+A client dates its change after the newest one it has seen, so you always win over what's on your screen. Only when
+two devices change the same thing at once does the clock that's ahead win. The gateway refuses a change from more than
+5 minutes ahead.
 
 ## Who can change them
 
-Any paired device. Each change is signed, so `meh audit` can say which one it was. Agents have no tool for it.
+Any client, and `meh audit` says which one it was. A worker can change most of them too, but not connectors, groups or
+what's reported to us. Agents have no tool for it.

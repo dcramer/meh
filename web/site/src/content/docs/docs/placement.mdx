@@ -17,17 +17,18 @@ import Status from "../../../drawings/Status.astro";
 3. **Online.**
 4. **Signed in** to the profile's account.
 
-Of those left, one with a checkout goes first, then the least busy. If none are left, you're told why.
+Of those left, one with a checkout goes first, then the least busy. So a project stays where it was first cloned
+until you ask for somewhere else. If none are left, you're told why.
 
 ## Tags
 
 A tag is one word for what a device is. meh adds `linux` or `mac`, `x86-64` or `arm64`, `windows` for WSL, and
-`gpu`. Add your own on the device's page, such as `fast`.
+`gpu` for one from NVIDIA or AMD. Add your own on the device's page, such as `fast`.
 
 ## A device that runs no threads
 
-Turn off **Run threads** on its page. What's running there finishes, and nothing new starts. It can still be
-your gateway.
+Turn off **Run threads** on its page. No thread starts there, and the ones it has take no messages. They can still
+carry on by themselves, such as when a check fails, until you archive them. It can still be your gateway.
 
 ## Moving a thread
 

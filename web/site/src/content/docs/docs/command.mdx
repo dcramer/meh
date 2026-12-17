@@ -46,12 +46,12 @@ win-01 has been offline since 11:40.  meh doctor win-01
 | `meh connector` | Your connectors. You add those in the app, because they decide what leaves your devices |
 
 `meh thread start` takes `--project`, `--profile`, `--model`, `--effort`, `--title` and `--on`: a
-device, a tag such as `gpu`, or `anywhere`. For a long prompt, use `-` and standard input.
+device, a tag such as `gpu`, or `anywhere`. Without `--on`, it's this device if it can, and otherwise anywhere. For a long prompt, use `-` and standard input.
 
 ### Names
 
-A thread goes by its branch, with or without `meh/` in front: `fix-the-race`. Its pull request,
-`#482`, and the start of its ID work too. If a name could mean several, meh lists them.
+A thread goes by its branch, with or without `meh/` in front: `fix-the-race`. Its pull request's number,
+`482`, and the start of its ID work too. If a name could mean several, meh lists them.
 
 ## Running a device
 
@@ -99,7 +99,7 @@ projects and devices:
 
 ## In a script
 
-- `--json` works on every command. `meh thread follow` and `meh logs` print one object per line.
+- `--json` gives you JSON, and errors as JSON on stderr. `meh thread follow` and `meh logs` print one object per line.
 - Without `--json`, columns are split by tabs when they don't go to a terminal.
 - Nothing asks a question without a terminal. What can't be undone needs `--yes` there.
 
@@ -110,11 +110,12 @@ projects and devices:
 | 2 | Typed wrong, or a `--yes` is missing |
 | 3 | Refused |
 | 4 | A device or the gateway can't be reached |
-| 5 | Out of time, with `--deadline` |
+| 5 | Out of time |
+| 6 | With `--until-done`: it needs you, or stopped before it was finished |
 
 ```sh
-meh thread start "Update the changelog" --title Changelog
-meh thread follow changelog --until-done --deadline 30m || meh thread read changelog
+thread=$(meh thread start "Update the changelog" --json | jq -r .thread)
+meh thread follow "$thread" --until-done --deadline 30m || meh thread read "$thread"
 ```
 
 ### A script as a device of its own

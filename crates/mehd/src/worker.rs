@@ -1,5 +1,6 @@
 use crate::{
     adapter::{Agent, Launch, Launcher, Output, Running},
+    aside::Aside,
     now_ms,
     panics::{Panics, panicked},
     processes,
@@ -213,7 +214,7 @@ fn crashed() -> TurnEnd {
 type Ask = (Command, oneshot::Sender<Result<()>>);
 
 struct Shared {
-    store: Mutex<Store>,
+    store: Aside<Store>,
     slots: Arc<Semaphore>,
     most: u32,
     line: Arc<AtomicU32>,
@@ -234,9 +235,10 @@ impl Shared {
     }
 
     fn actor(self: &Arc<Self>, thread: ThreadId) -> Result<Actor> {
-        let store = self.store.lock().unwrap();
-        let summary = store.summary(thread)?.ok_or(StoreError::NoThread)?;
-        let local = store.local(thread)?;
+        let (summary, local) = self
+            .store
+            .with(|store| Ok::<_, StoreError>((store.summary(thread)?, store.local(thread)?)))?;
+        let summary = summary.ok_or(StoreError::NoThread)?;
         Ok(Actor {
             outlived: summary.question.is_some() && !summary.running,
             shared: self.clone(),
@@ -313,7 +315,7 @@ impl Worker {
         let most = u32::try_from(most.max(1)).unwrap_or(1);
         let slots = Arc::new(Semaphore::new(most as usize));
         let shared = Arc::new(Shared {
-            store: Mutex::new(store),
+            store: Aside::new(store),
             slots,
             most,
             line: Arc::default(),
@@ -389,46 +391,49 @@ impl Worker {
         Ok(self
             .shared
             .store
-            .lock()
-            .unwrap()
-            .after(thread, after, limit)?)
+            .with(|store| store.after(thread, after, limit))?)
     }
 
     pub fn summary(&self, thread: ThreadId) -> Result<Summary> {
-        let summary = self.shared.store.lock().unwrap().summary(thread)?;
+        let summary = self.shared.store.with(|store| store.summary(thread))?;
         Ok(summary.ok_or(StoreError::NoThread)?)
     }
 
     pub fn all(&self) -> Result<BTreeMap<ThreadId, (ProjectId, Summary)>> {
-        Ok(self.shared.store.lock().unwrap().all()?)
+        Ok(self.shared.store.with(|store| store.all())?)
     }
 
     pub fn projects(&self) -> Result<BTreeSet<ProjectId>> {
-        Ok(self.shared.store.lock().unwrap().projects()?)
+        Ok(self.shared.store.with(|store| store.projects())?)
     }
 
     pub fn move_threads(&self, from: ProjectId, to: ProjectId) -> Result<()> {
-        Ok(self.shared.store.lock().unwrap().move_threads(from, to)?)
+        Ok(self
+            .shared
+            .store
+            .with(|store| store.move_threads(from, to))?)
     }
 
     pub fn project(&self, thread: ThreadId) -> Result<ProjectId> {
-        Ok(self.shared.store.lock().unwrap().project(thread)?)
+        Ok(self.shared.store.with(|store| store.project(thread))?)
     }
 
     pub fn local(&self, thread: ThreadId) -> Result<Local> {
-        Ok(self.shared.store.lock().unwrap().local(thread)?)
+        Ok(self.shared.store.with(|store| store.local(thread))?)
     }
 
     pub fn last_message(&self, thread: ThreadId) -> Result<Option<String>> {
-        Ok(self.shared.store.lock().unwrap().last_message(thread)?)
+        Ok(self.shared.store.with(|store| store.last_message(thread))?)
     }
 
     pub fn had_nothing_for_you(&self, thread: ThreadId) -> Result<bool> {
-        let store = self.shared.store.lock().unwrap();
-        if store.local(thread)?.wakes == 0 {
+        let said = self.shared.store.with(|store| {
+            let was_woken = store.local(thread)?.wakes > 0;
+            was_woken.then(|| store.last_answer(thread)).transpose()
+        })?;
+        let Some(said) = said else {
             return Ok(false);
-        }
-        let said = store.last_answer(thread)?;
+        };
         let letters = |text: &str| {
             text.trim_matches(|c: char| !c.is_alphanumeric())
                 .to_lowercase()
@@ -437,19 +442,22 @@ impl Worker {
     }
 
     pub fn turns(&self, thread: ThreadId) -> Result<Vec<(u64, Usage)>> {
-        Ok(self.shared.store.lock().unwrap().turns(thread)?)
+        Ok(self.shared.store.with(|store| store.turns(thread))?)
     }
 
     pub fn blob(&self, thread: ThreadId, blob: BlobId) -> Result<Option<(String, Vec<u8>)>> {
-        Ok(self.shared.store.lock().unwrap().blob(blob, thread)?)
+        Ok(self.shared.store.with(|store| store.blob(blob, thread))?)
     }
 
     pub fn setting<T: serde::de::DeserializeOwned + Default>(&self, key: &str) -> Result<T> {
-        Ok(self.shared.store.lock().unwrap().setting(key)?)
+        Ok(self.shared.store.with(|store| store.setting(key))?)
     }
 
     pub fn set_setting(&self, key: &str, value: &impl serde::Serialize) -> Result<()> {
-        Ok(self.shared.store.lock().unwrap().set_setting(key, value)?)
+        Ok(self
+            .shared
+            .store
+            .with(|store| store.set_setting(key, value))?)
     }
 
     pub async fn create(&self, new: NewThread) -> Result<ThreadId> {
@@ -484,10 +492,10 @@ impl Worker {
             titled,
             ..Local::default()
         };
-        let (event, summary) = {
-            let mut store = self.shared.store.lock().unwrap();
-            store.create(thread, new.project, now_ms(), kind, &local)?
-        };
+        let (event, summary) = self
+            .shared
+            .store
+            .with(|store| store.create(thread, new.project, now_ms(), kind, &local))?;
         let summary = Box::new(summary);
         let project = new.project;
         let _ = self.shared.updates.send(Update::Event {
@@ -750,12 +758,10 @@ impl Actor {
     }
 
     fn log(&mut self, kind: EventKind) -> Result<u64> {
-        let (event, summary) =
-            self.shared
-                .store
-                .lock()
-                .unwrap()
-                .append(self.thread, now_ms(), kind)?;
+        let (event, summary) = self
+            .shared
+            .store
+            .with(|store| store.append(self.thread, now_ms(), kind))?;
         let seq = event.seq;
         self.summary = summary.clone();
         if event.kind == EventKind::TurnStarted {
@@ -777,7 +783,7 @@ impl Actor {
         }
         let summary = Box::new(summary);
         let thread = self.thread;
-        let project = self.shared.store.lock().unwrap().project(thread)?;
+        let project = self.shared.store.with(|store| store.project(thread))?;
         let _ = self.shared.updates.send(Update::Event {
             thread,
             project,
@@ -835,6 +841,11 @@ impl Actor {
                 self.log(EventKind::MessageRemoved { id })?;
             }
             Command::ToolDone => self.hand_over(true).await,
+            Command::Interrupt if self.setup.is_some() => {
+                let queued = self.queued()?;
+                self.hold(queued.as_ref());
+                self.stop(TurnEnd::Interrupted).await;
+            }
             Command::Interrupt => {
                 let Some((agent, _)) = self.agent.as_ref().filter(|_| self.summary.running) else {
                     return Err(WorkerError::NotRunning);
@@ -856,7 +867,10 @@ impl Actor {
                         .answer(question, &answer)
                         .map_err(WorkerError::Agent)?;
                 } else {
-                    let asked = self.shared.store.lock().unwrap().question(self.thread)?;
+                    let asked = self
+                        .shared
+                        .store
+                        .with(|store| store.question(self.thread))?;
                     let asked = asked.unwrap_or_default();
                     self.nudge(format!(
                         "The person answered your question \"{asked}\": {answer}"
@@ -1031,7 +1045,7 @@ impl Actor {
             let (launcher, profile) = (self.shared.launcher.clone(), self.summary.profile);
             blocking(move || launcher.forget(profile, &session)).await?;
         }
-        self.shared.store.lock().unwrap().delete(self.thread)?;
+        self.shared.store.with(|store| store.delete(self.thread))?;
         let _ = self.shared.updates.send(Update::Gone {
             thread: self.thread,
         });
@@ -1107,6 +1121,7 @@ impl Actor {
             let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
             blocking(move || worktree::restore(&repo, &tree)).await??;
             (self.local.removed, self.local.forgotten) = (false, false);
+            self.local.setup = self.local.made_with.clone();
             self.save();
         }
         Ok(())
@@ -1141,7 +1156,9 @@ impl Actor {
 
     fn set_up(&mut self, result: std::result::Result<(), String>) {
         self.setup = None;
-        let script = self.local.setup.take().and_then(|setup| setup.script);
+        self.local.made_with = self.local.setup.take();
+        let made_with = self.local.made_with.as_ref();
+        let script = made_with.and_then(|setup| setup.script.clone());
         let status = if result.is_ok() {
             StepStatus::Done
         } else {
@@ -1163,9 +1180,7 @@ impl Actor {
         let saved = self
             .shared
             .store
-            .lock()
-            .unwrap()
-            .set_local(self.thread, &self.local);
+            .with(|store| store.set_local(self.thread, &self.local));
         if let Err(error) = saved {
             tracing::error!("exception.message" = %error, "gen_ai.conversation.id" = %self.thread, "couldn't save a thread");
         }
@@ -1188,6 +1203,10 @@ impl Actor {
             Ok(queued) => queued,
             Err(error) => return self.fail(error.to_string()),
         };
+        let is_new = |queued: &Queued| queued.last > self.local.held_at;
+        if self.local.nudge.is_none() && !queued.as_ref().is_some_and(is_new) {
+            return;
+        }
         let from_a_person = queued.as_ref().is_some_and(|queued| queued.from_a_person);
         let nobody_asked = !from_a_person && !self.local.next_turn_is_free;
         if nobody_asked && !working && self.local.wakes >= MOST_WAKES {
@@ -1196,6 +1215,10 @@ impl Actor {
         let is_first_turn = queued.is_some() && self.local.session.is_none();
         if !self.summary.running && !self.has_slot() {
             return;
+        }
+        if let Err(error) = self.unpack().await {
+            self.hold(queued.as_ref());
+            return self.fail(error.to_string());
         }
         if self.begin_setup() {
             return;
@@ -1260,7 +1283,10 @@ impl Actor {
     }
 
     fn queued(&self) -> Result<Option<Queued>> {
-        let store = self.shared.store.lock().unwrap();
+        self.shared.store.with(|store| self.queued_in(store))
+    }
+
+    fn queued_in(&self, store: &Store) -> Result<Option<Queued>> {
         let mut messages = vec![];
         let mut last = 0;
         let mut people = BTreeSet::new();
@@ -1333,10 +1359,6 @@ impl Actor {
         let model = &self.summary.choice.model;
         self.agent.take_if(|(agent, _)| !agent.can_run(model));
         if self.agent.is_none() {
-            if let Err(error) = self.unpack().await {
-                self.handed(queued.as_ref());
-                return self.fail(error.to_string());
-            }
             let launch = Launch {
                 thread: self.thread,
                 profile: self.summary.profile,
@@ -1364,7 +1386,10 @@ impl Actor {
                         "gen_ai.conversation.id" = %self.thread,
                         "couldn't start an agent"
                     );
-                    self.handed(queued.as_ref());
+                    if queued.is_none() {
+                        self.local.notes.extend(texts(content));
+                    }
+                    self.hold(queued.as_ref());
                     return self.fail(error);
                 }
             }
@@ -1404,6 +1429,14 @@ impl Actor {
             self.save();
         }
         content
+    }
+
+    fn hold(&mut self, queued: Option<&Queued>) {
+        self.local.notes.extend(self.local.nudge.take());
+        if let Some(queued) = queued {
+            self.local.held_at = queued.last;
+        }
+        self.save();
     }
 
     fn handed(&mut self, queued: Option<&Queued>) {
@@ -1694,6 +1727,7 @@ async fn sleep(duration: Option<Duration>) {
 mod tests {
     use super::*;
     use crate::adapter::{Capabilities, Inspected, NotSignedIn, Reply, SignIn};
+    use crate::aside::tests::goes_on_while_locked;
     use meh_proto::{content::Data, profile::Harness, thread::Mark};
     use std::process::Command as Process;
 
@@ -2033,8 +2067,7 @@ mod tests {
         assert!(!bench.worker.is_broken());
         let shared = bench.worker.shared.clone();
         let panicked = std::thread::spawn(move || {
-            let _held = shared.store.lock().unwrap();
-            panic!("on purpose");
+            shared.store.with(|_| panic!("on purpose"));
         });
         assert!(panicked.join().is_err());
         assert!(bench.worker.is_broken());
@@ -2043,6 +2076,18 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(10), stopping)
             .await
             .unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_slow_database_holds_up_nothing_else() {
+        let bench = Bench::new();
+        let writes = |key: &'static str| {
+            let worker = bench.worker.clone();
+            async move { worker.set_setting(key, &1).unwrap() }
+        };
+        let database = bench.dir.join("threads.db");
+        goes_on_while_locked(&database, vec![writes("one"), writes("two")]).await;
+        assert_eq!(bench.worker.setting::<u32>("two").unwrap(), 1);
     }
 
     #[tokio::test]
@@ -2737,9 +2782,11 @@ mod tests {
             .await;
         assert_eq!(failed.mark(), Mark::Failed);
         bench.fake.0.lock().unwrap().broken = false;
+        bench.worker.rename(thread, "Uno".into()).await.unwrap();
+        assert_eq!(bench.fake.heard(), [""; 0], "only a message tries again");
         bench.tell(thread, "again").await;
         bench.started().await;
-        assert_eq!(bench.fake.heard(), ["send again"]);
+        assert_eq!(bench.fake.heard(), ["send one+again"]);
     }
 
     #[tokio::test]
@@ -2790,6 +2837,54 @@ mod tests {
         let seen = std::fs::read_to_string(local.worktree.path.join("seen")).unwrap();
         assert_eq!(seen, format!("KEY=1port={}\n", local.port.unwrap()));
         assert_eq!(local.setup, None, "only once");
+    }
+
+    #[tokio::test]
+    async fn a_folder_that_comes_back_is_set_up_again() {
+        let mut bench = Bench::new();
+        bench.setup.script = Some("echo ready > .git-ignored; git config core.excludesFile $PWD/no; echo .git-ignored > no; echo no >> no".into());
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        bench.started().await;
+        let worker = bench.worker.clone();
+        let made = worker
+            .local(thread)
+            .unwrap()
+            .worktree
+            .path
+            .join(".git-ignored");
+        assert!(made.exists());
+        worker.archive(thread, Archived::ByHand).await.unwrap();
+        let cleaned = worker.clean(thread, None, None).await.unwrap();
+        assert_eq!(cleaned, Cleanup::Removed);
+        assert!(!made.exists());
+
+        bench.tell(thread, "two").await;
+        bench.started().await;
+        bench.started().await;
+        assert!(made.exists());
+        assert_eq!(bench.fake.heard(), ["send one", "send two"]);
+    }
+
+    #[tokio::test]
+    async fn a_setup_script_can_be_stopped() {
+        let mut bench = Bench::new();
+        bench.setup.script = Some("[ -e go ] || sleep 600".into());
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        bench.worker.interrupt(thread).await.unwrap();
+        let summary = bench.worker.summary(thread).unwrap();
+        assert_eq!((summary.running, summary.mark()), (false, Mark::Idle));
+        assert_eq!(bench.fake.heard(), [""; 0]);
+
+        let folder = bench.worker.local(thread).unwrap().worktree.path;
+        std::fs::write(folder.join("go"), "").unwrap();
+        bench.tell(thread, "two").await;
+        bench
+            .until(|kind| matches!(kind, EventKind::Step(step) if step.status == StepStatus::Done))
+            .await;
+        bench.started().await;
+        assert_eq!(bench.fake.heard(), ["send one+two"]);
     }
 
     #[tokio::test]

@@ -15,21 +15,26 @@ Agents never ask for permission, so today only your user's own limits hold them 
 
 <Reach />
 
-## In this order
+## How
 
-1. **The agents' own.** Claude Code and Codex each have a sandbox. meh turns them off today. Turning them on is the
-   least work.
-2. **meh's own,** if those aren't enough: Seatbelt on a Mac, bubblewrap on Linux. Neither can tell one site from
-   another, so the internet goes through a small proxy that can.
+**A wall of meh's own, around the whole agent** and everything it starts: Seatbelt on a Mac, bubblewrap on Linux. Neither
+can tell one site from another, so the internet goes through a small proxy that can.
 
-It would also give each thread a `localhost` of its own, so two of them can both use port 3000.
+The agents have sandboxes too, but those mostly hold the commands an agent runs. Anthropic says Claude Code's
+[isn't a security boundary](https://code.claude.com/docs/en/sandboxing), and inside Codex's an agent can't commit from a
+worktree. They catch mistakes, not tricks.
 
 ## What makes it hard
 
-- **Git.** A worktree writes into the main repository's `.git`, which is outside the wall.
-- **A wall inside a wall.** An agent's own sandbox fails inside ours.
-- **Sign-ins.** The agent needs its own, so that has to be on the inside.
+- **Git.** A worktree writes into the main repository's `.git`, which is outside the wall. What's written there can run
+  later, outside.
+- **What meh runs.** Its scripts and `git` run in a folder the agent wrote to, so they belong inside too.
+- **Sign-ins.** The agent needs its own, so a tricked one can still take that.
+- **Sites you allow.** Whatever the agent can read, it can send there.
+- **Linux.** Some systems, such as Ubuntu, block bubblewrap until you allow it with `sudo`.
 
 ## Not decided
 
-Whether the agents' own are enough.
+- Whether the agent pushes to GitHub itself, or meh does it from outside.
+- Whether a thread gets a clone of its own instead of a worktree. That also decides how
+  [several repositories](/docs/projects/#several-repositories) work.

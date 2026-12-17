@@ -42,7 +42,7 @@ restart, a pause or a week.
 | **A message during a turn** | Goes in after the tool calls that are running | The same | Goes in at once, and stops what it was doing |
 | **One sign-in for every device** | An API key | ChatGPT, or an API key | A Gemini API key |
 | **A sign-in per device** | A Claude subscription, or [any other way it has](/docs/profiles/#kinds-of-account) | Its own | A Google account, or Agent Platform |
-| **Limits** | Shown | Shown | Only once one is reached |
+| **Limits** | Shown | Shown, except with ChatGPT's sign-in for every device | Only once one is reached |
 
 :::caution[Antigravity with a Google account]
 Google's forum has told people that using a Google account's quota in other software risks a suspension. A
@@ -53,13 +53,14 @@ Gemini API key and Agent Platform don't have that risk.
 
 | | |
 | --- | --- |
-| **Permissions** | Agents never ask. Everything is allowed, and [their own sandboxes are off](/docs/sandbox/) |
-| **Questions** | They use meh's [`ask_user`](/docs/agent-tools/), so any app can answer |
-| **Worktrees** | meh makes them. Claude Code's own are off, and so is its plan mode |
+| **Permissions** | Agents never ask, and there's [no sandbox](/docs/sandbox/). Only deny rules in Claude Code's own settings still count |
+| **Questions** | They use meh's [`ask_user`](/docs/agent-tools/), so any client can answer |
+| **Worktrees** | meh makes them. Claude Code can't move to one of its own, and has no plan mode |
 | **Tools** | They get [meh's](/docs/agent-tools/) and your [connectors](/docs/mcp/), not the ones in their own settings |
-| **API keys** | One in your shell, such as `ANTHROPIC_API_KEY`, never quietly pays for a thread that should use your subscription |
+| **API keys** | One in your shell, such as `ANTHROPIC_API_KEY`, never pays for a thread that should use your subscription. One in Claude Code's settings, yours or the repository's, still can |
 
-Your repository's own files still count, such as `CLAUDE.md` and `AGENTS.md`.
+Your repository's own files still count, such as `CLAUDE.md` and `AGENTS.md`. Your personal ones, with your skills and
+hooks, only do with the sign-in you use outside meh. An API key or a second account starts without them.
 
 Antigravity bends two of these. It keeps the tools in its own settings, and it gets a small plugin of meh's in
 `~/.gemini`, which does nothing when you use `agy` yourself.

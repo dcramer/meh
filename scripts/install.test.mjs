@@ -75,6 +75,38 @@ test("mehd is installed, then set up", async () => {
   assert.deepEqual(await readdir(join(home, ".local/bin")), ["meh", "mehd"]);
 });
 
+const has = async (version) => {
+  const bin = join(home, ".local/bin");
+  await mkdir(bin, { recursive: true });
+  await writeProgram(join(bin, "mehd"), `echo "mehd ${version}"`);
+};
+
+test("a newer mehd stays", async () => {
+  const offered = (await signed()).split("/").at(-1);
+  await has("99.0.0-dev.2+abc");
+  const { ok, said } = await install("--gateway");
+  assert.ok(ok, said);
+  assert.match(said, /mehd 99\.0\.0-dev\.2\+abc is already here and newer, so it stays/);
+
+  await has(`${offered}-dev.2`);
+  assert.match((await install("--gateway")).said, /mehd was asked: setup gateway/);
+});
+
+test("why mehd doesn't start is said", async () => {
+  await has("99.0.0");
+  const mehd = join(home, ".local/bin/mehd");
+  const answers = (why) => writeProgram(mehd, `[ "$1" = --version ] && echo "mehd 99.0.0" && exit\necho "${why}" >&2; exit 1`);
+  await answers("mehd didn't start: port 7433 is taken");
+  const failed = await install();
+  assert.ok(!failed.ok);
+  assert.match(failed.said, /port 7433 is taken/);
+
+  await answers("this device isn't set up");
+  const fresh = await install();
+  assert.ok(fresh.ok, fresh.said);
+  assert.match(fresh.said, /Next, run: meh setup gateway/);
+});
+
 test("the app gets a folder and a place in the menu", linux, async () => {
   const { ok, said } = await install("--app");
   assert.ok(ok, said);

@@ -41,7 +41,7 @@ impl Shell {
                     detail: found.detail,
                     ..Line::new(found.title, move |shell, window, cx| match place {
                         Place::Thread(thread) => shell.go(At::Thread(thread), window, cx),
-                        Place::Project(project) => shell.go(At::New(project), window, cx),
+                        Place::Project(project) => shell.go(At::New(Some(project)), window, cx),
                         Place::NewThread => shell.new_thread(window, cx),
                         Place::AddProject => shell.add_project(window, cx),
                         Place::AddComputer => shell.add_computer(window, cx),

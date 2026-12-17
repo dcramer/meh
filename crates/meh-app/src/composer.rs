@@ -125,8 +125,9 @@ impl Shell {
         let hub = self.hub.read(cx);
         let draft = hub.prefs.drafts.get(&key).cloned().unwrap_or_default();
         if let At::New(project) = self.at {
-            let last = hub.prefs.last_place.get(&project);
-            self.composer.start = Start::usual(&hub.index, project, last);
+            self.composer.start = project.map_or_else(Start::default, |project| {
+                Start::usual(&hub.index, project, hub.prefs.last_place.get(&project))
+            });
         }
         let fewest_rows = if matches!(self.at, At::New(_)) { 3 } else { 1 };
         self.composer.field.update(cx, |field, cx| {
@@ -134,6 +135,12 @@ impl Shell {
             field.set_value(draft, window, cx);
         });
         self.ask_for_models(window, cx);
+    }
+
+    fn remember_project(&self, project: ProjectId, cx: &mut Context<Self>) {
+        self.hub.update(cx, |hub, cx| {
+            hub.remember(cx, |prefs| prefs.last_project = Some(project));
+        });
     }
 
     pub fn change_project(
@@ -149,10 +156,8 @@ impl Shell {
             self.composer.choice = None;
         }
         self.composer.start = start;
-        self.at = At::New(project);
-        self.hub.update(cx, |hub, cx| {
-            hub.remember(cx, |prefs| prefs.last_project = Some(project));
-        });
+        self.at = At::New(Some(project));
+        self.remember_project(project, cx);
         self.side_opened(window, cx);
         self.tell_page_names(cx);
         self.focus_main(window, cx);
@@ -191,7 +196,9 @@ impl Shell {
     }
 
     pub fn complete_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let At::New(project) = self.at else { return };
+        let At::New(Some(project)) = self.at else {
+            return;
+        };
         let hub = self.hub.read(cx);
         let last = hub.prefs.last_place.get(&project);
         if self.composer.start.complete(&hub.index, project, last) {
@@ -208,7 +215,7 @@ impl Shell {
                 .threads
                 .get(&thread)
                 .map(|listed| listed.worker),
-            At::New(project) => self
+            At::New(Some(project)) => self
                 .composer
                 .start
                 .worker(&self.hub.read(cx).index, project),
@@ -238,7 +245,7 @@ impl Shell {
                 .threads
                 .get(&thread)
                 .map(|listed| listed.summary.choice.clone()),
-            At::New(project) => self.composer.choice.clone().or_else(|| {
+            At::New(Some(project)) => self.composer.choice.clone().or_else(|| {
                 let profile = self.composer.start.profile?;
                 Some(compose::choice(
                     &hub.index,
@@ -258,7 +265,7 @@ impl Shell {
                 let listed = index.threads.get(&thread)?;
                 (listed.worker, listed.summary.profile)
             }
-            At::New(project) => {
+            At::New(Some(project)) => {
                 let start = &self.composer.start;
                 (start.worker(index, project)?, start.profile?)
             }
@@ -329,7 +336,8 @@ impl Shell {
         }
         match self.at {
             At::Thread(thread) => self.reply(thread, text, window, cx),
-            At::New(project) => self.start_thread(project, text, window, cx),
+            At::New(Some(project)) => self.start_thread(project, text, window, cx),
+            At::New(None) => self.open_picker(Kind::Projects, window, cx),
             _ => {}
         }
     }
@@ -360,10 +368,12 @@ impl Shell {
             let words = "Still getting this thread's worktree ready. Send it in a moment.";
             return self.toast(words, None, cx);
         }
+        let project = listed.project;
         if listed.summary.question.is_some() && self.composer.attached.is_empty() {
             if let Some(page) = &self.page {
                 page.read(cx).reply(&text);
             }
+            self.remember_project(project, cx);
             return self.clear_composer(window, cx);
         }
         let (worker, summary) = (listed.worker, listed.summary.clone());
@@ -396,6 +406,7 @@ impl Shell {
             })
         });
         let sent = link.tell_thread(thread, ThreadCommand::Send { content });
+        self.remember_project(project, cx);
         self.clear_composer(window, cx);
         self.ask_either(sent, window, cx, move |shell, answer, window, cx| {
             if let (Some(page), Some(number)) = (&shell.page, number) {
@@ -499,7 +510,7 @@ impl Shell {
             if let (Err(error), true) = (answer, failed) {
                 shell.didnt_start(id, project, before, window, cx);
                 shell.toast(sentence(&error), None, cx);
-                return shell.put_back(At::New(project), text, window, cx);
+                return shell.put_back(At::New(Some(project)), text, window, cx);
             }
             if let Some(page) = &shell.page {
                 page.update(cx, |page, cx| page.started(id, cx));
@@ -520,7 +531,7 @@ impl Shell {
             page.update(cx, |page, _| page.didnt_start(thread));
         }
         if self.at == At::Thread(thread) {
-            self.go_back_to(At::New(project), window, cx);
+            self.go_back_to(At::New(Some(project)), window, cx);
             (self.composer.start, self.composer.choice) = (start, choice);
         }
     }
@@ -688,8 +699,11 @@ impl Shell {
         let running = self.running(cx);
         let empty = self.is_composer_empty(cx);
         let hub = self.hub.read(cx);
-        let has_no_agent = matches!(self.at, At::New(_)) && self.profile(cx).is_none();
-        let looks_off = empty || has_no_agent;
+        let is_missing_a_choice = match self.at {
+            At::New(project) => project.is_none() || self.profile(cx).is_none(),
+            _ => false,
+        };
+        let looks_off = empty || is_missing_a_choice;
         let shell = cx.weak_entity();
         let field = Textarea::new(&self.composer.field)
             .text_size(px(15.))
@@ -703,7 +717,7 @@ impl Shell {
             });
         let now = meh_client::now_ms();
         let left = self.room_left(cx);
-        let others = matches!(self.at, At::New(project) if {
+        let others = matches!(self.at, At::New(Some(project)) if {
             let on = self.composer.start.on.as_ref();
             let (all, _) = compose::candidates(&hub.index, project, on, now);
             all.iter().any(|other| {
@@ -717,7 +731,8 @@ impl Shell {
             .and_then(|(name, room)| limits::notice(name, room, others, now));
         let offers = out.is_some() && others;
         let notice = out.or_else(|| match self.at {
-            At::New(project) => compose::notice(&hub.index, project, &self.composer.start)
+            At::New(project) => project
+                .and_then(|project| compose::notice(&hub.index, project, &self.composer.start))
                 .or_else(|| self.why_no_agent_is_ready(cx)),
             _ => None,
         });

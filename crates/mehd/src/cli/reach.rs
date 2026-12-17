@@ -51,9 +51,12 @@ fn paired_app(folder: &Path) -> Option<(Paired, DeviceKey)> {
 
 pub fn way() -> Result<Option<Way>> {
     let app = || paired_app(&app_folder());
-    if std::env::var_os("MEH_APP_HOME").is_some()
-        && let Some((paired, key)) = app()
-    {
+    if std::env::var_os("MEH_APP_HOME").is_some() {
+        let folder = app_folder();
+        let (paired, key) = app().ok_or_else(|| {
+            let why = format!("nothing has joined from {}", folder.display());
+            Problem::from(why).hint("meh setup join <link> --script <name>")
+        })?;
         return Ok(Some(Way {
             paired,
             key,

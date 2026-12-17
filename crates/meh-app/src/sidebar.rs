@@ -17,10 +17,7 @@ use meh_client::{
     words,
 };
 use meh_link::api::ThreadCommand;
-use meh_proto::{
-    id::{ProjectId, ThreadId},
-    thread::Mark,
-};
+use meh_proto::{id::ThreadId, thread::Mark};
 
 pub const WIDTH: f32 = 280.;
 
@@ -309,7 +306,9 @@ impl Shell {
                             move |shell, _, window, cx| shell.go(At::Project(project), window, cx),
                         )))
                         .child(new.size(px(24.)).on_click(cx.listener(
-                            move |shell, _, window, cx| shell.go(At::New(project), window, cx),
+                            move |shell, _, window, cx| {
+                                shell.go(At::New(Some(project)), window, cx)
+                            },
                         ))),
                 )
             });
@@ -664,19 +663,6 @@ impl Shell {
             },
         );
         self.toast("Archived", Some(undo), cx);
-    }
-
-    pub fn current_project(&self, cx: &App) -> Option<ProjectId> {
-        let hub = self.hub.read(cx);
-        let here = match self.at {
-            At::Thread(thread) => hub.index.threads.get(&thread).map(|listed| listed.project),
-            At::New(project) | At::Project(project) => Some(project),
-            _ => None,
-        };
-        let exists = |id: &ProjectId| hub.index.state.projects.contains_key(id);
-        here.or(hub.prefs.last_project)
-            .filter(exists)
-            .or_else(|| hub.index.state.projects.keys().next().copied())
     }
 }
 

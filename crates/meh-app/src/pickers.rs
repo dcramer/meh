@@ -17,7 +17,7 @@ use meh_proto::{event::ModelChoice, profile::Account};
 
 impl Shell {
     pub fn project_lines(&self, typed: &str, cx: &App) -> Vec<Line> {
-        let At::New(here) = self.at else {
+        let At::New(chosen) = self.at else {
             return vec![];
         };
         let index = &self.hub.read(cx).index;
@@ -30,7 +30,7 @@ impl Shell {
                 Line {
                     icon: Some("folder"),
                     detail: project.on.join(", "),
-                    on: id == here,
+                    on: Some(id) == chosen,
                     ..Line::new(project.name, move |shell, window, cx| {
                         shell.change_project(id, window, cx)
                     })
@@ -47,7 +47,7 @@ impl Shell {
     }
 
     pub fn computer_lines(&self, cx: &App) -> Vec<Line> {
-        let At::New(project) = self.at else {
+        let At::New(Some(project)) = self.at else {
             return vec![];
         };
         let hub = self.hub.read(cx);
@@ -97,7 +97,7 @@ impl Shell {
     }
 
     pub fn profile_lines(&self, typed: &str, cx: &App) -> Vec<Line> {
-        let At::New(project) = self.at else {
+        let At::New(Some(project)) = self.at else {
             return vec![];
         };
         let hub = self.hub.read(cx);

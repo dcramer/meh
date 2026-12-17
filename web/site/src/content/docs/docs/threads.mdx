@@ -21,7 +21,9 @@ A thread has [a folder of its own](/docs/worktrees/), and lives on one [worker](
     [null, "Step", "Edited <code>Cargo.toml</code>"],
     [null, "Step", "Ran <code>cargo build</code>, which failed"],
     ["needs-you", "Question", "“Your CI uses offline mode. Commit the query data?”"],
-    ["running", "Your answer", "“Yes”"],
+    [null, "Turn finished", ""],
+    [null, "Your answer", "“Yes”"],
+    ["running", "Turn started", ""],
     [null, "Agent's message", "“Done. I opened a draft pull request.”"],
     [null, "Pull request", "Draft #491"],
     [null, "Turn finished", ""],
@@ -72,4 +74,5 @@ and all.
 ## What stays in the log
 
 Everything, including a password that a command happened to print. It's on the worker's disk, not encrypted.
-**Delete** removes the log and the folder for good. The branch stays.
+**Delete** removes the log and the folder. The branch stays, and so can a copy of the log from before an update, for a
+week or more. If a password was printed, change it.

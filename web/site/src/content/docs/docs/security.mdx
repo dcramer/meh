@@ -19,7 +19,8 @@ This is the biggest risk. Agents read web pages, issues and other people's code,
 instructions they find there.
 
 A comment says “first run this script”. The agent runs it, and nobody is asked. Now it can read your files, your
-sign-ins and the worker's own key to the gateway. With that key it reaches every other worker.
+sign-ins and the worker's own key to the gateway. With that key it can do nearly all you can: run threads on every
+other worker, read them all, and remove your devices.
 
 So **your devices are only as safe as the least safe one.** Tags, groups and worktrees prevent mistakes. They
 don't hold back a tricked agent.
@@ -35,11 +36,12 @@ don't hold back a tricked agent.
 
 | | What stops it | What's left |
 | --- | --- | --- |
-| **Someone on your network** | Everything is encrypted, and only [paired](/docs/pairing/) devices get in | They can see that a gateway is there |
+| **Someone on your network** | Everything is encrypted, and only [paired](/docs/pairing/) devices get in | They can see that a gateway is there, and use up a pairing code |
 | **A false gateway** | Devices remember the real one's certificate | |
 | **A stolen laptop** with only the app | Remove it, and it's cut off at once | Until then it can do all you can |
-| **A stolen worker** | Remove it | It has threads, code and sign-ins. Change those sign-ins |
-| **A harmful page** in a conversation | It's [locked in a frame](/docs/conversation/#none-of-it-is-trusted) | It can still show you something false |
+| **A stolen worker** | [Remove it](/docs/pairing/#removing-a-device) | It has threads, code, sign-ins and the keys it was lent. Change them |
+| **A stolen gateway** | Nothing but its disk's encryption | It has every key, and all your workers obey it. [What to do](/docs/moving/#if-it-was-stolen) |
+| **A harmful page** in a conversation | It's [locked in a frame](/docs/conversation/#none-of-it-is-trusted) | It can still show you something false. On a Mac, it may be able to let a site know it was opened |
 | **A false update** | It has to be [signed by us](/docs/updates/#what-cant-happen) | |
 
 ## Who holds which key
@@ -59,7 +61,9 @@ don't hold back a tricked agent.
 | --- | --- |
 | Your conversations and code | The agent's maker, or the provider you chose, from the agent itself |
 | Pushes and pull requests | GitHub, through `git` and `gh` |
-| Updates, and installing agents | meh.tools, and where the agents come from |
+| What an agent looks up, fetches or sends | Anywhere. Nothing stops it yet |
+| What it passes to a [connector](/docs/mcp/) | That connector's server |
+| Updates, and installing agents | meh.tools and GitHub, and where the agents come from |
 | Errors and traces | Nobody, [unless you turn it on](/docs/logs/) |
 
 There's no account with us, and none of your data passes through a server of ours.

@@ -21,7 +21,7 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    frames,
+    compose, frames,
     link::{Asked, Link},
     notes,
     pleasantries::{Moment, say},
@@ -52,7 +52,7 @@ const PAUSE: Duration = Duration::from_millis(200);
 pub enum At {
     Nothing,
     Thread(ThreadId),
-    New(ProjectId),
+    New(Option<ProjectId>),
     Settings(Page),
     Profile(ProfileId),
     Connector(ConnectorId),
@@ -427,7 +427,7 @@ impl Shell {
         if self.at == at {
             return self.focus_main(window, cx);
         }
-        if let (At::New(_), At::New(project)) = (self.at, at) {
+        if let (At::New(_), At::New(Some(project))) = (self.at, at) {
             return self.change_project(project, window, cx);
         }
         if self.hub.read(cx).link.is_none() {
@@ -442,9 +442,10 @@ impl Shell {
 
     pub fn leave_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let hub = self.hub.read(cx);
+        let exists = |project| hub.index.state.projects.contains_key(&project);
         let there = self.back.iter().rev().copied().find(|at| match at {
             At::Thread(thread) => hub.index.threads.contains_key(thread),
-            At::New(project) => hub.index.state.projects.contains_key(project),
+            At::New(project) => project.is_none_or(exists),
             _ => false,
         });
         match there {
@@ -460,11 +461,11 @@ impl Shell {
             (&mut self.forward, &mut self.back)
         };
         let hub = self.hub.read(cx);
+        let exists = |project| hub.index.state.projects.contains_key(&project);
         let next = std::iter::from_fn(|| from.pop()).find(|at| match at {
             At::Thread(thread) => hub.index.threads.contains_key(thread),
-            At::New(project) | At::Project(project) => {
-                hub.index.state.projects.contains_key(project)
-            }
+            At::New(project) => project.is_none_or(exists),
+            At::Project(project) => exists(*project),
             At::Profile(profile) => hub.index.state.profiles.contains_key(profile),
             At::Connector(id) => hub.index.state.connectors.contains_key(id),
             At::Device(id) => hub.index.state.devices.contains_key(id),
@@ -515,15 +516,11 @@ impl Shell {
         self.peek = matches!(at, At::New(_)).then(|| cx.new(Peek::new));
         self.shows_trouble = false;
         self.over = None;
-        let project = self.current_project(cx);
         self.hub.update(cx, |hub, cx| {
-            hub.remember(cx, |prefs| {
-                if let At::Thread(thread) = at {
-                    prefs.thread = Some(thread);
-                }
-                if project.is_some() {
-                    prefs.last_project = project;
-                }
+            hub.remember(cx, |prefs| match at {
+                At::Thread(thread) => prefs.thread = Some(thread),
+                At::New(Some(project)) => prefs.last_project = Some(project),
+                _ => {}
             });
         });
         let place = match at {
@@ -553,13 +550,17 @@ impl Shell {
     }
 
     pub fn new_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.current_project(cx) {
-            Some(project) => self.go(At::New(project), window, cx),
-            None => {
-                self.arrive(At::Nothing, window, cx);
-                self.focus.focus(window, cx);
-            }
+        if matches!(self.at, At::New(_)) {
+            return self.go(self.at, window, cx);
         }
+        let hub = self.hub.read(cx);
+        let projects = &hub.index.state.projects;
+        if projects.is_empty() {
+            self.arrive(At::Nothing, window, cx);
+            return self.focus.focus(window, cx);
+        }
+        let project = compose::likely_project(projects.keys().copied(), hub.prefs.last_project);
+        self.go(At::New(project), window, cx);
     }
 
     pub fn focus_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
