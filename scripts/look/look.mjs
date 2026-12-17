@@ -2,7 +2,7 @@ import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { createConnection, createServer } from 'node:net';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { png } from './png.mjs';
@@ -12,6 +12,7 @@ const USAGE = `./dev look start            build meh and open it as someone new 
   --agents claude,codex     who's signed in: any of them, antigravity too, or none
   --look light              or dark, which it is without this
   --size 1280x860           the window's size
+  --wsl Ubuntu,Debian       as on Windows, with these systems in WSL. The first is the default
   --asks                    a build that has somewhere to report to, so setup asks about it
 ./dev look do <step>...     use it, then take a picture
 ./dev look see              what can be clicked now
@@ -41,6 +42,7 @@ const socket = join(base, 'look.sock');
 const home = join(base, 'home');
 const names = join(base, 'names.json');
 const opened = join(base, 'opened');
+const kernel = join(base, 'kernel');
 
 const fail = (words) => {
   console.error(words);
@@ -60,7 +62,38 @@ function put(file, content, mode) {
   fs.writeFileSync(file, content, { mode });
 }
 
-function furnish({ agents, look, size: [width, height] }) {
+const PRETEND_WSL = (systems) => `#!/bin/sh
+all='${systems.join(' ')}'
+running="${base}/wsl/running"
+case "$1 $2" in
+  '--list --running') sort -u "$running" ;;
+  '--list --verbose')
+    echo '  NAME  STATE  VERSION'
+    mark='*'
+    for name in $all; do echo "$mark $name  Stopped  2"; mark=' '; done ;;
+  '--list --quiet') printf '%s\\n' $all ;;
+  '--distribution '*)
+    name=$2
+    shift 3
+    echo "$name" >> "$running"
+    home="${base}/wsl/$name"
+    [ "$name" != '${systems[0]}' ] || home="${home}"
+    mkdir -p "$home" "$home/.run"
+    exec unshare --map-root-user --mount sh -c 'mount --bind "${kernel}-wsl" /proc/sys/kernel/osrelease && exec "$@"' - \\
+      unshare --map-user 1000 --map-group 1000 env -u MEH_APP_HOME -u MEH_PRETEND_WSL HOME="$home" \\
+      MEH_HOME="$home/.meh" XDG_RUNTIME_DIR="$home/.run" WSL_DISTRO_NAME="$name" SHELL=/bin/sh "$@" ;;
+esac
+`;
+
+function furnish({ agents, look, wsl, size: [width, height] }) {
+  const { username } = userInfo();
+  put(join(base, 'passwd'), `root:x:0:0::/root:/bin/sh\n${username}:x:1000:1000::${home}:/bin/sh\n`);
+  put(`${kernel}-wsl`, '6.6.0-microsoft-standard-WSL2\n');
+  if (wsl) {
+    put(join(base, 'wsl/running'), `${wsl[0]}\n`);
+    put(join(base, 'bin/wsl.exe'), PRETEND_WSL(wsl), 0o755);
+    put(join(base, 'bin/wslinfo'), '#!/bin/sh\necho nat\n', 0o755);
+  }
   const node = JSON.stringify(process.execPath);
   const program = (folder, script) =>
     put(join(base, 'agents', folder), `#!/bin/sh\nexec ${node} "${join(here, script)}" "$@"\n`, 0o755);
@@ -115,10 +148,14 @@ const KEYS = {
   ',': 'comma', '.': 'period', '/': 'slash',
 };
 
-async function inside({ app, mehd, size }) {
+async function inside({ app, mehd, size, wsl }) {
   spawnSync('ip', ['link', 'set', 'lo', 'up']);
-  spawnSync('hostname', ['atlas']);
-  fs.writeFileSync(join(base, 'hostname'), 'atlas\n');
+  const host = wsl ? 'desk' : 'atlas';
+  spawnSync('hostname', [host]);
+  fs.writeFileSync(join(base, 'hostname'), `${host}\n`);
+  fs.writeFileSync(kernel, '6.6.0-generic\n');
+  spawnSync('mount', ['--bind', join(base, 'passwd'), '/etc/passwd']);
+  spawnSync('mount', ['--bind', kernel, '/proc/sys/kernel/osrelease']);
   spawnSync('mount', ['--bind', join(base, 'hostname'), '/etc/hostname']);
   if (fs.existsSync('/tmp/.X11-unix')) spawnSync('mount', ['-t', 'tmpfs', 'none', '/tmp/.X11-unix']);
   if (fs.existsSync('/run/WSL')) {
@@ -140,7 +177,7 @@ async function inside({ app, mehd, size }) {
   const open = () => {
     fs.rmSync(names, { force: true });
     const { MEH_CARRIES, MEH_CARRIES_VERSION } = process.env;
-    const env = { ...environment(display), MEHD: mehd, ...(MEH_CARRIES && { MEH_CARRIES, MEH_CARRIES_VERSION }) };
+    const env = { ...environment(display), MEHD: mehd, ...(wsl && { MEH_PRETEND_WSL: '1' }), ...(MEH_CARRIES && { MEH_CARRIES, MEH_CARRIES_VERSION }) };
     const user = ['--map-user', '1000', '--map-group', '1000', app];
     running = spawn('unshare', user, { cwd: home, env, stdio: ['ignore', log('app'), log('app')] });
   };
@@ -335,6 +372,7 @@ async function start([app, mehd, ...options]) {
   for (let at = 0; at < options.length; at++) {
     const value = () => options[++at] ?? fail(`${options[at - 1]} needs a value`);
     if (options[at] === '--ready') ready = true;
+    else if (options[at] === '--wsl') wanted.wsl = value().split(',');
     else if (options[at] === '--asks') wanted.asks = true;
     else if (options[at] === '--agents') wanted.agents = value().split(',');
     else if (options[at] === '--look') wanted.look = value();
@@ -350,7 +388,7 @@ async function start([app, mehd, ...options]) {
   fs.mkdirSync(base, { recursive: true, mode: 0o700 });
   furnish(wanted);
   const log = fs.openSync(join(base, 'look.log'), 'a');
-  const what = JSON.stringify({ app: resolve(app), mehd: resolve(mehd), size: wanted.size });
+  const what = JSON.stringify({ app: resolve(app), mehd: resolve(mehd), size: wanted.size, wsl: wanted.wsl });
   const apart = ['--map-root-user', '--mount', '--net', '--pid', '--fork', '--mount-proc', '--uts', '--kill-child'];
   const child = spawn('unshare', [...apart, process.execPath, import.meta.filename, 'inside', what], {
     detached: true,
@@ -365,7 +403,8 @@ async function start([app, mehd, ...options]) {
     fail(`${said}\nThis system doesn't let programs have a network of their own. On Ubuntu 24.04 and later:
 sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`);
   }
-  await tell(ready ? setup : []);
+  const steps = setup.map((step) => (wanted.wsl && step === 'click:This device' ? `click:${wanted.wsl[0]}, in WSL` : step));
+  await tell(ready ? steps : []);
   console.log('meh is open. ./dev look see lists what can be clicked');
 }
 

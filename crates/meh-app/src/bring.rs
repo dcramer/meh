@@ -26,6 +26,7 @@ pub struct Bring {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Asks {
+    WhatItsFor,
     WhatToUse,
     ToReplace,
     AboutOld,
@@ -36,6 +37,7 @@ enum Doing {
     Nothing,
     Moving,
     Joining,
+    Letting,
 }
 
 impl Bring {
@@ -68,6 +70,7 @@ impl Shell {
             return self.setup_failed(words, cx);
         }
         let has = devices::own_settings(index, there.gateway);
+        let is_shut_in = self.hub.read(cx).is_shut_in();
         let Some(setup) = &mut self.setup else {
             return self.forget_there(there, key, cx);
         };
@@ -77,13 +80,16 @@ impl Shell {
             key,
             wsl,
             has,
-            asks: Asks::WhatToUse,
+            asks: match setup.is_a_device && !is_shut_in {
+                true => Asks::WhatItsFor,
+                false => Asks::WhatToUse,
+            },
             doing: Doing::Nothing,
         }));
         cx.notify();
     }
 
-    fn forget_there(&self, there: Paired, key: DeviceKey, cx: &App) {
+    pub fn forget_there(&self, there: Paired, key: DeviceKey, cx: &App) {
         self.hub
             .read(cx)
             .runtime()
@@ -144,7 +150,7 @@ impl Shell {
                     shell.toast(format!("{old} runs threads for {new} now"), None, cx);
                 }
                 Err(why) => {
-                    let words = format!("{old} didn't join {new}. {}", sentence(&why));
+                    let words = format!("Joining {new} didn't work. {}", sentence(&why));
                     match shell.bring() {
                         Some(bring) => {
                             bring.doing = Doing::Nothing;
@@ -154,6 +160,51 @@ impl Shell {
                             shell.forget_there(there.0, there.1, cx);
                             shell.toast(words, None, cx)
                         }
+                    }
+                }
+            }
+        });
+        cx.notify();
+    }
+
+    fn let_it_join(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(link) = self.link(cx) else {
+            return self.setup_failed("This app isn't connected to your gateway.".into(), cx);
+        };
+        let gateway = self.hub.read(cx).gateway_name();
+        let Some(bring) = self.bring() else { return };
+        bring.doing = Doing::Letting;
+        let (there, key) = (bring.there.clone(), bring.key.clone());
+        let system = bring.wsl.as_ref().map(|wsl| wsl.system.clone());
+        let name = there.gateway_name.clone();
+        if let Some(setup) = &mut self.setup {
+            setup.trouble = None;
+        }
+        let asked = link.let_join(there, key);
+        self.ask_either(asked, window, cx, move |shell, joined, window, cx| {
+            let is_open = shell.bring().is_some();
+            match joined {
+                Ok(device) => {
+                    if let Some(system) = system {
+                        let new = wsl::Awake { device, system };
+                        shell
+                            .hub
+                            .update(cx, |hub, cx| hub.keep_new_one_awake(new, cx));
+                    }
+                    if is_open {
+                        shell.show_joined(device, window, cx);
+                    } else {
+                        shell.toast(format!("{name} runs threads for {gateway} now"), None, cx);
+                    }
+                }
+                Err(why) => {
+                    let words = format!("Joining {gateway} didn't work. {}", sentence(&why));
+                    match shell.bring() {
+                        Some(bring) => {
+                            bring.doing = Doing::Nothing;
+                            shell.setup_failed(words, cx);
+                        }
+                        None => shell.toast(words, None, cx),
                     }
                 }
             }
@@ -248,6 +299,7 @@ impl Shell {
         };
         let (new, old) = (bring.name(), self.hub.read(cx).gateway_name());
         let title = match (&bring.has, bring.asks) {
+            (_, Asks::WhatItsFor) => format!("{new} is a gateway itself"),
             (_, Asks::AboutOld) => format!("Should {old} keep running threads?"),
             (Some(_), Asks::WhatToUse) => format!("{new} has its own settings"),
             (Some(_), Asks::ToReplace) => format!("Replace what's on {new}?"),
@@ -257,6 +309,7 @@ impl Shell {
             let look = look(cx);
             let words = match bring.doing {
                 Doing::Joining => format!("Connecting {old} to {new}"),
+                Doing::Letting => format!("Connecting {new} to {old}"),
                 _ => format!("Moving everything to {new}. {old} keeps it all until that's done."),
             };
             let line = div()
@@ -271,6 +324,34 @@ impl Shell {
             .text_color(look(cx).quiet)
             .on_click(cx.listener(|shell, _, window, cx| shell.close_setup(window, cx)));
         let foot = || div().flex().flex_wrap().items_center().gap(px(8.));
+        if bring.asks == Asks::WhatItsFor {
+            let has = bring.has.as_deref().map_or_else(
+                || format!("It can't join {old} while it's a gateway."),
+                |has| format!("It has {has}, so it can't just join {old}."),
+            );
+            let join = format!("Let it join {old}");
+            let joins = "Its threads, projects and the agents signed in there come along. The rest of its settings and its keys are deleted.";
+            let join = answer("let-join", join, joins, false, cx)
+                .child(chevron(cx))
+                .on_click(cx.listener(|shell, _, window, cx| shell.let_it_join(window, cx)));
+            let uses = format!("Make {new} your gateway");
+            let use_it = answer(
+                "use-it",
+                uses,
+                "You decide next what moves there.",
+                false,
+                cx,
+            )
+            .child(chevron(cx))
+            .on_click(cx.listener(|shell, _, _, cx| shell.ask_next(Asks::WhatToUse, cx)));
+            let foot = foot().child(div().flex_1()).child(cancel);
+            let content = vec![
+                text(has, cx).into_any_element(),
+                group(vec![join, use_it]).into_any_element(),
+                foot.into_any_element(),
+            ];
+            return (title, content);
+        }
         if bring.asks == Asks::AboutOld {
             let others = self.who_else_uses_it(cx);
             let joins = "Its threads, projects and the agents signed in there come along. The rest of its settings are deleted. Threads that used an API key or a sign-in made for every device can't go on.".to_owned();

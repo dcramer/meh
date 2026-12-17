@@ -1,7 +1,14 @@
-use crate::{carried::Carried, link::Following, setup::link_in, without_window};
+use crate::{
+    carried::Carried,
+    link::Following,
+    setup::{Joining, link_in},
+    without_window,
+};
 use meh_link::{client, pairing::Code, release::Version};
+use meh_proto::id::DeviceId;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeSet,
     ffi::OsString,
     io::{BufRead as _, Write as _},
     net::Ipv6Addr,
@@ -21,13 +28,15 @@ use tokio::{
 const SCRIPT: &str = concat!(include_str!("path.sh"), include_str!("ssh.sh"));
 const ASKS: &str = "MEH_SSH_ASKS";
 const UNREACHABLE: &str = "4";
+const HAS_ANOTHER: [&str; 2] = ["which doesn't answer", "already belongs to"];
 const LAST_WORDS: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Debug)]
 pub enum Goal {
     Join {
-        addresses: Vec<String>,
-        code: String,
+        to: Joining,
+        ours: BTreeSet<DeviceId>,
+        leaves: bool,
     },
     Gateway {
         code: Code,
@@ -35,11 +44,11 @@ pub enum Goal {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Doing {
     Connecting,
-    Sending,
-    SettingUp,
+    Sending(String),
+    SettingUp { was_sent: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +66,22 @@ pub struct Question {
     pub answer: oneshot::Sender<Option<String>>,
 }
 
+impl Question {
+    pub fn label(&self) -> String {
+        let words = &self.words;
+        if let Some(who) = words.strip_suffix("'s password") {
+            return format!("Password for {who}");
+        }
+        let key = words
+            .strip_prefix("Enter passphrase for key '")
+            .and_then(|rest| rest.strip_suffix('\''));
+        match key.and_then(|key| key.rsplit(['/', '\\']).next()) {
+            Some(key) => format!("Passphrase for {key}"),
+            None => words.clone(),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum News {
     Doing(Doing),
@@ -67,7 +92,7 @@ pub enum News {
 
 #[derive(Debug)]
 pub enum Reached {
-    Joined,
+    Joined(Option<DeviceId>),
     Gateway {
         addresses: Vec<String>,
         code: Option<Code>,
@@ -86,8 +111,14 @@ pub enum SshError {
     Root,
     #[error("meh runs agents on Linux and macOS, and that's {0}")]
     Unsupported(String),
+    #[error("it's one of your devices already")]
+    AlreadyYours(DeviceId),
+    #[error("it's a Windows PC")]
+    Windows,
     #[error("it can't reach your gateway")]
-    CantReach,
+    CantReach(String),
+    #[error("{0}")]
+    Elsewhere(String),
     #[error("{0}")]
     Said(String),
     #[error("the connection ended before it was done")]
@@ -100,6 +131,13 @@ impl SshError {
             std::io::ErrorKind::NotFound => Self::NoSsh,
             _ => Self::Run(error.to_string()),
         }
+    }
+
+    pub fn is_about_getting_in(&self) -> bool {
+        matches!(
+            self,
+            Self::NoSsh | Self::Run(_) | Self::Refused(_) | Self::Ended | Self::Windows
+        )
     }
 }
 
@@ -197,7 +235,11 @@ impl Ssh {
                 Ok(order) => order,
                 Err(error) => return Some(Err(error)),
             };
-            let _ = tell.send(News::Doing(Doing::Sending));
+            let was_sent = order.brings.is_some();
+            let _ = tell.send(News::Doing(match was_sent {
+                true => Doing::Sending(there.describe()),
+                false => Doing::SettingUp { was_sent },
+            }));
             if let Err(error) = order.send(to).await {
                 return Some(Err(error));
             }
@@ -205,7 +247,7 @@ impl Ssh {
             loop {
                 let line = lines.next_line().await.ok().flatten()?;
                 if line == "meh-placed" {
-                    let _ = tell.send(News::Doing(Doing::SettingUp));
+                    let _ = tell.send(News::Doing(Doing::SettingUp { was_sent }));
                 } else if let Some(status) = line.strip_prefix("meh-ended ") {
                     return Some(read_end(status, &said, goal, &there));
                 } else {
@@ -242,12 +284,14 @@ struct There {
     role: String,
     has: Option<Version>,
     address: Option<String>,
+    device: Option<DeviceId>,
+    gateway: Option<DeviceId>,
 }
 
 impl There {
     fn read(line: &str) -> Option<Self> {
         let words: Vec<_> = line.strip_prefix("meh-there ")?.split(' ').collect();
-        let [system, chip, user, role, has, address] = words.as_slice() else {
+        let [system, chip, user, role, has, address, device, gateway] = words.as_slice() else {
             return None;
         };
         Some(Self {
@@ -257,7 +301,22 @@ impl There {
             role: (*role).to_owned(),
             has: has.parse().ok(),
             address: Some((*address).to_owned()).filter(|address| address != "-"),
+            device: device.parse().ok(),
+            gateway: gateway.parse().ok(),
         })
+    }
+
+    fn describe(&self) -> String {
+        let system = match self.system.as_str() {
+            "Darwin" => "macOS",
+            other => other,
+        };
+        let chip = match self.chip.as_str() {
+            "x86_64" | "amd64" => "x86-64",
+            "aarch64" | "arm64" => "ARM",
+            other => other,
+        };
+        format!("{system} on {chip}")
     }
 
     fn file(&self) -> Option<String> {
@@ -291,14 +350,28 @@ fn order<'a>(there: &There, goal: &Goal, carried: &'a [Carried]) -> Result<Order
         let what = format!("{} on {}", there.system, there.chip);
         SshError::Unsupported(what)
     })?;
-    let is_set_up = ["gateway", "worker"].contains(&there.role.as_str());
+    let is_worker = there.role == "worker";
+    if let Goal::Join { ours, .. } = goal
+        && let Some(device) = there.device.filter(|it| is_worker && ours.contains(it))
+    {
+        return Err(SshError::AlreadyYours(device));
+    }
+    let is_set_up = is_worker || there.role == "gateway";
     let brings = carried.iter().find(|carried| {
         let is_newer = there.has.is_none() || there.has < carried.build.version();
         !is_set_up && carried.build.file == file && is_newer
     });
     let (what, code, more) = match goal {
         _ if there.role == "gateway" => ("code", String::new(), String::new()),
-        Goal::Join { addresses, code } => ("join", code.clone(), addresses.join(" ")),
+        Goal::Join { to, leaves, .. } => {
+            let was_removed = is_worker && there.gateway == Some(to.gateway);
+            let what = if *leaves || was_removed {
+                "rejoin"
+            } else {
+                "join"
+            };
+            (what, to.code.clone(), to.addresses.join(" "))
+        }
         Goal::Gateway { code, leaves } => {
             let leave = if *leaves { "leave" } else { "" };
             ("gateway", code.reveal().to_owned(), leave.to_owned())
@@ -315,14 +388,21 @@ fn order<'a>(there: &There, goal: &Goal, carried: &'a [Carried]) -> Result<Order
 impl Order<'_> {
     async fn send(&self, mut to: tokio::process::ChildStdin) -> Result<(), SshError> {
         let failed = |error: std::io::Error| SshError::Run(error.to_string());
-        let size = self.brings.map_or(0, |brings| brings.build.size);
+        let mut brings = match self.brings {
+            Some(brings) => {
+                let file = tokio::fs::File::open(&brings.path).await.map_err(failed)?;
+                let size = file.metadata().await.map_err(failed)?.len();
+                Some((file, size))
+            }
+            None => None,
+        };
+        let size = brings.as_ref().map_or(0, |(_, size)| *size);
         let head = format!("{size}\n{}\n{}\n{}\n", self.what, self.code, self.more);
         if to.write_all(head.as_bytes()).await.is_err() {
             return Ok(());
         }
-        if let Some(brings) = self.brings {
-            let mut file = tokio::fs::File::open(&brings.path).await.map_err(failed)?;
-            let _ = tokio::io::copy(&mut file, &mut to).await;
+        if let Some((file, _)) = &mut brings {
+            let _ = tokio::io::copy(file, &mut to).await;
         }
         let _ = to.shutdown().await;
         Ok(())
@@ -332,7 +412,14 @@ impl Order<'_> {
 fn read_end(status: &str, said: &str, goal: &Goal, there: &There) -> Result<Reached, SshError> {
     let said = said.trim();
     match (status, goal) {
-        ("0", Goal::Join { .. }) if there.role != "gateway" => Ok(Reached::Joined),
+        ("0", Goal::Join { .. }) if there.role != "gateway" => {
+            let device = said
+                .lines()
+                .find_map(|line| line.strip_prefix("meh-device "));
+            Ok(Reached::Joined(
+                device.and_then(|it| it.trim().parse().ok()),
+            ))
+        }
         ("0", _) => {
             let link = link_in(said).ok_or_else(|| SshError::Said(complaint(said)))?;
             let own = client::read_invitation(&link).and_then(|(_, code)| code);
@@ -344,7 +431,18 @@ fn read_end(status: &str, said: &str, goal: &Goal, there: &There) -> Result<Reac
                 }),
             })
         }
-        (UNREACHABLE, Goal::Join { .. }) if there.role != "gateway" => Err(SshError::CantReach),
+        (UNREACHABLE, Goal::Join { .. }) if there.role != "gateway" => {
+            let mut lines = said.lines().skip_while(|line| !line.starts_with("error: "));
+            let why = lines.nth(1).map(str::trim);
+            let why = why.filter(|why| !why.is_empty() && !why.starts_with("Try: "));
+            let why = why.unwrap_or("Put both on one network, or on Tailscale.");
+            Err(SshError::CantReach(why.to_owned()))
+        }
+        (_, Goal::Join { leaves: false, .. })
+            if HAS_ANOTHER.iter().any(|words| said.contains(words)) =>
+        {
+            Err(SshError::Elsewhere(complaint(said)))
+        }
         _ => Err(SshError::Said(complaint(said))),
     }
 }
@@ -385,6 +483,10 @@ fn complaint(said: &str) -> String {
 }
 
 fn why_not(host: &str, complaints: &str) -> SshError {
+    let is_windows = ["is not recognized", "'exec'", "\"exec\""];
+    if is_windows.iter().any(|it| complaints.contains(it)) {
+        return SshError::Windows;
+    }
     if complaints.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
         let name = host.rsplit_once('@').map_or(host, |(_, name)| name);
         return SshError::Refused(format!(
@@ -525,6 +627,10 @@ mod tests {
     };
     use tokio::sync::mpsc::unbounded_channel;
 
+    fn id(n: u64) -> DeviceId {
+        format!("{n:026}").parse().unwrap()
+    }
+
     struct Place(PathBuf);
 
     impl Drop for Place {
@@ -546,7 +652,10 @@ exec env -i PATH="$PATH" HOME="$here/there" SHELL=/bin/sh SSH_CONNECTION="10.0.0
 echo "$*" >> "$HOME/asked"
 echo "$PATH" > "$HOME/path"
 case "$*" in
-  *unreachable*) echo "error: can't reach it" >&2; exit 4 ;;
+  *unreachable*) printf "error: can't reach it\n  Install Tailscale here.\n  Try: again\n" >&2; exit 4 ;;
+  *lost*--leave | *busy*--leave) ;;
+  *busy*) printf "error: this device already belongs to office\n  Try: meh setup reset, to leave it first\n" >&2; exit 1 ;;
+  *lost*) echo "error: this device belongs to office, which doesn't answer" >&2; exit 1 ;;
   *taken*) printf "error: it belongs to atlas\n  Try: meh setup reset\n" >&2; exit 1 ;;
   "setup gateway --code"*)
     [ -e "$HOME/started" ] || { echo "error: couldn't start mehd: timed out" >&2; exit 1; }
@@ -604,7 +713,7 @@ esac
                     file: format!("mehd-{system}-{chip}"),
                     version: version.into(),
                     sum: sum_of(&path).unwrap(),
-                    size: path.metadata().unwrap().len(),
+                    size: 7,
                     proof: None,
                 },
                 path,
@@ -614,6 +723,14 @@ esac
         fn has_role(&self, role: &str) {
             let config = format!(
                 "{{\n  \"name\": \"x\",\n  \"role\": {{\n    \"role\": \"{role}\"\n  }}\n}}"
+            );
+            std::fs::write(self.0.join("there/.meh/meh.json"), config).unwrap();
+        }
+
+        fn is_worker(&self, device: u64, gateway: u64) {
+            let [device, gateway] = [device, gateway].map(id);
+            let config = format!(
+                "{{\n  \"device\": \"{device}\",\n  \"role\": {{\n    \"role\": \"worker\",\n    \"paired\": {{\n      \"gateway\": \"{gateway}\"\n    }}\n  }}\n}}"
             );
             std::fs::write(self.0.join("there/.meh/meh.json"), config).unwrap();
         }
@@ -640,8 +757,13 @@ esac
 
     fn join(addresses: &[&str]) -> Goal {
         Goal::Join {
-            addresses: addresses.iter().map(ToString::to_string).collect(),
-            code: "K7Q4M2".into(),
+            to: Joining {
+                gateway: id(1),
+                addresses: addresses.iter().map(ToString::to_string).collect(),
+                code: "K7Q4M2".into(),
+            },
+            ours: [id(2)].into(),
+            leaves: false,
         }
     }
 
@@ -657,14 +779,15 @@ esac
         let place = Place::new();
         let carried = [place.carries("0.1.0-dev.2")];
         let joined = place.set_up(join(&["unreachable:1", "atlas:7433"]), &carried);
-        assert!(matches!(joined.await, Ok(Reached::Joined)));
+        assert!(matches!(joined.await, Ok(Reached::Joined(None))));
         assert!(is_program(&place.0.join("there/.local/bin/meh")));
         assert_eq!(
             place.read("asked"),
             "setup join unreachable:1 --code K7Q4M2\nsetup join atlas:7433 --code K7Q4M2\n"
         );
         let nowhere = place.set_up(join(&["unreachable:1"]), &carried).await;
-        assert_eq!(nowhere.unwrap_err(), SshError::CantReach);
+        let why = "Install Tailscale here.".to_owned();
+        assert_eq!(nowhere.unwrap_err(), SshError::CantReach(why));
     }
 
     #[tokio::test]
@@ -704,6 +827,70 @@ esac
         let said = "it belongs to atlas. Try there: meh setup reset";
         assert_eq!(refused.unwrap_err(), SshError::Said(said.into()));
         assert!(place.read(".local/bin/mehd").contains("dev.1"));
+    }
+
+    #[tokio::test]
+    async fn a_device_you_know_is_recognised_and_one_you_removed_comes_back() {
+        let place = Place::new();
+        place.mehd("there/.local/bin/mehd", "0.1.0-dev.1");
+        place.is_worker(2, 1);
+        let ours = place.set_up(join(&["atlas:7433"]), &[]).await;
+        let device = id(2);
+        assert_eq!(ours.unwrap_err(), SshError::AlreadyYours(device));
+        assert_eq!(place.read("asked"), "", "it's left alone");
+
+        place.is_worker(3, 1);
+        let joined = place.set_up(join(&["atlas:7433"]), &[]).await.unwrap();
+        let Reached::Joined(Some(device)) = joined else {
+            panic!("it doesn't say which device it is");
+        };
+        assert_eq!(device, id(3));
+        assert_eq!(
+            place.read("asked"),
+            "setup join atlas:7433 --code K7Q4M2 --leave\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn another_gateway_is_only_left_when_you_say_so() {
+        let place = Place::new();
+        place.mehd("there/.local/bin/mehd", "0.1.0-dev.1");
+        place.is_worker(3, 9);
+        for its_gateway in ["lost:1", "busy:1"] {
+            let refused = place.set_up(join(&[its_gateway]), &[]).await.unwrap_err();
+            assert!(matches!(refused, SshError::Elsewhere(_)), "{refused}");
+            let mut goal = join(&[its_gateway]);
+            if let Goal::Join { leaves, .. } = &mut goal {
+                *leaves = true;
+            }
+            let joined = place.set_up(goal, &[]).await;
+            assert!(matches!(joined, Ok(Reached::Joined(Some(_)))));
+        }
+    }
+
+    #[test]
+    fn a_passphrase_is_asked_for_by_the_name_of_its_key() {
+        let label = |prompt: &str| question(prompt, "", oneshot::channel().0).label();
+        for prompt in [
+            "Enter passphrase for key '/home/dana/.ssh/id_ed25519': ",
+            "Enter passphrase for key 'C:\\Users\\dana/.ssh/id_ed25519': ",
+        ] {
+            assert_eq!(label(prompt), "Passphrase for id_ed25519");
+        }
+        assert_eq!(label("Verification code: "), "Verification code");
+    }
+
+    #[test]
+    fn a_windows_pc_is_told_apart_by_what_its_shell_says() {
+        for said in [
+            "'exec' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n",
+            "Der Befehl \"exec\" ist entweder falsch geschrieben oder\r\n",
+            "exec : The term 'exec' is not recognized as the name of a cmdlet\r\n",
+        ] {
+            assert_eq!(why_not("office", said), SshError::Windows);
+        }
+        let missing = why_not("forge", "sh: exec: /bin/sh: not found\n");
+        assert!(matches!(missing, SshError::Refused(_)));
     }
 
     #[tokio::test]
@@ -748,7 +935,7 @@ esac
         std::fs::write(place.0.join("there/.profile"), profile).unwrap();
         let joining = place.set_up(join(&["atlas:7433"]), &[]);
         let joined = tokio::time::timeout(Duration::from_secs(20), joining).await;
-        assert!(matches!(joined, Ok(Ok(Reached::Joined))));
+        assert!(matches!(joined, Ok(Ok(Reached::Joined(_)))));
         assert!(place.read("path").starts_with("/own/tools:"));
     }
 
@@ -786,7 +973,7 @@ esac
     }
 
     fn there(system: &str, user: &str, has: &str) -> There {
-        There::read(&format!("meh-there {system} x86_64 {user} - {has} -")).unwrap()
+        There::read(&format!("meh-there {system} x86_64 {user} - {has} - - -")).unwrap()
     }
 
     #[test]
@@ -845,6 +1032,7 @@ esac
         };
         assert_eq!(question.words, "you@atlas's password");
         assert_eq!(question.kind, Kind::Secret);
+        assert_eq!(question.label(), "Password for you@atlas");
         question.answer.send(Some("a \"b\" ü".into())).unwrap();
         assert_eq!(asked.await.unwrap().as_deref(), Some("a \"b\" ü"));
         assert!(matches!(news.recv().await, Some(News::Answered)));

@@ -1,6 +1,7 @@
 use crate::{look, tunnel::Tunnels, updates::AppUpdates};
 use gpui_kit::*;
 use meh_client::{
+    devices,
     link::{Asked, Link, Network, Told},
     prefs::{Folder, Prefs},
     setup,
@@ -9,7 +10,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{Index, News, ThreadCommand, Why},
-    client::Paired,
+    client::{Paired, is_on_a_tailnet},
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::Op,
@@ -243,7 +244,7 @@ impl Hub {
         let devices = self.index.state.devices.iter();
         let computers = devices.filter(|(_, device)| device.kind == DeviceKind::Computer);
         let ours: BTreeSet<_> = computers.map(|(id, _)| *id).collect();
-        if !cfg!(windows) || self.awake_for == ours {
+        if !wsl::is_here() || self.awake_for == ours {
             return;
         }
         self.awake_for = ours.clone();
@@ -270,6 +271,35 @@ impl Hub {
             });
         })
         .detach();
+    }
+
+    pub fn keep_new_one_awake(&mut self, new: wsl::Awake, cx: &mut Context<Self>) {
+        let system = new.system.clone();
+        self.remember(cx, |prefs| {
+            prefs.awake.retain(|known| known.system != new.system);
+            prefs.awake.push(new);
+        });
+        cx.background_spawn(async move {
+            if let Err(error) = wsl::keep_awake(&system) {
+                tracing::warn!("exception.message" = %error, "couldn't keep WSL awake");
+            }
+        })
+        .detach();
+    }
+
+    pub fn is_shut_in(&self) -> bool {
+        let Some(gateway) = self.link.as_ref().map(|link| link.paired().gateway) else {
+            return false;
+        };
+        let worker = self.index.workers.get(&gateway);
+        if worker.is_some_and(|worker| worker.wsl.is_some()) {
+            return devices::is_shut_in(&self.index, gateway);
+        }
+        let device = self.index.state.devices.get(&gateway);
+        let its = device.and_then(|device| device.gateway.as_ref());
+        let on_a_tailnet =
+            its.is_some_and(|its| its.addresses.iter().any(|it| is_on_a_tailnet(it)));
+        self.in_wsl(gateway).is_some() && !on_a_tailnet
     }
 
     pub fn keep_tunnels(&mut self) {

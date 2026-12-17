@@ -289,6 +289,78 @@ pub fn can_update(index: &Index) -> Vec<DeviceId> {
     ready.map(|(id, _)| *id).collect()
 }
 
+pub fn older_than_this_app(index: &Index, carried: &[Carried]) -> Vec<DeviceId> {
+    let is_older = |info: &WorkerInfo| {
+        let (Some(running), Some(own)) = (&info.build, read(&info.release)) else {
+            return false;
+        };
+        let news = |carried: &Carried| {
+            let version = carried.build.fits(running, own).ok();
+            version.is_some_and(|version| coming(info) < Some(version))
+        };
+        info.online && carried.iter().any(news)
+    };
+    let older = index.workers.iter().filter(|(_, info)| is_older(info));
+    older.map(|(id, _)| *id).collect()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Home {
+    Device(DeviceId),
+    Pc {
+        name: String,
+        systems: Vec<DeviceId>,
+    },
+}
+
+pub fn by_pc(index: &Index, devices: &[DeviceId]) -> Vec<Home> {
+    let pc_of = |id: &DeviceId| Some(index.workers.get(id)?.wsl.as_ref()?.pc.clone());
+    let on = |pc: &String| {
+        let on_it = devices.iter().filter(|id| pc_of(id).as_ref() == Some(pc));
+        on_it.copied().collect::<Vec<_>>()
+    };
+    let mut homes = vec![];
+    for id in devices {
+        let shared = pc_of(id).map(|pc| (on(&pc), pc));
+        homes.push(match shared {
+            Some((systems, _)) if systems.len() > 1 && systems[0] != *id => continue,
+            Some((systems, name)) if systems.len() > 1 => Home::Pc { name, systems },
+            _ => Home::Device(*id),
+        });
+    }
+    homes
+}
+
+pub fn without_its_pc(name: &str, pc: &str) -> String {
+    let short = name.strip_suffix(&format!(" on {pc}"));
+    short.unwrap_or(name).to_owned()
+}
+
+pub fn was_here_before(index: &Index, new: DeviceId) -> Option<DeviceId> {
+    let machine = index.workers.get(&new)?.machine.as_ref()?;
+    let is_it = |id: &&DeviceId| {
+        let info = index.workers.get(*id);
+        **id != new
+            && info.is_some_and(|info| !info.online && info.machine.as_ref() == Some(machine))
+    };
+    index.state.devices.keys().find(is_it).copied()
+}
+
+pub fn is_shut_in(index: &Index, gateway: DeviceId) -> bool {
+    let wsl = index.workers.get(&gateway).and_then(|it| it.wsl.as_ref());
+    wsl.is_some_and(|wsl| wsl.is_shut_in)
+}
+
+pub fn cut_off_by(index: &Index, new_gateway: DeviceId) -> Vec<DeviceId> {
+    if !is_shut_in(index, new_gateway) {
+        return vec![];
+    }
+    let pc_of = |id: &DeviceId| Some(&index.workers.get(id)?.wsl.as_ref()?.pc);
+    let its = pc_of(&new_gateway);
+    let others = index.workers.keys().filter(|id| pc_of(id) != its);
+    others.copied().collect()
+}
+
 pub fn could_be_gateway(index: &Index, gateway: DeviceId) -> Option<Vec<(DeviceId, String)>> {
     let others = index.workers.iter().filter(|(id, _)| **id != gateway);
     let others: Vec<_> = others
@@ -508,6 +580,69 @@ mod tests {
         bench.takes(first, newer, true);
         assert_eq!(bench.says_with(second, newer).act, Some(Act::Send));
         assert_eq!(bench.says(second).words, "", "it doesn't update by itself");
+    }
+
+    #[test]
+    fn every_older_device_is_counted_whichever_goes_first() {
+        let mut bench = Bench::new();
+        let (first, second) = (bench.first, bench.second);
+        bench.takes(first, "0.5.0-dev.141", true);
+        bench.takes(second, "0.5.0-dev.141", true);
+        let carried = [carries("0.5.0-dev.142")];
+        let older = |bench: &Bench| older_than_this_app(&bench.index, &carried);
+        assert_eq!(older(&bench).len(), 2);
+        bench.at(first).update = Some(NewVersion {
+            version: "0.5.0-dev.142".into(),
+            by_ms: None,
+            problem: None,
+            was_sent: true,
+        });
+        assert_eq!(older(&bench), [second], "the first has it, and waits");
+        bench.at(second).online = false;
+        assert!(older(&bench).is_empty());
+    }
+
+    #[test]
+    fn systems_on_one_pc_are_listed_together() {
+        let mut bench = Bench::new();
+        let (first, second) = (bench.first, bench.second);
+        let ids = [first, second];
+        assert_eq!(by_pc(&bench.index, &ids), ids.map(Home::Device));
+        let on = |pc: &str, is_shut_in| {
+            Some(meh_link::api::InWsl {
+                pc: pc.into(),
+                system: "Ubuntu".into(),
+                is_shut_in,
+            })
+        };
+        bench.at(first).wsl = on("desk", true);
+        assert_eq!(by_pc(&bench.index, &ids), ids.map(Home::Device));
+        assert_eq!(cut_off_by(&bench.index, first), [second]);
+        assert!(cut_off_by(&bench.index, second).is_empty());
+        bench.at(second).wsl = on("desk", true);
+        let pc = Home::Pc {
+            name: "desk".into(),
+            systems: ids.to_vec(),
+        };
+        assert_eq!(by_pc(&bench.index, &ids), [pc]);
+        assert!(cut_off_by(&bench.index, first).is_empty());
+        assert_eq!(without_its_pc("Ubuntu on desk", "desk"), "Ubuntu");
+        assert_eq!(without_its_pc("work", "desk"), "work");
+    }
+
+    #[test]
+    fn a_computer_thats_set_up_again_is_recognised_only_while_the_old_one_is_gone() {
+        let mut bench = Bench::new();
+        let (old, new) = (bench.first, bench.second);
+        assert_eq!(was_here_before(&bench.index, new), None);
+        let machine = Some("one".to_owned());
+        bench.at(old).machine = machine.clone();
+        bench.at(new).machine = machine;
+        assert_eq!(was_here_before(&bench.index, new), None, "both are online");
+        bench.at(old).online = false;
+        assert_eq!(was_here_before(&bench.index, new), Some(old));
+        bench.index.state.devices.remove(&old);
+        assert_eq!(was_here_before(&bench.index, new), None, "it was removed");
     }
 
     struct Bench {

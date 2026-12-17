@@ -20,6 +20,7 @@ use meh_proto::{
 };
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
+    collections::BTreeSet,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -28,6 +29,31 @@ use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     task::{AbortHandle, JoinHandle},
 };
+
+async fn step_in(old: &Client, new: &Client) -> Result<DeviceId> {
+    let code = new.post::<NewCode>("/v1/codes", &WantCode::default()).await;
+    let code = code.map_err(|error| didnt_move(error, &new.paired().gateway_name))?;
+    let mut addresses = new.paired().addresses.clone();
+    addresses.extend(code.addresses);
+    let mut known = BTreeSet::new();
+    addresses.retain(|address| known.insert(address.clone()));
+    let ask = BecomeWorker {
+        of: new.paired().gateway,
+        addresses,
+        code: code.code,
+    };
+    let joined = old.post::<DeviceId>("/v1/gateway/worker", &ask).await;
+    let joined = joined.map_err(|error| didnt_move(error, &old.paired().gateway_name))?;
+    for wait in WAITS {
+        let index = new.get::<Index>("/v1/index").await;
+        let is_there = |index: Index| index.workers.get(&joined).is_some_and(|it| it.online);
+        if index.is_ok_and(is_there) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+    }
+    Ok(joined)
+}
 
 const WAITS: [u64; 5] = [0, 1, 2, 5, 10];
 
@@ -402,32 +428,12 @@ impl Link {
 
     pub fn become_worker(&self, there: Paired, key: DeviceKey) -> Asked<DeviceId> {
         let client = self.client.clone();
-        self.ask(async move {
-            let (old, new) = (&client.paired().gateway_name, there.gateway_name.clone());
-            let (of, addresses) = (there.gateway, there.addresses.clone());
-            let new_gateway = Client::new(there, key)?;
-            let NewCode { code, .. } = new_gateway
-                .post("/v1/codes", &WantCode::default())
-                .await
-                .map_err(|error| didnt_move(error, &new))?;
-            let ask = BecomeWorker {
-                of,
-                addresses,
-                code,
-            };
-            let joined = client.post::<DeviceId>("/v1/gateway/worker", &ask).await;
-            let joined = joined.map_err(|error| didnt_move(error, old))?;
-            for wait in WAITS {
-                let index = new_gateway.get::<Index>("/v1/index").await;
-                let is_there =
-                    |index: Index| index.workers.get(&joined).is_some_and(|it| it.online);
-                if index.is_ok_and(is_there) {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_secs(wait)).await;
-            }
-            Ok(joined)
-        })
+        self.ask(async move { step_in(&client, &Client::new(there, key)?).await })
+    }
+
+    pub fn let_join(&self, there: Paired, key: DeviceKey) -> Asked<DeviceId> {
+        let client = self.client.clone();
+        self.ask(async move { step_in(&Client::new(there, key)?, &client).await })
     }
 
     pub fn new_code(&self) -> Asked<NewCode> {
@@ -504,6 +510,10 @@ impl Link {
             let bytes = tokio::fs::read(&carried.path).await;
             let bytes = bytes.map_err(ClientError::NoBuild)?;
             let build = carried.build;
+            if bytes.len() as u64 != build.size {
+                let why = "it changed since this app opened. Open the app again first";
+                return Err(ClientError::NoBuild(std::io::Error::other(why)));
+            }
             let begin = WorkerCommand::TakeBuild { build };
             link.ask_worker_now::<()>(worker, &begin).await?;
             for (part, bytes) in bytes.chunks(PART).enumerate() {

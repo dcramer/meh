@@ -1,4 +1,4 @@
-use crate::setup::{LocalError, brought, complaint, link_in};
+use crate::setup::{Joining, LocalError, brought, complaint, link_in};
 use meh_link::{client, pairing::Code};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -33,26 +33,89 @@ const SCRIPT: &str = concat!(include_str!("path.sh"), include_str!("wsl.sh"));
 pub struct System {
     pub name: String,
     pub gateway: bool,
+    pub device: Option<DeviceId>,
+    pub is_running: bool,
+    pub is_default: bool,
+}
+
+pub fn is_here() -> bool {
+    cfg!(windows) || (cfg!(debug_assertions) && std::env::var_os("MEH_PRETEND_WSL").is_some())
 }
 
 pub fn systems() -> Vec<System> {
     let running = listed(&["--list", "--running", "--quiet"]);
-    let known = listed(&["--list", "--quiet"]).into_iter();
-    let looked_at = known.map(|name| System {
-        gateway: running.contains(&name) && is_gateway(&name),
-        name,
-    });
-    looked_at.collect()
+    let default = wsl(&["--list", "--verbose"]).stdin(Stdio::null()).output();
+    let default = default.ok().and_then(|it| read_default(&it.stdout));
+    let known = listed(&["--list", "--quiet"]);
+    let look_at = |name: &String| {
+        let is_running = running.contains(name);
+        let stands = is_running.then(|| standing(name)).flatten();
+        System {
+            gateway: matches!(stands, Some((Role::Gateway, _))),
+            device: stands.map(|(_, device)| device),
+            is_default: default.as_ref() == Some(name),
+            is_running,
+            name: name.clone(),
+        }
+    };
+    std::thread::scope(|scope| {
+        let look_at = &look_at;
+        let looking: Vec<_> = known
+            .iter()
+            .map(|name| scope.spawn(move || look_at(name)))
+            .collect();
+        let looked = looking.into_iter().filter_map(|it| it.join().ok());
+        looked.collect()
+    })
 }
 
 pub fn devices() -> Vec<Awake> {
     let running = listed(&["--list", "--running", "--quiet"]).into_iter();
     let set_up = running.filter_map(|system| {
-        let said = ask(&system, "device", "-").ok()?.stdout;
-        let device = String::from_utf8_lossy(&said).trim().parse().ok()?;
+        let (_, device) = standing(&system)?;
         Some(Awake { device, system })
     });
     set_up.collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Role {
+    Gateway,
+    Worker,
+}
+
+fn standing(system: &str) -> Option<(Role, DeviceId)> {
+    read_standing(&ask(system, "stands", "-").ok()?.stdout)
+}
+
+fn read_standing(said: &[u8]) -> Option<(Role, DeviceId)> {
+    let said = String::from_utf8_lossy(said);
+    let last = said.lines().rev().find(|line| !line.trim().is_empty())?;
+    let (role, device) = last.trim().split_once(' ')?;
+    let role = match role {
+        "gateway" => Role::Gateway,
+        "worker" => Role::Worker,
+        _ => return None,
+    };
+    Some((role, device.parse().ok()?))
+}
+
+fn read_default(listed: &[u8]) -> Option<String> {
+    let plain: Vec<u8> = listed.iter().copied().filter(|byte| *byte != 0).collect();
+    let text = String::from_utf8_lossy(&plain);
+    let line = text
+        .lines()
+        .find_map(|line| line.trim().strip_prefix('*'))?;
+    line.split_whitespace().next().map(str::to_owned)
+}
+
+pub fn join(system: &str, to: &Joining) -> Result<Awake, LocalError> {
+    bring(system)?;
+    let output = ask(system, "join", &to.in_one_word())?;
+    let joined = read_standing(&output.stdout).filter(|_| output.status.success());
+    let (_, device) = joined.ok_or_else(|| complaint(&output))?;
+    let system = system.to_owned();
+    Ok(Awake { device, system })
 }
 
 pub fn worth_keeping(
@@ -99,10 +162,6 @@ fn bring(system: &str) -> Result<(), LocalError> {
     } else {
         Err(complaint(&output))
     }
-}
-
-fn is_gateway(system: &str) -> bool {
-    ask(system, "is-gateway", "-").is_ok_and(|output| output.status.success())
 }
 
 fn listed(arguments: &[&str]) -> Vec<String> {
@@ -204,6 +263,66 @@ mod tests {
         let wide: Vec<u8> = listed.encode_utf16().flat_map(u16::to_le_bytes).collect();
         assert_eq!(read_systems(&wide), ["Ubuntu", "Debian"]);
         assert!(read_systems(b"\r\n").is_empty());
+    }
+
+    #[test]
+    fn the_default_system_is_the_one_with_a_star() {
+        let listed = "  NAME              STATE           VERSION\r\n  Debian            Stopped         2\r\n* Ubuntu-24.04      Running         2\r\n";
+        let named = Some("Ubuntu-24.04".to_owned());
+        assert_eq!(read_default(listed.as_bytes()), named);
+        let wide: Vec<u8> = listed.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(read_default(&wide), named);
+        assert_eq!(read_default(b""), None);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_system_joins_at_the_first_address_that_answers() {
+        let home = new_home();
+        let mehd = home.join("mehd");
+        let device = DeviceId::made_at(crate::now_ms());
+        let gateway = DeviceId::made_at(1);
+        let to = Joining {
+            gateway,
+            code: "K7Q4M2".into(),
+            addresses: vec!["far:1".into(), "atlas:7433".into()],
+        };
+        let config = |of: DeviceId| {
+            format!(
+                "{{\n  \"device\": \"{device}\",\n  \"role\": {{\n    \"role\": \"worker\",\n    \"paired\": {{\n      \"gateway\": \"{of}\"\n    }}\n  }}\n}}"
+            )
+        };
+        std::fs::create_dir_all(home.join(".meh")).unwrap();
+        let does = r#"echo "$*" >> "$HOME/asked"
+case $* in
+  *far*) echo "error: can't reach far:1" >&2; exit 4 ;;
+  *taken*) echo "error: it belongs to office" >&2; exit 1 ;;
+esac
+[ ! -e "$HOME/next" ] || mv "$HOME/next" "$HOME/.meh/meh.json"
+echo "Joined atlas""#;
+        write_program(&mehd, does);
+        std::fs::write(home.join("next"), config(gateway)).unwrap();
+        let join = |to: &Joining| run_in(&home, "join", mehd.to_str().unwrap(), &to.in_one_word());
+        let output = join(&to);
+        assert!(output.status.success());
+        assert_eq!(read_standing(&output.stdout), Some((Role::Worker, device)));
+        let asked = || std::fs::read_to_string(home.join("asked")).unwrap();
+        assert_eq!(
+            asked(),
+            "setup join far:1 --code K7Q4M2\nsetup join atlas:7433 --code K7Q4M2\n"
+        );
+
+        assert!(join(&to).status.success());
+        let again = "setup join atlas:7433 --code K7Q4M2 --leave\n";
+        assert!(asked().ends_with(again), "it was removed from this gateway");
+
+        let taken = Joining {
+            addresses: vec!["taken:1".into()],
+            ..to
+        };
+        let refused = complaint(&join(&taken)).to_string();
+        assert_eq!(refused, "it belongs to office");
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
@@ -390,9 +509,17 @@ mod tests {
         let mehd = home.join("mehd");
         let settings = home.join(".meh/meh.json");
         std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
-        std::fs::write(&settings, r#"{"role": {"role": "gateway"}}"#).unwrap();
+        std::fs::write(
+            &settings,
+            format!(
+                "{{\n  \"device\": \"{}\",\n  \"role\": {{ \"role\": \"gateway\" }}\n}}",
+                DeviceId::made_at(1)
+            ),
+        )
+        .unwrap();
         let run = |action| run_in(&home, action, mehd.to_str().unwrap(), "-");
-        let is_gateway = || run("is-gateway").status.success();
+        let stands = || read_standing(&run("stands").stdout);
+        let is_gateway = || matches!(stands(), Some((Role::Gateway, _)));
 
         assert!(!is_gateway());
         let gone = complaint(&run("keep")).to_string();
@@ -410,11 +537,10 @@ mod tests {
         std::fs::write(&settings, worker).unwrap();
         assert!(!is_gateway());
         assert_eq!(run("keep").stdout, b"running\n", "workers stay up too");
-        let said = String::from_utf8(run("device").stdout).unwrap();
-        assert_eq!(said.trim().parse(), Ok(device));
+        assert_eq!(stands(), Some((Role::Worker, device)));
         let undecided = format!("{{\n  \"device\": \"{device}\"\n}}");
         std::fs::write(&settings, undecided).unwrap();
-        assert!(run("device").stdout.is_empty());
+        assert_eq!(stands(), None);
 
         std::fs::remove_file(&settings).unwrap();
         assert!(!is_gateway());

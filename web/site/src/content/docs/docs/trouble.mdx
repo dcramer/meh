@@ -29,6 +29,7 @@ Run `meh doctor` on the device with the problem. It says what's wrong and what t
 | **A thread is paused** | The account's limit ran out | Wait. It goes on by itself |
 | **A thread asks you to sign in** | The [account's sign-in](/docs/profiles/#when-a-sign-in-stops-working) stopped working | **Sign in**, in the thread. It goes on by itself |
 | **“Couldn't set up atlas”** | `ssh` couldn't get in, or something is missing there | The message says what. Try `ssh atlas` in a terminal, or choose **Use a command** |
+| **“Another computer can't reach” your gateway** | It's in WSL, which usually only its own PC can connect to | Type the other device's name anyway. It becomes your gateway, and WSL goes on running threads |
 | **An account from your shell is missing**, such as Amazon Bedrock | mehd doesn't see what your shell's profile exports | Put variables such as `CLAUDE_CODE_USE_BEDROCK` under `env` in `~/.claude/settings.json` |
 | **The code doesn't work** | It was used, or is older than 10 minutes | Get a new one in **Settings > Devices**, or with `meh setup code` |
 | **“meh is already set up on this device”** | Another copy of meh runs there, maybe as another user | Use that one, or remove it in **Settings > Devices** first |

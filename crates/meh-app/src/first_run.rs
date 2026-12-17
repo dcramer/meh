@@ -14,7 +14,7 @@ use gpui_kit::*;
 use meh_client::{
     compose,
     setup::{self, Offer},
-    words,
+    words, wsl,
 };
 use meh_link::client;
 use meh_proto::thread::Mark;
@@ -23,11 +23,12 @@ const FACE_WIDTH: Pixels = px(440.);
 const ROOM_FOR_A_FACE: Pixels = px(900.);
 const ROOM_TO_SPARE: Pixels = px(700.);
 const CORNER: Pixels = px(10.);
+const MANY_SYSTEMS: usize = 4;
 
 pub fn own_name() -> &'static str {
     if cfg!(target_os = "macos") {
         "Mac"
-    } else if cfg!(windows) {
+    } else if wsl::is_here() {
         "PC"
     } else {
         "device"
@@ -197,11 +198,18 @@ impl Shell {
         };
         let own = own_name();
         let mut rows = vec![];
-        if !cfg!(windows) {
+        if !wsl::is_here() {
             let detail = "Simplest. Threads stop when it sleeps.";
             rows.push(self.place(setup, Pick::Here, format!("This {own}"), detail, 0, cx));
         }
-        for (at, system) in setup.systems.iter().flatten().enumerate() {
+        let mut systems: Vec<_> = setup.systems.iter().flatten().collect();
+        systems.sort_by_key(|system| (!system.is_default, !system.gateway));
+        let hidden = match setup.shows_every_system || systems.len() < MANY_SYSTEMS {
+            true => 0,
+            false => systems.len() - 1,
+        };
+        systems.truncate(systems.len() - hidden);
+        for (at, system) in systems.into_iter().enumerate() {
             let detail = if system.gateway {
                 "meh is already there. This app connects to it."
             } else {
@@ -211,6 +219,26 @@ impl Shell {
             let title = format!("{}, in WSL", system.name);
             rows.push(self.place(setup, pick, title, detail, at + 1, cx));
         }
+        if hidden > 0 {
+            let what = format!("{hidden} more on this PC.");
+            rows.push(
+                answer(
+                    "more-systems",
+                    "Another WSL system",
+                    what,
+                    setup.waiting,
+                    cx,
+                )
+                .when(setup.waiting, |row| row.opacity(0.5))
+                .child(chevron(cx))
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    if let Some(setup) = shell.setup.as_mut().filter(|it| !it.waiting) {
+                        setup.shows_every_system = true;
+                    }
+                    cx.notify();
+                })),
+            );
+        }
         if setup.systems.is_none() {
             let looking = plain_row("looking", "This PC", "Looking for WSL", cx).child(ui::mark(
                 Mark::Running,
@@ -219,7 +247,7 @@ impl Shell {
             ));
             rows.push(looking);
         }
-        if cfg!(windows) && setup.systems.as_ref().is_some_and(Vec::is_empty) {
+        if wsl::is_here() && setup.systems.as_ref().is_some_and(Vec::is_empty) {
             let how = "Needs WSL. Run this in a terminal, then open meh again.";
             let install = self.command_box("wsl --install".into(), cx);
             rows.push(
@@ -341,7 +369,6 @@ impl Shell {
             return vec![];
         };
         let by_hand = *by_hand;
-        let mut content = vec![heading("Set up another device").into_any_element()];
         let is_reaching = setup.reaching.is_some();
         let waiting = setup.waiting && !is_reaching;
         let back = ui::button("start-over", "Back", Weight::Plain, cx)
@@ -352,11 +379,12 @@ impl Shell {
                 false => shell.back_to_choose(cx),
             }));
         let foot = div().flex().items_center().gap(px(8.)).child(back);
-        if let Some((reaching, buttons)) = self.render_reaching(cx) {
-            content.push(reaching);
+        if let Some((title, mut content, buttons)) = self.render_reaching(cx) {
+            content.insert(0, heading(title).into_any_element());
             content.push(foot.children(buttons).into_any_element());
             return content;
         }
+        let mut content = vec![heading("Set up another device").into_any_element()];
         let typed = setup.field.read(cx).value();
         let is_link = setup::is_an_address(typed.trim());
         let read = client::read_invitation(&typed).filter(|_| is_link);

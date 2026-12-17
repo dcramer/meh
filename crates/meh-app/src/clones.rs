@@ -47,7 +47,9 @@ impl Shell {
             worker,
             folders: None,
         };
-        let setup = Setup::new(step, "~/src", window, cx);
+        let mut setup = Setup::new(step, "~/src", window, cx);
+        let is_new = |setup: &Setup| matches!(setup.step, Step::Joined { .. });
+        setup.before = self.setup.take().filter(is_new).map(Box::new);
         setup.field.update(cx, |field, cx| {
             field.set_value(now, window, cx);
             field.focus(window, cx);

@@ -1,8 +1,9 @@
 use crate::{
+    add_device::{Failed, LATE_WORDS, Next, View, steps},
     look::look,
     names,
-    setup::{Setup, Step, Way, busy, field, text, trouble_line},
-    shell::Shell,
+    setup::{Setup, Step, text, trouble_line},
+    shell::{At, Shell, sentence},
     ui::{self, Weight, mono},
 };
 use gpui_kit::{
@@ -10,20 +11,20 @@ use gpui_kit::{
     *,
 };
 use meh_client::{
-    setup,
+    setup::{self, Joining},
     ssh::{self, Doing, Goal, Kind, News, Question, Reached, SshError},
 };
 use meh_link::{client, pairing::Code};
-use std::time::Duration;
 
 pub struct Reaching {
     host: String,
+    sent: Option<String>,
+    past: Vec<String>,
     words: &'static str,
     asks: Option<Question>,
     last_asked: Option<String>,
     was_wrong: bool,
     answer: Entity<InputState>,
-    has_asked: bool,
     _task: Task<()>,
 }
 
@@ -33,10 +34,18 @@ pub struct SwitchTo {
     code: Option<Code>,
 }
 
-const TUNNEL_OPENS: Duration = Duration::from_secs(3);
-
 impl Shell {
     pub fn add_typed(&mut self, typed: String, window: &mut Window, cx: &mut Context<Self>) {
+        let is_a_code = typed.parse::<Code>().is_ok() && typed == typed.to_uppercase();
+        if is_a_code {
+            self.show_view(View::NothingYet, window, cx);
+            if let Some(setup) = &self.setup {
+                let shown = typed.clone();
+                let field = setup.field.clone();
+                field.update(cx, |field, cx| field.set_value(shown, window, cx));
+            }
+            return self.accept_code(typed, window, cx);
+        }
         if setup::is_a_command(&typed) {
             let words =
                 "That's a command. Run it on the other device, or type that device's name here.";
@@ -122,41 +131,57 @@ impl Shell {
     }
 
     pub fn reach(&mut self, host: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.reach_again(host, false, window, cx);
+    }
+
+    pub fn reach_again(
+        &mut self,
+        host: String,
+        leaves: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_shut_in = self.hub.read(cx).is_shut_in();
         let Some(setup) = &mut self.setup else { return };
-        setup.waiting = true;
-        if matches!(setup.step, Step::Another { .. }) {
+        (setup.trouble, setup.waiting) = (None, true);
+        let is_first = matches!(setup.step, Step::Another { .. });
+        setup.is_a_device = !is_first && !is_shut_in;
+        if is_first || is_shut_in {
             let goal = Goal::Gateway {
                 code: Code::generate(),
                 leaves: setup.leaving.is_some(),
             };
             return self.reach_for(host, goal, window, cx);
         }
-        self.join_at(host, None, window, cx);
-    }
-
-    fn join_at(
-        &mut self,
-        host: String,
-        address: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+        let id = setup.id;
         let Some(link) = self.link(cx) else {
             return self.setup_failed("This app isn't connected to your gateway.".into(), cx);
         };
+        let gateway = link.paired().gateway;
         self.ask_either(
             link.new_code(),
             window,
             cx,
-            |shell, new, window, cx| match new {
-                Ok(new) => {
-                    let goal = Goal::Join {
-                        addresses: address.map_or(new.addresses, |address| vec![address]),
-                        code: new.code,
-                    };
-                    shell.reach_for(host, goal, window, cx);
+            move |shell, new, window, cx| {
+                if shell.new_device(id).is_none() {
+                    return;
                 }
-                Err(error) => shell.setup_failed(error, cx),
+                match new {
+                    Ok(new) => {
+                        let devices = shell.hub.read(cx).index.state.devices.keys();
+                        let goal = Goal::Join {
+                            to: Joining {
+                                gateway,
+                                code: new.code,
+                                addresses: new.addresses,
+                            },
+                            ours: devices.copied().collect(),
+                            leaves,
+                        };
+                        shell.reach_for(host, goal, window, cx);
+                    }
+                    Err(error) => shell.setup_failed(error, cx),
+                }
             },
         );
     }
@@ -178,12 +203,13 @@ impl Shell {
         setup.waiting = true;
         setup.reaching = Some(Reaching {
             host,
-            words: "Connecting",
+            sent: None,
+            past: vec![],
+            words: "Signing in",
             asks: None,
             last_asked: None,
             was_wrong: false,
             answer: setup.second.clone(),
-            has_asked: false,
             _task: task,
         });
         cx.notify();
@@ -197,11 +223,7 @@ impl Shell {
         match news {
             News::Doing(doing) => {
                 if let Some(reaching) = self.reaching() {
-                    reaching.words = match doing {
-                        Doing::Connecting => "Connecting",
-                        Doing::Sending => "Putting meh on it",
-                        Doing::SettingUp => "Setting it up",
-                    };
+                    reaching.now_does(doing);
                 }
             }
             News::Asks(question) => self.ssh_asks(question, window, cx),
@@ -210,7 +232,7 @@ impl Shell {
                     reaching.asks = None;
                 }
             }
-            News::Done(done) => self.ssh_done(done, cx),
+            News::Done(done) => self.ssh_done(done, window, cx),
         }
         cx.notify();
     }
@@ -229,7 +251,6 @@ impl Shell {
         if let Some(reaching) = self.reaching() {
             reaching.was_wrong = reaching.last_asked.as_ref() == Some(&question.words);
             reaching.last_asked = Some(question.words.clone());
-            reaching.has_asked |= matches!(question.kind, Kind::Secret | Kind::Notice);
             reaching.answer = answer;
             reaching.asks = Some(question);
         }
@@ -250,18 +271,21 @@ impl Shell {
         cx.notify();
     }
 
-    fn ssh_done(&mut self, done: Result<Reached, SshError>, cx: &mut Context<Self>) {
-        let is_first = matches!(
-            self.setup,
-            Some(Setup {
-                step: Step::Another { .. },
-                ..
-            })
-        );
+    fn ssh_done(
+        &mut self,
+        done: Result<Reached, SshError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let step = self.setup.as_ref().map(|setup| &setup.step);
+        let is_first = matches!(step, Some(Step::Another { .. }));
         match done {
-            Ok(Reached::Joined) => {
+            Ok(Reached::Joined(device)) => {
                 if let Some(reaching) = self.reaching() {
+                    reaching.past.push("Set it up".into());
                     reaching.words = "Waiting for it to connect";
+                    self.wait_for(device, cx);
+                    self.hub.update(cx, |_, cx| cx.notify());
                 }
             }
             Ok(Reached::Gateway { addresses, code }) => {
@@ -269,68 +293,96 @@ impl Shell {
                     return;
                 };
                 match code {
-                    Some(code) if is_first => self.pair_in(None, addresses, code, cx),
+                    Some(code) if is_first || self.is_connected(cx) => {
+                        self.pair_in(None, addresses, code, cx)
+                    }
                     code => self.ask_to_switch(reaching.host, addresses, code, cx),
                 }
             }
             Err(error) => {
                 let Some(setup) = &mut self.setup else { return };
-                if matches!(setup.step, Step::Joined { .. }) {
-                    return;
-                }
                 let Some(reaching) = setup.reaching.take() else {
                     return;
                 };
-                let host = reaching.host;
-                let can_carry = error == SshError::CantReach && !reaching.has_asked;
-                let words = match &error {
-                    SshError::CantReach => {
-                        let gateway = self.hub.read(cx).gateway_name();
-                        let or = match can_carry {
-                            true => {
-                                " Or connect through this app, which only works while it's open."
-                            }
-                            false => "",
-                        };
-                        format!(
-                            "can't reach {gateway} from {host}. Put both on the same network, or on a VPN like Tailscale.{or}"
-                        )
-                    }
-                    error => format!("Couldn't set up {host}: {error}."),
-                };
-                if can_carry {
-                    setup.cant_reach = Some(host);
-                }
-                self.setup_failed(words, cx);
+                setup.waiting = false;
+                self.didnt_reach(reaching.host, error, is_first, window, cx);
             }
         }
     }
 
-    pub fn carry_through(&mut self, host: &str, cx: &mut Context<Self>) {
-        self.hub.update(cx, |hub, cx| {
-            hub.remember(cx, |prefs| prefs.carry(host));
-            hub.keep_tunnels();
-        });
-    }
-
-    fn join_through_this_app(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(setup) = &mut self.setup else { return };
-        let Some(host) = setup.cant_reach.take() else {
-            return;
+    fn didnt_reach(
+        &mut self,
+        host: String,
+        error: SshError,
+        is_first: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_shut_in = self.hub.read(cx).is_shut_in();
+        if is_first || (is_shut_in && error != SshError::Windows) {
+            let words = match error {
+                SshError::Windows => WINDOWS.to_owned(),
+                error => format!("Couldn't set up {host}: {error}."),
+            };
+            return self.setup_failed(words, cx);
+        }
+        let gateway = self.hub.read(cx).gateway_name();
+        let (title, why, next) = match error {
+            SshError::AlreadyYours(device) => {
+                self.close_setup(window, cx);
+                self.go(At::Device(device), window, cx);
+                let name = self.hub.read(cx).device_name(device);
+                let words = match name == host {
+                    true => format!("{name} is one of your devices already"),
+                    false => format!("{host} is {name}, one of your devices already"),
+                };
+                return self.toast(words, None, cx);
+            }
+            SshError::Windows => (
+                format!("{host} is a Windows PC"),
+                WINDOWS.to_owned(),
+                Next::Command,
+            ),
+            SshError::CantReach(why) => (
+                format!("{host} can't reach {gateway}"),
+                from_afar(&why, &host),
+                Next::TryAgain,
+            ),
+            SshError::Elsewhere(why) => (
+                format!("{host} has another gateway"),
+                format!(
+                    "{}. It can leave that one and join {gateway}. Its threads stay on {host}, but the other gateway can't reach them any more. A thread running there stops.",
+                    why.split(". Try there")
+                        .next()
+                        .unwrap_or(&why)
+                        .replace("that device", &host)
+                ),
+                Next::Leave,
+            ),
+            error => {
+                let next = match error.is_about_getting_in() {
+                    true => Next::Command,
+                    false => Next::TryAgain,
+                };
+                let title = match next {
+                    Next::Command => format!("Couldn't get into {host}"),
+                    _ => format!("Couldn't set up {host}"),
+                };
+                let said = error.to_string().replace("ssh ", "SSH ");
+                let why = match said.starts_with(&host) {
+                    true => format!("{said}."),
+                    false => sentence(&said),
+                };
+                (title, why, next)
+            }
         };
-        (setup.trouble, setup.waiting) = (None, true);
-        self.carry_through(&host, cx);
-        cx.spawn_in(window, async move |shell, cx| {
-            cx.background_executor().timer(TUNNEL_OPENS).await;
-            let _ = shell.update_in(cx, |shell, window, cx| {
-                let still = shell.setup.as_ref().is_some_and(|setup| setup.waiting);
-                if still {
-                    shell.join_at(host, Some("127.0.0.1".into()), window, cx);
-                }
-            });
-        })
-        .detach();
-        cx.notify();
+        let failed = Failed {
+            host,
+            title,
+            why,
+            next,
+        };
+        self.show_view(View::Failed(failed), window, cx);
     }
 
     pub fn stop_reaching(&mut self, cx: &mut Context<Self>) {
@@ -342,120 +394,129 @@ impl Shell {
         cx.notify();
     }
 
-    pub fn add_by(&mut self, to: Way, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(setup) = &mut self.setup else { return };
-        (setup.trouble, setup.cant_reach, setup.switch_to) = (None, None, None);
-        if let Step::Computer { way, .. } = &mut setup.step {
-            *way = to;
-        }
-        match to {
-            Way::Name => setup.start_typing("atlas", window, cx),
-            Way::Command | Way::App => {
-                setup.start_typing("ABC234", window, cx);
-                self.fresh_code(window, cx);
-            }
-        }
-        cx.notify();
-    }
-
-    pub fn render_reaching(&self, cx: &mut Context<Self>) -> Option<(AnyElement, Vec<AnyElement>)> {
+    pub fn render_reaching(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<(String, Vec<AnyElement>, Vec<AnyElement>)> {
         let reaching = self.setup.as_ref()?.reaching.as_ref()?;
-        let host = reaching.host.clone();
+        let host = &reaching.host;
         let Some(question) = &reaching.asks else {
-            let line = div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(ui::label(host, cx))
-                .child(busy(reaching.words, cx));
-            return Some((line.into_any_element(), vec![]));
+            let past = reaching.past.iter().map(|words| (words.clone(), true));
+            let mut content = vec![steps(past.collect(), Some(reaching.words), cx)];
+            if self.is_late() {
+                content.push(text(LATE_WORDS, cx).into_any_element());
+            }
+            return Some((format!("Setting up {host}"), content, vec![]));
         };
         let answers = |id: &'static str, words: &'static str, answer: &'static str, weight| {
             ui::button(id, words, weight, cx)
                 .on_click(cx.listener(move |shell, _, _, cx| shell.answer_ssh(answer.into(), cx)))
                 .into_any_element()
         };
-        let column = div().flex().flex_col().gap(px(8.));
-        let asks = match &question.kind {
+        Some(match &question.kind {
             Kind::Secret => {
                 let trouble = reaching
                     .was_wrong
                     .then(|| trouble_line("That wasn't right. Try again.", cx));
-                let input = Input::new(&reaching.answer).aria_label(question.words.clone());
+                let label = question.label();
+                let input = Input::new(&reaching.answer).aria_label(label.clone());
                 let more = ui::button("answer", "Continue", Weight::Main, cx)
                     .on_click(cx.listener(|shell, _, _, cx| shell.answer_ssh_typed(cx)));
-                let column = column
-                    .child(ui::label(question.words.clone(), cx))
+                let column = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(ui::label(label, cx))
                     .child(names::field("Password", input))
-                    .children(trouble)
-                    .child(ui::quiet("ssh asks for this. meh doesn't keep it.", cx));
-                (column, vec![more.into_any_element()])
+                    .children(trouble);
+                let words = "meh doesn't save it. After this, it's only needed if you set this one up again.";
+                let content = vec![
+                    column.into_any_element(),
+                    text(words, cx).into_any_element(),
+                ];
+                (
+                    format!("Sign in to {host}"),
+                    content,
+                    vec![more.into_any_element()],
+                )
             }
             Kind::Trust { key } => {
-                let words = format!("ssh hasn't seen {host} before. This is its key:");
-                let look = look(cx);
-                let column = column
-                    .child(text(words, cx))
-                    .child(mono(key.clone()).p(px(10.)).rounded(px(8.)).bg(look.raise));
-                let buttons = vec![answers("trust", "Connect", "yes", Weight::Main)];
-                (column, buttons)
+                let words = "This computer hasn't connected to it before. If you know its fingerprint, compare it.";
+                let key = mono(key.clone())
+                    .p(px(10.))
+                    .rounded(px(8.))
+                    .bg(look(cx).raise_2);
+                let content = vec![text(words, cx).into_any_element(), key.into_any_element()];
+                let yes = answers("trust", "Yes, connect", "yes", Weight::Main);
+                (format!("Is this {host}?"), content, vec![yes])
             }
             Kind::YesOrNo => {
                 let buttons = vec![
                     answers("no", "No", "no", Weight::Plain),
                     answers("yes", "Yes", "yes", Weight::Main),
                 ];
-                (column.child(text(question.words.clone(), cx)), buttons)
+                let content = vec![text(question.words.clone(), cx).into_any_element()];
+                (format!("Sign in to {host}"), content, buttons)
             }
-            Kind::Notice => (column.child(text(question.words.clone(), cx)), vec![]),
-        };
-        Some((asks.0.into_any_element(), asks.1))
+            Kind::Notice => {
+                let content = vec![text(question.words.clone(), cx).into_any_element()];
+                (format!("Sign in to {host}"), content, vec![])
+            }
+        })
     }
 
-    pub fn render_add_by_name(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(setup) = &self.setup else {
-            return vec![];
-        };
-        if let Some((reaching, buttons)) = self.render_reaching(cx) {
-            return vec![reaching, self.foot(None, buttons, cx)];
-        }
-        if let Some(to) = &setup.switch_to {
-            let gateway = self.hub.read(cx).gateway_name();
-            let words = format!(
-                "{} is a gateway of its own. This app can use it instead of {gateway}.",
-                to.name
-            );
-            let switch = ui::button("switch", format!("Use {}", to.name), Weight::Main, cx)
-                .on_click(cx.listener(|shell, _, window, cx| shell.switch_gateway(window, cx)));
-            let foot = self.foot(None, vec![switch.into_any_element()], cx);
-            return vec![text(words, cx).into_any_element(), foot];
-        }
-        let is_empty = setup.field.read(cx).value().trim().is_empty();
-        let mut content: Vec<_> = vec![field(NAME_OR_LINK, &setup.field, cx)];
-        content.extend(self.group_of_new(cx));
-        let ways = [
-            ("command", "Use a command", Way::Command),
-            ("just-app", "Just the app", Way::App),
-        ]
-        .map(|(id, words, way)| {
-            ui::button(id, words, Weight::Quiet, cx)
-                .text_color(look(cx).quiet)
-                .on_click(cx.listener(move |shell, _, window, cx| shell.add_by(way, window, cx)))
-        });
-        let ways = div().flex().gap(px(10.)).children(ways).into_any_element();
-        let mut buttons = vec![];
-        let goes_through = setup.cant_reach.is_some();
-        if goes_through {
-            let through = ui::button("through", "Connect through this app", Weight::Plain, cx);
-            let through = through.on_click(
-                cx.listener(|shell, _, window, cx| shell.join_through_this_app(window, cx)),
-            );
-            buttons.push(through.into_any_element());
-        }
-        buttons.push(self.next_button("Add", !is_empty, cx));
-        content.push(self.foot((!goes_through).then_some(ways), buttons, cx));
-        content
+    pub fn render_switch(&self, cx: &mut Context<Self>) -> Option<(String, Vec<AnyElement>)> {
+        let to = self.setup.as_ref()?.switch_to.as_ref()?;
+        let gateway = self.hub.read(cx).gateway_name();
+        let words = format!("This app can use it instead of {gateway}. You need a code from it.");
+        let switch = ui::button("switch", format!("Use {}", to.name), Weight::Main, cx)
+            .on_click(cx.listener(|shell, _, window, cx| shell.switch_gateway(window, cx)));
+        let foot = self.foot(None, vec![switch.into_any_element()], cx);
+        let title = format!("{} is a gateway of its own", to.name);
+        Some((title, vec![text(words, cx).into_any_element(), foot]))
     }
 }
 
+impl Reaching {
+    fn now_does(&mut self, doing: Doing) {
+        let (past, now) = match doing {
+            Doing::Connecting => (None, "Signing in"),
+            Doing::Sending(_) => (Some("Signed in".to_owned()), "Sending meh"),
+            Doing::SettingUp { was_sent } => (
+                Some(if was_sent { "Sent meh" } else { "Signed in" }.to_owned()),
+                "Setting it up",
+            ),
+        };
+        if let Doing::Sending(what) = &doing {
+            self.sent = Some(what.clone());
+        }
+        self.past
+            .extend(past.map(|past| match (&self.sent, past.as_str()) {
+                (Some(what), "Sent meh") => format!("Sent meh, for {what}"),
+                _ => past,
+            }));
+        self.words = now;
+    }
+}
+
+fn from_afar(why: &str, host: &str) -> String {
+    why.replace("this device", host).replace(" here", " there")
+}
+
 pub const NAME_OR_LINK: &str = "A device you reach with SSH, or a link from meh";
+const WINDOWS: &str = "Threads run in WSL there. Open a terminal in WSL on it and use a command, or install the meh app on it.";
+
+#[cfg(test)]
+mod tests {
+    use super::from_afar;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn what_a_device_says_about_itself_makes_sense_from_here() {
+        let said = "Your gateway is on Tailscale and this device isn't. Install Tailscale here, then try again.";
+        assert_eq!(
+            from_afar(said, "lab-box"),
+            "Your gateway is on Tailscale and lab-box isn't. Install Tailscale there, then try again."
+        );
+    }
+}

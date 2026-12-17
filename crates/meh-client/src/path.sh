@@ -1,3 +1,11 @@
+settings() { cat "${MEH_HOME:-$HOME/.meh}/meh.json" 2> /dev/null; }
+
+own_role() { settings | sed -n 's/.*"role": *"\([a-z]*\)".*/\1/p' | head -n 1; }
+
+own_device() { settings | sed -n 's/^  "device": *"\([^"]*\)".*/\1/p'; }
+
+own_gateway() { settings | sed -n 's/.*"gateway": *"\([^"]*\)".*/\1/p' | head -n 1; }
+
 own_path() {
   folder=$(mktemp -d) || return 0
   MEH_SAYS=$folder/path "$1" -lic 'printf "%s\n" "$PATH" > "$MEH_SAYS"' < /dev/null > /dev/null 2>&1 &

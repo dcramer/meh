@@ -31,6 +31,7 @@ pub struct AppUpdates {
     pub standing: Standing,
     pub carried: Vec<Carried>,
     pub sending: BTreeSet<DeviceId>,
+    pub wants: BTreeSet<DeviceId>,
     prepared: Option<Prepared>,
     work: Option<Task<()>>,
 }
@@ -47,6 +48,7 @@ impl AppUpdates {
             standing,
             carried: vec![],
             sending: BTreeSet::new(),
+            wants: BTreeSet::new(),
             prepared: None,
             work: None,
         }

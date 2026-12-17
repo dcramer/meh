@@ -3,16 +3,9 @@ running() {
   [ -n "$pid" ] && [ "$(cat "/proc/$pid/comm" 2> /dev/null)" = mehd ]
 }
 
-is_gateway() {
-  grep -q '"role": *"gateway"' "${MEH_HOME:-$HOME/.meh}/meh.json" 2> /dev/null
-}
-
 is_set_up() {
-  grep -Eq '"role": *"(gateway|worker)"' "${MEH_HOME:-$HOME/.meh}/meh.json" 2> /dev/null
-}
-
-device() {
-  sed -n 's/^  "device": *"\([^"]*\)".*/\1/p' "${MEH_HOME:-$HOME/.meh}/meh.json" 2> /dev/null
+  case $(own_role) in gateway | worker) return 0 ;; esac
+  return 1
 }
 
 ordered() { echo "$1" | sed 's/+.*//; s/-/~/'; }
@@ -48,12 +41,8 @@ run() {
   cd || exit 1
   own=$HOME/.local/bin/mehd
   [ "$mehd" != - ] || mehd=$own
-  if [ "$what" = is-gateway ]; then
-    [ -x "$mehd" ] && is_gateway
-    return
-  fi
-  if [ "$what" = device ]; then
-    [ -x "$mehd" ] && is_set_up && device
+  if [ "$what" = stands ]; then
+    [ -x "$mehd" ] && is_set_up && echo "$(own_role) $(own_device)"
     return
   fi
   case $what in
@@ -78,6 +67,30 @@ run() {
       leave=''
       [ "$what" = up ] || leave=--leave
       "$meh" setup code 2> /dev/null || "$meh" setup gateway --code "$more" $leave
+      ;;
+    join)
+      gateway=${more%%,*} more=${more#*,}
+      code=${more%%,*} more=${more#*,}
+      if [ ! -x "$mehd" ]; then
+        installer=$(curl -fsSL https://meh.tools/install) || {
+          echo "couldn't download meh for WSL" >&2
+          exit 1
+        }
+        printf '%s\n' "$installer" | sh > /dev/null || exit 1
+      fi
+      leave=''
+      [ "$(own_gateway)" != "$gateway" ] || leave=--leave
+      status=1
+      for address in $(echo "$more" | tr , ' '); do
+        said=$("$meh" setup join "$address" --code "$code" $leave 2>&1 > /dev/null)
+        status=$?
+        [ "$status" = 4 ] || break
+      done
+      if [ "$status" != 0 ]; then
+        printf '%s\n' "$said" >&2
+        exit "$status"
+      fi
+      echo "worker $(own_device)"
       ;;
     keep)
       if ! running; then

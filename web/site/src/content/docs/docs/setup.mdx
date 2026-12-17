@@ -41,8 +41,11 @@ Both have to reach each other, on the same network or through a VPN such as
 The app runs on Windows, and agents run in WSL. Install that first, with `wsl --install`. The app does the
 rest, and keeps WSL running while it's open.
 
-Other devices can't usually connect to WSL. If you want to add some, put the gateway on another device, or
-Tailscale in WSL.
+If you have several WSL systems, the app suggests your default one. You can
+[add the others](#more-wsl-systems) later.
+
+Other devices can't usually connect to WSL. So when you add one, the app offers to make it your gateway
+instead, and WSL goes on running threads for it.
 
 ## On a Linux desktop
 
@@ -60,14 +63,31 @@ sudo apt install libwebkit2gtk-4.1-0 libxkbcommon-x11-0 mesa-vulkan-drivers
 
 ## Add a device
 
-**Add device**, in **Settings > Devices**, takes the same two ways: a name for `ssh`, or a command to run
-there. The device joins your gateway and can run threads.
+In **Settings > Devices**, choose **Add device** and type what you'd type after `ssh`. The app asks for a
+password if it needs one, and doesn't keep it. The device joins your gateway and can run threads.
+
+Without SSH, choose **No SSH? Use a command** and run it there. The app notices when the device joins.
 
 It needs macOS or Linux, and git 2.20 or newer. For pull requests it also needs GitHub's
 [`gh`](https://cli.github.com). meh gets [missing agents](/docs/updates/#agents) itself, and `meh doctor`
 checks all of it.
 
-To connect another app to the same gateway, choose **Just the app** there.
+| If the device | |
+| --- | --- |
+| **Can't reach your gateway** | The app says why, such as Tailscale missing there |
+| **Belongs to another gateway** | It can leave that one. Its threads stay on it, but the other gateway can't reach them any more |
+| **Is a gateway itself** | It can join yours, or [become your gateway](/docs/moving/#using-another-one) |
+| **Was set up again** | It can take the old one's place, with its name, group and tags |
+| **Is a Windows PC** | Run the command in WSL there |
+
+### This computer
+
+If your gateway is on another device, **Add device** also lists the computer the app is on.
+
+### More WSL systems
+
+**Add device** lists the WSL systems on your PC that aren't added yet. If there are many, **Choose…** lets you
+search and add several at once. The app keeps the ones you add running while it's open, which takes memory.
 
 ## Remove meh
 

@@ -1,6 +1,7 @@
 use crate::{
     Back, CloseWindow, Confirm, Dismiss, Down, Forward, Jump, NewThread, NextWaiting, OpenSettings,
     ToggleSidebar, Up,
+    add_device::Added,
     composer::Composer,
     decode,
     first_run::own_name,
@@ -87,6 +88,7 @@ pub struct Shell {
     pub toast: Option<Toast>,
     pub side: Side,
     pub setup: Option<Setup>,
+    pub adding: Vec<Added>,
     pub settling: Option<Settling>,
     pub fields: Fields,
     pub showing: Showing,
@@ -237,6 +239,7 @@ impl Shell {
             toast: None,
             side: Side::default(),
             setup: None,
+            adding: vec![],
             settling: None,
             fields: Fields::default(),
             showing: Showing::default(),
@@ -351,6 +354,7 @@ impl Shell {
             self.setup_moved(step, window, cx);
         }
         self.settle(window, cx);
+        self.send_wanted(window, cx);
         self.complete_start(window, cx);
         self.tell_page_names(cx);
         self.side_changed(window, cx);

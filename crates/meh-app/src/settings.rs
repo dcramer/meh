@@ -13,7 +13,7 @@ use meh_link::{api::UsageReport, shared::Op};
 use meh_proto::id::DeviceId;
 use std::{
     cell::{Cell, RefCell},
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     rc::Rc,
 };
 
@@ -29,6 +29,7 @@ pub struct Fields {
     pub usage_waiting: usize,
     pub github: BTreeMap<DeviceId, Result<String, String>>,
     pub check: Option<crate::devices::Check>,
+    pub turned: BTreeSet<String>,
 }
 
 struct Held {

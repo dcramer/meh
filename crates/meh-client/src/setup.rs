@@ -186,6 +186,56 @@ fn read_address_here(config: &[u8], gateway: DeviceId) -> Option<String> {
     Some(format!("127.0.0.1:{port}"))
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Joining {
+    pub gateway: DeviceId,
+    pub code: String,
+    pub addresses: Vec<String>,
+}
+
+impl Joining {
+    pub(crate) fn in_one_word(&self) -> String {
+        let addresses = self.addresses.join(",");
+        format!("{},{},{addresses}", self.gateway, self.code)
+    }
+}
+
+pub fn join_here(to: &Joining) -> Result<DeviceId, LocalError> {
+    let mehd = find_mehd()?;
+    join_with(&mehd, to, was_removed_from(config_here(), to.gateway))?;
+    let device = config_here().and_then(|config| read_worker_here(&config));
+    device.ok_or_else(|| LocalError::Said("it joined, but its settings can't be read".into()))
+}
+
+fn was_removed_from(config: Option<Vec<u8>>, gateway: DeviceId) -> bool {
+    let config = config.and_then(|it| serde_json::from_slice::<serde_json::Value>(&it).ok());
+    config.is_some_and(|it| it["role"]["paired"]["gateway"] == gateway.to_string())
+}
+
+fn join_with(mehd: &Path, to: &Joining, leaves: bool) -> Result<(), LocalError> {
+    const UNREACHABLE: i32 = 4;
+    let mut last = LocalError::Said("the gateway says it has no address".into());
+    for address in &to.addresses {
+        let mut arguments = vec!["setup", "join", address, "--code", &to.code];
+        arguments.extend(leaves.then_some("--leave"));
+        let output = run(mehd, &arguments)?;
+        if output.status.success() {
+            return Ok(());
+        }
+        last = complaint(&output);
+        if output.status.code() != Some(UNREACHABLE) {
+            break;
+        }
+    }
+    Err(last)
+}
+
+pub fn has_a_gateway_here() -> bool {
+    let read = |config: Vec<u8>| serde_json::from_slice::<serde_json::Value>(&config).ok();
+    let config = config_here().and_then(read);
+    config.is_some_and(|it| it["role"]["role"] == "gateway")
+}
+
 pub fn start_here() -> Result<(), LocalError> {
     let mehd = find_mehd()?;
     let output = run(&mehd, &["start"])?;
@@ -519,6 +569,36 @@ mod tests {
         };
         state.profiles.insert(ProfileId::made_at(1), first);
         assert!(!is_first_chatgpt(&plan("two"), &state));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn this_computer_joins_at_the_first_address_that_answers() {
+        let folder = std::env::temp_dir().join(format!("meh-join-{}", DeviceId::made_at(now_ms())));
+        let mehd = folder.join("mehd");
+        let does = r#"#!/bin/sh
+echo "$*" >> "${0%/*}/asked"
+case $* in *far*) echo "error: can't reach far:1" >&2; exit 4 ;; esac
+"#;
+        crate::pretend::program(&mehd, does);
+        let gateway = DeviceId::made_at(1);
+        let to = |addresses: &[&str]| Joining {
+            gateway,
+            code: "K7Q4M2".into(),
+            addresses: addresses.iter().map(ToString::to_string).collect(),
+        };
+        join_with(&mehd, &to(&["far:1", "atlas:7433"]), false).unwrap();
+        let refused = join_with(&mehd, &to(&["far:1"]), true).unwrap_err();
+        assert_eq!(refused.to_string(), "can't reach far:1");
+        assert_eq!(
+            std::fs::read_to_string(folder.join("asked")).unwrap(),
+            "setup join far:1 --code K7Q4M2\nsetup join atlas:7433 --code K7Q4M2\nsetup join far:1 --code K7Q4M2 --leave\n"
+        );
+        let config =
+            format!(r#"{{"role":{{"role":"worker","paired":{{"gateway":"{gateway}"}}}}}}"#);
+        assert!(was_removed_from(Some(config.into_bytes()), gateway));
+        assert!(!was_removed_from(None, gateway));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

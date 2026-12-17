@@ -1,4 +1,5 @@
 use crate::{
+    add_device::NewDevice,
     bring::Bring,
     face::Face,
     handoff::{Handoff, Site},
@@ -8,7 +9,6 @@ use crate::{
     names::{self, Named as _},
     profile::Adding,
     reach::{Reaching, SwitchTo},
-    rows::{Row, group},
     shell::{At, Shell, sentence},
     terminal::Terminal,
     ui::{self, Ring as _, Weight, mono},
@@ -25,32 +25,22 @@ use meh_client::{
     ssh, words, wsl,
 };
 use meh_link::{
-    api::{
-        CloneFolders, DEFAULT_PORT, FoundAccount, FoundRepository, Index, NewCode, WorkerCommand,
-        WorkerInfo,
-    },
+    api::{CloneFolders, FoundAccount, FoundRepository, Index, WorkerCommand, WorkerInfo},
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
-    pairing::{Code, DeviceKind},
-    shared::{Op, Profile, Where},
+    pairing::Code,
+    shared::{Op, Profile},
 };
 use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId},
     profile::Harness,
 };
-use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pick {
     Here,
     Wsl(String),
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Way {
-    Name,
-    Command,
-    App,
 }
 
 pub enum Step {
@@ -71,13 +61,7 @@ pub enum Step {
         found: Option<Vec<FoundRepository>>,
         chosen: Option<Offer>,
     },
-    Computer {
-        code: Option<NewCode>,
-        known: BTreeSet<DeviceId>,
-        ssh: Option<String>,
-        way: Way,
-        is_stuck: bool,
-    },
+    Computer(Box<NewDevice>),
     Joined {
         worker: DeviceId,
         agents: Agents,
@@ -117,6 +101,7 @@ pub struct Settling {
 }
 
 pub struct Setup {
+    pub id: u64,
     pub step: Step,
     pub face: Option<Entity<Face>>,
     pub picked: Option<Pick>,
@@ -131,7 +116,10 @@ pub struct Setup {
     pub leaving: Option<String>,
     pub reaching: Option<Reaching>,
     pub switch_to: Option<SwitchTo>,
-    pub cant_reach: Option<String>,
+    pub shows_every_system: bool,
+    pub is_a_device: bool,
+    pub is_a_copy: bool,
+    pub before: Option<Box<Setup>>,
 }
 
 pub enum Moved {
@@ -142,7 +130,6 @@ pub enum Moved {
     Installed,
     AskRepositories(DeviceId),
     Joined(DeviceId),
-    AppJoined(String),
 }
 
 fn new_field(
@@ -200,7 +187,9 @@ impl Setup {
         window: &mut Window,
         cx: &mut Context<Shell>,
     ) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
             step,
             face: None,
             picked: None,
@@ -215,7 +204,10 @@ impl Setup {
             leaving: None,
             reaching: None,
             switch_to: None,
-            cant_reach: None,
+            shows_every_system: false,
+            is_a_device: false,
+            is_a_copy: false,
+            before: None,
         }
     }
 
@@ -237,7 +229,7 @@ impl Setup {
     }
 
     fn unpaired(hub: &Entity<Hub>, window: &mut Window, cx: &mut Context<Shell>) -> Self {
-        if cfg!(windows) {
+        if wsl::is_here() {
             let systems = cx.background_spawn(async { wsl::systems() });
             cx.spawn(async move |shell, cx| {
                 let systems = systems.await;
@@ -248,7 +240,7 @@ impl Setup {
         let answered = hub.read(cx).prefs.diagnostics.share.unwrap_or_default();
         Self {
             face: Some(cx.new(|_| Face::beside_questions())),
-            systems: (!cfg!(windows)).then(Vec::new),
+            systems: (!wsl::is_here()).then(Vec::new),
             shares: meh_telemetry::is_built_in().then_some(answered),
             ..Self::new(Step::Choose, "https://…", window, cx)
         }
@@ -317,20 +309,9 @@ impl Setup {
                 Status::Connecting | Status::TooOld => Moved::No,
             },
             Step::Profile(adding) if adding.has_its_agent(hub) => Moved::Installed,
-            Step::Computer { known, .. } => {
-                let new = hub
-                    .index
-                    .workers
-                    .iter()
-                    .find(|(id, info)| info.online && !known.contains(id));
-                if let Some((id, _)) = new {
-                    return Moved::Joined(*id);
-                }
-                let mut devices = hub.index.state.devices.iter();
-                let app = devices
-                    .find(|(id, device)| device.kind == DeviceKind::App && !known.contains(id));
-                app.map_or(Moved::No, |(_, app)| Moved::AppJoined(app.name.clone()))
-            }
+            Step::Computer(new) => new
+                .has_joined(&hub.index.workers)
+                .map_or(Moved::No, Moved::Joined),
             Step::Joined { worker, agents } => match agents.asks(info(worker)) {
                 true => Moved::AskAccounts(*worker),
                 false => Moved::No,
@@ -379,17 +360,9 @@ impl Shell {
             Moved::AskAccounts(worker) => self.find_accounts(worker, window, cx),
             Moved::Installed => self.agent_installed(window, cx),
             Moved::AskRepositories(worker) => self.find_repositories(worker, window, cx),
-            Moved::AppJoined(name) => {
-                self.close_setup(window, cx);
-                self.toast(format!("The app on {name} joined"), None, cx);
-            }
             Moved::Joined(worker) => {
-                let group = self.setup.as_mut().and_then(|setup| setup.group.take());
-                if group.is_some() {
-                    self.change(Op::DeviceGroup { id: worker, group }, cx);
-                }
                 if let Some(setup) = &mut self.setup {
-                    (setup.waiting, setup.trouble) = (false, None);
+                    (setup.waiting, setup.trouble, setup.reaching) = (false, None, None);
                     setup.step = Step::Joined {
                         worker,
                         agents: Agents::default(),
@@ -556,21 +529,6 @@ impl Shell {
         Setup::new(step, like, window, cx)
     }
 
-    pub fn add_computer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let index = &self.hub.read(cx).index;
-        let known = index.workers.keys().chain(index.state.devices.keys());
-        let known = known.copied().collect();
-        let step = Step::Computer {
-            code: None,
-            known,
-            ssh: None,
-            way: Way::Name,
-            is_stuck: false,
-        };
-        self.setup = Some(Setup::new(step, "atlas", window, cx));
-        self.setup_shown(window, cx);
-    }
-
     pub fn stay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.setup.as_ref().is_some_and(|setup| !setup.waiting) {
             self.setup = None;
@@ -596,27 +554,19 @@ impl Shell {
         cx.notify();
     }
 
-    pub fn fresh_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(link) = self.link(cx) else { return };
-        self.ask_either(link.new_code(), window, cx, |shell, new, _, _| {
-            let Some(setup) = &mut shell.setup else {
-                return;
-            };
-            if let Step::Computer { code, .. } = &mut setup.step {
-                match new {
-                    Ok(new) => *code = Some(new),
-                    Err(error) => setup.trouble = Some(error),
-                }
-            }
-        });
-    }
-
     pub fn close_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(handoff) = self.handoff() {
             handoff.close(cx);
         }
         self.leave_bring(cx);
-        self.setup = None;
+        self.setup = self
+            .setup
+            .take()
+            .and_then(|setup| setup.before)
+            .map(|it| *it);
+        if self.setup.is_some() {
+            return cx.notify();
+        }
         if self.at == At::Nothing {
             self.new_thread(window, cx);
         }
@@ -635,7 +585,7 @@ impl Shell {
         if setup.waiting {
             return;
         }
-        (setup.trouble, setup.cant_reach) = (None, None);
+        setup.trouble = None;
         let typed = setup.field.read(cx).value().trim().to_owned();
         match &setup.step {
             Step::Welcome => {
@@ -686,23 +636,10 @@ impl Shell {
                     self.take_offer(offers.remove(0), window, cx);
                 }
             }
-            Step::Computer { .. } if typed.is_empty() => {}
-            Step::Computer {
-                way: Way::Command, ..
-            } => self.accept_code(typed, window, cx),
-            Step::Computer { .. } => self.add_typed(typed, window, cx),
+            Step::Computer(_) => self.new_device_next(typed, window, cx),
             Step::Joined { worker, .. } => {
                 let worker = *worker;
-                self.close_setup(window, cx);
-                if self.at.page().is_some() {
-                    return self.go(At::Device(worker), window, cx);
-                }
-                if matches!(self.at, At::New(_)) {
-                    self.composer.start.on = Some(Where::Computer { id: worker });
-                    self.ask_for_models(window, cx);
-                }
-                let name = self.hub.read(cx).device_name(worker);
-                self.toast(format!("{name} added"), None, cx);
+                self.leave_joined(worker, window, cx);
             }
             Step::Profile(_) => self.profile_next(window, cx),
             Step::Connector => self.connector_next(&typed, window, cx),
@@ -722,7 +659,7 @@ impl Shell {
         if setup.waiting {
             return;
         }
-        (setup.trouble, setup.cant_reach, setup.switch_to) = (None, None, None);
+        (setup.trouble, setup.switch_to) = (None, None);
         match &mut setup.step {
             Step::Project { chosen, .. } => *chosen = None,
             Step::Another { typed, .. } => {
@@ -762,10 +699,7 @@ impl Shell {
         };
         (setup.trouble, setup.picked) = (None, Some(pick.clone()));
         self.keep_diagnostics_answer(cx);
-        match pick {
-            Pick::Here => self.set_up_here(None, cx),
-            Pick::Wsl(system) => self.set_up_here(Some(system), cx),
-        }
+        self.set_up_here(pick, cx);
         cx.notify();
     }
 
@@ -794,8 +728,13 @@ impl Shell {
         cx.notify();
     }
 
-    fn set_up_here(&mut self, system: Option<String>, cx: &mut Context<Self>) {
+    pub fn set_up_here(&mut self, what: Pick, cx: &mut Context<Self>) {
+        let system = match what {
+            Pick::Here => None,
+            Pick::Wsl(system) => Some(system),
+        };
         let code = Code::generate();
+        let id = self.setup.as_ref().map(|setup| setup.id);
         if let Some(setup) = &mut self.setup {
             setup.waiting = true;
         }
@@ -810,6 +749,7 @@ impl Shell {
         cx.spawn(async move |shell, cx| {
             let started = started.await;
             let _ = shell.update(cx, |shell, cx| match started {
+                _ if shell.setup.as_ref().map(|setup| setup.id) != id => {}
                 Ok((link, code)) => {
                     let read = client::read_invitation(&link);
                     let addresses = read.map_or(vec![], |(addresses, _)| addresses);
@@ -844,6 +784,7 @@ impl Shell {
         );
         let new_key = key.clone();
         let is_leaving = self.is_connected(cx);
+        let id = self.setup.as_ref().map(|setup| setup.id);
         if let Some(setup) = &mut self.setup {
             setup.waiting = true;
         }
@@ -893,6 +834,10 @@ impl Shell {
         cx.spawn(async move |shell, cx| {
             let paired = pairing.await.unwrap_or_else(|error| Err(error.to_string()));
             let _ = shell.update(cx, |shell, cx| match paired {
+                Ok((paired, _)) if shell.setup.as_ref().map(|setup| setup.id) != id => {
+                    shell.forget_there(paired, new_key, cx);
+                }
+                Err(_) if shell.setup.as_ref().map(|setup| setup.id) != id => {}
                 Ok((paired, index)) => {
                     let wsl = system.map(|system| wsl::InWsl {
                         gateway: paired.gateway,
@@ -930,54 +875,6 @@ impl Shell {
         }
         self.keep_diagnostics_answer(cx);
         self.hub.update(cx, |_, cx| cx.notify());
-    }
-
-    fn accept_code(&mut self, typed: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(link) = self.link(cx) else { return };
-        if let Some(setup) = &mut self.setup {
-            setup.waiting = true;
-        }
-        self.ask_either(
-            link.accept_code(typed),
-            window,
-            cx,
-            |shell, accepted, window, cx| match accepted {
-                Ok(()) => {
-                    if let Some(setup) = &mut shell.setup {
-                        setup.waiting = false;
-                        setup
-                            .field
-                            .update(cx, |field, cx| field.set_value("", window, cx));
-                    }
-                    shell.toast("Code accepted. It joins in a moment.", None, cx);
-                }
-                Err(error) => shell.setup_failed(error, cx),
-            },
-        );
-    }
-
-    fn connect_through_ssh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ask_for(
-            "Which device? As you'd type it after ssh.",
-            "",
-            "Connect",
-            |shell, host, _, cx| {
-                if !ssh::is_host(&host) {
-                    return shell.toast("That isn't a host ssh can use.", None, cx);
-                }
-                shell.carry_through(&host, cx);
-                if let Some(Setup {
-                    step: Step::Computer { ssh, .. },
-                    ..
-                }) = &mut shell.setup
-                {
-                    *ssh = Some(host);
-                }
-                cx.notify();
-            },
-            window,
-            cx,
-        );
     }
 
     pub fn project_offers(&self, cx: &App) -> Vec<Offer> {
@@ -1203,7 +1100,7 @@ impl Shell {
         let leaves = setup.leaves_when_you_click_away();
         let (title, mut content) = match &setup.step {
             Step::Connector => self.render_add_connector(setup, cx),
-            Step::Computer { .. } => self.render_add_computer(cx),
+            Step::Computer(_) => self.render_add_device(cx),
             Step::Joined { worker, agents } => self.render_joined(*worker, agents, cx),
             Step::GitHub { worker, handoff } => self.render_github(*worker, handoff.as_ref(), cx),
             Step::Bring(_) => self.render_bring(cx),
@@ -1304,7 +1201,7 @@ impl Shell {
             .into_any_element()
     }
 
-    fn agent_lines(
+    pub fn agent_lines(
         &self,
         worker: DeviceId,
         info: &WorkerInfo,
@@ -1401,164 +1298,6 @@ impl Shell {
             Some((_, profile)) => format!("{} works here, through your gateway.", profile.name),
             None => "Nobody's signed in here. It asks the first time you use it.".into(),
         }
-    }
-
-    fn render_add_computer(&self, cx: &mut Context<Self>) -> (String, Vec<AnyElement>) {
-        let title = match self.setup.as_ref().map(|setup| &setup.step) {
-            Some(Step::Computer { way: Way::App, .. }) => "Use meh on another device",
-            _ => "Add a device",
-        };
-        let title = title.to_owned();
-        let Some(Setup {
-            step:
-                Step::Computer {
-                    code,
-                    ssh,
-                    is_stuck,
-                    way,
-                    ..
-                },
-            ..
-        }) = &self.setup
-        else {
-            return (title, vec![]);
-        };
-        if *way == Way::Name {
-            return (title, self.render_add_by_name(cx));
-        }
-        let (is_app, is_stuck) = (*way == Way::App, *is_stuck);
-        let mut content = vec![];
-        if !is_app {
-            content.extend(self.group_of_new(cx));
-        }
-        let is_over = |code: &NewCode| code.expires_ms <= meh_client::now_ms();
-        match code {
-            None => content.push(busy("Getting a code", cx)),
-            Some(code) if is_over(code) => {
-                let fresh = ui::button("fresh", "Get a new one", Weight::Plain, cx)
-                    .on_click(cx.listener(|shell, _, window, cx| shell.fresh_code(window, cx)));
-                let line = div().flex().items_center().gap(px(10.));
-                let line = line.child(text("That code ran out.", cx)).child(fresh);
-                content.push(line.into_any_element());
-            }
-            Some(code) => {
-                let (what, command) = if is_app {
-                    (
-                        "In meh there, choose “Another device” and paste this",
-                        client::invitation(&code.addresses, &code.code),
-                    )
-                } else {
-                    let through = [format!("127.0.0.1:{DEFAULT_PORT}")];
-                    let addresses = match ssh {
-                        Some(_) => &through[..],
-                        None => &code.addresses[..],
-                    };
-                    (
-                        "Run this on it, in any terminal",
-                        setup::join_command(addresses, &code.code),
-                    )
-                };
-                content.push(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .child(ui::label(what, cx))
-                        .child(self.command_box(command, cx))
-                        .into_any_element(),
-                );
-                let waits = match is_app {
-                    true => "Waiting for it to connect",
-                    false => "Waiting for it to join",
-                };
-                content.push(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .justify_between()
-                        .gap(px(8.))
-                        .child(busy(waits, cx))
-                        .child(ui::quiet("Works once, for 10 minutes", cx))
-                        .into_any_element(),
-                );
-            }
-        }
-        if !is_app && is_stuck {
-            content.push(self.render_stuck(ssh.as_deref(), cx));
-        }
-        let stuck = (!is_app).then(|| {
-            let words = if is_stuck {
-                "Show less"
-            } else {
-                "It isn't joining"
-            };
-            ui::button("stuck", words, Weight::Quiet, cx)
-                .on_click(cx.listener(|shell, _, _, cx| {
-                    shell.show_what_to_try(cx);
-                }))
-                .into_any_element()
-        });
-        let back = ui::button("by-name", "Back", Weight::Plain, cx)
-            .on_click(cx.listener(|shell, _, window, cx| shell.add_by(Way::Name, window, cx)));
-        content.push(self.foot(stuck, vec![back.into_any_element()], cx));
-        (title, content)
-    }
-
-    fn show_what_to_try(&mut self, cx: &mut Context<Self>) {
-        if let Some(Setup {
-            step: Step::Computer { is_stuck, .. },
-            trouble,
-            ..
-        }) = &mut self.setup
-        {
-            *is_stuck = !*is_stuck;
-            *trouble = None;
-        }
-        cx.notify();
-    }
-
-    fn render_stuck(&self, ssh: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
-        let gateway = self.hub.read(cx).gateway_name();
-        let reach = Row::new(format!("It can't reach {gateway}"));
-        let reach = match ssh {
-            Some(host) => reach.detail(format!(
-                "Connected through SSH to {host}. Run the command above again."
-            )),
-            None => reach
-                .detail("Connect through SSH. That works while this computer is awake.")
-                .control(ui::button("ssh", "Use SSH", Weight::Plain, cx).on_click(
-                    cx.listener(|shell, _, window, cx| shell.connect_through_ssh(window, cx)),
-                )),
-        };
-        let field = self.setup.as_ref().map(|setup| {
-            div()
-                .w(px(104.))
-                .child(Input::new(&setup.field).aria_label("Code it shows"))
-                .children(names::spot("Code it shows"))
-        });
-        let accept = ui::button("accept", "Let it join", Weight::Plain, cx)
-            .on_click(cx.listener(|shell, _, window, cx| shell.setup_next(window, cx)));
-        let shows = Row::new("It shows a code").show_some(field).control(accept);
-        group([reach.render(cx), shows.render(cx)])
-    }
-
-    fn render_joined(
-        &self,
-        worker: DeviceId,
-        agents: &Agents,
-        cx: &mut Context<Self>,
-    ) -> (String, Vec<AnyElement>) {
-        let hub = self.hub.read(cx);
-        let name = hub.device_name(worker);
-        let info = hub.index.workers.get(&worker).cloned().unwrap_or_default();
-        let lines = div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .children(self.agent_lines(worker, &info, agents, true, cx))
-            .into_any_element();
-        let foot = self.foot(None, vec![self.next_button("Done", true, cx)], cx);
-        (format!("{name} joined"), vec![lines, foot])
     }
 
     fn render_github(
