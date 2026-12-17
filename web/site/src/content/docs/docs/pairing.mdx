@@ -1,13 +1,12 @@
 ---
 title: Pairing
-description: How a new app or device is let in, why a short code is enough, and how a device is removed.
+description: How a new app or device is let in with six characters, and cut off again.
 ---
 
 import Seq from "../../../drawings/Seq.astro";
 import Source from "../../../drawings/Source.astro";
 
-A device can only connect after you pair it, with a code from your
-[gateway](/docs/gateway/). That goes for apps and [workers](/docs/worker/) alike.
+Nothing connects to your [gateway](/docs/gateway/) until you pair it, with a code from the gateway.
 
 <Seq
   actors={["You", "New device", "Gateway"]}
@@ -20,9 +19,8 @@ A device can only connect after you pair it, with a code from your
   ]}
 />
 
-You get a code in **Settings > Devices**, or with `meh setup code` on the gateway. The link has every
-address the gateway listens on, and whatever opens it uses the first one that answers. With
-[Tailscale](https://tailscale.com), that's the one on your tailnet.
+**Add device** in the app does this for you. For a script, or an app you add by hand, `meh setup code` on the
+gateway prints a link.
 
 ## Why six characters are enough
 
@@ -33,30 +31,22 @@ address the gateway listens on, and whatever opens it uses the first one that an
 | Records the pairing | Learns nothing. The code is never sent, and guesses can't be checked against the recording |
 | Gets in between the two | Is noticed. Each side proves which certificate it sees, and they'd differ |
 
-## Signing in
+## After that
 
-A paired device proves that it has its key, and gets a pass for 10 minutes. It asks for a new one by
-itself. It remembers its gateway's certificate, and talks to no other.
+A paired device proves that it has its key and gets a pass for 10 minutes, again and again. It remembers its
+gateway's certificate, and talks to no other.
+
+Every connection uses TLS 1.3, with a key exchange that also holds against quantum computers. So traffic that's
+recorded today can't be read later.
 
 ## Removing a device
 
-It's cut off at once, in the middle of whatever it was doing, and for good. To let it back in, pair it
-again. It then counts as a new device.
+Choose it in **Settings > Devices**. It's cut off at once and for good, and loses the keys it was lent. To let
+it back in, pair it again.
 
-The keys your gateway lent it are gone with it, because they're only kept in memory. A removed worker
-still has its threads, code and own sign-ins on disk. The app shows the commands that sign out there.
-If it was stolen, change those sign-ins too.
+A removed worker still has its threads, code and own sign-ins on disk. If it was stolen, change those
+sign-ins. If it's yours, sign out there and run [`meh setup uninstall`](/docs/setup/#remove-meh).
 
-meh itself stays there as well. To remove it, sign out first, then run this on the device:
-
-```sh
-meh setup uninstall
-```
-
-It stops mehd and deletes its program and meh's copies of the agents. Then it asks whether to delete your threads,
-worktrees and sign-ins too. It doesn't take the device off your list, so do both.
-
-Your gateway can't be removed. [Move it](/docs/gateway/#moving-it) to another device first. If you uninstall meh
-there anyway, nothing can connect until you set up a gateway again.
+Your gateway can't be removed. [Move it](/docs/moving/#moving-it) first.
 
 <Source files={["crates/meh-link/src/pairing.rs", "crates/meh-link/src/tls.rs"]} />

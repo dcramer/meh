@@ -1,4 +1,6 @@
 ---
+import Glyph from "./Glyph.astro";
+const glyphs = { App: "star", "An app": "star", Gateway: "sun", "Old gateway": "sun", "New gateway": "sun", Worker: "planet", "Every worker": "planet", Agent: "moon", Thread: "moon", Subthread: "moon" };
 const { actors, steps, caption } = Astro.props;
 const place = (name) => {
   const at = actors.indexOf(name);
@@ -13,7 +15,7 @@ const rows = steps.map((step) => {
 ---
 
 <figure class="drawing not-content seq" style={`--n:${actors.length}`}>
-  <div class="actors" aria-hidden="true">{actors.map((actor) => <b>{actor}</b>)}</div>
+  <div class="actors" aria-hidden="true">{actors.map((actor) => <b>{glyphs[actor] && <Glyph is={glyphs[actor]} />}{actor}</b>)}</div>
   <div class="body">
     {actors.map((_, at) => <i style={`--a:${at}`} />)}
     <ol>
@@ -34,7 +36,7 @@ const rows = steps.map((step) => {
 
 <style>
   .actors { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); }
-  .actors b { justify-self: center; padding: 5px 13px; border-radius: 8px; background: var(--part); box-shadow: inset 0 0 0 1.5px var(--edge); text-align: center; }
+  .actors b { display: flex; align-items: center; gap: 8px; justify-self: center; padding: 5px 13px; border-radius: 8px; background: var(--part); box-shadow: inset 0 0 0 1.5px var(--edge); text-align: center; }
   .body { position: relative; padding: 14px 0 6px; }
   .body > i { position: absolute; top: 0; bottom: 0; left: calc((var(--a) + 0.5) * 100% / var(--n)); width: 1px; background: var(--sl-color-gray-5); }
   ol { position: relative; display: grid; gap: 11px; }

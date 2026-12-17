@@ -1,0 +1,58 @@
+---
+title: Changing gateways
+description: How to move the gateway, switch to another one, or go on without one that's gone.
+---
+
+import Seq from "../../../drawings/Seq.astro";
+import Source from "../../../drawings/Source.astro";
+
+| You want | Your settings and keys | Your threads |
+| --- | --- | --- |
+| [To move it](#moving-it) to another device | Go along | Stay where they are |
+| [To use another one](#using-another-one) you have | Stay behind | Stay behind |
+| [To go on without it](#losing-it) | Gone | The ones on other devices stay |
+
+## Moving it
+
+In **Settings > Devices**, open the device that should take over and choose **Make it the gateway…**. Both
+have to be on, with no thread running.
+
+<Seq
+  actors={["Old gateway", "New gateway", "Everyone else"]}
+  steps={[
+    { from: "Old gateway", to: "New gateway", say: "Can I reach you?" },
+    { at: "Old gateway", do: "Stops taking changes" },
+    { from: "Old gateway", to: "New gateway", say: "Everything it keeps" },
+    { from: "New gateway", to: "Old gateway", say: "“I'm the gateway now”" },
+    { at: "Old gateway", do: "Becomes a worker" },
+    { from: "Old gateway", to: "Everyone else", say: "“It moved. Go there”, for 30 days" },
+  ]}
+  caption="If anything fails before the new one answers, nothing has changed."
+/>
+
+Keep the old one on for a while, so devices that were off can find the new one.
+
+## Using another one
+
+In **Settings > Devices**, choose **Add device** and type what you'd type after `ssh` to reach it, or paste
+the link from `meh setup code`. Then choose:
+
+- **Move to studio** takes your settings along. This also works from WSL, which other devices often can't
+  reach.
+- **Use what's on studio** or **Start fresh instead** leaves them where they are. You can go back the same
+  way.
+
+:::caution[Two sets of settings can't be combined]
+If studio has its own and you replace them, its settings, API keys and sign-ins are deleted. Its other
+devices have to be added again.
+:::
+
+## Losing it
+
+Click **Can't reach atlas** in the app, then **Use another gateway**. You can still go back until the new one
+lets you in.
+
+- **Gone:** settings, API keys, connectors, sign-ins made for every device, and the threads that ran on it.
+- **Still there:** threads on your other devices. Run `meh setup reset` on each, then add it again.
+
+<Source files={["crates/mehd/src/moving.rs", "crates/mehd/src/moving_out.rs"]} />

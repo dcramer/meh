@@ -1,6 +1,6 @@
 ---
 title: Worker
-description: The part of meh that runs threads. What it owns, how a message becomes a turn, and what survives when something stops.
+description: A device that runs threads. It owns their conversations, folders and agents.
 ---
 
 import Seq from "../../../drawings/Seq.astro";
@@ -8,13 +8,10 @@ import Source from "../../../drawings/Source.astro";
 import Steps from "../../../drawings/Steps.astro";
 import Worker from "../../../drawings/Worker.astro";
 
-A worker runs threads. Every device with mehd is one, including the
-[gateway's](/docs/gateway/). The app's settings call it a device.
+Every device with [mehd](/docs/mehd/) is a worker, the gateway included. A thread stays on the worker it
+started on, because that's where its files are.
 
 <Worker />
-
-A thread stays on the worker it started on, because that's where its files are. The worker doesn't
-listen on the network, and doesn't choose which threads it gets.
 
 ## From a message to a turn
 
@@ -28,12 +25,8 @@ listen on the network, and doesn't choose which threads it gets.
   ]}
 />
 
-- **One thing at a time:** a thread handles its messages in order. Two apps can't start two turns, or
-  answer a question twice.
-- **The agent is busy:** Claude Code and Codex get your message once the tool calls that are running
-  finish. Antigravity gets it at once.
-- **The device is busy:** a worker runs as many turns at once as it has cores, from 4 to 16. A
-  thread that's waiting for your answer gives up its place.
+A thread handles one message at a time, so two apps can't start two turns. A worker runs as many turns at once
+as it has cores, from 4 to 16. A thread that's waiting for you gives up its place.
 
 ## When something stops
 
@@ -42,12 +35,11 @@ listen on the network, and doesn't choose which threads it gets.
 | The connection | Threads carry on |
 | An agent | The turn fails. Your next message starts the agent where it left off |
 | mehd, or the device | Running turns fail. Messages that were waiting are sent once it's back |
-| The worker is removed | Its threads stay on the device, but no client reaches them |
 
 ## Catching up
 
-Each time a worker connects, both sides tell each other everything. So a break of a second and a
-break of a week are handled the same way.
+Each time a worker connects, both sides tell each other everything. So a break of a second and a break of a week
+are handled the same way.
 
 <Seq
   actors={["Gateway", "Worker"]}
@@ -58,10 +50,5 @@ break of a week are handled the same way.
   ]}
   caption="A thread's events aren't in there. They go up only while an app has it open."
 />
-
-## Security
-
-**Agents run as your user,** with nothing in between. [Security](/docs/security/) says what that means.
-Borrowed keys are only in memory, never on disk, but an agent can read the key it runs with.
 
 <Source files={["crates/mehd/src/worker.rs", "crates/mehd/src/link.rs"]} />

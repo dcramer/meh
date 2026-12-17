@@ -65,8 +65,7 @@ prove, and the app passes those on. A build without release keys takes any.
 
 The app's part is in [`updater.rs`](../crates/meh-client/src/updater.rs), and mehd's in
 [`update.rs`](../crates/mehd/src/update.rs) and [`trial.rs`](../crates/mehd/src/trial.rs).
-[App](https://meh.tools/docs/app/#new-versions) and [mehd](https://meh.tools/docs/mehd/#updates) in
-the docs say what people see.
+[Updates](https://meh.tools/docs/updates/) in the docs says what people see.
 
 ## Changing a file's name, or adding one
 

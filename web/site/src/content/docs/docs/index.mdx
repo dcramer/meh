@@ -1,37 +1,32 @@
 ---
 title: What meh is
-description: The parts meh is made of, the words it uses, and what happens to one message.
+description: Coding agents on your own devices, followed and answered from one app.
 ---
 
-import Parts from "../../../drawings/Parts.astro";
+import Plate from "../../../drawings/Plate.astro";
 import Seq from "../../../drawings/Seq.astro";
 
-meh runs coding agents, Claude Code, Codex and Antigravity, on your own devices. You follow and
-answer them from a desktop app. It's [open source](https://github.com/dcramer/meh).
+You give Claude Code, Codex or Antigravity work in a thread. meh runs it on one of your devices, and tells you
+when it needs you. It's [open source](https://github.com/dcramer/meh).
 
-<Parts />
+<Plate
+  name="orrery"
+  alt="A sun with a bored face, the gateway. Two planets go round it, the workers, each with moons of its own, the threads. Two stars look on from outside, the apps."
+  labels={[
+    [360, 324, "Home server", "Gateway, and a worker too"],
+    [566, 288, "PC with a GPU", "Worker"],
+    [634, 20, "Cloud machine", "Worker"],
+    [56, 68, "Laptop", "App"],
+    [62, 358, "Desktop", "App"],
+  ]}
+  caption="The moons are threads."
+/>
 
-## The parts
+- **The gateway** is the sun. Everything connects to it, and it's the only one that listens.
+- **Workers** are planets. Each one runs threads.
+- **Apps** are stars. They look on, and when one goes out nothing else notices.
 
-| | | How many |
-| --- | --- | --- |
-| [**App**](/docs/app/) | Shows threads and sends what you type. Closing it stops nothing | Any number |
-| [**Gateway**](/docs/gateway/) | Lets devices in, keeps settings, passes everything on | One |
-| [**Worker**](/docs/worker/) | Runs threads: their conversations, folders and agents | One per device |
-
-The gateway and the worker are two roles of one program, [**mehd**](/docs/mehd/). Every mehd is a
-worker. One of them is the gateway too. The app's settings call a worker a device.
-
-## The words
-
-| | |
-| --- | --- |
-| [**Project**](/docs/projects/) | A git repository and its settings |
-| [**Profile**](/docs/profiles/) | An agent and the account it uses |
-| [**Thread**](/docs/threads/) | One conversation with one agent, in a folder of its own |
-| **Turn** | The agent's work from your message until it stops |
-| **Event** | One thing that happened in a thread. A thread is a numbered list of them |
-| **Tag** | A word on a worker, such as `linux` or `gpu` |
+The gateway and the workers run the same program, [mehd](/docs/mehd/).
 
 ## One message, start to finish
 
@@ -50,13 +45,19 @@ worker. One of them is the gateway too. The app's settings call a worker a devic
   ]}
 />
 
-## What shapes the rest
+## The words
 
-- **Only the gateway listens.** Apps and workers connect out to it, so there's one door to guard.
-- **The log comes first.** A worker writes everything down before anyone sees it. What the app shows
-  is made from that.
-- **Agents never ask for permission.** You're only interrupted by real questions. It also means
-  there's [no sandbox](/docs/security/).
-- **Nothing goes through us.** There's no account and no server of ours.
+| | |
+| --- | --- |
+| [**Project**](/docs/projects/) | A git repository and its settings |
+| [**Profile**](/docs/profiles/) | An agent and the account it uses |
+| [**Thread**](/docs/threads/) | One conversation with one agent, in a folder of its own |
+| **Turn** | The agent's work from your message until it stops |
+| [**Gateway**](/docs/gateway/) | The device your apps connect to |
+| [**Worker**](/docs/worker/) | A device that runs threads. The app just calls it a device |
 
-Not built yet: a phone app, other agents, search in old conversations, and a second gateway.
+## Where to go next
+
+- [Set up](/docs/setup/) takes a few minutes.
+- [Why it's like this](/docs/design/) has the choices behind it.
+- [Roadmap](/docs/roadmap/) has what's missing, and what comes first.

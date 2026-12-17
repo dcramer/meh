@@ -1,12 +1,12 @@
 ---
 title: Pull requests
-description: How a thread's work reaches GitHub, when the agent is woken by news, and what strangers can get in front of it.
+description: The agent opens one, and meh watches it until it's merged.
 ---
 
 import Seq from "../../../drawings/Seq.astro";
 import Source from "../../../drawings/Source.astro";
 
-A thread has at most one open pull request. The agent opens it, and the worker follows it.
+A thread has at most one open pull request.
 
 <Seq
   actors={["Agent", "Worker", "GitHub"]}
@@ -24,34 +24,24 @@ A thread has at most one open pull request. The agent opens it, and the worker f
   ]}
 />
 
-The worker asks once a minute, so GitHub never has to reach your devices. One question covers up to
-20 pull requests, so it stays within GitHub's limits.
+The worker asks, so GitHub never has to reach your devices.
 
 ## What wakes the agent
 
-| News | |
-| --- | --- |
-| A check failed | Wakes it |
-| A review, a comment, a conflict | Noted in the conversation. The agent hears of it with your next message |
+Only a failed check, and 3 times in a row at most. An agent that can't fix it could go on forever, at your
+cost. Reviews, comments and conflicts are noted in the conversation, and the agent hears of them with your next
+message.
 
-An agent that can't fix a check could go on for ever, at your cost. So it's woken 3 times in a row at
-most, and then waits for you.
-
-## What you can do from the app
-
-The **Changes** panel has the pull request with its checks, reviews and comments. There you can comment,
-mark it ready, approve someone else's, merge it the way the repository usually does, or ask the
-agent to fix what's failing.
+You can do the rest from the **Changes** panel: read the review, comment, merge, or ask the agent to fix
+something.
 
 ## Security
 
-- **Strangers can write to your agent.** On a public repository, anyone can comment. meh only tells the
-  agent who commented, but it reads the text when it looks with `pr_status`. See
-  [If an agent is tricked](/docs/security/#if-an-agent-is-tricked).
-- **The main branch isn't locked.** meh stops an agent that pushes to it, which catches mistakes. For a
-  lock, protect the branch on GitHub.
-- **meh has no GitHub access of its own.** It uses GitHub's `gh` on the thread's worker, and whatever
-  that's allowed to do. Sign in once per worker, on its page in **Settings > Devices**. To sign
-  out, run `gh auth logout` on it.
+- **Strangers can write to your agent.** On a public repository anyone can comment, and the agent reads that
+  when it looks. See [If an agent is tricked](/docs/security/#if-an-agent-is-tricked).
+- **The main branch isn't locked.** meh stops an agent that pushes to it, which catches mistakes. For a lock,
+  protect the branch on GitHub.
+- **meh has no GitHub access of its own.** It uses `gh` on the thread's worker. Sign in once per worker, on its
+  page in **Settings > Devices**.
 
 <Source files={["crates/mehd/src/prs.rs", "crates/mehd/src/github.rs"]} />

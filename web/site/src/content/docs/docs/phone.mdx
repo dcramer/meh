@@ -1,0 +1,45 @@
+---
+title: Phone app
+description: Answer an agent from wherever you are.
+---
+
+import Plate from "../../../drawings/Plate.astro";
+import Seq from "../../../drawings/Seq.astro";
+import Status from "../../../drawings/Status.astro";
+
+<Status is="planned" />
+
+<Plate name="pocket" alt="A moon with a bored face, looking out of a phone." />
+
+A question often takes you ten seconds, and keeps an agent waiting for an hour. The phone app is for those ten
+seconds: see what needs you, read the conversation, answer.
+
+It's a client like the desktop app. You pair it by scanning a code, and it shows the same
+[conversation page](/docs/drawing/). Away from home it reaches your gateway through a VPN such as
+[Tailscale](https://tailscale.com).
+
+## Which device rings
+
+One: the one you're using. If your computer is locked or you've left it for 5 minutes, it's the phone. Answer
+anywhere, and it's gone everywhere.
+
+## Waking it up
+
+Android can be woken by your gateway, through [UnifiedPush](https://unifiedpush.org). An iPhone can only be woken by
+Apple, and Apple only listens to the app's maker.
+
+<Seq
+  actors={["Gateway", "Our relay", "Apple", "iPhone"]}
+  steps={[
+    { at: "Gateway", do: "Encrypts it for your phone" },
+    { from: "Gateway", to: "Our relay", say: "Something nobody can read" },
+    { from: "Our relay", to: "Apple", say: "The same" },
+    { from: "Apple", to: "iPhone", say: "The same" },
+    { at: "iPhone", do: "“Commit the query data?”" },
+  ]}
+/>
+
+## Not decided
+
+Whether to run that relay. It would be the only server of ours that anything of yours passes through. Without it,
+iPhones don't ring.

@@ -1,0 +1,19 @@
+---
+import Phase from "./Phase.astro";
+const { is } = Astro.props;
+const names = { planned: "Not built yet.", partial: "Partly built.", undecided: "Not decided yet." };
+if (!(is in names)) throw new Error(`There's no status ${is}`);
+---
+
+<aside class="not-content status">
+  <Phase {is} />
+  <p><b>{names[is]}</b> <slot /> <a href="/docs/roadmap/">Roadmap</a></p>
+</aside>
+
+<style>
+  .status { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 9px; margin: 1.25rem 0; padding: 11px 14px; border: 1.5px dashed var(--edge); border-radius: 12px; font-size: var(--sl-text-sm); line-height: 1.5; color: var(--sl-color-gray-2); }
+  .status :global(.phase) { margin-top: 2px; }
+  p { margin: 0; }
+  b { font-weight: 600; color: var(--sl-color-white); }
+  p :global(a) { color: var(--sl-color-white); text-decoration: underline 2px var(--underline); text-underline-offset: 3px; }
+</style>

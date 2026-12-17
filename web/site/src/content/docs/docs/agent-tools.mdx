@@ -1,14 +1,13 @@
 ---
 title: Agent tools
-description: What agents can ask of meh, how they ask you and hand on work, and what keeps them in check.
+description: What an agent can ask of meh. To ask you something, to wait, and to hand on work.
 ---
 
+import Plate from "../../../drawings/Plate.astro";
 import Seq from "../../../drawings/Seq.astro";
 import Source from "../../../drawings/Source.astro";
-import Thread from "../../../drawings/Thread.astro";
 
-Every agent gets a few tools from meh, over MCP. mehd offers the same ones to every agent, and
-that's the only way agents reach meh. [The `meh` command](/docs/command/) is for people.
+Every agent gets the same tools, over MCP. [The `meh` command](/docs/command/) is for people.
 
 | Tool | |
 | --- | --- |
@@ -27,39 +26,26 @@ that's the only way agents reach meh. [The `meh` command](/docs/command/) is for
 | `thread_stop` | Stop a thread it started |
 | `devices` | List devices that could run a thread |
 
-## Asking you
-
-<Seq
-  actors={["Agent", "Worker", "You"]}
-  steps={[
-    { from: "Agent", to: "Worker", say: "<code>ask_user</code>" },
-    { from: "Worker", to: "You", say: "The question" },
-    { at: "Agent", do: "Does what doesn't depend on it, then ends its turn" },
-    { later: "Minutes or hours. Another thread gets the free place" },
-    { from: "You", to: "Worker", say: "Your answer" },
-    { from: "Worker", to: "Agent", say: "The answer, as a message. It carries on" },
-  ]}
-/>
-
-<Thread name="question" alt="A thread that needs you: a question with three numbered choices, the first marked as Claude's pick." />
-
 ## Waiting
 
-An agent that waits ends its turn, so it costs nothing meanwhile and holds nobody up. The worker
-watches, and starts the next turn when it's time.
+Agents wait a lot: for checks, for each other, for you. Each time an agent looks whether something is done, it
+reads its whole conversation again, and you pay for that. So it doesn't look. It says what it's waiting for and
+ends its turn, and the worker wakes it.
 
-| It can wait for | Over when |
-| --- | --- |
-| Threads | All of them are finished, or one needs you |
-| Checks on its pull request | They passed or one failed. Pending ones start nothing |
-| A review of its pull request | Somebody reviews it or comments |
-| Time | It's up |
+<Plate
+  name="waits"
+  alt="A moon with its eyes open has thirty stars in a row beside it. A moon that's asleep has one, at the end."
+  labels={[
+    [160, 46, "Looking"],
+    [160, 140, "Waiting"],
+  ]}
+  caption="Checks that take 30 minutes. Each star is the agent reading its whole conversation."
+/>
 
-- A wait takes an hour at most, unless the agent gives it another deadline. A day is the limit.
-- The thread has a clock in the sidebar, with when it gives up. You can cancel it.
-- Waits survive a restart. Several that end together arrive as one message.
-- A turn that a wait started may end without a reply, when there's nothing in it for you.
-- After three turns in a row without you, a thread only notes what happened and waits for you.
+- Every wait has a deadline: an hour, unless the agent asks for more. A day is the most.
+- Asking you works the same way. The question goes up, the turn ends, and your answer starts the next one.
+- After three turns in a row without you, a thread only notes what happened and waits for you. So a loop can't
+  use up your limit overnight.
 
 ## Handing work on
 
@@ -77,20 +63,17 @@ A thread that another thread starts is a **subthread**.
   caption="It can run on another worker, such as one with a GPU. Its commits come back as a branch."
 />
 
-A subthread goes by the name of its branch: “Race test” becomes `race-test`. Agents and you use
-[the same names](/docs/command/#names).
-
 ## What keeps them in check
 
 | What could go wrong | |
 | --- | --- |
-| Threads that start threads without end | 6 subthreads at once, 2 deep. It's the same everywhere |
+| Threads that start threads without end | 6 subthreads at once, 2 deep |
 | Reading other projects | A thread's tools only see its own project |
-| Posing as another thread | Each thread has its own key, and a request counts for the key it comes with |
-| Posing as you | A message from another thread says so: “From the thread …, not the person” |
-| Changing meh's settings | No tool can. A thread's key only reaches its own thread, project and subthreads |
+| Posing as another thread | Each thread has its own key |
+| Posing as you | A message from another thread says so |
+| Changing meh's settings | No tool can |
 
-This stops mistakes. An agent that was [tricked](/docs/security/) can get around it, because it runs as
-your user, and could type `meh` like you.
+This stops mistakes. An agent that was [tricked](/docs/security/) can get around it, because it runs as your
+user.
 
-<Source files={["crates/mehd/src/tools/definitions.rs", "crates/mehd/src/tools.rs", "crates/mehd/src/door.rs"]} />
+<Source files={["crates/mehd/src/tools/definitions.rs", "crates/mehd/src/tools.rs", "crates/mehd/src/waits.rs"]} />

@@ -1,15 +1,13 @@
 ---
 title: Connectors
-description: MCP servers you add once, for every project or for a group of them. How they're started, who holds their keys and sign-ins, and how their apps get into the conversation.
+description: Add an MCP server once, and every agent on every device can use it.
 ---
 
 import Seq from "../../../drawings/Seq.astro";
 import Source from "../../../drawings/Source.astro";
 
-A connector is an MCP server for your agents: an issue tracker, a browser, a database. You add it once
-in **Settings > Connectors**, and every project has it. Put it in a
-[group](/docs/profiles/#keeping-work-and-personal-apart), and only that group's projects do. Every agent
-gets it the same way.
+An issue tracker, a browser, a database: add it in **Settings > Connectors**. Put it in a
+[group](/docs/profiles/#keeping-work-and-personal-apart), and only that group's projects have it.
 
 <Seq
   actors={["Agent", "Worker", "MCP server"]}
@@ -22,60 +20,33 @@ gets it the same way.
   ]}
 />
 
-The worker stands in between, so an agent never sees the key. It also shows you **apps**: small pages
-that come with a tool, such as a chart you can click. [Conversation](/docs/conversation/) has a picture,
-and says what an app may do.
+The worker stands in between, so meh never tells an agent the key. An **app** is a small page that comes with a
+tool, such as a chart you can click.
 
 ## Two kinds
 
-| | You enter | It gets in with |
+| | You enter | It runs |
 | --- | --- | --- |
-| **A command** | `npx -y linear-mcp` | A key in its environment |
-| **An address** | `https://mcp.example.com` | A sign-in, or a key in a header |
+| **A command** | `npx -y linear-mcp` | Once per thread, in its folder, when the agent first uses it |
+| **An address** | `https://mcp.example.com` | Somewhere else. All threads on a device share one connection |
 
-- **A command** starts in a thread when the agent first uses it, because it may work in the thread's
-  folder. It gets two minutes, because it may have to be downloaded first. If it stops, the next
-  request starts it again.
-- **An address** has one connection per device, and all threads there share it.
-
-## Signing in
-
-Choose **Sign in**, and your browser opens. You do this once for all your devices. The gateway keeps
-the sign-in and renews it, and lends a device only a token that soon runs out. Remove the connector
-and the gateway ends the sign-in.
-
-A server that doesn't offer a sign-in needs a key: **Add a key** in its menu.
+**Sign in** opens your browser, once for all your devices. The gateway keeps the sign-in and lends a device a
+token that soon runs out. A server without a sign-in takes a key.
 
 ## What each one costs
 
-An agent reads what each tool does, and that takes room in its context. A connector's page shows how
-much, and how often it was called this week. One that's big and never called may not be worth keeping.
-
-A worker remembers each connector's tools for a day, so one that nobody calls doesn't even start.
-**Try it now** in its menu looks again.
+What a tool says about itself takes room in the agent's context. A connector's page shows how much, and how often
+it was used this week. One that's big and never used may not be worth keeping.
 
 ## Agents only get what's here
 
-Agents have MCP servers in their own settings too. In a thread those are off, so it has the same tools
-on every device and with every agent. Antigravity is the exception: its threads also have the ones in
-`~/.gemini/config/mcp_config.json` and a project's `.agents/mcp_config.json`. **Found on your devices**
-lists them, and **Import** adds one here. One from a project in a group goes in that group. It looks in:
+The MCP servers in an agent's own settings are off, so a thread has the same tools on every device.
+**Found on your devices** lists them, and **Import** adds one here. Antigravity can't turn its own off, so it has
+both.
 
-- Claude Code's settings, `~/.claude.json`
-- Codex's settings, `~/.codex/config.toml`
-- a project's `.mcp.json`
-
-Its keys go from that device to your gateway. The app only learns their names.
-
-If you gave a project a server of its own in an older version, it still works, and is under **Only for
-this project** in the project's settings. New ones are added as connectors.
-
-## Security
-
-- **A command runs as your user,** like the agent. Only add ones you'd install yourself.
-- The gateway keeps keys and sign-ins, and lends them to workers that can have a project that uses
-  the connector. They're only in memory there.
-- meh doesn't tell the agent a key, but on the same device it could find one. Give a server a key that
-  can do no more than it needs.
+:::caution[A command runs as your user]
+Only add ones you'd install yourself, and give them keys that can do no more than they need. On the same device,
+an agent could find one.
+:::
 
 <Source files={["crates/mehd/src/proxy.rs", "crates/mehd/src/connectors.rs", "crates/mehd/src/gateway/sign_in.rs"]} />

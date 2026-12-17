@@ -1,59 +1,39 @@
 ---
 title: Conversation
-description: How a thread's events become the conversation you read, and how pages from agents and MCP servers are kept locked in.
+description: You read what the agent tells you, asks you and made for you. The work is one click away.
 ---
 
 import Seq from "../../../drawings/Seq.astro";
 import Source from "../../../drawings/Source.astro";
 import Thread from "../../../drawings/Thread.astro";
 
-The conversation is a thread's [log](/docs/threads/), drawn as a page. It has nothing of its own, so
-every app shows the same.
-
 <Thread name="finished" alt="A finished thread. Your message on the right, a line that says how long the agent worked, its answer, an app with a small chart, and buttons for the file it changed, a draft pull request and a subthread." />
 
-You read what the agent tells you, what it asks and what it made. What it did on the way is folded into
-one line above its answer, such as **Worked for 4m 12s, 12 steps**. Open that for the rest, in order: what
-the agent said, and each command with its output. The buttons under an answer are from meh, not from the
-agent: what changed, the pull request with its checks, and subthreads.
-
-Point at a message to see when it was sent, and to copy it.
+The line above the answer opens everything the agent did, in order. The buttons under it are from meh, not from
+the agent, so they're facts: what changed, the pull request with its checks, and subthreads.
 
 ## While it works
 
 <Thread name="working" alt="A thread at work. What the agent said and did is in order, with a subthread that's running, and the last line is the command it's running now." />
 
-You see what the agent says and does as it comes. The last line is what it's doing now, and a click opens
-the command. Text comes a finished piece at a time, so nothing you read is rewritten under you. When the
-turn ends, or the agent asks you something, the work folds. It stays open if you've scrolled up into it.
+You see each thing as it happens, and the last line is what it's doing now. When the turn ends, it all folds into
+that one line.
 
-You can keep writing. A message waits above the composer until the agent's next step, and you can change
-it or take it back until then. **Stop and send** doesn't wait.
-
-An agent can wait too, for a check to finish or a time to come. The thread says what for, and you can
-cancel it. If what happened then is nothing you need to know, one quiet line says so, and you get no
-notification.
+You can keep writing. A message waits above the composer until the agent's next step, and you can change it or
+take it back until then. **Stop and send** doesn't wait.
 
 ## When it asks you something
 
-The question sits on top of the composer. Click a choice, press its number, or write your own answer.
-While you scroll back to read, it folds to one line. Click that, or press a number, to open it again. Once
-you've answered, one line in the conversation says what you chose, where and when.
+<Thread name="question" alt="A thread that needs you: a question with three numbered choices, the first marked as Claude's pick." />
 
-## What an agent can show
-
-| | |
-| --- | --- |
-| **Text** | Markdown, code, tables from CSV |
-| **Charts** | Lines and bars |
-| **Files** | Images, sound, and links to anything else |
-| **Pages** | HTML the agent wrote |
-| **Apps** | Pages from [MCP servers](/docs/mcp/), labelled with the server's name |
+Click a choice, press its number, or write your own answer. If what you type looks like a password or a key, the
+app asks first: the agent would see it, and it would stay in the log.
 
 ## None of it is trusted
 
-Agents repeat what they read on the web, and apps are somebody else's code. So text is only ever
-shown as text, never run. Pages and apps run in a locked frame of their own:
+Agents can show text, charts, images and files, and pages they wrote. [Connectors](/docs/mcp/) can show apps.
+Agents repeat what they read on the web, and apps are somebody else's code. So text is never run, and pages and
+apps are locked in a frame of their own:
 
 | It can | It can't |
 | --- | --- |
@@ -65,18 +45,15 @@ shown as text, never run. Pages and apps run in a locked frame of their own:
 What an app says about itself isn't believed either:
 
 <Seq
-  actors={["App", "Conversation", "Worker", "Its server"]}
+  actors={["MCP app", "Conversation", "Worker", "Its server"]}
   steps={[
-    { from: "App", to: "Conversation", say: "Use the tool <code>refresh</code>" },
+    { from: "MCP app", to: "Conversation", say: "Use the tool <code>refresh</code>" },
     { from: "Conversation", to: "Worker", say: "The app in event 88 asks this" },
     { at: "Worker", do: "Looks up in the log whose app that is" },
     { from: "Worker", to: "Its server", say: "<code>refresh</code>" },
   ]}
 />
 
-## Secrets you type
-
-If you answer a question with something that looks like a key or a password, the app asks first. The
-agent would see it, and it would stay in the log.
+[How it's drawn](/docs/drawing/) says how a long thread stays quick.
 
 <Source files={["web/conversation"]} />

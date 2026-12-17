@@ -1,0 +1,24 @@
+---
+import { colours } from "./colours.js";
+---
+
+<figure class="drawing not-content colours">
+  <ul>
+    {colours.map(({ name, text, dark, light }) => (
+      <li>
+        <span class="both" aria-hidden="true"><i style={`background:${dark}`} /><i style={`background:${light}`} /></span>
+        <b>{name}</b>
+        <span>{text}</span>
+      </li>
+    ))}
+  </ul>
+  <figcaption>Dark on the left, light on the right.</figcaption>
+</figure>
+
+<style>
+  ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(12.5em, 1fr)); gap: 12px 18px; }
+  li { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 0 12px; align-items: center; }
+  .both { grid-row: span 2; display: grid; grid-template-columns: 1fr 1fr; height: 36px; border-radius: 8px; overflow: hidden; box-shadow: 0 0 0 1px var(--sl-color-gray-5); }
+  b { align-self: end; }
+  li > :last-child { align-self: start; }
+</style>

@@ -1,15 +1,14 @@
 ---
 title: Security
-description: What a tricked agent can reach, what protects the rest, and what goes out to the internet.
+description: What a tricked agent can reach, what protects the rest, and what goes online.
 ---
 
 import Source from "../../../drawings/Source.astro";
+import Status from "../../../drawings/Status.astro";
 import Steps from "../../../drawings/Steps.astro";
 import Trust from "../../../drawings/Trust.astro";
 
-:::caution[There's no sandbox]
-Agents run without asking, and can do anything on their device that your user can.
-:::
+<Status is="partial">There's no sandbox yet. Agents can do anything on their device that your user can.</Status>
 
 <Trust />
 
@@ -27,11 +26,17 @@ instructions they find there.
   ]}
 />
 
-The last step is why **your paired devices are only as safe as the least safe one.** The gateway trusts
-every paired device alike. Limits such as tags, worktrees and projects prevent mistakes, but
+So **your devices are only as safe as the least safe one.** Tags, groups and worktrees prevent mistakes. They
 don't hold back a tricked agent.
 
-## What protects the rest
+## What you can do
+
+- **Run agents where there's little to take:** a device, a virtual machine or a user made for them. Have just
+  the app on the device you use yourself. This helps the most.
+- Keep code you don't trust off all your workers.
+- Use keys that can do little, and protect your main branch on GitHub.
+
+## Everything else
 
 | | What stops it | What's left |
 | --- | --- | --- |
@@ -40,22 +45,24 @@ don't hold back a tricked agent.
 | **A stolen laptop** with only the app | Remove it, and it's cut off at once | Until then it can do all you can |
 | **A stolen worker** | Remove it | It has threads, code and sign-ins. Change those sign-ins |
 | **A harmful page** in a conversation | It's [locked in a frame](/docs/conversation/#none-of-it-is-trusted) | It can still show you something false |
-| **A false update** | It has to be [signed by us](/docs/mehd/#updates) | |
+| **A false update** | It has to be [signed by us](/docs/updates/#what-cant-happen) | |
 
-## What you can do
+## Who holds which key
 
-- **Let agents work only where there's little to take:** a device, a virtual machine or a user made
-  for them. On the device you use yourself, have just the app. It takes no orders. This helps the
-  most.
-- Keep code you don't trust off all your workers.
-- Use keys that can do little, and protect your main branch on GitHub.
-- [Remove](/docs/pairing/) devices you no longer use. `meh audit` on the gateway shows what each one did.
+[Profiles](/docs/profiles/#where-sign-ins-are-kept) has your accounts. These are meh's own:
+
+| | Kept by | Lets it |
+| --- | --- | --- |
+| **A device's key** | That device | Do all you can, until you remove it |
+| **A thread's key** | The thread's agent | Use [meh's tools](/docs/agent-tools/) in its own project |
+| **The gateway's certificate** | The gateway | Prove that it's the one you paired with |
+| **The release keys** | Us. The other half is in every app and mehd | Sign updates |
 
 ## What goes online
 
 | | To |
 | --- | --- |
-| Your conversations and code | Anthropic or OpenAI, from the agents themselves |
+| Your conversations and code | The agent's maker, or the provider you chose, from the agent itself |
 | Pushes and pull requests | GitHub, through `git` and `gh` |
 | Updates, and installing agents | meh.tools, and where the agents come from |
 | Errors and traces | Nobody, [unless you turn it on](/docs/logs/) |

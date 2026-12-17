@@ -1,18 +1,19 @@
 ---
 title: Gateway
-description: The one part of meh that listens. It lets devices in, keeps what they share, and passes everything between apps and workers.
+description: The one part of meh that listens. Everything between apps and workers goes through it.
 ---
 
 import Gateway from "../../../drawings/Gateway.astro";
-import Seq from "../../../drawings/Seq.astro";
+import Plate from "../../../drawings/Plate.astro";
 import Source from "../../../drawings/Source.astro";
+import Status from "../../../drawings/Status.astro";
 
-The gateway is the only part that listens. Apps and [workers](/docs/worker/) connect to it, and
-never to each other. There's one, and the device it's on is also a worker.
+Apps and [workers](/docs/worker/) connect to the gateway, and never to each other. There's one, and the
+device it's on is also a worker.
 
 <Gateway />
 
-Workers open the connection and keep it open, and orders come back down it. So a worker needs no open
+Workers call the gateway and stay on the line, and orders come back the same way. So a worker needs no open
 port, and can be behind any router.
 
 | It does | It doesn't |
@@ -24,77 +25,29 @@ port, and can be behind any router.
 
 ## When a side is gone
 
-| | |
-| --- | --- |
-| **A worker** is silent for 45 seconds | It counts as offline, and orders for it are refused: “atlas is offline”. Nothing waits in a queue, so a message can't surprise you hours later. Only deleting a thread waits |
-| **The gateway** is off | Threads carry on, but no app can see or answer them. Workers try again at least every 30 seconds, and then catch up |
+- **A worker is offline:** orders for it are refused, not saved for later. So a message can't surprise you
+  hours after you sent it.
+- **The gateway is off:** threads carry on, but you can't see or answer them until it's back. Put it on a
+  device that stays on.
 
-There's no second gateway to take over yet, so put it on a device that stays on.
-
-## Moving it
-
-<Seq
-  actors={["Old gateway", "New gateway", "Everyone else"]}
-  steps={[
-    { from: "Old gateway", to: "New gateway", say: "Can I reach you?" },
-    { at: "Old gateway", do: "Stops taking changes" },
-    { from: "Old gateway", to: "New gateway", say: "Everything it keeps" },
-    { from: "New gateway", to: "Old gateway", say: "“I'm the gateway now”" },
-    { at: "Old gateway", do: "Steps down" },
-    { from: "Old gateway", to: "Everyone else", say: "“It moved. Go there”, for 30 days" },
-  ]}
-  caption="If anything fails before the new one answers, nothing has changed."
-/>
-
-Start it in **Settings > Devices**, with **Move the gateway…** under **⋯** on the gateway's page, or **Make it
-the gateway…** on the other device's. Threads stay where they are. Neither of the two may be running one, and the
-other has to be online.
-
-The old gateway has to stay on for a while to point the way. A device that was off during the move, and is only
-turned on after meh is gone from the old gateway, has to be added again.
-
-### To a gateway you have already
-
-Say meh is set up in WSL, and you want a server to be the gateway instead. Other devices often can't connect
-to WSL, so the old gateway makes every connection for this move.
-
-1. Choose **Add device** in **Settings > Devices**, and type what you'd type after `ssh` to reach the server. Or
-   run `meh setup code` on it, and paste the link there.
-2. Choose **Move to maximus**. If maximus has settings of its own, the app asks which to keep. Two sets can't be
-   combined.
-
-The old gateway stays a worker, with its threads and their code. If you replace what's on the other one, its
-settings, API keys and sign-ins are deleted. Its threads stay, but its other apps and devices have to be added
-again.
-
-Both need the same release of meh, or the new gateway a newer one.
-
-## Using another one
-
-Choose **Start fresh instead** in step 2, or **Use what's on maximus**. Settings and keys then stay with the
-gateway they're on, and the app only shows what's on the one it uses. You can go back the same way.
-
-## Losing it
-
-If the gateway won't come back, click **Can't reach atlas** in the app, then **Use another gateway**. The
-app keeps its place at the old one until the new one lets it in, so you can still go back.
-
-| | |
-| --- | --- |
-| **Settings, API keys, connectors and sign-ins made for every device** | Gone with the old gateway. Set them up again |
-| **Threads that ran on it** | Gone with it too |
-| **Threads on your other devices** | Still there. They're listed again, with their projects, once those devices join the new one |
-| **Your other devices** | Each still belongs to the old one. Run `meh setup reset` there, then add it again with **Add device** |
+[Changing gateways](/docs/moving/) says how to move it, and what to do if it's gone.
 
 ## Security
 
-**Whoever controls the gateway controls every worker,** and has your API keys. So it belongs on the
-device you trust most.
+**Whoever controls the gateway controls every worker,** and has your API keys. It belongs on the device you
+trust most.
 
-- It listens on port 7433, on the local network, [Tailscale](https://tailscale.com) and the device
-  itself. It never uses a public address unless you name one with
-  [`meh setup gateway --listen`](/docs/command/).
-- Every connection is encrypted, and only [paired](/docs/pairing/) devices get past signing in.
-- `meh audit` shows what each device did. The gateway remembers the last 50,000 actions.
+It listens on port 7433, on your local network and [Tailscale](https://tailscale.com). It never uses a public
+address unless you name one. `meh audit` shows what each device did.
 
-<Source files={["crates/mehd/src/gateway", "crates/mehd/src/moving.rs", "crates/mehd/src/moving_out.rs"]} />
+## A second gateway
+
+<Status is="planned" />
+
+<Plate name="suns" alt="Two suns on one orbit. One is awake, the other sleeps." />
+
+Two gateways would both keep everything and take changes, so one can be off. Settings are ready for that: each
+change is signed and dated, and [the newest wins](/docs/shared-settings/#which-change-wins) wherever it arrives. A
+removed device would stay removed, even if the other gateway hears of it later.
+
+<Source files={["crates/mehd/src/gateway"]} />

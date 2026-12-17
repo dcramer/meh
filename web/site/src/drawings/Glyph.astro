@@ -1,0 +1,22 @@
+---
+const { is } = Astro.props;
+const spin = (count, far, near) =>
+  Array.from({ length: count * 2 }, (_, i) => {
+    const [angle, reach] = [(i / count) * Math.PI - Math.PI / 2, i % 2 ? near : far];
+    return `${i ? "L" : "M"}${(12 + Math.cos(angle) * reach).toFixed(1)} ${(12 + Math.sin(angle) * reach).toFixed(1)}`;
+  }).join("") + "Z";
+const shapes = { star: spin(4, 10.5, 2.6), sun: spin(12, 11.5, 7.6) };
+---
+
+<svg class="glyph" viewBox="0 0 24 24" aria-hidden="true">
+  {is === "star" && <path d={shapes.star} />}
+  {is === "sun" && <><path d={shapes.sun} /><circle class="gap" cx="12" cy="12" r="6.6" /><circle cx="12" cy="12" r="5.2" /></>}
+  {is === "planet" && <><circle cx="12" cy="12" r="6" /><ellipse class="line" cx="12" cy="12" rx="11" ry="3.4" transform="rotate(-20 12 12)" /></>}
+  {is === "moon" && <path d="M15.6 3.2a9.4 9.4 0 1 0 5.2 12.2A8.2 8.2 0 0 1 15.6 3.2z" />}
+</svg>
+
+<style>
+  .glyph { flex: none; width: 15px; height: 15px; fill: currentColor; overflow: visible; }
+  .gap { fill: var(--part); }
+  .line { fill: none; stroke: currentColor; stroke-width: 1.6; }
+</style>

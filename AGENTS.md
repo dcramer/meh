@@ -55,6 +55,7 @@
   through it. Never change or remove a step that's on `main`. `crates/mehd/src/migrate.rs` runs them.
 - Anything clickable in the app gets a name: `.named("Remove")`.
 - Changing what `meh` does also changes its page in `web/site/src/content/docs/docs`.
+  Building something from the roadmap takes it off `roadmap.mdx` and removes `<Status>` from its page.
 - Working notes and checklists don't go in `docs/`.
 - Before calling a screen done, look at it in the states people meet it in.
 - Before docs or the app say what happens, or what can't be done, find it in the code or the real
@@ -64,7 +65,8 @@
 | Need | File |
 | --- | --- |
 | Setup, Windows from WSL, releases | `README.md` |
-| Design, and what changed since | `docs/design.md` |
+| Design: why, what's next, how each part works | `web/site/src/content/docs/docs`, from `design.mdx` and `roadmap.mdx` |
+| The first design, a record | `docs/design.md` |
 | Installers and updates, before changing either | `docs/installers.md` |
 | Animation and tone | `docs/motion.md` |
 | Traces and logs | `docs/telemetry.md` |

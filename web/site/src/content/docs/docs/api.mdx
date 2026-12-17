@@ -193,7 +193,7 @@ repositories and accounts it has, usage, a debug report, adding or removing an a
 `WorkerCommand` in [`api.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-link/src/api.rs).
 
 To update mehd on one, look at its `build` in the index: which file it needs, the SHA-256 of what it runs,
-and `takes_any` if it doesn't need [our signature](/docs/mehd/#from-the-app). Without a `build` it can't be
+and `takes_any` if it doesn't need [our signature](/docs/updates/#by-hand). Without a `build` it can't be
 updated this way.
 
 1. Send `take_build` with `{"build": {"file", "version", "sum", "size", "proof"}}`. It says no here if it

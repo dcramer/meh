@@ -1,13 +1,12 @@
 ---
 title: Shared settings
-description: How projects, profiles and devices stay the same everywhere, and which change wins.
+description: Change a project, profile or device in one app, and it's changed everywhere.
 ---
 
 import Seq from "../../../drawings/Seq.astro";
 import Source from "../../../drawings/Source.astro";
 
-Projects, profiles and devices are the same everywhere. You change them in any app, and the
-[gateway](/docs/gateway/) passes them on.
+The [gateway](/docs/gateway/) keeps your projects, profiles and devices, and passes each change on.
 
 <Seq
   actors={["An app", "Gateway", "All others"]}
@@ -19,34 +18,23 @@ Projects, profiles and devices are the same everywhere. You change them in any a
   ]}
 />
 
-So is whether meh [updates itself](/docs/mehd/#updates), in **Settings > Devices**, and what it
-[reports about itself](/docs/logs/), in **Settings > General**. How an app looks, and what it notifies you about, stays with that
-app.
-
-Workers get all of it each time they connect, so they never have to ask.
+How an app looks, and what it notifies you about, stays with that app.
 
 ## Which change wins
 
-Each setting counts by itself. If you change a project's name on one laptop and its script on
-another, you get both. If two apps change the same setting, the newest wins:
+Each setting counts by itself: change a project's name on one laptop and its script on another, and you get
+both. For the same setting, the newest wins.
 
 | Project name | When | |
 | --- | --- | --- |
 | backend, from the laptop | 10:02 | |
 | server, from the desktop | 10:05 | **Wins,** even if it arrives first |
 
-Newest only means something if clocks agree. So an app dates its change after the newest one it has
-seen, even if its own clock is behind. A change from more than 5 minutes ahead is refused, or it
-would win for ever.
+Clocks don't have to agree for that. An app dates its change after the newest one it has seen, and the gateway
+refuses one from more than 5 minutes ahead.
 
 ## Who can change them
 
-Any paired device. Each change is signed with the key of the device that made it, so `meh audit` can say
-which one it was. A removed device's changes are refused.
-
-## What isn't in here
-
-[Keys and secrets](/docs/profiles/) are only on the gateway. [Threads](/docs/threads/) are only on
-their workers.
+Any paired device. Each change is signed, so `meh audit` can say which one it was. Agents have no tool for it.
 
 <Source files={["crates/meh-link/src/shared.rs", "crates/meh-proto/src/hlc.rs"]} />

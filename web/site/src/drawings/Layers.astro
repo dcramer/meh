@@ -1,0 +1,31 @@
+---
+---
+
+<figure class="drawing not-content layers">
+  <div class="main">
+    <div class="native"><b>Sidebar</b></div>
+    <div class="web">
+      <b>Conversation</b>
+      <span class="turn">Your message</span>
+      <span class="turn">Its answer</span>
+      <span class="frame">A page or app, locked in its own frame</span>
+      <span class="native over"><b>Composer</b> over the page's end</span>
+    </div>
+    <div class="native"><b>Panel</b></div>
+  </div>
+  <figcaption><i class="key native" aria-hidden="true"></i> Drawn by the app <i class="key web" aria-hidden="true"></i> One web page</figcaption>
+</figure>
+
+<style>
+  .main { display: grid; grid-template-columns: 7em minmax(0, 1fr) 7em; gap: 10px; padding: 10px; border-radius: 12px; }
+  .native { padding: 10px 12px; border-radius: 8px; background: var(--pick); }
+  .web { display: grid; gap: 8px; padding: 10px 12px; border-radius: 8px; box-shadow: inset 0 0 0 1.5px var(--running); }
+  .turn { padding: 6px 10px; border-radius: 7px; background: var(--part); }
+  .turn:nth-of-type(1) { justify-self: end; }
+  .frame { padding: 8px 10px; border: 1.5px dashed var(--edge); border-radius: 7px; }
+  .over { margin: 2px -4px -4px; }
+  .over b { margin-right: 4px; }
+  .key { display: inline-block; width: 12px; height: 12px; padding: 0; border-radius: 4px; vertical-align: -1px; }
+  .key.web { margin-left: 16px; }
+  @media (max-width: 40rem) { .main { grid-template-columns: minmax(0, 1fr); } }
+</style>

@@ -1,52 +1,38 @@
 ---
 title: Profiles
-description: A profile is an agent and the account it uses. Where each kind of sign-in is kept, and how accounts stay apart.
+description: A profile is an agent and the account that pays for it.
 ---
 
 import Kept from "../../../drawings/Kept.astro";
 import Seq from "../../../drawings/Seq.astro";
 import Source from "../../../drawings/Source.astro";
 
-A profile is an agent and the account it uses, such as “Claude, with your work account”. Each thread
-uses one, from start to end, and only that account pays for it.
+“Claude, with your work account” is a profile. Each thread uses one from start to end, and only that account
+pays for it.
+
+meh makes one for each account that's already signed in on a worker. Add others in **Settings > Profiles**.
 
 ## Kinds of account
 
-| | Set up | What's left on it |
-| --- | --- | --- |
-| **The agent's own sign-in** | On each worker | Shown, if the agent says |
-| **What Claude Code or Codex already uses there**, such as Amazon Bedrock or a key | On each worker, outside meh | Not known |
-| **API key** | Once | Not known |
-| **Sign in with ChatGPT**, for Codex | Once | Not known |
-| **Agent Platform**, for Antigravity | On each worker, with `gcloud` | Not known |
+| | You sign in |
+| --- | --- |
+| **The agent's own sign-in,** such as a Claude subscription | On each worker |
+| **API key** | Once |
+| **Sign in with ChatGPT,** for Codex | Once |
+| **Agent Platform,** for Antigravity | On each worker, with `gcloud` |
+| **What Claude Code or Codex is set up with there,** such as Amazon Bedrock | On each worker, outside meh |
 
-meh makes a profile by itself for each account that's already signed in on a worker. To add another,
-use **Settings > Profiles > Add profile**, or **Add a profile…** where you pick one for a thread.
-
-## What a profile has used
-
-Its page in **Settings > Profiles** shows:
-
-- **What's left of its limits,** for a Claude or Codex subscription that's signed in on a worker. The
-  numbers are from its last reply.
-- **Its last 14 days:** tokens for each day, and the three threads that used the most. An API key also
-  shows what it cost, as the agent reported it.
-
-Each worker keeps its own numbers, so one that's offline isn't counted.
-
-A ChatGPT plan is counted by ChatGPT. meh tells you so the first time you add one. **Manage usage**, there
-and where you pick a model, opens ChatGPT's settings, where you can see what meh used and limit it.
+To sign in to a subscription, meh runs the agent's own command and you sign in on its maker's page. The agent
+keeps the sign-in, and meh never reads it.
 
 ## Where sign-ins are kept
 
 <Kept />
 
-- **A worker is only lent what it can use:** keys of profiles its [group](#keeping-work-and-personal-apart) lets it
-  run, and secrets of projects it can have.
-- **A key never comes back to an app.** Settings show an API key's last four characters.
-- **Unused keys are forgotten,** once no profile or MCP server needs them.
+A worker is only lent the keys it can use. An app never gets one back: it shows an API key's last four
+characters.
 
-With Sign in with ChatGPT, the sign-in itself never leaves the gateway:
+With ChatGPT, the sign-in itself never leaves the gateway:
 
 <Seq
   actors={["OpenAI", "Gateway", "Worker"]}
@@ -58,35 +44,29 @@ With Sign in with ChatGPT, the sign-in itself never leaves the gateway:
   ]}
 />
 
+Remove a profile and meh deletes its key, or signs out of ChatGPT. A sign-in kept on a device can only be
+signed out there, so the app shows you the command.
+
 ## When a sign-in stops working
 
-Sign-ins run out, and accounts change their password. That isn't the thread's failure, so it doesn't say
-it failed. It says what it needs, such as “Sign in to Claude on linux-02 again”, and waits.
-
-- **One notification,** however many threads use that account.
-- **Sign in from the thread.** The agent's own page opens in your browser, as it did the first time.
-- **Every thread that waited carries on** where it stopped.
+That isn't the thread's failure, so it doesn't say it failed. It says “Sign in to Claude on linux-02 again”,
+and waits. You get one notification, however many threads use that account. Sign in from any of them, and all
+of them carry on.
 
 ## Keeping work and personal apart
 
-Put a profile in a **group**, such as Work, and only projects in that group can use it. Connectors and
-devices can be in a group too.
+Put a profile in a **group**, such as Work, and only projects in Work can use it. Connectors and devices can be
+in a group too.
 
 | In | Can be used by |
 | --- | --- |
 | No group | Every project |
 | Work | Projects in Work |
 
-- **A project can be in one group.** It uses what's in that group, and what's in none. A project in no
-  group only uses what's in none.
-- **A new project joins a group by itself** if all your other projects from the same GitHub owner are
-  in it.
-- **A profile you add while starting a thread** joins that project's group.
-- **Agents are held to it too,** in every thread they start. They can't change a group.
-- **A key stays inside its group.** A device in Work is never lent the key of a profile in Personal.
+Groups mostly fill themselves. A new project joins the group your others from the same GitHub owner are in, and
+a profile you add while starting a thread joins that project's.
 
-A group is only a name. You make one by typing it, and it's gone when nothing is in it.
-
-It keeps accounts from being mixed up. It isn't a wall between your devices, which all trust each other.
+Agents are held to it in every thread they start, and can't change it. It keeps accounts from being mixed up,
+but it isn't a wall between your devices, which [all trust each other](/docs/security/).
 
 <Source files={["crates/mehd/src/secrets.rs", "crates/mehd/src/gateway/chatgpt.rs"]} />

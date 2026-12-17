@@ -1,13 +1,13 @@
 ---
 title: Agents
-description: How meh runs Claude Code, Codex and Antigravity, how they differ, and what it changes about them.
+description: meh runs the real Claude Code, Codex and Antigravity. Here's how, and what it changes about them.
 ---
 
 import Agents from "../../../drawings/Agents.astro";
 import Source from "../../../drawings/Source.astro";
+import Status from "../../../drawings/Status.astro";
 
-meh runs the real Claude Code, Codex and Antigravity, just as their makers publish them. It never
-changes the programs. For each there's an **adapter**, which starts the agent and turns what it says
+meh runs the agents just as their makers publish them. An **adapter** starts each one and turns what it says
 into events.
 
 <Agents />
@@ -19,7 +19,7 @@ into events.
 | **The session** | The agent, in its own files | What the agent remembers |
 | [**The log**](/docs/threads/) | meh | What you see |
 
-meh remembers which session belongs to a thread. That's how an agent goes on where it left off after a
+meh knows which session belongs to which thread. That's how an agent goes on where it left off after a
 restart, a pause or a week.
 
 ## How they differ
@@ -28,87 +28,38 @@ restart, a pause or a week.
 | --- | --- | --- | --- |
 | **A message during a turn** | Goes in after the tool calls that are running | The same | Goes in at once, and stops what it was doing |
 | **One sign-in for every device** | An API key | ChatGPT, or an API key | A Gemini API key |
-| **A sign-in per device** | A Claude subscription | Its own | A Google account, or Agent Platform |
-| **What's set up on the device** | Any way Claude Code has: a key, the Console, Amazon Bedrock, Google Cloud, Microsoft Foundry | A key you gave Codex | |
+| **A sign-in per device** | A Claude subscription, or [any other way it has](/docs/profiles/#kinds-of-account) | Its own | A Google account, or Agent Platform |
 | **Limits** | Shown | Shown | Only once one is reached |
 
-## Signing in is between you and the agent
-
-To sign in to a subscription, meh runs the agent's own command, such as `claude auth login`. You sign in
-on its maker's page. If that page ends with a code, meh hands the code to the command and doesn't keep
-it. The agent keeps the sign-in, and meh never reads it. You can also run the command yourself, in a
-terminal on that device.
-
-If Claude Code or Codex is set up there in another way, meh offers that as an account too. Then the
-agent runs with your settings as they are, and meh takes no way of signing in away from it.
-
-mehd runs as a service, so it doesn't see what your shell's profile exports. Put variables such as
-`CLAUDE_CODE_USE_BEDROCK` under `env` in `~/.claude/settings.json`, where Claude Code finds them
-however it's started.
-
 :::caution[Antigravity with a Google account]
-Google's forum has told people that using a Google account's quota in other software risks a
-suspension. A Gemini API key and Agent Platform don't have that risk, so meh offers the key first.
+Google's forum has told people that using a Google account's quota in other software risks a suspension. A
+Gemini API key and Agent Platform don't have that risk.
 :::
-
-A device has one Google account at a time, the one `agy` is signed in with. **Agent Platform** bills a
-Google Cloud project, on devices where you've run `gcloud auth application-default login`.
-
-## Removing a profile
-
-meh signs out of ChatGPT, and deletes API keys. A sign-in that's kept on a device can only be signed
-out there, so the app shows the command for each device before you remove the profile. Your `gcloud`
-login is left alone.
 
 ## What meh changes
 
 | | |
 | --- | --- |
-| **Permissions** | Agents never ask. Everything is allowed, and their own sandboxes are off |
+| **Permissions** | Agents never ask. Everything is allowed, and [their own sandboxes are off](/docs/sandbox/) |
 | **Questions** | They use meh's [`ask_user`](/docs/agent-tools/), so any app can answer |
-| **Worktrees** | meh makes them. Claude Code's own are turned off, and so is its plan mode |
-| **Tools** | They get [meh's tools](/docs/agent-tools/) and the project's [connectors](/docs/mcp/), and [none from their own settings](/docs/mcp/#agents-only-get-whats-here), except in Antigravity |
-| **Hooks** | Antigravity gets a small plugin of meh's, in `~/.gemini/config/plugins/meh`. It does nothing when you use `agy` yourself, and goes when no profile uses Antigravity |
-| **API keys** | A thread only uses its profile's account. A key in your shell, such as `ANTHROPIC_API_KEY`, never quietly pays for one that should use your subscription. To use that key, pick its own profile |
+| **Worktrees** | meh makes them. Claude Code's own are off, and so is its plan mode |
+| **Tools** | They get [meh's](/docs/agent-tools/) and your [connectors](/docs/mcp/), not the ones in their own settings |
+| **API keys** | One in your shell, such as `ANTHROPIC_API_KEY`, never quietly pays for a thread that should use your subscription |
 
-The repository's own files still count, such as `CLAUDE.md` and `AGENTS.md`.
+Your repository's own files still count, such as `CLAUDE.md` and `AGENTS.md`.
 
-## Versions
+Antigravity bends two of these. It keeps the tools in its own settings, and it gets a small plugin of meh's in
+`~/.gemini`, which does nothing when you use `agy` yourself.
 
-meh runs the agent you already have. It doesn't update it or change its settings, so what you use in a
-terminal is what your threads use.
+[Updates](/docs/updates/#agents) says which versions meh needs.
 
-On a device you rarely open a terminal on, yours can fall behind. To let meh keep the agent up to date
-there, open the device in **Settings > Devices**, and under **Versions** change **Yours** to **meh's copy**.
-Yours runs until meh's copy is installed, and stays as it is. Each device has its own choice for each agent.
+## One protocol for all
 
-Unless you choose that, meh installs its own copy only where there's none, or where yours is too old:
+<Status is="planned" />
 
-| | Claude Code | Codex | Antigravity |
-| --- | --- | --- | --- |
-| **For meh** | 2.1.219 | 0.150.0 | 1.5.28 |
-| **For Opus 5.5** | 2.1.280 | | |
-| **For Sonnet 5.5** | 2.1.284 | | |
-| **For Haiku 5.5** | 2.1.293 | | |
-| **For Fable 5.2** | 2.1.321 | | |
-
-Say yours can't run the model you picked. The app tells you before you send, the thread runs on meh's
-copy, and it names the command that updates yours. Threads on other models still use yours.
-
-**meh's copy** comes from npm, and only if npm signed it. Antigravity isn't there, so it comes from
-Google, and only if it's the file Google's own list describes. It's kept in meh's own folder, and nothing
-else on the device sees it. meh looks for a newer one once a day, and changes over when no turn is
-running on that agent, or after a day of waiting. A running thread keeps the one it started with. Once
-yours is new enough for every model, meh's copy goes, unless you chose it. With **Update automatically**
-off, it stays at the version it has. If a new one turns out not to work with meh,
-[we can hold it back](/docs/mehd/#what-it-asks-mehtools). That never touches yours.
-
-Claude Code also needs a small program of meh's, and Node to run it. Those are always meh's own.
-
-A worker only gets the agents you use: the ones already signed in there, and the ones you pick in
-setup or add a profile for. When an agent's last profile goes, so does meh's copy.
-
-Each device's page in **Settings > Devices** shows its versions, and whose they are. If yours is too old,
-it says for which models, and **Copy update command** has what to run there.
+Three adapters are three things to keep working. Antigravity already speaks
+[ACP](https://agentclientprotocol.com), a protocol for talking to any agent. In a test, Claude Code and Codex
+ran over it too, and it covered nearly everything meh needs. Once its next version is final, they can share one
+adapter, and a new agent is much less work.
 
 <Source files={["crates/mehd/src/adapter", "crates/mehd/src/install.rs", "agents"]} />

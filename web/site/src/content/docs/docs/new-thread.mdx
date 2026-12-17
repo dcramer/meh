@@ -1,0 +1,42 @@
+---
+title: Starting a thread
+description: Type and send. The rest is filled in from last time.
+---
+
+import Composer from "../../../drawings/Composer.astro";
+import Plate from "../../../drawings/Plate.astro";
+import Source from "../../../drawings/Source.astro";
+
+<Composer />
+
+There's no form and there are no defaults to set. Each choice starts with what the project used last. If something
+won't work, such as a device that's off, a line above your message says so before you send.
+
+Once you send, the thread keeps its [device](/docs/placement/) and its [profile](/docs/profiles/). You can change
+the model at any time, from the next turn on.
+
+## What's left of a limit
+
+On a subscription, the limit is what runs out. So it's where you choose the account.
+
+<Plate
+  name="eclipse"
+  alt="An eclipse in three steps. The sun half visible, then a thin edge of it, then only its rays."
+  labels={[
+    [120, 154, "Plenty left"],
+    [360, 154, "9% of 5-hour left"],
+    [600, 154, "Out until 14:30"],
+  ]}
+/>
+
+A meter beside the profile shows what's left, with words once it's under a quarter. When it's out, the button says
+**Send at 14:30**. Your message waits until then, or you pick a profile with room.
+
+Open the profile for each limit, when it resets, and whether you'll run out before then.
+
+- **meh never switches accounts for you** to get around a limit.
+- **The numbers are from the last reply.** After an hour without one, the meter fades.
+- **Some accounts don't say.** An API key shows what you spent this month instead. ChatGPT shows its limits in its
+  own settings.
+
+<Source files={["crates/meh-client/src/compose.rs", "crates/meh-client/src/limits.rs"]} />

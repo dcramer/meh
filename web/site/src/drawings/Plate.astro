@@ -1,0 +1,31 @@
+---
+import { engrave, scenes } from "../plates/scenes.js";
+const { name, alt, labels = [], caption } = Astro.props;
+const [wide, tall] = scenes[name].size;
+---
+
+<figure class="not-content plate">
+  <div class="art">
+    {[true, false].map((isLit) => (
+      <svg viewBox={`0 0 ${wide} ${tall}`} role="img" aria-label={alt} class={isLit ? "light:sl-hidden" : "dark:sl-hidden"} stroke-linejoin="round" stroke-linecap="round" set:html={engrave(name, isLit)} />
+    ))}
+    {labels.map(([x, y, title, text]) => (
+      <p style={`left:${(x / wide) * 100}%;top:${(y / tall) * 100}%`}><b>{title}</b>{text && <span>{text}</span>}</p>
+    ))}
+  </div>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<style>
+  .plate { margin: 1.75rem 0; }
+  .art { position: relative; border-radius: 12px; overflow: hidden; background: var(--band); color: var(--on-band); }
+  svg { width: 100%; height: auto; vertical-align: top; }
+  p { position: absolute; margin: 0; translate: -50% 0; text-align: center; font-size: var(--sl-text-xs); line-height: 1.35; white-space: nowrap; }
+  b, span { display: block; width: fit-content; margin-inline: auto; padding-inline: 4px; background: var(--band); }
+  b { font-size: var(--sl-text-sm); font-weight: 600; }
+  figcaption { margin-top: 12px; font-size: var(--sl-text-sm); color: var(--sl-color-gray-3); }
+  @media (max-width: 40rem) {
+    b { font-size: 0.6875rem; }
+    p span { display: none; }
+  }
+</style>

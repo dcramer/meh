@@ -1,0 +1,12 @@
+---
+const { is } = Astro.props;
+const lit = { undecided: "", planned: "M12 3a9 9 0 0 1 0 18 13 13 0 0 0 0-18z", partial: "M12 3a9 9 0 0 1 0 18z" };
+if (!(is in lit)) throw new Error(`There's no phase ${is}`);
+---
+
+<svg class="phase" viewBox="0 0 24 24" aria-hidden="true"><path d={lit[is]} /><circle cx="12" cy="12" r="9" /></svg>
+
+<style>
+  .phase { display: inline-block; flex: none; width: 18px; height: 18px; vertical-align: -4px; fill: var(--sl-color-white); }
+  circle { fill: none; stroke: var(--sl-color-white); stroke-width: 1.6; }
+</style>

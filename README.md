@@ -3,9 +3,9 @@
 Run coding agents, on your own devices, from one app. Claude Code, Codex and
 Antigravity, each thread in its own git worktree, on this device or any other you've added.
 
-[meh.tools/docs](https://meh.tools/docs/) says how it works, part by part. The design is in
-[docs/design.md](docs/design.md), as it was before there was any code, with
-[what changed](docs/design.md#what-changed-when-it-was-built) when it was built.
+[meh.tools/docs](https://meh.tools/docs/) says how it works, [why](https://meh.tools/docs/design/) and
+[what's next](https://meh.tools/docs/roadmap/). [docs/design.md](docs/design.md) is the design from before
+there was any code, kept as a record.
 
 ## What's here
 

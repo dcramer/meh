@@ -1,12 +1,10 @@
 ---
 title: Projects
-description: A project is a git repository and its settings. How workers find it, what you can set, and who may change it.
+description: A git repository and its settings. Set it up once, and every worker can use it.
 ---
 
 import Fan from "../../../drawings/Fan.astro";
 import Source from "../../../drawings/Source.astro";
-
-A project is a git repository and its settings. You set it up once, and every worker can use it.
 
 <Fan
   from={["api", "Settings, on the gateway<br><code>github.com/acme/api</code>"]}
@@ -18,24 +16,21 @@ A project is a git repository and its settings. You set it up once, and every wo
   caption="A checkout belongs to a project if both have the same remote."
 />
 
-The code itself never goes through the gateway. Each worker clones from the remote, with its own
-access to it. A repository without a remote only works on the device it's on.
+The code never goes through the gateway. Each worker clones it with its own access. A repository without a
+remote only works on the device it's on.
 
 ## What you can set
 
 | | |
 | --- | --- |
 | **Group** | Which [profiles, connectors and devices](/docs/profiles/#keeping-work-and-personal-apart) it can use |
-| **Worktrees** | [Files to copy, a setup script and a cleanup script](/docs/worktrees/) |
+| **Worktrees** | [Files to copy, a setup script and a cleanup script](/docs/worktrees/#making-it-ready) |
 
-There's no default profile, model or device to set. A new thread starts with what you used last in that
-project.
+There's no default profile, model or device. A new thread [starts with what you used last](/docs/new-thread/).
 
-## Scripts are code
-
-Setup and cleanup scripts run on every worker that has a thread in the project, and so do its connectors.
-Any paired device can change them. `meh audit` shows which one did.
-
-If your remote's address has a password or token in it, that's left out of what devices share.
+:::caution[Scripts are code]
+They run on every worker that has a thread in the project, and any paired device can change them. `meh audit`
+shows which one did.
+:::
 
 <Source files={["crates/meh-link/src/shared.rs", "crates/mehd/src/desk.rs"]} />

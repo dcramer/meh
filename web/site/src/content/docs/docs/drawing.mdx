@@ -1,0 +1,49 @@
+---
+title: How a conversation is drawn
+description: One web page inside a native app, as quick after 800 turns as after 8.
+---
+
+import Layers from "../../../drawings/Layers.astro";
+import Source from "../../../drawings/Source.astro";
+import Steps from "../../../drawings/Steps.astro";
+
+Agents make charts and pages, and those need a browser. The rest of the app doesn't. So the conversation is a web
+page, and everything around it is native.
+
+<Layers />
+
+It uses the browser that's part of your system, so meh doesn't bring one. The page is a single file that loads
+nothing from the network.
+
+## One event
+
+<Steps
+  steps={[
+    ["Arrives", "Say, a command finished"],
+    ["Changes one turn", "The others aren't looked at"],
+    ["Once a frame", "However many arrived"],
+    ["Changed in place", "Never drawn again from nothing"],
+  ]}
+/>
+
+That's why text you've selected stays selected, and a step you opened stays open.
+
+## A long thread
+
+Only the turns near your window are in the page. The others are empty space of about their height, filled in as
+you scroll. Folded work isn't there at all until you open it.
+
+| Whatever the length | At most |
+| --- | --- |
+| Opening a thread | 100 ms |
+| One event | 4 ms |
+| Elements in the page | 4,000 |
+
+`npm run bench` checks this with 800 turns, in Chrome and in WebKitGTK.
+
+## Nothing you're reading moves
+
+At the end, the page follows what's new. Scroll up and it stops: whatever grows or folds above you, the line
+you're reading stays where it is.
+
+<Source files={["web/conversation/src/view.ts", "web/conversation/src/scroll.ts", "crates/meh-app/src/web.rs"]} />

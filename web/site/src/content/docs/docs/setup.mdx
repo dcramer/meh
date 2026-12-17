@@ -1,95 +1,78 @@
 ---
 title: Set up
-description: Where to put the gateway, and how to add devices and apps.
+description: Install the app, choose where agents run, pick a project.
 ---
 
 import Ways from "../../../drawings/Ways.astro";
 
-Install the app. It asks where your agents should run, and that's where your
-[gateway](/docs/gateway/) will be. On the same screen you can let meh
-[report its own crashes and errors](/docs/logs/). That's off unless you turn it on, and you can change
-it later.
+Install the app. It asks where your agents should run.
 
 <Ways />
 
-You can [move it](/docs/gateway/#moving-it) later.
+That device becomes your [gateway](/docs/gateway/). You can [move it](/docs/moving/#moving-it) later.
 
-Then pick a project. The app lists the git repos in the home folder there. In the same box you can paste
-a GitHub URL, which is cloned when its first thread starts, or the path of a folder. **I'll do this later**
-skips it, and the sidebar has **Add a project** when you're ready. Meanwhile, meh gets
-[your agents](/docs/agents/) ready and makes a [profile](/docs/profiles/) for each account that's signed
-in there. If there's none, the first thread asks you to sign in.
+Then pick a project: a repository the app found there, a GitHub URL or a folder. Accounts that are signed in
+there [become profiles](/docs/profiles/) by themselves.
+
+:::caution[Agents can do anything your user can]
+If a device has things an agent shouldn't touch, have only the app there and run agents on another one.
+[Security](/docs/security/) says why.
+:::
 
 ## On another device
 
-Choose **Another device** and type what you'd type after `ssh`, such as `atlas` or `you@192.168.1.24`. The
-app puts mehd there, makes it the gateway and connects to it. If `ssh` asks for a password, or whether you
-trust the device's key, the app shows you that. It doesn't keep the password.
+Choose **Another device** and type what you'd type after `ssh`, such as `atlas` or `you@192.168.1.24`. The app
+puts mehd there and connects to it.
 
-If meh is a gateway there already, the app only connects to it. You can also paste the link from
-`meh setup code`.
-
-Without SSH, choose **Use a command**. Run it there, and paste the link it prints back into the app.
+Without SSH, choose **Use a command**. Run it there, and paste the link it prints back into the app:
 
 ```sh
 curl -fsSL https://meh.tools/install | sh -s -- --gateway --code K7Q4M2
 ```
 
 Both have to reach each other, on the same network or through a VPN such as
-[Tailscale](https://tailscale.com). [Pairing](/docs/pairing/) says what the code does.
+[Tailscale](https://tailscale.com).
 
 ## On Windows
 
-The app runs on Windows, and agents run in WSL. Install that first, with `wsl --install`, and open meh
-again. The app does the rest. When it opens, it starts WSL if your gateway or a worker is in it, and keeps
-it running.
+The app runs on Windows, and agents run in WSL. Install that first, with `wsl --install`. The app does the
+rest, and keeps WSL running while it's open.
 
-meh doesn't change how WSL or your network is set up. The app on the same PC always reaches a gateway in
-WSL. Other devices only reach it if there's already a way in, such as Tailscale inside WSL.
-
-To remove the app, use **Installed apps** in Windows Settings. mehd stays in WSL, with your threads. The
-app's settings and the key it pairs with stay in `.meh\app` in your user folder, so you can install it
-again without pairing. Delete that folder too if you're done with meh on this PC.
+Other devices can't usually connect to WSL. If you want to add some, put the gateway on another device, or
+Tailscale in WSL.
 
 ## On a Linux desktop
 
-This checks the app's signature, puts it in `~/.local/lib/meh` and adds it to your applications:
+This puts the app in `~/.local/lib/meh`:
 
 ```sh
 curl -fsSL https://meh.tools/install | sh -s -- --app
 ```
 
-There's no package for apt or dnf, because the app [updates itself](/docs/app/#new-versions). It needs
-WebKitGTK 4.1 and Vulkan. On Ubuntu or Debian:
+It needs WebKitGTK 4.1 and Vulkan. On Ubuntu or Debian:
 
 ```sh
 sudo apt install libwebkit2gtk-4.1-0 libxkbcommon-x11-0 mesa-vulkan-drivers
 ```
 
-To remove the app, delete that folder and `~/.local/share/applications/meh.desktop`. A device that only
-runs agents doesn't need the app.
+## Add a device
 
-## Add more
+**Add device**, in **Settings > Devices**, takes the same two ways: a name for `ssh`, or a command to run
+there. The device joins your gateway and can run threads.
 
-**Add device** in **Settings > Devices** takes:
+It needs macOS or Linux, and git 2.20 or newer. For pull requests it also needs GitHub's
+[`gh`](https://cli.github.com). meh gets [missing agents](/docs/updates/#agents) itself, and `meh doctor`
+checks all of it.
 
-| | |
+To connect another app to the same gateway, choose **Just the app** there.
+
+## Remove meh
+
+`meh setup uninstall` removes mehd from a device, and asks before it deletes your threads and worktrees.
+[Take the device off your list](/docs/pairing/#removing-a-device) too.
+
+| The app on | |
 | --- | --- |
-| **What you'd type after `ssh`** | Puts mehd there and joins it to your gateway |
-| **A link from another gateway** | Asks whether this app should [use that one](/docs/gateway/#using-another-one) instead |
-| **Use a command** | For a device without SSH. Run it there. **It isn't joining** has what to try if nothing happens |
-| **Just the app** | Gives you a link. In the other app, choose **Another device** and paste it |
-
-The app carries mehd for some systems. On others, the device downloads it from meh.tools. A device that's
-set up already keeps the mehd it has.
-
-:::caution[Agents can do anything your user can]
-If a device has things an agent shouldn't touch, have only the app there, and run agents on another
-one. A virtual machine or a user of their own works too. [Security](/docs/security/) says why.
-:::
-
-## What a worker needs
-
-macOS or Linux, and git 2.20 or newer. For pull requests, also GitHub's
-[`gh`](https://cli.github.com), signed in. meh uses the agents that are
-already there, and [installs the ones that are missing](/docs/agents/#versions). `meh doctor` checks all of it.
+| **Windows** | **Installed apps** in Windows Settings. mehd stays in WSL |
+| **Mac** | Put it in the Trash |
+| **Linux** | Delete `~/.local/lib/meh` and `~/.local/share/applications/meh.desktop` |

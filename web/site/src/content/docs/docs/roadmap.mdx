@@ -1,0 +1,70 @@
+---
+title: Roadmap
+description: What's missing, in the order we'd build it.
+---
+
+import Phase from "../../../drawings/Phase.astro";
+import Plate from "../../../drawings/Plate.astro";
+
+<Plate
+  name="phases"
+  alt="Four moons: dark, a crescent, half and full. The full one has a bored face."
+  labels={[
+    [90, 158, "Not decided"],
+    [270, 158, "Not built yet"],
+    [450, 158, "Partly built"],
+    [630, 158, "Here"],
+  ]}
+/>
+
+There are no dates. The order can change, and each page has its moon.
+
+## First
+
+<div class="ranked">
+
+| | | |
+| --- | --- | --- |
+| 1 | <Phase is="planned" /> [**Sandbox**](/docs/sandbox/) | An agent that's tricked can do anything you can. It's the biggest risk there is |
+| 2 | <Phase is="planned" /> [**Phone app**](/docs/phone/) | Agents wait for you, and you're not always at a desk |
+| 3 | <Phase is="planned" /> [**One protocol for all agents**](/docs/agents/#one-protocol-for-all) | Less to keep working, and easier to add the next agent. Pi is first in line |
+
+</div>
+
+## Later
+
+<div class="ranked">
+
+| | | |
+| --- | --- | --- |
+| 4 | <Phase is="planned" /> [**Search**](/docs/search/) | In every conversation, on every device |
+| 5 | <Phase is="planned" /> [**Moving a thread**](/docs/placement/#moving-a-thread) | To another device or account, once it's started |
+| 6 | <Phase is="planned" /> [**A second gateway**](/docs/gateway/#a-second-gateway) | So one that's off doesn't leave you blind |
+| 7 | <Phase is="partial" /> [**Plugins**](/docs/plugins/) | By other people |
+
+</div>
+
+## Not decided
+
+<div class="unranked">
+
+| | |
+| --- | --- |
+| <Phase is="undecided" /> [**Localhost links**](/docs/localhost/) | Open a dev server on another device as if it were on yours |
+| <Phase is="undecided" /> **Threads without a project** | For questions, and work that has no repository |
+| <Phase is="undecided" /> **Devices that can only look** | For dashboards and scripts |
+
+</div>
+
+## Ideas
+
+Nobody has worked these out yet: “tell me when checks fail”, “every Monday, update the dependencies”, threads that
+start from an issue, and talking instead of typing.
+
+Something missing? [Open an issue](https://github.com/dcramer/meh/issues).
+
+<style>{`
+  .ranked td:nth-child(1) { width: 2.25rem; }
+  .ranked td:nth-child(2), .unranked td:nth-child(1) { width: 17rem; }
+  @media (max-width: 40rem) { .ranked td:nth-child(2), .unranked td:nth-child(1) { width: 9.5rem; } }
+`}</style>

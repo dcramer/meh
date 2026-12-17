@@ -1,43 +1,37 @@
 ---
 title: Where a thread runs
-description: How the gateway picks a worker for a new thread, and how tags and groups steer it.
+description: Ask for one device, for a tag, or for anywhere. The gateway picks once, and the thread stays.
 ---
 
 import Picking from "../../../drawings/Picking.astro";
 import Source from "../../../drawings/Source.astro";
-
-You ask for one device, for a tag, or for anywhere, in the device menu under a new thread's message.
-**Add a device…** is there too. With only one device, the menu has no tags or anywhere to choose.
-
-The [gateway](/docs/gateway/) picks the worker
-once, when the thread starts. The thread stays there, even if a better one comes online.
+import Status from "../../../drawings/Status.astro";
 
 <Picking />
 
-1. **Fits:** it has the tag you asked for, and isn't for
-   [another group's projects](/docs/profiles/#keeping-work-and-personal-apart).
+1. **Fits:** it has the tag you asked for, and isn't in
+   [another group](/docs/profiles/#keeping-work-and-personal-apart).
 2. **Can have the project:** it has a checkout, or can clone it.
 3. **Online.**
 4. **Signed in** to the profile's account.
 
-Of those left, one with a checkout goes first, and then the one with the fewest threads running. If
-none are left, you're told why.
+Of those left, one with a checkout goes first, then the least busy. If none are left, you're told why.
 
 ## Tags
 
-| Every worker has | |
-| --- | --- |
-| Its system | `linux` or `mac` |
-| Its chip | `x86-64` or `arm64` |
-| `windows` | If it's in WSL |
-| `gpu` | If it has an NVIDIA card, or an AMD card with its compute driver. Not on a Mac |
-
-Add your own on the device's page in **Settings > Devices**, such as `fast`. A tag is one word.
+A tag is one word for what a device is. meh adds `linux` or `mac`, `x86-64` or `arm64`, `windows` for WSL, and
+`gpu`. Add your own on the device's page, such as `fast`.
 
 ## A device that runs no threads
 
-On its page in **Settings > Devices**, turn off **Run threads**. The ones running
-there finish, and it takes no more, not even a new message to one of its threads. meh installs no
-agents there either. It can still be your gateway.
+Turn off **Run threads** on its page. What's running there finishes, and nothing new starts. It can still be
+your gateway.
+
+## Moving a thread
+
+<Status is="planned" />
+
+A thread stays where it started, on the account it started with. Handing it to another device or account means
+taking its folder along and starting an agent that hasn't seen the conversation.
 
 <Source files={["crates/meh-link/src/place.rs", "crates/mehd/src/tags.rs"]} />

@@ -1,13 +1,13 @@
 ---
 title: mehd
-description: The program behind the gateway and the workers. What it starts, where it keeps things, and how it updates safely.
+description: The program behind the gateway and the workers, what it starts and where it keeps things.
 ---
 
 import Source from "../../../drawings/Source.astro";
-import Steps from "../../../drawings/Steps.astro";
 
-mehd is the program that runs in the background on each of your devices. It's a
-[worker](/docs/worker/) everywhere, and the [gateway](/docs/gateway/) on one of them.
+mehd runs in the background on each of your devices. It's a [worker](/docs/worker/) everywhere, and the
+[gateway](/docs/gateway/) on one of them. You talk to it with the app or with
+[`meh`](/docs/command/).
 
 ## What it starts
 
@@ -19,14 +19,11 @@ mehd
 ├─ codex app-server       a Codex thread
 ├─ agy acp                an Antigravity thread
 ├─ zsh                    a terminal you opened
-└─ npx some-mcp-server    a project's MCP server
+└─ npx some-mcp-server    a connector
 ```
 
-All of it runs as your user. mehd refuses to run as root. systemd starts it on Linux, and launchd on
-macOS. Where there's neither, run `meh start` after each restart. `meh stop` stops all of it.
-
-mehd takes no commands. Everything you type is [`meh`](/docs/command/), which talks to it. Its flags are
-for its service file and the installer: `--gateway`, `--join`, `--code` and `--listen`.
+All of it runs as your user, never as root. systemd or launchd starts mehd with the device. Where there's
+neither, run `meh start` after each restart.
 
 ## What it keeps
 
@@ -36,88 +33,16 @@ for its service file and the installer: `--gateway`, `--join`, `--code` and `--l
 ├─ device.key       proves which device this is
 ├─ threads.db       every thread's log
 ├─ worktrees/       a folder per thread
-├─ repositories/    projects it cloned itself
-├─ agents/          its own copies of agents, where yours are missing, too old or not chosen, and Node
-├─ updates/         the version before this one, in case it's needed
+├─ repositories/    projects it cloned
+├─ agents/          its own copies of agents
 ├─ accounts/        sign-ins made in meh
+├─ updates/         the version before this one
 ├─ mehd.log
 │
-├─ gateway.db       only on the gateway: settings, thread list, who did what
+├─ gateway.db       only on the gateway: settings, thread list
 └─ secrets.json     only on the gateway: keys and secrets
 ```
 
 Only your user can open this folder. Nothing in it is encrypted, so turn on your disk's encryption.
 
-If the gateway's folder is lost, so are your settings and keys. Threads are still on their workers, and
-[come along to a new gateway](/docs/gateway/#losing-it).
-
-## Updates
-
-mehd replaces itself while agents depend on it, so it's careful about what it takes and when.
-
-<Steps
-  steps={[
-    ["Found", "The gateway looks every 6 hours"],
-    ["Checked", "Signed by us, and it starts"],
-    ["Waits", "Until no turn is running, for up to a day"],
-    ["Swapped", "And mehd starts again"],
-    ["Proven", "It reaches its gateway, and runs for 5 minutes"],
-    ["Passed on", "Only then do workers take the gateway's version"],
-  ]}
-/>
-
-If a turn is still running after a day, it's stopped. The app says so an hour before, with **Update
-now** if you'd rather choose the moment. What the turn did is kept, and your next message goes on from
-there.
-
-The keys that check the signature are built into mehd, so a changed download is refused, even if it
-comes from our own site. It never goes back to an older version, whoever asks.
-
-**One that doesn't work goes back by itself.** The version before it is kept, and so are its agents
-and databases. The old one takes over again, and says why, if the new one:
-
-- can't start or open its databases
-- hasn't reached its gateway after 5 minutes
-- stops by itself 3 times before it has run for 5 minutes
-
-It's a day before that version is tried again. A newer one is tried right away. If the new version had
-changed how a database is kept, going back also undoes what was saved there since the update.
-
-**Settings > Devices** shows the version each device is on, what an update is waiting for, and why one
-went back. **Try again** there doesn't wait for the day to pass.
-
-With **Update automatically** turned off there, mehd still looks, but waits until you say so. `MEH_RELEASES`
-points it at a mirror of your own, for closed networks. What's there has to be signed all the same.
-
-### From the app
-
-The app comes with a mehd for one kind of computer: x86-64 Linux with the Windows app, and the Mac's or
-PC's own kind with the others. If a device could use it, **Settings > Devices** shows **Update from this
-app**. Nothing is downloaded, so it also works where a device can't reach meh.tools. The gateway goes
-first, and then you can do the same for the others.
-
-Where it comes from changes nothing about what a device takes:
-
-| The device runs | It takes |
-| --- | --- |
-| **A release** | A newer one signed by us, as long as it's the version on offer |
-| **A build of your own** | Any build that isn't older, and releases too |
-
-It waits for running turns and goes back if it doesn't work, like any other. A build of your own never
-updates by itself, not even to a release.
-
-### What it asks meh.tools
-
-Looking is one request for a [small file](https://meh.tools/releases/notice), with nothing in it about
-you. It's signed like a release, and says three things:
-
-- which version is on offer, so one that turns out bad can be withdrawn
-- the newest version of an agent that works with meh, if a newer one doesn't
-- where [reports](/docs/logs/) to meh's makers go, if that changed
-
-It can't say what to run or turn anything on. The gateway passes it on to its workers, and each one
-checks the signature itself.
-
-The agents don't come with mehd. [They have their own versions](/docs/agents/#versions).
-
-<Source files={["crates/mehd/src/daemon.rs", "crates/mehd/src/update.rs", "crates/mehd/src/trial.rs", "crates/meh-link/src/build.rs"]} />
+<Source files={["crates/mehd/src/daemon.rs", "crates/mehd/src/service.rs"]} />

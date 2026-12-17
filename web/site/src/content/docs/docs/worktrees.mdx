@@ -1,14 +1,11 @@
 ---
 title: Worktrees
-description: How each thread gets a folder and a branch, how that's made ready, and how meh knows it's safe to delete.
+description: Each thread works in its own folder, on its own branch, so none gets in another's way, or in yours.
 ---
 
 import Branches from "../../../drawings/Branches.astro";
 import Source from "../../../drawings/Source.astro";
 import Steps from "../../../drawings/Steps.astro";
-
-Each thread works in its own git worktree: a separate folder, on a separate branch. So threads don't
-get in each other's way, or in yours.
 
 <Branches />
 
@@ -30,13 +27,12 @@ get in each other's way, or in yours.
   ]}
 />
 
-You choose the files and the script in the [project](/docs/projects/). If the script fails, the agent
-is told, and can fix it.
+You choose the files and the script in the [project](/docs/projects/). If the script fails, the agent is told,
+and can fix it.
 
 ## Deleting it without losing work
 
-Folders fill a disk quickly, so meh deletes them a day after their thread is archived, or sooner if a
-worker has more than 20. But only if nothing would be lost:
+A day after its thread is archived, a folder goes. But only if nothing would be lost:
 
 <Steps
   steps={[
@@ -48,12 +44,8 @@ worker has more than 20. But only if nothing would be lost:
   ]}
 />
 
-A branch whose pull request was merged counts as saved, even if GitHub deleted it. For 30 days meh also
-keeps a snapshot of the last commit, and that's how a restored thread gets its folder back.
+For 30 days meh keeps a snapshot of the last commit. That's how a restored thread gets its folder back.
 
-## It isn't a wall
-
-A worktree keeps changes apart. It doesn't keep an agent in: it can read and change anything your user
-can, and that includes a copied `.env`. See [Security](/docs/security/).
+A worktree keeps changes apart. It [doesn't keep an agent in](/docs/security/).
 
 <Source files={["crates/mehd/src/worktree.rs", "crates/mehd/src/janitor.rs"]} />

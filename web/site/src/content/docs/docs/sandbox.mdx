@@ -1,0 +1,35 @@
+---
+title: Sandbox
+description: A wall around each thread, so a tricked agent can't take much.
+---
+
+import Plate from "../../../drawings/Plate.astro";
+import Reach from "../../../drawings/Reach.astro";
+import Status from "../../../drawings/Status.astro";
+
+<Status is="planned">Until it is, [run agents where there's little to take](/docs/security/#what-you-can-do).</Status>
+
+Agents never ask for permission, so today only your user's own limits hold them back.
+
+<Plate name="jar" alt="A moon with a bored face, under a glass bell." />
+
+<Reach />
+
+## In this order
+
+1. **The agents' own.** Claude Code and Codex each have a sandbox. meh turns them off today. Turning them on is the
+   least work.
+2. **meh's own,** if those aren't enough: Seatbelt on a Mac, bubblewrap on Linux. Neither can tell one site from
+   another, so the internet goes through a small proxy that can.
+
+It would also give each thread a `localhost` of its own, so two of them can both use port 3000.
+
+## What makes it hard
+
+- **Git.** A worktree writes into the main repository's `.git`, which is outside the wall.
+- **A wall inside a wall.** An agent's own sandbox fails inside ours.
+- **Sign-ins.** The agent needs its own, so that has to be on the inside.
+
+## Not decided
+
+Whether the agents' own are enough.

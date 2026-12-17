@@ -1,6 +1,6 @@
 ---
 title: Threads
-description: A thread is a numbered log. What's in it, what its marks mean, and how it ends.
+description: One conversation with one agent, kept as a list of everything that happened.
 ---
 
 import Log from "../../../drawings/Log.astro";
@@ -9,8 +9,7 @@ import Source from "../../../drawings/Source.astro";
 import Steps from "../../../drawings/Steps.astro";
 import Thread from "../../../drawings/Thread.astro";
 
-A thread is one conversation with one agent, in [a folder of its own](/docs/worktrees/), on one
-[worker](/docs/worker/). It's kept as a log of events.
+A thread has [a folder of its own](/docs/worktrees/), and lives on one [worker](/docs/worker/).
 
 <Log
   events={[
@@ -27,10 +26,8 @@ A thread is one conversation with one agent, in [a folder of its own](/docs/work
   ]}
 />
 
-- **Only added to.** Nothing in it is changed later. A thread's title, state and question all follow from
-  its events.
-- **Numbered without gaps.** An app that was away asks for everything after the last number it has.
-- **Written by one worker.** So there's never a second version to compare it with.
+This log is only ever added to, and numbered without gaps. An app that was away asks for everything after the
+last number it has. The thread's title, state and question all follow from it.
 
 ## The marks
 
@@ -38,19 +35,17 @@ A thread is one conversation with one agent, in [a folder of its own](/docs/work
 | --- | --- | --- |
 | <Mark is="needs-you" /> | **Needs you** | The agent asked something, or its [sign-in stopped working](/docs/profiles/#when-a-sign-in-stops-working) |
 | <Mark is="running" /> | **Running** | A turn is going on |
+| <Mark is="waiting" /> | **Waiting** | The agent [waits for something](/docs/agent-tools/#waiting), such as checks |
 | <Mark is="paused" /> | **Paused** | The account's limit ran out |
 | <Mark is="failed" /> | **Failed** | The turn or a check failed, or a reviewer wants changes |
 | <Mark is="done" /> | **Done** | The pull request is merged |
 
-Threads that need you, failed or are running are in **Now**, at the top of the sidebar, whichever
-project they're in. Under each title is the question, what went wrong, or the last thing the agent
-said. When a thread is quiet again, it goes back under its project.
+Threads that need you, failed or are running are in **Now**, at the top of the sidebar. The others are under
+their project.
 
 ## When a limit runs out
 
 <Thread name="paused" alt="A paused thread. It says that it hit its 5-hour limit and picks up by itself at 17:00, with a link that says Don't resume." />
-
-If the agent doesn't say when its limit resets, the turn fails instead. meh never guesses a time.
 
 ## How it ends
 
@@ -69,14 +64,12 @@ If the agent doesn't say when its limit resets, the turn fails instead. meh neve
 | No changes at all | After a day |
 | Changes, but no pull request | Never by itself. After a week, meh asks |
 
-A thread that's running, paused, pinned, open in an app, waiting for something or waiting for you is left
-alone. Send an archived thread a message or choose **Restore**, and it's back,
-folder and all.
+Never while it's busy, pinned, open or waiting for you. Send an archived thread a message and it's back, folder
+and all.
 
 ## What stays in the log
 
-Everything, including a password that a command happened to print. It's on the worker's disk, not
-encrypted, and only your user can open it. **Delete** removes a thread's log and folder for good, and
-the agent's own [session](/docs/agents/) with it. Its branch stays.
+Everything, including a password that a command happened to print. It's on the worker's disk, not encrypted.
+**Delete** removes the log and the folder for good. The branch stays.
 
 <Source files={["crates/meh-proto/src/event.rs", "crates/meh-client/src/sidebar.rs", "crates/mehd/src/store.rs"]} />
