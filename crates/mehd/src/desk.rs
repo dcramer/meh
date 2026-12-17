@@ -14,7 +14,9 @@ use crate::{
         chatgpt_name, cloud_name, connector_secret, connector_sign_in, is_chatgpt, key_name,
         key_of, secret_name, server_secrets,
     },
-    service, tags,
+    service,
+    spare::Spare,
+    tags,
     terminal::{Start, Terminals},
     tools,
     update::Updates,
@@ -67,6 +69,9 @@ impl Home {
     }
     pub fn accounts(&self) -> PathBuf {
         self.0.join("accounts")
+    }
+    pub fn spare(&self) -> Spare {
+        Spare::beside(&self.0.join("threads.db"))
     }
 }
 

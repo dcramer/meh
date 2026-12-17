@@ -82,6 +82,11 @@ impl Desk {
                     self.archive_finished().await,
                 );
             }
+            let spare = self.home().spare();
+            let kept = tokio::task::spawn_blocking(move || spare.keep()).await;
+            if let Ok(kept) = kept {
+                log_error("couldn't keep space for when the disk is full", kept);
+            }
             log_error("couldn't look for old threads", self.find_stale());
             log_error(
                 "couldn't tell a thread its subthread finished",

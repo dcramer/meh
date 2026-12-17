@@ -1,5 +1,6 @@
 use crate::{
     migrate::{Failure, MigrateError, Step, migrate},
+    spare::Spare,
     worktree::Worktree,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -10,7 +11,9 @@ use meh_proto::{
     id::{BlobId, ProjectId, ThreadId},
     thread::{ApplyError, Summary},
 };
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
+};
 use serde::de::DeserializeOwned;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -25,10 +28,40 @@ pub enum StoreError {
     Migrate(#[from] MigrateError),
     #[error(transparent)]
     Apply(#[from] ApplyError),
+    #[error("the disk is full")]
+    Full,
     #[error(transparent)]
-    Sqlite(#[from] rusqlite::Error),
+    Sqlite(rusqlite::Error),
     #[error("stored event can't be read: {0}")]
     Json(#[from] serde_json::Error),
+}
+
+impl From<rusqlite::Error> for StoreError {
+    fn from(error: rusqlite::Error) -> Self {
+        match error.sqlite_error_code() {
+            Some(ErrorCode::DiskFull) => Self::Full,
+            _ => Self::Sqlite(error),
+        }
+    }
+}
+
+impl StoreError {
+    pub fn may_pass(&self) -> bool {
+        let code = match self {
+            Self::Full => return true,
+            Self::Sqlite(error) => error.sqlite_error_code(),
+            _ => None,
+        };
+        matches!(
+            code,
+            Some(
+                ErrorCode::DatabaseBusy
+                    | ErrorCode::DatabaseLocked
+                    | ErrorCode::SystemIoFailure
+                    | ErrorCode::CannotOpen
+            )
+        )
+    }
 }
 
 type Result<T> = std::result::Result<T, StoreError>;
@@ -97,6 +130,7 @@ pub struct Local {
 
 pub struct Store {
     db: Connection,
+    spare: Option<Spare>,
 }
 
 impl Store {
@@ -114,7 +148,35 @@ impl Store {
         db.pragma_update(None, "synchronous", "FULL")?;
         db.pragma_update(None, "foreign_keys", true)?;
         migrate(&mut db, path, &STEPS)?;
-        Ok(Self { db })
+        let spare = path.map(Spare::beside);
+        Ok(Self { db, spare })
+    }
+
+    pub fn at_all_costs<T>(&mut self, write: impl Fn(&mut Self) -> Result<T>) -> Result<T> {
+        match write(self) {
+            Err(StoreError::Full) if self.spare.as_ref().is_some_and(Spare::give_up) => write(self),
+            written => written,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn fill(&self) {
+        let pages: i64 = self
+            .db
+            .pragma_query_value(None, "page_count", |row| row.get(0))
+            .unwrap();
+        self.limit(pages);
+        for size in [3000, 300, 30, 3] {
+            let key = |n| format!("fill-{size}-{n}");
+            (0..).find(|n| self.set_setting(&key(*n), &"x".repeat(size)).is_err());
+        }
+    }
+
+    #[cfg(test)]
+    pub fn limit(&self, pages: i64) {
+        self.db
+            .pragma_update_and_check(None, "max_page_count", pages, |_| Ok(()))
+            .unwrap();
     }
 
     pub fn create(
@@ -790,7 +852,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("meh-store-{:x}.db", rand::random::<u64>()));
         let mut db = Connection::open(&path).unwrap();
         migrate(&mut db, None, &STEPS[..1]).unwrap();
-        let mut store = Store { db };
+        let mut store = Store { db, spare: None };
         let (thread, _) = with_thread(&mut store);
         let old = Event {
             seq: 2,

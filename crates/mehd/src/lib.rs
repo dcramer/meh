@@ -37,6 +37,7 @@ mod reporting;
 mod rpc;
 mod secrets;
 pub mod service;
+mod spare;
 mod stepping_in;
 pub mod store;
 mod tags;

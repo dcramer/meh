@@ -21,7 +21,7 @@ use meh_proto::{
     thread::Summary,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     future::Future,
     path::{Path, PathBuf},
     pin::Pin,
@@ -74,6 +74,7 @@ const CLEANUP_LIMIT: Duration = Duration::from_secs(5 * 60);
 const CLEAN_AGAIN_MS: u64 = 24 * 60 * 60 * 1000;
 const LAST_WORDS: Duration = Duration::from_secs(1);
 const MOST_SAID: usize = 64 * 1024;
+const WRITE_AGAIN: Duration = Duration::from_secs(5);
 const NOTHING_FOR_YOU: &str = "Nothing for you.";
 const NOBODY_ASKED: &str = "The person didn't ask for this turn. If there's nothing in it for them, \
                             end with only \"Nothing for you.\"";
@@ -261,6 +262,9 @@ impl Shared {
             waiting: None,
             traced: Traced::default(),
             tries_again: false,
+            unwritten: VecDeque::new(),
+            is_unsaved: false,
+            out_of_room: false,
         })
     }
 
@@ -269,16 +273,16 @@ impl Shared {
         self.trace(thread, None);
         let mut actor = self.actor(thread)?;
         if actor.summary.running {
-            actor.log(EventKind::TurnFinished {
+            actor.record(EventKind::TurnFinished {
                 end: crashed(),
                 usage: Usage::default(),
-            })?;
+            });
         }
         actor.forget_background();
         if !goes_on {
             let text = "Something in this thread keeps going wrong in meh, so it's stopped until \
                         meh restarts.";
-            actor.log(EventKind::Note { text: text.into() })?;
+            actor.record(EventKind::Note { text: text.into() });
         }
         Ok(actor)
     }
@@ -342,10 +346,10 @@ impl Worker {
         for thread in threads.into_keys() {
             let mut actor = worker.shared.actor(thread)?;
             if actor.summary.running {
-                actor.log(EventKind::TurnFinished {
+                actor.record(EventKind::TurnFinished {
                     end: cut_off(),
                     usage: Usage::default(),
-                })?;
+                });
             }
             actor.forget_background();
             worker.run(thread, actor);
@@ -734,13 +738,18 @@ struct Actor {
     waiting: Option<WaitingForSlot>,
     traced: Traced,
     tries_again: bool,
+    unwritten: VecDeque<(u64, EventKind)>,
+    is_unsaved: bool,
+    out_of_room: bool,
 }
 
 impl Actor {
     async fn run(mut self, commands: &mut mpsc::UnboundedReceiver<Ask>) {
         self.deliver().await;
         loop {
-            let resume = self.resume_in();
+            self.stop_if_full().await;
+            let is_behind = !self.unwritten.is_empty() || self.is_unsaved;
+            let resume = self.resume_in().filter(|_| !is_behind);
             tokio::select! {
                 command = commands.recv() => {
                     let Some((command, reply)) = command else { return };
@@ -767,6 +776,11 @@ impl Actor {
                 }
                 output = next_output(&mut self.agent) => self.output(output).await,
                 () = sleep(resume), if resume.is_some() => self.resume("Your usage limit has reset.").await,
+                () = tokio::time::sleep(WRITE_AGAIN), if is_behind => {
+                    if self.write_rest().is_ok() {
+                        self.deliver().await;
+                    }
+                }
                 result = finished(self.setup.as_mut()) => {
                     self.set_up(result);
                     self.deliver().await;
@@ -781,10 +795,77 @@ impl Actor {
     }
 
     fn log(&mut self, kind: EventKind) -> Result<u64> {
-        let (event, summary) = self
+        self.write_rest()?;
+        let (thread, at_ms) = (self.thread, now_ms());
+        let written = self
             .shared
             .store
-            .with(|store| store.append(self.thread, now_ms(), kind))?;
+            .with(|store| store.append(thread, at_ms, kind))?;
+        Ok(self.logged(written))
+    }
+
+    fn write_rest(&mut self) -> std::result::Result<(), StoreError> {
+        let thread = self.thread;
+        while let Some((at_ms, kind)) = self.unwritten.front().cloned() {
+            let written = self.shared.store.with(|store| {
+                store.at_all_costs(|store| store.append(thread, at_ms, kind.clone()))
+            });
+            match written {
+                Err(error) if error.may_pass() => return Err(error),
+                Err(error) => self.couldnt_log(&error),
+                Ok(written) => drop(self.logged(written)),
+            }
+            self.unwritten.pop_front();
+        }
+        if self.is_unsaved {
+            self.save();
+        }
+        Ok(())
+    }
+
+    fn at_all_costs<T>(
+        &mut self,
+        write: impl Fn(&mut Store) -> std::result::Result<T, StoreError>,
+    ) -> std::result::Result<T, StoreError> {
+        let store = &self.shared.store;
+        match store.with(|store| write(store)) {
+            Err(StoreError::Full) => {
+                self.out_of_room = true;
+                store.with(|store| store.at_all_costs(write))
+            }
+            written => written,
+        }
+    }
+
+    async fn stop_if_full(&mut self) {
+        let has_ended = self
+            .unwritten
+            .iter()
+            .any(|(_, kind)| matches!(kind, EventKind::TurnFinished { .. }));
+        if !std::mem::take(&mut self.out_of_room) || has_ended {
+            return;
+        }
+        let queued = self.queued().ok().flatten();
+        let was_running = self.summary.running;
+        if !was_running && queued.is_none() && self.local.nudge.is_none() {
+            return;
+        }
+        self.hold(queued.as_ref());
+        let name = self.shared.name.lock().unwrap().clone();
+        let error = format!(
+            "The disk on {name} is full. Make some room there, then send a message to go on."
+        );
+        self.stop(TurnEnd::Failed {
+            error: error.clone(),
+        })
+        .await;
+        if !was_running {
+            self.fail(error);
+        }
+        self.out_of_room = false;
+    }
+
+    fn logged(&mut self, (event, summary): (Event, Summary)) -> u64 {
         let seq = event.seq;
         self.summary = summary.clone();
         if event.kind == EventKind::TurnStarted {
@@ -806,14 +887,18 @@ impl Actor {
         }
         let summary = Box::new(summary);
         let thread = self.thread;
-        let project = self.shared.store.with(|store| store.project(thread))?;
-        let _ = self.shared.updates.send(Update::Event {
-            thread,
-            project,
-            event,
-            summary,
-        });
-        Ok(seq)
+        match self.shared.store.with(|store| store.project(thread)) {
+            Ok(project) => {
+                let _ = self.shared.updates.send(Update::Event {
+                    thread,
+                    project,
+                    event,
+                    summary,
+                });
+            }
+            Err(error) => self.couldnt_log(&error),
+        }
+        seq
     }
 
     async fn command(&mut self, command: Command) -> Result<()> {
@@ -870,6 +955,7 @@ impl Actor {
                 self.stop(TurnEnd::Interrupted).await;
             }
             Command::Interrupt => {
+                self.write_rest()?;
                 let Some((agent, _)) = self.agent.as_ref().filter(|_| self.summary.running) else {
                     return Err(WorkerError::NotRunning);
                 };
@@ -1254,11 +1340,10 @@ impl Actor {
         self.save();
     }
 
-    fn save(&self) {
-        let saved = self
-            .shared
-            .store
-            .with(|store| store.set_local(self.thread, &self.local));
+    fn save(&mut self) {
+        let (thread, local) = (self.thread, self.local.clone());
+        let saved = self.at_all_costs(|store| store.set_local(thread, &local));
+        self.is_unsaved = saved.as_ref().is_err_and(StoreError::may_pass);
         if let Err(error) = saved {
             tracing::error!("exception.message" = %error, "gen_ai.conversation.id" = %self.thread, "couldn't save a thread");
         }
@@ -1273,7 +1358,8 @@ impl Actor {
         let is_held = self.summary.paused_until_ms.is_some() || self.summary.sign_in.is_some();
         let at_once = |(agent, _): &Running| agent.capabilities().steers_at_once;
         let between = between || self.agent.as_ref().is_some_and(at_once);
-        if is_held || (working && !between) {
+        let has_no_room = self.out_of_room || !self.unwritten.is_empty();
+        if is_held || has_no_room || (working && !between) {
             return;
         }
         let queued = match self.queued() {
@@ -1575,9 +1661,24 @@ impl Actor {
     }
 
     fn record(&mut self, kind: EventKind) {
-        if let Err(error) = self.log(kind) {
-            tracing::error!("exception.message" = %error, "gen_ai.conversation.id" = %self.thread, "couldn't log an event");
+        let (thread, at_ms) = (self.thread, now_ms());
+        let written = self
+            .write_rest()
+            .and_then(|()| self.at_all_costs(|store| store.append(thread, at_ms, kind.clone())));
+        match written {
+            Ok(written) => drop(self.logged(written)),
+            Err(error) => {
+                self.couldnt_log(&error);
+                if error.may_pass() {
+                    self.out_of_room |= matches!(error, StoreError::Full);
+                    self.unwritten.push_back((at_ms, kind));
+                }
+            }
         }
+    }
+
+    fn couldnt_log(&self, error: &StoreError) {
+        tracing::error!("exception.message" = %error, "gen_ai.conversation.id" = %self.thread, "couldn't log an event");
     }
 
     async fn catch_up(&mut self) {
@@ -1852,6 +1953,7 @@ mod tests {
     use super::*;
     use crate::adapter::{Capabilities, Inspected, NotSignedIn, Reply, SignIn};
     use crate::aside::tests::goes_on_while_locked;
+    use crate::spare::Spare;
     use meh_proto::{content::Data, event::BackgroundTask, profile::Harness, thread::Mark};
     use std::process::Command as Process;
 
@@ -3151,6 +3253,108 @@ mod tests {
         assert_eq!(cleaning.await.unwrap().unwrap(), Cleanup::Kept);
         assert_eq!(bench.fake.heard(), ["send one", "send two"]);
         assert!(folder.exists());
+    }
+
+    fn fill_the_disk(bench: &Bench) {
+        bench.worker.shared.store.with(|store| store.fill());
+    }
+
+    async fn make_room(bench: &Bench, thread: ThreadId) {
+        let store = &bench.worker.shared.store;
+        store.with(|store| store.limit(1_000_000));
+        for _ in 0..200 {
+            if !bench.worker.summary(thread).unwrap().running {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            passes(WRITE_AGAIN).await;
+        }
+        panic!("it never caught up");
+    }
+
+    fn says_the_disk_is_full(kind: &EventKind) -> bool {
+        matches!(kind, EventKind::TurnFinished { end: TurnEnd::Failed { error }, .. }
+            if error.contains("disk on this device is full"))
+    }
+
+    fn long_words() -> EventKind {
+        EventKind::AgentMessage {
+            id: MessageId::made_at(1),
+            content: vec![Block::text("words ".repeat(2000))],
+        }
+    }
+
+    #[tokio::test]
+    async fn a_full_disk_stops_the_turn_and_nothing_said_is_lost() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        bench.tell(thread, "two").await;
+        fill_the_disk(&bench);
+        let words = long_words();
+        bench.fake.say(words.clone());
+        let content = vec![Block::text("three ".repeat(2000))];
+        let sent = bench.worker.send(thread, content, None).await;
+        assert_eq!(sent.unwrap_err().to_string(), "the disk is full");
+
+        make_room(&bench, thread).await;
+        bench.until(|kind| *kind == words).await;
+        let summary = bench.until(says_the_disk_is_full).await;
+        assert_eq!(summary.mark(), Mark::Failed);
+        assert_eq!(bench.fake.heard(), ["send one"], "it waits for you");
+
+        bench.tell(thread, "three").await;
+        bench.started().await;
+        assert_eq!(bench.fake.heard()[1], "send two+three");
+    }
+
+    #[tokio::test]
+    async fn a_turn_that_ended_on_a_full_disk_still_ends() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        fill_the_disk(&bench);
+        bench.fake.say(long_words());
+        bench.fake.say(finished(TurnEnd::Finished));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(bench.worker.summary(thread).unwrap().running);
+        make_room(&bench, thread).await;
+        bench
+            .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+            .await;
+        assert!(!bench.worker.summary(thread).unwrap().running);
+    }
+
+    #[tokio::test]
+    async fn mehd_starts_with_a_full_disk() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        let store = Store::open(&bench.dir.join("threads.db")).unwrap();
+        store.fill();
+        bench.worker = Worker::start(store, Arc::new(bench.fake.clone())).unwrap();
+        bench.updates = bench.worker.updates();
+        make_room(&bench, thread).await;
+        assert_eq!(bench.worker.summary(thread).unwrap().mark(), Mark::Failed);
+        bench.worker.delete(thread).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_full_disk_uses_up_what_was_kept_for_it() {
+        let mut bench = Bench::new();
+        let spare = Spare::beside(&bench.dir.join("threads.db"));
+        spare.keep().unwrap();
+        bench.thread("one").await;
+        bench.started().await;
+        fill_the_disk(&bench);
+        bench.fake.say(long_words());
+        for _ in 0..200 {
+            if !bench.dir.join("spare").exists() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("it was kept");
     }
 
     #[tokio::test]

@@ -51,6 +51,7 @@ pub struct Daemon {
 impl Daemon {
     pub async fn start(home: Home) -> Result<Self, Error> {
         std::fs::create_dir_all(&home.0)?;
+        home.spare().make_room();
         reporting::resume(&home);
         stepping_in::finish(&home)?;
         let key = DeviceKey::load_or_create(&home.0.join("device.key"))?;
