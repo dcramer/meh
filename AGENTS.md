@@ -32,7 +32,8 @@
   changes you didn't make.
 - An agent that writes code while you do too gets its own worktree. In one folder, finish and
   commit a slice before starting another in the same files.
-- Ask before each push. Pushing `main` publishes `web/site` to meh.tools.
+- Push `main` once your commit passes, without asking. That publishes `web/site` to meh.tools, so check
+  that it deployed. If commits you didn't make would go with it, say which.
 - Never push a tag, run the Release workflow or publish a release unless asked to.
 
 ## Bugs
