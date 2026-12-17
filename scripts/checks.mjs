@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
 const APP = 'meh-app';
@@ -17,29 +17,10 @@ const ALSO_READ_BY = [
   { files: /^crates\/meh-app\/assets\/licenses\.json$/, crates: ['meh-client'] },
 ];
 
-export function cratesHere() {
-  const said = execFileSync('cargo', ['metadata', '--no-deps', '--locked', '--format-version', '1'], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
-  const ours = (all) => all.filter(({ path }) => path);
-  return new Map(
-    JSON.parse(said).packages.map(({ name, dependencies }) => [
-      name,
-      {
-        builtFrom: ours(dependencies).filter(({ kind }) => kind !== 'dev').map((needed) => needed.name),
-        testedWith: ours(dependencies).filter(({ kind }) => kind === 'dev').map((needed) => needed.name),
-      },
-    ]),
-  );
-}
+export const cratesHere = () => readdirSync(resolve(root, 'crates'));
 
-function inside(name, crates, found = new Set()) {
-  if (found.has(name)) return found;
-  found.add(name);
-  for (const needed of crates.get(name).builtFrom) inside(needed, crates, found);
-  return found;
-}
-
-export function affected(changes, crates) {
-  const everything = { crates: new Set(crates.keys()), browser: true };
+export function changedBy(changes, crates) {
+  const everything = { crates: new Set(crates), browser: true };
   if (!changes) return everything;
   const changed = new Set();
   let browser = false;
@@ -50,12 +31,13 @@ export function affected(changes, crates) {
       browser ||= reader.browser ?? false;
     }
     const [, own] = file.match(/^crates\/([^/]+)\//) ?? [];
-    if (crates.has(own)) changed.add(own);
+    if (crates.includes(own)) changed.add(own);
     else if (!readers.length && !BUILT_INTO_NOTHING.some((files) => files.test(file))) return everything;
   }
-  const uses = (name) => [name, ...crates.get(name).testedWith].some((part) => [...inside(part, crates)].some((one) => changed.has(one)));
-  return { crates: new Set([...crates.keys()].filter(uses)), browser };
+  return { crates: changed, browser };
 }
+
+export const andWhatUsesThem = (crates) => [...crates].map((name) => `rdeps(=${name})`).join(' | ');
 
 const running = new Set();
 let stopping = false;
@@ -73,14 +55,13 @@ function stopAll() {
 
 class Failed extends Error {}
 
-async function run(name, command, { cwd = root, keep = false } = {}) {
+async function run(name, command) {
   if (stopping) throw new Failed(name);
   const began = Date.now();
-  const child = spawn(command[0], command.slice(1), { cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(command[0], command.slice(1), { cwd: root, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   running.add(child);
-  let kept = '';
   let all = '';
-  child.stdout.on('data', (data) => (keep ? (kept += data) : (all += data)));
+  child.stdout.on('data', (data) => (all += data));
   child.stderr.on('data', (data) => (all += data));
   const ended = await new Promise((done) => {
     child.on('error', (error) => done(error.message));
@@ -94,14 +75,12 @@ async function run(name, command, { cwd = root, keep = false } = {}) {
     throw new Failed(name);
   }
   console.log(`  ok  ${name}  ${((Date.now() - began) / 1000).toFixed(1)} s`);
-  return kept;
 }
 
 const together = async (jobs) => {
   const ends = await Promise.allSettled(jobs);
   const wrong = ends.find(({ status, reason }) => status === 'rejected' && !(reason instanceof Failed)) ?? ends.find(({ status }) => status === 'rejected');
   if (wrong) throw wrong.reason;
-  return ends.map(({ value }) => value);
 };
 
 const quickChecks = () => [
@@ -123,32 +102,25 @@ const has = (program) => {
   }
 };
 
-async function buildTests(crates) {
-  if (!crates.size) return [];
+const NEXTEST = ['cargo', 'nextest', 'run', '--locked', '--workspace', '--all-targets'];
+
+async function buildTests() {
   await run('clippy', ['cargo', 'clippy', '--locked', '--workspace', '--all-targets', '--', '-D', 'warnings']);
-  if (crates.has(APP)) {
-    if (has('x86_64-w64-mingw32-gcc')) {
-      await run('clippy for Windows', ['cargo', 'clippy', '--locked', '-p', APP, '--target', 'x86_64-pc-windows-gnu', '--all-targets', '--', '-D', 'warnings']);
-    } else console.log('skipped clippy for Windows, which needs x86_64-w64-mingw32-gcc');
-  }
-  const built = await run('tests built', ['cargo', 'test', '--locked', '--workspace', '--all-targets', '--no-run', '--message-format', 'json-render-diagnostics'], { keep: true });
-  const programs = built.split('\n').filter(Boolean).map(JSON.parse)
-    .filter(({ reason, executable, profile }) => reason === 'compiler-artifact' && executable && profile.test)
-    .map(({ executable, manifest_path, target }) => ({ executable, folder: dirname(manifest_path), target: target.name }));
-  return programs.filter(({ folder }) => crates.has(folder.split('/').at(-1)));
+  if (has('x86_64-w64-mingw32-gcc')) {
+    await run('clippy for Windows', ['cargo', 'clippy', '--locked', '-p', APP, '--target', 'x86_64-pc-windows-gnu', '--all-targets', '--', '-D', 'warnings']);
+  } else console.log('skipped clippy for Windows, which needs x86_64-w64-mingw32-gcc');
+  await run('tests built', [...NEXTEST, '--no-run']);
 }
 
 async function check(changes) {
-  const { crates, browser } = affected(changes, cratesHere());
-  const programs = (await together([buildTests(crates), ...quickChecks()]))[0];
-  const tests = programs.map(({ executable, folder, target }) => {
-    const crate = folder.split('/').at(-1);
-    return run(`tests of ${crate}${target.replaceAll('_', '-') === crate ? '' : ` (${target})`}`, [executable], { cwd: folder });
-  });
+  const { crates, browser } = changedBy(changes, cratesHere());
+  await together([...(crates.size ? [buildTests()] : []), ...quickChecks()]);
+  const tests = crates.size ? [run('Rust tests', [...NEXTEST, '-E', andWhatUsesThem(crates)])] : [];
   if (browser && has(process.env.CHROME || 'google-chrome')) tests.push(run('conversation in a browser', ['npm', '--prefix', 'web/conversation', 'run', 'test:browser']));
   else if (browser) console.log('skipped the browser tests, which need Chrome. CHROME can say where it is');
   await together(tests);
-  const left = [...cratesHere().keys()].filter((name) => !crates.has(name));
+  const left = [];
+  if (!crates.size) left.push('Rust');
   if (!browser) left.push('conversation in a browser');
   if (left.length) console.log(`not tested, since nothing in them changed: ${left.join(', ')}`);
 }
