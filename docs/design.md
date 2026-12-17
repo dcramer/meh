@@ -1515,6 +1515,9 @@ with numbers of their own.
   from General. A device lists your own agent beside meh's copy when yours is too old for a model, with
   the command that updates it. Apps say their version when they connect, and the gateway keeps that and
   when they left.
+- **The gateway moves** to one of its workers, or to a gateway you have already. For the second, the old
+  one makes every connection, because the new one often can't reach it, as with WSL. Two gateways are
+  never combined: you keep one's settings or the other's.
 - **The queue** is in the log. A message sent while the agent works can be edited and removed until
   the agent takes it, in between two tool calls or when its turn ends. meh holds it until then,
   because neither agent gives one back. An agent that's only writing hears when it's done.

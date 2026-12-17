@@ -1,4 +1,5 @@
 use crate::{
+    bring::Bring,
     face::Face,
     handoff::{Handoff, Site},
     hub::{Hub, Status},
@@ -24,8 +25,8 @@ use meh_client::{
     ssh, words, wsl,
 };
 use meh_link::{
-    api::{DEFAULT_PORT, FoundAccount, FoundRepository, NewCode, WorkerCommand, WorkerInfo},
-    client::{self, ClientError},
+    api::{DEFAULT_PORT, FoundAccount, FoundRepository, Index, NewCode, WorkerCommand, WorkerInfo},
+    client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
     pairing::{Code, DeviceKind},
     shared::{Op, Profile, Where},
@@ -50,6 +51,7 @@ pub enum Way {
 }
 
 pub enum Step {
+    Bring(Box<Bring>),
     Welcome,
     Choose,
     Another {
@@ -606,6 +608,7 @@ impl Shell {
         if let Some(handoff) = self.handoff() {
             handoff.close(cx);
         }
+        self.leave_bring(cx);
         self.setup = None;
         if self.at == At::Nothing {
             self.new_thread(window, cx);
@@ -637,7 +640,7 @@ impl Shell {
                     face.update(cx, |face, cx| face.step_aside(cx));
                 }
             }
-            Step::Choose => {}
+            Step::Choose | Step::Bring(_) => {}
             Step::Another { .. } if ssh::is_host(&typed) && !setup::is_an_address(&typed) => {
                 self.reach(typed, window, cx)
             }
@@ -828,13 +831,15 @@ impl Shell {
             DeviceKey::generate(),
         );
         let new_key = key.clone();
+        let is_leaving = self.is_connected(cx);
         if let Some(setup) = &mut self.setup {
             setup.waiting = true;
         }
         let runtime = self.hub.read(cx).runtime();
         let port = setup::port_of(last);
         let local = system.as_ref().map(|_| format!("127.0.0.1:{port}"));
-        let pairing = runtime.spawn(async move {
+        let its_key = key.clone();
+        let pairing = async move {
             let pair = |address: String| {
                 let (code, key) = (&code, &key);
                 async move { setup::pair(&address, code, device, key, setup::own_name()).await }
@@ -861,34 +866,58 @@ impl Shell {
             Err(format!(
                 "Can't reach {tried} from here. Put both devices on the same network, or on a VPN like Tailscale. If it has another address, put that in the link. A firewall there has to let port {port} in."
             ))
+        };
+        let pairing = runtime.spawn(async move {
+            let paired = pairing.await?;
+            if !is_leaving {
+                return Ok((paired, None));
+            }
+            let index = async { Client::new(paired.clone(), its_key)?.get("/v1/index").await };
+            let index: Index = index
+                .await
+                .map_err(|error: ClientError| error.to_string())?;
+            Ok((paired, Some(index)))
         });
         cx.spawn(async move |shell, cx| {
             let paired = pairing.await.unwrap_or_else(|error| Err(error.to_string()));
             let _ = shell.update(cx, |shell, cx| match paired {
-                Ok(paired) => {
+                Ok((paired, index)) => {
                     let wsl = system.map(|system| wsl::InWsl {
                         gateway: paired.gateway,
                         system,
                         port,
                     });
-                    let switched = shell
-                        .hub
-                        .update(cx, |hub, cx| hub.switch(paired, new_key, wsl, cx));
-                    if let Err(error) = switched {
-                        let error = format!("Couldn't save this app's key: {error}");
-                        return shell.setup_failed(error, cx);
+                    match index {
+                        Some(index) => shell.ask_what_to_bring(paired, new_key, wsl, &index, cx),
+                        None => shell.switch_to(paired, new_key, wsl, cx),
                     }
-                    shell.leave_everything(cx);
-                    if let Some(setup) = &mut shell.setup {
-                        setup.is_paired = true;
-                    }
-                    shell.keep_diagnostics_answer(cx);
-                    shell.hub.update(cx, |_, cx| cx.notify());
                 }
                 Err(error) => shell.setup_failed(error, cx),
             });
         })
         .detach();
+    }
+
+    pub fn switch_to(
+        &mut self,
+        paired: Paired,
+        key: DeviceKey,
+        wsl: Option<wsl::InWsl>,
+        cx: &mut Context<Self>,
+    ) {
+        let switched = self
+            .hub
+            .update(cx, |hub, cx| hub.switch(paired, key, wsl, cx));
+        if let Err(error) = switched {
+            let error = format!("Couldn't save this app's key: {error}");
+            return self.setup_failed(error, cx);
+        }
+        self.leave_everything(cx);
+        if let Some(setup) = &mut self.setup {
+            setup.is_paired = true;
+        }
+        self.keep_diagnostics_answer(cx);
+        self.hub.update(cx, |_, cx| cx.notify());
     }
 
     fn accept_code(&mut self, typed: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -1165,6 +1194,7 @@ impl Shell {
             Step::Computer { .. } => self.render_add_computer(cx),
             Step::Joined { worker, agents } => self.render_joined(*worker, agents, cx),
             Step::GitHub { worker, handoff } => self.render_github(*worker, handoff.as_ref(), cx),
+            Step::Bring(_) => self.render_bring(cx),
             _ => self.render_add_profile(cx),
         };
         let foot = content.pop();

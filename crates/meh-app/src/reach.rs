@@ -80,6 +80,11 @@ impl Shell {
             let words = format!("That's {gateway}, the gateway this app uses.");
             return self.setup_failed(words, cx);
         }
+        if let Some(code) = &code
+            && self.is_connected(cx)
+        {
+            return self.pair_in(None, addresses, code.clone(), cx);
+        }
         if let Some(setup) = &mut self.setup {
             setup.waiting = false;
             setup.switch_to = Some(SwitchTo {
@@ -417,7 +422,7 @@ impl Shell {
         if let Some(to) = &setup.switch_to {
             let gateway = self.hub.read(cx).gateway_name();
             let words = format!(
-                "{} is a gateway of its own. This app can use it instead of {gateway}. Settings, keys and threads stay where they are.",
+                "{} is a gateway of its own. This app can use it instead of {gateway}.",
                 to.name
             );
             let switch = ui::button("switch", format!("Use {}", to.name), Weight::Main, cx)

@@ -1,4 +1,5 @@
 use crate::{carried::Carried, limits::capital, words};
+use meh_link::pairing::DeviceKind;
 use meh_link::{
     api::{AgentVersion, AppInfo, Index, NewVersion, OldAgent, WorkerInfo},
     release::{Version, name as version_name},
@@ -304,6 +305,25 @@ pub fn could_be_gateway(index: &Index, gateway: DeviceId) -> Option<Vec<(DeviceI
     Some(could)
 }
 
+pub fn own_settings(index: &Index, gateway: DeviceId) -> Option<String> {
+    let state = &index.state;
+    let others = state
+        .devices
+        .iter()
+        .filter(|(id, device)| device.kind == DeviceKind::Computer && **id != gateway);
+    let counted = [
+        (state.projects.len(), "project"),
+        (state.profiles.len(), "profile"),
+        (state.connectors.len(), "connector"),
+        (others.count(), "other device"),
+    ];
+    let has = counted.into_iter().filter(|(count, _)| *count > 0);
+    let has: Vec<_> = has
+        .map(|(count, what)| words::count(count as u64, what))
+        .collect();
+    (!has.is_empty()).then(|| words::all(&has))
+}
+
 pub fn uses_github(index: &Index) -> bool {
     let mut projects = index.state.projects.values();
     projects.any(|project| {
@@ -316,7 +336,8 @@ pub fn uses_github(index: &Index) -> bool {
 mod tests {
     use super::*;
     use meh_link::build::{Build, Running};
-    use meh_link::{pairing::DeviceKind, shared::Device};
+    use meh_link::shared::{Device, Project};
+    use meh_proto::id::ProjectId;
 
     const NOW: u64 = 1_790_000_000_000;
 
@@ -557,6 +578,26 @@ mod tests {
             let carried = [carries(version)];
             update(&self.index, Some(self.first), id, &carried, NOW)
         }
+    }
+
+    #[test]
+    fn a_gateway_has_its_own_settings_once_theres_something_in_it() {
+        let mut bench = Bench::new();
+        let (first, second) = (bench.first, bench.second);
+        assert_eq!(
+            own_settings(&bench.index, first).as_deref(),
+            Some("1 other device")
+        );
+        bench.index.state.devices.remove(&second);
+        assert_eq!(own_settings(&bench.index, first), None);
+        for at in [1, 2] {
+            let id = ProjectId::made_at(at);
+            bench.index.state.projects.insert(id, Project::default());
+        }
+        assert_eq!(
+            own_settings(&bench.index, first).as_deref(),
+            Some("2 projects")
+        );
     }
 
     #[test]

@@ -477,7 +477,7 @@ impl Shell {
         self.setup.as_ref().is_some_and(|setup| !setup.is_dialog())
     }
 
-    fn reopen(&mut self, cx: &mut Context<Self>) {
+    pub fn reopen(&mut self, cx: &mut Context<Self>) {
         let At::Thread(thread) = self.at else { return };
         let place = self.hub.read(cx).prefs.places.get(&thread).cloned();
         if let (Some(page), Some(link)) = (&self.page, self.link(cx)) {

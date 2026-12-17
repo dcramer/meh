@@ -53,12 +53,26 @@ other has to be online.
 The old gateway has to stay on for a while to point the way. A device that was off during the move, and is only
 turned on after meh is gone from the old gateway, has to be added again.
 
+### To a gateway you have already
+
+Say meh is set up in WSL, and you want a server to be the gateway instead. Other devices often can't connect
+to WSL, so the old gateway makes every connection for this move.
+
+1. Choose **Add device** in **Settings > Devices**, and type what you'd type after `ssh` to reach the server. Or
+   run `meh setup code` on it, and paste the link there.
+2. Choose **Move to maximus**. If maximus has settings of its own, the app asks which to keep. Two sets can't be
+   combined.
+
+The old gateway stays a worker, with its threads and their code. If you replace what's on the other one, its
+settings, API keys and sign-ins are deleted. Its threads stay, but its other apps and devices have to be added
+again.
+
+Both need the same release of meh, or the new gateway a newer one.
+
 ## Using another one
 
-To have this app use a gateway that's set up already, choose **Add device** in **Settings > Devices** and
-type what you'd type after `ssh` to reach it. Or run `meh setup code` on it, and paste the link there. The
-app asks before it switches. Nothing moves: settings, keys and threads
-stay with the gateway they're on, and the app only shows the ones of the gateway it uses.
+Choose **Start fresh instead** in step 2, or **Use what's on maximus**. Settings and keys then stay with the
+gateway they're on, and the app only shows what's on the one it uses. You can go back the same way.
 
 ## Losing it
 
@@ -83,4 +97,4 @@ device you trust most.
 - Every connection is encrypted, and only [paired](/docs/pairing/) devices get past signing in.
 - `meh audit` shows what each device did. The gateway remembers the last 50,000 actions.
 
-<Source files={["crates/mehd/src/gateway", "crates/mehd/src/moving.rs"]} />
+<Source files={["crates/mehd/src/gateway", "crates/mehd/src/moving.rs", "crates/mehd/src/moving_out.rs"]} />

@@ -176,6 +176,13 @@ impl Hub {
         Ok(())
     }
 
+    pub fn moved_to(&mut self, paired: Paired, wsl: Option<wsl::InWsl>, cx: &mut Context<Self>) {
+        if wsl.is_some() {
+            self.prefs.wsl = wsl;
+        }
+        self.pair(paired, cx);
+    }
+
     fn in_wsl(&self, gateway: DeviceId) -> Option<&wsl::InWsl> {
         let wsl = self.prefs.wsl.as_ref();
         wsl.filter(|wsl| wsl.gateway == gateway)

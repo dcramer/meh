@@ -34,7 +34,7 @@ pub fn own_name() -> &'static str {
     }
 }
 
-fn group(rows: Vec<Stateful<Div>>) -> Div {
+pub fn group(rows: Vec<Stateful<Div>>) -> Div {
     let last = rows.len().saturating_sub(1);
     let rows = rows.into_iter().enumerate().map(|(at, row)| {
         row.when(at == 0, |row| row.rounded_t(CORNER))
@@ -75,7 +75,7 @@ fn plain_row(
         )
 }
 
-fn answer(
+pub fn answer(
     id: impl Into<ElementId>,
     title: impl Into<SharedString>,
     detail: impl Into<SharedString>,
@@ -94,7 +94,7 @@ fn answer(
         })
 }
 
-fn chevron(cx: &App) -> Svg {
+pub fn chevron(cx: &App) -> Svg {
     ui::icon("chevron-right")
         .size(px(14.))
         .text_color(look(cx).quiet)
@@ -113,6 +113,15 @@ impl Shell {
         let content = match &setup.step {
             Step::Welcome => return self.render_welcome(face, window, cx),
             Step::Another { .. } => self.render_another(cx),
+            Step::Bring(_) => {
+                let (title, mut content) = self.render_bring(cx);
+                let trouble = setup.trouble.as_ref();
+                let trouble = trouble.map(|trouble| trouble_line(trouble, cx));
+                let at = content.len().saturating_sub(1);
+                content.splice(at..at, trouble);
+                content.insert(0, heading(title).into_any_element());
+                content
+            }
             Step::Project { .. } => self.render_which_project("Which project?", cx),
             _ => self.render_where_agents_run(cx),
         };
@@ -238,9 +247,12 @@ impl Shell {
             group(rows).into_any_element(),
         ];
         if let Some(gateway) = &setup.leaving {
-            let what = format!(
-                "Settings, API keys and sign-ins stay on {gateway}. Threads on your other devices come along once those devices join."
-            );
+            let what = match self.is_connected(cx) {
+                true => format!("You decide next if what's on {gateway} moves there too."),
+                false => format!(
+                    "Settings, API keys and sign-ins stay on {gateway}. Threads on your other devices come along once those devices join."
+                ),
+            };
             content.insert(1, text(what, cx).into_any_element());
         }
         if let Some(on) = setup.shares {

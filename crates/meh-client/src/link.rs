@@ -1,9 +1,9 @@
 use crate::{carried::Carried, now_ms};
 use meh_link::{
     api::{
-        ChatGptStarted, ConnectorUse, FinishChatGpt, FinishSignIn, FoundAccount, Index,
-        MoveGateway, Moved, NewCode, News, SetSecret, SignInStarted, StartChatGpt, StartSignIn,
-        StartThread, TakeSecrets, TerminalChunk, ThreadCommand, ThreadNews, WantCode,
+        ChatGptStarted, ConnectorUse, Expect, Expected, FinishChatGpt, FinishSignIn, FoundAccount,
+        Index, MoveGateway, Moved, NewCode, News, SetSecret, SignInStarted, StartChatGpt,
+        StartSignIn, StartThread, TakeSecrets, TerminalChunk, ThreadCommand, ThreadNews, WantCode,
         WorkerCommand,
     },
     build::PART,
@@ -30,6 +30,48 @@ use tokio::{
 };
 
 const WAITS: [u64; 5] = [0, 1, 2, 5, 10];
+
+fn didnt_move(error: ClientError, name: &str) -> ClientError {
+    let message = match error {
+        ClientError::Refused { status: 404, .. } => {
+            format!("{name} has an older mehd that can't do this. Update it first")
+        }
+        ClientError::Unreachable { address } => {
+            format!("this app can't reach {name} at {address}")
+        }
+        ClientError::Lost => format!("the connection to {name} was lost"),
+        error => return error,
+    };
+    ClientError::Refused { status: 0, message }
+}
+
+async fn who_is_it_now(old: &Client) -> Result<Option<Moved>> {
+    for wait in WAITS {
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+        match old.get::<Index>("/v1/index").await {
+            Ok(_) => return Ok(None),
+            Err(ClientError::Moved(moved)) => return Ok(Some(*moved)),
+            Err(_) => {}
+        }
+    }
+    Err(ClientError::Lost)
+}
+
+pub async fn forget_this_app(there: Paired, key: DeviceKey) -> Result<()> {
+    let own = there.device;
+    let client = Client::new(there, key)?;
+    let index: Index = client.get("/v1/index").await?;
+    let mut clock = Clock::new(own);
+    if let Some(newest) = index.newest {
+        let _ = clock.observe(newest, now_ms());
+    }
+    let change = Change {
+        stamp: clock.tick(now_ms()),
+        op: Op::DeviceGone { id: own },
+    };
+    let gone = Signed::new(&change, client.key());
+    client.post("/v1/changes", &[gone]).await
+}
 
 #[derive(Debug)]
 pub enum Told {
@@ -335,6 +377,29 @@ impl Link {
         })
     }
 
+    pub fn move_out(&self, there: Paired, key: DeviceKey) -> Asked<Moved> {
+        let (client, from) = (self.client.clone(), self.client.paired().clone());
+        self.ask(async move {
+            let name = there.gateway_name.clone();
+            let from_here = Expect { from: from.gateway };
+            let expected: Expected = Client::new(there, key)?
+                .post("/v1/gateway/expect", &from_here)
+                .await
+                .map_err(|error| didnt_move(error, &name))?;
+            let to = expected.to.gateway;
+            match client.post("/v1/gateway/out", &expected).await {
+                Err(ClientError::Moved(moved)) if moved.gateway == to => Ok(*moved),
+                Err(error @ (ClientError::Lost | ClientError::Unreachable { .. })) => {
+                    match who_is_it_now(&client).await? {
+                        Some(moved) if moved.gateway == to => Ok(moved),
+                        _ => Err(didnt_move(error, &from.gateway_name)),
+                    }
+                }
+                moved => moved.map_err(|error| didnt_move(error, &from.gateway_name)),
+            }
+        })
+    }
+
     pub fn new_code(&self) -> Asked<NewCode> {
         self.post("/v1/codes".into(), WantCode::default())
     }
@@ -520,6 +585,26 @@ mod tests {
         assert_eq!(nobody, "It may be off, asleep or on another network");
         let stranger = why_away(&ClientError::WrongGateway { address: address() });
         assert_eq!(stranger, "A different gateway answers at 192.168.1.24:7433");
+    }
+
+    #[test]
+    fn a_move_that_didnt_happen_says_which_end_stopped_it() {
+        let said = |error| didnt_move(error, "maximus").to_string();
+        let old = ClientError::Refused {
+            status: 404,
+            message: "the gateway doesn't know that request".into(),
+        };
+        assert!(said(old).starts_with("maximus has an older mehd"));
+        let address = "10.9.0.2:7433".to_owned();
+        assert_eq!(
+            said(ClientError::Unreachable { address }),
+            "this app can't reach maximus at 10.9.0.2:7433"
+        );
+        let busy = ClientError::Refused {
+            status: 409,
+            message: "atlas is running a thread".into(),
+        };
+        assert_eq!(said(busy), "atlas is running a thread");
     }
 
     #[test]
