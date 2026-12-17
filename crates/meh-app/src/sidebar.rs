@@ -376,12 +376,14 @@ impl Shell {
                     .child(
                         more.size(px(24.))
                             .on_click(cx.listener(move |shell, _, window, cx| {
+                                cx.stop_propagation();
                                 shell.go(At::Project(project), window, cx)
                             })),
                     )
                     .child(
                         new.size(px(24.))
                             .on_click(cx.listener(move |shell, _, window, cx| {
+                                cx.stop_propagation();
                                 shell.go(At::New(Some(project)), window, cx)
                             })),
                     ),
