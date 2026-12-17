@@ -7,7 +7,7 @@ export type Answer = { text: string; device: Id; at: number };
 export type Picture = Placed & { key: string; by: Step | string };
 
 export type Item = { key: string; at: number; rev: number } & (
-  | { is: "message"; from: "you" | "thread"; content: Placed[]; duringWork: boolean }
+  | { is: "message"; from: "you" | "thread"; content: Placed[] }
   | { is: "said"; content: Placed[]; live: boolean }
   | { is: "reply"; content: Placed[] }
   | { is: "steps"; helper: string | null; steps: PlacedStep[] }

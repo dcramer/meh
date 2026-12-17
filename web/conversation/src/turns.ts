@@ -254,11 +254,7 @@ export class Turns {
       const joins = turn?.state === "ahead" && turn.items.some((item) => item.is === "message");
       if (!joins) turn = this.#open(String(messages[0]!.seq));
     }
-    let duringWork = turn!.state === "running" && turn!.items.length > turn!.leadCount;
-    for (const { id, from, content, seq } of messages) {
-      this.#say({ key: id, is: "message", from, content: place(content, seq), duringWork }, at, turn);
-      duringWork = false;
-    }
+    for (const { id, from, content, seq } of messages) this.#say({ key: id, is: "message", from, content: place(content, seq) }, at, turn);
   }
 
   #unqueue(id: Id): Queued[] {

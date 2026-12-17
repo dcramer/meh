@@ -79,7 +79,5 @@ export class MessageView implements ItemView {
 }
 
 function from(item: ItemOf<"message" | "said" | "reply">): Node[] {
-  if (item.is !== "message") return [];
-  const who = item.from === "thread" ? "From another thread" : item.duringWork ? "You" : "";
-  return who ? [el("p", { class: "from" }, item.duringWork ? `${who}, while it worked` : who)] : [];
+  return item.is === "message" && item.from === "thread" ? [el("p", { class: "from" }, "From another thread")] : [];
 }

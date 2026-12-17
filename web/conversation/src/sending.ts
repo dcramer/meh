@@ -61,7 +61,6 @@ const itemOf = ({ number, at_ms, content }: Sending): ItemOf<"message"> => ({
   is: "message",
   from: "you",
   content: content.map((block, index) => ({ block, ref: { seq: 0, index } })),
-  duringWork: false,
 });
 
 export const inTray = ({ number, content }: Sending): Queued => ({ id: `sending ${number}`, from: "you", content, seq: 0, isSending: true });

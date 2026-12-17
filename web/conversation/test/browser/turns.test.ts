@@ -246,7 +246,7 @@ test("messages the agent hasn't taken wait in the tray, and can be changed there
   assert.doesNotMatch(await tray(), /billing/);
   await tell({ kind: "delivered", messages: ["q1", "q3"] });
   assert.equal(await tray(), "");
-  assert.match(await tab.run("return document.querySelector('.log').innerText"), /You, while it worked\s+Make it work on a phone, too\.[^]*It should look like this\./);
+  assert.match(await tab.run("return document.querySelector('.log').innerText"), /^(?![^]*while it worked)[^]*Make it work on a phone, too\.[^]*It should look like this\./);
 });
 
 test("the end of the conversation clears the tray, however tall it gets", async () => {
