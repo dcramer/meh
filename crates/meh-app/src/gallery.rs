@@ -333,7 +333,7 @@ impl Render for Gallery {
             ),
             part(
                 "Marks",
-                "live_mark: what needs you moves once, and work going on breathes",
+                "live_mark: what needs you moves once, and the ring of work going on breathes",
                 self.marks(cx),
             ),
             part(

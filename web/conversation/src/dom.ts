@@ -117,7 +117,7 @@ export function icon(name: IconName | "running"): SVGSVGElement {
     svg.setAttribute("aria-hidden", "true");
   }
   if (name === "running") {
-    svg.append(make("circle", { cx: "12", cy: "12", r: "9", "stroke-width": "3.6", "stroke-dasharray": "36 20" }));
+    svg.append(make("circle", { cx: "12", cy: "12", r: "7.2", "stroke-width": "1.6" }));
   } else {
     const [d, width] = ICONS[name];
     svg.append(make("path", { d, "stroke-width": String(width), pathLength: "1" }));
