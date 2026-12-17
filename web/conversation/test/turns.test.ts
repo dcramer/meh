@@ -67,10 +67,25 @@ test("your answer is a message of yours, after all the agent said before you gav
   assert.deepEqual([answers?.question, answers?.device], ["Which?", "phone"]);
 });
 
+test("an answer waits outside of the conversation until the agent takes it", () => {
+  const going: EventKind[] = [you("a"), started, asked, queued("b"), { ...answer, queued: true }, said("n", "I'd go with A.")];
+  const turns = turnsOf(...going);
+  assert.deepEqual(turns.queue.map(({ id, answers }) => [id, answers?.question]), [["b", undefined], ["q", "Which?"]]);
+  assert.equal(turns.question, null);
+  assert.deepEqual(shown(turns.last!).map((item) => item.key), ["a", "q", "n"]);
+  const taken: EventKind = { kind: "delivered", messages: ["b"], answers: ["q"] };
+  const { all, queue } = turnsOf(...going, finished, taken, started);
+  assert.deepEqual(queue, []);
+  assert.deepEqual(all.map((turn) => shown(turn).map((item) => item.key)), [["a", "q", "n"], ["b", "answer q"]]);
+});
+
 test("a turn that went on after your answer is still working", () => {
   const turn = turnsOf(you("a"), started, step("1", "read", "a"), asked, answer).last!;
   assert.deepEqual(stretches(turn).map(({ settled }) => settled), [true, true, false]);
   assert.notEqual(turn.workingSince, null);
+  const early = turnsOf(you("a"), started, step("1", "read", "a"), asked, { ...answer, queued: true }).last!;
+  assert.deepEqual(stretches(early).map(({ settled }) => settled), [true, false]);
+  assert.notEqual(early.workingSince, null);
 });
 
 test("each stretch of work has its own time and steps", () => {

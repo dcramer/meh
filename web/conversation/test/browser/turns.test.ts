@@ -546,6 +546,21 @@ test("you're still at the end when the thread gets shorter just before it grows"
   assert.equal(await tab.run(atEnd), true);
 });
 
+test("an answer waits above the composer while the agent finishes what it's saying", async () => {
+  const { tab, scene } = await host.open("question");
+  const tell = teller(tab, scene);
+  await tell({ kind: "answered", id: "q1", answer: "Keep the macros on 0.8 for now", device: "phone", queued: true }, { question: null });
+  const tray = () => tab.run<string>("const t = document.querySelector('.tray'); return t.hidden ? '' : t.innerText.replace(/\\s+/g, ' ').trim()");
+  assert.equal(await tray(), "Claude gets this after its current step. How should I handle it? Keep the macros on 0.8 for now Stop and send");
+  assert.equal(await tab.run("return document.querySelectorAll('.log .asked').length"), 0);
+  assert.match(await tab.run("return document.querySelector('.now-line').innerText"), /^Working for 13m \d\ds\.$/);
+  await tell(said("m9", "I'd keep 0.8."));
+  await tell(finished, { running: false });
+  await tell({ kind: "delivered", messages: [], answers: ["q1"] });
+  assert.equal(await tray(), "");
+  assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /I'd keep 0\.8\..*How should I handle it\?.* Keep the macros on 0\.8 for now$/);
+});
+
 test("an answer you give while you read back takes you to it", async () => {
   const { tab, scene } = await host.open("asksInLong");
   await tab.run(back(400));

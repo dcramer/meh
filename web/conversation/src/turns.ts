@@ -70,7 +70,7 @@ export class Turns {
         break;
       }
       case "delivered":
-        this.#take(event.messages.flatMap((id) => this.#unqueue(id)), at);
+        this.#take(this.#unqueue(...event.messages, ...(event.answers ?? [])), at);
         break;
       case "message_edited": {
         const queued = this.queue.find((message) => message.id === event.id);
@@ -154,7 +154,12 @@ export class Turns {
         asked.item.state = "answered";
         this.#touch(asked.turn, asked.item);
         const answers = { question: asked.item.question, device: event.device };
-        this.#take([{ id: `answer ${event.id}`, from: "you", content: [{ type: "text", text: event.answer }], seq, answers }], at);
+        const message: Queued = { id: event.id, from: "you", content: [{ type: "text", text: event.answer }], seq, answers };
+        if (event.queued) {
+          this.#startClock(asked.turn, at);
+          this.queue.push(message);
+          this.asideRev++;
+        } else this.#take([message], at);
         break;
       }
       case "subthread_started": {
@@ -268,7 +273,7 @@ export class Turns {
     this.#goesOn();
     const turn = this.#taking(messages[0]!.seq);
     for (const { id, from, content, seq, answers } of messages) {
-      const message = { key: id, is: "message", from, content: place(content, seq) } as const;
+      const message = { key: answers ? `answer ${id}` : id, is: "message", from, content: place(content, seq) } as const;
       if (!answers) {
         this.#say(message, at, turn);
         continue;
@@ -287,11 +292,12 @@ export class Turns {
     return joins ? last : this.#open(String(seq));
   }
 
-  #unqueue(id: Id): Queued[] {
-    const at = this.queue.findIndex((message) => message.id === id);
-    if (at < 0) return [];
+  #unqueue(...ids: Id[]): Queued[] {
+    const taken = this.queue.filter(({ id }) => ids.includes(id));
+    if (!taken.length) return [];
     this.asideRev++;
-    return this.queue.splice(at, 1);
+    this.queue.splice(0, this.queue.length, ...this.queue.filter((message) => !taken.includes(message)));
+    return taken;
   }
 
   #stopWaiting(is: (wait: Wait) => boolean) {

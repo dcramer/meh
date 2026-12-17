@@ -3,6 +3,7 @@ import { type Send, drawSaid } from "./markdown-view.ts";
 import type { Block, Id } from "./proto.ts";
 import { count } from "./time.ts";
 import type { Queued } from "./turns.ts";
+import { asks } from "./words.ts";
 
 const TRY_AGAIN_MS = 10_000;
 
@@ -112,8 +113,9 @@ class TrayRow {
       send({ call: "removeMessage", message: this.#id });
       this.#waitForLog();
     } }, "Remove");
-    this.#from = el("p", { class: "from", hidden: message.from === "you" }, "From another thread");
-    this.actions = el("div", { class: "tray-actions" }, this.#edit, this.#remove);
+    const { answers } = message;
+    this.#from = el("p", { class: "from", hidden: this.#plain && !answers }, ...(answers ? drawSaid(asks(answers.question), send) : ["From another thread"]));
+    this.actions = el("div", { class: "tray-actions" }, ...(answers ? [] : [this.#edit, this.#remove]));
     this.#line = el("div", { class: "tray-line" }, this.#from, el("div", { class: "tray-words" }, el("p", { class: "tray-said" }, this.#words, this.#with)), this.actions);
     this.el = el("li", {}, this.#line);
   }

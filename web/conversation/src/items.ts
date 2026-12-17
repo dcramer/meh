@@ -118,7 +118,9 @@ export function stretches(turn: Turn): Stretch[] {
     const ends = item.is === "question" ? item : answersOf(item);
     if (ends) end(true, ends);
   }
-  if (items.length || !found.length || answersOf(turn.items.at(-1))) end(turn.state === "done", turn);
+  const last = turn.items.at(-1);
+  const goesOn = answersOf(last) !== null || (last?.is === "question" && last.state === "answered");
+  if (items.length || !found.length || goesOn) end(turn.state === "done", turn);
   return found;
 }
 
