@@ -5281,6 +5281,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "meh-phone"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "meh-client",
+ "meh-link",
+ "meh-proto",
+ "rand 0.10.5",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "meh-proto"
 version = "0.1.0"
 dependencies = [
