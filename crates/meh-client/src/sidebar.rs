@@ -45,7 +45,7 @@ impl State {
             Mark::NeedsYou => Self::NeedsYou,
             Mark::Running => Self::Working,
             Mark::Paused | Mark::Waiting => Self::Later,
-            Mark::Failed | Mark::Done | Mark::Idle if summary.due => Self::Later,
+            Mark::Failed | Mark::Done | Mark::Idle if summary.due => Self::Working,
             Mark::Failed if summary.is_unread() => Self::Failed,
             _ if summary.is_unread() => Self::Unread,
             Mark::Failed | Mark::Done | Mark::Idle => Self::Quiet,
@@ -278,7 +278,7 @@ fn detail(index: &Index, listed: &Listed) -> String {
     if summary.archived.is_some() {
         return "archived".into();
     }
-    if summary.is_busy() && !is_online(index, listed) {
+    if State::of(summary) == State::Working && !is_online(index, listed) {
         return "offline".into();
     }
     if let Some(until) = summary.paused_until_ms {
@@ -1080,7 +1080,7 @@ pub(crate) mod tests {
         let goes_on = |s: &mut Summary| (s.running, s.unread) = (true, Some(1));
         assert_eq!(state(goes_on), State::Working, "there's more to come");
         assert_eq!(state(|s| s.paused_until_ms = Some(1)), State::Later);
-        assert_eq!(state(|s| s.due = true), State::Later);
+        assert_eq!(state(|s| s.due = true), State::Working, "it's starting");
     }
 
     #[test]

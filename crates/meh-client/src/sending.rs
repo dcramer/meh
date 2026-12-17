@@ -199,13 +199,18 @@ pub fn listed(start: &StartThread, worker: DeviceId, now_ms: u64) -> Option<List
     Some(Listed {
         worker,
         project: start.project,
-        summary: Summary { seq: 0, ..summary },
+        summary: Summary {
+            seq: 0,
+            due: true,
+            ..summary
+        },
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sidebar::State;
     use meh_link::shared::Where;
     use meh_proto::{
         event::ModelChoice,
@@ -375,6 +380,7 @@ mod tests {
         let start = start("Fix the race. Then test it.");
         let shown = listed(&start, device(2), 5).unwrap();
         assert_eq!(shown.summary.title, "Fix the race");
+        assert_eq!(State::of(&shown.summary), State::Working);
         let (mut index, mut starting) = (Index::default(), Starting::default());
         starting.add(&mut index, &start, shown.clone());
         assert!(is_starting(&index.threads[&start.id]));
