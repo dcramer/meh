@@ -92,6 +92,9 @@ impl Actor {
         if just_failed || is_used || self.cleaning.is_some() {
             return Ok(Some(Cleanup::Kept));
         }
+        if self.is_dropped() {
+            return Ok(None);
+        }
         let (tree, merged) = (self.local.worktree.clone(), self.is_merged());
         let unsaved = meh_telemetry::blocking(move || worktree::unsaved(&tree)).await??;
         Ok((!nothing_lost(&unsaved, merged)).then_some(Cleanup::Kept))
@@ -129,6 +132,18 @@ impl Actor {
         }
     }
 
+    pub(super) fn drop_folder(&mut self) {
+        if let Some(at_ms) = self.summary.archived_at_ms {
+            self.local.dropped_when_archived_at = Some(at_ms);
+            self.save();
+        }
+    }
+
+    fn is_dropped(&self) -> bool {
+        let archived_at = self.summary.archived_at_ms;
+        archived_at.is_some() && self.local.dropped_when_archived_at == archived_at
+    }
+
     fn is_merged(&self) -> bool {
         let pr = self.summary.pr.as_ref();
         pr.is_some_and(|pr| pr.state == PrState::Merged)
@@ -136,12 +151,15 @@ impl Actor {
 
     async fn remove_folder(&mut self, merged_at: Option<String>) -> Result<Cleanup> {
         let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
-        let merged = self.is_merged();
+        let (merged, dropped) = (self.is_merged(), self.is_dropped());
         meh_telemetry::blocking(move || {
-            if !nothing_lost(&worktree::unsaved(&tree)?, merged) {
+            if dropped {
+                worktree::remove_with_unsaved(&repo, &tree)?;
+            } else if nothing_lost(&worktree::unsaved(&tree)?, merged) {
+                worktree::remove(&repo, &tree)?;
+            } else {
                 return Ok::<_, worktree::GitError>(Cleanup::Kept);
             }
-            worktree::remove(&repo, &tree)?;
             if let Some(commit) = merged_at
                 && let Err(error) = worktree::drop_branch_merged_at(&repo, &tree, &commit)
             {
@@ -220,7 +238,7 @@ impl Actor {
     }
 }
 
-fn nothing_lost(unsaved: &Unsaved, merged: bool) -> bool {
+pub(in crate::worker) fn nothing_lost(unsaved: &Unsaved, merged: bool) -> bool {
     !unsaved.uncommitted && (unsaved.unpushed == 0 || merged)
 }
 

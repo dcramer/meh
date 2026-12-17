@@ -7,11 +7,14 @@ use crate::{
     store::{Local, Store, StoreError},
     worktree::{self, GitError},
 };
-use actor::Actor;
-use meh_link::shared::Setup;
+use actor::{Actor, folder::nothing_lost};
+use meh_link::{api::UnsavedFolder, shared::Setup};
 use meh_proto::{
     content::Block,
-    event::{Archived, CutOff, Event, EventKind, Live, ModelChoice, Sender, Usage, Wait, WaitEnd},
+    event::{
+        Archived, CutOff, Event, EventKind, Live, ModelChoice, PrState, Sender, Usage, Wait,
+        WaitEnd,
+    },
     gist,
     id::{BlobId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
     quota::Reading,
@@ -173,6 +176,7 @@ enum Command {
         merged_at: Option<String>,
         done: oneshot::Sender<Result<Cleanup>>,
     },
+    DropFolder,
     Forget,
     Delete,
     Quit,
@@ -691,6 +695,25 @@ impl Worker {
         };
         self.ask(thread, clean).await?;
         result.await.map_err(|_| WorkerError::Gone)?
+    }
+
+    pub async fn drop_folder(&self, thread: ThreadId) -> Result<()> {
+        self.ask(thread, Command::DropFolder).await
+    }
+
+    pub async fn unsaved_folder(&self, thread: ThreadId) -> Result<Option<UnsavedFolder>> {
+        let (summary, local) = (self.summary(thread)?, self.local(thread)?);
+        if local.removed || summary.archived.is_none() {
+            return Ok(None);
+        }
+        let merged = summary.pr.is_some_and(|pr| pr.state == PrState::Merged);
+        let tree = local.worktree;
+        let unsaved = meh_telemetry::blocking(move || worktree::unsaved(&tree)).await??;
+        Ok((!nothing_lost(&unsaved, merged)).then_some(UnsavedFolder {
+            thread,
+            uncommitted: unsaved.uncommitted,
+            unpushed: if merged { 0 } else { unsaved.unpushed },
+        }))
     }
 
     pub async fn forget_folder(&self, thread: ThreadId) -> Result<()> {

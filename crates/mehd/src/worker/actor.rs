@@ -604,6 +604,7 @@ impl Actor {
                 merged_at,
                 done,
             } => self.clean(cleanup, merged_at, done).await,
+            Command::DropFolder => self.drop_folder(),
             Command::Forget => self.forget_folder().await?,
             Command::Delete | Command::Quit => unreachable!("handled by the loop, which they end"),
         }

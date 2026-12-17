@@ -13,6 +13,7 @@ use crate::adapter::{
 use crate::aside::tests::goes_on_while_locked;
 use crate::spare::Spare;
 use crate::update::hold::{Hold, LASTS};
+use meh_link::api::UnsavedFolder;
 use meh_proto::{
     content::Data,
     event::{BackgroundTask, Step, StepKind, StepStatus, TurnEnd},
@@ -2298,6 +2299,46 @@ async fn an_archived_folder_goes_only_when_nothing_is_lost_and_comes_back() {
     bench.started().await;
     assert!(tree.path.exists(), "a message brings it back");
     assert_eq!(worker.summary(thread).unwrap().archived, None);
+}
+
+#[tokio::test]
+async fn a_folder_with_unsaved_work_goes_once_you_say_so() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let worker = bench.worker.clone();
+    let tree = worker.local(thread).unwrap().worktree;
+    let work = tree.path.join("work.txt");
+    std::fs::write(&work, "unsaved").unwrap();
+    assert_eq!(worker.unsaved_folder(thread).await.unwrap(), None);
+    worker.drop_folder(thread).await.unwrap();
+
+    worker.archive(thread, Archived::ByHand).await.unwrap();
+    let unsaved = worker.unsaved_folder(thread).await.unwrap();
+    assert_eq!(
+        unsaved,
+        Some(UnsavedFolder {
+            thread,
+            uncommitted: true,
+            unpushed: 0
+        })
+    );
+    let clean = || worker.clean(thread, None, None);
+    assert_eq!(clean().await.unwrap(), Cleanup::Kept, "it wasn't archived");
+
+    worker.drop_folder(thread).await.unwrap();
+    worker.restore(thread).await.unwrap();
+    assert!(work.exists(), "there's time to change your mind");
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    worker.archive(thread, Archived::ByHand).await.unwrap();
+    assert_eq!(clean().await.unwrap(), Cleanup::Kept, "that was before");
+
+    worker.drop_folder(thread).await.unwrap();
+    assert_eq!(clean().await.unwrap(), Cleanup::Removed);
+    assert!(!tree.path.exists());
+    assert_eq!(worker.unsaved_folder(thread).await.unwrap(), None);
+    worker.restore(thread).await.unwrap();
+    assert!(tree.path.exists() && !work.exists());
 }
 
 #[tokio::test]

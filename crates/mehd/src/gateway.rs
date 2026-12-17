@@ -1798,6 +1798,7 @@ impl Gateway {
             ThreadCommand::Pin { pinned: true } => "pinned",
             ThreadCommand::Pin { pinned: false } => "unpinned",
             ThreadCommand::Archive => "archived",
+            ThreadCommand::DropFolder => "let go of the folder of",
             ThreadCommand::Restore => "restored",
             ThreadCommand::Keep => "kept",
             ThreadCommand::Delete => "deleted",

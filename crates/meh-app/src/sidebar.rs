@@ -12,11 +12,11 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    compose, connectors,
+    compose, connectors, folders,
     sidebar::{self, Group, Page, Row, Section, State},
     words,
 };
-use meh_link::api::ThreadCommand;
+use meh_link::api::{ThreadCommand, UnsavedFolder};
 use meh_proto::id::{ProjectId, ThreadId};
 
 pub const WIDTH: f32 = 280.;
@@ -728,6 +728,25 @@ impl Shell {
             shell.put_away(thread, ThreadCommand::Archive, window, cx)
         });
         self.confirm(title, stops, "Stop and archive", archive, window, cx);
+    }
+
+    pub fn ask_about_folders(
+        &mut self,
+        unsaved: &[UnsavedFolder],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let index = &self.hub.read(cx).index;
+        let Some(asks) = folders::ask_about(index, unsaved) else {
+            return;
+        };
+        let threads: Vec<_> = unsaved.iter().map(|it| it.thread).collect();
+        let delete = then(move |shell, _, cx| {
+            for thread in &threads {
+                shell.tell(*thread, ThreadCommand::DropFolder, cx);
+            }
+        });
+        self.offer_removal(asks.title, asks.text, asks.button, delete, window, cx);
     }
 }
 

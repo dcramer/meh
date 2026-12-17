@@ -45,6 +45,9 @@ Five minutes after its thread is archived, a folder goes. But only if no work in
   ]}
 />
 
+When you archive a thread whose folder would stay, the app asks whether to delete it all the same. Changes that aren't
+committed are lost then. Commits stay on the branch.
+
 If the cleanup script fails, or takes longer than 5 minutes, the folder stays and the thread says why. meh tries
 again once a day, or as soon as you change the script.
 

@@ -249,6 +249,11 @@ impl Shell {
                             shell.done_unseen(format!("{name} is your gateway now"), cx);
                         }
                     }
+                    HubEvent::Unsaved(unsaved) => {
+                        if shell.is_the_last_used(window, cx) && shell.over.is_none() {
+                            shell.ask_about_folders(unsaved, window, cx);
+                        }
+                    }
                     HubEvent::Open(thread) => {
                         window.activate_window();
                         shell.go(At::Thread(*thread), window, cx);

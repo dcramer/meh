@@ -227,6 +227,7 @@ pub struct Dialog {
 #[derive(Clone, Copy)]
 enum Other {
     Cancel,
+    Keep,
     Page {
         name: &'static str,
         url: &'static str,
@@ -554,6 +555,21 @@ impl Shell {
         self.confirm_with(title, text, commands, button, run, window, cx);
         if let Some(Over::Dialog(dialog)) = &mut self.over {
             dialog.removes = true;
+        }
+    }
+
+    pub fn offer_removal(
+        &mut self,
+        title: impl Into<String>,
+        text: impl Into<String>,
+        button: &str,
+        run: Then,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.confirm_removal(title, text, vec![], button, run, window, cx);
+        if let Some(Over::Dialog(dialog)) = &mut self.over {
+            dialog.other = Other::Keep;
         }
     }
 
@@ -1243,6 +1259,9 @@ impl Shell {
                                 cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)),
                             )
                         }
+                        Other::Keep => ui::button("keep", "Keep", Weight::Plain, cx).on_click(
+                            cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)),
+                        ),
                         Other::Page { name, url } => ui::button("page", name, Weight::Plain, cx)
                             .on_click(cx.listener(move |shell, _, window, cx| {
                                 cx.open_url(url);

@@ -13,7 +13,7 @@ use meh_client::{
     wsl,
 };
 use meh_link::{
-    api::{Listed, News, StartThread, ThreadCommand, Why},
+    api::{Listed, News, PutAway, StartThread, ThreadCommand, UnsavedFolder, Why},
     client::{ClientError, Paired, is_on_a_tailnet},
     keys::DeviceKey,
     pairing::DeviceKind,
@@ -23,6 +23,7 @@ use meh_proto::{
     id::{DeviceId, ThreadId},
     thread::Mark,
 };
+use serde::Deserialize as _;
 use std::{collections::BTreeSet, time::Duration};
 
 const NEWS_FOLLOWS_WITHIN: Duration = Duration::from_secs(5);
@@ -40,6 +41,7 @@ pub enum HubEvent {
     Problem(Problem),
     Open(ThreadId),
     Moved(String),
+    Unsaved(Vec<UnsavedFolder>),
 }
 
 pub struct Problem {
@@ -454,7 +456,12 @@ impl Hub {
         let Some(link) = self.link.clone() else {
             return;
         };
-        self.show_early(link.change(ops.clone()), Change::Settings(ops), cx);
+        self.show_early(
+            link.change(ops.clone()),
+            Change::Settings(ops),
+            |_, _| {},
+            cx,
+        );
     }
 
     pub fn read(&mut self, thread: ThreadId, cx: &mut Context<Self>) -> Option<State> {
@@ -471,7 +478,16 @@ impl Hub {
             return;
         };
         let asked = link.tell_thread(thread, command.clone());
-        self.show_early(asked, Change::Thread { thread, command }, cx);
+        let is_archiving = command == ThreadCommand::Archive;
+        let answered = move |answer: &serde_json::Value, cx: &mut Context<Self>| {
+            if is_archiving
+                && let Ok(PutAway { unsaved }) = PutAway::deserialize(answer)
+                && !unsaved.is_empty()
+            {
+                cx.emit(HubEvent::Unsaved(unsaved));
+            }
+        };
+        self.show_early(asked, Change::Thread { thread, command }, answered, cx);
     }
 
     pub fn try_again(&mut self, change: Change, cx: &mut Context<Self>) {
@@ -485,6 +501,7 @@ impl Hub {
         &mut self,
         asked: Asked<T>,
         change: Change,
+        answered: impl FnOnce(&T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
         let failed = change.didnt_happen(&self.index);
@@ -503,6 +520,9 @@ impl Hub {
             let answer = asked.await;
             if is_reading && answer.is_err() {
                 return;
+            }
+            if let Ok(answer) = &answer {
+                let _ = hub.update(cx, |_, cx| answered(answer, cx));
             }
             if answer.is_ok() && shown.is_some() {
                 cx.background_executor().timer(NEWS_FOLLOWS_WITHIN).await;

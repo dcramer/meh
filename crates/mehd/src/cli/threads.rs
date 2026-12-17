@@ -11,7 +11,7 @@ use crate::{
     problem::{Problem, Result},
     words,
 };
-use meh_link::api::ThreadCommand;
+use meh_link::api::{PutAway, ThreadCommand};
 use meh_proto::{
     content::Block,
     event::{Event, EventKind},
@@ -19,6 +19,7 @@ use meh_proto::{
     thread::{Mark, Summary},
     ui::{Shown, View},
 };
+use serde::Deserialize as _;
 use serde_json::{Value, json};
 
 const PAGE: u64 = 200;
@@ -74,8 +75,13 @@ pub async fn run(what: Option<Thread>, out: Out) -> Result<()> {
             if thread.summary().is_busy() && !confirm(&question, yes)? {
                 return Ok(());
             }
-            reach.tell(thread.id, &ThreadCommand::Archive).await?;
+            let path = format!("/v1/threads/{}", thread.id);
+            let answer: Value = reach.post(&path, &ThreadCommand::Archive).await?;
+            let PutAway { unsaved } = PutAway::deserialize(answer).unwrap_or_default();
             out.say(format!("Archived {name}. A message brings it back."));
+            if !unsaved.is_empty() {
+                out.say("Its folder stays: work in it isn't committed or pushed.");
+            }
             out.data(&json!({"thread": thread.id, "name": name, "archived": true}));
             Ok(())
         }

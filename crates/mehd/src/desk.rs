@@ -35,9 +35,9 @@ use clones::Spot;
 use found_servers::{Found, Places};
 use meh_link::{
     api::{
-        BlobReply, CloneFolders, Commits, FoundRepository, KnownProject, Lent, Order, Report,
-        StartThread, TerminalAction, TerminalChunk, ThreadCommand, UsageReport, UsedTurn, What,
-        Why, WorkerCommand, WorkerInfo,
+        BlobReply, CloneFolders, Commits, FoundRepository, KnownProject, Lent, Order, PutAway,
+        Report, StartThread, TerminalAction, TerminalChunk, ThreadCommand, UsageReport, UsedTurn,
+        What, Why, WorkerCommand, WorkerInfo,
     },
     build::unpack,
     load::{Load, Moment},
@@ -826,7 +826,11 @@ impl Desk {
             ThreadCommand::Pin { pinned } => worker.pin(thread, pinned).await,
             ThreadCommand::Read { upto } => worker.read(thread, upto).await,
             ThreadCommand::Unread => worker.unread(thread).await,
-            ThreadCommand::Archive => self.archive(thread, Archived::ByHand).await,
+            ThreadCommand::Archive => {
+                self.archive(thread, Archived::ByHand).await.map_err(say)?;
+                return Ok(json!(self.put_away(thread).await));
+            }
+            ThreadCommand::DropFolder => worker.drop_folder(thread).await,
             ThreadCommand::Restore => worker.restore(thread).await,
             ThreadCommand::Keep => self.keep(thread),
             ThreadCommand::Delete => match worker.delete(thread).await {
@@ -871,6 +875,20 @@ impl Desk {
             }
         }
         Ok(())
+    }
+
+    async fn put_away(&self, thread: ThreadId) -> PutAway {
+        let mut unsaved = vec![];
+        let family = self.family(thread).unwrap_or_default();
+        for thread in [thread].into_iter().chain(family) {
+            match self.0.worker.unsaved_folder(thread).await {
+                Ok(folder) => unsaved.extend(folder),
+                Err(error) => {
+                    tracing::warn!("exception.message" = %error, "gen_ai.conversation.id" = %thread, "couldn't tell if an archived thread's work is saved");
+                }
+            }
+        }
+        PutAway { unsaved }
     }
 
     pub fn family(&self, thread: ThreadId) -> Result<Vec<ThreadId>, WorkerError> {

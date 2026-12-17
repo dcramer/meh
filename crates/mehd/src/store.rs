@@ -115,6 +115,8 @@ pub struct Local {
     #[serde(default)]
     pub cleanup_failed: Option<(u64, String)>,
     #[serde(default)]
+    pub dropped_when_archived_at: Option<u64>,
+    #[serde(default)]
     pub notes: Vec<String>,
     #[serde(default)]
     pub contexts: BTreeMap<String, String>,

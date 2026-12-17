@@ -306,9 +306,18 @@ pub fn unsaved(tree: &Worktree) -> Result<Unsaved> {
 }
 
 pub fn remove(repo: &Path, tree: &Worktree) -> Result<()> {
+    remove_with(repo, tree, &[])
+}
+
+pub fn remove_with_unsaved(repo: &Path, tree: &Worktree) -> Result<()> {
+    remove_with(repo, tree, &["--force"])
+}
+
+fn remove_with(repo: &Path, tree: &Worktree, flags: &[&str]) -> Result<()> {
     git(&tree.path, ["update-ref", &kept(tree), "HEAD"])?;
-    let args: [&OsStr; 3] = ["worktree".as_ref(), "remove".as_ref(), tree.path.as_ref()];
-    git(repo, args).map(drop)
+    let args = ["worktree", "remove"].iter().chain(flags);
+    let args = args.map(AsRef::<OsStr>::as_ref);
+    git(repo, args.chain([tree.path.as_ref()])).map(drop)
 }
 
 pub fn drop_branch_merged_at(repo: &Path, tree: &Worktree, commit: &str) -> Result<()> {

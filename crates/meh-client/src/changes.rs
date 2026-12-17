@@ -260,6 +260,7 @@ fn means(command: &ThreadCommand, summary: &Summary) -> Option<EventKind> {
             (summary.unread.is_none()).then_some(EventKind::Unread { unread: true })
         }
         ThreadCommand::Archive
+        | ThreadCommand::DropFolder
         | ThreadCommand::Restore
         | ThreadCommand::Keep
         | ThreadCommand::Delete
@@ -291,6 +292,7 @@ impl Change {
         );
         let did = match command {
             ThreadCommand::Archive => format!("archive {it}"),
+            ThreadCommand::DropFolder => format!("delete the folder of {it}"),
             ThreadCommand::Restore => format!("restore {it}"),
             ThreadCommand::Delete => format!("delete {it}"),
             ThreadCommand::Rename { .. } => format!("rename {it}"),

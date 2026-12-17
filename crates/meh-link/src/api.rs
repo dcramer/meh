@@ -207,6 +207,21 @@ pub struct Listed {
     pub summary: Summary,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PutAway {
+    pub unsaved: Vec<UnsavedFolder>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnsavedFolder {
+    pub thread: ThreadId,
+    #[serde(default)]
+    pub uncommitted: bool,
+    #[serde(default)]
+    pub unpushed: u32,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WorkerInfo {
@@ -427,6 +442,7 @@ pub enum ThreadCommand {
     },
     Unread,
     Archive,
+    DropFolder,
     Restore,
     Keep,
     Delete,

@@ -173,7 +173,9 @@ A blob never changes. Agents make them, so never trust one as a page of your own
 | `pin` | `pinned` | |
 | `read` | `upto` | You've read up to that event. What ended after it stays unread |
 | `unread` | | Mark it as unread |
-| `archive`, `restore` | | |
+| `archive` | | Answers with `unsaved`: the threads whose folder stays, since work in it isn't committed or pushed |
+| `drop_folder` | | Delete an archived thread's folder all the same. Its branch stays |
+| `restore` | | |
 | `keep` | | Don't ask about archiving it for a week |
 | `delete` | | For good, with its subthreads. Works while the device is offline |
 | `panels`, `panel` | `panel`, `action` | The side panel's tools |
