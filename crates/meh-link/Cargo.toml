@@ -4,6 +4,7 @@ description = "Keys, pairing and TLS, shared by gateways and everything that con
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 
 [lints]
 workspace = true
@@ -25,7 +26,6 @@ serde_json.workspace = true
 sha2.workspace = true
 spake2.workspace = true
 strum.workspace = true
-subtle.workspace = true
 thiserror.workspace = true
 reqwest.workspace = true
 tokio.workspace = true
