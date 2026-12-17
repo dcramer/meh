@@ -17,6 +17,8 @@ usage() {
                         unless under 30 GB is free
 ./dev look              use a throwaway copy on a hidden display, with pretend agents
 ./dev package [app]     make what people download, in target/packages
+./dev send atlas        build mehd, put it on that device through SSH and start it. If it's new there,
+                        it becomes a gateway. To join yours: ./dev send atlas setup join <address>
 
 The app is windows, linux or mac. Without one it's this computer's: on Linux in WSL,
 that's windows, and it opens on your Windows desktop.
@@ -31,6 +33,7 @@ command=${1:-}
 [ $# = 0 ] || shift
 case "$command" in
   setup) exec scripts/bootstrap.sh "$@" ;;
+  send) exec scripts/send.sh "$@" ;;
   look)
     [ "$(uname -s)" = Linux ] || fail 'this needs Linux, or WSL'
     if [ "${1:-}" = start ]; then

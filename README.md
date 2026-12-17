@@ -100,6 +100,25 @@ public pull requests with `gh`:
 cargo test -p mehd --test all -- --ignored
 ```
 
+### mehd on another device
+
+```
+./dev send atlas
+```
+
+This builds mehd from this checkout, puts it on `atlas` through SSH, and starts it. `atlas` is whatever
+you'd type after `ssh`, and if that asks for a password, it asks once. It needs git there, and the same
+kind of system and processor as here.
+
+Where meh is set up already, that updates it. A new device becomes a gateway and prints the link to paste
+into the app. To have it join yours instead, say so with what you'd type after `meh` there:
+
+```
+./dev send atlas setup join <address> --code <code>
+```
+
+A mehd built here doesn't update itself, so send it again after a change.
+
 ## Releasing
 
 [A workflow](.github/workflows/release.yml) builds everything on GitHub: mehd for Linux and

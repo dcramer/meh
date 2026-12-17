@@ -110,7 +110,7 @@ const quickChecks = () => [
   run('conversation types', ['npm', '--prefix', 'web/conversation', 'run', 'check']),
   run('conversation', ['npm', '--prefix', 'web/conversation', 'test']),
   run('site', ['npm', '--prefix', 'web/site', 'test']),
-  run('scripts', ['node', '--test', ...['licenses/licenses', 'install', 'clean', 'checks', 'warm'].map((name) => `scripts/${name}.test.mjs`), 'agents/claude.test.mjs']),
+  run('scripts', ['node', '--test', ...['licenses/licenses', 'install', 'send', 'clean', 'checks', 'warm'].map((name) => `scripts/${name}.test.mjs`), 'agents/claude.test.mjs']),
   run('licenses', ['node', 'scripts/licenses/licenses.mjs', '--check']),
 ];
 
