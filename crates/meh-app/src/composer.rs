@@ -180,8 +180,10 @@ impl Shell {
         let has_choices = self.has_choice(1, cx);
         let words = match (summary, agent) {
             (None, _) => "What should we work on?".to_owned(),
-            (Some(summary), _) if summary.paused_until_ms.is_some() => {
-                let until = summary.paused_until_ms.unwrap_or_default();
+            (Some(summary), _)
+                if !summary.goes_on_when_told()
+                    && let Some(until) = summary.paused_until_ms =>
+            {
                 format!("Reply, sent at {}", words::clock(until))
             }
             (Some(_), _) if has_choices => "Or answer in your own words".to_owned(),

@@ -184,7 +184,7 @@ test("an answered question folds to what was chosen, where and when", () => {
 test("a pause says whose limit, and whether it picks up by itself", () => {
   const pause = { window: "5-hour", until: at(14, 30), auto: true, resumed: null, over: false, at: at(13, 38) };
   assert.equal(paused(pause, "Work Claude", today), "Work Claude hit its 5-hour limit, so the thread paused at 13:38. It picks up by itself at 14:30.");
-  assert.equal(paused({ ...pause, auto: false }, "Work Claude", today), "Work Claude hit its 5-hour limit, so the thread paused at 13:38. It won't pick up by itself.");
+  assert.equal(paused({ ...pause, auto: false }, "Work Claude", today), "Work Claude hit its 5-hour limit, so the thread paused at 13:38. It won't pick up until you send something.");
 });
 
 test("a dead sign-in says what to do, and later that it's over", () => {

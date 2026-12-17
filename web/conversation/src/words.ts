@@ -269,7 +269,7 @@ export function paused(pause: Omit<ItemOf<"pause">, "is" | "key" | "rev">, profi
   const limit = pause.window ? `its ${pause.window} limit` : "its limit";
   const what = `${profile} hit ${limit}, so the thread paused at ${clockOn(pause.at, now)}.`;
   if (pause.resumed !== null) return `${what} It picked up again at ${clockOn(pause.resumed, now)}.`;
-  if (!pause.auto) return `${what} It won't pick up by itself.`;
+  if (!pause.auto) return `${what} It won't pick up until you send something.`;
   return `${what} It picks up by itself at ${clockOn(pause.until, now)}.`;
 }
 

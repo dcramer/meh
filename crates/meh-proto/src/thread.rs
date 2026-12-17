@@ -226,6 +226,10 @@ impl Summary {
         Ok(())
     }
 
+    pub fn goes_on_when_told(&self) -> bool {
+        self.paused_until_ms.is_some() && !self.auto_resume
+    }
+
     pub fn mark(&self) -> Mark {
         if self.question.is_some() || self.sign_in.is_some() {
             return Mark::NeedsYou;

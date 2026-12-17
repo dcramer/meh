@@ -912,9 +912,10 @@ impl Actor {
                     return Err(WorkerError::Empty);
                 }
                 self.traced.asked_by(traceparent);
-                if device.is_some() && self.summary.sign_in.is_some() {
+                let needs_sign_in = self.summary.sign_in.is_some();
+                if device.is_some() && (needs_sign_in || self.summary.goes_on_when_told()) {
                     self.log(EventKind::Resumed)?;
-                    self.tries_again = true;
+                    self.tries_again |= needs_sign_in;
                 }
                 let id = MessageId::made_at(now_ms());
                 let queued = self.summary.running
@@ -2968,6 +2969,12 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(400)).await;
         assert_eq!(bench.worker.summary(thread).unwrap().mark(), Mark::Paused);
         assert_eq!(bench.fake.heard(), ["send one"]);
+
+        bench.tell(thread, "news").await;
+        assert_eq!(bench.fake.heard(), ["send one"], "only a person starts it");
+        bench.say_as_a_person(thread, "go on").await;
+        bench.started().await;
+        assert_eq!(bench.fake.heard()[1], "send news+go on");
     }
 
     #[tokio::test]
