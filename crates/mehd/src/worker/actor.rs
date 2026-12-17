@@ -16,6 +16,7 @@ use meh_proto::{
     event::{Event, EventKind, StepStatus, TurnEnd, Usage, WaitEnd},
     id::{MessageId, QuestionId, ThreadId},
     thread::Summary,
+    words,
 };
 use std::{
     collections::{BTreeSet, VecDeque},
@@ -31,6 +32,7 @@ use tokio::sync::{OwnedSemaphorePermit, mpsc};
 use tracing::Instrument;
 
 pub(super) const MOST_WAKES: u32 = 3;
+const CLOSES_WITHIN: Duration = Duration::from_secs(10);
 pub(super) const WRITE_AGAIN: Duration = Duration::from_secs(5);
 pub(super) const NOBODY_ASKED: &str = "The person didn't ask for this turn. If there's nothing in it for them, \
      end with only \"Nothing for you.\"";
@@ -112,7 +114,7 @@ impl Shared {
                 usage: Usage::default(),
             });
         }
-        actor.forget_background();
+        actor.cut_off_background("Something went wrong in meh while this ran in the background");
         if !goes_on {
             let text = "Something in this thread keeps going wrong in meh, so it's stopped until \
                         meh restarts.";
@@ -382,6 +384,9 @@ impl Actor {
                 self.hold(queued.as_ref());
                 self.stop(TurnEnd::Interrupted).await;
             }
+            Command::Interrupt if !self.summary.running && self.summary.is_busy() => {
+                self.stop_background().await;
+            }
             Command::Interrupt => {
                 self.write_rest()?;
                 let Some((agent, _)) = self.agent.as_ref().filter(|_| self.summary.running) else {
@@ -485,6 +490,16 @@ impl Actor {
                 let end = WaitEnd::Cancelled;
                 self.log(EventKind::WaitOver { id, end, note })?;
             }
+            Command::StopTask(id) => {
+                let found = self.summary.background.iter().find(|task| task.id == id);
+                let subject = found.map(|task| task.subject.clone());
+                let (Some(subject), Some((agent, _))) = (subject, self.agent.as_ref()) else {
+                    return Err(WorkerError::NotRunning);
+                };
+                agent.stop_task(&id).await.map_err(WorkerError::Agent)?;
+                let text = format!("Stopped this in the background: {subject}.");
+                self.record(EventKind::Note { text });
+            }
             Command::DontResume => {
                 let Some(until_ms) = self.summary.paused_until_ms else {
                     return Err(WorkerError::NotRunning);
@@ -564,14 +579,24 @@ impl Actor {
         self.setup = None;
         self.native = None;
         (self.slot, self.waiting) = (None, None);
+        self.forget_background();
         if self.summary.running {
             self.record(EventKind::TurnFinished {
                 end,
                 usage: Usage::default(),
             });
         }
-        self.forget_background();
         processes::stop_soon(self.thread).await;
+    }
+
+    async fn stop_background(&mut self) {
+        if let Some((agent, _)) = self.agent.take() {
+            let stopped = tokio::time::timeout(CLOSES_WITHIN, agent.close()).await;
+            if !matches!(stopped, Ok(Ok(()))) {
+                tracing::warn!("gen_ai.conversation.id" = %self.thread, "an agent didn't close");
+            }
+        }
+        self.cut_off_background("Stopped this in the background");
     }
 
     async fn delete(&mut self) -> Result<()> {
@@ -909,6 +934,16 @@ impl Actor {
         }
     }
 
+    pub(super) fn cut_off_background(&mut self, why: &str) {
+        let tasks = self.summary.background.iter();
+        let what: Vec<_> = tasks.map(|task| task.subject.clone()).collect();
+        self.forget_background();
+        if !what.is_empty() {
+            let text = format!("{why}: {}.", words::all(&what));
+            self.record(EventKind::Note { text });
+        }
+    }
+
     pub(super) fn record(&mut self, kind: EventKind) {
         let (thread, at_ms) = (self.thread, now_ms());
         let written = self
@@ -990,7 +1025,7 @@ impl Actor {
             None => {
                 self.agent = None;
                 self.native = None;
-                self.forget_background();
+                self.cut_off_background("The agent stopped while this ran in the background");
                 if self.summary.running {
                     self.traced.span().in_scope(|| {
                         tracing::error!(

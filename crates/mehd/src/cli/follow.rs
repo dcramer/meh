@@ -101,7 +101,7 @@ async fn follow(
 }
 
 fn is_over(summary: &Summary) -> bool {
-    let goes_on = summary.running
+    let goes_on = summary.is_busy()
         || summary.due
         || !summary.waits.is_empty()
         || (summary.paused_until_ms.is_some() && summary.auto_resume);

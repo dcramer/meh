@@ -102,6 +102,14 @@ impl Agent for Started {
         self.agent.interrupt()
     }
 
+    fn close(&self) -> Reply<'_, ()> {
+        self.agent.close()
+    }
+
+    fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()> {
+        self.agent.stop_task(task)
+    }
+
     fn answer(&self, question: QuestionId, answer: &str) -> Result<(), String> {
         self.agent.answer(question, answer)
     }

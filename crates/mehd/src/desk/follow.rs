@@ -14,6 +14,20 @@ use tokio::sync::broadcast::error::RecvError;
 
 const TITLE_TRIES: usize = 3;
 
+fn end_of(kind: EventKind, summary: &Summary) -> Option<TurnEnd> {
+    match kind {
+        EventKind::TurnFinished { end, .. } => Some(end),
+        EventKind::Background { .. } if !summary.is_busy() && !summary.failed => {
+            Some(TurnEnd::Finished)
+        }
+        _ => None,
+    }
+}
+
+fn has_a_result(summary: &Summary) -> bool {
+    summary.question.is_none() && (summary.failed || !summary.is_busy())
+}
+
 impl Desk {
     pub async fn follow(self) {
         let mut updates = self.worker().updates();
@@ -25,10 +39,10 @@ impl Desk {
                     summary,
                     ..
                 }) => {
-                    let EventKind::TurnFinished { end, .. } = event.kind else {
+                    let Some(end) = end_of(event.kind, &summary) else {
                         continue;
                     };
-                    if let Some(parent) = summary.parent.filter(|_| summary.question.is_none()) {
+                    if let Some(parent) = summary.parent.filter(|_| has_a_result(&summary)) {
                         let told = self.tell_parent(parent, thread, &summary.title, &end).await;
                         log_error("couldn't tell a thread its subthread finished", told);
                     }
@@ -171,6 +185,80 @@ fn first_line(said: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_proto::{
+        event::{BackgroundTask, ModelChoice, Usage},
+        id::ProfileId,
+    };
+
+    #[test]
+    fn a_parent_hears_of_a_result_only_once_nothing_runs_in_the_background() {
+        let event = |seq, kind| Event {
+            seq,
+            at_ms: seq,
+            kind,
+        };
+        let created = EventKind::Created {
+            title: "Child".into(),
+            profile: ProfileId::made_at(1),
+            choice: ModelChoice {
+                model: "m".into(),
+                effort: None,
+            },
+            parent: Some(ThreadId::made_at(1)),
+        };
+        let told = |kinds: &[EventKind]| {
+            let mut summary = Summary::start(&event(1, created.clone())).unwrap();
+            let mut told = vec![];
+            for (seq, kind) in (2..).zip(kinds) {
+                summary.apply(&event(seq, kind.clone())).unwrap();
+                let end = end_of(kind.clone(), &summary);
+                told.push(end.is_some() && has_a_result(&summary));
+            }
+            told
+        };
+        let runs = |subjects: &[&str]| EventKind::Background {
+            tasks: subjects
+                .iter()
+                .map(|subject| BackgroundTask {
+                    id: (*subject).into(),
+                    subject: (*subject).into(),
+                    since_ms: None,
+                })
+                .collect(),
+        };
+        let finished = |end| EventKind::TurnFinished {
+            end,
+            usage: Usage::default(),
+        };
+        let (start, done) = (EventKind::TurnStarted, finished(TurnEnd::Finished));
+        let failed = finished(TurnEnd::Failed {
+            error: "Overloaded".into(),
+        });
+        let (tests, nothing) = (runs(&["Run the tests"]), runs(&[]));
+        assert_eq!(told(&[start.clone(), done.clone()]), [false, true]);
+        assert_eq!(
+            told(&[
+                start.clone(),
+                tests.clone(),
+                done.clone(),
+                start.clone(),
+                nothing.clone(),
+                done.clone()
+            ]),
+            [false, false, false, false, false, true],
+            "Claude goes on when they end"
+        );
+        assert_eq!(
+            told(&[start.clone(), tests.clone(), done, nothing.clone()]),
+            [false, false, false, true],
+            "it had nothing to add"
+        );
+        assert_eq!(
+            told(&[start, tests, failed, nothing]),
+            [false, false, true, false],
+            "a failure can't wait"
+        );
+    }
 
     #[test]
     fn only_a_title_becomes_the_title() {

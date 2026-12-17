@@ -1,6 +1,7 @@
 pub mod acp;
 pub mod acp_session;
 pub mod agents;
+mod background;
 pub mod claude;
 pub mod claude_session;
 pub mod codex;
@@ -65,6 +66,8 @@ pub trait Agent: Send + Sync {
     fn send<'a>(&'a mut self, content: &'a [Block], choice: &'a ModelChoice) -> Reply<'a, ()>;
     fn steer<'a>(&'a self, content: &'a [Block]) -> Reply<'a, ()>;
     fn interrupt(&self) -> Reply<'_, ()>;
+    fn close(&self) -> Reply<'_, ()>;
+    fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()>;
     fn answer(&self, question: QuestionId, answer: &str) -> Result<(), String>;
     fn can_run(&self, _model: &str) -> bool {
         true
@@ -72,6 +75,10 @@ pub trait Agent: Send + Sync {
     fn is_signed_in(&self) -> bool {
         true
     }
+}
+
+fn runs_nothing_in_the_background<'a>() -> Reply<'a, ()> {
+    Box::pin(async { Err("this agent runs nothing in the background".to_owned()) })
 }
 
 pub struct NotSignedIn;
@@ -100,6 +107,12 @@ impl Agent for NotSignedIn {
         Box::pin(async { Self::refuse() })
     }
     fn interrupt(&self) -> Reply<'_, ()> {
+        Box::pin(async { Self::refuse() })
+    }
+    fn close(&self) -> Reply<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
         Box::pin(async { Self::refuse() })
     }
     fn answer(&self, _: QuestionId, _: &str) -> Result<(), String> {

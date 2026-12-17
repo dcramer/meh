@@ -81,11 +81,13 @@ const ICONS = {
   left: ["M14.5 6L8.5 12l6 6", 2.2],
   right: ["M9.5 6l6 6-6 6", 2.2],
   pending: ["M12 18.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13z", 2],
+  background: ["M3 12h4l3-8 4 16 3-8h4", 2],
   doing: ["M12 18.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z", 2],
 } as const;
 
 const LABELS: Partial<Record<IconName | "running", string>> = {
   running: "Running",
+  background: "In the background",
   failed: "Failed",
   paused: "Paused",
   pending: "Not started",

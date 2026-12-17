@@ -230,7 +230,7 @@ const methods = {
     threads.set(params.thread, session);
     try {
       const account = keepsToOneAccount(params) ? await session.claude.accountInfo() : null;
-      pump(params.thread, session);
+      session.over = pump(params.thread, session);
       return { account };
     } catch (cause) {
       threads.delete(params.thread);
@@ -269,10 +269,16 @@ const methods = {
     return {};
   },
 
+  async stop_task({ thread, task }) {
+    await find(thread).claude.stopTask(task);
+    return {};
+  },
+
   async stop({ thread }) {
     const session = find(thread);
     session.inbox.close();
     session.claude.close();
+    await session.over;
     return {};
   },
 

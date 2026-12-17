@@ -199,7 +199,7 @@ impl Desk {
     pub fn is_working(&self, harness: Harness) -> bool {
         let all = self.0.worker.all().unwrap_or_default();
         all.values().any(|(_, summary)| {
-            summary.running && self.0.launcher.harness(summary.profile) == Some(harness)
+            summary.is_busy() && self.0.launcher.harness(summary.profile) == Some(harness)
         })
     }
 

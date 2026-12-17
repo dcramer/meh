@@ -186,12 +186,16 @@ impl Gallery {
             let mark = ui::mark(mark, SharedString::from(format!("still-{name}")), &look);
             row().gap(px(7.)).child(mark).child(ui::quiet(name, cx))
         });
-        let live = ui::live_mark(mark, "live", &self.news, &look, cx);
+        let in_background = row()
+            .gap(px(7.))
+            .child(ui::background_mark(&look))
+            .child(ui::quiet("In the background", cx));
+        let live = ui::live_mark(mark, false, "live", &self.news, &look, cx);
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(row().gap(px(18.)).children(all))
+            .child(row().gap(px(18.)).children(all).child(in_background))
             .child(
                 row()
                     .child(self.button(

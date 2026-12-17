@@ -516,7 +516,7 @@ fn owner(
                     "linked": desk.is_linked(),
                     "agents": desk.info(),
                     "running": desk.worker().all().map_err(|error| error.to_string())?
-                        .values().filter(|(_, summary)| summary.running).count(),
+                        .values().filter(|(_, summary)| summary.is_busy()).count(),
                 })),
                 "accounts" => Ok(json!(desk.look_for_accounts().await)),
                 "token" => {

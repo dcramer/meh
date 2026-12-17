@@ -174,6 +174,6 @@ impl Desk {
             .unwrap_or_default();
         family(&all, thread)
             .iter()
-            .any(|id| all[id].summary.running)
+            .any(|id| all[id].summary.is_busy())
     }
 }

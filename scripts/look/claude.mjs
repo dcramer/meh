@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -21,6 +21,7 @@ const request = (method, params) =>
 const folders = new Map();
 const heard = new Map();
 const stopped = new Set();
+const left = new Map();
 let made = 0;
 let turns = 0;
 
@@ -48,12 +49,12 @@ async function turn(thread, words) {
     await step('TodoWrite', { todos }, 'ok', 10);
   };
   const tool = (name, args) => request('tool', { thread, name, arguments: args }).catch(console.error);
-  const step = async (name, input, content, ms) => {
+  const step = async (name, input, content, ms, detail = {}) => {
     const id = `toolu_${++made}`;
     message({ type: 'assistant', message: { id: `msg_${made}`, content: [{ type: 'tool_use', id, name, input }] } });
     await wait(ms);
     const result = { type: 'tool_result', tool_use_id: id, content };
-    message({ type: 'user', message: { role: 'user', content: [result] }, tool_use_result: {} });
+    message({ type: 'user', message: { role: 'user', content: [result] }, tool_use_result: detail });
     await request('steer', { thread, when: 'after', tool: name, input }).catch(console.error);
     for (const _ of heard.get(thread) ?? []) await say('Noted. I\'ll keep that in mind.');
     heard.delete(thread);
@@ -102,6 +103,29 @@ async function turn(thread, words) {
     if (what === 'wait') {
       await tool('wait', { for: 'time', minutes: /\bshort\b/i.test(words) ? 0.1 : 40 });
       await say("I'll carry on when it's over.");
+      return end();
+    }
+    if (what === 'background') {
+      const output = join(homedir(), `${thread}.output`);
+      writeFileSync(output, '');
+      const detail = { backgroundTaskId: 'b1', backgroundOutputPath: output };
+      await step('Bash', { command: 'python3 -m unittest --verbose', run_in_background: true }, 'Command running in background with ID: b1.', 100, detail);
+      let tested = 0;
+      const tests = setInterval(() => appendFileSync(output, `test_adds_${++tested} (test_calc.Add) ... ok\n`), 1500);
+      const runs = (...tasks) => message({ type: 'system', subtype: 'background_tasks_changed', tasks });
+      runs({ task_id: 'b1', task_type: 'local_bash', description: 'Run the whole test suite' });
+      const goesOn = async () => {
+        left.get(thread)?.forget();
+        runs();
+        message({ type: 'system', subtype: 'status', status: 'requesting' });
+        await think(4000);
+        await say('All the tests pass.');
+        end({ origin: { kind: 'task-notification' } });
+      };
+      const timer = setTimeout(goesOn, /\bshort\b/i.test(words) ? 6000 : 600_000);
+      const forget = () => [clearTimeout(timer), clearInterval(tests), left.delete(thread)];
+      left.set(thread, { forget, stopped: () => [forget(), runs()] });
+      await say("The tests are running. I'll carry on when they finish.");
       return end();
     }
     if (what === 'reply') {
@@ -183,7 +207,14 @@ const methods = {
     stopped.add(thread);
     return {};
   },
-  stop: () => ({}),
+  stop({ thread }) {
+    left.get(thread)?.forget();
+    return {};
+  },
+  stop_task({ thread }) {
+    left.get(thread)?.stopped();
+    return {};
+  },
   ask: ({ prompt }) => title(prompt),
   inspect: () => ({
     account: existsSync(join(homedir(), '.claude/.credentials.json')) ? { email: 'you@example.com', subscriptionType: 'max' } : {},

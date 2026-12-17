@@ -371,6 +371,9 @@ pub enum ThreadCommand {
     CancelWait {
         wait: WaitId,
     },
+    StopTask {
+        task: String,
+    },
     Interrupt,
     Answer {
         question: QuestionId,
