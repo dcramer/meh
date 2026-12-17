@@ -1142,7 +1142,7 @@ impl Shell {
         let waits = waits.map(|(state, words)| {
             ui::button("waiting", words, Weight::Quiet, cx)
                 .flex_row_reverse()
-                .child(ui::mark(state, &look))
+                .child(ui::mark(state, &look, cx))
                 .on_click(cx.listener(|shell, _, window, cx| shell.next_waiting(window, cx)))
         });
         let left = if hidden { px(10.) } else { px(20.) };

@@ -863,7 +863,7 @@ impl Shell {
                 line.harness
                     .map(|harness| ui::agent(harness, &look).into_any_element())
             })
-            .or_else(|| line.mark.map(|mark| ui::mark(mark, &look)));
+            .or_else(|| line.mark.map(|mark| ui::mark(mark, &look, cx)));
         let lead = lead.map(|lead| {
             div()
                 .flex()
