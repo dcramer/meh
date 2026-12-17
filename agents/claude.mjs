@@ -46,8 +46,8 @@ class Inbox {
   }
 }
 
-function mehTools(thread, tools) {
-  const server = new Server({ name: 'meh', version: '1' }, { capabilities: { tools: {} } });
+function mehTools({ thread, tools, instructions }) {
+  const server = new Server({ name: 'meh', version: '1' }, { capabilities: { tools: {} }, instructions });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     try {
@@ -65,22 +65,14 @@ function servers({ claude, program, servers, env }) {
   return Object.fromEntries((servers ?? []).map(one));
 }
 
-function steering(thread) {
-  const ask = async (input) => {
-    const advice = await request('steer', {
-      thread,
-      tool: input.tool_name,
-      input: input.tool_input,
-      helper: Boolean(input.agent_id),
-    }).catch(() => null);
-    if (!advice?.note) return {};
-    return {
-      hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: advice.note },
-    };
+function saysWhenAToolIsDone(thread) {
+  const say = async (input) => {
+    if (!input.agent_id) await request('tool_done', { thread }).catch(() => null);
+    return {};
   };
   return {
-    PostToolUse: [{ hooks: [ask] }],
-    PostToolUseFailure: [{ hooks: [ask] }],
+    PostToolUse: [{ hooks: [say] }],
+    PostToolUseFailure: [{ hooks: [say] }],
   };
 }
 
@@ -99,10 +91,6 @@ function environment({ claude, config_dir, as_it_is, api_key, env }) {
   }
   if (api_key) {
     result.ANTHROPIC_API_KEY = api_key;
-  } else if (!as_it_is) {
-    result.CLAUDE_CODE_ARTIFACT = '1';
-    result.CLAUDE_CODE_ARTIFACT_AUTO_OPEN = '0';
-    result.CLAUDE_CODE_ARTIFACT_COMMENTS_AUTOREACT = '0';
   }
   if (config_dir) result.CLAUDE_CONFIG_DIR = config_dir;
   result.MCP_TIMEOUT ??= '120000';
@@ -139,10 +127,42 @@ function paying(params) {
   return { settings: { apiKeyHelper: '', env }, settingsDelivery };
 }
 
+const MAY_SET = new Set([
+  'allowDangerouslySkipPermissions',
+  'cwd',
+  'disallowedTools',
+  'effort',
+  'env',
+  'hooks',
+  'includePartialMessages',
+  'maxTurns',
+  'mcpServers',
+  'mcpServersDelivery',
+  'model',
+  'pathToClaudeCodeExecutable',
+  'permissionMode',
+  'persistSession',
+  'resume',
+  'sessionId',
+  'settingSources',
+  'settings',
+  'settingsDelivery',
+  'stderr',
+  'strictMcpConfig',
+  'title',
+]);
+const ITS_OWN_PROMPT = { type: 'preset', preset: 'claude_code' };
+
+function claudeCode({ prompt, options }) {
+  const unlisted = Object.keys(options).filter((name) => !MAY_SET.has(name));
+  if (unlisted.length) throw new Error(`meh may not set ${unlisted} in Claude Code. docs/terms.md says why`);
+  return query({ prompt, options: { ...options, systemPrompt: ITS_OWN_PROMPT } });
+}
+
 function open(params) {
   const { env, ...account } = paying(params);
   const inbox = new Inbox();
-  const claude = query({
+  const claude = claudeCode({
     prompt: inbox,
     options: {
       pathToClaudeCodeExecutable: params.claude.path,
@@ -156,19 +176,14 @@ function open(params) {
       sessionId: params.session ?? undefined,
       settingSources: ['user', 'project', 'local'],
       strictMcpConfig: true,
-      systemPrompt: {
-        type: 'preset',
-        preset: 'claude_code',
-        append: params.instructions ?? undefined,
-      },
       permissionMode: 'bypassPermissions',
       allowDangerouslySkipPermissions: true,
       disallowedTools: ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'EnterWorktree'],
       includePartialMessages: true,
       mcpServers: params.tools
-        ? { ...servers(params), meh: mehTools(params.thread, params.tools) }
+        ? { ...servers(params), meh: mehTools(params) }
         : {},
-      hooks: params.tools ? steering(params.thread) : {},
+      hooks: params.tools ? saysWhenAToolIsDone(params.thread) : {},
       stderr: (text) => process.stderr.write(text),
     },
   });
@@ -271,23 +286,23 @@ const methods = {
     return {};
   },
 
-  async ask({ system, prompt, ...sign_in }) {
+  async ask({ prompt, ...sign_in }) {
     const { env, settings, settingsDelivery } = paying(sign_in);
     const quiet = sign_in.as_it_is ? { disableAllHooks: true } : {};
-    const claude = query({
+    const claude = claudeCode({
       prompt,
       options: {
         pathToClaudeCodeExecutable: sign_in.claude.path,
         env: { ...environment(sign_in), ...env },
         model: 'haiku',
-        systemPrompt: system,
-        tools: [],
+        permissionMode: 'dontAsk',
         mcpServers: {},
         settingSources: sign_in.as_it_is ? ['user'] : [],
         settings: { ...quiet, ...settings },
         settingsDelivery,
         strictMcpConfig: true,
         maxTurns: 1,
+        title: 'meh',
         persistSession: false,
         stderr: (text) => process.stderr.write(text),
       },

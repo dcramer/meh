@@ -1588,8 +1588,8 @@ with numbers of their own.
 - The audit log (T12) leaves out requests that only look, and shows a stretch of typing as one line.
 - A computer or app that was removed gets a new identity when it joins again, because removal is
   final (GW12).
-- Claude threads on a subscription can open and publish claude.ai artifacts. Claude Code leaves
-  that off when another program runs it, and doesn't offer it with an API key.
+- Claude threads can't open or publish claude.ai artifacts. Claude Code leaves that off when another program runs
+  it, and the switch that turns it on isn't documented.
 - mehd refuses to run as root.
 
 ## Sources

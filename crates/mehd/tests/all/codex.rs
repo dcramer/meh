@@ -23,6 +23,7 @@ use mehd::{
     door::Door,
     install::Installer,
     store::Store,
+    tools::definitions::INSTRUCTIONS,
     worker::{NewThread, Update, Worker},
 };
 use serde_json::{Value, json};
@@ -97,7 +98,7 @@ fn call(namespace: Option<&str>, name: &str, arguments: &Value) -> Value {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs `npm ci` in agents/"]
-async fn codex_uses_mehs_tools_and_heeds_its_hooks() {
+async fn codex_uses_mehs_tools_and_runs_its_hook() {
     try_with(false).await;
 }
 
@@ -182,11 +183,15 @@ async fn try_with(plan: bool) {
         ..SignIn::default()
     };
     agents.set_profile(profile, Harness::Codex, sign_in);
-    let worker = Worker::start(Store::open(&dir.join("threads.db")).unwrap(), agents).unwrap();
+    let worker = Worker::start(
+        Store::open(&dir.join("threads.db")).unwrap(),
+        agents.clone(),
+    )
+    .unwrap();
 
     let shell = |command: &str| call(None, "exec_command", &json!({"cmd": command}));
     *model.script.lock().unwrap() = VecDeque::from([
-        shell("echo port $PORT; meh notify 'from the shell'"),
+        shell("echo port $PORT"),
         shell("git status --short"),
         call(
             Some("mcp__meh"),
@@ -258,10 +263,8 @@ async fn try_with(plan: bool) {
         last.contains(&format!("port {port}")),
         "the thread's port reached its commands"
     );
-    assert!(
-        last.contains("Remember to run the checks."),
-        "the note followed the result"
-    );
+    let done = calls.iter().filter(|(_, name, _)| name == "tool_done");
+    assert_eq!(done.count(), 3, "the hook says when a tool is done");
     assert!(
         last.contains("Noted for the person."),
         "the tool's answer came back"
@@ -279,15 +282,8 @@ async fn try_with(plan: bool) {
         );
     }
     assert!(!account.join("auth.json").exists(), "Codex kept the key");
-    let notes: Vec<_> = calls
-        .iter()
-        .filter(|(_, name, _)| name == "notify")
-        .collect();
-    assert_eq!(
-        notes.len(),
-        2,
-        "one from the shell, one over MCP: {calls:?}"
-    );
+    let notes = calls.iter().filter(|(_, name, _)| name == "notify");
+    assert_eq!(notes.count(), 1, "{calls:?}");
     assert!(calls.iter().all(|(by, ..)| *by == thread));
     let log = worker.after(thread, 0, 100).unwrap();
     let steps = log.iter().filter_map(|event| match &event.kind {
@@ -295,16 +291,28 @@ async fn try_with(plan: bool) {
         _ => None,
     });
     let ended: BTreeMap<_, _> = steps.collect();
-    let ran = [
-        "echo port $PORT; meh notify 'from the shell'",
-        "git status --short",
-    ];
+    let ran = ["echo port $PORT", "git status --short"];
     assert_eq!(
         ended,
         ran.map(|command| (command.to_owned(), StepStatus::Done))
             .into(),
         "meh's own tools show themselves"
     );
+    let catalogue = model.models.lock().unwrap().clone();
+    let first_asked = asked[0].clone();
+    for asked in &asked {
+        assert_eq!(asked["tools"], first_asked["tools"], "the cache stays good");
+        assert_left_alone(asked, &catalogue);
+        assert!(tools(asked).to_string().contains(&told()));
+    }
+    model.asked.lock().unwrap().clear();
+    agents
+        .title(profile, "<asked>\nGo\n</asked>")
+        .await
+        .unwrap();
+    for asked in &*model.asked.lock().unwrap() {
+        assert_left_alone(asked, &catalogue);
+    }
     worker.delete(thread).await.unwrap();
     let mut kinds = BTreeMap::new();
     for about in model.models.lock().unwrap()["models"].as_array().unwrap() {
@@ -386,6 +394,33 @@ async fn try_with(plan: bool) {
         worker.delete(thread).await.unwrap();
     }
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn told() -> String {
+    let told = json!(INSTRUCTIONS).to_string();
+    told.trim_matches('"').to_owned()
+}
+
+fn tools(asked: &Value) -> Value {
+    let input = asked["input"].as_array().unwrap().iter();
+    let later = input.filter(|item| item["type"] == "additional_tools");
+    later
+        .chain([asked])
+        .map(|from| from["tools"].clone())
+        .collect()
+}
+
+fn assert_left_alone(asked: &Value, catalogue: &Value) {
+    let input = asked["input"].as_array().unwrap().iter();
+    let said: Vec<_> = input
+        .filter(|item| item["type"] != "additional_tools")
+        .collect();
+    assert!(!json!(said).to_string().contains(&told()), "{said:#?}");
+    let mut listed = catalogue["models"].as_array().unwrap().iter();
+    if let Some(about) = listed.find(|about| about["slug"] == asked["model"]) {
+        let first = &said[0]["content"][0]["text"];
+        assert_eq!(*first, about["base_instructions"], "{}", asked["model"]);
+    }
 }
 
 fn assert_allowed(asked: &[Value]) {

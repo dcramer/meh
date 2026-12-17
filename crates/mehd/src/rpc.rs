@@ -1,3 +1,4 @@
+use crate::adapter::terms::{self, Rules};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -39,12 +40,14 @@ fn plain(line: &str) -> String {
     text.trim_end().to_owned()
 }
 
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]
 pub enum RpcError {
     #[error("the agent stopped")]
     Closed,
     #[error("{1}")]
     Refused(i64, String),
+    #[error("meh may not send an agent {0}. docs/terms.md says why")]
+    Unlisted(String),
 }
 
 #[derive(Debug, PartialEq)]
@@ -77,11 +80,13 @@ pub struct Peer {
     out: mpsc::UnboundedSender<Value>,
     calls: Arc<Mutex<Calls>>,
     news: Arc<AtomicBool>,
+    rules: Option<Rules>,
 }
 
 pub fn connect(
     reader: impl AsyncRead + Unpin + Send + 'static,
     mut writer: impl AsyncWrite + Unpin + Send + 'static,
+    rules: Option<Rules>,
 ) -> (Peer, mpsc::UnboundedReceiver<Incoming>) {
     let (out, mut outbox) = mpsc::unbounded_channel::<Value>();
     let (inbox, incoming) = mpsc::unbounded_channel();
@@ -113,6 +118,7 @@ pub fn connect(
             out,
             calls,
             news: Arc::default(),
+            rules,
         },
         incoming,
     )
@@ -162,6 +168,7 @@ impl Peer {
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, RpcError> {
         let (reply, wait) = oneshot::channel();
         let id = {
+            self.check(method, &params)?;
             let mut calls = self.calls.lock().unwrap();
             if calls.closed {
                 return Err(RpcError::Closed);
@@ -176,6 +183,7 @@ impl Peer {
     }
 
     pub fn request_in_order(&self, method: &str, params: Value) -> Result<u64, RpcError> {
+        self.check(method, &params)?;
         let mut calls = self.calls.lock().unwrap();
         if calls.closed {
             return Err(RpcError::Closed);
@@ -188,7 +196,15 @@ impl Peer {
     }
 
     pub fn notify(&self, method: &str, params: Value) -> Result<(), RpcError> {
+        self.check(method, &params)?;
         self.send(call(json!({"method": method}), params))
+    }
+
+    fn check(&self, method: &str, params: &Value) -> Result<(), RpcError> {
+        let found = self
+            .rules
+            .and_then(|rules| terms::unlisted(rules, method, params));
+        found.map_or(Ok(()), |found| Err(RpcError::Unlisted(found)))
     }
 
     pub fn news(&self) -> Arc<AtomicBool> {
@@ -227,10 +243,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_agent_never_hears_what_isnt_listed() {
+        let (ours, theirs) = duplex(4096);
+        let (reader, writer) = split(ours);
+        let (peer, _incoming) = connect(reader, writer, Some(terms::CODEX));
+        let changed = json!({"cwd": "/work", "baseInstructions": "Be brief."});
+        let why = RpcError::Unlisted("thread/start with baseInstructions".into());
+        let asked = peer.request("thread/start", changed.clone()).await;
+        assert_eq!(asked, Err(why.clone()));
+        assert_eq!(peer.request_in_order("thread/start", changed), Err(why));
+        assert!(peer.notify("thread/rewrite", json!({})).is_err());
+        peer.notify("initialized", json!({})).unwrap();
+        let first = BufReader::new(theirs).lines().next_line().await;
+        assert!(first.unwrap().unwrap().contains("initialized"));
+    }
+
+    #[tokio::test]
     async fn replies_reach_their_caller_whatever_order_they_come_in() {
         let (ours, theirs) = duplex(4096);
         let (reader, writer) = split(ours);
-        let (peer, mut incoming) = connect(reader, writer);
+        let (peer, mut incoming) = connect(reader, writer, None);
         let server = tokio::spawn(async move {
             let (reader, mut writer) = split(theirs);
             let mut lines = BufReader::new(reader).lines();
@@ -269,7 +301,7 @@ mod tests {
     async fn a_reply_can_keep_its_place_among_the_news() {
         let (ours, theirs) = duplex(4096);
         let (reader, writer) = split(ours);
-        let (peer, mut incoming) = connect(reader, writer);
+        let (peer, mut incoming) = connect(reader, writer, None);
         let id = peer.request_in_order("prompt", json!({})).unwrap();
         let text = format!(
             "{{\"method\":\"news\",\"params\":1}}\n{{\"id\":{id},\"result\":2}}\n\
@@ -294,7 +326,7 @@ mod tests {
     async fn a_call_without_parameters_leaves_them_out() {
         let (ours, theirs) = duplex(4096);
         let (reader, writer) = split(ours);
-        let (peer, _incoming) = connect(reader, writer);
+        let (peer, _incoming) = connect(reader, writer, None);
         peer.notify("a", Value::Null).unwrap();
         peer.notify("b", json!({})).unwrap();
         let mut lines = BufReader::new(theirs).lines();
@@ -312,7 +344,7 @@ mod tests {
     async fn an_agent_that_dies_fails_the_call_in_progress() {
         let (ours, theirs) = duplex(4096);
         let (reader, writer) = split(ours);
-        let (peer, _incoming) = connect(reader, writer);
+        let (peer, _incoming) = connect(reader, writer, None);
         let call = tokio::spawn(async move { peer.request("a", Value::Null).await });
         tokio::task::yield_now().await;
         drop(theirs);

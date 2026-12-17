@@ -79,6 +79,9 @@
   `crates/meh-proto` needs `#[serde(default)]`.
 - A change to a database is a new step at the end of its `STEPS`, with a test that takes old data
   through it. Never change or remove a step that's on `main`. `crates/mehd/src/migrate.rs` runs them.
+- Run agents as their makers ship them: it keeps us within their terms, and their cache working. Never change a
+  system prompt or tool list. meh's own tools and instructions come only from its MCP server. Read `docs/terms.md`
+  before adding an option.
 - What meh needs from another service, only the gateway asks for. Write a `Source` and hold it in a `Kept`, as
   `gateway/github.rs` and `gateway/prs.rs` do. Workers ask with an `Ask`, clients hear `News`.
 - Anything clickable in the app gets a name: `.named("Remove")`.
@@ -99,6 +102,7 @@
 | Colours, type, voice, drawings and logo | `DESIGN.md` |
 | The first design, a record | `docs/design.md` |
 | Installers and updates, before changing either | `docs/installers.md` |
+| What the agents' makers allow, before changing an adapter | `docs/terms.md` |
 | The iPhone app: its design, and how agents build and check it | `docs/ios.md` |
 | Animation, toasts and tone | `docs/motion.md` |
 | Traces and logs | `docs/telemetry.md` |

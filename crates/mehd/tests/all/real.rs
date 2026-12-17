@@ -210,7 +210,7 @@ async fn uses_mehs_tools(bench: Bench) {
     let new = bench.thread(
         "This checks a tool setup, so do exactly these two things, one at a time, and carry on \
          if one fails:\n\
-         1. Run this shell command: echo \"port is $PORT\" && meh notify 'from the shell'\n\
+         1. Run this shell command: echo \"port is $PORT\"\n\
          2. Call the meh `notify` tool with the message: from a tool\n\
          Then reply with the output of the command.",
     );
@@ -222,15 +222,8 @@ async fn uses_mehs_tools(bench: Bench) {
         "the thread's port reached its commands"
     );
     let calls = bench.meh.0.lock().unwrap().clone();
-    let notes: Vec<_> = calls
-        .iter()
-        .filter(|(_, name, _)| name == "notify")
-        .collect();
-    assert_eq!(
-        notes.len(),
-        2,
-        "one from the shell, one over MCP: {calls:#?}"
-    );
+    let notes = calls.iter().filter(|(_, name, _)| name == "notify");
+    assert_eq!(notes.count(), 1, "{calls:#?}");
     assert!(calls.iter().all(|(by, ..)| *by == thread));
     worker.delete(thread).await.unwrap();
     std::fs::remove_dir_all(bench.dir).unwrap();

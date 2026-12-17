@@ -79,6 +79,16 @@ const THREAD: Argument = text(
 )
 .required();
 
+pub const INSTRUCTIONS: &str = "You're working in meh, in a git worktree made for this thread. \
+Nobody is watching live, so carry on by yourself. Commit your work to its branch as you go, unless \
+you're told not to. How it lands is up to the person and the project's instructions. If they don't \
+say, don't push to the default branch: once it should land, open a pull request with `pr_open`. \
+Only when a decision is genuinely the person's to make, ask with `ask_user`. To wait for anything, \
+use `wait`.\n\n\
+If they say to push to the default branch, rebase onto it and push from this worktree. The answer \
+to `ask_user` comes as a message. `wait` is for checks, a review, other threads or some time: call \
+it and end your turn, and never poll or sleep.";
+
 pub const TOOLS: &[Tool] = &[
     Tool {
         name: "thread_start",
@@ -222,8 +232,8 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "pr_open",
-        about: "Push your branch and open a pull request for it. Use this instead of gh, so meh \
-                can watch it.",
+        about: "Push your branch and open a pull request for it. That's how work lands, unless the \
+                person or the project says otherwise. Use this instead of gh, so meh can watch it.",
         arguments: &[
             text("title", "Title").required(),
             text("body", "Description, in Markdown").required(),
@@ -255,6 +265,16 @@ mod tests {
         assert_eq!(TOOLS.len(), 15);
         for tool in TOOLS {
             assert!(tool.about.len() < 220, "{}", tool.name);
+        }
+    }
+
+    #[test]
+    fn what_matters_most_comes_before_codex_may_stop_reading() {
+        const CODEX_COUNTS_ON: usize = 512;
+        let (first, _) = INSTRUCTIONS.split_once("\n\n").unwrap();
+        assert!(first.len() <= CODEX_COUNTS_ON, "{}", first.len());
+        for tool in ["pr_open", "ask_user", "wait"] {
+            assert!(first.contains(&format!("`{tool}`")), "{tool}");
         }
     }
 

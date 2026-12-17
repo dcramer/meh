@@ -355,15 +355,13 @@ impl Host for Arc<Tools> {
         })
     }
 
-    fn steer(&self, thread: ThreadId, params: Value) -> Work<Value> {
+    fn tool_done(&self, thread: ThreadId) -> Work<()> {
         let tools = self.clone();
         Box::pin(async move {
-            let is_a_helpers = params["helper"] == true;
-            if !is_a_helpers && let Ok(desk) = tools.desk() {
+            if let Ok(desk) = tools.desk() {
                 let done = desk.worker().tool_done(thread).await;
                 log_error("couldn't pass on what was said", done);
             }
-            json!({})
         })
     }
 }

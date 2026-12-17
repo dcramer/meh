@@ -99,7 +99,7 @@ impl Sidecar {
         writer: impl AsyncWrite + Unpin + Send + 'static,
         host: Arc<dyn Host>,
     ) -> Self {
-        let (peer, incoming) = rpc::connect(reader, writer);
+        let (peer, incoming) = rpc::connect(reader, writer, None);
         let routes = Routes::default();
         let routing = route(incoming, peer.clone(), routes.clone(), host.clone());
         Self {
@@ -141,12 +141,11 @@ impl Sidecar {
         &self,
         claude: &Program,
         sign_in: &SignIn,
-        system: &str,
         prompt: &str,
     ) -> Result<String, RpcError> {
         let params = json!({"claude": about(claude), "config_dir": sign_in.home,
             "as_it_is": sign_in.as_it_is, "on_plan": sign_in.on_plan, "api_key": sign_in.api_key,
-            "system": system, "prompt": prompt});
+            "prompt": prompt});
         let reply = self.peer.request("ask", params).await?;
         Ok(reply.as_str().unwrap_or_default().to_owned())
     }
@@ -263,7 +262,13 @@ async fn route(
                         let name = params["name"].as_str().unwrap_or_default().to_owned();
                         host.call(thread, name, params["arguments"].take())
                     }
-                    "steer" => host.steer(thread, params),
+                    "tool_done" => {
+                        let told = host.tool_done(thread);
+                        Box::pin(async move {
+                            told.await;
+                            Value::Null
+                        })
+                    }
                     _ => {
                         let _ = peer.refuse(id, &method);
                         continue;
@@ -641,8 +646,8 @@ mod tests {
                 json!({})
             })
         }
-        fn steer(&self, _: ThreadId, _: Value) -> crate::adapter::Work<Value> {
-            Box::pin(async { json!({}) })
+        fn tool_done(&self, _: ThreadId) -> crate::adapter::Work<()> {
+            Box::pin(async {})
         }
     }
 
@@ -655,7 +660,7 @@ mod tests {
         fn call(&self, _: ThreadId, _: String, _: Value) -> crate::adapter::Work<Value> {
             panic!("on purpose")
         }
-        fn steer(&self, _: ThreadId, _: Value) -> crate::adapter::Work<Value> {
+        fn tool_done(&self, _: ThreadId) -> crate::adapter::Work<()> {
             panic!("on purpose")
         }
     }
@@ -713,7 +718,7 @@ mod tests {
         routes.lock().unwrap().insert(thread, notes);
         let (ours, _theirs) = tokio::io::duplex(4096);
         let (reader, writer) = tokio::io::split(ours);
-        let (peer, _) = rpc::connect(reader, writer);
+        let (peer, _) = rpc::connect(reader, writer, None);
         let (call, mut called) = mpsc::unbounded_channel();
         let (send, incoming) = mpsc::unbounded_channel();
         tokio::spawn(route(incoming, peer, routes, Arc::new(Told(call))));
