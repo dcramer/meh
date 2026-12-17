@@ -55,21 +55,13 @@ async fn tools(programs: &Programs, info: Option<WorkerInfo>) -> Vec<Check> {
     }
     let installer = &programs.installer;
     let info = info.unwrap_or_default();
-    installer.look_around().await;
     let mut none = true;
     for of in Harness::ALL {
         let (name, program) = (of.name(), installer.ready(of));
         let is_coming = info.installing.iter().flatten().any(|its| its == name);
         let check = match program {
             Some(program) => match version(&program.path).await {
-                Some(version) => {
-                    let whose = if program.is_own {
-                        format!("yours, {}", program.path.display())
-                    } else {
-                        "meh's own copy".to_owned()
-                    };
-                    (true, format!("{name}: {version}, {whose}"))
-                }
+                Some(version) => (true, format!("{name}: {version}")),
                 None => (false, format!("{name} is installed, but it doesn't start")),
             },
             None if is_coming => match info.problems.iter().find(|why| why.starts_with(name)) {

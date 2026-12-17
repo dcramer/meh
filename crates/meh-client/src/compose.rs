@@ -416,21 +416,21 @@ pub fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String
     })
 }
 
-pub fn too_old(index: &Index, worker: DeviceId, harness: Harness, model: &Model) -> Option<String> {
+pub fn updates_first(
+    index: &Index,
+    worker: DeviceId,
+    harness: Harness,
+    model: &Model,
+) -> Option<String> {
     let needed: Version = model.needs.as_ref()?.parse().ok()?;
     let has = index.workers.get(&worker)?.versions.get(harness.name())?;
     if has.version.parse::<Version>().ok()? >= needed {
         return None;
     }
-    let (name, agent) = (name(index, worker), harness.name());
-    let then = if has.is_own {
-        "meh installs its own copy for this thread, and leaves yours alone."
-    } else {
-        "meh updates it first."
-    };
     Some(format!(
-        "{} needs {agent} {needed} or newer, and {name} has {}. {then}",
-        model.name, has.version
+        "Updates {} on {} first.",
+        harness.name(),
+        name(index, worker)
     ))
 }
 
@@ -464,21 +464,9 @@ pub fn sign_outs_on(index: &Index, worker: DeviceId) -> Vec<(String, String)> {
         .collect()
 }
 
-pub fn has_mehs_copy(index: &Index, harness: Harness) -> bool {
+pub fn is_anywhere(index: &Index, harness: Harness) -> bool {
     let mut all = index.workers.values();
-    all.any(|info| match info.versions.get(harness.name()) {
-        Some(version) => !version.is_own,
-        None => info.agents.iter().any(|name| name == harness.name()),
-    })
-}
-
-pub fn agents(info: &WorkerInfo) -> Option<String> {
-    let versions = info.versions.iter().map(|(name, about)| {
-        let whose = if about.is_own { "yours" } else { "meh's copy" };
-        format!("{name} {} ({whose})", about.version)
-    });
-    let versions: Vec<_> = versions.collect();
-    (!versions.is_empty()).then(|| format!("{}.", versions.join(", ")))
+    all.any(|info| presence(info, harness) == Presence::Here)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1059,11 +1047,9 @@ mod tests {
     #[test]
     fn a_new_model_on_an_old_agent_is_said_before_sending() {
         let (mut bench, id) = (Bench::new(), DeviceId::made_at(1));
-        let mut has = |version: &str, is_own| {
+        let mut has = |version: &str| {
             let about = AgentVersion {
                 version: version.into(),
-                is_own,
-                ..AgentVersion::default()
             };
             let info = WorkerInfo {
                 versions: [("Claude Code".to_owned(), about)].into(),
@@ -1079,20 +1065,11 @@ mod tests {
                 is_default: false,
                 needs: Some("2.1.280".into()),
             };
-            too_old(&bench.index, id, Harness::ClaudeCode, &model)
+            updates_first(&bench.index, id, Harness::ClaudeCode, &model)
         };
-        assert_eq!(
-            has("2.1.257", true).unwrap(),
-            "Opus needs Claude Code 2.1.280 or newer, and A device has 2.1.257. meh installs its own \
-             copy for this thread, and leaves yours alone."
-        );
-        let mehs = has("2.1.257", false).unwrap();
-        assert!(mehs.ends_with("meh updates it first."), "{mehs}");
-        assert_eq!(has("2.1.280", true), None);
-        assert_eq!(
-            agents(&bench.index.workers[&id]).unwrap(),
-            "Claude Code 2.1.280 (yours)."
-        );
+        let old = has("2.1.257");
+        assert_eq!(old.unwrap(), "Updates Claude Code on A device first.");
+        assert_eq!(has("2.1.280"), None);
     }
 
     #[test]

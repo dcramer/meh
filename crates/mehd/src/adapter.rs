@@ -220,9 +220,6 @@ pub trait Launcher: Send + Sync {
         Box::pin(async { Ok(()) })
     }
     fn forget(&self, _: ProfileId, _session: &str) {}
-    fn remark(&self, _: ProfileId, _: &ModelChoice) -> Option<String> {
-        None
-    }
     fn sign_in(&self, harness: Harness, home: Option<&Path>) -> Result<Command, String>;
     fn sign_in_words(&self, _: ProfileId, _device: &str) -> String {
         "Sign in again".to_owned()

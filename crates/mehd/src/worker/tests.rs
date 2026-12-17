@@ -140,11 +140,6 @@ impl Launcher for Fake {
     fn is_ready(&self, _: ProfileId) -> bool {
         !self.0.lock().unwrap().has_no_accounts
     }
-    fn remark(&self, _: ProfileId, choice: &ModelChoice) -> Option<String> {
-        let script = self.0.lock().unwrap();
-        let is_old = script.too_old_for.as_ref() == Some(&choice.model);
-        is_old.then(|| "Yours is too old.".to_owned())
-    }
     fn set_profile(&self, _: ProfileId, _: Harness, _: SignIn) {}
     fn inspect<'a>(&'a self, _: Harness, _: &'a SignIn) -> Reply<'a, Inspected> {
         Box::pin(async { Ok((None, vec![])) })
@@ -1238,12 +1233,6 @@ async fn a_model_the_running_agent_is_too_old_for_starts_a_newer_one() {
         Some("session-1"),
         "it goes on from there"
     );
-    let log = bench.worker.after(thread, 0, 100).unwrap();
-    let notes = log.iter().filter_map(|event| match &event.kind {
-        EventKind::Note { text } => Some(text.as_str()),
-        _ => None,
-    });
-    assert_eq!(notes.collect::<Vec<_>>(), ["Yours is too old."]);
 }
 
 #[tokio::test]
