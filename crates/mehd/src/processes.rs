@@ -1,6 +1,6 @@
 use meh_proto::id::ThreadId;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     process::Command,
     thread::sleep,
     time::{Duration, Instant},
@@ -24,7 +24,7 @@ pub fn stop(thread: ThreadId) {
 
 pub fn stop_all(threads: &[ThreadId]) {
     let started = Instant::now();
-    let mut has_asked = false;
+    let mut asked = BTreeSet::new();
     loop {
         let found = find(threads);
         let waited = started.elapsed();
@@ -32,14 +32,13 @@ pub fn stop_all(threads: &[ThreadId]) {
             return;
         }
         let insists = waited >= GRACE;
-        if insists || !has_asked {
-            let signal = if insists { "-KILL" } else { "-TERM" };
-            let _ = Command::new("kill")
-                .arg(signal)
-                .arg("--")
-                .args(&found)
-                .output();
-            has_asked = true;
+        let signal = if insists { "-KILL" } else { "-TERM" };
+        let is_next = |pid: &&String| insists || !asked.contains(*pid);
+        let next: Vec<_> = found.iter().filter(is_next).cloned().collect();
+        if !next.is_empty() {
+            let mut kill = Command::new("kill");
+            let _ = kill.arg(signal).arg("--").args(&next).output();
+            asked.extend(next);
         }
         sleep(Duration::from_millis(50));
     }
@@ -113,6 +112,23 @@ fn find(threads: &[ThreadId]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asks_what_starts_meanwhile_to_stop_too() {
+        let thread = ThreadId::made_at(1);
+        let mut command = Command::new("sh");
+        command.args(["-c", "trap 'sleep 60 & exit' TERM; sleep 60 & wait"]);
+        let mut late = command.envs(environment(thread, None)).spawn().unwrap();
+        while find(&[thread]).len() < 2 {
+            sleep(Duration::from_millis(10));
+        }
+        let reaper = std::thread::spawn(move || late.wait());
+        let started = Instant::now();
+        stop(thread);
+        assert!(started.elapsed() < GRACE, "it had to be killed");
+        reaper.join().unwrap().unwrap();
+        assert_eq!(find(&[thread]), Vec::<String>::new());
+    }
 
     #[test]
     fn stops_what_the_thread_started_and_nothing_else() {
