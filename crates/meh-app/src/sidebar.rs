@@ -669,7 +669,11 @@ impl Shell {
                 shell.tell(thread, ThreadCommand::Restore, cx)
             })
         } else {
-            Line::new("Archive", move |shell, _, cx| shell.archive(thread, cx))
+            let asks = sidebar::archiving_stops(&hub.index, thread).is_some();
+            let name = if asks { "Archive…" } else { "Archive" };
+            Line::new(name, move |shell, window, cx| {
+                shell.archive_or_ask(thread, window, cx);
+            })
         };
         lines.push(away.by_key('a'));
         let below = meh_link::api::family(&hub.index.threads, thread).len() as u64;
@@ -711,7 +715,18 @@ impl Shell {
         self.menu_is_of(thread);
     }
 
-    pub fn archive(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
+    fn archive_or_ask(&mut self, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        let index = &self.hub.read(cx).index;
+        let Some(stops) = sidebar::archiving_stops(index, thread) else {
+            return self.archive(thread, cx);
+        };
+        let title = index.threads.get(&thread).map(|it| &it.summary.title);
+        let title = format!("Archive “{}”?", title.map_or("", String::as_str));
+        let archive = then(move |shell, _, cx| shell.archive(thread, cx));
+        self.confirm(title, stops, "Stop and archive", archive, window, cx);
+    }
+
+    fn archive(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
         self.tell(thread, ThreadCommand::Archive, cx);
         let undo = then(
             move |shell: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
