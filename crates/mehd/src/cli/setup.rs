@@ -239,13 +239,7 @@ async fn show_code(home: &Home, out: Out) -> Result<()> {
     let address = new["addresses"][0].as_str().unwrap_or_default();
     let link = client::invitation(address, code);
     out.say(format!("{link}\n"));
-    out.say("Paste that link into meh on another device. It works once, for 10 minutes.");
-    out.say("To run agents on another device, run this on it instead:");
-    out.say(format!("meh setup join {address} --code {code}"));
-    out.say("To let a script in, give it a folder for its key, and a name:");
-    out.say(format!(
-        "MEH_APP_HOME=~/.config/deploy-bot meh setup join {address} --code {code} --script deploy-bot"
-    ));
+    out.say("Paste it into meh on another device. It works once, for 10 minutes.");
     out.data(&json!({
         "link": link, "code": code, "addresses": new["addresses"],
         "expires_ms": new["expires_ms"],

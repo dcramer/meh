@@ -71,8 +71,8 @@ A thread goes by its branch, with or without `meh/` in front: `fix-the-race`. It
 | | |
 | --- | --- |
 | `meh setup gateway` | Make this device the [gateway](/docs/gateway/). `--listen 10.8.0.2` is for another address than the usual ones |
-| `meh setup join [address]` | Join a gateway, as a [worker](/docs/worker/) |
-| `meh setup code` | A code for one more app, device or script. Only on the gateway |
+| `meh setup join <link>` | Join a gateway, as a [worker](/docs/worker/). Its address works too, and then this shows a code to enter in the app |
+| `meh setup code` | A link for one more app, device or script. Only on the gateway |
 | `meh setup reset` | Leave the gateway. On the gateway itself, stop being one: its settings stay until this device joins another |
 | `meh setup uninstall` | Remove meh from this device. Your threads stay unless you say otherwise. [Take it off your list](/docs/pairing/#removing-a-device) too |
 
@@ -120,7 +120,7 @@ apart, let it join by itself. Run `meh setup code` on the gateway, then:
 
 ```sh
 export MEH_APP_HOME=~/.config/deploy-bot
-meh setup join atlas:7433 --code K7Q4M2 --script deploy-bot
+meh setup join 'https://atlas:7433/#K7Q4M2' --script deploy-bot
 meh thread
 ```
 
