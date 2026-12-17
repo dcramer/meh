@@ -91,21 +91,39 @@ pub const TOOLS: &[Tool] = &[
             )
             .required(),
             text("title", "A few words"),
-            text("profile", "Defaults to yours"),
-            text("model", "Defaults to yours"),
-            text("effort", "Defaults to yours"),
+            text(
+                "profile",
+                "An agent and account, by name. Defaults to yours. Check profile_list first",
+            ),
+            text(
+                "model",
+                "An ID from profile_list. Defaults to yours, or to the profile's own default if \
+                 you name another profile",
+            ),
+            text(
+                "effort",
+                "One that profile_list has for the model. Defaults to yours, or to the model's \
+                 own default if you name a model or another profile",
+            ),
             text(
                 "on",
                 "A device, a tag such as gpu, or anywhere, which ignores CPU, memory and disk. \
-                 Defaults to this device. Check devices first",
+                 Defaults to this device. Check device_list first",
             ),
         ],
     },
     Tool {
-        name: "devices",
+        name: "device_list",
         about: "List devices that could run a subthread: tags, turns running, and CPU, memory and \
                 disk left. Check before starting subthreads, and avoid one that's low or full.",
         arguments: &[text("tag", "Only ones with this tag")],
+    },
+    Tool {
+        name: "profile_list",
+        about: "List profiles a subthread could use: each one's agent, the devices it's signed in \
+                on, and its models and efforts. Check before starting a subthread with a profile, \
+                model or effort other than yours.",
+        arguments: &[],
     },
     Tool {
         name: "thread_send",
@@ -234,7 +252,7 @@ mod tests {
 
     #[test]
     fn every_tool_has_a_short_description() {
-        assert_eq!(TOOLS.len(), 14);
+        assert_eq!(TOOLS.len(), 15);
         for tool in TOOLS {
             assert!(tool.about.len() < 220, "{}", tool.name);
         }
@@ -243,13 +261,16 @@ mod tests {
     #[test]
     fn a_tool_looks_the_way_mcp_wants() {
         let all = definitions();
-        let ask = all.as_array().unwrap().iter();
-        let ask = ask.clone().find(|tool| tool["name"] == "ask_user").unwrap();
+        let named = |name: &str| {
+            let mut all = all.as_array().unwrap().iter();
+            all.find(|tool| tool["name"] == name).unwrap()
+        };
+        let ask = named("ask_user");
         assert_eq!(ask["inputSchema"]["required"], json!(["question"]));
         let choices = &ask["inputSchema"]["properties"]["choices"];
         assert_eq!(choices["type"], "array");
         assert_eq!(choices["items"], json!({"type": "string"}));
-        let wait = &all.as_array().unwrap()[3]["inputSchema"]["properties"];
+        let wait = &named("wait")["inputSchema"]["properties"];
         assert_eq!(wait["for"]["enum"][1], "checks");
     }
 }

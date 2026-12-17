@@ -80,6 +80,21 @@ pub enum TurnEnd {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sender {
+    pub thread: ThreadId,
+    pub title: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubthreadEnd {
+    #[default]
+    Finished,
+    Stopped,
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanItem {
     pub text: String,
     pub status: PlanStatus,
@@ -177,6 +192,8 @@ pub enum EventKind {
         device: Option<DeviceId>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         queued: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<Sender>,
     },
     Delivered {
         messages: Vec<MessageId>,
@@ -245,6 +262,21 @@ pub enum EventKind {
     SubthreadFinished {
         thread: ThreadId,
         summary: String,
+        #[serde(default)]
+        end: SubthreadEnd,
+    },
+    ThreadTold {
+        thread: ThreadId,
+        title: String,
+        message: String,
+    },
+    ThreadRead {
+        thread: ThreadId,
+        title: String,
+    },
+    ThreadStopped {
+        thread: ThreadId,
+        title: String,
     },
     ModelChanged {
         choice: ModelChoice,
@@ -386,6 +418,10 @@ mod tests {
                 content: content(),
                 device: None,
                 queued: true,
+                from: Some(Sender {
+                    thread,
+                    title: text(),
+                }),
             },
             EventKind::Delivered {
                 messages: vec![message],
@@ -461,6 +497,20 @@ mod tests {
             EventKind::SubthreadFinished {
                 thread,
                 summary: text(),
+                end: SubthreadEnd::Stopped,
+            },
+            EventKind::ThreadTold {
+                thread,
+                title: text(),
+                message: text(),
+            },
+            EventKind::ThreadRead {
+                thread,
+                title: text(),
+            },
+            EventKind::ThreadStopped {
+                thread,
+                title: text(),
             },
             EventKind::ModelChanged { choice },
             EventKind::Paused {
@@ -525,9 +575,12 @@ mod tests {
                 EventKind::WaitOver { .. } => 28,
                 EventKind::SignInNeeded { .. } => 29,
                 EventKind::Background { .. } => 30,
+                EventKind::ThreadTold { .. } => 33,
+                EventKind::ThreadRead { .. } => 34,
+                EventKind::ThreadStopped { .. } => 35,
             });
         }
-        assert_eq!(seen.len(), 33, "a kind is missing from the list");
+        assert_eq!(seen.len(), 36, "a kind is missing from the list");
         kinds
     }
 

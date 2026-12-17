@@ -163,7 +163,9 @@ pub fn is_offline(name: &str, info: &WorkerInfo) -> Problem {
     let text = words::offline(name, None, info.gone_ms, now_ms());
     Problem::unreachable(text.trim_end_matches('.'))
         .detail("Check that it's on, and on the same network or tailnet as your gateway.")
-        .hint(format!("meh doctor, on {name} itself"))
+        .hint(format!(
+            "meh doctor, on {name} itself. If meh is gone there, set it up again under Settings, Devices in the app"
+        ))
 }
 
 pub async fn doctor(device: Option<&str>, report: bool, out: Out) -> Result<()> {

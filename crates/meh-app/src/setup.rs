@@ -128,6 +128,7 @@ pub struct Setup {
     pub shows_every_system: bool,
     pub is_a_device: bool,
     pub is_a_copy: bool,
+    pub is_back: bool,
     pub before: Option<Box<Setup>>,
     pub installer: Option<Result<Installer, String>>,
 }
@@ -140,6 +141,7 @@ pub enum Moved {
     Installed,
     AskRepositories(DeviceId),
     Joined(DeviceId),
+    Paired,
 }
 
 fn new_field(
@@ -217,6 +219,7 @@ impl Setup {
             shows_every_system: false,
             is_a_device: false,
             is_a_copy: false,
+            is_back: false,
             before: None,
             installer: None,
         }
@@ -320,8 +323,9 @@ impl Setup {
                 Status::Connecting | Status::TooOld => Moved::No,
             },
             Step::Profile(adding) if adding.has_its_agent(hub) => Moved::Installed,
+            Step::Computer(new) if new.has_paired(hub.index.state.devices.keys()) => Moved::Paired,
             Step::Computer(new) => new
-                .has_joined(&hub.index.workers)
+                .has_joined(&hub.index.workers, self.reaching.is_some())
                 .map_or(Moved::No, Moved::Joined),
             Step::Joined { worker, agents } => match agents.asks(info(worker)) {
                 true => Moved::AskAccounts(*worker),
@@ -356,6 +360,7 @@ impl Shell {
                 self.say_it_shares_anyway(cx);
                 self.close_setup(window, cx);
             }
+            Moved::Paired => self.close_setup(window, cx),
             Moved::Connected(gateway) => {
                 self.say_it_shares_anyway(cx);
                 self.settling = Some(Settling {
@@ -374,6 +379,7 @@ impl Shell {
             Moved::Joined(worker) => {
                 if let Some(setup) = &mut self.setup {
                     (setup.waiting, setup.trouble, setup.reaching) = (false, None, None);
+                    setup.is_back = matches!(&setup.step, Step::Computer(new) if new.knew(worker));
                     setup.step = Step::Joined {
                         worker,
                         agents: Agents::default(),
@@ -402,7 +408,7 @@ impl Shell {
     fn say_it_shares_anyway(&mut self, cx: &mut Context<Self>) {
         let setup = self.setup.as_ref();
         if let Some(words) = setup.and_then(|setup| self.shares_anyway(setup, cx)) {
-            self.toast(words, None, cx);
+            self.cant(words, cx);
         }
     }
 
@@ -447,7 +453,7 @@ impl Shell {
         let asked = link.ask_worker::<Vec<FoundAccount>>(worker, WorkerCommand::FindAccounts);
         self.ask_either(asked, window, cx, move |shell, accounts, window, cx| {
             let accounts = accounts.unwrap_or_else(|error| {
-                shell.toast(sentence(&error), None, cx);
+                shell.failed("Couldn't look for your accounts", &error, cx);
                 vec![]
             });
             let agents = shell.new_agents(worker);
@@ -926,6 +932,7 @@ impl Shell {
         if let Some(setup) = &mut self.setup {
             setup.waiting = true;
         }
+        #[expect(clippy::disallowed_methods, reason = "the dialog shows it is at work")]
         let done = {
             let link = link.clone();
             async move {
@@ -1118,7 +1125,7 @@ impl Shell {
         ui::button("next", label, Weight::Main, cx)
             .when(waiting || !ready, |button| button.opacity(0.5))
             .children(names::off(waiting || !ready))
-            .children(working(waiting && is_its_own, cx))
+            .children(working(waiting && is_its_own, Weight::Main, cx))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 if ready {
                     shell.setup_next(window, cx);
@@ -1211,7 +1218,6 @@ impl Shell {
 
     pub fn command_box(&self, command: String, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
-        let copy = command.clone();
         div()
             .flex()
             .items_center()
@@ -1219,34 +1225,56 @@ impl Shell {
             .p(px(12.))
             .rounded(px(8.))
             .bg(look.deep)
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .flex_wrap()
-                    .min_w_0()
-                    .gap_x(px(7.5))
-                    .line_height(relative(1.5))
-                    .children(
-                        command
-                            .split(' ')
-                            .map(|word| mono(word.to_owned()).max_w_full()),
-                    ),
-            )
-            .child(
-                ui::button(
-                    SharedString::from(format!("copy {command}")),
-                    "Copy",
-                    Weight::Plain,
-                    cx,
-                )
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
-                    shell.toast("Copied", None, cx);
-                })),
-            )
+            .child(command_words(&command).flex_1())
+            .child(self.copies(command, cx))
             .into_any_element()
     }
+
+    pub fn long_command_box(
+        &self,
+        command: String,
+        about: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let words = command_words(&command)
+            .p(px(12.))
+            .rounded(px(8.))
+            .bg(look(cx).deep);
+        let under = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.))
+            .child(ui::quiet(about, cx).min_w_0())
+            .child(self.copies(command, cx).flex_none());
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(words)
+            .child(under)
+            .into_any_element()
+    }
+
+    fn copies(&self, command: String, cx: &mut Context<Self>) -> Stateful<Div> {
+        let id = format!("copy {command}");
+        self.copy_button(id.clone(), "Copy", cx)
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.copy(id.clone(), command.clone(), cx);
+            }))
+    }
+}
+
+fn command_words(command: &str) -> Div {
+    let pipes_stay_whole = command.replace("| ", "|\u{a0}");
+    let words = pipes_stay_whole.split(' ');
+    div()
+        .flex()
+        .flex_wrap()
+        .min_w_0()
+        .gap_x(px(7.5))
+        .line_height(relative(1.5))
+        .children(words.map(|word| mono(word.to_owned()).max_w_full()))
 }
 
 pub fn terminal_box(terminal: Entity<Terminal>) -> AnyElement {

@@ -298,7 +298,7 @@ fn on_one_line(complaint: &str) -> String {
     lines.join(". ")
 }
 
-pub fn name_for(harness: Harness, account: &Account, state: &State) -> String {
+fn name_for(harness: Harness, account: &Account, state: &State) -> String {
     let agent = harness.short_name();
     let taken = |name: &str| state.profiles.values().any(|profile| profile.name == name);
     if !taken(agent) {

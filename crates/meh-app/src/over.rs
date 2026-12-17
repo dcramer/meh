@@ -1,11 +1,12 @@
 use crate::{
-    chips, keys,
+    chips,
+    hub::Hub,
+    keys,
     look::look,
-    motion,
     names::{self, Named as _},
     setup::Setup,
     shell::Shell,
-    ui::{self, Weight},
+    ui::{self, Weight, sentence},
 };
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -13,13 +14,38 @@ use gpui_kit::{
     component::input::{Input, InputState},
     *,
 };
+use meh_client::link::Asked;
 use meh_client::pleasantries::{Moment, say};
 use meh_client::sidebar::State;
 use meh_proto::{id::ThreadId, profile::Harness};
 use std::{rc::Rc, time::Duration};
 
 pub type Then = Rc<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
-pub type Submit = Rc<dyn Fn(&mut Shell, String, &mut Window, &mut Context<Shell>)>;
+pub type Submit = Rc<dyn Fn(&mut Shell, String, &mut Window, &mut Context<Shell>) -> Answer>;
+
+pub enum Answer {
+    Done,
+    Not(String),
+    Waits(Wait),
+}
+
+pub struct Wait {
+    pub on: Asked<()>,
+    pub to: String,
+    pub then: Then,
+}
+
+impl From<()> for Answer {
+    fn from((): ()) -> Self {
+        Self::Done
+    }
+}
+
+impl From<Result<(), String>> for Answer {
+    fn from(result: Result<(), String>) -> Self {
+        result.map_or_else(Self::Not, |()| Self::Done)
+    }
+}
 
 pub fn then(run: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static) -> Then {
     Rc::new(run)
@@ -66,7 +92,7 @@ impl Line {
     pub fn refused(self, why: String) -> Self {
         let said = format!("{why}.");
         let about = said.clone();
-        let tell = then(move |shell, _, cx| shell.toast(said.clone(), None, cx));
+        let tell = then(move |shell, _, cx| shell.cant(said.clone(), cx));
         let after = why
             .strip_prefix(&format!("{} is ", self.title))
             .map(str::to_owned);
@@ -159,6 +185,8 @@ pub struct Dialog {
     removes: bool,
     pub button: String,
     pub then: Submit,
+    trouble: Option<String>,
+    waits: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -173,14 +201,7 @@ enum Other {
 pub enum Over {
     List(List),
     Dialog(Dialog),
-}
-
-pub struct Toast {
-    pub text: String,
-    pub undo: Option<Then>,
-    opened: usize,
-    leaving: bool,
-    _leaves: Task<()>,
+    Leaving { opened: usize },
 }
 
 impl Shell {
@@ -257,9 +278,13 @@ impl Shell {
     }
 
     fn typed(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.over, Some(Over::List(_))) {
-            let first = next(&self.lines(cx), None, 1).unwrap_or(0);
-            self.choose(first);
+        match &mut self.over {
+            Some(Over::List(_)) => {
+                let first = next(&self.lines(cx), None, 1).unwrap_or(0);
+                self.choose(first);
+            }
+            Some(Over::Dialog(dialog)) => dialog.trouble = None,
+            Some(Over::Leaving { .. }) | None => {}
         }
         cx.notify();
     }
@@ -412,7 +437,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn next_opened(&mut self) -> usize {
+    pub fn next_opened(&mut self) -> usize {
         self.opened += 1;
         self.opened
     }
@@ -451,7 +476,12 @@ impl Shell {
             other: Other::Cancel,
             removes: false,
             button: button.into(),
-            then: Rc::new(move |shell, _, window, cx| run(shell, window, cx)),
+            then: Rc::new(move |shell, _, window, cx| {
+                run(shell, window, cx);
+                Answer::Done
+            }),
+            trouble: None,
+            waits: false,
         }));
         cx.notify();
     }
@@ -487,12 +517,27 @@ impl Shell {
         }
     }
 
-    pub fn ask_for(
+    pub fn ask_for_secret(
+        &mut self,
+        title: impl Into<String>,
+        run: impl Fn(&mut Self, String, &mut Window, &mut Context<Self>) -> Answer + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ask_for(title, "", "Save it", run, window, cx);
+        if let Some(Over::Dialog(Dialog { field, .. })) = &self.over
+            && let Some(field) = field
+        {
+            field.update(cx, |field, cx| field.set_masked(true, window, cx));
+        }
+    }
+
+    pub fn ask_for<A: Into<Answer>>(
         &mut self,
         title: impl Into<String>,
         value: &str,
         button: &str,
-        run: impl Fn(&mut Self, String, &mut Window, &mut Context<Self>) + 'static,
+        run: impl Fn(&mut Self, String, &mut Window, &mut Context<Self>) -> A + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -511,13 +556,18 @@ impl Shell {
             other: Other::Cancel,
             removes: false,
             button: button.into(),
-            then: Rc::new(run),
+            then: Rc::new(move |shell, typed, window, cx| run(shell, typed, window, cx).into()),
+            trouble: None,
+            waits: false,
         }));
         cx.notify();
     }
 
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.over.take().is_some() {
+        if let Some(over) = self.over.take() {
+            if matches!(over, Over::Leaving { .. }) {
+                self.hub.update(cx, Hub::stay);
+            }
             self.focus_main(window, cx);
             cx.notify();
         } else if let Some(large) = self.side.large.as_mut().filter(|large| large.wide) {
@@ -526,33 +576,6 @@ impl Shell {
         } else if self.setup.as_ref().is_some_and(Setup::closable) {
             self.close_setup(window, cx);
         }
-    }
-
-    pub fn toast(&mut self, text: impl Into<String>, undo: Option<Then>, cx: &mut Context<Self>) {
-        let leaving = motion::paced(motion::QUICK, cx);
-        let leaves = cx.spawn(async move |shell, cx| {
-            cx.background_executor().timer(Duration::from_secs(6)).await;
-            let _ = shell.update(cx, |shell, cx| {
-                if let Some(toast) = &mut shell.toast {
-                    toast.leaving = true;
-                    cx.notify();
-                }
-            });
-            cx.background_executor().timer(leaving).await;
-            let _ = shell.update(cx, |shell, cx| {
-                shell.toast = None;
-                cx.notify();
-            });
-        });
-        let opened = self.next_opened();
-        self.toast = Some(Toast {
-            text: text.into(),
-            undo,
-            opened,
-            leaving: false,
-            _leaves: leaves,
-        });
-        cx.notify();
     }
 
     fn lines(&self, cx: &App) -> Vec<Line> {
@@ -620,6 +643,7 @@ impl Shell {
                     self.agree(window, cx);
                 }
             }
+            Some(Over::Leaving { .. }) => cx.propagate(),
             None => {}
         }
     }
@@ -632,14 +656,59 @@ impl Shell {
             .field
             .as_ref()
             .map(|field| field.read(cx).value().trim().to_owned());
-        if typed.as_ref().is_some_and(String::is_empty) {
+        if dialog.waits || typed.as_ref().is_some_and(String::is_empty) {
             return;
         }
-        let run = dialog.then.clone();
-        self.over = None;
+        let Some(Over::Dialog(mut dialog)) = self.over.take() else {
+            return;
+        };
         self.focus_main(window, cx);
-        run(self, typed.unwrap_or_default(), window, cx);
+        let run = dialog.then.clone();
+        match run(self, typed.unwrap_or_default(), window, cx) {
+            Answer::Done => {}
+            Answer::Not(why) => {
+                dialog.trouble = Some(why);
+                self.ask_again(dialog, window, cx);
+            }
+            Answer::Waits(wait) => {
+                dialog.waits = true;
+                let opened = dialog.opened;
+                self.ask_again(dialog, window, cx);
+                self.close_after(wait, opened, window, cx);
+            }
+        }
         cx.notify();
+    }
+
+    fn ask_again(&mut self, dialog: Dialog, window: &mut Window, cx: &mut Context<Self>) {
+        self.let_go_of_page(cx);
+        self.over = Some(Over::Dialog(dialog));
+        self.point_top(window, cx);
+    }
+
+    fn close_after(&self, wait: Wait, opened: usize, window: &Window, cx: &mut Context<Self>) {
+        let Wait { on, to, then } = wait;
+        self.ask_either(on, window, cx, move |shell, answer, window, cx| {
+            let dialog = match &mut shell.over {
+                Some(Over::Dialog(dialog)) if dialog.opened == opened => Some(dialog),
+                _ => None,
+            };
+            match (answer, dialog) {
+                (Ok(()), dialog) => {
+                    if dialog.is_some() {
+                        shell.dismiss(window, cx);
+                    }
+                    then(shell, window, cx);
+                }
+                (Err(why), Some(dialog)) => {
+                    dialog.trouble = Some(sentence(&why));
+                    dialog.waits = false;
+                }
+                (Err(why), None) => {
+                    shell.failed(format!("Couldn't {to}"), &why, cx);
+                }
+            }
+        });
     }
 
     pub fn render_over(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -656,6 +725,7 @@ impl Shell {
                     .into_any_element()
             }
             Over::Dialog(dialog) => self.render_dialog(dialog, window, cx),
+            Over::Leaving { opened } => self.render_leaving(*opened, cx)?,
         };
         Some(deferred(element).with_priority(10).into_any_element())
     }
@@ -1073,8 +1143,10 @@ impl Shell {
                 )
             })
             .when_some(dialog.field.as_ref(), |popup, field| {
-                popup.child(names::field(dialog.title.clone(), Input::new(field)).py(px(4.)))
+                let input = Input::new(field).disabled(dialog.waits);
+                popup.child(names::field(dialog.title.clone(), input).py(px(4.)))
             })
+            .children(dialog.trouble.as_ref().map(|why| ui::trouble_line(why, cx)))
             .child(
                 div()
                     .flex()
@@ -1082,10 +1154,12 @@ impl Shell {
                     .gap(px(8.))
                     .pt(px(8.))
                     .child(match dialog.other {
-                        Other::Cancel => ui::button("cancel", "Cancel", Weight::Plain, cx)
-                            .on_click(
+                        Other::Cancel => {
+                            let leave = if dialog.waits { "Close" } else { "Cancel" };
+                            ui::button("cancel", leave, Weight::Plain, cx).on_click(
                                 cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)),
-                            ),
+                            )
+                        }
                         Other::Page { name, url } => ui::button("page", name, Weight::Plain, cx)
                             .on_click(cx.listener(move |shell, _, window, cx| {
                                 cx.open_url(url);
@@ -1094,59 +1168,15 @@ impl Shell {
                     })
                     .child(
                         ui::button("agree", dialog.button.clone(), Weight::Main, cx)
+                            .when(dialog.waits, |button| button.opacity(0.5))
+                            .children(names::off(dialog.waits))
+                            .children(ui::working(dialog.waits, Weight::Main, cx))
                             .on_click(cx.listener(|shell, _, window, cx| shell.agree(window, cx))),
                     ),
             )
             .on_mouse_down_out(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)));
         let box_ = ui::float(box_, ("dialog", dialog.opened), &self.holes, cx);
         centred(px(160.), box_).into_any_element()
-    }
-
-    pub fn render_toast(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let toast = self.toast.as_ref()?;
-        let look = look(cx);
-        let undo = toast.undo.clone();
-        let box_ = div()
-            .id("toast")
-            .relative()
-            .occlude()
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .max_w(px(560.))
-            .px(px(14.))
-            .py(px(9.))
-            .rounded(px(10.))
-            .bg(look.raise_3)
-            .text_size(px(13.))
-            .role(Role::Status)
-            .child(div().min_w_0().child(toast.text.clone()))
-            .when_some(undo, |toast, undo| {
-                toast.child(
-                    ui::button("undo", "Undo", Weight::Quiet, cx)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .on_click(cx.listener(move |shell, _, window, cx| {
-                            shell.toast = None;
-                            undo(shell, window, cx);
-                            cx.notify();
-                        })),
-                )
-            });
-        let box_ = if toast.leaving {
-            motion::leave(box_, ("toast-leaves", toast.opened), cx)
-        } else {
-            motion::arrive(box_, ("toast", toast.opened), motion::USUAL, cx)
-        };
-        let box_ = div().relative().child(self.holes.record()).child(box_);
-        let place = div()
-            .absolute()
-            .top(px(52.))
-            .left_0()
-            .right_0()
-            .flex()
-            .justify_center()
-            .child(box_);
-        Some(deferred(place).with_priority(20).into_any_element())
     }
 }
 
@@ -1160,7 +1190,7 @@ fn key_lines() -> Vec<Line> {
     keys::shortcuts().into_iter().map(line).collect()
 }
 
-fn centred(top: Pixels, child: impl IntoElement) -> Div {
+pub fn centred(top: Pixels, child: impl IntoElement) -> Div {
     div()
         .absolute()
         .top(top)

@@ -14,6 +14,7 @@ mod hub;
 mod jump;
 mod keys;
 mod large;
+mod leaving;
 mod logos;
 mod look;
 mod motion;
@@ -33,6 +34,7 @@ mod shell;
 mod sidebar;
 mod terminal;
 mod tips;
+mod toasts;
 #[cfg(not(target_os = "macos"))]
 mod tray;
 mod tunnel;
@@ -156,7 +158,7 @@ fn start(openings: Option<Openings>, cx: &mut App) -> anyhow::Result<()> {
     look::apply(hub.read(cx).prefs.look, cx);
     let prefs = hub.read(cx).prefs.clone();
     cx.set_reduce_motion(prefs.system_less_motion);
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Quit, cx| leaving::quit(cx));
     cx.set_menus(menus());
     cx.on_system_notification_response(|response, cx| {
         shell::come_back(response.tag.parse().ok(), cx);

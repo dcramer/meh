@@ -14,7 +14,11 @@ use meh_link::{
     tls::GatewayCertificate,
 };
 use serde::Deserialize;
-use std::{io, net::SocketAddr, sync::Arc};
+use std::{
+    io,
+    net::SocketAddr,
+    sync::{Arc, Mutex, PoisonError},
+};
 use tokio::{net::TcpListener, task::JoinSet};
 use tokio_rustls::TlsAcceptor;
 
@@ -32,13 +36,15 @@ pub enum InstallerError {
 #[derive(Debug)]
 pub struct Installer {
     from: Vec<SocketAddr>,
-    pin: String,
+    offer: Arc<Offer>,
     _serving: JoinSet<()>,
 }
 
+#[derive(Debug)]
 struct Offer {
     pin: String,
     carried: Vec<Carried>,
+    gateway: Mutex<Vec<String>>,
 }
 
 impl Installer {
@@ -60,15 +66,17 @@ impl Installer {
             open => open?,
         };
         let offer = Arc::new(Offer {
-            pin: pin.clone(),
+            pin,
             carried,
+            gateway: Mutex::default(),
         });
         let (mut from, mut serving) = (vec![], JoinSet::new());
         for listener in listeners {
             let encrypted: Encrypted = encrypt(listener, tls.clone())?;
             from.push(encrypted.address);
             let router = Router::new()
-                .route("/", get(script))
+                .route("/join/{code}", get(join_script))
+                .route("/gateway/{code}", get(gateway_script))
                 .route("/{file}", get(program))
                 .with_state(offer.clone());
             serving.spawn(async move {
@@ -77,25 +85,36 @@ impl Installer {
         }
         Ok(Self {
             from,
-            pin,
+            offer,
             _serving: serving,
         })
     }
 
     pub fn gateway_command(&self, code: &Code) -> String {
-        self.command(&format!("gateway --code {}", code.reveal()))
+        command(&self.from, &self.offer.pin, "gateway", code.reveal())
     }
 
     pub fn join_command(&self, addresses: &[String], code: &str) -> String {
-        self.command(&format!("join '{}'", client::invitation(addresses, code)))
+        let gateway = self.offer.gateway.lock();
+        *gateway.unwrap_or_else(PoisonError::into_inner) = addresses.to_vec();
+        command(&self.from, &self.offer.pin, "join", code)
     }
+}
 
-    fn command(&self, setup: &str) -> String {
-        let pin = &self.pin;
-        let from: Vec<_> = self.from.iter().map(|at| format!("https://{at}")).collect();
-        let from = from.join(" ");
-        format!("curl -fsSk --connect-timeout 5 --pinnedpubkey '{pin}' {from} | sh -s -- {setup}")
-    }
+fn command(from: &[SocketAddr], pin: &str, setup: &str, code: &str) -> String {
+    let (patience, link) = match from {
+        [only] => (String::new(), format!("https://{only}/{setup}/{code}")),
+        several => {
+            let hosts: Vec<_> = several.iter().map(|at| at.ip().to_string()).collect();
+            let port = several.first().map_or(PORT, SocketAddr::port);
+            let hosts = hosts.join(",");
+            (
+                "--connect-timeout 5 ".into(),
+                format!("'https://{{{hosts}}}:{port}/{setup}/{code}'"),
+            )
+        }
+    };
+    format!("curl -fsSk {patience}--pinnedpubkey {pin} {link} | sh")
 }
 
 async fn listen(port: u16) -> io::Result<Vec<TcpListener>> {
@@ -113,12 +132,44 @@ async fn listen(port: u16) -> io::Result<Vec<TcpListener>> {
     Ok(listeners)
 }
 
-async fn script(State(offer): State<Arc<Offer>>, headers: HeaderMap) -> Response {
+async fn join_script(
+    State(offer): State<Arc<Offer>>,
+    Path(code): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let gateway = offer.gateway.lock();
+    let gateway = gateway.unwrap_or_else(PoisonError::into_inner).clone();
+    if gateway.is_empty() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    script(&offer, &headers, &code, |code| {
+        format!("join '{}'", client::invitation(&gateway, code))
+    })
+}
+
+async fn gateway_script(
+    State(offer): State<Arc<Offer>>,
+    Path(code): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    script(&offer, &headers, &code, |code| {
+        format!("gateway --code {code}")
+    })
+}
+
+fn script(
+    offer: &Offer,
+    headers: &HeaderMap,
+    code: &str,
+    setup: impl FnOnce(&str) -> String,
+) -> Response {
     let host = headers.get(HOST).and_then(|host| host.to_str().ok());
-    let Some(from) = host.and_then(|host| host.parse::<SocketAddr>().ok()) else {
+    let from = host.and_then(|host| host.parse::<SocketAddr>().ok());
+    let (Some(from), Ok(code)) = (from, code.parse::<Code>()) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    format!("FROM='https://{from}'\nPIN='{}'\n{SCRIPT}", offer.pin).into_response()
+    let (pin, setup) = (&offer.pin, setup(code.reveal()));
+    format!("FROM='https://{from}'\nPIN='{pin}'\nset -- {setup}\n{SCRIPT}").into_response()
 }
 
 #[derive(Deserialize)]
@@ -224,6 +275,39 @@ mod tests {
         String::from_utf8_lossy(&output.stderr).into_owned()
     }
 
+    #[test]
+    fn the_command_is_only_what_curl_needs() {
+        let (home, tailnet) = ("192.168.1.24:7432", "100.101.2.3:7432");
+        let command = |from: &[&str]| {
+            let from: Vec<_> = from.iter().map(|at| at.parse().unwrap()).collect();
+            command(&from, "sha256//pin=", "join", "K7Q4M2")
+        };
+        assert_eq!(
+            command(&[home]),
+            "curl -fsSk --pinnedpubkey sha256//pin= https://192.168.1.24:7432/join/K7Q4M2 | sh"
+        );
+        assert_eq!(
+            command(&[home, tailnet]),
+            "curl -fsSk --connect-timeout 5 --pinnedpubkey sha256//pin= 'https://{192.168.1.24,100.101.2.3}:7432/join/K7Q4M2' | sh"
+        );
+    }
+
+    #[tokio::test]
+    async fn guessing_a_code_says_nothing_about_it() {
+        let place = Place::new();
+        let carried = vec![place.carries("0.1.0-dev.2")];
+        let installer = Installer::open_at(0, carried).await.unwrap();
+        let shown = join(&installer).replace("| sh", "");
+        let ask = async |code: &str| {
+            let got = place.run(shown.replace("K7Q4M2", code)).await;
+            String::from_utf8(got.stdout).unwrap().replace(code, "")
+        };
+        let right = ask("K7Q4M2").await;
+        assert!(right.contains("set -- join"));
+        assert_eq!(ask("ABCDEF").await, right);
+        assert_eq!(ask("nope").await, "");
+    }
+
     #[tokio::test]
     async fn a_device_gets_mehd_from_the_app_and_joins() {
         let place = Place::new();
@@ -300,7 +384,9 @@ mod tests {
         let one = Installer::open_at(0, vec![place.carries("0.1.0-dev.2")]);
         let another = Installer::open_at(0, vec![place.carries("0.1.0-dev.2")]);
         let (one, another) = (one.await.unwrap(), another.await.unwrap());
-        let output = place.run(join(&one).replace(&one.pin, &another.pin)).await;
+        let output = place
+            .run(join(&one).replace(&one.offer.pin, &another.offer.pin))
+            .await;
         assert!(said(&output).contains("pinned public key"));
         assert_eq!(place.read("asked"), "");
     }

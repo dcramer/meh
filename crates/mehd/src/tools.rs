@@ -1,4 +1,5 @@
 pub mod definitions;
+mod profiles;
 
 use crate::{
     adapter::{Host, Work},
@@ -20,7 +21,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::{Block, Data},
-    event::{EventKind, ModelChoice},
+    event::{EventKind, ModelChoice, Sender},
     gist,
     id::{MessageId, ThreadId},
     thread::{Mark, Summary},
@@ -129,22 +130,33 @@ impl Tools {
         name_threads(desk, thread, &mut arguments).await?;
         match name {
             "thread_start" => start(desk, thread, read(arguments)?).await,
-            "devices" => devices(desk, thread, arguments["tag"].as_str()).await,
+            "profile_list" => profiles::list(desk, thread).await,
+            "device_list" => devices(desk, thread, arguments["tag"].as_str()).await,
             "thread_send" => {
                 let Send {
                     thread: to,
                     message,
                 } = read(arguments)?;
                 let listed = find(desk, thread, to).await?;
-                let from = worker.summary(thread).map_err(say)?.title;
-                let message = format!("From the thread \"{from}\", not the person:\n\n{message}");
-                let content = vec![Block::text(message)];
+                let from = Sender {
+                    thread,
+                    title: worker.summary(thread).map_err(say)?.title,
+                };
+                let content = vec![Block::text(introduced(&from, &message))];
+                let from = Some(from);
                 if listed.worker == desk.own() {
-                    worker.send(to, content, None).await.map_err(say)?;
+                    worker.pass_on(to, content, from).await.map_err(say)?;
                 } else {
-                    let command = ThreadCommand::Send { id: None, content };
+                    let id = None;
+                    let command = ThreadCommand::Send { id, content, from };
                     tell(desk, to, command).await?;
                 }
+                let told = EventKind::ThreadTold {
+                    thread: to,
+                    title: listed.summary.title,
+                    message,
+                };
+                worker.record(thread, told).await.map_err(say)?;
                 Ok("Sent.".to_owned())
             }
             "wait" => {
@@ -158,17 +170,24 @@ impl Tools {
                 } = read(arguments)?;
                 let limit = limit.unwrap_or(3).clamp(1, 20);
                 let listed = find(desk, thread, which).await?;
-                if listed.worker == desk.own() {
-                    return Ok(describe(desk, which, limit)?);
-                }
-                let what = AskGateway::Describe {
-                    thread: which,
-                    limit,
+                let said = if listed.worker == desk.own() {
+                    describe(desk, which, limit)?
+                } else {
+                    let what = AskGateway::Describe {
+                        thread: which,
+                        limit,
+                    };
+                    let said = desk.ask(what).await.map_err(from_the_gateways_words)?;
+                    let said = said.as_str().unwrap_or_default();
+                    let work = work(desk, thread, which, &listed).await;
+                    format!("{said}\n\n{work}")
                 };
-                let said = desk.ask(what).await.map_err(from_the_gateways_words)?;
-                let said = said.as_str().unwrap_or_default();
-                let work = work(desk, thread, which, &listed).await;
-                Ok(format!("{said}\n\n{work}"))
+                let read = EventKind::ThreadRead {
+                    thread: which,
+                    title: listed.summary.title,
+                };
+                worker.record(thread, read).await.map_err(say)?;
+                Ok(said)
             }
             "thread_list" => list(desk, thread, arguments["scope"] == "project").await,
             "thread_stop" => {
@@ -184,6 +203,11 @@ impl Tools {
                 } else {
                     tell(desk, which, ThreadCommand::Interrupt).await?;
                 }
+                let stopped = EventKind::ThreadStopped {
+                    thread: which,
+                    title: all[&which].summary.title.clone(),
+                };
+                worker.record(thread, stopped).await.map_err(say)?;
                 Ok("Stopped.".to_owned())
             }
             "ask_user" => {
@@ -444,6 +468,11 @@ fn from_the_gateways_words(text: String) -> Problem {
     }
 }
 
+fn introduced(from: &Sender, message: &str) -> String {
+    let title = &from.title;
+    format!("From the thread \"{title}\", not the person:\n\n{message}")
+}
+
 async fn tell(desk: &Desk, thread: ThreadId, command: ThreadCommand) -> problem::Result<()> {
     let told = desk.ask(AskGateway::Thread { thread, command }).await;
     told.map(drop).map_err(from_the_gateways_words)
@@ -524,7 +553,7 @@ async fn devices(desk: &Desk, thread: ThreadId, tag: Option<&str>) -> Answer {
         let profiles = if its.profiles.is_empty() {
             "None of this project's profiles can run there".to_owned()
         } else {
-            format!("Profiles that can run there: {}", its.profiles.join(", "))
+            format!("Profiles that can run there: {}", quoted(&its.profiles))
         };
         let load = its.load.as_ref().filter(|_| its.online);
         let load = load.map(|load| format!(" {}", said(load)));
@@ -532,6 +561,11 @@ async fn devices(desk: &Desk, thread: ThreadId, tag: Option<&str>) -> Answer {
         format!("{name}{own}: {state}.{load} Tags: {tags}. {profiles}")
     };
     Ok(or_none(all.iter().map(line).collect()))
+}
+
+fn quoted(names: &[String]) -> String {
+    let names: Vec<_> = names.iter().map(|name| format!("\"{name}\"")).collect();
+    names.join(", ")
 }
 
 fn said(load: &Load) -> String {
@@ -565,9 +599,9 @@ async fn nowhere(desk: &Desk, thread: ThreadId, on: &Where, wanted: &str, why: S
     let is_one_ready = fitting.iter().any(|computer| computer.its.online);
     let problem = words::no_device(problem.text, on, offline.collect(), is_one_ready);
     problem.hint(if wanted.eq_ignore_ascii_case("anywhere") {
-        "devices, to see them"
+        "device_list, to see them"
     } else {
-        "anywhere, or devices to see them"
+        "anywhere, or device_list to see them"
     })
 }
 
@@ -605,9 +639,11 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
             let found = state.profiles.iter().find(|(its, profile)| {
                 place::allows(&state, id, **its) && named((its, &profile.name))
             });
-            *found
-                .ok_or_else(|| format!("this project has no profile called {wanted}"))?
-                .0
+            let missing = || {
+                let why = format!("this project has no profile called {wanted}");
+                Problem::from(why).hint("profile_list, to see them")
+            };
+            *found.ok_or_else(missing)?.0
         }
     };
     let choice = match start.model {
@@ -619,15 +655,7 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
             effort: start.effort.or(own.choice.effort),
             ..own.choice
         },
-        None => {
-            let models = desk.models_of(profile).await;
-            let usual = models.iter().find(|model| model.is_default);
-            let usual = usual.ok_or("name a model: that profile isn't signed in here")?;
-            ModelChoice {
-                model: usual.id.clone(),
-                effort: start.effort.or(usual.default_effort.clone()),
-            }
-        }
+        None => profiles::usual_choice(desk, parent, profile, start.effort).await?,
     };
     let here = Where::Computer { id: desk.own() };
     let on = start

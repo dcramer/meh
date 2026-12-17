@@ -4,7 +4,7 @@ const { is } = Astro.props;
 
 <span class:list={["mark", is]} aria-hidden="true">
   {["needs-you", "failed", "unread"].includes(is) && <i />}
-  {is === "running" && <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><circle class="core" cx="12" cy="12" r="3.8" /></svg>}
+  {is === "running" && <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /></svg>}
   {is === "later" && <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" stroke-dasharray="3 3.28" stroke-linecap="butt" /></svg>}
   {is === "yes" && <svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></svg>}
   {is === "no" && <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12" /></svg>}
@@ -14,9 +14,10 @@ const { is } = Astro.props;
   .mark { display: inline-grid; place-items: center; width: 14px; height: 14px; vertical-align: -2px; color: var(--sl-color-gray-4); }
   i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
   svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-  .core { fill: var(--sl-color-gray-3); stroke: none; opacity: 0; transform-origin: center; animation: breathe 1.2s ease-in-out infinite alternate; }
-  @keyframes breathe { from { opacity: 0; transform: scale(0.3); } 40% { opacity: 1; } to { opacity: 1; transform: none; } }
-  @media (prefers-reduced-motion: reduce) { .core { animation: none; } }
+  .running { color: var(--sl-color-gray-3); }
+  .running svg { animation: breathe 4s ease-in-out infinite; }
+  @keyframes breathe { 50% { opacity: 0.45; } }
+  @media (prefers-reduced-motion: reduce) { .running svg { animation: none; } }
   .needs-you { color: var(--needs-you); }
   .unread { color: var(--news); }
   .failed, .no { color: var(--failed); }

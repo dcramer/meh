@@ -1,7 +1,7 @@
 use crate::{
     groups::Grouped,
     look::look,
-    over::{Line, then},
+    over::{Answer, Line, Wait, then},
     rows::{Head, Row, group, section},
     shell::{At, Shell},
     ui::{self, Weight, mono},
@@ -326,24 +326,20 @@ impl Shell {
         let title = format!(
             "What's {name}? Your gateway keeps it, for every device that runs this project."
         );
-        self.ask_for(
+        self.ask_for_secret(
             title,
-            "",
-            "Save it",
-            move |shell, value, window, cx| {
-                let Some(link) = shell.link(cx) else { return };
-                let asked = link.set_secret(project, name.clone(), value);
-                shell.ask(asked, window, cx, |shell, (), _, cx| {
-                    shell.toast("Saved", None, cx)
-                });
+            move |shell, value, _, cx| {
+                let Some(link) = shell.link(cx) else {
+                    return Answer::Done;
+                };
+                Answer::Waits(Wait {
+                    on: link.set_secret(project, name.clone(), value),
+                    to: format!("save {name}"),
+                    then: then(|_, _, _| {}),
+                })
             },
             window,
             cx,
         );
-        if let Some(crate::over::Over::Dialog(dialog)) = &self.over
-            && let Some(field) = &dialog.field
-        {
-            field.update(cx, |field, cx| field.set_masked(true, window, cx));
-        }
     }
 }

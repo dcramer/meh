@@ -296,7 +296,7 @@ impl Shell {
         let was = self.choice(cx).and_then(|choice| choice.effort);
         let effort = new.effort(was.as_deref());
         if let Some(words) = effort_changed(new, was.as_deref(), effort.as_deref()) {
-            self.toast(words, None, cx);
+            self.cant(words, cx);
         }
         let model = new.id.clone();
         self.choose_model(ModelChoice { model, effort }, cx);
@@ -306,18 +306,7 @@ impl Shell {
         match self.at {
             At::Thread(thread) => {
                 if self.choice(cx).as_ref() != Some(&choice) {
-                    self.tell(
-                        thread,
-                        ThreadCommand::Choose {
-                            choice: choice.clone(),
-                        },
-                        cx,
-                    );
-                    self.hub.update(cx, |hub, _| {
-                        if let Some(listed) = hub.index.threads.get_mut(&thread) {
-                            listed.summary.choice = choice;
-                        }
-                    });
+                    self.tell(thread, ThreadCommand::Choose { choice }, cx);
                 }
             }
             At::New(_) => self.composer.choice = Some(choice),

@@ -76,3 +76,10 @@ message: No code comments. Say it with names, types and tests, and put why in th
 rule:
   kind: document
   regex: '(?m)^\s*(//|/\*)|\{/\*'
+---
+id: no-comments-swift
+language: swift
+severity: error
+message: No code comments. Say it with names, types and tests, and put why in the commit.
+rule:
+  any: [{ kind: comment }, { kind: multiline_comment }]

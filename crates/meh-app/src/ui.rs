@@ -109,31 +109,19 @@ pub fn icon(name: &'static str) -> Svg {
 
 pub fn mark(state: State, look: &Look, cx: &App) -> AnyElement {
     let dot = |colour| dot(colour).into_any_element();
-    let ring = |name| icon(name).size(px(10.)).text_color(look.faint);
+    let ring = |name, colour| icon(name).size(px(10.)).text_color(colour);
     match state {
         State::NeedsYou => dot(look.needs_you),
         State::Failed => dot(look.failed),
         State::Unread => dot(look.news),
-        State::Working => div()
-            .relative()
-            .child(ring("circle"))
-            .child(motion::breathe(core(look), cx).absolute().inset_0())
-            .into_any_element(),
-        State::Later => ring("circle-dashed").into_any_element(),
+        State::Working => motion::breathe(ring("circle", look.quiet), cx).into_any_element(),
+        State::Later => ring("circle-dashed", look.faint).into_any_element(),
         State::Quiet => div().into_any_element(),
     }
 }
 
 fn dot(colour: Rgba) -> Div {
     div().size(px(8.)).rounded_full().bg(colour)
-}
-
-fn core(look: &Look) -> Svg {
-    const ON_THE_RINGS_GRID: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.8" /></svg>"#;
-    svg()
-        .data(ON_THE_RINGS_GRID)
-        .size(px(10.))
-        .text_color(look.quiet)
 }
 
 pub fn live_mark(
@@ -152,11 +140,11 @@ pub fn live_mark(
 }
 
 pub fn spinner(id: impl Into<ElementId>, look: &Look) -> AnyElement {
-    turning(icon("loader-circle").size(px(13.)), id, look)
+    turning(icon("loader-circle").size(px(13.)), id, look.quiet)
 }
 
-pub fn turning(icon: Svg, id: impl Into<ElementId>, look: &Look) -> AnyElement {
-    icon.text_color(look.quiet)
+pub fn turning(icon: Svg, id: impl Into<ElementId>, colour: Rgba) -> AnyElement {
+    icon.text_color(colour)
         .with_animation(
             id,
             Animation::new(Duration::from_millis(1600)).repeat(),
@@ -605,13 +593,19 @@ pub fn failed(words: impl Into<SharedString>, cx: &App) -> AnyElement {
     )
 }
 
-pub fn working(is: bool, cx: &App) -> Option<AnyElement> {
-    let ring = || spinner("working", &look(cx));
-    is.then(|| ring().into_any_element())
+pub fn working(is: bool, on: Weight, cx: &App) -> Option<AnyElement> {
+    let look = look(cx);
+    let colour = match on {
+        Weight::Main => look.ink,
+        Weight::Plain | Weight::Quiet => look.text,
+    };
+    let ring = icon("loader-circle").size(px(13.));
+    is.then(|| turning(ring, "working", colour))
 }
 
-pub fn busy(words: &'static str, cx: &App) -> AnyElement {
-    let ring = spinner(words, &look(cx));
+pub fn busy(words: impl Into<SharedString>, cx: &App) -> AnyElement {
+    let words = words.into();
+    let ring = spinner(words.clone(), &look(cx));
     sign(ring, words)
 }
 

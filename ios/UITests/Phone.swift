@@ -1,0 +1,91 @@
+import XCTest
+
+@MainActor
+final class Phone {
+    let app = XCUIApplication()
+    let invitation: String
+    private let shots: URL?
+    private let patience: TimeInterval = 30
+    private static var taken = 0
+
+    init(paired: Bool, look: String? = nil) {
+        let said = ProcessInfo.processInfo.environment
+        invitation = said["MEH_INVITATION"] ?? ""
+        shots = said["MEH_SHOTS"].map { URL(fileURLWithPath: $0) }
+        if invitation.isEmpty { XCTFail("./dev ios uitest sets MEH_INVITATION, MEH_HOMES and MEH_SHOTS") }
+        let homes = URL(fileURLWithPath: said["MEH_HOMES"] ?? NSTemporaryDirectory())
+        let home = paired ? homes.appendingPathComponent("paired") : homes.appendingPathComponent(UUID().uuidString)
+        app.launchArguments = ["-MehHome", home.path]
+        if let look { app.launchArguments += ["-look", look] }
+        if paired { app.launchArguments += ["-MehPair", invitation] }
+        app.launch()
+        if paired { see(named("Jump to anything"), "the sidebar") }
+    }
+
+    var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "phone" }
+
+    var hasColumns: Bool { named("Hide the sidebar").exists }
+
+    func named(_ name: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: name).firstMatch
+    }
+
+    func page(saying words: String) -> XCUIElement {
+        app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+    }
+
+    func text(saying words: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+    }
+
+    @discardableResult
+    func see(_ element: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        XCTAssertTrue(element.waitForExistence(timeout: patience), "never saw \(what)", file: file, line: line)
+        return element
+    }
+
+    func tap(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        see(named(name), name, file: file, line: line).tap()
+    }
+
+    func gone(_ element: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        let away = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == false"), object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [away], timeout: patience), .completed, "\(what) never went away", file: file, line: line)
+    }
+
+    func shown(_ element: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        let here = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [here], timeout: patience), .completed, "\(what) never showed", file: file, line: line)
+    }
+
+    func openThread(_ title: String) {
+        tap(title)
+        see(named("Message"), "the thread \(title)")
+    }
+
+    var window: CGRect { app.windows.firstMatch.frame }
+
+    func swipeFromLeftEdge() {
+        let button = named("Show the sidebar")
+        let edge = button.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 4 - button.frame.minX, dy: 120))
+        edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: window.width * 0.6, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0)
+    }
+
+    func swipeSidebarAway() {
+        let field = named("Jump to anything")
+        let from = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: 0, dy: 160))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: -field.frame.width, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0)
+    }
+
+    func shoot(_ name: String) {
+        Self.taken += 1
+        let shot = app.screenshot()
+        let attachment = XCTAttachment(screenshot: shot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        XCTContext.runActivity(named: name) { $0.add(attachment) }
+        guard let shots else { return }
+        let file = shots.appendingPathComponent(String(format: "%02d-%@.png", Self.taken, name))
+        try? shot.pngRepresentation.write(to: file)
+    }
+}

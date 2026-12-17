@@ -1,6 +1,6 @@
 import type { Names } from "./bridge.ts";
-import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Turn, elapsed, isRunning } from "./items.ts";
-import type { Action, ModelChoice, PlanItem, PullRequest, Step, Summary, Wait } from "./proto.ts";
+import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Subthread, type Turn, canFold, elapsed, isRunning, stateOf } from "./items.ts";
+import type { Action, ModelChoice, PlanItem, PullRequest, Sender, Step, Summary, Wait } from "./proto.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
 
 export type Part =
@@ -65,8 +65,13 @@ export function worked({ items, workedMs, steps }: Stretch): string {
 
 export type Made = { said: Part[]; opens: "changes" | "pr" | "subthread"; about: string; verb?: string };
 
+export function folded(turn: Turn): Subthread[] {
+  const groups = turn.items.slice(turn.leadCount).flatMap((item) => (item.is === "subthreads" && canFold(item) ? [item.threads] : []));
+  return [...new Set(groups.flat())];
+}
+
 export function made(turn: Turn): Made[] {
-  const subthreads = turn.items.filter((item) => item.is === "subthread");
+  const subthreads = folded(turn);
   const files = [...turn.files.entries()].filter(([, { added, removed }]) => added || removed);
   const { card, passedPrOn } = turn;
   const pr = card ? null : turn.pr;
@@ -92,6 +97,7 @@ export function repository(url: string): string {
 export function nothingForYou(turn: Turn): string {
   const news = turn.items.slice(0, turn.leadCount).findLast((item) => item.is === "pr" || item.is === "quiet");
   const said = news?.is === "pr" ? news.note || pullRequest(news.pr) : news?.is === "quiet" ? news.text : "";
+  if (!said) return "Nothing needed you.";
   const since = turn.sinceLastMs ?? 0;
   if (since < 60_000) return `${said} Nothing needed you.`;
   const lower = /^[A-Z][a-z]/.test(said) ? said.charAt(0).toLowerCase() + said.slice(1) : said;
@@ -300,6 +306,18 @@ export function asks(question: string): string {
   return all.findLast((one) => /\?[)"”*_`]*$/.test(one)) ?? all[0] ?? "";
 }
 
+export function introduction({ title }: Sender): string {
+  return `From the thread "${title}", not the person:\n\n`;
+}
+
+const MOST_QUOTED = 120;
+
+export function quoted(message: string): string {
+  const line = message.split("\n").map((one) => one.trim()).find(Boolean) ?? "";
+  if (line.length <= MOST_QUOTED) return `“${line}”`;
+  return `“${line.slice(0, MOST_QUOTED).replace(/\s+\S*$/, "")}…”`;
+}
+
 export function progress(items: PlanItem[]): string {
   return `${items.filter((item) => item.status === "done").length} of ${items.length} done`;
 }
@@ -310,6 +328,18 @@ export function waiting(wait: Wait, now: number): string {
 
 export function withoutColours(output: string): string {
   return output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
+}
+
+export function took({ began, ended }: Subthread, now: number): string {
+  const ms = Math.max(0, (ended ?? now) - began);
+  if (ms >= 60_000) return brief(ms);
+  return ended === null ? "" : spent(ms);
+}
+
+export function facts(subthread: Subthread, now: number): string {
+  const { device, pr } = subthread.now ?? {};
+  const time = stateOf(subthread) === "needs-you" ? "" : took(subthread, now);
+  return [device, pr && `#${pr}`, time].filter(Boolean).join(", ");
 }
 
 const SILENT_MS = 5 * 60_000;

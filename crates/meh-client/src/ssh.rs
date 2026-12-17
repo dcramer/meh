@@ -35,7 +35,7 @@ const LAST_WORDS: Duration = Duration::from_secs(3);
 pub enum Goal {
     Join {
         to: Joining,
-        ours: BTreeSet<DeviceId>,
+        online: BTreeSet<DeviceId>,
         leaves: bool,
     },
     Gateway {
@@ -351,25 +351,22 @@ fn order<'a>(there: &There, goal: &Goal, carried: &'a [Carried]) -> Result<Order
         SshError::Unsupported(what)
     })?;
     let is_worker = there.role == "worker";
-    if let Goal::Join { ours, .. } = goal
-        && let Some(device) = there.device.filter(|it| is_worker && ours.contains(it))
+    if let Goal::Join { online, .. } = goal
+        && let Some(device) = there.device.filter(|it| is_worker && online.contains(it))
     {
         return Err(SshError::AlreadyYours(device));
     }
-    let is_set_up = is_worker || there.role == "gateway";
+    let is_ours = matches!(goal, Goal::Join { to, .. } if there.gateway == Some(to.gateway));
+    let is_back = is_worker && is_ours;
+    let may_replace = there.role != "gateway" && (!is_worker || is_back);
     let brings = carried.iter().find(|carried| {
         let is_newer = there.has.is_none() || there.has < carried.build.version();
-        !is_set_up && carried.build.file == file && is_newer
+        (may_replace || there.has.is_none()) && carried.build.file == file && is_newer
     });
     let (what, code, more) = match goal {
         _ if there.role == "gateway" => ("code", String::new(), String::new()),
         Goal::Join { to, leaves, .. } => {
-            let was_removed = is_worker && there.gateway == Some(to.gateway);
-            let what = if *leaves || was_removed {
-                "rejoin"
-            } else {
-                "join"
-            };
+            let what = if *leaves || is_back { "rejoin" } else { "join" };
             (what, to.code.clone(), to.addresses.join(" "))
         }
         Goal::Gateway { code, leaves } => {
@@ -762,7 +759,7 @@ esac
                 addresses: addresses.iter().map(ToString::to_string).collect(),
                 code: "K7Q4M2".into(),
             },
-            ours: [id(2)].into(),
+            online: [id(2)].into(),
             leaves: false,
         }
     }
@@ -830,7 +827,7 @@ esac
     }
 
     #[tokio::test]
-    async fn a_device_you_know_is_recognised_and_one_you_removed_comes_back() {
+    async fn a_device_that_is_online_is_recognised_and_any_other_comes_back() {
         let place = Place::new();
         place.mehd("there/.local/bin/mehd", "0.1.0-dev.1");
         place.is_worker(2, 1);
@@ -838,9 +835,11 @@ esac
         let device = id(2);
         assert_eq!(ours.unwrap_err(), SshError::AlreadyYours(device));
         assert_eq!(place.read("asked"), "", "it's left alone");
+        std::fs::remove_file(place.0.join("there/.local/bin/mehd")).unwrap();
 
         place.is_worker(3, 1);
-        let joined = place.set_up(join(&["atlas:7433"]), &[]).await.unwrap();
+        let carried = [place.carries("0.1.0-dev.2")];
+        let joined = place.set_up(join(&["atlas:7433"]), &carried).await.unwrap();
         let Reached::Joined(Some(device)) = joined else {
             panic!("it doesn't say which device it is");
         };
@@ -849,6 +848,22 @@ esac
             place.read("asked"),
             "setup join atlas:7433 --code K7Q4M2 --leave\n"
         );
+        assert!(place.read(".local/bin/mehd").contains("dev.2"));
+
+        let newer = [place.carries("0.1.0-dev.3")];
+        let again = place.set_up(join(&["atlas:7433"]), &newer).await;
+        assert!(matches!(again, Ok(Reached::Joined(Some(_)))));
+        assert!(place.read(".local/bin/mehd").contains("dev.3"));
+    }
+
+    #[tokio::test]
+    async fn a_gateway_whose_mehd_was_deleted_gets_it_back() {
+        let place = Place::new();
+        place.has_role("gateway");
+        let carried = [place.carries("0.1.0-dev.2")];
+        let reached = place.set_up(gateway(), &carried).await;
+        assert!(matches!(reached, Ok(Reached::Gateway { .. })));
+        assert!(place.read(".local/bin/mehd").contains("dev.2"));
     }
 
     #[tokio::test]

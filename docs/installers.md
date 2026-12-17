@@ -65,7 +65,8 @@ the Linux app and its menu entry.
 | **Linux** | The app unpacks next to itself, then swaps the files |
 | **mehd** | It replaces its own file, and goes back if the new one doesn't work |
 
-The app can also put the mehd it comes with on your devices. [`build.rs`](../crates/meh-link/src/build.rs)
+The app also sends the mehd it comes with to devices that have an older one, by itself unless **Update automatically**
+is off. [`builds.rs`](../crates/meh-client/src/builds.rs) decides which and when. [`build.rs`](../crates/meh-link/src/build.rs)
 has the rules for that, and both sides use them: a release takes only what `release.txt` and the notice
 prove, and the app passes those on. A build without release keys takes any.
 

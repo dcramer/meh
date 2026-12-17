@@ -4,7 +4,6 @@ mod load;
 
 use crate::{
     groups::Grouped,
-    hub::Status,
     logos,
     look::look,
     names::Named as _,
@@ -48,7 +47,7 @@ pub enum Check {
 impl Shell {
     pub fn render_devices(&self, width: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let hub = self.hub.read(cx);
-        let is_sending = !hub.updates.wants.is_empty();
+        let is_sending = hub.updates.builds.is_waiting();
         let ours = hub.prefs.tunnels.iter().map(|host| (host.clone(), None));
         let others = hub.prefs.other_tunnels.iter();
         let others = others.map(|other| (other.host.clone(), Some(other.name.clone())));
@@ -73,6 +72,7 @@ impl Shell {
                 .collect();
             content.push(section("Connected through SSH", rows));
         }
+        content.push(self.render_clients(cx));
         content.push(self.render_updates(cx));
         content
     }
@@ -91,7 +91,7 @@ impl Shell {
         (ready.len() > 1).then(|| {
             ui::button("update-all", "Update all", Weight::Plain, cx).on_click(cx.listener(
                 move |shell, _, window, cx| {
-                    shell.send_builds(ours.clone(), window, cx);
+                    shell.update_from_here(ours.clone(), cx);
                     if !theirs.is_empty() {
                         shell.update_devices(theirs.clone(), window, cx);
                     }
@@ -100,39 +100,8 @@ impl Shell {
         })
     }
 
-    fn send_builds(
-        &mut self,
-        to: impl IntoIterator<Item = DeviceId>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.hub.update(cx, |hub, cx| {
-            hub.updates.wants.extend(to);
-            cx.notify();
-        });
-        self.send_wanted(window, cx);
-    }
-
-    pub fn send_wanted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let gateway = self.gateway(cx);
-        let hub = self.hub.read(cx);
-        if hub.updates.wants.is_empty() || hub.status != Status::Online {
-            return;
-        }
-        let older = devices::older_than_this_app(&hub.index, &hub.updates.carried);
-        let ready = |id: &DeviceId| {
-            !hub.updates.sending.contains(id)
-                && devices::to_send(&hub.index, gateway, *id, &hub.updates.carried).is_some()
-        };
-        let wants = hub.updates.wants.iter().filter(|id| older.contains(id));
-        let wants: BTreeSet<_> = wants.copied().collect();
-        let now: Vec<_> = wants.iter().filter(|id| ready(id)).copied().collect();
-        if wants != hub.updates.wants {
-            self.hub.update(cx, |hub, _| hub.updates.wants = wants);
-        }
-        for id in now {
-            self.send_build(id, window, cx);
-        }
+    fn update_from_here(&self, to: impl IntoIterator<Item = DeviceId>, cx: &mut Context<Self>) {
+        self.hub.update(cx, |hub, cx| hub.update_from_here(to, cx));
     }
 
     fn gateway(&self, cx: &App) -> Option<DeviceId> {
@@ -148,14 +117,8 @@ impl Shell {
 
     fn sign(&self, id: DeviceId, update: &Update, cx: &App) -> Option<Sign> {
         let hub = self.hub.read(cx);
-        let sending = match hub.updates.sending.contains(&id) {
-            true => Some(Sending::Now),
-            false => hub
-                .updates
-                .wants
-                .contains(&id)
-                .then_some(Sending::InItsTurn),
-        };
+        let asked = hub.updates.is_asked(id).then_some(Sending::Asked);
+        let sending = hub.updates.builds.of(id).or(asked);
         devices::sign(update, sending, &hub.device_name(id))
     }
 
@@ -178,9 +141,11 @@ impl Shell {
         }
         let icon = ui::icon(icon);
         let icon = match sign.shows {
-            Shows::Updating => {
-                ui::turning(icon, SharedString::from(format!("turning-{id}")), &look)
-            }
+            Shows::Updating => ui::turning(
+                icon,
+                SharedString::from(format!("turning-{id}")),
+                look.quiet,
+            ),
             _ => icon.text_color(colour).into_any_element(),
         };
         div()
@@ -206,9 +171,9 @@ impl Shell {
         cx.listener(move |shell, _, window, cx| {
             cx.stop_propagation();
             match act {
-                Act::Send => shell.send_build(id, window, cx),
+                Act::Send => shell.update_from_here([id], cx),
                 Act::SendAfterTheGateway => {
-                    shell.send_builds(gateway.into_iter().chain([id]), window, cx)
+                    shell.update_from_here(gateway.into_iter().chain([id]), cx)
                 }
                 Act::Update | Act::TryAgain => shell.update_devices(vec![id], window, cx),
             }
@@ -219,6 +184,19 @@ impl Shell {
         let hub = self.hub.read(cx);
         let known = hub.updates.knows_carried;
         known.then(|| devices::stuck(&hub.index, id, &hub.updates.carried))?
+    }
+
+    fn moves_the_gateway(&self, id: DeviceId, cx: &App) -> Option<AnyElement> {
+        let hub = self.hub.read(cx);
+        let to = hub.moves_to?;
+        let words = if to == id {
+            "Becoming your gateway".to_owned()
+        } else if self.gateway(cx) == Some(id) {
+            format!("Moving the gateway to {}", hub.device_name(to))
+        } else {
+            return None;
+        };
+        Some(ui::busy(words, cx))
     }
 
     fn needs_github(&self, id: DeviceId, cx: &App) -> bool {
@@ -402,6 +380,7 @@ impl Shell {
             false => head.about(ui::quiet(about, cx).text_size(px(13.))),
         };
         let mut content = vec![head.render()];
+        content.extend(self.moves_the_gateway(id, cx));
         let waiting = self.what_needs_you(id, &info, &update, cx);
         content.extend((!waiting.is_empty()).then(|| group(waiting)));
         content.extend(self.render_load(id, &info, cx));
@@ -414,7 +393,6 @@ impl Shell {
         if gateway == Some(id) {
             let addresses = device.gateway.map(|its| its.addresses).unwrap_or_default();
             content.push(self.render_addresses(id, addresses, cx));
-            content.push(self.render_who_connects(cx));
         }
         content
     }
@@ -427,6 +405,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
         let mut rows = vec![];
+        if !info.online {
+            let row = match self.hub.read(cx).place_here(id) {
+                Some(_) => {
+                    Row::new("It's on this computer").detail("This puts mehd back if it's gone.")
+                }
+                None => Row::new("Check that it's on")
+                    .detail("Setting it up again keeps the threads that are still on it."),
+            };
+            rows.push(row.control(self.way_back(id, cx)).render(cx));
+        }
         for problem in info.problems.iter().filter(|_| info.online) {
             rows.push(failed(capital(problem), cx).render(cx));
         }
@@ -524,7 +512,7 @@ impl Shell {
         )
     }
 
-    fn render_who_connects(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_clients(&self, cx: &mut Context<Self>) -> AnyElement {
         let hub = self.hub.read(cx);
         let mut apps: Vec<_> = hub.index.state.devices.iter().collect();
         apps.retain(|(id, device)| {
@@ -572,7 +560,9 @@ impl Shell {
         let leave = then(|shell, _, cx| {
             if let Some(link) = shell.link(cx) {
                 let asked = link.leave_github();
-                shell.hub.update(cx, |hub, cx| hub.report(asked, cx));
+                shell.hub.update(cx, |hub, cx| {
+                    hub.report(asked, "Couldn't sign out of GitHub", cx)
+                });
             }
         });
         self.confirm("Sign out of GitHub?", what, "Sign out", leave, window, cx);
@@ -630,38 +620,6 @@ impl Shell {
         ui::button(key, words, Weight::Plain, cx).on_click(self.starts_update(id, act, cx))
     }
 
-    fn send_build(&mut self, id: DeviceId, window: &mut Window, cx: &mut Context<Self>) {
-        let gateway = self.gateway(cx);
-        let hub = self.hub.read(cx);
-        let carried = devices::to_send(&hub.index, gateway, id, &hub.updates.carried);
-        let (Some(carried), Some(link)) = (carried.cloned(), self.link(cx)) else {
-            return;
-        };
-        let asked = link.send_build(id, carried);
-        self.set_sending(id, true, cx);
-        self.ask_either(asked, window, cx, move |shell, sent, _, cx| {
-            shell.set_sending(id, false, cx);
-            shell.hub.update(cx, |hub, _| hub.updates.wants.remove(&id));
-            if let Err(error) = sent {
-                if gateway == Some(id) {
-                    shell.hub.update(cx, |hub, _| hub.updates.wants.clear());
-                }
-                let name = shell.hub.read(cx).device_name(id);
-                shell.toast(format!("Couldn't update {name}: {error}."), None, cx);
-            }
-        });
-    }
-
-    fn set_sending(&self, id: DeviceId, on: bool, cx: &mut Context<Self>) {
-        self.hub.update(cx, |hub, cx| {
-            match on {
-                true => hub.updates.sending.insert(id),
-                false => hub.updates.sending.remove(&id),
-            };
-            cx.notify();
-        });
-    }
-
     pub fn update_devices(
         &mut self,
         ids: Vec<DeviceId>,
@@ -700,10 +658,15 @@ impl Shell {
     ) {
         let Some(link) = self.link(cx) else { return };
         for id in ids {
-            let name = self.hub.read(cx).device_name(*id);
-            let asked = link.ask_worker::<()>(*id, WorkerCommand::Update);
-            self.ask(asked, window, cx, move |shell, (), _, cx| {
-                shell.toast(format!("{name} is starting its new version."), None, cx);
+            let id = *id;
+            let asked = link.ask_worker::<()>(id, WorkerCommand::Update);
+            self.hub.update(cx, |hub, cx| hub.asked_to_start(id, cx));
+            self.ask_either(asked, window, cx, move |shell, started, _, cx| {
+                if let Err(why) = started {
+                    let name = shell.hub.read(cx).device_name(id);
+                    shell.hub.update(cx, |hub, cx| hub.didnt_start(id, cx));
+                    shell.failed(format!("Couldn't update {name}"), &why, cx);
+                }
             });
         }
     }
@@ -745,10 +708,7 @@ impl Shell {
                     })),
             )
         });
-        let (title, has) = (
-            format!("Add a tag to {name}"),
-            (automatic.clone(), name.to_owned()),
-        );
+        let (title, has) = (format!("Add a tag to {name}"), automatic.clone());
         let add = ui::button("add-tag", "Add", Weight::Quiet, cx)
             .h(px(20.))
             .px(px(7.))
@@ -759,17 +719,18 @@ impl Shell {
             .text_size(px(12.))
             .text_color(look(cx).faint)
             .on_click(cx.listener(move |shell, _, window, cx| {
-                let (automatic, name) = has.clone();
+                let automatic = has.clone();
                 shell.ask_for(
                     title.clone(),
                     "",
                     "Add tag",
-                    move |shell, typed, _, cx| match place::tag(&typed) {
-                        Ok(tag) if automatic.contains(&tag) => {
-                            shell.toast(format!("{name} is tagged {tag} already."), None, cx)
+                    move |shell, typed, _, cx| {
+                        let tag = place::tag(&typed).map_err(|why| sentence(&why))?;
+                        if automatic.contains(&tag) {
+                            return Err(format!("It's tagged {tag} already."));
                         }
-                        Ok(tag) => shell.change(Op::DeviceTag { id, tag, on: true }, cx),
-                        Err(why) => shell.toast(sentence(&why), None, cx),
+                        shell.change(Op::DeviceTag { id, tag, on: true }, cx);
+                        Ok(())
                     },
                     window,
                     cx,
@@ -798,11 +759,18 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let Some(link) = self.link(cx) else { return };
-        self.toast(format!("Moving your gateway to {name}…"), None, cx);
+        self.hub.update(cx, |hub, cx| {
+            hub.moves_to = Some(to);
+            cx.notify();
+        });
         let asked = link.move_gateway(to, name);
         self.ask_either(asked, window, cx, |shell, moved, _, cx| {
+            shell.hub.update(cx, |hub, cx| {
+                hub.moves_to = None;
+                cx.notify();
+            });
             if let Err(error) = moved {
-                shell.toast(sentence(&error), None, cx);
+                shell.failed("Couldn't move your gateway", &error, cx);
             }
         });
     }
@@ -823,7 +791,7 @@ impl Shell {
                 "{name} is in WSL, where only its own PC can connect to it. {} couldn't. Install Tailscale in it first.",
                 words::all(&names)
             );
-            return self.toast(words, None, cx);
+            return self.cant(words, cx);
         }
         self.confirm(
             format!("Make {name} your gateway?"),
@@ -845,7 +813,7 @@ impl Shell {
             return Some(Line {
                 detail: "None online".into(),
                 off: true,
-                ..Line::new(title, move |shell, _, cx| shell.toast(why, None, cx))
+                ..Line::new(title, move |shell, _, cx| shell.cant(why, cx))
             });
         }
         Some(Line::new(title, move |shell, window, cx| {
@@ -947,7 +915,8 @@ impl Shell {
                 let can = info.online && info.installing.is_some();
                 if can && compose::presence(info, harness) != Presence::Absent {
                     let off = WorkerCommand::UseAgent { harness, on: false };
-                    hub.report(link.ask_worker::<()>(*worker, off), cx);
+                    let what = format!("Couldn't stop using {}", harness.name());
+                    hub.report(link.ask_worker::<()>(*worker, off), what, cx);
                 }
             }
         });

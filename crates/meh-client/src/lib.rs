@@ -1,6 +1,8 @@
 pub mod browser;
+pub mod builds;
 pub mod carried;
 pub mod catching_up;
+pub mod changes;
 pub mod claim;
 pub mod compose;
 pub mod connectors;
@@ -21,6 +23,7 @@ pub mod setup;
 pub mod sidebar;
 pub mod sky;
 pub mod ssh;
+pub mod subthreads;
 pub mod system;
 pub mod updater;
 pub mod usage;

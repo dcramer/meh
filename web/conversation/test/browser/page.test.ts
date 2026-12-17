@@ -426,7 +426,7 @@ test("a hostile app can't reach the page, the bridge or the network", async (t) 
 });
 
 const MOVING = `document.getAnimations().map((a) => a.animationName).filter(Boolean)`;
-const NEWS = `${MOVING}.filter((name) => name !== "spin")`;
+const NEWS = `${MOVING}.filter((name) => name !== "breathe")`;
 
 test("only a new turn, a question, its answer, a reply and what a turn made move", async () => {
   const { tab, scene } = await host.open("arriving");
@@ -453,7 +453,7 @@ test("less motion turns all of it off, whoever asks", async () => {
   assert.equal(await mine.tab.run("return document.querySelectorAll('.icon.is-running').length > 0"), true);
   assert.deepEqual(await mine.tab.run(`return ${MOVING}`), []);
   await mine.tab.run("meh.motion('system')");
-  assert.ok((await mine.tab.run<string[]>(`return ${MOVING}`)).includes("spin"));
+  assert.ok((await mine.tab.run<string[]>(`return ${MOVING}`)).includes("breathe"));
 
   const asks = () => mine.tab.run<boolean[]>("return posted.filter((m) => m.call === 'system').map((m) => m.lessMotion)");
   assert.deepEqual(await asks(), [false]);

@@ -98,14 +98,13 @@ impl Shell {
             );
             let name = shell.hub.read(cx).device_name(worker);
             match saved {
-                Ok(folder) => {
+                Ok(_) => {
                     if is_open {
                         shell.close_setup(window, cx);
                     }
-                    shell.toast(format!("{name} clones repos into {folder} now"), None, cx);
                 }
                 Err(why) if is_open => shell.setup_failed(why, cx),
-                Err(why) => shell.toast(format!("Couldn't change it on {name}: {why}"), None, cx),
+                Err(why) => shell.failed(format!("Couldn't change it on {name}"), &why, cx),
             }
         });
         cx.notify();

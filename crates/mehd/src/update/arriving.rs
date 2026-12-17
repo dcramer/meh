@@ -8,17 +8,24 @@ use std::{
 const SENT: &str = "sent-";
 
 #[derive(Debug, PartialEq)]
-pub struct SentFile(PathBuf);
+pub struct SentFile {
+    path: PathBuf,
+    sum: String,
+}
 
 impl SentFile {
     pub fn path(&self) -> &Path {
-        &self.0
+        &self.path
+    }
+
+    pub fn sum(&self) -> &str {
+        &self.sum
     }
 }
 
 impl Drop for SentFile {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 
@@ -43,10 +50,12 @@ impl Arriving {
     pub fn start(folder: &Path, build: Build) -> io::Result<Self> {
         std::fs::create_dir_all(folder)?;
         let path = folder.join(format!("{SENT}{:x}", rand::random::<u64>()));
+        let file = std::fs::File::create_new(&path)?;
+        let sum = build.sum.clone();
         Ok(Self {
             build,
-            file: std::fs::File::create_new(&path)?,
-            sent: SentFile(path),
+            file,
+            sent: SentFile { path, sum },
             at: 0,
             hash: Sha256::new(),
         })

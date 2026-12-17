@@ -1,5 +1,8 @@
 use crate::{
-    desk::{Answer, Desk, follow::awaits},
+    desk::{
+        Answer, Desk,
+        follow::{awaits, news_of},
+    },
     log_error,
     words::say,
     worker::WorkerError,
@@ -148,6 +151,7 @@ impl Desk {
             parent,
             title,
             summary,
+            end,
         } = finished;
         let own = self.worker().summary(parent).map_err(say)?;
         if !own.running && !awaits(&own, thread) {
@@ -160,10 +164,14 @@ impl Desk {
                 },
                 None => String::new(),
             };
-            let note = format!("Your subthread \"{title}\" finished: {summary}{work}");
+            let note = format!("{}{work}", news_of(&title, end, &summary));
             self.worker().note(parent, note).await.map_err(say)?;
         }
-        let kind = EventKind::SubthreadFinished { thread, summary };
+        let kind = EventKind::SubthreadFinished {
+            thread,
+            summary,
+            end,
+        };
         self.worker().record(parent, kind).await.map_err(say)?;
         Ok(Value::Null)
     }

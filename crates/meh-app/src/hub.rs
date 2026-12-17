@@ -1,7 +1,8 @@
-use crate::{look, tunnel::Tunnels, updates::AppUpdates};
+use crate::{leaving::Leaving, look, setup::Pick, tunnel::Tunnels, updates::AppUpdates};
 use gpui_kit::*;
 use meh_client::sidebar::State;
 use meh_client::{
+    changes::{Change, Shown},
     devices,
     link::{Asked, Link, Network, Told},
     prefs::{Folder, Prefs},
@@ -11,8 +12,8 @@ use meh_client::{
     wsl,
 };
 use meh_link::{
-    api::{Index, Listed, News, StartThread, ThreadCommand, Why},
-    client::{Paired, is_on_a_tailnet},
+    api::{Listed, News, StartThread, ThreadCommand, Why},
+    client::{ClientError, Paired, is_on_a_tailnet},
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::Op,
@@ -22,6 +23,8 @@ use meh_proto::{
     thread::Mark,
 };
 use std::{collections::BTreeSet, time::Duration};
+
+const NEWS_FOLLOWS_WITHIN: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
@@ -33,9 +36,15 @@ pub enum Status {
 }
 
 pub enum HubEvent {
-    Problem(String),
+    Problem(Problem),
     Open(ThreadId),
     Moved(String),
+}
+
+pub struct Problem {
+    pub what: String,
+    pub why: String,
+    pub again: Option<Change>,
 }
 
 pub struct Hub {
@@ -45,11 +54,12 @@ pub struct Hub {
     pub device: DeviceId,
     network: Network,
     pub link: Option<Link>,
-    pub index: Index,
+    pub index: Shown,
     new_threads: Starting,
     pub status: Status,
     pub tunnels: Tunnels,
     pub updates: AppUpdates,
+    pub leaving: Option<Leaving>,
     pub starting: bool,
     pub start_failed: Option<String>,
     pub hosted_here: bool,
@@ -60,6 +70,8 @@ pub struct Hub {
     following: Option<Task<()>>,
     saving: Option<Task<()>>,
     notified: BTreeSet<ThreadId>,
+    pub last_used: Option<WindowId>,
+    pub moves_to: Option<DeviceId>,
 }
 
 impl EventEmitter<HubEvent> for Hub {}
@@ -91,11 +103,12 @@ impl Hub {
             device,
             network,
             link: None,
-            index: Index::default(),
+            index: Shown::default(),
             new_threads: Starting::default(),
             status: Status::Connecting,
             tunnels,
             updates,
+            leaving: None,
             starting: false,
             start_failed: None,
             hosted_here: false,
@@ -106,6 +119,8 @@ impl Hub {
             following: None,
             saving: None,
             notified: BTreeSet::new(),
+            last_used: None,
+            moves_to: None,
         });
         cx.set_global(Shared(hub.clone()));
         hub.update(cx, |hub, cx| {
@@ -146,9 +161,11 @@ impl Hub {
     pub fn save(&mut self, cx: &mut Context<Self>) {
         self.saving = None;
         if let Err(error) = self.folder.save(&self.prefs) {
-            cx.emit(HubEvent::Problem(format!(
-                "Couldn't save this window's settings: {error}"
-            )));
+            cx.emit(HubEvent::Problem(Problem {
+                what: "Couldn't save this window's settings".into(),
+                why: error.to_string(),
+                again: None,
+            }));
         }
     }
 
@@ -169,7 +186,7 @@ impl Hub {
         (self.device, self.key) = (paired.device, key);
         self.prefs.device = Some(self.device);
         (self.prefs.wsl, self.prefs.thread) = (wsl, None);
-        self.index = Index::default();
+        self.index = Shown::default();
         self.new_threads.clear();
         self.pair(paired, cx);
         Ok(())
@@ -312,15 +329,18 @@ impl Hub {
                 self.status = Status::Online;
                 self.start_failed = None;
                 self.tried = true;
-                meh_client::apply(&mut self.index, news);
-                self.new_threads.show(&mut self.index);
+                let new_threads = &mut self.new_threads;
+                self.index.beneath(|index| {
+                    meh_client::apply(index, news);
+                    new_threads.show(index);
+                });
                 if settings {
-                    self.follow_diagnostics(cx);
-                    self.follow_automatic_updates(cx);
-                    self.keep_wsl_awake(cx);
+                    self.follow_settings(cx);
                 }
+                self.updates.follow(&self.index);
                 self.learn_addresses(cx);
                 self.clear_answered(cx);
+                self.send_builds(cx);
             }
             Told::Offline(_) if self.starting => {}
             Told::Offline(why) => {
@@ -335,10 +355,17 @@ impl Hub {
             Told::Moved(paired) => {
                 let name = paired.gateway_name.clone();
                 self.pair(*paired, cx);
+                self.moves_to = None;
                 cx.emit(HubEvent::Moved(name));
             }
         }
         cx.notify();
+    }
+
+    fn follow_settings(&mut self, cx: &mut Context<Self>) {
+        self.follow_diagnostics(cx);
+        self.follow_automatic_updates(cx);
+        self.keep_wsl_awake(cx);
     }
 
     fn learn_addresses(&mut self, cx: &mut Context<Self>) {
@@ -418,47 +445,126 @@ impl Hub {
         }
     }
 
+    #[expect(clippy::disallowed_methods, reason = "this is what shows it")]
     pub fn change(&mut self, ops: Vec<Op>, cx: &mut Context<Self>) {
-        if let Some(asked) = self.link.as_ref().map(|link| link.change(ops)) {
-            self.report(asked, cx);
-        }
+        let Some(link) = self.link.clone() else {
+            return;
+        };
+        self.show_early(link.change(ops.clone()), Change::Settings(ops), cx);
     }
 
     pub fn read(&mut self, thread: ThreadId, cx: &mut Context<Self>) -> Option<State> {
-        let link = self.link.as_ref()?;
-        let summary = &mut self.index.threads.get_mut(&thread)?.summary;
-        let was = State::of(summary);
-        let upto = summary.unread.take()?;
-        drop(link.tell_thread(thread, ThreadCommand::Read { upto }));
-        cx.notify();
+        let summary = &self.index.threads.get(&thread)?.summary;
+        let (was, upto) = (State::of(summary), summary.unread?);
+        self.link.as_ref()?;
+        self.tell(thread, ThreadCommand::Read { upto }, cx);
         Some(was)
     }
 
+    #[expect(clippy::disallowed_methods, reason = "this is what shows it")]
     pub fn tell(&mut self, thread: ThreadId, command: ThreadCommand, cx: &mut Context<Self>) {
-        if let Some(asked) = self
-            .link
-            .as_ref()
-            .map(|link| link.tell_thread(thread, command))
-        {
-            self.report(asked, cx);
+        let Some(link) = self.link.clone() else {
+            return;
+        };
+        let asked = link.tell_thread(thread, command.clone());
+        self.show_early(asked, Change::Thread { thread, command }, cx);
+    }
+
+    pub fn try_again(&mut self, change: Change, cx: &mut Context<Self>) {
+        match change {
+            Change::Settings(ops) => self.change(ops, cx),
+            Change::Thread { thread, command } => self.tell(thread, command, cx),
         }
     }
 
+    fn show_early<T: Send + 'static>(
+        &mut self,
+        asked: Asked<T>,
+        change: Change,
+        cx: &mut Context<Self>,
+    ) {
+        let failed = change.didnt_happen(&self.index);
+        let is_setting = matches!(change, Change::Settings(_));
+        let is_reading = matches!(
+            change,
+            Change::Thread {
+                command: ThreadCommand::Read { .. },
+                ..
+            }
+        );
+        let now = meh_client::now_ms();
+        let shown = self.index.add(change.clone(), now);
+        cx.notify();
+        cx.spawn(async move |hub, cx| {
+            let answer = asked.await;
+            if is_reading && answer.is_err() {
+                return;
+            }
+            if answer.is_ok() && shown.is_some() {
+                cx.background_executor().timer(NEWS_FOLLOWS_WITHIN).await;
+            }
+            let _ = hub.update(cx, |hub, cx| {
+                let was_there = shown.is_some_and(|it| hub.index.forget(it));
+                if was_there && answer.is_ok() {
+                    tracing::warn!("a change was made, but no news of it came");
+                }
+                if was_there && is_setting {
+                    hub.follow_settings(cx);
+                }
+                cx.notify();
+                if let Err(error) = answer
+                    && (was_there || shown.is_none())
+                {
+                    cx.emit(HubEvent::Problem(Problem {
+                        what: failed,
+                        why: hub.why(&error),
+                        again: Some(change),
+                    }));
+                }
+            });
+        })
+        .detach();
+    }
+
     pub fn thread_starts(&mut self, start: &StartThread, listed: Listed) {
-        self.new_threads.add(&mut self.index, start, listed);
+        let new_threads = &mut self.new_threads;
+        self.index.beneath(|index| {
+            new_threads.add(index, start, listed);
+        });
     }
 
     pub fn thread_failed(&mut self, thread: ThreadId) -> bool {
-        self.new_threads.failed(&mut self.index, thread)
+        let new_threads = &mut self.new_threads;
+        self.index
+            .beneath(|index| new_threads.failed(index, thread))
     }
 
-    pub fn report<T: Send + 'static>(&self, asked: Asked<T>, cx: &mut Context<Self>) {
+    pub fn report<T: Send + 'static>(
+        &self,
+        asked: Asked<T>,
+        what: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let what = what.into();
         cx.spawn(async move |hub, cx| {
             if let Err(error) = asked.await {
-                let _ = hub.update(cx, |_, cx| cx.emit(HubEvent::Problem(error.to_string())));
+                let _ = hub.update(cx, |hub, cx| {
+                    let why = hub.why(&error);
+                    let again = None;
+                    cx.emit(HubEvent::Problem(Problem { what, why, again }));
+                });
             }
         })
         .detach();
+    }
+
+    pub fn why(&self, error: &ClientError) -> String {
+        match error {
+            ClientError::Unreachable { .. } | ClientError::Lost => {
+                format!("can't reach {}", self.gateway_name())
+            }
+            error => error.to_string(),
+        }
     }
 
     pub fn answer_diagnostics(&mut self, share: bool, cx: &mut Context<Self>) {
@@ -503,6 +609,28 @@ impl Hub {
 
     pub fn is_here(&self, worker: DeviceId) -> bool {
         self.here == Some(worker) || self.in_wsl(worker).is_some()
+    }
+
+    fn system_of(&self, device: DeviceId) -> Option<String> {
+        let known = self.prefs.awake.iter().find(|it| it.device == device);
+        let known = known.map(|known| known.system.clone());
+        known.or_else(|| devices::system_on(&self.index, device, &setup::own_name()))
+    }
+
+    pub fn place_here(&self, device: DeviceId) -> Option<Pick> {
+        if wsl::is_here() {
+            return self.system_of(device).map(Pick::Wsl);
+        }
+        (setup::worker_here() == Some(device)).then_some(Pick::Here)
+    }
+
+    pub fn device_in(&self, place: &Pick) -> Option<DeviceId> {
+        let ours = self.index.state.devices.keys().copied();
+        let mut its: Vec<_> = ours
+            .filter(|id| self.place_here(*id).as_ref() == Some(place))
+            .collect();
+        its.sort_by_key(|id| (devices::is_online(&self.index, *id), *id));
+        its.pop()
     }
 
     pub fn gateway_name(&self) -> String {

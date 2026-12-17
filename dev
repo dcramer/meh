@@ -17,6 +17,7 @@ usage() {
 ./dev look              use a throwaway copy on a hidden display, with pretend agents
 ./dev trace             what builds of this folder did lately. With words or an ID it shows those from start
                         to finish, with their logs. ./dev trace --help says more
+./dev ios               build, open or take a shot of the iPhone app, on a Mac. ./dev ios says how
 ./dev package [app]     make what people download, in target/packages
 ./dev send atlas        build mehd, put it on that device through SSH and start it. A worker stays one.
                         Anything else becomes your gateway, and you get a link to paste into the app
@@ -26,7 +27,7 @@ The app is windows, linux or mac. Without one it's this computer's: on Linux in 
 that's windows, and it opens on your Windows desktop.
 
 The app also gets a mehd of this build for other devices of this computer's kind: Add device puts it
-there, and Settings > Devices updates the ones that have an older one.
+there, and the ones that have an older one get it by themselves, the gateway first.
 --release builds it the way people get it. Anything after -- goes to the app:
 ./dev run windows -- --gallery
 USAGE
@@ -39,6 +40,7 @@ case "$command" in
   setup) exec scripts/bootstrap.sh "$@" ;;
   send) exec scripts/send.sh "$@" ;;
   trace) exec node scripts/traces.mjs "$@" ;;
+  ios) exec scripts/ios.sh "$@" ;;
   look)
     [ "$(uname -s)" = Linux ] || fail 'this needs Linux, or WSL'
     if [ "${1:-}" = start ]; then

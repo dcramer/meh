@@ -6,6 +6,7 @@ use crate::{
 use meh_link::pairing::DeviceKind;
 use meh_link::{
     api::{AppInfo, Index, NewVersion, WorkerInfo},
+    build::Build,
     load::Load,
     release::{Version, name as version_name},
 };
@@ -53,7 +54,7 @@ pub fn update(
     let Some(version) = sends.build.version() else {
         return said;
     };
-    if said.is_proving || (coming(info) >= Some(version) && !said.went_wrong) {
+    if said.is_proving || (is_coming(info, &sends.build) && !said.went_wrong) {
         return said;
     }
     let has = version.name();
@@ -96,6 +97,16 @@ fn that_fit<'a>(
     carried.iter().filter(fits)
 }
 
+pub fn can_send(
+    index: &Index,
+    gateway: Option<DeviceId>,
+    id: DeviceId,
+    carried: &[Carried],
+) -> bool {
+    let after = |gateway| after_its_gateway(index, gateway, id, carried).is_some();
+    to_send(index, gateway, id, carried).is_some() || gateway.is_some_and(after)
+}
+
 fn after_its_gateway<'a>(
     index: &Index,
     gateway: DeviceId,
@@ -111,6 +122,35 @@ fn after_its_gateway<'a>(
 pub enum Sending {
     Now,
     InItsTurn,
+    Asked,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked {
+    version: String,
+    problem: Option<String>,
+}
+
+impl Asked {
+    pub fn to_start(info: &WorkerInfo) -> Option<Self> {
+        let new = info.update.as_ref().filter(|_| info.online)?;
+        Some(Self {
+            version: new.version.clone(),
+            problem: new.problem.clone(),
+        })
+    }
+
+    pub fn goes_on(&mut self, info: Option<&WorkerInfo>) -> bool {
+        let now = info
+            .filter(|info| !info.is_proving)
+            .and_then(Self::to_start);
+        let Some(now) = now.filter(|now| now.version == self.version) else {
+            return false;
+        };
+        let has_failed = now.problem.is_some() && now.problem != self.problem;
+        self.problem = now.problem;
+        !has_failed
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,6 +180,7 @@ pub fn sign(update: &Update, sending: Option<Sending>, name: &str) -> Option<Sig
         _ if update.is_proving => {
             return still(Shows::Updating, "Updating. It's making sure it works.");
         }
+        Some(Sending::Asked) => return still(Shows::Updating, "Updating. It restarts by itself."),
         Some(Sending::InItsTurn) => {
             return still(
                 Shows::Waiting,
@@ -208,6 +249,23 @@ fn coming(info: &WorkerInfo) -> Option<Version> {
     let new = info.update.as_ref()?;
     let went_back = new.was_sent && new.problem.is_some();
     read(&new.version).filter(|_| !went_back)
+}
+
+fn is_coming(info: &WorkerInfo, build: &Build) -> bool {
+    let (Some(new), coming) = (&info.update, coming(info)) else {
+        return false;
+    };
+    let is_it = new.sum.is_empty() || new.sum == build.sum;
+    coming > build.version() || (coming == build.version() && is_it)
+}
+
+pub fn went_back(info: &WorkerInfo, build: &Build) -> bool {
+    let new = info.update.as_ref();
+    let failed = new.filter(|new| new.was_sent && new.problem.is_some());
+    failed.is_some_and(|new| match new.sum.is_empty() {
+        true => read(&new.version) == build.version(),
+        false => new.sum == build.sum,
+    })
 }
 
 fn without_this_app(
@@ -333,8 +391,7 @@ pub fn older_than_this_app(index: &Index, carried: &[Carried]) -> Vec<DeviceId> 
             return false;
         };
         let news = |carried: &Carried| {
-            let version = carried.build.fits(running, own).ok();
-            version.is_some_and(|version| coming(info) < Some(version))
+            carried.build.fits(running, own).is_ok() && !is_coming(info, &carried.build)
         };
         info.online && carried.iter().any(news)
     };
@@ -390,6 +447,25 @@ pub fn was_here_before(index: &Index, new: DeviceId) -> Option<DeviceId> {
             && info.is_some_and(|info| !info.online && info.machine.as_ref() == Some(machine))
     };
     index.state.devices.keys().find(is_it).copied()
+}
+
+pub fn system_on(index: &Index, device: DeviceId, pc: &str) -> Option<String> {
+    let wsl = index.workers.get(&device)?.wsl.as_ref()?;
+    let is_it = wsl.pc.eq_ignore_ascii_case(pc);
+    is_it.then(|| wsl.system.clone())
+}
+
+pub fn is_online(index: &Index, device: DeviceId) -> bool {
+    let info = index.workers.get(&device);
+    info.is_some_and(|info| info.online)
+}
+
+pub fn host_of(index: &Index, device: DeviceId) -> Option<String> {
+    let info = index.workers.get(&device);
+    if let Some(wsl) = info.and_then(|info| info.wsl.as_ref()) {
+        return Some(wsl.pc.clone());
+    }
+    Some(index.state.devices.get(&device)?.name.clone())
 }
 
 pub fn is_shut_in(index: &Index, gateway: DeviceId) -> bool {
@@ -450,9 +526,9 @@ pub fn needs_github(index: &Index) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use meh_link::build::{Build, Running};
+    use meh_link::build::Running;
     use meh_link::load::Room;
     use meh_link::shared::{Device, Project};
     use meh_proto::id::ProjectId;
@@ -478,7 +554,7 @@ mod tests {
         assert!(!is_old_app(&bench.index, ""), "it never said");
     }
 
-    fn carries(version: &str) -> Carried {
+    pub fn carries(version: &str) -> Carried {
         Carried {
             path: "mehd-linux-x64".into(),
             build: Build {
@@ -550,6 +626,44 @@ mod tests {
     }
 
     #[test]
+    fn a_device_asked_to_start_its_new_version_shows_it_until_something_comes_of_it() {
+        let mut bench = Bench::new();
+        let first = bench.first;
+        assert_eq!(Asked::to_start(bench.at(first)), None, "nothing is new");
+        let crashed = Some("It went back, because it crashed");
+        bench.offer(first, None, crashed);
+        let asked = Asked::to_start(bench.at(first)).unwrap();
+        let sign = sign(&bench.says(first), Some(Sending::Asked), "linux-01").unwrap();
+        assert_eq!((sign.shows, sign.act), (Shows::Updating, None));
+
+        let after = |bench: &mut Bench, steps: &[(Option<u64>, Option<&str>)]| {
+            let mut asked = asked.clone();
+            let step = |(by, problem): &(Option<u64>, Option<&str>)| {
+                bench.offer(first, *by, *problem);
+                asked.goes_on(Some(bench.at(first)))
+            };
+            steps.iter().map(step).collect::<Vec<_>>()
+        };
+        let getting_it = [(None, crashed), (None, None), (Some(NOW), None)];
+        assert_eq!(after(&mut bench, &getting_it), [true, true, true]);
+        let again = [(None, None), (None, crashed)];
+        assert_eq!(after(&mut bench, &again), [true, false], "it failed again");
+        let otherwise = [(None, Some("Couldn't get it: the disk is full"))];
+        assert_eq!(after(&mut bench, &otherwise), [false]);
+
+        bench.offer(first, None, None);
+        bench.at(first).is_proving = true;
+        assert!(!asked.clone().goes_on(Some(bench.at(first))), "it started");
+        bench.at(first).is_proving = false;
+        bench.at(first).online = false;
+        assert!(!asked.clone().goes_on(Some(bench.at(first))), "it restarts");
+        bench.at(first).online = true;
+        bench.at(first).update = None;
+        assert!(!asked.clone().goes_on(Some(bench.at(first))), "it has it");
+        assert!(!asked.clone().goes_on(None));
+    }
+
+    #[test]
     fn a_sign_follows_what_this_app_sends() {
         let mut bench = Bench::new();
         let (first, second) = (bench.first, bench.second);
@@ -606,6 +720,7 @@ mod tests {
             by_ms,
             problem: problem.map(str::to_owned),
             was_sent: true,
+            sum: String::new(),
         };
         bench.at(first).update = Some(sent(Some(NOW), None));
         assert_eq!(
@@ -618,6 +733,38 @@ mod tests {
         assert_eq!(says.words, "Build 142 crashed, so it went back.");
         assert_eq!((says.act, says.went_wrong), (None, true));
         assert_eq!(bench.says_with(first, "0.5.0-dev.143").act, Some(Act::Send));
+    }
+
+    #[test]
+    fn another_build_of_the_same_number_isnt_the_one_thats_waiting() {
+        let mut bench = Bench::new();
+        let first = bench.first;
+        bench.takes(first, "0.5.0-dev.141", true);
+        let ours = carries("0.5.0-dev.142");
+        let offers = |bench: &Bench| {
+            !older_than_this_app(&bench.index, std::slice::from_ref(&ours)).is_empty()
+        };
+        let waits = |sum: &str, problem: Option<&str>| {
+            Some(NewVersion {
+                version: "0.5.0-dev.142".into(),
+                by_ms: None,
+                problem: problem.map(str::to_owned),
+                was_sent: true,
+                sum: sum.into(),
+            })
+        };
+        bench.at(first).update = waits(&ours.build.sum, None);
+        assert!(!offers(&bench));
+        bench.at(first).update = waits("", None);
+        assert!(!offers(&bench), "an older mehd doesn't say which it is");
+        bench.at(first).update = waits("the one before", None);
+        assert!(offers(&bench));
+
+        let crashed = "It went back, because it crashed";
+        bench.at(first).update = waits("the one before", Some(crashed));
+        assert!(!went_back(bench.at(first), &ours.build));
+        bench.at(first).update = waits(&ours.build.sum, Some(crashed));
+        assert!(went_back(bench.at(first), &ours.build));
     }
 
     #[test]
@@ -652,6 +799,7 @@ mod tests {
             by_ms: None,
             problem: None,
             was_sent: true,
+            sum: String::new(),
         });
         assert_eq!(older(&bench), [second], "the first has it, and waits");
         bench.at(second).online = false;
@@ -671,7 +819,14 @@ mod tests {
                 is_shut_in,
             })
         };
+        let first_host = host_of(&bench.index, first);
+        assert_ne!(first_host.as_deref(), Some("desk"));
+        assert_eq!(system_on(&bench.index, first, "desk"), None);
         bench.at(first).wsl = on("desk", true);
+        assert_eq!(host_of(&bench.index, first).as_deref(), Some("desk"));
+        let as_windows_says_it = system_on(&bench.index, first, "DESK");
+        assert_eq!(as_windows_says_it.as_deref(), Some("Ubuntu"));
+        assert_eq!(system_on(&bench.index, first, "office"), None);
         assert_eq!(by_pc(&bench.index, &ids), ids.map(Home::Device));
         assert_eq!(cut_off_by(&bench.index, first), [second]);
         assert!(cut_off_by(&bench.index, second).is_empty());
@@ -714,14 +869,14 @@ mod tests {
         assert_eq!(was_here_before(&bench.index, new), None, "it was removed");
     }
 
-    struct Bench {
-        index: Index,
-        first: DeviceId,
-        second: DeviceId,
+    pub struct Bench {
+        pub index: Index,
+        pub first: DeviceId,
+        pub second: DeviceId,
     }
 
     impl Bench {
-        fn new() -> Self {
+        pub fn new() -> Self {
             let (first, second) = (DeviceId::made_at(1), DeviceId::made_at(2));
             let mut index = Index::default();
             for (id, name) in [(first, "linux-01"), (second, "linux-02")] {
@@ -750,7 +905,7 @@ mod tests {
             }
         }
 
-        fn at(&mut self, id: DeviceId) -> &mut WorkerInfo {
+        pub fn at(&mut self, id: DeviceId) -> &mut WorkerInfo {
             self.index.workers.get_mut(&id).unwrap()
         }
 
@@ -760,6 +915,7 @@ mod tests {
                 by_ms,
                 problem: problem.map(str::to_owned),
                 was_sent: false,
+                sum: String::new(),
             });
         }
 
@@ -767,7 +923,7 @@ mod tests {
             update(&self.index, Some(self.first), id, &[], NOW)
         }
 
-        fn takes(&mut self, id: DeviceId, release: &str, takes_any: bool) {
+        pub fn takes(&mut self, id: DeviceId, release: &str, takes_any: bool) {
             let info = self.at(id);
             info.release = release.into();
             info.build = Some(Running {

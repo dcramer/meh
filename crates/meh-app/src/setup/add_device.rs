@@ -3,7 +3,7 @@ use crate::{
     look::look,
     names::{self, Named as _},
     rows::{self, Row, group},
-    setup::{Agents, Pick, Setup, Step, first_run::own_name},
+    setup::{Agents, Pick, Setup, Step, first_run::own_name, online},
     shell::{At, Shell},
     ui::{self, Weight, busy, done, failed, field, sentence, text, working},
 };
@@ -16,7 +16,7 @@ use meh_client::{
     devices,
     installer::Installer,
     setup::{self, Joining, LocalError},
-    words, wsl,
+    ssh, words, wsl,
 };
 use meh_link::{
     api::NewCode,
@@ -33,6 +33,8 @@ const LATE: Duration = Duration::from_secs(45);
 
 pub struct NewDevice {
     known: BTreeSet<DeviceId>,
+    online: BTreeSet<DeviceId>,
+    again: Option<DeviceId>,
     pub joined: Option<DeviceId>,
     pub view: View,
     code: Option<NewCode>,
@@ -44,6 +46,7 @@ pub struct NewDevice {
 
 pub enum View {
     Start,
+    Phone,
     Command,
     NothingYet,
     Failed(Failed),
@@ -67,6 +70,7 @@ pub enum Next {
 
 pub struct Added {
     what: Pick,
+    was: Option<DeviceId>,
     stands: Stands,
 }
 
@@ -78,9 +82,11 @@ enum Stands {
 }
 
 impl NewDevice {
-    fn new(known: BTreeSet<DeviceId>, view: View) -> Self {
+    fn new(known: BTreeSet<DeviceId>, online: BTreeSet<DeviceId>, view: View) -> Self {
         Self {
             known,
+            online,
+            again: None,
             joined: None,
             view,
             code: None,
@@ -94,13 +100,33 @@ impl NewDevice {
     pub fn has_joined(
         &self,
         workers: &std::collections::BTreeMap<DeviceId, meh_link::api::WorkerInfo>,
+        is_reaching: bool,
     ) -> Option<DeviceId> {
         let is_online = |id: &DeviceId| workers.get(id).is_some_and(|info| info.online);
         if self.joined.is_some() || matches!(self.view, View::Adding) {
             return self.joined.filter(is_online);
         }
-        let new = |id: &&DeviceId| !self.known.contains(id) && is_online(id);
-        workers.keys().find(new).copied()
+        let has_a_command = match &self.view {
+            View::Command | View::NothingYet => true,
+            View::Failed(failed) => failed.next == Next::Command,
+            View::Start | View::Systems | View::Adding | View::Phone => false,
+        };
+        let may_be_back = |id: &DeviceId| match self.again {
+            Some(again) => again == *id,
+            None => has_a_command && !self.online.contains(id),
+        };
+        let is_it = |id: &&DeviceId| {
+            is_online(id) && (!self.known.contains(id) || (!is_reaching && may_be_back(id)))
+        };
+        workers.keys().find(is_it).copied()
+    }
+
+    pub fn knew(&self, device: DeviceId) -> bool {
+        self.known.contains(&device)
+    }
+
+    pub fn has_paired<'a>(&self, devices: impl IntoIterator<Item = &'a DeviceId>) -> bool {
+        matches!(self.view, View::Phone) && devices.into_iter().any(|id| !self.known.contains(id))
     }
 }
 
@@ -113,17 +139,53 @@ fn name_of(what: &Pick) -> String {
 
 impl Shell {
     pub fn add_computer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let index = &self.hub.read(cx).index;
-        let known = index.workers.keys().chain(index.state.devices.keys());
+        let hub = self.hub.read(cx);
+        let known = hub
+            .index
+            .workers
+            .keys()
+            .chain(hub.index.state.devices.keys());
         let known = known.copied().collect();
+        let online = online(hub).into_iter().collect();
         let view = match self.is_adding() {
             true => View::Adding,
             false => View::Start,
         };
-        let step = Step::Computer(Box::new(NewDevice::new(known, view)));
+        let step = Step::Computer(Box::new(NewDevice::new(known, online, view)));
         self.setup = Some(Setup::new(step, "forge, or you@192.168.1.30", window, cx));
         self.setup_shown(window, cx);
         self.look_for_systems(cx);
+    }
+
+    pub fn bring_back(&mut self, device: DeviceId, window: &mut Window, cx: &mut Context<Self>) {
+        let hub = self.hub.read(cx);
+        let (here, host) = (
+            hub.place_here(device),
+            devices::host_of(&hub.index, device).filter(|host| ssh::is_host(host)),
+        );
+        self.add_computer(window, cx);
+        if let Some(here) = here {
+            return self.add_from_here(vec![here], window, cx);
+        }
+        let Some(setup) = &mut self.setup else { return };
+        if let Step::Computer(new) = &mut setup.step {
+            (new.again, new.view) = (Some(device), View::Start);
+        }
+        if let Some(host) = host {
+            let field = setup.field.clone();
+            field.update(cx, |field, cx| field.set_value(host, window, cx));
+        }
+        cx.notify();
+    }
+
+    pub fn way_back(&self, device: DeviceId, cx: &Context<Self>) -> Stateful<Div> {
+        let is_here = self.hub.read(cx).place_here(device).is_some();
+        let words = match is_here {
+            true => "Start",
+            false => "Set up again…",
+        };
+        ui::button("way-back", words, Weight::Plain, cx)
+            .on_click(cx.listener(move |shell, _, window, cx| shell.bring_back(device, window, cx)))
     }
 
     fn look_for_systems(&self, cx: &mut Context<Self>) {
@@ -172,6 +234,7 @@ impl Shell {
             _ => "forge, or you@192.168.1.30",
         };
         let needs_a_code = match &view {
+            View::Phone => true,
             View::Command => !is_shut_in,
             View::Failed(failed) => failed.next == Next::Command,
             _ => false,
@@ -252,12 +315,7 @@ impl Shell {
                     return;
                 }
                 match accepted {
-                    Ok(()) => {
-                        if let Some(setup) = &mut shell.setup {
-                            setup.waiting = false;
-                        }
-                        shell.toast("Code accepted. It joins in a moment.", None, cx);
-                    }
+                    Ok(()) => {}
                     Err(error) => shell.setup_failed(error, cx),
                 }
             },
@@ -297,6 +355,7 @@ impl Shell {
             return;
         }
         let adding = all.into_iter().map(|what| Added {
+            was: self.device_there(&what, cx),
             what,
             stands: Stands::Waits,
         });
@@ -310,7 +369,7 @@ impl Shell {
         let Some(at) = self.adding.iter().position(waits) else {
             return self.added_them(cx);
         };
-        let what = self.adding[at].what.clone();
+        let (what, is_back) = (self.adding[at].what.clone(), self.adding[at].was.is_some());
         self.adding[at].stands = Stands::Works;
         let Some(link) = self.link(cx) else {
             return self.added(
@@ -338,7 +397,7 @@ impl Shell {
                     match what {
                         Pick::Here => setup::join_here(&to).map(|device| (device, None)),
                         Pick::Wsl(system) => {
-                            let new = wsl::join(&system, &to)?;
+                            let new = wsl::join(&system, &to, is_back)?;
                             Ok::<_, LocalError>((new.device, Some(new)))
                         }
                     }
@@ -391,15 +450,19 @@ impl Shell {
             return;
         }
         for added in &self.adding {
-            let name = name_of(&added.what);
-            let words = match &added.stands {
-                Stands::Failed(why) => format!("Couldn't add {name}. {why}"),
-                _ => continue,
+            let Stands::Failed(why) = &added.stands else {
+                continue;
             };
-            return self.toast(words, None, cx);
+            let (name, why) = (self.name_of_added(added, cx), why.clone());
+            let did = if added.was.is_some() { "start" } else { "add" };
+            return self.failed(format!("Couldn't {did} {name}"), &why, cx);
         }
-        let names: Vec<_> = self.adding.iter().map(|it| name_of(&it.what)).collect();
-        self.toast(format!("{} added", words::all(&names)), None, cx);
+        let is_new = |added: &&Added| added.was.is_none();
+        let new = self.adding.iter().filter(is_new);
+        let names: Vec<_> = new.map(|it| self.name_of_added(it, cx)).collect();
+        if !names.is_empty() {
+            self.done_unseen(format!("{} added", words::all(&names)), cx);
+        }
     }
 
     fn use_own_gateway(&mut self, what: Pick, cx: &mut Context<Self>) {
@@ -414,25 +477,40 @@ impl Shell {
         cx.notify();
     }
 
+    fn name_of_added(&self, added: &Added, cx: &App) -> String {
+        match added.was {
+            Some(device) => self.hub.read(cx).device_name(device),
+            None => name_of(&added.what),
+        }
+    }
+
+    fn device_there(&self, what: &Pick, cx: &App) -> Option<DeviceId> {
+        let hub = self.hub.read(cx);
+        let is_ours = |id: &DeviceId| hub.index.state.devices.contains_key(id);
+        let systems = self
+            .adds_a_device()
+            .and_then(|(_, new)| new.systems.as_ref());
+        let is_it = |system: &&wsl::System| *what == Pick::Wsl(system.name.clone());
+        let system = systems.into_iter().flatten().find(is_it);
+        let said = system.and_then(|system| system.device).filter(is_ours);
+        said.or_else(|| hub.device_in(what))
+    }
+
     fn systems_to_add(&self, cx: &App) -> Vec<(Pick, bool, bool)> {
         let Some((_, new)) = self.adds_a_device() else {
             return vec![];
         };
-        let hub = self.hub.read(cx);
-        let is_ours = |id: DeviceId| hub.index.state.devices.contains_key(&id);
         let mut all = vec![];
         if !wsl::is_here() {
-            let is_added = setup::worker_here().is_some_and(is_ours);
-            all.extend((!is_added).then(|| (Pick::Here, setup::has_a_gateway_here(), true)));
+            all.push((Pick::Here, setup::has_a_gateway_here(), true));
         }
-        let known = |name: &str| hub.prefs.awake.iter().find(|it| it.system == name);
-        let not_ours = new.systems.iter().flatten().filter(|system| {
-            let device = system
-                .device
-                .or_else(|| known(&system.name).map(|it| it.device));
-            !device.is_some_and(is_ours)
+        let systems = new.systems.iter().flatten();
+        all.extend(systems.map(|it| (Pick::Wsl(it.name.clone()), it.gateway, it.is_running)));
+        let index = &self.hub.read(cx).index;
+        all.retain(|(what, ..)| {
+            let device = self.device_there(what, cx);
+            !device.is_some_and(|device| devices::is_online(index, device))
         });
-        all.extend(not_ours.map(|it| (Pick::Wsl(it.name.clone()), it.gateway, it.is_running)));
         all
     }
 
@@ -450,7 +528,11 @@ impl Shell {
             let choose = ui::button("choose-systems", "Choose…", Weight::Plain, cx).on_click(
                 cx.listener(|shell, _, window, cx| shell.show_view(View::Systems, window, cx)),
             );
-            let row = Row::new(how_many).detail("Not added yet");
+            let is_back = |(what, ..): &(Pick, bool, bool)| self.device_there(what, cx).is_some();
+            let row = Row::new(how_many).detail(match all.iter().any(is_back) {
+                true => "Not added yet, or offline",
+                false => "Not added yet",
+            });
             vec![row.icon("laptop", cx).control(choose).render(cx)]
         } else {
             all.into_iter()
@@ -482,7 +564,9 @@ impl Shell {
             Pick::Here => setup::own_name(),
             Pick::Wsl(system) => system.clone(),
         };
+        let is_back = self.device_there(&what, cx).is_some();
         let detail = match (&what, gateway, is_running) {
+            _ if is_back => "Added already, but offline",
             (_, true, _) => "A gateway of its own",
             (Pick::Here, ..) => "Threads stop when it sleeps",
             (_, _, false) => "Stopped. Adding it starts it",
@@ -490,6 +574,7 @@ impl Shell {
         };
         let key = SharedString::from(format!("add-{name}"));
         let label = match gateway {
+            _ if is_back => "Start",
             true => "Use it…",
             false => "Add",
         };
@@ -506,15 +591,19 @@ impl Shell {
             .children(names::off(waiting))
             .on_click(cx.listener(move |shell, _, window, cx| match gateway {
                 _ if waiting => {}
-                true => shell.use_own_gateway(what.clone(), cx),
-                false => shell.add_from_here(vec![what.clone()], window, cx),
+                true if !is_back => shell.use_own_gateway(what.clone(), cx),
+                _ => shell.add_from_here(vec![what.clone()], window, cx),
             }));
         let row = Row::new(name).detail(detail).icon("laptop", cx);
         row.control(button).render(cx)
     }
 
     pub fn render_add_device(&self, cx: &mut Context<Self>) -> (String, Vec<AnyElement>) {
-        let title = "Add a device".to_owned();
+        let again = self.adds_a_device().and_then(|(_, new)| new.again);
+        let title = match again {
+            Some(device) => format!("Set up {} again", self.hub.read(cx).device_name(device)),
+            None => "Add a device".to_owned(),
+        };
         if let Some((title, mut content, buttons)) = self.render_reaching(cx) {
             content.push(self.foot(None, buttons, cx));
             return (title, content);
@@ -527,12 +616,16 @@ impl Shell {
         };
         match &new.view {
             View::Start => (title, self.render_start(cx)),
+            View::Phone => ("Add a phone or iPad".into(), self.render_phone(new, cx)),
             View::Command if self.hub.read(cx).is_shut_in() => {
                 let title = "Set up your new gateway".to_owned();
                 (title, self.render_gateway_command(new, cx))
             }
             View::Command => {
-                let title = "Add a device with a command".to_owned();
+                let title = match again {
+                    Some(_) => title,
+                    None => "Add a device with a command".to_owned(),
+                };
                 let words = "Run this on it. It works on Linux, on a Mac and in WSL.";
                 let mut content = vec![text(words, cx).into_any_element()];
                 content.extend(self.render_command(new, cx));
@@ -599,15 +692,22 @@ impl Shell {
             return vec![];
         };
         let hub = self.hub.read(cx);
+        let hub_is_shut_in = hub.is_shut_in();
         let mut content = vec![];
-        if hub.is_shut_in() {
+        if hub_is_shut_in {
             let title = format!("Another computer can't reach {}", hub.gateway_name());
             let words = "It's in WSL, which only this PC can connect to. So the other computer becomes your gateway. Your settings can move there, and this PC keeps running threads.";
             content.push(notice(title, words, cx));
         }
         let ready = !setup.field.read(cx).value().trim().is_empty() && !setup.waiting;
         content.push(self.render_name_field(COMPUTER_OR_SERVER, ready, cx));
-        content.extend(self.render_here(cx));
+        let is_again = self
+            .adds_a_device()
+            .is_some_and(|(_, new)| new.again.is_some());
+        content.extend((!is_again).then(|| self.render_here(cx)).flatten());
+        if !hub_is_shut_in && !is_again {
+            content.push(self.render_phone_row(cx));
+        }
         let command = ui::button("command", "No SSH? Use a command", Weight::Quiet, cx)
             .text_color(look(cx).quiet)
             .on_click(
@@ -615,6 +715,54 @@ impl Shell {
             );
         content.push(self.foot(Some(command.into_any_element()), vec![], cx));
         content
+    }
+
+    fn render_phone_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let show = ui::button("phone", "Show a code", Weight::Plain, cx)
+            .on_click(cx.listener(|shell, _, window, cx| shell.show_view(View::Phone, window, cx)));
+        let row = Row::new("iPhone or iPad").detail("It scans a code with its camera");
+        let row = row.icon("smartphone", cx).control(show).render(cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(ui::label("Phone", cx))
+            .child(group([row]))
+            .into_any_element()
+    }
+
+    fn render_phone(&self, new: &NewDevice, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let back = self.view_button("by-name", "Back", || View::Start, cx);
+        let Some(code) = &new.code else {
+            return vec![busy("Getting a code", cx), self.foot(None, vec![back], cx)];
+        };
+        if code.expires_ms <= meh_client::now_ms() {
+            let fresh = ui::button("fresh", "Get a new one", Weight::Plain, cx)
+                .on_click(cx.listener(|shell, _, window, cx| shell.fresh_code(window, cx)));
+            let line = div().flex().items_center().gap(px(10.));
+            let line = line.child(text("That code ran out.", cx)).child(fresh);
+            return vec![line.into_any_element(), self.foot(None, vec![back], cx)];
+        }
+        let link = client::phone_invitation(&code.addresses, &code.code);
+        let words =
+            "Point the phone's camera at this, or open meh on it. Pairing starts by itself.";
+        let waits = div()
+            .flex()
+            .flex_wrap()
+            .justify_between()
+            .gap(px(8.))
+            .child(busy("Waiting for it to pair", cx))
+            .child(ui::quiet("Works once, for 10 minutes", cx));
+        vec![
+            text(words, cx).into_any_element(),
+            div()
+                .flex()
+                .justify_center()
+                .child(scannable(&link))
+                .into_any_element(),
+            waits.into_any_element(),
+            self.foot(None, vec![back], cx),
+        ]
     }
 
     fn render_command(&self, new: &NewDevice, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -671,7 +819,7 @@ impl Shell {
         let accept = ui::button("accept", "Let it in", Weight::Plain, cx)
             .when(setup.waiting, |button| button.opacity(0.5))
             .children(names::off(setup.waiting))
-            .children(working(setup.waiting, cx))
+            .children(working(setup.waiting, Weight::Plain, cx))
             .on_click(cx.listener(|shell, _, window, cx| shell.setup_next(window, cx)));
         let command = self.view_button("new-command", "New command", || View::Command, cx);
         let rows = [
@@ -768,6 +916,7 @@ impl Shell {
             }
             let on = new.ticked.contains(&name);
             let state = match (gateway, is_running) {
+                _ if self.device_there(&what, cx).is_some() => "Offline",
                 (true, _) => "A gateway of its own",
                 (_, true) => "Running",
                 (_, false) => "Stopped",
@@ -839,7 +988,16 @@ impl Shell {
     fn render_adding(&self, cx: &mut Context<Self>) -> (String, Vec<AnyElement>) {
         let is_going = self.is_adding();
         let title = match (&self.adding[..], is_going) {
-            ([only], _) => format!("Adding {}", name_of(&only.what)),
+            ([only], _) => {
+                let name = self.name_of_added(only, cx);
+                let has_failed = matches!(only.stands, Stands::Failed(_));
+                match (has_failed, only.was) {
+                    (true, Some(_)) => format!("Couldn't start {name}"),
+                    (true, None) => format!("Couldn't add {name}"),
+                    (false, Some(_)) => format!("Starting {name}"),
+                    (false, None) => format!("Adding {name}"),
+                }
+            }
             (all, true) => format!("Adding {} systems", all.len()),
             (all, false) => {
                 let joined = |it: &&Added| matches!(it.stands, Stands::Joined(_));
@@ -852,15 +1010,26 @@ impl Shell {
         };
         let hub = self.hub.read(cx);
         let rows = self.adding.iter().map(|added| {
-            let row = Row::new(name_of(&added.what));
+            let row = Row::new(self.name_of_added(added, cx));
             let row = match &added.stands {
                 Stands::Waits => row.state("Waiting", cx),
-                Stands::Works => row.show(busy("Setting it up", cx)),
+                Stands::Works => row.show(busy(
+                    match added.was {
+                        Some(_) => "Starting it",
+                        None => "Setting it up",
+                    },
+                    cx,
+                )),
                 Stands::Failed(why) => row.detail(why.clone()).refused(true),
                 Stands::Joined(id) => {
                     let info = hub.index.workers.get(id);
                     let is_online = info.is_some_and(|info| info.online);
-                    row.state(if is_online { "Joined" } else { "Connecting" }, cx)
+                    let words = match (is_online, added.was) {
+                        (true, Some(_)) => "Online",
+                        (true, None) => "Joined",
+                        (false, _) => "Connecting",
+                    };
+                    row.state(words, cx)
                 }
             };
             row.render(cx)
@@ -914,12 +1083,18 @@ impl Shell {
             info.to_stay_on
                 .map(|words| notice(format!("Keep {name} on"), &words, cx)),
         );
+        let is_back = self.setup.as_ref().is_some_and(|setup| setup.is_back);
         let another = ui::button("another", "Add another", Weight::Quiet, cx)
             .text_color(look(cx).quiet)
             .on_click(cx.listener(|shell, _, window, cx| shell.add_computer(window, cx)));
+        let another = (!is_back).then(|| another.into_any_element());
         let done = self.next_button("Done", true, cx);
-        content.push(self.foot(Some(another.into_any_element()), vec![done], cx));
-        (format!("{name} joined"), content)
+        content.push(self.foot(another, vec![done], cx));
+        let title = match is_back {
+            true => format!("{name} is back"),
+            false => format!("{name} joined"),
+        };
+        (title, content)
     }
 
     fn render_again(
@@ -986,7 +1161,7 @@ impl Shell {
     }
 
     pub fn show_joined(&mut self, device: DeviceId, window: &mut Window, cx: &mut Context<Self>) {
-        let mut new = NewDevice::new(BTreeSet::new(), View::Start);
+        let mut new = NewDevice::new(BTreeSet::new(), BTreeSet::new(), View::Start);
         new.joined = Some(device);
         let step = Step::Computer(Box::new(new));
         self.setup = Some(Setup::new(step, "", window, cx));
@@ -995,16 +1170,18 @@ impl Shell {
     }
 
     pub fn leave_joined(&mut self, worker: DeviceId, window: &mut Window, cx: &mut Context<Self>) {
+        let is_back = self.setup.as_ref().is_some_and(|setup| setup.is_back);
         self.close_setup(window, cx);
         if self.at.page().is_some() {
             return self.go(At::Device(worker), window, cx);
+        }
+        if is_back {
+            return;
         }
         if matches!(self.at, At::New(_)) {
             self.composer.start.on = Some(Where::Computer { id: worker });
             self.ask_for_models(window, cx);
         }
-        let name = self.hub.read(cx).device_name(worker);
-        self.toast(format!("{name} added"), None, cx);
     }
 }
 
@@ -1038,4 +1215,43 @@ pub fn steps(all: Vec<(String, bool)>, now: Option<&'static str>, cx: &App) -> A
         .children(past)
         .children(now.map(|now| busy(now, cx)))
         .into_any_element()
+}
+
+const QUIET_CELLS: usize = 4;
+
+fn scannable(link: &str) -> AnyElement {
+    let Ok(code) = qrcode::QrCode::new(link.as_bytes()) else {
+        return div().child(link.to_owned()).into_any_element();
+    };
+    let width = code.width();
+    let dark: Vec<bool> = code
+        .to_colors()
+        .into_iter()
+        .map(|colour| colour == qrcode::Color::Dark)
+        .collect();
+    let cells = (width + 2 * QUIET_CELLS) as f32;
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            window.paint_quad(fill(bounds, rgb(0xffffff)).corner_radii(px(8.)));
+            let cell = bounds.size.width / cells;
+            for (at, _) in dark.iter().enumerate().filter(|(_, is_dark)| **is_dark) {
+                let (x, y) = (
+                    (at % width + QUIET_CELLS) as f32,
+                    (at / width + QUIET_CELLS) as f32,
+                );
+                let origin = point(bounds.origin.x + cell * x, bounds.origin.y + cell * y);
+                let square = Bounds::new(
+                    origin,
+                    Size {
+                        width: cell,
+                        height: cell,
+                    },
+                );
+                window.paint_quad(fill(square, rgb(0x111214)));
+            }
+        },
+    )
+    .size(px(232.))
+    .into_any_element()
 }

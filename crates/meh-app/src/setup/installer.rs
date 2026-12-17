@@ -1,6 +1,6 @@
 use crate::{
     shell::Shell,
-    ui::{self, busy, sentence, trouble_line},
+    ui::{busy, sentence, trouble_line},
 };
 use gpui_kit::*;
 use meh_client::{carried, installer::Installer};
@@ -57,12 +57,6 @@ impl Shell {
             Some(Ok(installer)) => command(installer),
         };
         let about = "It gets meh from this app, so leave this open until it's done.";
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(self.command_box(command, cx))
-            .child(ui::quiet(about, cx))
-            .into_any_element()
+        self.long_command_box(command, about, cx)
     }
 }

@@ -5,6 +5,7 @@ use meh_client::{
     link::{Following, Link},
     prefs::Place,
     sending::Sending,
+    subthreads,
 };
 use meh_link::api::ThreadNews;
 use meh_proto::{
@@ -145,6 +146,12 @@ pub struct ThreadsPr {
     pub card: Option<PrCard>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Subthreads {
+    pub of: ThreadId,
+    pub now: BTreeMap<ThreadId, subthreads::Now>,
+}
+
 struct Kept {
     thread: ThreadId,
     events: Vec<Event>,
@@ -180,6 +187,7 @@ pub struct Page {
     queues: bool,
     elsewhere: Option<String>,
     pr: Option<ThreadsPr>,
+    subthreads: Option<Subthreads>,
     only: Option<(BlockRef, Block)>,
 }
 
@@ -250,6 +258,7 @@ impl Page {
             queues: false,
             elsewhere: None,
             pr: None,
+            subthreads: None,
             only: None,
         });
         let hears = page.downgrade();
@@ -315,6 +324,7 @@ impl Page {
         self.call("place", &[&self.elsewhere]);
         self.call("choose", &[&self.number]);
         self.tell_pr();
+        self.tell_subthreads();
     }
 
     pub fn set_inset(&mut self, bottom: Pixels, can_join: bool) {
@@ -346,6 +356,19 @@ impl Page {
     fn tell_pr(&self) {
         if let Some(pr) = &self.pr {
             self.call("pullRequest", &[&pr.thread, &pr.card]);
+        }
+    }
+
+    pub fn set_subthreads(&mut self, subthreads: Option<Subthreads>) {
+        if self.subthreads != subthreads {
+            self.subthreads = subthreads;
+            self.tell_subthreads();
+        }
+    }
+
+    fn tell_subthreads(&self) {
+        if let Some(all) = &self.subthreads {
+            self.call("subthreads", &[&all.of, &all.now]);
         }
     }
 

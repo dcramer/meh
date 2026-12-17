@@ -1,5 +1,6 @@
 use crate::{
     hub::{Hub, hub},
+    leaving,
     shell::come_back,
 };
 use gpui_kit::*;
@@ -39,7 +40,7 @@ pub fn start(hub: &Entity<Hub>, cx: &mut App) {
         while let Some(picked) = picked.recv().await {
             cx.update(|cx| match picked {
                 Picked::Open => come_back(None, cx),
-                Picked::Quit => cx.quit(),
+                Picked::Quit => leaving::quit(cx),
             });
         }
     })

@@ -1,7 +1,7 @@
 use crate::{
     groups::Grouped,
     look::look,
-    over::{Line, Over, then},
+    over::{Answer, Line, Wait, then},
     rows::{Head, Row, failed, group, needs_you, panel, section},
     setup::Setup,
     shell::{At, Shell},
@@ -124,7 +124,7 @@ impl Shell {
             (None, None) => row.icon("plug", cx).code(it.address),
         };
         let row = row
-            .state(if is_trying { "Trying it" } else { "" }, cx)
+            .show_some(is_trying.then(|| ui::busy("Trying it", cx)))
             .show_some(group.map(|group| ui::tag(group, true, cx)));
         let row = match it.wants_sign_in {
             Some(_) => row.control(self.connector_sign_in(id, cx)),
@@ -200,7 +200,7 @@ impl Shell {
         if it.tools.is_empty() && (is_trying || rows.len() == 1) {
             let row = Row::new("Tools");
             let row = if is_trying {
-                row.state("Trying it", cx)
+                row.show(ui::busy("Trying it", cx))
             } else {
                 row.control(self.try_button("Look for them", id, cx))
             };
@@ -303,6 +303,10 @@ impl Shell {
         if group.is_some() {
             ops.push(Op::ConnectorGroup { id, group });
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a new thing waits for the gateway"
+        )]
         let changed = link.change(ops);
         let imported = from.map(|(worker, found)| {
             let link = link.clone();
@@ -342,7 +346,9 @@ impl Shell {
                         let words = words.trim_end_matches('.').to_owned();
                         shell.fields.connectors.refused.insert(id, words);
                     }
-                    Err(error) => shell.toast(sentence(&error.to_string()), None, cx),
+                    Err(error) => {
+                        shell.failed("Couldn't set up that connector", &error.to_string(), cx)
+                    }
                 }
                 cx.notify();
             });
@@ -381,10 +387,9 @@ impl Shell {
                 shell.fields.connectors.signing_in = None;
                 match done {
                     Ok(()) => {
-                        shell.toast(format!("Signed in to {}", connector.name), None, cx);
                         shell.try_connector_after(id, std::future::ready(Ok(())), window, cx);
                     }
-                    Err(error) => shell.toast(sentence(&error), None, cx),
+                    Err(error) => shell.failed("Couldn't sign in", &error, cx),
                 }
                 cx.notify();
             });
@@ -501,23 +506,23 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.ask_for(
+        self.ask_for_secret(
             format!("What's {name}? Your gateway keeps it, for every device that needs it."),
-            "",
-            "Save it",
-            move |shell, value, window, cx| {
-                let Some(link) = shell.link(cx) else { return };
-                let set = link.set_connector_secret(id, name.clone(), value);
-                shell.try_connector_after(id, set, window, cx);
+            move |shell, value, _, cx| {
+                let Some(link) = shell.link(cx) else {
+                    return Answer::Done;
+                };
+                Answer::Waits(Wait {
+                    on: link.set_connector_secret(id, name.clone(), value),
+                    to: format!("save {name}"),
+                    then: then(move |shell, window, cx| {
+                        shell.try_connector_after(id, std::future::ready(Ok(())), window, cx)
+                    }),
+                })
             },
             window,
             cx,
         );
-        if let Some(Over::Dialog(dialog)) = &self.over
-            && let Some(field) = &dialog.field
-        {
-            field.update(cx, |field, cx| field.set_masked(true, window, cx));
-        }
     }
 }
 
@@ -572,6 +577,10 @@ async fn come_back(
     let back = link.run(async { Ok(door.wait().await) }).await;
     let back = back.map_err(said)?.map_err(lost)?;
     if let Some(op) = signs_in {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the sign-in after it needs it done"
+        )]
         link.change(vec![op]).await.map_err(said)?;
     }
     link.finish_sign_in(id, back).await.map_err(said)

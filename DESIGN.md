@@ -105,7 +105,8 @@ thing at most that catches your eye. All the character is in the drawings, and t
   something needs you. Don't use it to decorate, or for a button.
 - **A mark says whose turn it is.** Filled is yours: `needs-you` when an agent is stuck without you, `failed` when it
   stopped, and `news` when there's something you haven't read. An outline is the agent's. It's grey,
-  because work going on isn't news. While it works, a small dot breathes inside. What goes on later stays still.
+  because work going on isn't news. While it works, the ring slowly dims and brightens. What goes on later is dashed
+  and stays still.
   Nothing means that nobody has to do anything.
 - **The colour goes on the mark, not the words.** The mark says it, so the row doesn't say it again. What needs you is
   first in its project, then what failed, then what's unread, and a screen reader hears which it is. One word is
@@ -131,7 +132,8 @@ then the details. The pages are in the order you set things up: devices, profile
 
 ## Elevation & Depth
 
-No shadows. A lighter ground groups things, and a popup also gets a `line` around it.
+No shadows. A lighter ground groups things, and a popup also gets a `line` around it. A toast is `text` with `ink` on
+it, like the main button: dark by day, pale by night. What happened is on top, and why is quieter below.
 
 What you point at is always fainter than what's chosen, so two rows never look chosen. `lit` in
 [`ui.rs`](crates/meh-app/src/ui.rs) does it. In a menu, the pointer moves the choice instead. Choosing something never

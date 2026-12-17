@@ -25,8 +25,8 @@ use meh_link::{
         AppInfo, Ask, Challenge, ChatGptStarted, Commits, Expected, FinishChatGpt, Index,
         KnownProject, Lent, Listed, Moved, NewCode, News, Order, PairFinish, PairFinished,
         PairStart, PairStarted, Report, SignIn, StartChatGpt, StartThread, TerminalChunk,
-        ThreadCommand, ThreadNews, Token, What, Why, WorkerCommand, WorkerInfo, family,
-        proof_of_key,
+        ThreadCommand, ThreadNews, Token, UsableProfile, What, Why, WorkerCommand, WorkerInfo,
+        family, proof_of_key,
     },
     keys::{DeviceKey, Purpose},
     pairing::{Attempt, Bytes, Code, DeviceKind, Introduction, Offer, PairError, Welcome},
@@ -39,7 +39,7 @@ use meh_proto::{
     event::{Archived, Event},
     id::{BlobId, ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     pr::{PrDetail, PrId},
-    profile::Account,
+    profile::{Account, Model},
     quota::Reading,
 };
 use serde_json::{Value, json};
@@ -58,6 +58,7 @@ const TICKET_LIFE: Duration = Duration::from_secs(10 * 60);
 const CHALLENGE_LIFE: Duration = Duration::from_secs(60);
 const WORKER_SILENCE: Duration = Duration::from_secs(45);
 const ORDER_LIMIT: Duration = Duration::from_secs(15 * 60);
+const MODELS_LIMIT: Duration = Duration::from_secs(30);
 const PAGE: usize = 200;
 
 #[derive(Debug, thiserror::Error)]
@@ -1641,6 +1642,64 @@ impl Gateway {
         result.map(|_| worker)
     }
 
+    async fn profiles(
+        &self,
+        asker: DeviceId,
+        project: ProjectId,
+        only: Option<ProfileId>,
+    ) -> Vec<UsableProfile> {
+        let asked: Vec<_> = {
+            let core = self.core();
+            let all = place::profiles(&core.index, project).into_iter();
+            let all = all.filter(|(id, _)| only.is_none_or(|only| only == *id));
+            all.map(|(id, devices)| {
+                let profile = &core.index.state.profiles[&id];
+                let usable = UsableProfile {
+                    id,
+                    name: profile.name.clone(),
+                    harness: profile.harness,
+                    devices: devices.iter().map(|its| core.device_name(*its)).collect(),
+                    models: vec![],
+                    no_models_because: None,
+                };
+                let is_online = |its: &&DeviceId| core.index.workers[*its].online;
+                let mut online = devices.iter().filter(is_online).copied();
+                let first = online.clone().next();
+                (usable, online.find(|its| *its == asker).or(first))
+            })
+            .collect()
+        };
+        let reading = asked.into_iter().map(|(mut usable, on)| {
+            let gateway = self.clone();
+            tokio::spawn(async move {
+                match gateway.models(on, usable.id).await {
+                    Ok(models) => usable.models = models,
+                    Err(why) => usable.no_models_because = Some(why),
+                }
+                usable
+            })
+        });
+        let mut all = vec![];
+        for one in reading.collect::<Vec<_>>() {
+            all.extend(one.await);
+        }
+        all
+    }
+
+    async fn models(
+        &self,
+        on: Option<DeviceId>,
+        profile: ProfileId,
+    ) -> std::result::Result<Vec<Model>, String> {
+        let on = on.ok_or("every device it's signed in on is offline")?;
+        let command = WorkerCommand::Models { profile };
+        let read = self.order(on, None, What::Worker { command });
+        let read = tokio::time::timeout(MODELS_LIMIT, read).await;
+        let slow = |_| GatewayError::TooSlow(self.core().device_name(on)).to_string();
+        let models = read.map_err(slow)?.map_err(|error| error.to_string())?;
+        serde_json::from_value(models).map_err(|error| error.to_string())
+    }
+
     async fn answer(&self, worker: DeviceId, what: Ask) -> Result<Value> {
         match what {
             Ask::Computers { project } => {
@@ -1653,6 +1712,9 @@ impl Gateway {
                     known
                 });
                 Ok(all.collect())
+            }
+            Ask::Profiles { project, only } => {
+                Ok(json!(self.profiles(worker, project, only).await))
             }
             Ask::Threads { project } => {
                 let core = self.core();

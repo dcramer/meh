@@ -8,7 +8,7 @@ use crate::{
 };
 use meh_proto::{
     content::Block,
-    event::{Event, Live, ModelChoice},
+    event::{Event, Live, ModelChoice, Sender, SubthreadEnd},
     hlc::Stamp,
     id::{
         BlobId, ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId,
@@ -288,6 +288,8 @@ pub struct NewVersion {
     pub problem: Option<String>,
     #[serde(default)]
     pub was_sent: bool,
+    #[serde(default)]
+    pub sum: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -384,6 +386,8 @@ pub enum ThreadCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<MessageId>,
         content: Vec<Block>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<Sender>,
     },
     Edit {
         message: MessageId,
@@ -748,6 +752,11 @@ pub enum Ask {
     Computers {
         project: ProjectId,
     },
+    Profiles {
+        project: ProjectId,
+        #[serde(default)]
+        only: Option<ProfileId>,
+    },
     Threads {
         project: ProjectId,
     },
@@ -785,6 +794,18 @@ pub enum Ask {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UsableProfile {
+    pub id: ProfileId,
+    pub name: String,
+    pub harness: Harness,
+    pub devices: Vec<String>,
+    #[serde(default)]
+    pub models: Vec<Model>,
+    #[serde(default)]
+    pub no_models_because: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Commits {
     pub branch: String,
     pub commit: String,
@@ -797,6 +818,8 @@ pub struct Finished {
     pub parent: ThreadId,
     pub title: String,
     pub summary: String,
+    #[serde(default)]
+    pub end: SubthreadEnd,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1011,7 +1034,14 @@ mod tests {
     fn an_older_apps_message_has_no_id() {
         let command: ThreadCommand = serde_json::from_str(r#"{"do":"send","content":[]}"#).unwrap();
         let content = vec![];
-        assert_eq!(command, ThreadCommand::Send { id: None, content });
+        assert_eq!(
+            command,
+            ThreadCommand::Send {
+                id: None,
+                content,
+                from: None
+            }
+        );
     }
 
     #[test]
