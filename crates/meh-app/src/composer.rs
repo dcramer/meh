@@ -655,22 +655,39 @@ impl Shell {
         }
     }
 
+    fn running(&self, cx: &App) -> Option<ThreadId> {
+        let At::Thread(thread) = self.at else {
+            return None;
+        };
+        let listed = self.hub.read(cx).index.threads.get(&thread)?;
+        listed.summary.running.then_some(thread)
+    }
+
+    fn is_composer_empty(&self, cx: &App) -> bool {
+        self.composer.field.read(cx).value().trim().is_empty() && self.composer.attached.is_empty()
+    }
+
+    pub fn stop_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_typing = window
+            .context_stack()
+            .iter()
+            .any(|context| context.contains("Input"));
+        let here = self.composer.field.focus_handle(cx).is_focused(window);
+        if let Some(thread) = self.running(cx)
+            && self.is_composer_empty(cx)
+            && (here || !is_typing)
+        {
+            self.tell(thread, ThreadCommand::Interrupt, cx);
+        }
+    }
+
     pub fn render_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         self.ask_for_models(window, cx);
         self.update_placeholder(window, cx);
+        let running = self.running(cx);
+        let empty = self.is_composer_empty(cx);
         let hub = self.hub.read(cx);
-        let running = match self.at {
-            At::Thread(thread) => hub
-                .index
-                .threads
-                .get(&thread)
-                .filter(|l| l.summary.running)
-                .map(|_| thread),
-            _ => None,
-        };
-        let empty = self.composer.field.read(cx).value().trim().is_empty()
-            && self.composer.attached.is_empty();
         let has_no_agent = matches!(self.at, At::New(_)) && self.profile(cx).is_none();
         let looks_off = empty || has_no_agent;
         let shell = cx.weak_entity();
@@ -755,6 +772,9 @@ impl Shell {
         let stop = running.map(|thread| {
             ui::button("stop", "Stop", Weight::Quiet, cx)
                 .text_color(look.quiet)
+                .when(empty, |stop| {
+                    stop.tooltip(ui::tip("Or press Esc", &self.holes))
+                })
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     shell.tell(thread, ThreadCommand::Interrupt, cx)
                 }))

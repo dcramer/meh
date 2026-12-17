@@ -398,6 +398,7 @@ document.addEventListener("keydown", (event) => {
     if (!ctrl && !meta && !alt && viewer.key(key)) event.preventDefault();
     return;
   }
+  if (key === "Escape" && event.repeat) return event.preventDefault();
   if (!typing) {
     const plain = !ctrl && !meta && !alt;
     if (OWN_KEYS.test(key)) return;

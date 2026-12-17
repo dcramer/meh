@@ -36,7 +36,14 @@ use meh_proto::{
     profile::Model,
 };
 use serde_json::json;
-use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
+use std::{
+    cell::Cell,
+    collections::BTreeMap,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+const HELD_DOWN: Duration = Duration::from_millis(800);
 
 const SPACE_BELOW_TO_ABOVE: f32 = 1.4;
 const PAUSE: Duration = Duration::from_millis(200);
@@ -109,6 +116,7 @@ pub struct Shell {
     _watching: Vec<Subscription>,
     _ticking: Task<()>,
     taking_keys: Task<()>,
+    escaped: Option<Instant>,
 }
 
 impl Focusable for Shell {
@@ -261,6 +269,7 @@ impl Shell {
             _watching: watching,
             _ticking: ticking,
             taking_keys: Task::ready(()),
+            escaped: None,
         };
         if !paired {
             shell.setup = Some(Setup::first(&shell.hub, window, cx));
@@ -587,6 +596,17 @@ impl Shell {
             page.read(cx).web().let_go();
         }
         self.side.let_go(cx);
+    }
+
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let last = self.escaped.replace(now);
+        let is_wide = self.side.large.as_ref().is_some_and(|large| large.wide);
+        if self.over.is_some() || self.setup.is_some() || is_wide {
+            self.dismiss(window, cx);
+        } else if !last.is_some_and(|last| now.duration_since(last) < HELD_DOWN) {
+            self.stop_by_key(window, cx);
+        }
     }
 
     fn next_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1466,7 +1486,7 @@ impl Render for Shell {
                 cx.listener(|shell, _: &NextWaiting, window, cx| shell.next_waiting(window, cx)),
             )
             .on_action(cx.listener(|_, _: &CloseWindow, window, _| window.remove_window()))
-            .on_action(cx.listener(|shell, _: &Dismiss, window, cx| shell.dismiss(window, cx)))
+            .on_action(cx.listener(|shell, _: &Dismiss, window, cx| shell.escape(window, cx)))
             .on_action(cx.listener(|shell, _: &Up, _, cx| shell.move_choice(-1, cx)))
             .on_action(cx.listener(|shell, _: &Down, _, cx| shell.move_choice(1, cx)))
             .on_action(cx.listener(|shell, _: &Confirm, window, cx| shell.take_choice(window, cx)))
