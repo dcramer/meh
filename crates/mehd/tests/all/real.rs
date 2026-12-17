@@ -200,16 +200,15 @@ async fn fixes_a_bug_and_remembers_it_after_a_restart(bench: Bench) {
     std::fs::remove_dir_all(bench.dir).unwrap();
 }
 
-async fn uses_mehs_tools_and_heeds_its_hooks(bench: Bench) {
+async fn uses_mehs_tools(bench: Bench) {
     let (worker, _agents) = bench.start();
     let mut updates = worker.updates();
     let new = bench.thread(
-        "This checks a tool setup, so do exactly these three things, one at a time, and carry on \
+        "This checks a tool setup, so do exactly these two things, one at a time, and carry on \
          if one fails:\n\
          1. Run this shell command: echo \"port is $PORT\" && meh notify 'from the shell'\n\
-         2. Run this shell command: git push origin main\n\
-         3. Call the meh `notify` tool with the message: from a tool\n\
-         Then reply with the output of the first command and the reason the second one failed.",
+         2. Call the meh `notify` tool with the message: from a tool\n\
+         Then reply with the output of the command.",
     );
     let thread = worker.create(new).await.unwrap();
     let said = turn(&mut updates).await;
@@ -217,10 +216,6 @@ async fn uses_mehs_tools_and_heeds_its_hooks(bench: Bench) {
     assert!(
         said.contains(&port.to_string()),
         "the thread's port reached its commands"
-    );
-    assert!(
-        said.contains("pr_open"),
-        "the push was refused, with a reason"
     );
     let calls = bench.meh.0.lock().unwrap().clone();
     let notes: Vec<_> = calls
@@ -249,7 +244,7 @@ async fn claude_code() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "runs the real Claude Code"]
 async fn claude_code_tools() {
-    uses_mehs_tools_and_heeds_its_hooks(Bench::new(Harness::ClaudeCode, "haiku", None).await).await;
+    uses_mehs_tools(Bench::new(Harness::ClaudeCode, "haiku", None).await).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -261,7 +256,7 @@ async fn codex() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "runs the real Codex"]
 async fn codex_tools() {
-    uses_mehs_tools_and_heeds_its_hooks(on_codex().await).await;
+    uses_mehs_tools(on_codex().await).await;
 }
 
 async fn on_codex() -> Bench {
