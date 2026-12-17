@@ -3,7 +3,7 @@ pub mod definitions;
 use crate::{
     adapter::{Host, Work},
     desk::Desk,
-    github, log_error,
+    log_error,
     names::{self, Named},
     new_thread, now_ms,
     problem::{self, Exit, Problem},
@@ -276,39 +276,6 @@ impl Tools {
         }
         answer
     }
-
-    fn advise(&self, thread: ThreadId, params: &Value) -> Value {
-        let Ok(desk) = self.desk() else {
-            return json!({});
-        };
-        let Ok(local) = desk.worker().local(thread) else {
-            return json!({});
-        };
-        let is_a_patch = params["tool"] == "apply_patch";
-        if params["when"] != "before" || is_a_patch {
-            return json!({});
-        }
-        let command = match &params["input"]["command"] {
-            Value::String(command) => command.clone(),
-            Value::Array(words) => words
-                .iter()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join(" "),
-            _ => return json!({}),
-        };
-        let main = github::default_branch(&local.worktree.path);
-        if !pushes_to(
-            &command,
-            main.as_deref().unwrap_or("main"),
-            &local.worktree.branch,
-        ) {
-            return json!({});
-        }
-        let reason = "Pushing to the default branch isn't how work lands here. Commit to \
-                          your branch, then use meh's pr_open tool.";
-        json!({"deny": reason})
-    }
 }
 
 impl Host for Arc<Tools> {
@@ -362,13 +329,12 @@ impl Host for Arc<Tools> {
     fn steer(&self, thread: ThreadId, params: Value) -> Work<Value> {
         let tools = self.clone();
         Box::pin(async move {
-            let own = params["when"] == "after" && params["helper"] != true;
-            if own && let Ok(desk) = tools.desk() {
+            let is_a_helpers = params["helper"] == true;
+            if !is_a_helpers && let Ok(desk) = tools.desk() {
                 let done = desk.worker().tool_done(thread).await;
                 log_error("couldn't pass on what was said", done);
             }
-            let advice = meh_telemetry::blocking(move || tools.advise(thread, &params)).await;
-            advice.unwrap_or_else(|_| json!({}))
+            json!({})
         })
     }
 }
@@ -800,63 +766,9 @@ fn preview_address(text: &str) -> Result<String, String> {
     }
 }
 
-fn pushes_to(command: &str, main: &str, current: &str) -> bool {
-    command.split(['\n', ';', '&', '|']).any(|part| {
-        let words: Vec<_> = part
-            .split_whitespace()
-            .map(|w| w.trim_matches(['"', '\'']))
-            .collect();
-        let Some(git) = words
-            .iter()
-            .position(|w| *w == "git" || w.ends_with("/git"))
-        else {
-            return false;
-        };
-        let Some(push) = words[git..].iter().position(|w| *w == "push") else {
-            return false;
-        };
-        let targets: Vec<_> = words[git + push + 1..]
-            .iter()
-            .filter(|w| !w.starts_with('-'))
-            .collect();
-        match targets.as_slice() {
-            [] | [_] => current == main,
-            [_, refs @ ..] => refs.iter().any(|r| {
-                let to = r.rsplit(':').next().unwrap_or(r).trim_start_matches('+');
-                let to = to.trim_start_matches("refs/heads/");
-                to == main || (to == "HEAD" && current == main)
-            }),
-        }
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_pushes_to_the_default_branch_are_stopped() {
-        let stops = |command: &str| pushes_to(command, "main", "meh/fix");
-        for command in [
-            "git push origin main",
-            "cargo test && git push origin HEAD:main",
-            "git -C . push --force origin +meh/fix:refs/heads/main",
-            "cd x; git push -f origin 'main'",
-        ] {
-            assert!(stops(command), "{command}");
-        }
-        for command in [
-            "git push",
-            "git push origin meh/fix",
-            "git push -u origin HEAD",
-            "git log main",
-            "echo git push origin main-page",
-            "git push origin main-page",
-        ] {
-            assert!(!stops(command), "{command}");
-        }
-        assert!(pushes_to("git push", "main", "main"));
-    }
 
     #[test]
     fn a_preview_is_a_port_or_a_web_address() {
