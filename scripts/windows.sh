@@ -32,8 +32,8 @@ if [ "${1:-}" = --install ]; then
   mkdir -p "$folder"
   cp "$2" "$folder/setup.exe"
   trap 'rm -f "$folder/setup.exe"' EXIT
-  echo "installing. If meh is open on Windows, close it. Your threads keep running"
-  (cd "$folder" && ./setup.exe /S) || fail "couldn't install it. If meh is still open on Windows, close it and run this again"
+  echo "installing. If meh is open on Windows, quit it, also from the tray. Your threads keep running"
+  (cd "$folder" && ./setup.exe /S) || fail "couldn't install it. If meh is still open on Windows, quit it, also from the tray, and run this again"
   echo "installed. Open meh from the Start menu"
   exit
 fi
