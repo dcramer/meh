@@ -392,7 +392,9 @@ impl Shell {
                 shell.show_device_menu(id, at, window, cx)
             }));
         let about = joined(&about);
-        let head = Head::new(device.name.clone()).action(more);
+        let head = Head::new(device.name.clone())
+            .below(self.at, &cx.weak_entity(), cx)
+            .action(more);
         let head = match about.is_empty() {
             true => head,
             false => head.about(ui::quiet(about, cx).text_size(px(13.))),

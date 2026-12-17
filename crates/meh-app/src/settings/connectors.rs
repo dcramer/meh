@@ -224,7 +224,11 @@ impl Shell {
             }
         }
         vec![
-            Head::new(it.name).about(about).action(more).render(),
+            Head::new(it.name)
+                .below(self.at, &cx.weak_entity(), cx)
+                .about(about)
+                .action(more)
+                .render(),
             group(rows),
         ]
     }

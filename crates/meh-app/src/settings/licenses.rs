@@ -2,9 +2,10 @@ use crate::{
     Confirm, Down, Up,
     look::look,
     names::{self, Named as _},
+    rows::Head,
     settings::about::LICENSES,
     shell::{At, Shell},
-    ui::{self, Lit as _, heading},
+    ui::{self, Lit as _},
 };
 use gpui_kit::{
     component::{
@@ -28,6 +29,7 @@ enum Row {
 }
 
 pub struct LicenseList {
+    shell: WeakEntity<Shell>,
     search: Entity<InputState>,
     rows: Vec<Row>,
     open_packages: BTreeSet<usize>,
@@ -36,7 +38,7 @@ pub struct LicenseList {
 }
 
 impl LicenseList {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(shell: WeakEntity<Shell>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let count = words::count(LICENSES.packages.len() as u64, "package");
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder(format!("Search {count}")));
@@ -47,6 +49,7 @@ impl LicenseList {
         })
         .detach();
         let mut list = Self {
+            shell,
             search,
             rows: vec![],
             open_packages: BTreeSet::new(),
@@ -281,7 +284,11 @@ impl Render for LicenseList {
                         .flex()
                         .flex_col()
                         .gap(px(14.))
-                        .child(heading("Licenses"))
+                        .child(
+                            Head::new("Licenses")
+                                .below(At::Licenses, &self.shell, cx)
+                                .render(),
+                        )
                         .child(names::field("Search packages", search)),
                 ),
             )

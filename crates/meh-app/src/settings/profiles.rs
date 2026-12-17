@@ -156,6 +156,7 @@ impl Shell {
             }));
         let who = words::account(profile.harness, &profile.account);
         let mut head = Head::new(profile.name.clone())
+            .below(self.at, &cx.weak_entity(), cx)
             .lead(big_logo(profile.harness, cx))
             .about(ui::quiet(who, cx).text_size(px(13.)));
         if let Some(sign_in) = sign_in {

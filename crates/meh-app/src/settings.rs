@@ -5,6 +5,7 @@ mod general;
 mod licenses;
 mod profiles;
 mod projects;
+mod trail;
 mod usage;
 
 use crate::{
@@ -94,7 +95,8 @@ impl Shell {
             At::Settings(Page::Connectors) => self.arrive_at_connectors(window, cx),
             At::Archived => self.arrive_at_archive(window, cx),
             At::Licenses => {
-                let list = cx.new(|cx| licenses::LicenseList::new(window, cx));
+                let shell = cx.weak_entity();
+                let list = cx.new(|cx| licenses::LicenseList::new(shell, window, cx));
                 self.fields.licenses = Some(list);
             }
             _ => {}
