@@ -4,7 +4,6 @@ set -eu
 cd "$(dirname "$0")/.."
 repo=$PWD
 copy=$repo/target/staged/meh
-enough_gigabytes=30
 
 mkdir -p "$repo/target/staged"
 exec 9> "$repo/target/staged/lock"
@@ -44,18 +43,7 @@ for folder in web/conversation web/site; do
   fi
 done
 
-[ -d "$repo/target/staged/build" ] || node "$repo/scripts/warm.mjs"
-
-tidy() {
-  free=$(df -Pk "$repo" | awk 'END { print int($4 / 1048576) }')
-  [ "$free" -lt "$enough_gigabytes" ] || return 0
-  rm -rf "$repo/target/staged"
-  echo "deleted target/staged, because only $free GB is free"
-}
-trap tidy EXIT
-trap 'exit 1' INT TERM
-
-export CARGO_TARGET_DIR="$repo/target/staged/build"
+unset CARGO_TARGET_DIR
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 cd "$copy"
 "$repo/scripts/keep-log.sh" staged "$@"

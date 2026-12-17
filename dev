@@ -14,8 +14,6 @@ usage() {
 ./dev test --clean      what a release checks first, for the last commit, as on GitHub's computers
 ./dev audit             look for known security problems in what meh is built from, and Rust packages that
                         aren't from crates.io. Needs the network
-./dev clean             delete outdated builds, or --check how much that is. What --staged built stays,
-                        unless under 30 GB is free
 ./dev look              use a throwaway copy on a hidden display, with pretend agents
 ./dev trace             what builds of this folder did lately. With words or an ID it shows those from start
                         to finish, with their logs. ./dev trace --help says more
@@ -68,10 +66,6 @@ case "$command" in
     done
     [ -z "$found" ] || fail 'found something. deny.toml can leave out a Rust one, with the reason'
     exit
-    ;;
-  clean)
-    [ "$(uname -s)" = Linux ] || fail 'this needs Linux, or WSL. Elsewhere, use cargo clean'
-    case "$*" in '' | --check) exec node scripts/clean.mjs "$@" ;; *) fail "don't know $*. ./dev says what there is" ;; esac
     ;;
   test)
     if [ "${1:-}" = --staged ]; then
