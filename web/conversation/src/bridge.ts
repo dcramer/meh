@@ -98,6 +98,7 @@ export type Call =
   | { call: "closable"; on: boolean }
   | { call: "queues"; on: boolean }
   | { call: "pressed" }
+  | { call: "dragged" }
   | { call: "entered" }
   | { call: "askToFix"; seq: number }
   | { call: "copy"; text: string }

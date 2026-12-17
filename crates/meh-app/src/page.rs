@@ -120,6 +120,7 @@ pub enum Said {
     },
     Pressed,
     Entered,
+    Dragged,
     App {
         id: u64,
         block: BlockRef,

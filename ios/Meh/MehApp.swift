@@ -5,6 +5,7 @@ import UserNotifications
 struct MehApp: App {
     @UIApplicationDelegateAdaptor(Delegate.self) private var delegate
     @State private var gateway = Gateway(home: Gateway.home)
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
@@ -16,6 +17,7 @@ struct MehApp: App {
                     Drive.start()
                 }
                 .onOpenURL { url in gateway.heard(link: url) }
+                .onChange(of: phase) { if phase != .active { gateway.keepDrafts() } }
         }
     }
 }

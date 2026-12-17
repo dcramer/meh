@@ -4,6 +4,7 @@
 )]
 
 use crate::{
+    drafts::{self, Drafts, Outgoing},
     page::{Heard, Page},
     view,
 };
@@ -98,6 +99,10 @@ enum Ask {
     Jump {
         typed: String,
     },
+    Draft {
+        key: String,
+        text: String,
+    },
     NewCode,
     RemoveDevice {
         device: DeviceId,
@@ -106,7 +111,9 @@ enum Ask {
 
 enum Done {
     Paired(Result<Box<(Paired, DeviceKey)>, String>, Option<u64>),
-    Sent(u64, Result<(), String>),
+    Sent(u64, MessageId, Result<(), String>),
+    Resent(MessageId, Result<(), ClientError>),
+    Started(Option<u64>, String, Result<Value, String>),
     Forgot(Option<u64>),
 }
 
@@ -127,7 +134,9 @@ impl Phone {
         let (asks, heard) = unbounded_channel();
         let (done, finished) = unbounded_channel();
         let token = format!("{:032x}", rand::rng().random::<u128>());
+        let drafts = Drafts::load(&drafts::file(&home));
         let actor = Actor {
+            drafts,
             home,
             ear: ear.clone(),
             runtime: network.handle(),
@@ -163,6 +172,7 @@ impl Phone {
 }
 
 struct Actor {
+    drafts: Drafts,
     home: PathBuf,
     ear: Ear,
     runtime: Handle,
@@ -257,12 +267,60 @@ impl Actor {
 
     fn set_standing(&mut self, standing: Standing) {
         if self.standing != standing {
+            let online = standing == Standing::Online;
             self.standing = standing;
             self.tell_standing();
+            if online {
+                self.resend();
+            }
+        }
+    }
+
+    fn keep_drafts(&self) {
+        if let Err(error) = self.drafts.save(&drafts::file(&self.home)) {
+            let text = format!("Couldn't keep what you typed: {error}");
+            self.tell(json!({"heard": "trouble", "text": text}));
+        }
+    }
+
+    fn tell_drafts(&self) {
+        self.tell(json!({"heard": "drafts", "drafts": self.drafts.typed}));
+    }
+
+    fn put_back(&mut self, message: MessageId) {
+        if let Some((key, text)) = self.drafts.put_back(message) {
+            self.keep_drafts();
+            self.tell(json!({"heard": "draft", "key": key, "text": text}));
+        }
+    }
+
+    fn resend(&self) {
+        let Some(link) = self.link.clone() else {
+            return;
+        };
+        for Outgoing {
+            thread,
+            message,
+            text,
+        } in self.drafts.outbox.clone()
+        {
+            let asked = link.tell_thread(
+                thread,
+                ThreadCommand::Send {
+                    id: Some(message),
+                    content: vec![Block::Text { text }],
+                    from: None,
+                },
+            );
+            let done = self.done.clone();
+            self.runtime.spawn(async move {
+                let _ = done.send(Done::Resent(message, asked.await.map(drop)));
+            });
         }
     }
 
     async fn run(mut self, mut asks: UnboundedReceiver<Asked>, mut done: UnboundedReceiver<Done>) {
+        self.tell_drafts();
         self.resume();
         self.tell_standing();
         let mut tick = tokio::time::interval(Duration::from_millis(80));
@@ -398,16 +456,35 @@ impl Actor {
                 self.reply(id, Ok(json!({"gateway": paired.gateway_name})));
             }
             Done::Paired(Err(error), id) => self.reply(id, Err(error)),
-            Done::Sent(_, Ok(())) => {}
-            Done::Sent(number, Err(error)) => {
+            Done::Sent(_, message, Ok(())) | Done::Resent(message, Ok(())) => {
+                self.drafts.sent(message);
+                self.keep_drafts();
+            }
+            Done::Sent(number, message, Err(error)) => {
                 self.page.wasnt_sent(number);
+                self.put_back(message);
                 self.tell(json!({"heard": "trouble", "text": error}));
+            }
+            Done::Resent(message, Err(error @ ClientError::Refused { .. })) => {
+                self.put_back(message);
+                self.tell(json!({"heard": "trouble", "text": words(&error)}));
+            }
+            Done::Resent(_, Err(_)) => {}
+            Done::Started(id, text, answer) => {
+                if answer.is_ok() {
+                    self.drafts.started(&text);
+                    self.keep_drafts();
+                }
+                self.reply(id, answer);
             }
             Done::Forgot(id) => {
                 self.news = None;
                 self.link = None;
                 self.page.close();
                 self.index = Index::default();
+                self.drafts = Drafts::default();
+                let _ = std::fs::remove_file(drafts::file(&self.home));
+                self.tell_drafts();
                 let _ = std::fs::remove_file(paired_file(&self.home));
                 let _ = std::fs::remove_file(key_file(&self.home));
                 self.set_standing(Standing::Unpaired);
@@ -445,11 +522,17 @@ impl Actor {
         if let Ask::PageSaid { said } = ask {
             return self.page_said(said);
         }
+        if let Ask::Draft { key, text } = ask {
+            if self.drafts.type_in(key, text) {
+                self.keep_drafts();
+            }
+            return self.reply(id, Ok(Value::Null));
+        }
         let Some(link) = self.link.clone() else {
             return self.reply(id, Err("This phone isn't paired with a gateway yet".into()));
         };
         match ask {
-            Ask::Pair { .. } | Ask::Theme { .. } | Ask::PageSaid { .. } => {}
+            Ask::Pair { .. } | Ask::Theme { .. } | Ask::PageSaid { .. } | Ask::Draft { .. } => {}
             Ask::Forget => {
                 let (paired, done) = (link.paired().clone(), self.done.clone());
                 let key = DeviceKey::load_or_create(&key_file(&self.home));
@@ -583,7 +666,9 @@ impl Actor {
                 }
                 None
             }
-            "broke" | "place" | "state" | "pressed" | "entered" | "key" | "system" => None,
+            "broke" | "place" | "state" | "pressed" | "entered" | "dragged" | "key" | "system" => {
+                None
+            }
             _ => {
                 self.tell(json!({"heard": "said", "said": said}));
                 None
@@ -615,6 +700,9 @@ impl Actor {
             return self.reply(id, Ok(Value::Null));
         }
         if self.page.has_question(thread) {
+            if self.drafts.type_in(thread.to_string(), String::new()) {
+                self.keep_drafts();
+            }
             self.page.reply(&text);
             return self.reply(id, Ok(json!({"answered": true})));
         }
@@ -623,6 +711,8 @@ impl Actor {
         };
         let message = MessageId::made_at(meh_client::now_ms());
         let number = self.page.sends(thread, &summary, message, text.clone());
+        self.drafts.sending(thread, message, text.clone());
+        self.keep_drafts();
         let asked = link.tell_thread(
             thread,
             ThreadCommand::Send {
@@ -634,7 +724,7 @@ impl Actor {
         let done = self.done.clone();
         self.runtime.spawn(async move {
             let sent = asked.await.map(drop).map_err(|error| words(&error));
-            let _ = done.send(Done::Sent(number, sent));
+            let _ = done.send(Done::Sent(number, message, sent));
         });
         self.reply(id, Ok(json!({"answered": false})));
     }
@@ -660,11 +750,18 @@ impl Actor {
             project,
             profile,
             choice: compose::choice(&self.index, project, profile, &[]),
-            content: vec![Block::Text { text }],
+            content: vec![Block::Text { text: text.clone() }],
             parent: None,
             title: None,
         };
-        self.asking(id, link.start_thread(start));
+        let (asked, done) = (link.start_thread(start), self.done.clone());
+        self.runtime.spawn(async move {
+            let started = asked
+                .await
+                .map(|started| json!(started))
+                .map_err(|error| words(&error));
+            let _ = done.send(Done::Started(id, text, started));
+        });
     }
 
     fn pair(&mut self, id: Option<u64>, link: &str, code: &str, name: String) {

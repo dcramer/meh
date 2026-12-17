@@ -1,3 +1,4 @@
+mod drafts;
 mod page;
 mod phone;
 mod view;

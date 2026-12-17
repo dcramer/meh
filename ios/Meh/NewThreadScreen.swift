@@ -5,7 +5,6 @@ struct NewThreadScreen: View {
     let started: (String) -> Void
     @AppStorage("lastProject") private var lastProject = ""
     @State private var project: String?
-    @State private var text = ""
     @State private var starting = false
     @State private var trouble: String?
     @FocusState private var typing: Bool
@@ -51,7 +50,7 @@ struct NewThreadScreen: View {
                             .named("Project")
                         }
                         TextField(
-                            "Message", text: $text,
+                            "Message", text: typed,
                             prompt: Text("What should we work on?").foregroundStyle(look.quiet),
                             axis: .vertical
                         )
@@ -87,8 +86,14 @@ struct NewThreadScreen: View {
             if project == nil {
                 project = gateway.projects.first { $0.id == lastProject }?.id ?? gateway.projects.first?.id
             }
-            if let words = Shot.asked?.typed { text = words }
+            if let words = Shot.asked?.typed { gateway.type(words, in: Gateway.newThread) }
         }
+    }
+
+    private var text: String { gateway.drafts[Gateway.newThread, default: ""] }
+
+    private var typed: Binding<String> {
+        Binding(get: { text }, set: { gateway.type($0, in: Gateway.newThread) })
     }
 
     private var chosen: ProjectInfo? {
@@ -99,12 +104,14 @@ struct NewThreadScreen: View {
         guard let project else { return }
         starting = true
         trouble = nil
+        gateway.keepDrafts()
+        let said = text
         Task {
             do {
-                let data = try await gateway.ask(["ask": "start", "project": project, "text": text])
+                let data = try await gateway.ask(["ask": "start", "project": project, "text": said])
                 if let thread = (try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)) as? String {
                     lastProject = project
-                    text = ""
+                    if gateway.drafts[Gateway.newThread] == said { gateway.drafts[Gateway.newThread] = "" }
                     started(thread)
                 }
             } catch {

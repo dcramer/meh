@@ -58,6 +58,15 @@ The first design was made as screenshots in December 2026. These are its decisio
   "A thread needs you". The badge counts threads that need you.
 - **The same scale as the desktop:** Geist at 22, 15, 13 and 12. Rows grow to 44 points so they're easy
   to tap, but the type stays the same size.
+- **Dragging the conversation puts the keyboard away,** as soon as the drag starts. The page scrolls in a
+  box of its own, which WebKit scrolls with a view the app can't reach, so the page says `dragged` and the
+  app lets go of the composer. The keyboard can't follow the finger, as it does in Messages.
+- **Nothing typed is lost to a crash.** `meh-phone` keeps drafts in `drafts.json`, under the desktop's
+  keys: a thread's ID, or `new`. Swift saves what's typed 400 ms after the last key, at once before sending,
+  and when the app leaves the screen. Sending moves the words from the draft to an outbox on disk before
+  they go. They leave it once the gateway has them, and go back above what's typed since if it refuses
+  them. After a crash, the outbox is sent again with the same message IDs, which the gateway takes only
+  once. Drafts stay on the phone: they're never sent to the gateway, and unpairing deletes them.
 - **No tab bar, no sideways swipe between threads, no pull to refresh.** The sidebar is the only top
   level. Since iOS 26, Back works from anywhere on the screen, and the conversation scrolls code sideways.
 - **Sentence case everywhere,** notification actions too, though Apple asks for title case there.

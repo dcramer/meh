@@ -167,6 +167,7 @@ final class Gateway {
     var trouble: String?
     var answered: Set<String> = []
     var drafts: [String: String] = [:]
+    var dragged = 0
     var invited: String?
     var open: String?
 
@@ -178,6 +179,10 @@ final class Gateway {
     @ObservationIgnored private let listener = Listener()
     @ObservationIgnored private var replies: [UInt64: CheckedContinuation<Data, any Error>] = [:]
     @ObservationIgnored private var asked: UInt64 = 0
+    @ObservationIgnored private var unsaved: [String: String] = [:]
+    @ObservationIgnored private var saving: Task<Void, Never>?
+
+    static let newThread = "new"
 
     init(home: URL) {
         listener.gateway = self
@@ -227,6 +232,26 @@ final class Gateway {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
 
+    func type(_ text: String, in key: String) {
+        drafts[key] = text
+        unsaved[key] = text
+        saving?.cancel()
+        saving = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            self?.keepDrafts()
+        }
+    }
+
+    func keepDrafts() {
+        saving?.cancel()
+        saving = nil
+        for (key, text) in unsaved {
+            send(["ask": "draft", "key": key, "text": text])
+        }
+        unsaved = [:]
+    }
+
     func passOn(pageSaid raw: String) {
         guard let phone else { return }
         let asked = "{\"ask\":\"page_said\",\"said\":\(raw)}"
@@ -268,6 +293,13 @@ final class Gateway {
                     title: said["title"] as? String,
                     choices: said["choices"] as? [String] ?? []
                 ))
+        case "drafts":
+            drafts = (said["drafts"] as? [String: String] ?? [:]).merging(unsaved) { _, typed in typed }
+        case "draft":
+            if let key = said["key"] as? String, let text = said["text"] as? String {
+                drafts[key] = text
+                unsaved.removeValue(forKey: key)
+            }
         case "trouble":
             trouble = said["text"] as? String
         case "answered":

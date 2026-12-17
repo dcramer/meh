@@ -39,6 +39,7 @@ struct ThreadScreen: View {
         .onAppear { host.setGround(look) }
         .task(id: thread) { await sayForShot() }
         .onChange(of: look.isDark) { host.setGround(look) }
+        .onChange(of: gateway.dragged) { typing = false }
     }
 
     private var note: String? {
@@ -71,7 +72,7 @@ struct ThreadScreen: View {
     }
 
     private var draft: Binding<String> {
-        Binding(get: { gateway.drafts[thread, default: ""] }, set: { gateway.drafts[thread] = $0 })
+        Binding(get: { gateway.drafts[thread, default: ""] }, set: { gateway.type($0, in: thread) })
     }
 
     private var composer: some View {
@@ -111,7 +112,7 @@ struct ThreadScreen: View {
             try? await Task.sleep(for: .milliseconds(200))
         }
         try? await Task.sleep(for: .seconds(1))
-        gateway.drafts[thread] = words
+        gateway.type(words, in: thread)
         send()
         while sending { try? await Task.sleep(for: .milliseconds(100)) }
         try? await Task.sleep(for: .seconds(3))
@@ -121,13 +122,15 @@ struct ThreadScreen: View {
     private func send() {
         let text = draft.wrappedValue
         let here = thread
+        gateway.keepDrafts()
         gateway.drafts[here] = ""
         sending = true
         Task {
             do {
                 _ = try await gateway.askObject(["ask": "say", "thread": here, "text": text])
             } catch {
-                gateway.drafts[here] = text
+                let typed = gateway.drafts[here, default: ""]
+                gateway.type(typed.isEmpty ? text : "\(text)\n\n\(typed)", in: here)
                 gateway.trouble = error.localizedDescription
             }
             sending = false
