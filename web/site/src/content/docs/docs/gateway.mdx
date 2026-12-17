@@ -23,6 +23,20 @@ port, and can be behind any router.
 
 Its page in **Settings > Devices** shows where other devices reach it, and every client that can connect.
 
+## Away from home
+
+Your gateway isn't on the internet, so from elsewhere you need a VPN. We suggest
+[Tailscale](https://tailscale.com/download):
+
+1. Install it on the gateway, and on each device that should reach it. If the gateway is in WSL, install it in WSL.
+2. Sign in to the same Tailscale network on all of them.
+
+There's nothing to set in meh. The gateway finds its Tailscale address, and devices that are connected learn it. So
+do this while you're still at home. On the gateway's page in **Settings > Devices**, it says **On Tailscale, from
+anywhere**.
+
+If your Tailscale network has access rules, let your devices connect to the gateway on port 7433.
+
 ## When a side is gone
 
 - **A worker is offline:** orders for it are refused, not saved for later. So a message can't surprise you

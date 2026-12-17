@@ -4,6 +4,7 @@ description: Nothing is sent until you say yes. Here's what goes then, and what 
 ---
 
 import Plate from "../../../drawings/Plate.astro";
+import Status from "../../../drawings/Status.astro";
 
 <Plate name="bottle" alt="A letter in a bottle, on the sea. The cork is still in, and a moon watches." />
 
@@ -43,6 +44,13 @@ details**, which includes messages, commands and names. Keys are still taken out
 
 To look without sending anything anywhere, run [`npx sentry local`](https://cli.sentry.dev/commands/local/) on
 each device you want to look at, and use `http://meh@localhost:8969/1` as the address.
+
+## Your threads in your own tools
+
+<Status is="planned">Today, traces only go to Sentry: ours or your own.</Status>
+
+You'll be able to send your threads to anything that takes [OpenTelemetry](https://opentelemetry.io): each turn,
+its model and tokens, and what the agent did. It's for you, so it's separate from what you share with us.
 
 ## The log on your device
 

@@ -4,6 +4,7 @@ description: The agent opens one, and meh watches it until it's merged.
 ---
 
 import Plate from "../../../drawings/Plate.astro";
+import Status from "../../../drawings/Status.astro";
 import Steps from "../../../drawings/Steps.astro";
 
 <Plate name="pulley" alt="A moon hangs from a rope over a pulley. The other end has a handle, for you to pull." />
@@ -23,6 +24,8 @@ A thread has at most one open pull request.
 The worker asks, so GitHub never has to reach your devices.
 
 ## What wakes the agent
+
+<Status is="partial">Reviews, comments and conflicts will wake it too, so you're only asked when a person has to decide.</Status>
 
 Only a failed check, and 3 times in a row at most. An agent that can't fix it could go on forever, at your
 cost. Reviews, comments and conflicts are noted in the conversation, and the agent hears of them with your next
