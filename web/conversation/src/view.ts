@@ -3,7 +3,7 @@ import type { ViewContext } from "./item-view.ts";
 import { arrive } from "./motion.ts";
 import type { Anchor } from "./scroll.ts";
 import { TurnView, guess } from "./turn-view.ts";
-import type { Turns } from "./turns.ts";
+import type { Spot, Turns } from "./turns.ts";
 
 const WINDOWS_DRAWN_AROUND = 1;
 const DRAW_AHEAD_MS = 2;
@@ -73,6 +73,10 @@ export class Conversation {
     if (at < 0) return null;
     const view = this.#bring(at);
     return view.view(key) ?? view.el;
+  }
+
+  reveal(spot: Spot): HTMLElement {
+    return this.#bring(this.#turns!.all.lastIndexOf(spot.turn)).reveal(spot);
   }
 
   first(): Anchor | null {

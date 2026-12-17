@@ -105,7 +105,7 @@ fn paragraphs(text: &str) -> Vec<String> {
     all.iter().map(|one| plain(one)).collect()
 }
 
-fn unmarked(line: &str) -> &str {
+pub fn unmarked(line: &str) -> &str {
     let rest = line.trim_start_matches(['#', '>']);
     if rest.len() != line.len() && rest.starts_with(' ') {
         return rest.trim_start();

@@ -236,6 +236,15 @@ fn the_line_starts_near_the_word_and_says_where_it_is() {
 }
 
 #[test]
+fn a_line_comes_without_its_bullet() {
+    let mut bench = Bench::new();
+    let thread = bench.thread(1);
+    bench.log(thread, says("Two things:\n  - Bump sqlx\n  - Rest"));
+    assert_eq!(bench.lines("sqlx"), ["Bump sqlx"]);
+    assert_eq!(bench.lines("bump"), ["Bump sqlx"]);
+}
+
+#[test]
 fn what_was_said_before_there_was_a_search_is_found_too() {
     let mut db = Connection::open_in_memory().unwrap();
     migrate(&mut db, None, &STEPS[..2]).unwrap();

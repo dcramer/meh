@@ -1,5 +1,5 @@
 use super::*;
-use meh_link::search::{Results, Searched};
+use meh_link::search::{Results, Search, Searched};
 
 struct Two {
     remote: Remote,
@@ -63,7 +63,11 @@ impl Two {
     }
 
     async fn search(&self, words: &str) -> Searched {
-        let path = format!("/v1/search?words={words}");
+        let search = Search {
+            words: words.into(),
+            project: None,
+        };
+        let path = search.path();
         let mut answers = self.remote.app.stream::<Results>(&path).await.unwrap();
         let mut searched = Searched::default();
         soon(async {
@@ -89,7 +93,7 @@ async fn every_device_is_searched_and_one_thats_off_is_named() {
     let searched = two.search("sqlx").await;
     assert_eq!(threads(&searched), [here, there], "newest first");
     assert_eq!(searched.no_answer, []);
-    assert_eq!(threads(&two.search("sqlx+the").await), [there]);
+    assert_eq!(threads(&two.search("sqlx the").await), [there]);
     assert_eq!(two.search("cookie").await.hits, []);
 
     two.remote.link.abort();

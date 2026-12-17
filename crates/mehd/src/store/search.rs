@@ -3,6 +3,7 @@ use meh_link::search::{Hit, Search};
 use meh_proto::{
     content::Block,
     event::{Event, EventKind, Step, StepStatus},
+    gist,
     id::{MessageId, ThreadId},
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -206,7 +207,7 @@ fn best_line(marked: &str) -> (String, Vec<Range<usize>>) {
             best
         }
     });
-    unmarked(&around_the_word(best.trim()))
+    found_in(&around_the_word(gist::unmarked(best.trim())))
 }
 
 fn around_the_word(line: &str) -> String {
@@ -228,7 +229,7 @@ fn around_the_word(line: &str) -> String {
     format!("{lead}{}{trail}", &rest[..end.unwrap_or(rest.len())])
 }
 
-fn unmarked(marked: &str) -> (String, Vec<Range<usize>>) {
+fn found_in(marked: &str) -> (String, Vec<Range<usize>>) {
     let (mut line, mut found) = (String::new(), vec![]);
     let mut from = None;
     for letter in marked.chars() {

@@ -9,6 +9,18 @@ pub struct Search {
     pub project: Option<ProjectId>,
 }
 
+impl Search {
+    pub fn path(&self) -> String {
+        let mut asks = url::form_urlencoded::Serializer::for_suffix(
+            "/v1/search?".to_owned(),
+            "/v1/search?".len(),
+        );
+        asks.append_pair("words", &self.words);
+        asks.extend_pairs(self.project.map(|id| ("project", id.to_string())));
+        asks.finish()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hit {
     pub thread: ThreadId,
@@ -61,6 +73,19 @@ mod tests {
             line: "a line".into(),
             found: vec![],
         }
+    }
+
+    #[test]
+    fn anything_typed_fits_in_a_path() {
+        let search = |words: &str, project| Search {
+            words: words.into(),
+            project,
+        };
+        let path = search("a&b #491 é", None).path();
+        assert_eq!(path, "/v1/search?words=a%26b+%23491+%C3%A9");
+        let project = ProjectId::made_at(1);
+        let path = search("a", Some(project)).path();
+        assert_eq!(path, format!("/v1/search?words=a&project={project}"));
     }
 
     #[test]
