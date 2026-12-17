@@ -207,7 +207,7 @@ and `npm ci` in `web/site`.
 | --- | --- |
 | `logo-on-dark.svg`, `logo-on-light.svg` | The face and the name together |
 | `wordmark-on-dark.svg`, `wordmark-on-light.svg` | The name alone |
-| `face.svg` | One colour or small: a menu bar, a stamp |
+| `face.svg` | One colour or small: a menu bar, a stamp, beside the name in the app's sidebar |
 | `moon.svg`, `sun.svg` | Pictures, from about 100 pixels. Smaller, their lines run together |
 | `banner.png` | The top of a profile. `ios/icon.png` is its picture |
 | `ios/icon.png` | The app and the App Store. iOS rounds it |
