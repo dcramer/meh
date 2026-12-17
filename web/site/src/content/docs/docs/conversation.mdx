@@ -60,8 +60,9 @@ app it is.
 <Status is="planned">Today you see the work as it happens, and can open it later.</Status>
 
 A chat will be like messaging someone who's doing the work. You see what you wrote and what the agent chose to send
-you: a message, a question, something it made. What it says to itself, reads and runs isn't in the chat. Every chat
-will work this way. It's not a second mode, and there's no setting for it.
+you: a message, a question, something it made. What it says to itself, reads and runs isn't there. Every chat will
+work this way, and you can switch to the full conversation when you want to see it all. That only changes what's
+shown, not how the agent works.
 
 Agents have [the tools](/docs/agent-tools/) for it already: `reply`, `ask_user`, `show` and `notify`. The
 [log](/docs/threads/) still keeps everything.
@@ -79,6 +80,6 @@ What we have to find out before we build it:
 | --- | --- |
 | **Is a tool the only way to reach you?** | Then an agent that forgets it leaves you without an answer. We have to try each agent, and decide what happens when it does |
 | **What do you see while it's quiet?** | Twenty minutes of nothing looks broken. Too many updates, and you're watching again |
-| **Where do you look when it goes wrong?** | You can't correct what you don't see. The log has it, but it needs a place outside the chat |
+| **How do you switch to the full conversation?** | For one chat or for all of them, and whether it stays that way. You need it when something goes wrong, so it has to be easy to find |
 | **Does it do the work, or only hand it on?** | It could start a thread for each piece and stay free to talk. That may cost more, and make small changes slower |
 | **How long does a chat last?** | One for each task, as now, or one that goes on for months and has to remember. It might also need to see more than one project |
