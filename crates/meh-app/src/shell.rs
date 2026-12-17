@@ -16,7 +16,8 @@ use crate::{
     places::Places,
     settings::Fields,
     setup::{Settling, Setup},
-    ui::{self, Holes, Spots, Weight},
+    tips::Tips,
+    ui::{self, Holes, Spots, Weight, heading, sentence},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -91,6 +92,7 @@ pub struct Shell {
     forward: Vec<At>,
     pub composer: Composer,
     pub peek: Option<Entity<Peek>>,
+    pub tips: Entity<Tips>,
     pub over: Option<Over>,
     pub opened: usize,
     pub news: News,
@@ -244,6 +246,7 @@ impl Shell {
             forward: vec![],
             composer,
             peek: None,
+            tips: cx.new(|_| Tips::new()),
             over: None,
             opened: 0,
             news: News::default(),
@@ -393,7 +396,12 @@ impl Shell {
         let profiles: BTreeMap<_, _> = state
             .profiles
             .iter()
-            .map(|(id, p)| (*id, json!({"agent": agent_name(p.harness), "name": p.name})))
+            .map(|(id, p)| {
+                (
+                    *id,
+                    json!({"agent": p.harness.short_name(), "name": p.name}),
+                )
+            })
             .collect();
         let models: BTreeMap<_, _> = self
             .models
@@ -513,7 +521,12 @@ impl Shell {
 
     fn arrive(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
         self.at = at;
-        self.peek = matches!(at, At::New(_)).then(|| cx.new(Peek::new));
+        let is_new = matches!(at, At::New(_));
+        self.peek = is_new.then(|| cx.new(Peek::new));
+        self.tips.update(cx, |tips, cx| match is_new {
+            true => tips.show(cx),
+            false => tips.hide(),
+        });
         self.shows_trouble = false;
         self.over = None;
         self.hub.update(cx, |hub, cx| {
@@ -1383,7 +1396,13 @@ impl Shell {
                         )
                     })
                     .when(is_centred, |main| {
-                        main.child(div().flex_grow(SPACE_BELOW_TO_ABOVE).flex_basis(px(0.)))
+                        main.child(
+                            div()
+                                .flex_grow(SPACE_BELOW_TO_ABOVE)
+                                .flex_basis(px(0.))
+                                .min_h_0()
+                                .child(only_if_it_fits(self.render_tip())),
+                        )
                     }),
             )
             .into_any_element()
@@ -1536,6 +1555,19 @@ impl Render for Shell {
     }
 }
 
+fn only_if_it_fits(what: Div) -> Div {
+    let first_column = div().w_full().h(px(0.));
+    div()
+        .size_full()
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .flex_wrap()
+        .content_start()
+        .child(first_column)
+        .child(what.w_full().flex_none())
+}
+
 pub fn wordmark() -> Div {
     div()
         .flex_none()
@@ -1550,30 +1582,6 @@ pub fn room_for_lights(window: &Window, usual: Pixels) -> Pixels {
         px(84.)
     } else {
         usual
-    }
-}
-
-pub fn heading(text: impl Into<SharedString>) -> Div {
-    div()
-        .text_size(px(22.))
-        .line_height(relative(1.2))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(text.into())
-}
-
-pub fn sentence(why: &str) -> String {
-    let mut letters = why.trim_end_matches('.').chars();
-    let end = if why.ends_with(['?', '!']) { "" } else { "." };
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().collect::<String>() + letters.as_str() + end
-    })
-}
-
-pub fn agent_name(harness: meh_proto::profile::Harness) -> &'static str {
-    match harness {
-        meh_proto::profile::Harness::ClaudeCode => "Claude",
-        meh_proto::profile::Harness::Codex => "Codex",
-        meh_proto::profile::Harness::Antigravity => "Antigravity",
     }
 }
 

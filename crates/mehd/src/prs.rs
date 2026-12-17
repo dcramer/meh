@@ -1,6 +1,8 @@
 use crate::{
-    desk::{Desk, log_error},
+    desk::Desk,
     github::{self, GitHubError, MergeMethod},
+    log_error,
+    words::say,
     worker::WorkerError,
     worktree,
 };
@@ -24,10 +26,6 @@ fn told(thread: ThreadId) -> String {
 
 fn failing(pr: &PrDetail) -> bool {
     pr.is_open() && pr.checks_state() == Checks::Failing
-}
-
-fn say(error: impl std::fmt::Display) -> String {
-    error.to_string()
 }
 
 impl Desk {

@@ -1,13 +1,15 @@
 use crate::{adapter::Cloud, aside::aside};
-use meh_link::shared::{Connector, McpServer, Profile, Project, State};
+use meh_link::{
+    keys::replace_private,
+    shared::{Connector, McpServer, Profile, Project, State},
+};
 use meh_proto::{
     id::{ConnectorId, ProjectId},
     profile::{Account, Harness},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
-    io::{self, Write},
+    fs, io,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -168,22 +170,10 @@ impl Secrets {
             new.insert(name.to_owned(), value.to_owned());
         }
         let bytes = serde_json::to_vec(&new)?;
-        aside(|| write_private(&self.path, &bytes))?;
+        aside(|| replace_private(&self.path, &bytes))?;
         *held = new;
         Ok(())
     }
-}
-
-pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let new = path.with_extension("new");
-    let _ = fs::remove_file(&new);
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(&new)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    fs::rename(new, path)
 }
 
 #[cfg(test)]

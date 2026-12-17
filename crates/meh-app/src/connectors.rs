@@ -3,9 +3,9 @@ use crate::{
     look::look,
     over::{Line, Over, then},
     rows::{Head, Row, group, needs_you, panel, section},
-    setup::{Setup, field},
-    shell::{At, Shell, sentence},
-    ui::{self, Weight, mono},
+    setup::Setup,
+    shell::{At, Shell},
+    ui::{self, Weight, field, mono, sentence},
 };
 use gpui_kit::*;
 use meh_client::{

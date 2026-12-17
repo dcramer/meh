@@ -3,8 +3,8 @@ use crate::{
     about::LICENSES,
     look::look,
     names::{self, Named as _},
-    shell::{At, Shell, heading},
-    ui,
+    shell::{At, Shell},
+    ui::{self, heading},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{

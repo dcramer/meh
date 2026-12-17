@@ -8,17 +8,21 @@ use meh_link::{
 };
 use meh_proto::{
     hlc::Clock,
-    id::{DeviceId, ProjectId, ThreadId},
+    id::{DeviceId, ProjectId},
 };
 use mehd::{
     config::{Before, Config, Role, Taken},
-    desk::Home,
+    home::Home,
 };
 use serde_json::{Value, json};
 use std::{
     os::unix::process::CommandExt,
     path::PathBuf,
     process::{Child, Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio::time::timeout;
@@ -30,7 +34,7 @@ struct Computer {
 
 impl Computer {
     fn new(name: &str) -> Self {
-        let home = std::env::temp_dir().join(format!("meh-moving-{}", ThreadId::made_at(1)));
+        let home = std::env::temp_dir().join(format!("meh-moving-{:x}", rand::random::<u32>()));
         std::fs::create_dir_all(&home).unwrap();
         let mut config = Config::load(&Home(home.clone())).unwrap();
         config.name = name.into();
@@ -117,6 +121,9 @@ impl Drop for Computer {
         if self.running.is_some() {
             self.stop();
         }
+        if std::thread::panicking() {
+            crate::say_what_happened(&self.home, &self.home.join("test.log"));
+        }
         let _ = std::fs::remove_dir_all(&self.home);
     }
 }
@@ -132,7 +139,7 @@ struct Net {
 
 async fn a_gateway(name: &str) -> (Computer, String, Client, DeviceKey) {
     let mut computer = Computer::new(name);
-    let (probe, port) = free_port();
+    let (probe, port) = crate::free_port();
     drop(probe);
     let mut config = computer.config();
     config.role = Role::Gateway {
@@ -241,6 +248,35 @@ async fn linked(app: &Client, computers: &[&Computer]) -> Index {
     })
 }
 
+struct Wanted(
+    std::thread::JoinHandle<Option<std::net::TcpListener>>,
+    Arc<AtomicBool>,
+);
+
+impl Wanted {
+    fn by_another_program(address: &str) -> Self {
+        let (_, port) = address.rsplit_once(':').unwrap();
+        let port: u16 = port.parse().unwrap();
+        let ends = Arc::new(AtomicBool::new(false));
+        let ended = ends.clone();
+        let takes = move || {
+            while !ended.load(Ordering::Relaxed) {
+                if let Ok(taken) = std::net::TcpListener::bind(("127.0.0.1", port)) {
+                    return Some(taken);
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            None
+        };
+        Self(std::thread::spawn(takes), ends)
+    }
+
+    fn was_never_free(self) -> bool {
+        self.1.store(true, Ordering::Relaxed);
+        self.0.join().unwrap().is_none()
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn another_computer_becomes_the_gateway() {
     let mut net = Net::new().await;
@@ -255,12 +291,15 @@ async fn another_computer_becomes_the_gateway() {
         .await
         .unwrap();
     assert!(client::can_reach(&there.addresses).await);
+    let ports = [&there.addresses[0], &old.paired().addresses[0]];
+    let wanted = ports.map(|address| Wanted::by_another_program(address));
     let name = "workshop".to_owned();
     net.change(&old, Op::DeviceName { id: gpu, name })
         .await
         .unwrap();
 
-    let moved = net.move_to(gpu).await.unwrap();
+    let moved = net.move_to(gpu).await;
+    let moved = moved.unwrap_or_else(|error| panic!("{error}: {}", net.gpu.log()));
     assert_eq!((moved.gateway, moved.name.as_str()), (gpu, "workshop"));
     assert_eq!(moved.addresses, there.addresses);
     let paired: Paired = old.paired().with(&moved);
@@ -340,6 +379,7 @@ async fn another_computer_becomes_the_gateway() {
         let asked = format!("asked for {name} to be the gateway");
         assert!(audit.contains(&asked), "{asked}: {audit}");
     }
+    assert_eq!(wanted.map(Wanted::was_never_free), [true, true]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -422,16 +462,10 @@ fn handed_over(net: &mut Net, port: u16) -> Moved {
     }
 }
 
-fn free_port() -> (std::net::TcpListener, u16) {
-    let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = probe.local_addr().unwrap().port();
-    (probe, port)
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_move_the_old_gateway_gave_up_on_is_undone() {
     let mut net = Net::new().await;
-    let (probe, port) = free_port();
+    let (probe, port) = crate::free_port();
     drop(probe);
     net.with_secret().await;
     let there = handed_over(&mut net, port);
@@ -460,7 +494,7 @@ async fn a_move_the_old_gateway_gave_up_on_is_undone() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_move_that_was_cut_off_is_finished() {
     let mut net = Net::new().await;
-    let (probe, port) = free_port();
+    let (probe, port) = crate::free_port();
     drop(probe);
     net.with_secret().await;
     let there = handed_over(&mut net, port);
@@ -484,7 +518,7 @@ async fn a_move_that_was_cut_off_is_finished() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_computer_that_cant_be_the_gateway_goes_back() {
     let mut net = Net::new().await;
-    let (_taken, port) = free_port();
+    let (_taken, port) = crate::free_port();
     net.with_secret().await;
     handed_over(&mut net, port);
     net.atlas.run(&[]);

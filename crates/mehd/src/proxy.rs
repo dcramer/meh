@@ -213,7 +213,7 @@ impl Proxy {
     pub async fn look(&self, desk: &Desk, setup: &Setup) -> Result<ConnectorUse, String> {
         let source = setup.serving.source;
         let looking = async {
-            let server = Server::start(crate::desk::new_thread(), setup).await?;
+            let server = Server::start(crate::new_thread(), setup).await?;
             server.learn(desk).await
         };
         let learned = looking

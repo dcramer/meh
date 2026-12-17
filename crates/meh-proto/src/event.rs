@@ -115,6 +115,12 @@ pub enum Awaited {
     Unknown,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackgroundTask {
+    pub id: String,
+    pub subject: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WaitEnd {
@@ -200,6 +206,9 @@ pub enum EventKind {
         note: String,
     },
     Step(Step),
+    Background {
+        tasks: Vec<BackgroundTask>,
+    },
     Shown {
         content: Vec<Block>,
         by: String,
@@ -382,6 +391,12 @@ mod tests {
                 content: content(),
             },
             EventKind::Step(step),
+            EventKind::Background {
+                tasks: vec![BackgroundTask {
+                    id: text(),
+                    subject: text(),
+                }],
+            },
             EventKind::Shown {
                 content: content(),
                 by: text(),
@@ -463,9 +478,10 @@ mod tests {
                 EventKind::Waiting(_) => 27,
                 EventKind::WaitOver { .. } => 28,
                 EventKind::SignInNeeded { .. } => 29,
+                EventKind::Background { .. } => 30,
             });
         }
-        assert_eq!(seen.len(), 30, "a kind is missing from the list");
+        assert_eq!(seen.len(), 31, "a kind is missing from the list");
         kinds
     }
 

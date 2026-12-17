@@ -1,5 +1,6 @@
 use crate::{
-    desk::{Desk, log_error},
+    desk::Desk,
+    log_error,
     worker::{Update, WorkerError},
 };
 use meh_link::api::Finished;

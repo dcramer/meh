@@ -1,4 +1,4 @@
-use crate::{Ours, Receiver, Setting, clean};
+use crate::{Ours, Receiver, Setting, clean, developing::Developing};
 use sentry::{Envelope, Transport, types::Dsn};
 use serde_json::Value;
 use std::{
@@ -14,6 +14,7 @@ pub(crate) const NOWHERE: &str = "https://meh@localhost/0";
 pub(crate) struct Outbox {
     to: RwLock<Option<To>>,
     setting: RwLock<Setting>,
+    developing: Developing,
 }
 
 struct To {
@@ -36,7 +37,7 @@ pub fn follow_ours(ours: Ours) {
 }
 
 pub fn is_on() -> bool {
-    receiver().is_some()
+    receiver().is_some() || is_developing()
 }
 
 pub fn content() -> bool {
@@ -44,7 +45,12 @@ pub fn content() -> bool {
     if let Some(content) = crate::testing::content() {
         return content;
     }
-    receiver().is_some_and(|receiver| receiver.is_full())
+    receiver().is_some_and(|receiver| receiver.is_full()) || is_developing()
+}
+
+fn is_developing() -> bool {
+    let outbox = OUTBOX.get();
+    outbox.is_some_and(|outbox| outbox.developing.to().is_some())
 }
 
 pub(crate) fn receiver() -> Option<Receiver> {
@@ -83,9 +89,14 @@ impl Outbox {
 
 impl Transport for Outbox {
     fn send_envelope(&self, envelope: Envelope) {
+        if let Some((receiver, transport)) = self.developing.to()
+            && let Some(envelope) = packed(&envelope, &receiver, Reader::Developer)
+        {
+            transport.send_envelope(envelope);
+        }
         let Ok(to) = self.to.read() else { return };
         let Some(to) = to.as_ref() else { return };
-        if let Some(envelope) = packed(&envelope, &to.receiver) {
+        if let Some(envelope) = packed(&envelope, &to.receiver, Reader::Anybody) {
             to.transport.send_envelope(envelope);
         }
     }
@@ -95,16 +106,25 @@ impl Transport for Outbox {
             let to = to.as_ref()?;
             Some(to.transport.clone())
         });
-        transport.is_none_or(|transport| transport.flush(timeout))
+        let developing = self.developing.to().map(|(_, transport)| transport);
+        let all = transport.into_iter().chain(developing);
+        let unsent = all.filter(|transport| !transport.flush(timeout)).count();
+        unsent == 0
     }
 }
 
-fn packed(envelope: &Envelope, receiver: &Receiver) -> Option<Envelope> {
-    let bytes = repacked(envelope, receiver)?;
+#[derive(Clone, Copy, PartialEq)]
+enum Reader {
+    Anybody,
+    Developer,
+}
+
+fn packed(envelope: &Envelope, receiver: &Receiver, reader: Reader) -> Option<Envelope> {
+    let bytes = repacked(envelope, receiver, reader)?;
     Envelope::from_bytes_raw(bytes).ok()
 }
 
-fn repacked(envelope: &Envelope, receiver: &Receiver) -> Option<Vec<u8>> {
+fn repacked(envelope: &Envelope, receiver: &Receiver, reader: Reader) -> Option<Vec<u8>> {
     let mut written = vec![];
     envelope.to_writer(&mut written).ok()?;
     let text = String::from_utf8(written).ok()?;
@@ -118,11 +138,15 @@ fn repacked(envelope: &Envelope, receiver: &Receiver) -> Option<Vec<u8>> {
         let body: Value = serde_json::from_str(body).ok()?;
         let kind = head["type"].as_str()?.to_owned();
         let body = if receiver.is_full() {
-            if kind == "log" {
+            if kind == "log" && reader == Reader::Anybody {
                 continue;
             }
             let mut body = body;
-            clean::keys_out(&mut body);
+            let without = match reader {
+                Reader::Anybody => clean::without_keys,
+                Reader::Developer => clean::without_known_keys,
+            };
+            clean::keys_out(&mut body, without);
             body
         } else {
             let Some(body) = clean::item(&kind, body) else {
@@ -164,7 +188,8 @@ pub async fn test() -> Result<(), String> {
         release: Some(crate::release().into()),
         ..Default::default()
     };
-    let body = repacked(&event.into(), &receiver).ok_or("Couldn't write the report")?;
+    let body =
+        repacked(&event.into(), &receiver, Reader::Anybody).ok_or("Couldn't write the report")?;
     let dsn = receiver.dsn();
     let client = reqwest::Client::builder();
     let client = if receiver.is_here() {
@@ -210,7 +235,7 @@ mod tests {
             breadcrumbs: vec![Breadcrumb::default()].into(),
             ..Event::default()
         };
-        String::from_utf8(repacked(&event.into(), receiver).unwrap()).unwrap()
+        String::from_utf8(repacked(&event.into(), receiver, Reader::Anybody).unwrap()).unwrap()
     }
 
     fn receiver(full: bool) -> Receiver {
@@ -239,10 +264,32 @@ mod tests {
             message: Some("couldn't read /home/dana/plan.md".into()),
             ..Event::default()
         };
-        let bytes = repacked(&event.into(), &receiver).unwrap();
+        let bytes = repacked(&event.into(), &receiver, Reader::Anybody).unwrap();
         let read = Envelope::from_slice(&bytes).unwrap();
         let message = read.event().unwrap().message.as_deref();
         assert_eq!(message, Some("couldn't read ~/…"));
+    }
+
+    #[test]
+    fn the_log_only_goes_where_a_developer_looks() {
+        let log = sentry::protocol::Log {
+            level: sentry::protocol::LogLevel::Info,
+            body: "claude: sk-ant-REDACTED".into(),
+            trace_id: None,
+            timestamp: SystemTime::now(),
+            severity_number: None,
+            attributes: sentry::protocol::Map::default(),
+        };
+        let envelope = Envelope::from(sentry::protocol::EnvelopeItem::ItemContainer(
+            vec![log].into(),
+        ));
+        for full in [false, true] {
+            assert_eq!(repacked(&envelope, &receiver(full), Reader::Anybody), None);
+        }
+        let own = Receiver::own("http://key@localhost:8970/1").unwrap();
+        let sent =
+            String::from_utf8(repacked(&envelope, &own, Reader::Developer).unwrap()).unwrap();
+        assert!(sent.contains("claude: [key]"), "{sent}");
     }
 
     #[test]

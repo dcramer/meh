@@ -68,7 +68,7 @@ Section
   SetOutPath "$INSTDIR"
   File "${FROM}\meh.exe"
   File "${FROM}\WebView2Loader.dll"
-  File "${FROM}\mehd-linux-x64"
+  File "${FROM}\mehd-*"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortcut "$SMPROGRAMS\meh.lnk" "$INSTDIR\meh.exe"
 
@@ -115,7 +115,7 @@ Section "Uninstall"
   !insertmacro WaitUntilClosed
   Delete "$INSTDIR\meh.exe"
   Delete "$INSTDIR\WebView2Loader.dll"
-  Delete "$INSTDIR\mehd-linux-x64"
+  Delete "$INSTDIR\mehd-*"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\meh.lnk"

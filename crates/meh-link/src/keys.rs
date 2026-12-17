@@ -121,12 +121,7 @@ impl DeviceKey {
     }
 
     pub fn replace(&self, path: &Path) -> io::Result<()> {
-        let new = path.with_extension("new");
-        match fs::remove_file(&new) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-            _ => write_private(&new, self.0.as_bytes())?,
-        }
-        fs::rename(new, path)
+        replace_private(path, self.0.as_bytes())
     }
 
     pub fn public(&self) -> PublicKey {
@@ -136,6 +131,15 @@ impl DeviceKey {
     pub fn sign(&self, purpose: Purpose, message: &[u8]) -> Vec<u8> {
         self.0.sign(&purpose.wrap(message)).to_bytes().to_vec()
     }
+}
+
+pub fn replace_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let new = path.with_extension("new");
+    match fs::remove_file(&new) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => write_private(&new, bytes)?,
+    }
+    fs::rename(new, path)
 }
 
 pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -171,6 +175,25 @@ mod tests {
         assert!(public.verify(Purpose::SignIn, b"hello", b"short").is_err());
         let other = DeviceKey::generate().public();
         assert!(other.verify(Purpose::SignIn, b"hello", &signature).is_err());
+    }
+
+    #[test]
+    fn a_replaced_file_is_private_whatever_was_there_before() {
+        let dir = std::env::temp_dir().join(format!("meh-replace-{}", rand::random::<u64>()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("app.json");
+        fs::write(&path, b"old").unwrap();
+        fs::write(path.with_extension("new"), b"left by a crash").unwrap();
+        replace_private(&path, b"new").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert!(!path.with_extension("new").exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -1,7 +1,8 @@
 use crate::{
     arriving::{self, Arriving, SentFile},
-    desk::{Desk, Home},
-    now_ms,
+    desk::Desk,
+    home::Home,
+    now_ms, ports,
     trial::{self, Trial},
 };
 use meh_link::{
@@ -464,7 +465,9 @@ pub fn go_back(trial: &Trial, home: &Home, own: &Path, why: &str) -> io::Error {
 }
 
 pub fn start_over(own: &Path) -> io::Error {
-    std::process::Command::new(own).exec()
+    let mut command = std::process::Command::new(own);
+    ports::not_handed_on(&mut command);
+    command.exec()
 }
 
 pub fn can_replace(own: &Path) -> bool {

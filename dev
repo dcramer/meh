@@ -17,6 +17,8 @@ usage() {
 ./dev clean             delete outdated builds, or --check how much that is. What --staged built stays,
                         unless under 30 GB is free
 ./dev look              use a throwaway copy on a hidden display, with pretend agents
+./dev trace             what builds of this folder did lately. With words or an ID it shows those from start
+                        to finish, with their logs. ./dev trace --help says more
 ./dev package [app]     make what people download, in target/packages
 ./dev send atlas        build mehd, put it on that device through SSH and start it. A worker stays one.
                         Anything else becomes your gateway, and you get a link to paste into the app
@@ -25,8 +27,8 @@ usage() {
 The app is windows, linux or mac. Without one it's this computer's: on Linux in WSL,
 that's windows, and it opens on your Windows desktop.
 
---with-mehd also gives ./dev run a mehd of this build, for Settings > Devices to put on your other
-devices of this computer's kind. It takes longer to build.
+The app also gets a mehd of this build for other devices of this computer's kind: Add device puts it
+there, and Settings > Devices updates the ones that have an older one.
 --release builds it the way people get it. Anything after -- goes to the app:
 ./dev run windows -- --gallery
 USAGE
@@ -38,6 +40,7 @@ command=${1:-}
 case "$command" in
   setup) exec scripts/bootstrap.sh "$@" ;;
   send) exec scripts/send.sh "$@" ;;
+  trace) exec node scripts/traces.mjs "$@" ;;
   look)
     [ "$(uname -s)" = Linux ] || fail 'this needs Linux, or WSL'
     if [ "${1:-}" = start ]; then
@@ -46,6 +49,7 @@ case "$command" in
         *' --asks '*) export MEH_SENTRY_DSN=https://meh@127.0.0.1:9/1 ;;
         *) unset MEH_SENTRY_DSN ;;
       esac
+      node scripts/traces.mjs --receive
       cargo build --locked -p mehd -p meh-app
       built=${CARGO_TARGET_DIR:-target}/debug
       shift
@@ -86,13 +90,11 @@ esac
 
 app=''
 release=''
-carries=''
 changes=''
 while [ $# -gt 0 ]; do
   case "$1" in
     windows | linux | mac) app=$1 ;;
     --release) release=$1 ;;
-    --with-mehd) carries=yes ;;
     --changes) changes=${2:?}; shift ;;
     --) shift; break ;;
     *) fail "don't know $1. ./dev says what there is" ;;
@@ -113,6 +115,7 @@ fi
 if [ "$command" = test ]; then
   [ -d web/conversation/node_modules ] || fail 'run ./dev setup first'
   [ "$system" = mac ] || pkg-config --exists webkit2gtk-4.1 || fail "the app's tests need ./dev setup first"
+  node scripts/traces.mjs --receive
   exec node scripts/checks.mjs ${changes:+--changes "$changes"}
 fi
 
@@ -124,9 +127,7 @@ case "$app-$system" in
 esac
 [ "$app" != linux ] || pkg-config --exists webkit2gtk-4.1 || fail 'run ./dev setup first'
 
-[ -z "$carries" ] || [ "$command" = run ] || fail "--with-mehd is for ./dev run"
-
-if [ "$command" = package ] || [ -n "$carries" ]; then
+if [ "$command" != build ]; then
   case "$app-$(uname -m)" in
     windows-*) target=x86_64-unknown-linux-musl name=mehd-linux-x64 ;;
     linux-x86_64) target=x86_64-unknown-linux-musl name=mehd-linux-x64 ;;
@@ -137,8 +138,10 @@ if [ "$command" = package ] || [ -n "$carries" ]; then
   rustup target list --installed | grep -qx "$target" || fail 'run ./dev setup first'
   number=${MEH_VERSION:-$(scripts/version.sh)}
   echo "building mehd $number"
-  MEH_VERSION=$number cargo build --locked --release -p mehd --target "$target"
-  built=${CARGO_TARGET_DIR:-target}/$target/release/mehd
+  profile=$release
+  [ "$command" != package ] || profile=--release
+  MEH_VERSION=$number cargo build --locked $profile -p mehd --target "$target"
+  built=${CARGO_TARGET_DIR:-target}/$target/$([ -n "$profile" ] && echo release || echo debug)/mehd
 fi
 
 if [ "$command" = package ]; then
@@ -146,6 +149,7 @@ if [ "$command" = package ]; then
   mkdir -p target/packages
   trap 'rm -f "target/packages/$name"' EXIT
   scripts/symbols.sh "$built" "target/packages/$name"
+  [ "$app" != mac ] || scripts/mac-sign.sh --identifier tools.meh.mehd "target/packages/$name"
   if [ "$app" = windows ]; then
     scripts/package.sh --windows "target/packages/$name" target/packages
   else
@@ -154,11 +158,13 @@ if [ "$command" = package ]; then
   exit
 fi
 
-if [ -n "$carries" ]; then
+if [ "$command" = run ]; then
   mkdir -p target/carried
   scripts/symbols.sh "$built" "target/carried/$name"
   export MEH_CARRIES="$PWD/target/carried/$name" MEH_CARRIES_VERSION="$number"
 fi
+
+[ "$command" != run ] || [ -n "$release" ] || node scripts/traces.mjs --receive
 
 if [ "$app" = windows ]; then
   only=''

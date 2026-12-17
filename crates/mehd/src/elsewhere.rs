@@ -1,6 +1,9 @@
 use crate::{
-    desk::{Answer, Desk, blocking, log_error, say},
+    aside::blocking,
+    desk::{Answer, Desk},
     follow::awaits,
+    log_error,
+    words::say,
     worker::WorkerError,
     worktree,
 };

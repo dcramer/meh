@@ -149,13 +149,6 @@ pub fn where_name(index: &Index, on: &Where) -> String {
     }
 }
 
-pub fn where_words(index: &Index, on: &Where) -> String {
-    match on {
-        Where::Tag { tag } => format!("Anywhere tagged {tag}"),
-        _ => where_name(index, on),
-    }
-}
-
 pub fn name(index: &Index, id: DeviceId) -> String {
     index
         .state

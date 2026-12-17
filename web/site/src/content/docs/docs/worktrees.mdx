@@ -28,8 +28,8 @@ A subthread branches off its thread's last commit, not off main.
   ]}
 />
 
-You choose the files and the script in the [project](/docs/projects/). If the script fails, the agent is told,
-and can fix it.
+You choose the files and the script in the [project](/docs/projects/). If the script fails, or isn't done
+after 30 minutes, the agent is told, and can fix it.
 
 ## Deleting it without losing work
 
@@ -44,6 +44,9 @@ A day after its thread is archived, a folder goes. But only if no work in git wo
     ["Deleted", "And the branch, if it was merged"],
   ]}
 />
+
+If the cleanup script fails, or takes longer than 5 minutes, the folder stays and the thread says why. meh tries
+again once a day, or as soon as you change the script.
 
 **What git ignores goes with it,** such as `node_modules`, `.env` or a local database. Commit what you want to keep,
 or pin the thread.

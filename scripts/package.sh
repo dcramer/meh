@@ -12,6 +12,7 @@ mehd=$1
 mkdir -p "$2"
 to=$(cd "$2" && pwd)
 name=$(basename "$mehd")
+from=$(cd "$(dirname "$mehd")" && pwd)
 [ -f "$mehd" ] || fail "there's no $mehd"
 case "$name" in
   mehd-linux-x64) triple=x86_64-unknown-linux-gnu ;;
@@ -31,6 +32,15 @@ else
   said=$("$mehd" --version) || fail "$mehd doesn't run"
   [ "${said##* }" = "$version" ] || fail "$mehd says it's $said, but this is $version"
 fi
+all=''
+for kind in linux-x64 linux-arm64 darwin-x64 darwin-arm64; do
+  [ ! -f "$from/mehd-$kind" ] || all="$all mehd-$kind"
+done
+carry() {
+  for one in $all; do
+    [ "$one" = "${2:-}" ] || install -m 755 "$from/$one" "$1/"
+  done
+}
 target=$(cargo metadata --format-version 1 --locked --no-deps | sed 's/.*"target_directory":"\([^"]*\)".*/\1/')
 icons=crates/meh-app/icons
 work=$(mktemp -d)
@@ -42,7 +52,8 @@ if [ -n "$windows" ]; then
   command -v makensis > /dev/null || fail "this needs makensis. Run: ./dev setup"
   scripts/windows.sh --only-build --release
   cp "$target/windows/meh-app.exe" "$work/meh.exe"
-  cp "$target/windows/WebView2Loader.dll" "$mehd" "$work/"
+  cp "$target/windows/WebView2Loader.dll" "$work/"
+  carry "$work"
   makensis -V2 -DVERSION="$version" -DNUMBERS="$numbers.$build" -DFROM="$work" -DTO="$to/meh-windows-x64.exe" crates/meh-app/windows/setup.nsi
   echo "made $to/meh-windows-x64.exe"
   exit
@@ -55,7 +66,8 @@ scripts/symbols.sh "$target/$triple/release/meh-app" "$app"
 case "$name" in
   mehd-linux-*)
     mkdir "$work/meh"
-    install -m 755 "$app" "$mehd" "$work/meh/"
+    install -m 755 "$app" "$work/meh/"
+    carry "$work/meh"
     install -m 644 "$icons/512.png" "$work/meh/meh.png"
     tar -czf "$to/meh-linux-$chip.tar.gz" --owner=0 --group=0 -C "$work" meh
     echo "made $to/meh-linux-$chip.tar.gz"
@@ -65,18 +77,11 @@ case "$name" in
     mkdir -p "$bundle/MacOS" "$bundle/Resources"
     cp "$app" "$mehd" "$bundle/MacOS/"
     chmod 755 "$bundle/MacOS/"*
+    carry "$bundle/Resources" "$name"
     cp "$icons/meh.icns" "$bundle/Resources/"
     sed "s/@VERSION@/$version/; s/@NUMBERS@/$numbers/" crates/meh-app/macos/Info.plist > "$bundle/Info.plist"
-    sign() {
-      if [ -n "${MAC_IDENTITY:-}" ]; then
-        codesign --force --options runtime --timestamp --sign "$MAC_IDENTITY" "$@"
-      else
-        codesign --force --sign - "$@"
-      fi
-    }
-    sign --identifier tools.meh.mehd "$bundle/MacOS/$name"
-    sign "$work/disk/meh.app"
-    [ "$to/$name" -ef "$mehd" ] || cp "$bundle/MacOS/$name" "$to/$name"
+    codesign --verify --strict "$bundle/MacOS/$name"
+    scripts/mac-sign.sh "$work/disk/meh.app"
     ln -s /Applications "$work/disk/Applications"
     disk="$to/meh-mac-$chip.dmg"
     hdiutil create -quiet -ov -volname meh -srcfolder "$work/disk" -format UDZO "$disk"

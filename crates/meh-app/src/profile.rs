@@ -3,9 +3,9 @@ use crate::{
     hub::Hub,
     look::look,
     rows::{Row, group, segment, segments},
-    setup::{Setup, Step, busy, failed, field, listen, text},
-    shell::{At, Shell, agent_name},
-    ui::{self, Weight},
+    setup::{Setup, Step, listen},
+    shell::{At, Shell},
+    ui::{self, Weight, busy, failed, field, text},
 };
 use gpui_kit::{component::input::InputState, *};
 use meh_client::{
@@ -712,7 +712,7 @@ impl Shell {
             return Default::default();
         };
         let device = self.hub.read(cx).device_name(adding.worker);
-        let agent = agent_name(adding.harness);
+        let agent = adding.harness.short_name();
         let ready = !typed.read(cx).value().trim().is_empty();
         let sign_in = format!("Sign in to {agent} on {device}");
         match &adding.stage {

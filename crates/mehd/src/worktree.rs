@@ -38,10 +38,20 @@ fn git<S: AsRef<OsStr>>(dir: &Path, args: impl IntoIterator<Item = S>) -> Result
         .to_owned())
 }
 
+fn verb<S: AsRef<OsStr>>(args: &[S]) -> String {
+    let mut args = args.iter().map(|arg| arg.as_ref().to_string_lossy());
+    while let Some(arg) = args.next() {
+        if arg != "-c" {
+            return arg.into_owned();
+        }
+        args.next();
+    }
+    String::new()
+}
+
 fn git_bytes<S: AsRef<OsStr>>(dir: &Path, args: impl IntoIterator<Item = S>) -> Result<Vec<u8>> {
     let args: Vec<S> = args.into_iter().collect();
-    let verb = args.first().map(|verb| verb.as_ref().to_string_lossy());
-    let span = meh_telemetry::process("git", &verb.unwrap_or_default());
+    let span = meh_telemetry::process("git", &verb(&args));
     let out = Command::new("git")
         .args(crate::github::SIGN_IN)
         .arg("-C")
@@ -480,6 +490,16 @@ mod tests {
     use super::*;
     use meh_proto::id::ThreadId;
     use std::fs;
+
+    #[test]
+    fn a_trace_says_what_git_was_asked_for() {
+        assert_eq!(
+            verb(&["-c", "a=b", "-c", "c=d", "fetch", "origin"]),
+            "fetch"
+        );
+        assert_eq!(verb(&["worktree", "add"]), "worktree");
+        assert_eq!(verb::<&str>(&[]), "");
+    }
 
     struct Repo {
         dir: PathBuf,

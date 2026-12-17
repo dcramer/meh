@@ -1,8 +1,7 @@
 use crate::{
     look::look,
-    setup::text,
-    shell::{At, Shell, heading},
-    ui::{self, Weight},
+    shell::{At, Shell},
+    ui::{self, Weight, heading, text},
 };
 use flate2::read::GzDecoder;
 use gpui_kit::*;

@@ -1,4 +1,4 @@
-use crate::{desk::log_error, now_ms, proxy::plain_name, worker::Worker};
+use crate::{log_error, now_ms, proxy::plain_name, worker::Worker};
 use meh_link::{
     api::ConnectorUse,
     shared::{Connector, McpServer, State},

@@ -1,4 +1,5 @@
-use super::{Context, Panel, say, show};
+use super::{Context, Panel, show};
+use crate::words::say;
 use crate::{adapter::Reply, terminal::Start};
 use meh_proto::ui::{Shown, View};
 use serde_json::Value;

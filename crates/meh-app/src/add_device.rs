@@ -4,9 +4,9 @@ use crate::{
     look::look,
     names::{self, Named as _},
     rows::{self, Row, group},
-    setup::{Agents, Pick, Setup, Step, busy, done, failed, field, text, working},
-    shell::{At, Shell, sentence},
-    ui::{self, Weight},
+    setup::{Agents, Pick, Setup, Step},
+    shell::{At, Shell},
+    ui::{self, Weight, busy, done, failed, field, sentence, text, working},
 };
 use gpui_kit::{
     component::{input::Input, scroll::ScrollableElement as _},
@@ -15,6 +15,7 @@ use gpui_kit::{
 };
 use meh_client::{
     devices,
+    installer::Installer,
     setup::{self, Joining, LocalError},
     words, wsl,
 };
@@ -176,9 +177,13 @@ impl Shell {
             View::Failed(failed) => failed.next == Next::Command,
             _ => false,
         };
+        let shows_a_command = matches!(view, View::Command);
         setup.start_typing(like, window, cx);
         if let Some(new) = self.new_device(id) {
             new.view = view;
+        }
+        if needs_a_code || shows_a_command {
+            self.open_installer(cx);
         }
         if needs_a_code {
             self.fresh_code(window, cx);
@@ -624,7 +629,11 @@ impl Shell {
             let line = line.child(text("That command ran out.", cx)).child(fresh);
             return vec![line.into_any_element()];
         }
-        let command = setup::join_command(&code.addresses, &code.code);
+        let join = |installer: &Installer| installer.join_command(&code.addresses, &code.code);
+        let command = self.install_command(join, cx);
+        if !self.has_an_installer() {
+            return vec![command];
+        }
         let waits = div()
             .flex()
             .flex_wrap()
@@ -632,7 +641,7 @@ impl Shell {
             .gap(px(8.))
             .child(busy("Waiting for it to join", cx))
             .child(ui::quiet("Works once, for 10 minutes", cx));
-        vec![self.command_box(command, cx), waits.into_any_element()]
+        vec![command, waits.into_any_element()]
     }
 
     fn render_gateway_command(&self, new: &NewDevice, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -645,7 +654,7 @@ impl Shell {
         let next = self.next_button("Continue", !is_empty, cx);
         vec![
             text(words, cx).into_any_element(),
-            self.command_box(setup::gateway_command(&new.own_code), cx),
+            self.install_command(|it| it.gateway_command(&new.own_code), cx),
             field("Then paste the link it prints", &setup.field, cx),
             self.foot(None, vec![back, next], cx),
         ]
@@ -669,6 +678,8 @@ impl Shell {
         let rows = [
             Row::new(format!("It can't reach {gateway}"))
                 .detail("Put both on one network. Tailscale does that from anywhere."),
+            Row::new("curl can't connect")
+                .detail("Put both on one network, and let meh through this computer's firewall."),
             Row::new("The code has expired")
                 .detail("Codes work once, for 10 minutes. Run a new command.")
                 .control(command),

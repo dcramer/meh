@@ -91,6 +91,12 @@ elif has node && [ "$(node -p 'process.versions.node.split(".")[0]')" = "${node%
       get npm --prefix "$folder" ci
     fi
   done
+  if has sentry; then
+    ok 'sentry, for ./dev trace'
+  else
+    lacks 'sentry, for ./dev trace'
+    get npm install --global sentry@4.8.0
+  fi
   [ -n "$check" ] || node scripts/warm.mjs
 else
   lacks "Node ${node%%.*}, for the web pages. Get it from https://nodejs.org, then run this again"

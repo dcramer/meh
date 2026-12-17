@@ -1,4 +1,4 @@
-use crate::{desk::Home, moving, now_ms};
+use crate::{home::Home, moving, now_ms};
 use meh_link::release::Version;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};

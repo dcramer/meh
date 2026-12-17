@@ -6,15 +6,16 @@ use super::{
 };
 use crate::{
     config::{self, Config, JoinError, Role},
-    desk::Home,
-    door, now_ms,
+    door,
+    home::Home,
+    now_ms,
     problem::{Problem, Result},
-    secrets::write_private,
     service,
 };
 use meh_link::{
     client::{self, ClientError},
-    keys::DeviceKey,
+    keys::{DeviceKey, replace_private},
+    listen,
     pairing::{Code, DeviceKind, Introduction},
 };
 use meh_proto::id::DeviceId;
@@ -116,7 +117,7 @@ fn lost(gateway: &str) -> Problem {
 }
 
 fn cant_reach(tried: &[String]) -> Problem {
-    let own = config::addresses(&[], 0);
+    let own = listen::addresses(&[], 0);
     Problem::unreachable(format!("can't reach {}", tried.join(" or "))).detail(why_not(
         tried,
         &own,
@@ -285,7 +286,7 @@ async fn join_as_script(address: &str, code: Option<Code>, name: &str, out: Out)
     let gateway = paired.gateway_name.clone();
     let settings_text = serde_json::to_vec_pretty(&json!({"device": device, "paired": paired}));
     let settings_text = settings_text.map_err(|error| error.to_string())?;
-    write_private(&settings, &settings_text)?;
+    replace_private(&settings, &settings_text)?;
     let name = another_name.unwrap_or_else(|| name.to_owned());
     let folder = folder.display();
     out.say(format!(

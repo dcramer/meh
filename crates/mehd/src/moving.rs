@@ -1,14 +1,16 @@
 use crate::{
     config::{self, Before, Config, PORTS, Role},
-    desk::{Desk, Home, log_error},
+    desk::Desk,
     gateway::{Gateway, GatewayError},
-    secrets::write_private,
-    trial,
+    home::Home,
+    log_error, ports, trial,
+    words::say,
 };
 use meh_link::{
     api::{Index, Lent, Moved, WorkerCommand},
     client::{Client, ClientError, Paired, can_reach},
-    keys::DeviceKey,
+    keys::{DeviceKey, replace_private},
+    listen,
     pairing::Bytes,
     shared::Op,
     tls::GatewayCertificate,
@@ -17,7 +19,9 @@ use meh_proto::id::DeviceId;
 use std::{
     io,
     net::{SocketAddr, TcpListener},
+    os::unix::process::CommandExt,
     path::Path,
+    process::Command,
     sync::Mutex,
     time::Duration,
 };
@@ -27,6 +31,7 @@ use tokio::{
 };
 
 const TRY_IT: Duration = Duration::from_secs(20);
+const UNTIL_AGAIN: Duration = Duration::from_secs(5 * 60);
 const ASK: Duration = Duration::from_secs(5);
 const HAND: Duration = Duration::from_secs(10);
 const START: Duration = Duration::from_secs(15);
@@ -37,9 +42,29 @@ static AGAIN: Notify = Notify::const_new();
 static HELD: Mutex<Option<Held>> = Mutex::new(None);
 
 struct Held {
-    port: u16,
     until: Instant,
-    _sockets: Vec<TcpListener>,
+    sockets: Vec<TcpListener>,
+}
+
+impl Held {
+    fn keep_for(&mut self, time: Duration) {
+        let until = Instant::now() + time;
+        self.until = until;
+        tokio::spawn(async move {
+            tokio::time::sleep_until(until).await;
+            HELD.lock().unwrap().take_if(|held| held.until <= until);
+        });
+    }
+}
+
+pub fn start_over(own: &Path) -> io::Error {
+    let held = HELD.lock().unwrap().take();
+    let mut command = Command::new(own);
+    let reserved = held.as_ref().map_or(&[][..], |held| &held.sockets);
+    match ports::hand_on(&mut command, reserved) {
+        Ok(()) => command.exec(),
+        Err(error) => error,
+    }
 }
 
 pub async fn start_again() {
@@ -69,27 +94,24 @@ pub fn could_host(home: &Home, own: DeviceId) -> Result<Moved, String> {
         ..
     } = &config.role
     {
-        let addresses = config::addresses(&hosted.listen, hosted.port);
+        let addresses = listen::addresses(&hosted.listen, hosted.port);
         return Ok(there(&addresses, config.name));
     }
     let mut held = HELD.lock().unwrap();
-    let ports = held.take().map_or(PORTS, |held| held.port..held.port + 1);
+    if let Some(held) = held.as_mut() {
+        held.keep_for(TRY_IT);
+        let addresses = held.sockets.iter().map(TcpListener::local_addr);
+        let addresses: Vec<_> = addresses.collect::<io::Result<_>>().map_err(say)?;
+        return Ok(there(&addresses, config.name));
+    }
     let mut last = None;
-    for port in ports.chain(PORTS) {
-        let addresses = config::addresses(&[], port);
+    for port in PORTS {
+        let addresses = listen::addresses(&[], port);
         let bound = addresses.iter().map(TcpListener::bind);
         match bound.collect::<io::Result<Vec<_>>>() {
             Ok(sockets) => {
-                let until = Instant::now() + TRY_IT;
-                *held = Some(Held {
-                    port,
-                    until,
-                    _sockets: sockets,
-                });
-                tokio::spawn(async move {
-                    tokio::time::sleep_until(until).await;
-                    HELD.lock().unwrap().take_if(|held| held.until <= until);
-                });
+                let until = Instant::now();
+                held.insert(Held { until, sockets }).keep_for(TRY_IT);
                 return Ok(there(&addresses, config.name));
             }
             Err(error) => last = Some(error),
@@ -133,9 +155,9 @@ pub fn take_over(desk: &Desk, to: &Moved, database: &Bytes, secrets: &Lent) -> R
     let keep = || {
         remove(&home.0.join("gateway.db-wal"));
         remove(&home.0.join("gateway.db-shm"));
-        write_private(&home.0.join("gateway.db"), &database.0)?;
+        replace_private(&home.0.join("gateway.db"), &database.0)?;
         let secrets = serde_json::to_vec(&secrets.0)?;
-        write_private(&home.0.join("secrets.json"), &secrets)?;
+        replace_private(&home.0.join("secrets.json"), &secrets)?;
         config.save(home)
     };
     keep().map_err(|error| {
@@ -143,6 +165,9 @@ pub fn take_over(desk: &Desk, to: &Moved, database: &Bytes, secrets: &Lent) -> R
         desk.worker().let_turns();
         format!("couldn't keep the gateway's data: {error}")
     })?;
+    if let Some(held) = HELD.lock().unwrap().as_mut() {
+        held.keep_for(UNTIL_AGAIN);
+    }
     again_in(Duration::from_millis(500));
     Ok(())
 }
@@ -397,10 +422,6 @@ pub(crate) fn remove(path: &Path) {
         }
         _ => {}
     }
-}
-
-fn say(error: impl std::fmt::Display) -> String {
-    error.to_string()
 }
 
 #[cfg(test)]

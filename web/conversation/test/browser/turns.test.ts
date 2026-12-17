@@ -291,7 +291,7 @@ test("messages the agent hasn't taken wait in the tray, and can be changed there
   assert.doesNotMatch(await tray(), /billing/);
   await tell({ kind: "delivered", messages: ["q1", "q3"] });
   assert.equal(await tray(), "");
-  assert.match(await tab.run("return document.querySelector('.log').innerText"), /You, while it worked\s+Make it work on a phone, too\.[^]*It should look like this\./);
+  assert.match(await tab.run("return document.querySelector('.log').innerText"), /^(?![^]*while it worked)[^]*Make it work on a phone, too\.[^]*It should look like this\./);
 });
 
 test("the end of the conversation clears the tray, however tall it gets", async () => {
@@ -310,6 +310,14 @@ test("what you were writing isn't lost when the agent takes the message first", 
   await tab.run(`${button("Copy and close")}.click()`);
   assert.deepEqual((await calls(tab)).map((call) => call.call === "copy" && call.text), ["Half a thought"]);
   assert.equal(await tab.run("return document.querySelector('.tray').hidden"), true);
+});
+
+test("what still runs in the background is shown under the conversation until it ends", async () => {
+  const { tab, scene } = await host.open("background");
+  const below = () => tab.run<string>("const b = document.querySelector('[aria-label=\"Running in the background\"]'); return b.hidden ? '' : b.innerText");
+  assert.equal(await below(), "In the background: Run the whole test suite");
+  await teller(tab, scene)({ kind: "background", tasks: [] });
+  assert.equal(await below(), "");
 });
 
 test("what it waits for can be cancelled", async () => {

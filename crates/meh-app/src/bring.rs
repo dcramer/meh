@@ -2,9 +2,9 @@ use crate::{
     first_run::{answer, chevron, group},
     hub::Status,
     look::look,
-    setup::{Setup, Step, text},
-    shell::{Shell, sentence},
-    ui::{self, Weight},
+    setup::{Setup, Step},
+    shell::Shell,
+    ui::{self, Weight, sentence, text},
 };
 use gpui_kit::*;
 use meh_client::{

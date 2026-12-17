@@ -1,10 +1,13 @@
 use crate::{
     adapter::{Cloud, Launcher, SignIn},
+    aside::blocking,
     clones::{self, Spot},
     connectors::{self, Connectors, Serving, Source},
     doctor,
     found_servers::{Found, Places},
-    github, install, machine, moving, now_ms,
+    github,
+    home::{Home, home_folder},
+    install, log_error, machine, moving, now_ms,
     panels::{self, preview},
     pc,
     processes::Environment,
@@ -18,6 +21,7 @@ use crate::{
     terminal::{Start, Terminals},
     tools,
     update::Updates,
+    words::say,
     worker::{NewThread, Update, Worker, WorkerError},
     worktree,
 };
@@ -54,21 +58,6 @@ use tracing::{Instrument, Span, field::Empty};
 const MEHS_COPIES: &str = "mehs-copies";
 const CLONES_TO: &str = "clones-to";
 const KNOWN_PROFILES: &str = "profiles";
-
-#[derive(Clone, Debug)]
-pub struct Home(pub PathBuf);
-
-impl Home {
-    pub fn worktrees(&self) -> PathBuf {
-        self.0.join("worktrees")
-    }
-    pub fn repositories(&self) -> PathBuf {
-        self.0.join("repositories")
-    }
-    pub fn accounts(&self) -> PathBuf {
-        self.0.join("accounts")
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Place {
@@ -199,10 +188,6 @@ fn secrets_for(serving: &Serving, lent: &Lent) -> Result<Secrets, String> {
         _ => None,
     };
     Ok((secrets, token))
-}
-
-pub fn say(error: impl std::fmt::Display) -> String {
-    error.to_string()
 }
 
 impl Desk {
@@ -1649,18 +1634,6 @@ fn readings_name(profile: ProfileId) -> String {
     format!("readings/{profile}")
 }
 
-pub async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> T + Send + 'static,
-) -> Result<T, String> {
-    let span = Span::current();
-    let work = tokio::task::spawn_blocking(move || span.in_scope(work));
-    work.await.map_err(say)
-}
-
-pub fn home_folder() -> PathBuf {
-    std::env::home_dir().unwrap_or_default()
-}
-
 pub fn find_repositories(under: &Path) -> Vec<FoundRepository> {
     const DEPTH: usize = 4;
     const MOST: usize = 500;
@@ -1884,14 +1857,4 @@ fn asked(order: &Order) -> Span {
         rpc.system.name = "meh",
         rpc.method = method,
     )
-}
-
-pub fn log_error<T>(what: &str, result: Result<T, impl std::fmt::Display>) -> Option<T> {
-    result
-        .map_err(|error| tracing::error!("exception.message" = %error, "{what}"))
-        .ok()
-}
-
-pub fn new_thread() -> ThreadId {
-    ThreadId::made_at(now_ms())
 }

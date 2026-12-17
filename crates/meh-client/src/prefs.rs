@@ -1,7 +1,7 @@
 use crate::wsl::{Awake, InWsl};
 use meh_link::{
     client::Paired,
-    keys::DeviceKey,
+    keys::{DeviceKey, replace_private},
     shared::{Diagnostics, Where},
 };
 use meh_proto::{
@@ -9,11 +9,7 @@ use meh_proto::{
     profile::Model,
 };
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::BTreeMap,
-    io,
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeMap, io, path::PathBuf};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -164,7 +160,7 @@ impl Folder {
 
     pub fn save(&self, prefs: &Prefs) -> io::Result<()> {
         std::fs::create_dir_all(&self.0)?;
-        replace(&self.file(), &serde_json::to_vec_pretty(prefs)?)
+        replace_private(&self.file(), &serde_json::to_vec_pretty(prefs)?)
     }
 
     pub fn key(&self) -> io::Result<DeviceKey> {
@@ -176,17 +172,6 @@ impl Folder {
         std::fs::create_dir_all(&self.0)?;
         key.replace(&self.0.join("device.key"))
     }
-}
-
-fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let new = path.with_extension("new");
-    std::fs::write(&new, bytes)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o600))?;
-    }
-    std::fs::rename(new, path)
 }
 
 #[cfg(test)]

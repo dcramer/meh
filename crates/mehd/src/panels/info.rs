@@ -1,5 +1,6 @@
-use super::{Context, Panel, say};
+use super::{Context, Panel};
 use crate::adapter::Reply;
+use crate::words::say;
 use meh_proto::ui::{Button, Shown, View};
 use serde_json::{Value, json};
 

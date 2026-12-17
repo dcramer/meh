@@ -5,6 +5,7 @@ pub mod compose;
 pub mod connectors;
 pub mod devices;
 pub mod frames;
+pub mod installer;
 pub mod licenses;
 pub mod limits;
 pub mod link;

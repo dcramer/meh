@@ -6,9 +6,9 @@ use crate::{
     over::then,
     page::BlockRef,
     preview::Preview,
-    shell::{At, GAP, Shell, room_for_lights, sentence},
+    shell::{At, GAP, Shell, room_for_lights},
     terminal::Terminal,
-    ui::{self, Weight, mono},
+    ui::{self, Weight, mono, sentence},
     web::Web,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;

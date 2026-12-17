@@ -11,6 +11,7 @@
 | Conversation page: test, types | `npm test` and `npm run check` in `web/conversation` |
 | Site and docs: test, links | `npm test` and `npm run build` in `web/site` |
 | See the app | `./dev look` |
+| What it did, how long that took and what it logged | `./dev trace` |
 | Lint | `cargo clippy --locked -p <crate> --all-targets` |
 | Look for comments | `web/conversation/node_modules/.bin/ast-grep scan --no-ignore hidden` |
 | Delete outdated builds, but not what `--staged` built | `./dev clean` |
@@ -22,6 +23,14 @@
 - A new app doesn't update a running `mehd`. Say so when a change needs both.
 - `./dev run` opens a window on the user's screen. Ask first.
 - Tests marked `ignored` use the user's accounts and cost money. Ask first.
+
+## Find out why
+- Every build that isn't for release traces itself, here and in tests. When something is slow, stuck, fails
+  or fails only sometimes, read what it did before you guess, add prints or run it again: `./dev trace`,
+  then `./dev trace <words>`. A test of several devices that fails prints each one's log and trace command.
+- Then read the code it points at. Repeat a test to confirm a fix, not to look for the cause: other
+  sessions share this computer, and a loop makes their tests fail too.
+- Nothing there for what you need to know? Add a span or a log line, and leave it in.
 
 ## Git
 - Commit to `main`, one finished slice at a time. `type(scope): Subject`, then why.

@@ -1,4 +1,6 @@
 use crate::{keys::write_private, pairing::Fingerprint};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use rcgen::PublicKeyData as _;
 use rustls::{
     CertificateError, ClientConfig, DigitallySignedStruct, DistinguishedName, Error, ServerConfig,
     SignatureScheme,
@@ -59,6 +61,12 @@ impl GatewayCertificate {
 
     pub fn fingerprint(&self) -> Fingerprint {
         fingerprint(&self.certificate)
+    }
+
+    pub fn pin(&self) -> io::Result<String> {
+        let key = rcgen::KeyPair::try_from(&self.key).map_err(io::Error::other)?;
+        let public = Sha256::digest(key.subject_public_key_info());
+        Ok(format!("sha256//{}", STANDARD.encode(public)))
     }
 
     pub fn server_config(&self) -> Result<ServerConfig, Error> {

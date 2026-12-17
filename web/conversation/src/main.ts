@@ -1,5 +1,6 @@
 import { Aloud } from "./aloud.ts";
 import { AppFrames } from "./app-frame.ts";
+import { Background } from "./background.ts";
 import type { AppReply, BlockRef, Call, Capabilities, Motion, Names, Page, Place, Posted, Sending, Setup, Theme } from "./bridge.ts";
 import { drawWhole } from "./cards.ts";
 import { Dock } from "./dock.ts";
@@ -105,10 +106,11 @@ const conversation = new Conversation(context);
 const onItsWay = new SendingView(context);
 
 const waits = new Waits(send);
+const background = new Background();
 const tray = new Tray(send);
 const aloud = new Aloud();
 const catchingUp = el("div", { class: "entry line", hidden: true }, el("span"), el("div", {}, "Catching up."));
-const column = el("main", {}, conversation.el, onItsWay.el, waits.el, catchingUp);
+const column = el("main", {}, conversation.el, onItsWay.el, background.el, waits.el, catchingUp);
 const latest = el("button", { class: "latest", hidden: true, onclick: () => scroll.toBottom() }, icon("down"), el("span"));
 const box = el("div", { class: "scroll" }, column, el("div", { class: "fade" }));
 box.tabIndex = -1;
@@ -196,6 +198,7 @@ function drawAside() {
   drawnAside = now;
   tray.update([...queue, ...late.map(inTray)], agent, running, last?.state === "paused");
   waits.update(running ? [] : turns.waits);
+  background.update(running ? [] : turns.background);
 }
 
 let toldState = "";

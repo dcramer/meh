@@ -84,6 +84,18 @@ export class Tab {
     return result.value;
   }
 
+  async processorTime(work: () => Promise<unknown>): Promise<number> {
+    await this.send("Performance.enable", { timeDomain: "threadTicks" });
+    const before = await this.#taskTime();
+    await work();
+    return (await this.#taskTime()) - before;
+  }
+
+  async #taskTime(): Promise<number> {
+    const { metrics }: { metrics: { name: string; value: number }[] } = await this.send("Performance.getMetrics");
+    return metrics.find(({ name }) => name === "TaskDuration")!.value * 1000;
+  }
+
   async until<T = any>(code: string, ms = 5000): Promise<T> {
     const end = Date.now() + ms;
     for (;;) {

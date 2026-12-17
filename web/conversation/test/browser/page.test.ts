@@ -155,19 +155,17 @@ test("five hundred messages stay smooth", async (t) => {
       took.push(performance.now() - a);
     }
     return took;`);
-  const long = await tab.run<number>(`
-    let worst = 0; const seen = new PerformanceObserver((l) => l.getEntries().forEach((e) => worst = Math.max(worst, e.duration)));
-    seen.observe({ type: "longtask" });
-    const box = document.querySelector(".scroll");
-    for (let i = 0; i < 120; i++) { box.scrollTop -= 400; await new Promise(requestAnimationFrame) }
-    await new Promise((r) => setTimeout(r, 100));
-    return worst;`);
+  const scrolls: number[] = [];
+  for (let i = 0; i < 120; i++) {
+    scrolls.push(await tab.processorTime(() => tab.run(`document.querySelector(".scroll").scrollTop -= 400; await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame)`)));
+  }
+  const scroll = Math.max(...scrolls);
   const slowest = Math.max(...frames);
   const middle = frames.toSorted((a, b) => a - b)[30]!;
-  t.diagnostic(`load ${load.toFixed(0)} ms, streaming frames ${middle.toFixed(1)} ms, ${slowest.toFixed(1)} ms at worst, longest task while scrolling ${long} ms`);
+  t.diagnostic(`load ${load.toFixed(0)} ms, streaming frames ${middle.toFixed(1)} ms, ${slowest.toFixed(1)} ms at worst, at most ${scroll.toFixed(1)} ms of processor time for a scroll`);
   assert.ok(load < 1000, `load took ${load} ms`);
   assert.ok(middle < 16, `streaming frames take ${middle} ms`);
-  assert.ok(long < 50, `scrolling had a ${long} ms task`);
+  assert.ok(scroll < 50, `a scroll took ${scroll} ms of processor time`);
 });
 
 test("an app gets its input and result, and its calls go to the host and back", async () => {

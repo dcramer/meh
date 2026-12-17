@@ -2,9 +2,9 @@ use crate::{
     first_run::{answer, group},
     names::Named as _,
     rows::Row,
-    setup::{Setup, Step, busy, field, text},
+    setup::{Setup, Step},
     shell::Shell,
-    ui::{self, Weight},
+    ui::{self, Weight, busy, field, text},
 };
 use gpui_kit::*;
 use meh_client::words;

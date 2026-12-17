@@ -1,14 +1,14 @@
 use crate::{
     config::{Config, Role, Taken},
-    desk::{Home, log_error},
     gateway::{Gateway, GatewayError},
+    home::Home,
+    log_error,
     moving::{self, again_in},
-    secrets::write_private,
 };
 use meh_link::{
     api::{Expected, Moved, Settle, TakeIn, WorkerCommand},
     client::{self, Client, ClientError, Paired, can_reach},
-    keys::DeviceKey,
+    keys::{DeviceKey, replace_private},
     pairing::Bytes,
     release::Version,
     shared::Op,
@@ -277,8 +277,8 @@ fn keep(gateway: &Gateway, home: &Home, take: &TakeIn) -> Result<(), GatewayErro
 
 fn put(folder: &Path, database: &Bytes, secrets: &BTreeMap<String, String>) -> io::Result<()> {
     std::fs::create_dir_all(folder)?;
-    write_private(&folder.join(DATABASE), &database.0)?;
-    write_private(&folder.join(SECRETS), &serde_json::to_vec(secrets)?)
+    replace_private(&folder.join(DATABASE), &database.0)?;
+    replace_private(&folder.join(SECRETS), &serde_json::to_vec(secrets)?)
 }
 
 pub fn put_in_place(home: &Home) -> io::Result<()> {
