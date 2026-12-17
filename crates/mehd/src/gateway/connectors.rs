@@ -232,7 +232,7 @@ impl Gateway {
                 continue;
             }
             if let Err(error) = core.secrets.set(&name, &session.kept()) {
-                tracing::error!("exception.message" = %error, "couldn't save a connector's sign-in");
+                meh_telemetry::report!(error, "couldn't save a connector's sign-in");
             }
             self.show_sign_ins(&mut core);
             core.lend();

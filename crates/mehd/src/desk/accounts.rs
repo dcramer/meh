@@ -288,7 +288,7 @@ impl Desk {
                 if let Some(folder) = &sign_in.home
                     && let Err(error) = std::fs::create_dir_all(folder)
                 {
-                    tracing::error!("exception.message" = %error, "couldn't make a profile's folder");
+                    meh_telemetry::report!(error, "couldn't make a profile's folder");
                     continue;
                 }
                 self.0.launcher.set_profile(*id, profile.harness, sign_in);

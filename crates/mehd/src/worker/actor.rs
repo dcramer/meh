@@ -143,7 +143,7 @@ impl Shared {
                 Ok(again) if goes_on => actor = again,
                 Ok(_) => return,
                 Err(error) => {
-                    tracing::error!("exception.message" = %error, "gen_ai.conversation.id" = %thread, "couldn't start a thread again");
+                    meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't start a thread again");
                     return;
                 }
             }
@@ -626,7 +626,7 @@ impl Actor {
         let saved = self.at_all_costs(|store| store.set_local(thread, &local));
         self.is_unsaved = saved.as_ref().is_err_and(StoreError::may_pass);
         if let Err(error) = saved {
-            tracing::error!("exception.message" = %error, "gen_ai.conversation.id" = %self.thread, "couldn't save a thread");
+            meh_telemetry::report!(error, "gen_ai.conversation.id" = %self.thread, "couldn't save a thread");
         }
     }
 
@@ -833,8 +833,8 @@ impl Actor {
                     }
                 }
                 Err(error) => {
-                    tracing::error!(
-                        "exception.message" = error,
+                    meh_telemetry::report!(
+                        error,
                         "gen_ai.conversation.id" = %self.thread,
                         "couldn't start an agent"
                     );
@@ -980,7 +980,7 @@ impl Actor {
     }
 
     fn couldnt_log(&self, error: &StoreError) {
-        tracing::error!("exception.message" = %error, "gen_ai.conversation.id" = %self.thread, "couldn't log an event");
+        meh_telemetry::report!(error, "gen_ai.conversation.id" = %self.thread, "couldn't log an event");
     }
 
     async fn catch_up(&mut self) {

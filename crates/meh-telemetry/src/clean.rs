@@ -1,3 +1,4 @@
+use crate::kind::{KIND, kind};
 use regex::{Captures, Regex};
 use serde_json::{Map, Value};
 use std::sync::{LazyLock, RwLock};
@@ -106,9 +107,39 @@ regex!(
     PATH,
     r#"(?i)(\b[a-z]:[\\/]|\\\\|~[\\/]|/)?[^\s"'`(<\[,;:=]*[\\/][^\s"'`)>\],;:]*"#
 );
+regex!(WORD, r"\b\w+\b");
 regex!(ID, r"(?i)\b[0-9a-f][0-9a-f-]{14,}[0-9a-f]\b");
 regex!(QUOTED, r#"(^|[\s(\[:=,])('[^']*'|"[^"]*"|‘[^’]*’|“[^”]*”)"#);
-regex!(CODE, r"`([^`]*)`");
+regex!(CODE, r"`[^`]*`");
+regex!(ULID, r"^[0-7][0-9A-HJKMNP-TV-Z]{25}$");
+regex!(QUOTE, r#"(?:^|[\s(\[:=,])['"‘“]|`"#);
+regex!(
+    OURS,
+    r"^`(Err|Ok|None|Some|(Result|Option)::\w+\(\)|left [=!]= right)`"
+);
+
+const UNWRAPPED: &str = "` value: ";
+
+pub(crate) fn is_id(word: &str) -> bool {
+    ULID.is_match(word)
+}
+
+pub(crate) fn own_words(said: &str) -> String {
+    if let Some((before, error)) = said.split_once(UNWRAPPED) {
+        return format!("{}{UNWRAPPED}{}", before, kind(error));
+    }
+    let first = said.trim().lines().next().unwrap_or_default();
+    let mut from = 0;
+    while let Some(found) = QUOTE.find_at(first, from) {
+        let quote = found.as_str().char_indices().next_back();
+        let at = found.start() + quote.map_or(0, |(at, _)| at);
+        let Some(ours) = OURS.find(&first[at..]) else {
+            return format!("{}…", &first[..at]);
+        };
+        from = at + ours.end();
+    }
+    first.to_owned()
+}
 
 pub fn without_keys(text: &str) -> String {
     let text = without_known_keys(text);
@@ -161,15 +192,20 @@ pub fn text(text: &str) -> String {
         }
     });
     let text = CODE.replace_all(&text, |found: &Captures| {
-        let inside = &found[1];
-        let ours = ["Err", "Ok", "None", "Some"].contains(&inside) || inside.contains("::");
-        if ours {
+        if OURS.is_match(&found[0]) {
             found[0].to_owned()
         } else {
             "`…`".to_owned()
         }
     });
     let text = QUOTED.replace_all(&text, "$1'…'");
+    let text = WORD.replace_all(&text, |found: &Captures| {
+        if is_id(&found[0]) {
+            "[id]".to_owned()
+        } else {
+            found[0].to_owned()
+        }
+    });
     let text = ID.replace_all(&text, |found: &Captures| {
         if found[0].bytes().any(|b| b.is_ascii_digit()) {
             "[id]".to_owned()
@@ -300,7 +336,7 @@ fn event(all: &mut Map<String, Value>) {
             "sdk",
         ],
     );
-    rewrite(all, "message", text);
+    rewrite(all, "message", words);
     contexts(all);
     tags(all);
     for error in values(all, "exception") {
@@ -315,8 +351,11 @@ fn event(all: &mut Map<String, Value>) {
                 "stacktrace",
             ],
         );
-        rewrite(error, "type", text);
-        rewrite(error, "value", text);
+        rewrite(error, "type", words);
+        match why(error) {
+            Some(why) => error.insert("value".into(), why.into()),
+            None => error.remove("value"),
+        };
         if let Some(mechanism) = object(error, "mechanism") {
             keep(mechanism, &["type", "handled"]);
         }
@@ -340,6 +379,20 @@ fn event(all: &mut Map<String, Value>) {
             });
         }
     }
+}
+
+fn words(said: &str) -> String {
+    text(&own_words(said))
+}
+
+fn why(error: &Map<String, Value>) -> Option<String> {
+    let mechanism = error.get("mechanism")?;
+    let why = if mechanism["type"] == "panic" {
+        words(error.get("value")?.as_str()?)
+    } else {
+        text(mechanism["data"][KIND].as_str()?)
+    };
+    Some(why).filter(|why| !why.is_empty())
 }
 
 fn transaction(all: &mut Map<String, Value>) {
@@ -606,10 +659,58 @@ mod tests {
                 "commit 1f3a9c0b7d5e4f2a8b6c isn't here",
                 "commit [id] isn't here",
             ),
+            (
+                "couldn't clean up thread 01MA2FSJ5FDC4VP6NG9ENT5CPA",
+                "couldn't clean up thread [id]",
+            ),
         ] {
             assert_eq!(text(said), sent);
         }
         assert!(text(&"long ".repeat(500)).len() < LONGEST + 5);
+    }
+
+    #[test]
+    fn a_crash_says_what_meh_said_and_not_what_it_was_reading() {
+        for (said, sent) in [
+            (
+                "index out of bounds: the len is 3 but the index is 5",
+                "index out of bounds: the len is 3 but the index is 5",
+            ),
+            (
+                "called `Option::unwrap()` on a `None` value",
+                "called `Option::unwrap()` on a `None` value",
+            ),
+            (
+                "called `Result::unwrap()` on an `Err` value: Git(\"fatal: \\\"plan\\\" secret\")",
+                "called `Result::unwrap()` on an `Err` value: Git(…)",
+            ),
+            (
+                "called `Result::unwrap()` on an `Err` value: fatal: secret",
+                "called `Result::unwrap()` on an `Err` value:",
+            ),
+            (
+                "it has a folder: Git(\"fatal: \\\"plan\\\" secret\")",
+                "it has a folder: Git(…",
+            ),
+            (
+                "end byte index 9 is not a char boundary; it is inside 'é' (bytes 8..10) of `secret`",
+                "end byte index 9 is not a char boundary; it is inside …",
+            ),
+            (
+                "start byte index 90 is out of bounds of `fn secret() {\n  std::fs::read(plan)\n}`",
+                "start byte index 90 is out of bounds of …",
+            ),
+            (
+                "start byte index 90 is out of bounds of `use `std::fs` in secret`",
+                "start byte index 90 is out of bounds of …",
+            ),
+            (
+                "assertion `left == right` failed\n  left: \"secret\"",
+                "assertion `left == right` failed",
+            ),
+        ] {
+            assert_eq!(words(said).trim(), sent);
+        }
     }
 
     #[test]

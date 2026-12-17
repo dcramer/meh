@@ -40,7 +40,7 @@ pub async fn stay_here(gateway: Gateway, desk: Desk) {
                     Ok(true) => {}
                     Ok(false) => return,
                     Err(error) => {
-                        tracing::error!("exception.message" = %error, "the gateway couldn't take a report");
+                        meh_telemetry::report!(error, "the gateway couldn't take a report");
                         return;
                     }
                 }

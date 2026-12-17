@@ -44,13 +44,13 @@ impl Web {
 
     pub fn run(&self, script: &str) {
         if let Err(error) = self.view.evaluate_script(script) {
-            tracing::error!("exception.message" = %error, "the conversation page didn't take a message");
+            meh_telemetry::report!(error, "the conversation page didn't take a message");
         }
     }
 
     pub fn go(&self, url: &str) {
         if let Err(error) = self.view.load_url(url) {
-            tracing::error!("exception.message" = %error, "the conversation page couldn't open something");
+            meh_telemetry::report!(error, "the conversation page couldn't open something");
         }
     }
 
@@ -222,7 +222,10 @@ mod cutter {
                 Ok(self.x.flush()?)
             };
             if let Err(error) = back() {
-                tracing::error!("exception.message" = %error, "couldn't take the keyboard back from the conversation");
+                meh_telemetry::report!(
+                    error,
+                    "couldn't take the keyboard back from the conversation"
+                );
             }
         }
 
@@ -258,7 +261,7 @@ mod cutter {
                 Ok(())
             };
             if let Err(error) = cut() {
-                tracing::error!("exception.message" = %error, "couldn't make room over the conversation");
+                meh_telemetry::report!(error, "couldn't make room over the conversation");
             }
         }
     }

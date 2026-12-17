@@ -1,6 +1,10 @@
+use crate::{
+    Setting, exception,
+    outbox::{Reader, repacked},
+};
 use sentry::{
     ClientOptions,
-    integrations::tracing::SpanLayer,
+    integrations::tracing::{ErrorLayer, SpanLayer},
     protocol::{EnvelopeItem, SpanId, TraceId},
 };
 use serde_json::Value;
@@ -62,4 +66,29 @@ pub fn spans(content: bool, run: impl FnOnce()) -> Vec<Recorded> {
         }));
     }
     all
+}
+
+pub fn reports(full: bool, run: impl FnOnce()) -> Vec<Value> {
+    let options = ClientOptions::new()
+        .attach_stacktrace(true)
+        .before_send(|event| Some(exception::found(event)));
+    let envelopes = sentry::test::with_captured_envelopes_options(
+        || {
+            let layers = tracing_subscriber::registry().with(ErrorLayer::new());
+            tracing::subscriber::with_default(layers, run);
+        },
+        sentry::apply_defaults(options),
+    );
+    let setting = Setting {
+        share: true,
+        dsn: Some("https://key@example.com/7".to_owned()),
+        full,
+    };
+    let receiver = setting.receiver().unwrap();
+    let sent = envelopes.iter().map(|envelope| {
+        let bytes = repacked(envelope, &receiver, Reader::Anybody).unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        serde_json::from_str(text.lines().nth(2).unwrap()).unwrap()
+    });
+    sent.collect()
 }

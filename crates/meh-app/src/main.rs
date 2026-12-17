@@ -198,6 +198,7 @@ fn main() {
         .with_assets(logos::Assets)
         .run(|cx| {
             if let Err(error) = start(cx) {
+                let _kind = meh_telemetry::kind_of(error.root_cause());
                 tracing::error!("exception.message" = format!("{error:#}"), "couldn't start");
                 cx.quit();
             }

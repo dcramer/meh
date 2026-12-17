@@ -39,6 +39,7 @@ pub mod worker;
 mod worktree;
 
 use meh_proto::id::ThreadId;
+use std::fmt::{Debug, Display};
 
 fn now_ms() -> u64 {
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -51,8 +52,8 @@ fn new_thread() -> ThreadId {
     ThreadId::made_at(now_ms())
 }
 
-fn log_error<T>(what: &str, result: Result<T, impl std::fmt::Display>) -> Option<T> {
+fn log_error<T>(what: &str, result: Result<T, impl Display + Debug>) -> Option<T> {
     result
-        .map_err(|error| tracing::error!("exception.message" = %error, "{what}"))
+        .map_err(|error| meh_telemetry::report!(error, "{what}"))
         .ok()
 }

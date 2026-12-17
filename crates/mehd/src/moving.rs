@@ -183,7 +183,7 @@ async fn is_it_me(before: &Paired, own: DeviceId, key: &DeviceKey) -> bool {
         let answer = match &client {
             Ok(client) => client.get::<Index>("/v1/index").await.map(drop),
             Err(error) => {
-                tracing::error!("exception.message" = %error, "couldn't ask the gateway");
+                meh_telemetry::report!(error, "couldn't ask the gateway");
                 return false;
             }
         };
@@ -422,7 +422,7 @@ pub fn forget(home: &Home, points: bool) {
 pub(crate) fn remove(path: &Path) {
     match std::fs::remove_file(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => {
-            tracing::error!("exception.message" = %error, "couldn't remove {}", path.display());
+            meh_telemetry::report!(error, "file.path" = %path.display(), "couldn't remove a file");
         }
         _ => {}
     }

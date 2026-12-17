@@ -35,8 +35,8 @@ fn receiver() -> (u16, Receiver<String>) {
 }
 
 fn go_wrong() {
-    let why = "couldn't read /home/dana/secret/plan.md";
-    tracing::error!("exception.message" = why, "couldn't save");
+    let why = std::io::Error::other("fatal: secret-plan isn't in /home/dana/secret/plan.md");
+    meh_telemetry::report!(why, "couldn't save");
 }
 
 #[test]
@@ -63,7 +63,11 @@ fn a_device_follows_the_setting_without_starting_again() {
     go_wrong();
     let report = heard(5000).expect("nothing was sent after a yes");
     assert!(report.contains("/api/7/envelope/"), "{report}");
-    assert!(report.contains("couldn't read ~/…"), "{report}");
+    assert!(report.contains("couldn't save"), "{report}");
+    assert!(
+        report.contains("Custom { kind: Other, error: … }"),
+        "{report}"
+    );
     assert!(report.contains("app_start_time"), "{report}");
     assert!(!report.contains("secret"), "{report}");
     {
@@ -90,7 +94,8 @@ fn a_device_follows_the_setting_without_starting_again() {
     follow(&setting);
     go_wrong();
     let report = heard(5000).expect("nothing was sent in full");
-    assert!(report.contains("/home/dana/secret/plan.md"), "{report}");
+    let why = "fatal: secret-plan isn't in /home/dana/secret/plan.md";
+    assert!(report.contains(why), "{report}");
 
     setting.share = false;
     follow(&setting);

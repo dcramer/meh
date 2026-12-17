@@ -1,8 +1,10 @@
-use sentry::protocol::{Context, Event, Exception, Frame, Stacktrace, Value};
+use crate::{clean, kind::KIND};
+use sentry::protocol::{Context, Event, Exception, Frame, Mechanism, Stacktrace, Value};
 
 const FIELDS: &str = "Rust Tracing Fields";
 
 pub fn found(mut event: Event<'static>) -> Event<'static> {
+    let known = event.extra.remove(KIND);
     let Some(Context::Other(fields)) = event.contexts.get_mut(FIELDS) else {
         return event;
     };
@@ -14,6 +16,11 @@ pub fn found(mut event: Event<'static>) -> Event<'static> {
     let stack = take("exception.stacktrace");
     let Some(why) = take("exception.message") else {
         return event;
+    };
+    let known = if stack.is_some() {
+        Some(clean::own_words(&why).into())
+    } else {
+        known
     };
     let ty = kind.or(event.message.clone());
     let stacktrace = if let Some(stack) = stack {
@@ -33,6 +40,11 @@ pub fn found(mut event: Event<'static>) -> Event<'static> {
     event.exception.values.push(Exception {
         ty: ty.unwrap_or_else(|| "Error".to_owned()),
         value: Some(why),
+        mechanism: known.map(|known| Mechanism {
+            ty: "generic".to_owned(),
+            data: [(KIND.to_owned(), known)].into(),
+            ..Mechanism::default()
+        }),
         stacktrace,
         ..Exception::default()
     });
@@ -40,13 +52,16 @@ pub fn found(mut event: Event<'static>) -> Event<'static> {
     event
 }
 
+fn is_own(frame: &Frame) -> bool {
+    let name = frame.function.as_deref().unwrap_or_default();
+    let name = name.trim_start_matches(['<', '&']);
+    let file = frame.abs_path.as_deref().unwrap_or_default();
+    super::OWN.iter().any(|own| name.starts_with(own))
+        || file.replace('\\', "/").contains("crates/meh")
+}
+
 fn up_to_meh(frames: &mut Vec<Frame>) {
-    let own = |frame: &Frame| {
-        let name = frame.function.as_deref().unwrap_or_default();
-        let name = name.trim_start_matches(['<', '&']);
-        super::OWN.iter().any(|own| name.starts_with(own))
-    };
-    if let Some(last) = frames.iter().rposition(own) {
+    if let Some(last) = frames.iter().rposition(is_own) {
         frames.truncate(last + 1);
     }
 }
@@ -114,8 +129,30 @@ mod tests {
         assert_eq!(logged.ty, "couldn't save");
         assert_eq!(logged.value.unwrap(), why);
         let frames = logged.stacktrace.unwrap().frames;
-        let last = frames.last().unwrap().function.clone().unwrap();
-        assert!(last.contains("what_was_logged_is_an_exception"), "{last}");
+        let last = frames.last().unwrap();
+        assert!(is_own(last), "{last:?}");
+    }
+
+    #[test]
+    fn a_stack_ends_in_our_own_code_when_its_name_doesnt_say_so() {
+        let frame = |function: &str, file: &str| Frame {
+            function: Some(function.to_owned()),
+            abs_path: Some(file.to_owned()),
+            ..Frame::default()
+        };
+        for ours in [
+            "/home/dana/meh/crates/mehd/src/worker/actor.rs",
+            r"C:\meh\crates\meh-app\src\shell.rs",
+            "crates/meh-link/src/listen.rs",
+        ] {
+            let mut frames = vec![
+                frame("poll<tokio>", "/cargo/tokio/src/core.rs"),
+                frame("{async_fn#0}", ours),
+                frame("capture_event", "/cargo/sentry-core/src/api.rs"),
+            ];
+            up_to_meh(&mut frames);
+            assert_eq!(frames.len(), 2, "{ours}");
+        }
     }
 
     #[test]

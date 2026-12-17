@@ -493,6 +493,42 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn a_report_says_that_git_failed_and_keeps_what_it_printed() {
+        use crate::{log_error, worker::WorkerError};
+        use meh_telemetry::testing::reports;
+
+        let repo = Repo::new();
+        let git = || {
+            let refused = super::git(&repo.repo(), ["branch", "--delete", "secret-plan"]);
+            WorkerError::from(refused.unwrap_err())
+        };
+        assert!(git().to_string().contains("secret-plan"));
+        let script = || WorkerError::Agent("ran out of secret-plan\nand more".to_owned());
+        for (error, kind) in [
+            (&git as &dyn Fn() -> WorkerError, "Git(Git(…))"),
+            (&script, "Agent(…)"),
+        ] {
+            let log = || {
+                log_error("couldn't make a folder", Err::<(), _>(error()));
+            };
+            let sent = reports(false, log);
+            let [report] = &sent[..] else {
+                panic!("{sent:?}");
+            };
+            let why = &report["exception"]["values"][0];
+            assert_eq!(why["type"], "couldn't make a folder");
+            assert_eq!(why["value"], kind);
+            let frames = why["stacktrace"]["frames"].as_array().unwrap();
+            let last = frames.last().unwrap().to_string();
+            assert!(last.contains("mehd") && !last.contains("sentry"), "{last}");
+            assert!(!report.to_string().contains("secret"), "{report:#}");
+
+            let full = &reports(true, log)[0]["exception"]["values"][0]["value"];
+            assert!(full.as_str().unwrap().contains("secret-plan"), "{full}");
+        }
+    }
+
+    #[test]
     fn a_trace_says_what_git_was_asked_for() {
         assert_eq!(
             verb(&["-c", "a=b", "-c", "c=d", "fetch", "origin"]),

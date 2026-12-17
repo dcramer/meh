@@ -423,7 +423,7 @@ impl Desk {
         );
         tokio::spawn(async move {
             if let Err(error) = desk.forward(&out, &watched, updates, extra).await {
-                tracing::error!("exception.message" = %error, "stopped reporting to a gateway");
+                meh_telemetry::report!(error, "stopped reporting to a gateway");
             }
         });
         (session, received)
@@ -772,7 +772,7 @@ impl Desk {
                 };
                 for (project, _) in missing.iter().filter(|(_, remote)| its(remote)) {
                     if let Err(error) = desk.set_checkout(*project, PathBuf::from(&found.path)) {
-                        tracing::error!("exception.message" = %error, "couldn't save where a project is");
+                        meh_telemetry::report!(error, "couldn't save where a project is");
                     }
                 }
             }

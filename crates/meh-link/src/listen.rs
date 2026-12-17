@@ -46,7 +46,7 @@ pub fn encrypt(listener: TcpListener, tls: TlsAcceptor) -> io::Result<Encrypted>
             let (socket, from) = match accepted {
                 Ok(connection) => connection,
                 Err(error) => {
-                    tracing::error!("exception.message" = %error, "couldn't accept a connection");
+                    meh_telemetry::report!(error, "couldn't accept a connection");
                     tokio::time::sleep(Duration::from_secs(1)).await;
                     continue;
                 }

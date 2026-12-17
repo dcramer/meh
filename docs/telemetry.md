@@ -121,7 +121,12 @@ meh sees people's code and conversations, so:
   names, addresses, paths and threads' IDs. Full details turn that off, and only ever go to
   a Sentry of somebody's own.
 - Keys and tokens are taken out even then.
-- Only the first line of an error is kept, without what's in quotes. The rest is usually
-  another program's output.
+- **An error's text stays on the device**, because it's often another program's output. What goes is its
+  kind: the names of its type and variants, such as `Git(Git(…))`. Log an error with
+  `meh_telemetry::report!(error, "couldn't save")`, which adds that. Without it, or when the error is only
+  text, a report has the title and the stack.
+- A title is sent, so it's always the same words. A name, a path or an ID goes in a field.
+- What meh says when it crashes is sent up to the first thing it quotes, because Rust quotes the text it was
+  working on.
 - What agents and MCP servers print goes in mehd's log and is never sent. Neither is the
   log itself, except to `sentry local` while working on meh.

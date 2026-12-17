@@ -114,7 +114,7 @@ impl Transport for Outbox {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Reader {
+pub(crate) enum Reader {
     Anybody,
     Developer,
 }
@@ -124,7 +124,11 @@ fn packed(envelope: &Envelope, receiver: &Receiver, reader: Reader) -> Option<En
     Envelope::from_bytes_raw(bytes).ok()
 }
 
-fn repacked(envelope: &Envelope, receiver: &Receiver, reader: Reader) -> Option<Vec<u8>> {
+pub(crate) fn repacked(
+    envelope: &Envelope,
+    receiver: &Receiver,
+    reader: Reader,
+) -> Option<Vec<u8>> {
     let mut written = vec![];
     envelope.to_writer(&mut written).ok()?;
     let text = String::from_utf8(written).ok()?;

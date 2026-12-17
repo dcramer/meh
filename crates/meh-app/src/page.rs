@@ -780,7 +780,7 @@ fn listen(
         match (from, serde_json::from_value(message)) {
             (Some(from), Ok(said)) => drop(post.send(Posted::Said(from, said))),
             (_, Err(error)) => {
-                tracing::error!("exception.message" = %error, "the conversation page said something odd")
+                meh_telemetry::report!(error, "the conversation page said something odd")
             }
             _ => {}
         }

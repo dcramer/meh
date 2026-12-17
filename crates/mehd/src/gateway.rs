@@ -834,7 +834,7 @@ impl Gateway {
 
     fn set_app(&self, core: &mut Core, app: DeviceId, info: AppInfo) {
         if let Err(error) = core.store.put_app(app, &info) {
-            tracing::error!("exception.message" = %error, "couldn't save when an app was seen");
+            meh_telemetry::report!(error, "couldn't save when an app was seen");
         }
         core.index.apps.insert(app, info.clone());
         self.tell(News::App { app, info });
@@ -1033,7 +1033,7 @@ impl Gateway {
                 continue;
             }
             if let Err(error) = core.secrets.set(&name, &session.kept()) {
-                tracing::error!("exception.message" = %error, "couldn't save a ChatGPT sign-in");
+                meh_telemetry::report!(error, "couldn't save a ChatGPT sign-in");
             }
             core.lend();
         }
@@ -1101,7 +1101,7 @@ impl Gateway {
 
     fn note(&self, core: &Core, device: DeviceId, what: &str, ongoing: bool) {
         if let Err(error) = core.store.audit(now_ms(), device, what, ongoing) {
-            tracing::error!("exception.message" = %error, "couldn't write the audit log");
+            meh_telemetry::report!(error, "couldn't write the audit log");
         }
     }
 
@@ -1162,10 +1162,7 @@ impl Gateway {
             (info.online, info.gone_ms) = (false, Some(now_ms()));
             let info = info.clone();
             if let Err(error) = core.store.put_worker(worker, &info) {
-                tracing::error!(
-                    "exception.message" = format!("{error:#}"),
-                    "couldn't save when a device left"
-                );
+                meh_telemetry::report!(error, "couldn't save when a device left");
             }
             self.tell(News::Worker {
                 worker,
@@ -1497,7 +1494,7 @@ impl Gateway {
         }
         let readings = held.clone();
         if let Err(error) = core.store.put_quota(profile, &readings) {
-            tracing::error!("exception.message" = %error, "couldn't save a quota");
+            meh_telemetry::report!(error, "couldn't save a quota");
         }
         self.tell(News::Quota { profile, readings });
     }

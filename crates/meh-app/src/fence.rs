@@ -27,7 +27,7 @@ struct Fence {
 static FENCE: LazyLock<Fence> = LazyLock::new(|| {
     let open_to = Domains::default();
     let port = raise(open_to.clone()).unwrap_or_else(|error| {
-        tracing::error!("exception.message" = %error, "pages in a conversation have no network");
+        meh_telemetry::report!(error, "pages in a conversation have no network");
         NOWHERE
     });
     Fence { port, open_to }

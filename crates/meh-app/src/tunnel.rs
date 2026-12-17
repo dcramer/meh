@@ -88,7 +88,7 @@ async fn carry(host: String, gateway: String) {
         };
         match run.await {
             Ok(status) => tracing::warn!("process.exit.code" = status.code(), "ssh ended"),
-            Err(error) => tracing::error!("exception.message" = %error, "couldn't run ssh"),
+            Err(error) => meh_telemetry::report!(error, "couldn't run ssh"),
         }
         if started.elapsed() > Duration::from_secs(60) {
             wait = Duration::from_secs(2);

@@ -556,7 +556,7 @@ impl Worker {
         tokio::spawn(async move {
             for thread in waiting {
                 if let Err(error) = worker.ask(thread, Command::SignedIn).await {
-                    tracing::error!("exception.message" = %error, "gen_ai.conversation.id" = %thread, "couldn't pick a thread up again");
+                    meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't pick a thread up again");
                 }
             }
         });

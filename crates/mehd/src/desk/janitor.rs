@@ -166,9 +166,11 @@ impl Desk {
             let local = self.worker().local(thread)?;
             if local.removed {
                 let since = summary.archived_at_ms.unwrap_or(summary.last_active_ms);
-                if !local.forgotten && now_ms().saturating_sub(since) >= KEEP_SNAPSHOT_MS {
-                    let what = format!("couldn't delete the snapshot of thread {thread}");
-                    log_error(&what, self.worker().forget_folder(thread).await);
+                if !local.forgotten
+                    && now_ms().saturating_sub(since) >= KEEP_SNAPSHOT_MS
+                    && let Err(error) = self.worker().forget_folder(thread).await
+                {
+                    meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't delete a thread's snapshot");
                 }
                 continue;
             }
@@ -185,13 +187,13 @@ impl Desk {
                 .projects
                 .get(&project)
                 .and_then(|p| p.setup.cleanup.clone());
-            let what = format!("couldn't clean up thread {thread}");
             let merged = self
                 .known_pr(thread)
                 .filter(|pr| pr.state == PrState::Merged);
             let merged_at = merged.map(|pr| pr.head).filter(|head| !head.is_empty());
-            let cleaned = self.worker().clean(thread, cleanup, merged_at).await;
-            log_error(&what, cleaned);
+            if let Err(error) = self.worker().clean(thread, cleanup, merged_at).await {
+                meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't clean up a thread");
+            }
         }
         Ok(())
     }

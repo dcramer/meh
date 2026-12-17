@@ -77,7 +77,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             if let Some(error) = go_back(&format!("it couldn't start: {error}")) {
                 return Err(error.into());
             }
-            tracing::error!("exception.message" = %error, "couldn't start");
+            meh_telemetry::report!(error, "couldn't start");
             if moving_out::give_up(&home) || moving::give_up(&home).await {
                 drop(telemetry);
                 return Err(update::start_over(&own).into());

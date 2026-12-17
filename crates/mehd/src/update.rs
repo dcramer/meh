@@ -354,7 +354,7 @@ impl Updates {
                     }
                 }
                 Err(error) => {
-                    tracing::error!("exception.message" = %error, %version, "couldn't update");
+                    meh_telemetry::report!(error, %version, "couldn't update");
                     say(None, Some(format!("Couldn't get it: {error}")));
                     self.now.send_replace(false);
                     self.asked_within(LOOK, &mut wanted).await;
