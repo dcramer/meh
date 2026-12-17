@@ -5,6 +5,10 @@ use wry::{
     dpi::{PhysicalPosition, PhysicalSize},
 };
 
+#[cfg(any(target_os = "macos", test))]
+#[path = "web/around.rs"]
+mod around;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Shape {
     visible: bool,
@@ -314,7 +318,10 @@ mod cutter {
 
 #[cfg(target_os = "macos")]
 mod cutter {
-    use super::*;
+    use super::{
+        around::{Area, around},
+        *,
+    };
     use anyhow::Context as _;
     use objc2::{
         DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained,
@@ -323,14 +330,11 @@ mod cutter {
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
     use objc2_core_graphics::CGMutablePath;
     use objc2_foundation::NSObject;
-    use objc2_quartz_core::{CAShapeLayer, kCAFillRuleEvenOdd};
+    use objc2_quartz_core::CAShapeLayer;
     use std::cell::RefCell;
     use wry::WebViewExtMacOS as _;
 
-    // The page sits in a view of its own that fills the window. Clicks that land in a
-    // hole, where the app draws over the page, go past it to the app underneath.
     define_class!(
-        // SAFETY: NSView has no subclassing requirements, and Holder doesn't implement Drop.
         #[unsafe(super(NSView, NSResponder, NSObject))]
         #[thread_kind = MainThreadOnly]
         #[name = "MehPageHolder"]
@@ -360,14 +364,25 @@ mod cutter {
                 .ivars()
                 .borrow()
                 .iter()
-                .any(|hole| contains(*hole, here));
+                .any(|hole| area(*hole).has(here.x, here.y));
             (!in_hole).then_some(hit)
         }
     }
 
-    fn contains(rect: CGRect, point: CGPoint) -> bool {
-        let (x, y) = (point.x - rect.origin.x, point.y - rect.origin.y);
-        (0.0..rect.size.width).contains(&x) && (0.0..rect.size.height).contains(&y)
+    fn area(rect: CGRect) -> Area {
+        Area {
+            left: rect.origin.x,
+            top: rect.origin.y,
+            right: rect.origin.x + rect.size.width,
+            bottom: rect.origin.y + rect.size.height,
+        }
+    }
+
+    fn rect(area: Area) -> CGRect {
+        CGRect::new(
+            CGPoint::new(area.left, area.top),
+            CGSize::new(area.right - area.left, area.bottom - area.top),
+        )
     }
 
     pub struct Cutter {
@@ -417,8 +432,6 @@ mod cutter {
             let _ = view.focus_parent();
         }
 
-        // Holes come in the page's own pixels, from its top left corner. The page is
-        // masked so the app shows through them, rather than hidden whole.
         pub fn show(&self, view: &WebView, visible: bool, holes: &[(i32, i32, u32, u32)]) {
             let page = view.webview();
             page.setHidden(!visible);
@@ -446,16 +459,17 @@ mod cutter {
                 unsafe { layer.setMask(None) };
             } else {
                 let bounds = layer.bounds();
+                let in_page: Vec<Area> = in_holder
+                    .iter()
+                    .map(|hole| area(page.convertRect_fromView(*hole, Some(&self.holder))))
+                    .collect();
                 let path = CGMutablePath::new();
-                unsafe { CGMutablePath::add_rect(Some(&path), std::ptr::null(), bounds) };
-                for hole in &in_holder {
-                    let hole = page.convertRect_fromView(*hole, Some(&self.holder));
-                    unsafe { CGMutablePath::add_rect(Some(&path), std::ptr::null(), hole) };
+                for shown in around(area(bounds), &in_page) {
+                    unsafe { CGMutablePath::add_rect(Some(&path), std::ptr::null(), rect(shown)) };
                 }
                 let mask = CAShapeLayer::new();
                 mask.setFrame(bounds);
                 mask.setPath(Some(&path));
-                mask.setFillRule(unsafe { kCAFillRuleEvenOdd });
                 unsafe { layer.setMask(Some(&mask)) };
             }
             *self.holder.ivars().borrow_mut() = in_holder;
