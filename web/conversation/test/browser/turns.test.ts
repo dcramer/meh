@@ -291,6 +291,35 @@ test("several things in the background are one line that opens to a list, also w
   assert.match((await shown()).join(), /^Run the whole test suite 8m \d\ds$/);
 });
 
+const heard = (output: string, minutesAgo: number | null) => ({
+  live: "background", task: "b1", command: "./dev test", output,
+  last_output_ms: minutesAgo === null ? null : Date.now() - minutesAgo * 60_000,
+});
+
+test("something in the background opens to its latest output, and can be stopped", async () => {
+  const { tab } = await host.open("background");
+  const line = () => tab.run<string>("return document.querySelector('.background .steps button').innerText.replace(/\\s+/g, ' ').trim()");
+  const inside = () => tab.run<string>("const it = document.querySelector('.background .output'); return it.checkVisibility() ? it.innerText : ''");
+  const hear = (output: string, minutesAgo: number | null) => tab.run(`meh.live(${JSON.stringify(heard(output, minutesAgo))})`);
+  assert.equal(await tab.run("return document.querySelector('.background .steps button').disabled"), true, "there's nothing to open yet");
+
+  await hear("", null);
+  assert.match(await line(), /^Run the whole test suite 8m \d\ds no output for 8m$/);
+  await tab.run("document.querySelector('.background .steps button').click()");
+  assert.match(await inside(), /^No output yet\s+Stop\s+\$ \.\/dev test\s+Copy$/);
+
+  await hear(Array.from({ length: 30 }, (_, i) => `\x1b[32mtest ${i}\x1b[0m`).join("\n"), 0);
+  assert.match(await line(), /^Run the whole test suite 8m \d\ds$/);
+  assert.match(await inside(), /^Last output just now\s+Stop\s+\$ \.\/dev test\ntest 10\n[^]*test 29\s+Copy$/);
+
+  await hear("test 29", 6);
+  assert.match(await line(), / no output for 6m$/);
+  assert.match(await inside(), /Last output 6 minutes ago/);
+  await tab.run(`${button("Stop")}.click()`);
+  const [stop] = await calls(tab);
+  assert.deepEqual(stop && "task" in stop && [stop.call, stop.task], ["stopTask", "b1"]);
+});
+
 test("what it waits for can be cancelled", async () => {
   const { tab, scene } = await host.open("waiting");
   assert.match(await tab.run("return document.querySelector('.waits').innerText"), /^Waiting for checks on #482, until \d\d:\d\d( tomorrow)?\. Cancel$/);

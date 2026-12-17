@@ -106,7 +106,7 @@ const conversation = new Conversation(context);
 const onItsWay = new SendingView(context);
 
 const waits = new Waits(send);
-const background = new Background();
+const background = new Background(context);
 const tray = new Tray(send);
 const aloud = new Aloud();
 const catchingUp = el("div", { class: "entry line", hidden: true }, el("span"), el("div", {}, "Catching up."));
@@ -347,6 +347,7 @@ const page: Page = {
     if (!thread) return;
     if (next.live === "trouble") return setMood(false, next.text);
     if (next.live === "thinking") return setMood(true);
+    if (next.live === "background") return background.hear(next);
     if (next.live !== "text") return;
     setMood();
     turns.hear(next, Date.now());

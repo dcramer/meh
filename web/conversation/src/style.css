@@ -123,6 +123,11 @@ h1, h2, h3 { color: var(--text); }
 .background .act[hidden], .background .steps[hidden] { display: none; }
 .background .said { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .background .inside { margin-top: 4px; }
+.background .output .code { margin-top: 0; }
+.background .last { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--faint); font-size: 12px; }
+.background .last .button { margin: 0; }
+.background .took:empty { display: none; }
+.background .took + .took:not(:empty)::before { content: "· "; }
 .now-line { font-variant-numeric: tabular-nums; }
 .now-line .act > span:first-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 

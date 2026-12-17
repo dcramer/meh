@@ -1,4 +1,4 @@
-use super::{Capabilities, Output};
+use super::{Capabilities, Output, background::Job};
 use meh_proto::{
     content::{Block, Data},
     event::{
@@ -38,6 +38,7 @@ pub struct Translator {
     full: Option<(String, u64)>,
     signed_out: bool,
     background: Vec<BackgroundTask>,
+    jobs: Vec<Job>,
     has_asked: bool,
     just_ended: bool,
 }
@@ -57,6 +58,7 @@ impl Translator {
             full: None,
             signed_out: false,
             background: vec![],
+            jobs: vec![],
             has_asked: false,
             just_ended: false,
         }
@@ -75,6 +77,11 @@ impl Translator {
             return vec![];
         }
         vec![Output::Event(EventKind::TurnStarted)]
+    }
+
+    pub fn jobs(&self) -> Vec<Job> {
+        let runs = |job: &&Job| self.background.iter().any(|task| task.id == job.task);
+        self.jobs.iter().filter(runs).cloned().collect()
     }
 
     pub fn may_go_on(&self) -> bool {
@@ -123,6 +130,7 @@ impl Translator {
                 self.plan().into_iter().collect()
             }
             Some("user") => {
+                self.jobs.extend(self.left_running(message));
                 let blocks = message["message"]["content"]
                     .as_array()
                     .into_iter()
@@ -162,6 +170,16 @@ impl Translator {
         !self.has_asked && result["origin"]["kind"] == "task-notification"
     }
 
+    fn left_running(&self, message: &Value) -> Option<Job> {
+        let left = &message["tool_use_result"];
+        let id = message["message"]["content"][0]["tool_use_id"].as_str()?;
+        Some(Job {
+            task: left["backgroundTaskId"].as_str()?.to_owned(),
+            command: self.steps.get(id)?.subject.clone(),
+            output: left["backgroundOutputPath"].as_str()?.into(),
+        })
+    }
+
     fn background(&mut self, tasks: &Value) -> Vec<Output> {
         let tasks: Vec<_> = tasks
             .as_array()
@@ -181,6 +199,7 @@ impl Translator {
             return vec![];
         }
         self.background.clone_from(&tasks);
+        self.jobs = self.jobs();
         self.just_ended = tasks.is_empty() && !self.in_turn;
         if self.just_ended {
             return vec![];
@@ -770,6 +789,32 @@ mod tests {
             events(claude.message(&changed(json!([watcher])), NOW)),
             [EventKind::Background { tasks: vec![] }]
         );
+    }
+
+    #[test]
+    fn knows_where_a_command_it_left_running_writes_until_that_ends() {
+        let mut claude = Translator::new("/work");
+        let command = json!({"type": "tool_use", "id": "t1", "name": "Bash",
+            "input": {"command": "./dev test", "run_in_background": true}});
+        claude.message(
+            &json!({"type": "assistant", "message": {"content": [command]}}),
+            NOW,
+        );
+        claude.message(&runs(&["b1", "helper"]), NOW);
+        let result = json!({"type": "tool_result", "tool_use_id": "t1", "content": "It runs."});
+        claude.message(
+            &json!({"type": "user", "message": {"content": [result]}, "tool_use_result":
+                {"backgroundTaskId": "b1", "backgroundOutputPath": "/tmp/b1.output"}}),
+            NOW,
+        );
+        let tests = Job {
+            task: "b1".into(),
+            command: "./dev test".into(),
+            output: "/tmp/b1.output".into(),
+        };
+        assert_eq!(claude.jobs(), [tests]);
+        claude.message(&runs(&["helper"]), NOW);
+        assert_eq!(claude.jobs(), []);
     }
 
     fn asking() -> Value {

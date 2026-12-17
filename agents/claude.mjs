@@ -231,6 +231,11 @@ const methods = {
     return {};
   },
 
+  async stop_task({ thread, task }) {
+    await find(thread).claude.stopTask(task);
+    return {};
+  },
+
   async stop({ thread }) {
     const session = find(thread);
     session.inbox.close();

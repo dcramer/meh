@@ -10,6 +10,9 @@ await mkdir(folder, { recursive: true });
 const unfold = `document.querySelectorAll(".fold .act:enabled").forEach((b) => b.click());`;
 const half = "The limiter works, with **one catch**: behind the proxy every request has the same IP, so I read `X-Forwarded-For` instead.\n\n```ts\nconst ip = request.hea";
 
+const checks = ["licenses  1.3 s", "format  1.4 s", "conversation  1.4 s", "clippy  10.0 s"].map((line) => `  \x1b[32mok\x1b[0m  ${line}`);
+const tests = { live: "background", task: "b1", command: "./dev test --staged", output: `${checks.join("\n")}\n`, last_output_ms: Date.now() - 7 * 60_000 };
+
 const SHOTS: { name: string; scene: string; height: number; do?: string; inset?: number; joined?: boolean }[] = [
   { name: "running", scene: "running", height: 760, do: `meh.live({ live: "thinking" })` },
   { name: "watching", scene: "running", height: 860, do: `meh.live(${JSON.stringify({ live: "text", message: "live1", append: half })})` },
@@ -28,6 +31,7 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "editing", scene: "queue", height: 900, inset: 96, do: `[...document.querySelectorAll(".tray button")].find((b) => b.textContent === "Edit").click()` },
   { name: "waiting", scene: "waiting", height: 760 },
   { name: "background", scene: "background", height: 560 },
+  { name: "background-open", scene: "background", height: 560, do: `meh.live(${JSON.stringify(tests)}); document.querySelector(".background .steps button").click()` },
   { name: "background-beside", scene: "backgroundBeside", height: 560, do: `document.querySelector(".background button").click()` },
   { name: "paused", scene: "paused", height: 560 },
   { name: "plan-used-up", scene: "planUsedUp", height: 560 },

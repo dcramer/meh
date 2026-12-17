@@ -294,6 +294,13 @@ pub enum Live {
         text: String,
     },
     Thinking,
+    Background {
+        task: String,
+        command: String,
+        output: String,
+        #[serde(default)]
+        last_output_ms: Option<u64>,
+    },
     #[serde(other)]
     Unknown,
 }

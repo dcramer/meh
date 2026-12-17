@@ -1,5 +1,6 @@
 use super::{
     Agent, Capabilities, Host, Output, Reply, SignIn,
+    background::{LOOKS_EVERY, Watching},
     claude::{CAPABILITIES, Translator},
 };
 use crate::rpc::{self, Incoming, Peer, RpcError};
@@ -23,6 +24,7 @@ use tokio::{
     process::{Child, Command},
     sync::{mpsc, oneshot},
     task::JoinHandle,
+    time::MissedTickBehavior,
 };
 
 const GOES_ON_WITHIN: Duration = Duration::from_secs(3);
@@ -274,10 +276,23 @@ async fn pump(
     outputs: mpsc::UnboundedSender<Output>,
 ) {
     let mut error = None;
+    let mut watching = Watching::default();
+    let mut looks = tokio::time::interval(LOOKS_EVERY);
+    looks.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
-        let may_go_on = translator.lock().unwrap().may_go_on();
+        let (may_go_on, jobs) = {
+            let translator = translator.lock().unwrap();
+            (translator.may_go_on(), translator.jobs())
+        };
         let note = tokio::select! {
+            biased;
             note = inbox.recv() => note,
+            _ = looks.tick(), if !jobs.is_empty() => {
+                for live in watching.look(&jobs).await {
+                    let _ = outputs.send(Output::Live(live));
+                }
+                continue;
+            }
             () = tokio::time::sleep(GOES_ON_WITHIN), if may_go_on => {
                 for output in translator.lock().unwrap().did_not_go_on() {
                     let _ = outputs.send(output);
@@ -448,6 +463,14 @@ impl Agent for Claude {
             let params = json!({"thread": self.thread});
             let closed = self.peer.request("stop", params).await;
             closed.map(drop).map_err(|e| e.to_string())
+        })
+    }
+
+    fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()> {
+        Box::pin(async move {
+            let params = json!({"thread": self.thread, "task": task});
+            let stopped = self.peer.request("stop_task", params).await;
+            stopped.map(drop).map_err(|e| e.to_string())
         })
     }
 

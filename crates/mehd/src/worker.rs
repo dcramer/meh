@@ -162,6 +162,7 @@ enum Command {
     Wait(Wait),
     WaitsOver(Vec<Over>),
     CancelWait(WaitId),
+    StopTask(String),
     DontResume,
     SignedIn,
     Ask {
@@ -625,6 +626,10 @@ impl Worker {
         self.ask(thread, Command::CancelWait(wait)).await
     }
 
+    pub async fn stop_task(&self, thread: ThreadId, task: String) -> Result<()> {
+        self.ask(thread, Command::StopTask(task)).await
+    }
+
     pub async fn dont_resume(&self, thread: ThreadId) -> Result<()> {
         self.ask(thread, Command::DontResume).await
     }
@@ -1080,6 +1085,16 @@ impl Actor {
                 self.save();
                 let end = WaitEnd::Cancelled;
                 self.log(EventKind::WaitOver { id, end, note })?;
+            }
+            Command::StopTask(id) => {
+                let found = self.summary.background.iter().find(|task| task.id == id);
+                let subject = found.map(|task| task.subject.clone());
+                let (Some(subject), Some((agent, _))) = (subject, self.agent.as_ref()) else {
+                    return Err(WorkerError::NotRunning);
+                };
+                agent.stop_task(&id).await.map_err(WorkerError::Agent)?;
+                let text = format!("Stopped this in the background: {subject}.");
+                self.record(EventKind::Note { text });
             }
             Command::DontResume => {
                 let Some(until_ms) = self.summary.paused_until_ms else {
@@ -2083,6 +2098,14 @@ mod tests {
             self.say(finished(TurnEnd::Interrupted));
             Box::pin(async { Ok(()) })
         }
+        fn close(&self) -> Reply<'_, ()> {
+            self.hear("close", &[]);
+            Box::pin(async { Ok(()) })
+        }
+        fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()> {
+            self.hear("stop_task", &[Block::text(task)]);
+            Box::pin(async { Ok(()) })
+        }
         fn answer(&self, _: QuestionId, answer: &str) -> std::result::Result<(), String> {
             self.hear("answer", &[Block::text(answer)]);
             Ok(())
@@ -2315,6 +2338,7 @@ mod tests {
         bench
             .until(|kind| says(kind, "Stopped this in the background: Run the tests."))
             .await;
+        assert_eq!(bench.fake.heard(), ["send one", "close "]);
         assert_eq!(
             bench.worker.summary(thread).unwrap().mark(),
             Mark::Idle,
@@ -2326,6 +2350,20 @@ mod tests {
         bench.started().await;
         let launches = bench.fake.0.lock().unwrap().launches.clone();
         assert_eq!(launches, [None, Some("session-1".to_owned())]);
+    }
+
+    #[tokio::test]
+    async fn one_thing_in_the_background_can_be_stopped_by_itself() {
+        let mut bench = Bench::new();
+        let thread = leaves_tests_running(&mut bench).await;
+        let gone = bench.worker.stop_task(thread, "b0".into()).await;
+        assert!(gone.is_err(), "that one isn't running");
+        bench.worker.stop_task(thread, "b1".into()).await.unwrap();
+        bench
+            .until(|kind| says(kind, "Stopped this in the background: Run the tests."))
+            .await;
+        let launches = bench.fake.0.lock().unwrap().launches.len();
+        assert_eq!(launches, 1, "the agent goes on");
     }
 
     #[tokio::test]

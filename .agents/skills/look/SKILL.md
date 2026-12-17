@@ -42,6 +42,7 @@ What you type decides what the pretend agents do:
 | `huge` | Hundreds of steps and 60 pictures, for how fast it opens. From Claude only |
 | `slow` | A thread that keeps running. What you say meanwhile is queued |
 | `wait` | A thread that waits 40 minutes for something. `wait short` takes 6 seconds, and then has nothing for you |
+| `background` | A thread whose tests run on in the background for 10 minutes, and print something every second or so. `background short` takes 6 seconds, and then goes on. From Claude only |
 | `reply` | A reply, with the work behind it. From Claude only |
 | `pictures` | Seven pictures in one turn. From Claude only |
 | `fail` | A turn that fails |

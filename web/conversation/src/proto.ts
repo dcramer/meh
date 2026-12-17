@@ -111,7 +111,8 @@ export type Event = { seq: number; at_ms: number } & EventKind;
 export type Live =
   | { live: "text"; message: Id; append: string }
   | { live: "trouble"; text: string }
-  | { live: "thinking" };
+  | { live: "thinking" }
+  | { live: "background"; task: string; command: string; output: string; last_output_ms: number | null };
 
 export interface Summary {
   seq: number;

@@ -1,23 +1,32 @@
 import { el, icon } from "./dom.ts";
+import type { ViewContext } from "./item-view.ts";
+import { codeBlock } from "./markdown-view.ts";
+import { open as opens } from "./motion.ts";
+import type { Live } from "./proto.ts";
 import { spent } from "./time.ts";
 import type { Task } from "./turns.ts";
+import { lastOutput, silence, withoutColours } from "./words.ts";
+
+type Heard = Extract<Live, { live: "background" }>;
+
+const LINES = 20;
 
 export class Background {
   readonly el = el("div", { class: "background", label: "Running in the background", hidden: true });
+  #context: ViewContext;
   #tasks: readonly Task[] = [];
   #count = el("span", { class: "said" });
   #countTime = el("span", { class: "took" });
-  #all = el("button", { class: "act", onclick: () => this.#toggle() }, this.#count, this.#countTime, icon("opens"));
-  #line = el("div", { class: "entry line", title: "Running in the background" }, el("span", { class: "mark" }, icon("background")));
-  #said = el("div");
+  #all: HTMLButtonElement;
   #list = el("ol", { class: "steps" });
   #rows = new Map<string, Row>();
   #open = false;
 
-  constructor() {
-    this.#line.append(this.#said);
-    this.#said.append(this.#all, this.#list);
-    this.el.append(this.#line);
+  constructor(context: ViewContext) {
+    this.#context = context;
+    this.#all = el("button", { class: "act", onclick: () => this.#toggle() }, this.#count, this.#countTime, icon("opens"));
+    const mark = el("span", { class: "mark", title: "Running in the background" }, icon("background"));
+    this.el.append(el("div", { class: "entry line" }, mark, el("div", {}, this.#all, this.#list)));
   }
 
   update(tasks: readonly Task[]) {
@@ -30,7 +39,7 @@ export class Background {
     }
     for (const task of tasks) {
       if (this.#rows.has(task.id)) continue;
-      const row = new Row(task);
+      const row = new Row(task, this.#context);
       this.#rows.set(task.id, row);
       this.#list.append(row.el);
     }
@@ -39,16 +48,22 @@ export class Background {
     this.tick(Date.now());
   }
 
+  hear(heard: Heard) {
+    this.#rows.get(heard.task)?.hear(heard);
+  }
+
   tick(now: number) {
-    const [first] = this.#tasks;
-    if (!first) return;
+    if (!this.#tasks.length) return;
     this.#countTime.textContent = spent(now - Math.min(...this.#tasks.map((task) => task.since)));
     for (const row of this.#rows.values()) row.tick(now);
   }
 
   #toggle() {
-    this.#open = !this.#open;
-    this.#draw();
+    this.#context.keep(this.#all, () => {
+      this.#open = !this.#open;
+      this.#draw();
+      if (this.#open) opens(this.#list);
+    });
   }
 
   #draw() {
@@ -64,15 +79,64 @@ export class Background {
 
 class Row {
   readonly el: HTMLElement;
-  #since: number;
+  #context: ViewContext;
+  #task: Task;
+  #heard: Heard | null = null;
   #time = el("span", { class: "took" });
+  #silence = el("span", { class: "took" });
+  #button: HTMLButtonElement;
+  #output = el("div");
+  #last = el("span");
+  #details: HTMLElement;
 
-  constructor(task: Task) {
-    this.#since = task.since;
-    this.el = el("li", {}, el("span", { class: "act" }, el("span", { class: "said", title: task.subject }, task.subject), this.#time));
+  constructor(task: Task, context: ViewContext) {
+    this.#task = task;
+    this.#context = context;
+    const said = el("span", { class: "said", title: task.subject }, task.subject);
+    this.#button = el("button", { class: "act", onclick: () => this.#toggle() }, said, this.#time, this.#silence, icon("opens"));
+    this.#button.disabled = true;
+    const stop = el("button", { class: "button", title: `Stop ${task.subject}`, onclick: () => {
+      context.send({ call: "stopTask", task: task.id });
+      stop.disabled = true;
+      setTimeout(() => (stop.disabled = false), 10_000);
+    } }, "Stop");
+    this.#details = el("div", { class: "output", hidden: true }, el("div", { class: "last" }, this.#last, stop), this.#output);
+    this.el = el("li", {}, this.#button, this.#details);
+  }
+
+  hear(heard: Heard) {
+    const { command, output } = this.#heard ?? {};
+    this.#heard = heard;
+    if (this.#button.disabled) {
+      this.#button.disabled = false;
+      this.#button.setAttribute("aria-expanded", "false");
+    }
+    if (!this.#details.hidden && (command !== heard.command || output !== heard.output)) this.#draw();
+    this.tick(Date.now());
   }
 
   tick(now: number) {
-    this.#time.textContent = spent(now - this.#since);
+    this.#time.textContent = spent(now - this.#task.since);
+    if (!this.#heard) return;
+    const last = this.#heard.last_output_ms;
+    this.#silence.textContent = silence(last ?? this.#task.since, now);
+    this.#last.textContent = lastOutput(last, now);
+  }
+
+  #toggle() {
+    this.#context.keep(this.#button, () => {
+      this.#details.hidden = !this.#details.hidden;
+      this.#button.setAttribute("aria-expanded", String(!this.#details.hidden));
+      if (this.#details.hidden) return;
+      this.#draw();
+      opens(this.#details);
+    });
+  }
+
+  #draw() {
+    const { command, output } = this.#heard!;
+    const lines = withoutColours(output).trimEnd().split("\n").slice(-LINES);
+    const box = codeBlock([`$ ${command.trim()}`, ...lines].join("\n").trimEnd(), "", this.#context.send);
+    this.#output.replaceChildren(box);
   }
 }

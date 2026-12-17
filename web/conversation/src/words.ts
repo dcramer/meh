@@ -1,7 +1,7 @@
 import type { Names } from "./bridge.ts";
 import { type Answer, type ItemOf, type Picture, type PlacedStep, type Stretch, type Turn, elapsed, isRunning } from "./items.ts";
 import type { Action, ModelChoice, PlanItem, PullRequest, Step, Summary, Wait } from "./proto.ts";
-import { clockOn, count, duration, spent } from "./time.ts";
+import { brief, clockOn, count, duration, spent } from "./time.ts";
 
 export type Part =
   | string
@@ -300,6 +300,21 @@ export function progress(items: PlanItem[]): string {
 
 export function waiting(wait: Wait, now: number): string {
   return `Waiting for ${wait.text}, until ${clockOn(wait.until_ms, now)}.`;
+}
+
+export function withoutColours(output: string): string {
+  return output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
+}
+
+const SILENT_MS = 5 * 60_000;
+
+export function silence(since: number, now: number): string {
+  return now - since < SILENT_MS ? "" : `no output for ${brief(now - since)}`;
+}
+
+export function lastOutput(at: number | null, now: number): string {
+  if (at === null) return "No output yet";
+  return now - at < 60_000 ? "Last output just now" : `Last output ${duration(now - at)} ago`;
 }
 
 export function modelChanged(choice: ModelChoice, names: Names): string {
