@@ -28,6 +28,7 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.allowsLinkPreview = false
         webView.accessibilityIdentifier = "Conversation"
+        Drive.page = webView
         #if DEBUG
             webView.isInspectable = true
         #endif

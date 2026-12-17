@@ -51,7 +51,7 @@ struct NewThreadScreen: View {
                             .named("Project")
                         }
                         TextField(
-                            "", text: $text,
+                            "Message", text: $text,
                             prompt: Text("What should we work on?").foregroundStyle(look.quiet),
                             axis: .vertical
                         )

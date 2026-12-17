@@ -12,6 +12,7 @@ struct Sidebar: View {
     let place: Place
     let choose: (Place) -> Void
     @State private var looking = ""
+    @FocusState private var searching: Bool
     @State private var found: [Found] = []
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
@@ -23,7 +24,7 @@ struct Sidebar: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if looking.trimmingCharacters(in: .whitespaces).isEmpty {
-                        Line(symbol: "plus", words: "New thread", isOn: place == .newThread) { choose(.newThread) }
+                        Line(symbol: "plus", words: "New thread", isOn: place == .newThread) { go(.newThread) }
                         ForEach(gateway.sections) { section in
                             Text(section.name)
                                 .font(.sans(Size.note, .semibold))
@@ -35,7 +36,7 @@ struct Sidebar: View {
                                 .accessibilityAddTraits(.isHeader)
                             ForEach(section.rows) { row in
                                 RowView(row: row, isOpen: place == .thread(row.thread)) {
-                                    choose(.thread(row.thread))
+                                    go(.thread(row.thread))
                                 }
                             }
                         }
@@ -48,7 +49,7 @@ struct Sidebar: View {
                     } else {
                         ForEach(found) { found in
                             FoundRow(found: found) {
-                                if let place = found.place { choose(place) }
+                                if let place = found.place { go(place) }
                             }
                         }
                         if found.isEmpty {
@@ -65,7 +66,7 @@ struct Sidebar: View {
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.immediately)
             trouble
-            Line(symbol: "gearshape", words: "Settings", isOn: place == .settings) { choose(.settings) }
+            Line(symbol: "gearshape", words: "Settings", isOn: place == .settings) { go(.settings) }
                 .padding(.horizontal, 8)
                 .padding(.bottom, 4)
         }
@@ -86,6 +87,12 @@ struct Sidebar: View {
         default:
             EmptyView()
         }
+    }
+
+    private func go(_ chosen: Place) {
+        searching = false
+        looking = ""
+        choose(chosen)
     }
 
     private func search() async {
@@ -134,15 +141,17 @@ struct Sidebar: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 13))
                 .foregroundStyle(look.quiet)
-            TextField("", text: $looking, prompt: Text("Jump to anything").foregroundStyle(look.quiet))
+                .accessibilityHidden(true)
+            TextField("Jump to anything", text: $looking, prompt: Text("Jump to anything").foregroundStyle(look.quiet))
                 .font(.control)
                 .foregroundStyle(look.text)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.go)
                 .onSubmit {
-                    if let first = found.first?.place { choose(first) }
+                    if let first = found.first?.place { go(first) }
                 }
+                .focused($searching)
                 .named("Jump to anything")
             if !looking.isEmpty {
                 Button {
@@ -267,7 +276,8 @@ private struct RowView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .named(row.title + row.mark.said)
+        .accessibilityLabel(row.title + row.mark.said)
+        .named(row.title)
     }
 }
 

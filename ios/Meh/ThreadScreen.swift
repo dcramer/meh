@@ -7,7 +7,6 @@ struct ThreadScreen: View {
     let showPanel: () -> Void
     let go: (String) -> Void
     @State private var drafts: [String: String] = [:]
-    @State private var answered: Set<String> = []
     @State private var sending = false
     @FocusState private var typing: Bool
     @Environment(Gateway.self) private var gateway
@@ -27,9 +26,11 @@ struct ThreadScreen: View {
             if let trouble = gateway.trouble {
                 TroubleBar(words: trouble) { gateway.trouble = nil }
             }
-            if answered.contains(thread), let next = gateway.nextAfter(thread), let title = gateway.threads[next]?.title {
+            if gateway.answered.contains(thread), let next = gateway.nextAfter(thread),
+                let title = gateway.threads[next]?.title
+            {
                 NextBar(title: title) {
-                    answered.remove(thread)
+                    gateway.answered.remove(thread)
                     go(next)
                 }
             }
@@ -76,7 +77,7 @@ struct ThreadScreen: View {
 
     private var composer: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            TextField("", text: draft, prompt: Text(placeholder).foregroundStyle(look.quiet), axis: .vertical)
+            TextField("Message", text: draft, prompt: Text(placeholder).foregroundStyle(look.quiet), axis: .vertical)
                 .font(.reading)
                 .foregroundStyle(look.text)
                 .lineLimit(1...6)
@@ -125,8 +126,7 @@ struct ThreadScreen: View {
         sending = true
         Task {
             do {
-                let said = try await gateway.askObject(["ask": "say", "thread": here, "text": text])
-                if said["answered"] as? Bool == true { answered.insert(here) }
+                _ = try await gateway.askObject(["ask": "say", "thread": here, "text": text])
             } catch {
                 drafts[here] = text
                 gateway.trouble = error.localizedDescription

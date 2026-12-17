@@ -21,6 +21,8 @@ usage() {
 ./dev ios sim                    build the iPhone version and open it in this checkout's own simulator. It pairs
                                  with the gateway from ./dev ios look start, if one is running
 ./dev ios sim stop               shut that simulator down
+./dev ios qa                     tap through everything a person does, in that simulator, against a fresh
+                                 throwaway gateway, with a screenshot of every step in target/ios-qa/shots
 ./dev ios look start             start a throwaway gateway with pretend agents and threads, for shots.
                                  It never touches your own meh. ./dev ios look stop ends it
 ./dev ios shot <screen> <look>   build it, render one screen to target/ios-shots and quit. The screen is
@@ -104,7 +106,7 @@ compile() {
     CODE_SIGN_STYLE=Manual \
     CODE_SIGN_IDENTITY="$identity" \
     DEVELOPMENT_TEAM="$team" \
-    PRODUCT_BUNDLE_IDENTIFIER="$bundle" \
+    MEH_BUNDLE="$bundle" \
     INFOPLIST_KEY_CFBundleDisplayName="meh $checkout" \
     MEH_PHONE_LIBRARY="$library" \
     > "$log" 2>&1
@@ -141,20 +143,50 @@ build() {
   codesign --verify --strict "$app" 2> /dev/null || fail "$app isn't signed properly"
 }
 
-phone_build() {
+phone_xcodebuild() {
+  action=$1
+  shift
+  take_slot builds 3 xcodebuild "$action" -quiet -project ios/Meh.xcodeproj -scheme Meh -configuration Debug \
+    -derivedDataPath "$built" "$@" \
+    COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$cache" \
+    SWIFT_ENABLE_PREFIX_MAPPING=YES CLANG_ENABLE_PREFIX_MAPPING=YES ARCHS=arm64 \
+    CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$identity" DEVELOPMENT_TEAM="$team" \
+    MEH_BUNDLE="$bundle" INFOPLIST_KEY_CFBundleDisplayName="meh $checkout" \
+    MEH_PHONE_LIBRARY="$library"
+}
+
+phone_ready() {
   signer
   rust_for aarch64-apple-ios-sim
   prune
   xcodegen generate --quiet --spec ios/project.yml
-  take_slot builds 3 xcodebuild build -quiet -project ios/Meh.xcodeproj -scheme Meh -configuration Debug \
-    -destination 'generic/platform=iOS Simulator' -derivedDataPath "$built" \
-    COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$cache" \
-    SWIFT_ENABLE_PREFIX_MAPPING=YES CLANG_ENABLE_PREFIX_MAPPING=YES ARCHS=arm64 \
-    CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$identity" DEVELOPMENT_TEAM="$team" \
-    PRODUCT_BUNDLE_IDENTIFIER="$bundle" INFOPLIST_KEY_CFBundleDisplayName="meh $checkout" \
-    MEH_PHONE_LIBRARY="$library" \
-    > "$built/phone.log" 2>&1 || { grep -E 'error:' "$built/phone.log" >&2; fail "it doesn't compile. All of it is in $built/phone.log"; }
+}
+
+phone_build() {
+  phone_ready
+  phone_xcodebuild build -destination 'generic/platform=iOS Simulator' > "$built/phone.log" 2>&1 \
+    || { grep -E 'error:' "$built/phone.log" >&2; fail "it doesn't compile. All of it is in $built/phone.log"; }
   ! grep -E '\bwarning:' "$built/phone.log" | grep -vE 'appintentsmetadataprocessor|Metal\.xctoolchain' >&2 || fail 'it has warnings. Fix them'
+}
+
+look_start() {
+  cargo build --locked --quiet -p mehd -p meh-phone --bin mehd --bin meh-phone-look
+  host=${CARGO_TARGET_DIR:-$repo/target}/debug
+  node scripts/ios-look.mjs start "$host/mehd" "$host/meh-phone-look"
+}
+
+own_simulator() {
+  [ "$(free_gigabytes "$repo")" -ge "$simulator_gigabytes" ] || fail "a simulator needs $simulator_gigabytes GiB free"
+  udid=$(simulator_id)
+  [ -n "$udid" ] || udid=$(new_simulator)
+  if ! xcrun simctl list devices booted | grep -q "$udid"; then
+    [ "$(booted_simulators)" -lt 2 ] || fail "two meh simulators are running already. ./dev ios sim stop, in another checkout, ends one"
+    xcrun simctl boot "$udid"
+  fi
+  xcrun simctl bootstatus "$udid" > /dev/null
+  for setting in ApplicationAccessibilityEnabled AccessibilityEnabled AutomationEnabled; do
+    xcrun simctl spawn "$udid" defaults write com.apple.Accessibility "$setting" -bool true
+  done
 }
 
 simulator_id() {
@@ -226,15 +258,8 @@ case "$command" in
       exit
     fi
     [ $# = 0 ] || fail 'sim takes nothing else, or stop'
-    [ "$(free_gigabytes "$repo")" -ge "$simulator_gigabytes" ] || fail "a simulator needs $simulator_gigabytes GiB free"
     phone_build
-    udid=$(simulator_id)
-    [ -n "$udid" ] || udid=$(new_simulator)
-    if ! xcrun simctl list devices booted | grep -q "$udid"; then
-      [ "$(booted_simulators)" -lt 2 ] || fail "two meh simulators are running already. ./dev ios sim stop, in another checkout, ends one"
-      xcrun simctl boot "$udid"
-    fi
-    xcrun simctl bootstatus "$udid" > /dev/null
+    own_simulator
     open -g -a Simulator --args -CurrentDeviceUDID "$udid"
     xcrun simctl install "$udid" "$phone_app"
     look_at=$(node scripts/ios-look.mjs where)
@@ -244,13 +269,27 @@ case "$command" in
     xcrun simctl launch --terminate-running-process "$udid" "$bundle" "$@" > /dev/null
     echo "running in the simulator called $simulator. ./dev ios sim stop shuts it down"
     ;;
+  qa)
+    [ $# = 0 ] || fail 'qa takes nothing else'
+    phone_build
+    own_simulator
+    xcrun simctl install "$udid" "$phone_app"
+    node scripts/ios-look.mjs stop > /dev/null
+    look_start
+    look_at=$(node scripts/ios-look.mjs where)
+    qa=$repo/target/ios-qa
+    rm -rf "$qa"
+    status=0
+    node scripts/ios-qa.mjs "$udid" "$bundle" "$(cat "$look_at/invitation")" "$qa" || status=$?
+    node scripts/ios-look.mjs stop > /dev/null
+    [ "$status" = 0 ] || fail "QA found trouble. The screens are in $qa/shots"
+    echo "QA passed. The screens are in $qa/shots"
+    ;;
   look)
     case "${1:-}" in
       start)
         [ $# = 1 ] || fail 'look start takes nothing else'
-        cargo build --locked --quiet -p mehd -p meh-phone --bin mehd --bin meh-phone-look
-        host=${CARGO_TARGET_DIR:-$repo/target}/debug
-        exec node scripts/ios-look.mjs start "$host/mehd" "$host/meh-phone-look"
+        look_start
         ;;
       stop) exec node scripts/ios-look.mjs stop ;;
       *) fail 'look takes start or stop' ;;

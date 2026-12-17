@@ -21,6 +21,7 @@ settings:
     SWIFT_INCLUDE_PATHS: $(SRCROOT)/Bridge
     LIBRARY_SEARCH_PATHS: $(MEH_PHONE_LIBRARY)
     OTHER_LDFLAGS: -lmeh_phone
+    MEH_BUNDLE: tools.meh.phone
 targetTemplates:
   App:
     type: application
@@ -64,7 +65,7 @@ targets:
     templates: [App]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: tools.meh.phone
+        PRODUCT_BUNDLE_IDENTIFIER: $(MEH_BUNDLE)
         TARGETED_DEVICE_FAMILY: "1"
         SUPPORTS_MACCATALYST: NO
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
@@ -73,7 +74,7 @@ targets:
     settings:
       base:
         PRODUCT_NAME: Meh
-        PRODUCT_BUNDLE_IDENTIFIER: tools.meh.phone
+        PRODUCT_BUNDLE_IDENTIFIER: $(MEH_BUNDLE)
         DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO
         TARGETED_DEVICE_FAMILY: "2,6"
         SUPPORTS_MACCATALYST: YES

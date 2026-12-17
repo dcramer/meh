@@ -148,6 +148,7 @@ final class Gateway {
     var hasView = false
     var pageWaiting: [String: String] = [:]
     var trouble: String?
+    var answered: Set<String> = []
     var open: String?
 
     @ObservationIgnored var runPage: ((String) -> Void)?
@@ -241,6 +242,8 @@ final class Gateway {
                 ))
         case "trouble":
             trouble = said["text"] as? String
+        case "answered":
+            if let thread = said["thread"] as? String { answered.insert(thread) }
         default: break
         }
     }

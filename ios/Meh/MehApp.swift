@@ -10,7 +10,10 @@ struct MehApp: App {
         WindowGroup {
             Root(shot: Shot.asked)
                 .environment(gateway)
-                .onAppear { Notifications.shared.watch(gateway) }
+                .onAppear {
+                    Notifications.shared.watch(gateway)
+                    Drive.start()
+                }
         }
     }
 }
@@ -35,7 +38,8 @@ struct Root: View {
     @State private var placed = false
 
     var body: some View {
-        let scheme = shot?.scheme ?? LookChoice(rawValue: choice)?.scheme ?? system
+        let chosen = shot?.scheme ?? LookChoice(rawValue: choice)?.scheme
+        let scheme = chosen ?? system
         let look = Look.of(scheme)
         Group {
             switch gateway.standing {
@@ -52,7 +56,7 @@ struct Root: View {
             }
         }
         .environment(\.look, look)
-        .preferredColorScheme(scheme)
+        .preferredColorScheme(chosen)
         .onChange(of: scheme) { gateway.tell(["ask": "theme", "theme": scheme == .dark ? "dark" : "light"]) }
         .onChange(of: gateway.hasView) { placeFirst() }
         .onChange(of: gateway.standing) {

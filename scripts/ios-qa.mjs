@@ -1,0 +1,238 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const [udid, bundle, invitation, out] = process.argv.slice(2);
+if (!out) {
+  console.error('usage: ios-qa.mjs <simulator> <bundle> <invitation> <folder>');
+  process.exit(2);
+}
+
+const shots = join(out, 'shots');
+const homes = join(out, 'homes');
+mkdirSync(shots, { recursive: true });
+mkdirSync(homes, { recursive: true });
+
+const simctl = (...args) => execFileSync('xcrun', ['simctl', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+
+let folder;
+let asked = 0;
+let taken = 0;
+let launches = 0;
+const steps = [];
+
+function launch({ paired, look = 'dark' }) {
+  launches += 1;
+  folder = join(out, `drive-${launches}`);
+  rmSync(folder, { recursive: true, force: true });
+  mkdirSync(folder, { recursive: true });
+  asked = 0;
+  simctl('ui', udid, 'appearance', look);
+  try { simctl('terminate', udid, bundle); } catch {}
+  try { simctl('spawn', udid, 'defaults', 'delete', bundle, 'look'); } catch {}
+  const home = join(homes, String(launches));
+  const args = ['-MehDrive', folder, '-MehHome', home];
+  if (paired) args.push('-MehPair', invitation);
+  simctl('launch', udid, bundle, ...args);
+}
+
+async function ask(command) {
+  asked += 1;
+  const name = String(asked).padStart(4, '0');
+  const file = join(folder, `${name}.json`);
+  writeFileSync(`${file}.tmp`, JSON.stringify(command));
+  renameSync(`${file}.tmp`, file);
+  const done = join(folder, `${name}.done.json`);
+  const until = Date.now() + ((command.within ?? 20) + 20) * 1000;
+  while (!existsSync(done)) {
+    if (Date.now() > until) throw new Error(`the app never answered ${JSON.stringify(command)}. Is it still running?`);
+    await pause(100);
+  }
+  const answer = JSON.parse(readFileSync(done, 'utf8'));
+  if (!answer.ok) {
+    const error = new Error(answer.error);
+    error.seen = answer.seen;
+    throw error;
+  }
+  return answer;
+}
+
+function shoot(name) {
+  taken += 1;
+  const file = join(shots, `${String(taken).padStart(2, '0')}-${name}.png`);
+  simctl('io', udid, 'screenshot', file);
+  return file;
+}
+
+const tap = (name, more = {}) => ask({ do: 'tap', name, ...more });
+const tapText = (text, more = {}) => ask({ do: 'tap', text, ...more });
+const see = (name, more = {}) => ask({ do: 'see', name, ...more });
+const seeText = (text, more = {}) => ask({ do: 'see', text, ...more });
+const gone = (name) => ask({ do: 'gone', name });
+const type = (name, text, more = {}) => ask({ do: 'type', name, text, ...more });
+const page = (text, within = 30) => ask({ do: 'page_see', text, within });
+const pageTap = (text) => ask({ do: 'page_tap', text });
+const settle = () => pause(600);
+const looks = (text) => ask({ do: 'look', text, within: 5 });
+
+async function step(name, body) {
+  const started = Date.now();
+  try {
+    await body();
+    await settle();
+    shoot(name);
+    steps.push({ name, ok: true, seconds: (Date.now() - started) / 1000 });
+  } catch (error) {
+    const picture = shoot(`${name}-failed`);
+    steps.push({ name, ok: false, error: error.message, picture });
+    writeFileSync(join(out, 'seen.json'), JSON.stringify(error.seen ?? [], null, 2));
+    throw error;
+  }
+}
+
+async function flow() {
+  launch({ paired: false });
+  await step('pair', () => seeText('Pair this phone', { within: 30 }));
+  await step('pair-wrong-link', async () => {
+    await type('Link', 'K7Q4M2');
+    await tap('Pair');
+    await seeText('Paste the link from Add device');
+  });
+  await step('paired', async () => {
+    await type('Link', invitation, { clear: true });
+    await ask({ do: 'dismiss_keyboard' });
+    await tap('Pair');
+    await see('Jump to anything', { within: 30 });
+    const row = await see('Fix add so the tests pass');
+    if (!row.label.endsWith('needs you')) throw new Error(`the row says "${row.label}", not that it needs you`);
+  });
+  await step('question', async () => {
+    await tap('Fix add so the tests pass');
+    await gone('Jump to anything');
+    await see('Show the side panel');
+    await page('Should I fix');
+  });
+  await step('answered', async () => {
+    await pageTap('Fix it in place');
+    await page('adds now');
+    await see('Next');
+  });
+  await step('next-thread', async () => {
+    await tap('Next');
+    await seeText('Add a subtract function');
+    await page('Should I fix');
+  });
+  await step('typing', async () => {
+    await type('Message', 'Write it again');
+  });
+  await step('typed-answer', async () => {
+    await tap('Send');
+    await page('You chose');
+  });
+  await step('panel', async () => {
+    await ask({ do: 'dismiss_keyboard' });
+    await tap('Show the side panel');
+    await see('Changes');
+  });
+  await step('panel-usage', async () => {
+    await tap('Usage');
+    await seeText(' in, ');
+  });
+  await step('pinned', async () => {
+    await tap('Info');
+    await tap('Pin');
+    await see('Unpin');
+  });
+  await step('panel-closed', async () => {
+    await tap('Close the panel');
+    await gone('Changes');
+  });
+  await step('jump', async () => {
+    await tap('Show the sidebar');
+    await type('Jump to anything', 'deploy');
+    await see('Deploy the docs');
+  });
+  await step('failed-thread', async () => {
+    await tap('Deploy the docs');
+    await page('Overloaded');
+  });
+  await step('new-thread', async () => {
+    await tap('Show the sidebar');
+    await tap('New thread');
+    await see('Project');
+    await type('Message', 'Explain the tests');
+  });
+  await step('started', async () => {
+    await tap('Start');
+    await page('Explain the tests');
+  });
+  await step('settings', async () => {
+    await ask({ do: 'dismiss_keyboard' });
+    await tap('Show the sidebar');
+    await tap('Settings');
+    await see('Same as this phone');
+  });
+  await step('settings-light', async () => {
+    await tap('Light');
+    const chosen = await see('Light');
+    if (!chosen.traits?.includes('selected')) throw new Error('Light isn\'t chosen after tapping it');
+    await looks('light');
+  });
+  await step('settings-dark', async () => {
+    await tap('Dark');
+    await looks('dark');
+  });
+  await step('settings-system', async () => {
+    await tap('Same as this phone');
+    await looks('dark');
+  });
+  await step('light-settings', async () => {
+    simctl('ui', udid, 'appearance', 'light');
+    await looks('light');
+  });
+  await step('light-sidebar', async () => {
+    await tap('Show the sidebar');
+    await see('Fix add so the tests pass');
+  });
+  await step('light-thread', async () => {
+    await tap('Add a subtract function');
+    await page('You chose');
+  });
+  await step('back-to-dark', async () => {
+    simctl('ui', udid, 'appearance', 'dark');
+    await looks('dark');
+    await tap('Show the sidebar');
+    await tap('Settings');
+    await see('Add device');
+  });
+  await step('add-device', async () => {
+    await tap('Add device');
+    await see('Code');
+  });
+  await step('unpair-asks', async () => {
+    await tap('Unpair this phone');
+    await seeText('Unpair this phone', { within: 5 });
+  });
+  await step('unpaired', async () => {
+    const all = (await ask({ do: 'tree' })).tree.filter((one) => one.label === 'Unpair this phone' || one.name === 'Unpair this phone');
+    if (all.length < 2) throw new Error('no confirmation appeared');
+    await tapText('Unpair this phone');
+    await seeText('Pair this phone', { within: 30 });
+  });
+
+}
+
+let failed = false;
+try {
+  await flow();
+} catch {
+  failed = true;
+}
+try { simctl('terminate', udid, bundle); } catch {}
+writeFileSync(join(out, 'steps.json'), JSON.stringify(steps, null, 2));
+for (const one of steps) console.log(`${one.ok ? 'ok ' : 'NO '} ${one.name}${one.ok ? '' : `: ${one.error}`}`);
+if (failed) {
+  console.log(`what was on screen: ${join(out, 'seen.json')}`);
+  process.exit(1);
+}

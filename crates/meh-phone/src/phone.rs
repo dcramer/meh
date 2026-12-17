@@ -598,6 +598,9 @@ impl Actor {
             }
         };
         if let Some(command) = command {
+            if matches!(command, ThreadCommand::Answer { .. }) {
+                self.tell(json!({"heard": "answered", "thread": thread}));
+            }
             self.asking(None, link.tell_thread(thread, command));
         }
     }

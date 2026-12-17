@@ -72,21 +72,31 @@ it, starts five threads in a `calc` project, waits until two of them ask somethi
 the phone. Shots pair with that link, so every screen is the real app talking to a real gateway.
 `./dev ios look stop` stops it and deletes its folder.
 
-Not built yet: the driver below, and the desktop and the phone sharing one `./dev look`.
+`./dev ios qa` is the walk-through: in the checkout's own simulator, against a fresh gateway, it pairs
+(after a wrong link first), answers a question by tapping a choice in the conversation and another by
+typing it, uses Next, the panel, Pin, Jump to anything, a failed thread, a new thread, every look, Add
+device and Unpair. It saves a simulator screenshot of every step in `target/ios-qa/shots`. Look at them:
+a step can pass while the screen is wrong. The flow is in [`ios-qa.mjs`](../scripts/ios-qa.mjs).
 
-- **The app will drive itself.** Debug builds read JSON commands from a folder. The app finds the control by
-  its accessibility identifier and acts on it in-process. Identifiers are the names that the desktop gives
-  with `.named(...)`, so `click:Message` means the same on both. It works with the screen locked, and
-  needs no permission.
-- **Don't use XCUITest for the Mac build.** On macOS 27 with Xcode 27, its taps report success and reach
-  nothing. It still works on the simulator, for Apple's accessibility audit.
-- **The app takes its own screenshots.** A debug build saves its key window as a PNG once two frames
-  300 ms apart match, then exits. That needs no screen recording permission.
-- **On the simulator** the same commands work, once the device's accessibility runtime is on: SwiftUI
-  only builds the elements the driver needs while it is. Wait for an element, never for `simctl launch`
+Not built yet: the desktop and the phone sharing one `./dev look`.
+
+- **The app drives itself.** Debug builds started with `-MehDrive <folder>` read `0001.json`, `0002.json`
+  and so on from it, and answer each in `0001.done.json`. They find a control by the name `.named(...)`
+  gives it and act in-process: `tap`, `type`, `see`, `gone`, `look`, `tree`, and `page_see` and
+  `page_tap` for the conversation, through JavaScript. Each waits up to `within` seconds. It needs no
+  permission. A failure answers with everything that was on screen, and `ios-qa.mjs` saves it as
+  `seen.json` beside a screenshot.
+- **A tap reaches what a person could scroll to.** It prefers what's on screen. So anything hidden must be
+  hidden from accessibility too, as the closed sidebar is, or the driver and VoiceOver both find it.
+- **XCUITest doesn't run here yet.** On macOS 27, Xcode 26's test helper, DTServiceHub, is refused by the
+  kernel as too old, so the runner hangs before it connects. Xcode 27 should fix that, and bring back
+  Apple's accessibility audit. On the Mac build, XCUITest's taps report success and reach nothing.
+- **The app takes its own screenshots** on the Mac build. A debug build saves its key window as a PNG once
+  two frames 300 ms apart match, then exits. That needs no screen recording permission. On the
+  simulator, `simctl io` takes them, system alerts and the keyboard included.
+- **On the simulator** the device's accessibility runtime must be on, or SwiftUI builds no elements for
+  the driver to find. `./dev ios sim` and `qa` turn it on. Wait for an element, never for `simctl launch`
   to return. The first frames after launch are blank.
-- **A failure saves what an agent needs to explain it:** the window, the command log, visible identifiers
-  and the tree, in one folder.
 
 ## Builds in worktrees
 
@@ -137,6 +147,7 @@ app directly is how cold builds and dialogs come back. Each run that starts the 
 | `./dev ios run` | Build it and open it in the background, for a person. Quit it when they're done |
 | `./dev ios build --phone` | Check that the iPhone version compiles, for the simulator |
 | `./dev ios sim` | Build the iPhone version and open it in a simulator of the checkout's own, `meh <checkout>`, paired with the `look` gateway if one is running. `./dev ios sim stop` shuts it down |
+| `./dev ios qa` | Walk through everything a person does, in that simulator, with a screenshot of every step |
 | `./dev ios look start` | Start the throwaway gateway that shots pair with. `stop` stops it |
 | `./dev ios shot sidebar dark` | Build it, save one screen in `target/ios-shots`, and quit. Screens are in `Screen`, in `Shot.swift` |
 | `./dev ios shot thread dark --thread "Fix add"` | The first thread whose title has those words. Also `--typed` for Jump, `--tab` for the panel, `--say` to answer, and `--name` for the picture |
@@ -150,6 +161,7 @@ The shared cache is `target/ios-cache.noindex` in the main checkout, and the slo
 
 - An Apple Development certificate in the login keychain.
 - `sudo automationmodetool enable-automationmode-without-authentication`.
+- `sudo DevToolsSecurity -enable`, so Xcode's tools attach to simulators without asking for a password.
 - In **System Settings > Privacy & Security**, the list macOS 27 calls Device Control and Data Access:
   add the program that agents run under.
 - Xcode, and `gh` for pull requests.

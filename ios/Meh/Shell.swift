@@ -26,7 +26,7 @@ struct Shell: View {
             let shown = sidebarOut ? width + min(pulled, 0) : max(min(pulled, width), 0)
             ZStack(alignment: .leading) {
                 main
-                    .accessibilityHidden(sidebarOut)
+                    .accessibilityHidden(sidebarOut || panel)
                 look.deep
                     .opacity((look.isDark ? 0.6 : 0.4) * shown / max(width, 1))
                     .ignoresSafeArea()
@@ -40,6 +40,7 @@ struct Shell: View {
                 .frame(width: width)
                 .background(look.rail.ignoresSafeArea())
                 .offset(x: shown - width)
+                .accessibilityHidden(shown == 0)
                 .gesture(drag(width: width))
                 Color.clear
                     .frame(width: edge)
@@ -106,6 +107,7 @@ struct Shell: View {
     }
 
     private func slide(out: Bool) {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         sidebarOut = out
     }
 
