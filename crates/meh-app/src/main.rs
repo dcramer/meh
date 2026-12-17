@@ -86,6 +86,9 @@ fn bindings() -> Vec<KeyBinding> {
             let key = if cfg!(target_os = "macos") { concat!("cmd-", $key) } else { concat!("ctrl-", $key) };
             all.push(KeyBinding::new(key, $action, Some("Shell")));
             all.push(KeyBinding::new(key, $action, Some("Shell > Input")));
+            if !cfg!(target_os = "macos") {
+                all.push(KeyBinding::new(key, NoAction, Some("Terminal")));
+            }
         )*};
     }
     bind! {
@@ -100,6 +103,9 @@ fn bindings() -> Vec<KeyBinding> {
         "shift-n" => NextWaiting,
     }
     all.push(KeyBinding::new("escape", Dismiss, Some("Shell")));
+    for key in ["escape", "tab", "shift-tab", "ctrl-c"] {
+        all.push(KeyBinding::new(key, NoAction, Some("Terminal")));
+    }
     for context in ["List", "List > Input"] {
         all.push(KeyBinding::new("up", Up, Some(context)));
         all.push(KeyBinding::new("down", Down, Some(context)));
@@ -232,4 +238,50 @@ fn main() {
             }
         });
     drop(telemetry);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    fn runs(key: &'static str, inside: &[&str]) -> Vec<String> {
+        let mut keymap = Keymap::default();
+        keymap.add_bindings([
+            KeyBinding::new("tab", Down, Some("Root")),
+            KeyBinding::new("ctrl-c", Down, Some("Root")),
+        ]);
+        keymap.add_bindings(bindings());
+        let stack: Vec<_> = inside
+            .iter()
+            .map(|name| KeyContext::parse(name).unwrap())
+            .collect();
+        let (found, _) = keymap.bindings_for_input(&[Keystroke::parse(key).unwrap()], &stack);
+        found
+            .iter()
+            .map(|binding| binding.action().name().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn a_terminal_gets_the_keys_a_shell_uses() {
+        let terminal = ["Root", "Shell", "Terminal"];
+        for key in [
+            "ctrl-w", "ctrl-n", "ctrl-k", "ctrl-q", "ctrl-[", "ctrl-]", "escape", "tab", "ctrl-c",
+        ] {
+            assert_eq!(runs(key, &terminal), [""; 0], "{key}");
+        }
+    }
+
+    #[test]
+    fn the_rest_of_the_app_keeps_them() {
+        let (close, jump) = if cfg!(target_os = "macos") {
+            ("cmd-w", "cmd-k")
+        } else {
+            ("ctrl-w", "ctrl-k")
+        };
+        assert_eq!(runs(close, &["Root", "Shell"]), ["meh::CloseWindow"]);
+        assert_eq!(runs(jump, &["Root", "Shell", "Input"])[0], "meh::Jump");
+        assert_eq!(runs("escape", &["Root", "Shell"]), ["meh::Dismiss"]);
+    }
 }
