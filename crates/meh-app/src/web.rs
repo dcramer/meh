@@ -102,7 +102,8 @@ impl Web {
             let size = PhysicalSize::new(shape.size.0, shape.size.1).into();
             let _ = self.view.set_bounds(Rect { position, size });
         }
-        if (was.visible, &was.holes) != (shape.visible, &shape.holes) {
+        let resized = shape.visible && was.size != shape.size;
+        if resized || (was.visible, &was.holes) != (shape.visible, &shape.holes) {
             self.cutter.show(&self.view, shape.visible, &shape.holes);
         }
     }
@@ -311,7 +312,158 @@ mod cutter {
     }
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(target_os = "macos")]
+mod cutter {
+    use super::*;
+    use anyhow::Context as _;
+    use objc2::{
+        DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained,
+    };
+    use objc2_app_kit::{NSAutoresizingMaskOptions, NSResponder, NSView};
+    use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+    use objc2_core_graphics::CGMutablePath;
+    use objc2_foundation::NSObject;
+    use objc2_quartz_core::{CAShapeLayer, kCAFillRuleEvenOdd};
+    use std::cell::RefCell;
+    use wry::WebViewExtMacOS as _;
+
+    // The page sits in a view of its own that fills the window. Clicks that land in a
+    // hole, where the app draws over the page, go past it to the app underneath.
+    define_class!(
+        // SAFETY: NSView has no subclassing requirements, and Holder doesn't implement Drop.
+        #[unsafe(super(NSView, NSResponder, NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "MehPageHolder"]
+        #[ivars = RefCell<Vec<CGRect>>]
+        struct Holder;
+
+        impl Holder {
+            #[unsafe(method_id(hitTest:))]
+            fn hit_test(&self, point: CGPoint) -> Option<Retained<NSView>> {
+                let hit: Option<Retained<NSView>> = unsafe { msg_send![super(self), hitTest: point] };
+                self.past_holes(point, hit)
+            }
+        }
+    );
+
+    impl Holder {
+        fn past_holes(
+            &self,
+            point: CGPoint,
+            hit: Option<Retained<NSView>>,
+        ) -> Option<Retained<NSView>> {
+            let own: &NSView = self;
+            let hit = hit.filter(|view| !std::ptr::eq(&**view, own))?;
+            let superview = unsafe { self.superview() };
+            let here = self.convertPoint_fromView(point, superview.as_deref());
+            let in_hole = self
+                .ivars()
+                .borrow()
+                .iter()
+                .any(|hole| contains(*hole, here));
+            (!in_hole).then_some(hit)
+        }
+    }
+
+    fn contains(rect: CGRect, point: CGPoint) -> bool {
+        let (x, y) = (point.x - rect.origin.x, point.y - rect.origin.y);
+        (0.0..rect.size.width).contains(&x) && (0.0..rect.size.height).contains(&y)
+    }
+
+    pub struct Cutter {
+        holder: Retained<Holder>,
+    }
+
+    pub fn take_down(drop: impl FnOnce()) {
+        drop();
+    }
+
+    pub fn build(
+        window: &Window,
+        builder: WebViewBuilder<'_>,
+    ) -> anyhow::Result<(WebView, Cutter)> {
+        let view = builder.build_as_child(window)?;
+        let page = view.webview();
+        let main =
+            MainThreadMarker::new().context("the conversation page needs the main thread")?;
+        let parent =
+            unsafe { page.superview() }.context("the conversation page has no window to be in")?;
+        let holder = Holder::alloc(main).set_ivars(RefCell::default());
+        let holder: Retained<Holder> =
+            unsafe { msg_send![super(holder), initWithFrame: parent.bounds()] };
+        holder.setAutoresizingMask(
+            NSAutoresizingMaskOptions::ViewWidthSizable
+                | NSAutoresizingMaskOptions::ViewHeightSizable,
+        );
+        parent.addSubview(&holder);
+        page.removeFromSuperview();
+        holder.addSubview(&page);
+        page.setWantsLayer(true);
+        Ok((view, Cutter { holder }))
+    }
+
+    pub fn zoom(_: f32) -> f64 {
+        1.0
+    }
+
+    impl Drop for Cutter {
+        fn drop(&mut self) {
+            self.holder.removeFromSuperview();
+        }
+    }
+
+    impl Cutter {
+        pub fn let_go(&self, view: &WebView) {
+            let _ = view.focus_parent();
+        }
+
+        // Holes come in the page's own pixels, from its top left corner. The page is
+        // masked so the app shows through them, rather than hidden whole.
+        pub fn show(&self, view: &WebView, visible: bool, holes: &[(i32, i32, u32, u32)]) {
+            let page = view.webview();
+            page.setHidden(!visible);
+            let frame = page.frame();
+            let point = page.convertSizeFromBacking(CGSize::new(1.0, 1.0)).width;
+            let in_holder: Vec<CGRect> = holes
+                .iter()
+                .map(|&(x, y, width, height)| {
+                    let size = CGSize::new(f64::from(width) * point, f64::from(height) * point);
+                    let top = f64::from(y) * point;
+                    let from_top = frame.origin.y + frame.size.height - top - size.height;
+                    let y = if self.holder.isFlipped() {
+                        frame.origin.y + top
+                    } else {
+                        from_top
+                    };
+                    CGRect::new(CGPoint::new(frame.origin.x + f64::from(x) * point, y), size)
+                })
+                .collect();
+            let Some(layer) = page.layer() else {
+                *self.holder.ivars().borrow_mut() = in_holder;
+                return;
+            };
+            if in_holder.is_empty() {
+                unsafe { layer.setMask(None) };
+            } else {
+                let bounds = layer.bounds();
+                let path = CGMutablePath::new();
+                unsafe { CGMutablePath::add_rect(Some(&path), std::ptr::null(), bounds) };
+                for hole in &in_holder {
+                    let hole = page.convertRect_fromView(*hole, Some(&self.holder));
+                    unsafe { CGMutablePath::add_rect(Some(&path), std::ptr::null(), hole) };
+                }
+                let mask = CAShapeLayer::new();
+                mask.setFrame(bounds);
+                mask.setPath(Some(&path));
+                mask.setFillRule(unsafe { kCAFillRuleEvenOdd });
+                unsafe { layer.setMask(Some(&mask)) };
+            }
+            *self.holder.ivars().borrow_mut() = in_holder;
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 mod cutter {
     use super::*;
 
