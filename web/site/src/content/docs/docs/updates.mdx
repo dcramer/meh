@@ -4,7 +4,6 @@ description: How the app, mehd and the agents stay current without cutting off a
 ---
 
 import Plate from "../../../drawings/Plate.astro";
-import Source from "../../../drawings/Source.astro";
 import Steps from "../../../drawings/Steps.astro";
 
 <Plate name="hourglass" alt="A moon sleeps in the top of an hourglass, while stars run through." />
@@ -69,5 +68,3 @@ automatically** there to decide each time, or use [`meh update`](/docs/command/#
   app**.
 - **A closed network** can have a mirror. Put its address in `MEH_RELEASES`.
 - **A build of your own** never updates by itself.
-
-<Source files={["crates/mehd/src/update.rs", "crates/mehd/src/trial.rs", "crates/mehd/src/install.rs", "crates/meh-client/src/updater.rs"]} />

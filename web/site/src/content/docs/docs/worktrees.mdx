@@ -4,7 +4,6 @@ description: Each thread works in its own folder, on its own branch, so none get
 ---
 
 import Plate from "../../../drawings/Plate.astro";
-import Source from "../../../drawings/Source.astro";
 import Steps from "../../../drawings/Steps.astro";
 
 <Plate name="tree" alt="A tree with a moon at the end of every branch." />
@@ -49,5 +48,3 @@ A day after its thread is archived, a folder goes. But only if nothing would be 
 For 30 days meh keeps a snapshot of the last commit. That's how a restored thread gets its folder back.
 
 A worktree keeps changes apart. It [doesn't keep an agent in](/docs/security/).
-
-<Source files={["crates/mehd/src/worktree.rs", "crates/mehd/src/janitor.rs"]} />

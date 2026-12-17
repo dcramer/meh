@@ -4,7 +4,6 @@ description: The one part of meh that listens. Everything between apps and worke
 ---
 
 import Plate from "../../../drawings/Plate.astro";
-import Source from "../../../drawings/Source.astro";
 import Status from "../../../drawings/Status.astro";
 
 <Plate name="trumpet" alt="A sun holds an ear trumpet to its ear, and points it at the stars." />
@@ -48,5 +47,3 @@ address unless you name one. `meh audit` shows what each device did.
 Two gateways would both keep everything and take changes, so one can be off. Settings are ready for that: each
 change is signed and dated, and [the newest wins](/docs/shared-settings/#which-change-wins) wherever it arrives. A
 removed device would stay removed, even if the other gateway hears of it later.
-
-<Source files={["crates/mehd/src/gateway"]} />
