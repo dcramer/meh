@@ -5,12 +5,36 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const FILE: &str = "arriving";
+const SENT: &str = "sent-";
+
+#[derive(Debug, PartialEq)]
+pub struct SentFile(PathBuf);
+
+impl SentFile {
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for SentFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+pub fn clear(folder: &Path) {
+    let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    for file in files {
+        if file.file_name().to_string_lossy().starts_with(SENT) {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
+}
 
 pub struct Arriving {
     build: Build,
     file: std::fs::File,
-    path: PathBuf,
+    sent: SentFile,
     at: u64,
     hash: Sha256,
 }
@@ -18,34 +42,37 @@ pub struct Arriving {
 impl Arriving {
     pub fn start(folder: &Path, build: Build) -> io::Result<Self> {
         std::fs::create_dir_all(folder)?;
-        let path = folder.join(FILE);
+        let path = folder.join(format!("{SENT}{:x}", rand::random::<u64>()));
         Ok(Self {
             build,
-            file: std::fs::File::create(&path)?,
-            path,
+            file: std::fs::File::create_new(&path)?,
+            sent: SentFile(path),
             at: 0,
             hash: Sha256::new(),
         })
     }
 
+    pub fn is_next(&self, at: u64, bytes: &[u8]) -> bool {
+        let end = at.checked_add(bytes.len() as u64);
+        at == self.at && !bytes.is_empty() && end.is_some_and(|end| end <= self.build.size)
+    }
+
     pub fn take(&mut self, at: u64, bytes: &[u8]) -> Result<bool, String> {
-        let end = at + bytes.len() as u64;
-        if at != self.at || end > self.build.size || bytes.is_empty() {
+        if !self.is_next(at, bytes) {
             return Err("a part of it got lost. Send it again".to_owned());
         }
         self.file.write_all(bytes).map_err(|e| e.to_string())?;
         self.hash.update(bytes);
-        self.at = end;
-        Ok(end == self.build.size)
+        self.at += bytes.len() as u64;
+        Ok(self.at == self.build.size)
     }
 
-    pub fn finish(self) -> Result<(Build, PathBuf), String> {
+    pub fn finish(self) -> Result<(Build, SentFile), String> {
         self.file.sync_all().map_err(|e| e.to_string())?;
         if hex(self.hash) != self.build.sum {
-            let _ = std::fs::remove_file(&self.path);
             return Err("it was damaged on the way. Send it again".to_owned());
         }
-        Ok((self.build, self.path))
+        Ok((self.build, self.sent))
     }
 }
 
@@ -78,13 +105,16 @@ mod tests {
         assert!(arriving.take(6, b"mehd!").is_err(), "that's too much");
         assert!(arriving.take(6, b"").is_err());
         assert_eq!(arriving.take(6, b"mehd"), Ok(true));
-        let (_, path) = arriving.finish().unwrap();
-        assert_eq!(std::fs::read(path).unwrap(), b"a new mehd");
+        let (_, sent) = arriving.finish().unwrap();
+        assert_eq!(std::fs::read(sent.path()).unwrap(), b"a new mehd");
 
         let mut other = Arriving::start(&folder, build(&sum, 10)).unwrap();
         assert_eq!(other.take(0, b"an old one"), Ok(true));
         assert!(other.finish().is_err());
-        assert!(!folder.join("arriving").exists());
+        let left = || std::fs::read_dir(&folder).unwrap().count();
+        assert_eq!(left(), 2, "the damaged one is gone");
+        clear(&folder);
+        assert_eq!(left(), 1, "only the original is left");
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

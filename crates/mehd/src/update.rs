@@ -1,5 +1,5 @@
 use crate::{
-    arriving::{self, Arriving},
+    arriving::{self, Arriving, SentFile},
     desk::{Desk, Home},
     now_ms,
     trial::{self, Trial},
@@ -21,7 +21,6 @@ use tokio::{sync::watch, time::Instant};
 
 const QUIET: Duration = Duration::from_secs(5);
 const PATIENCE: Duration = Duration::from_secs(24 * 60 * 60);
-const SENT: &str = "sent";
 
 #[derive(Debug, thiserror::Error)]
 pub enum UpdateError {
@@ -50,7 +49,7 @@ pub fn file_name() -> String {
 #[derive(Clone, Debug, PartialEq)]
 struct Wanted {
     version: Version,
-    sent: Option<PathBuf>,
+    sent: Option<Arc<SentFile>>,
 }
 
 impl Wanted {
@@ -78,9 +77,9 @@ pub struct Updates {
 }
 
 pub struct Ready {
-    pub program: PathBuf,
+    program: PathBuf,
     pub version: Version,
-    was_sent: bool,
+    sent: Option<Arc<SentFile>>,
 }
 
 impl Default for Updates {
@@ -110,9 +109,7 @@ impl Updates {
         if let Some(kept) = updates.notices.as_ref().and_then(Notices::kept) {
             updates.heed(kept);
         }
-        for left_over in [arriving::FILE, SENT] {
-            let _ = std::fs::remove_file(home.0.join("updates").join(left_over));
-        }
+        arriving::clear(&home.0.join("updates"));
         updates
     }
 
@@ -139,8 +136,8 @@ impl Updates {
             let proof = build.proof.as_ref().ok_or(Unfit::Unsigned).map_err(say)?;
             let notice = notices.take(&proof.notice).map_err(|e| e.to_string())?;
             let offered = notice.version;
-            self.heed(notice);
             let is_withdrawn = self.version().is_some_and(|wanted| wanted != offered);
+            self.heed(notice);
             if is_withdrawn && *self.decides.borrow() {
                 self.offer(offered);
             }
@@ -157,23 +154,34 @@ impl Updates {
         let whole = {
             let mut held = self.arriving.lock().unwrap();
             let mut arriving = held.take().ok_or("nothing is being sent. Send it again")?;
+            if !arriving.is_next(at, bytes) {
+                *held = Some(arriving);
+                return Err("something else is being sent there too. Send it again".to_owned());
+            }
             if !arriving.take(at, bytes)? {
                 *held = Some(arriving);
                 return Ok(false);
             }
             arriving.finish()?
         };
-        let (build, path) = whole;
+        let (build, file) = whole;
         let version = build
             .version()
             .ok_or("it doesn't say which version it is")?;
-        let program = path.with_file_name(SENT);
-        starts(&path, version).await.map_err(|e| e.to_string())?;
-        std::fs::rename(&path, &program).map_err(|error| error.to_string())?;
+        let started = starts(file.path(), version).await;
+        started.map_err(|error| error.to_string())?;
+        if self.is_withdrawn(version) {
+            return Err(format!("{} was withdrawn", version.name()));
+        }
         tracing::info!("{version} was sent here");
-        let sent = Some(program);
+        let sent = Some(Arc::new(file));
         self.wanted.send_replace(Some(Wanted { version, sent }));
         Ok(true)
+    }
+
+    fn is_withdrawn(&self, version: Version) -> bool {
+        let notice = self.notice.borrow();
+        self.keys.is_some() && notice.as_ref().is_some_and(|it| it.version < version)
     }
 
     fn heed(&self, notice: Notice) {
@@ -182,6 +190,11 @@ impl Updates {
             let is_new = now.as_ref() != Some(&notice);
             *now = Some(notice);
             is_new
+        });
+        self.wanted.send_if_modified(|wanted| {
+            let gone =
+                |wanted: &mut Wanted| wanted.sent.is_some() && self.is_withdrawn(wanted.version);
+            wanted.take_if(gone).is_some()
         });
     }
 
@@ -321,7 +334,7 @@ impl Updates {
                 }
             }
             let program = match &sent {
-                Some(program) => Ok(program.clone()),
+                Some(sent) => Ok(sent.path().to_owned()),
                 None => self.get(version, home).await,
             };
             match program {
@@ -336,7 +349,7 @@ impl Updates {
                     say(Some(by_ms), None);
                     tracing::info!("{version} is ready, and starts once nothing is running");
                     tokio::select! {
-                        () = self.quiet(desk, end) => return Ready { program, version, was_sent: sent.is_some() },
+                        () = self.quiet(desk, end) => return Ready { program, version, sent },
                         _ = wanted.changed() => {}
                     }
                 }
@@ -417,7 +430,7 @@ fn says_it_is(said: &str, version: Version) -> bool {
 }
 
 pub fn become_new(ready: &Ready, home: &Home, own: &Path) -> io::Error {
-    let replaced = trial::begin(home, own, ready.version, ready.was_sent)
+    let replaced = trial::begin(home, own, ready.version, ready.sent.is_some())
         .and_then(|()| trial::replace(&ready.program, own))
         .and_then(|()| std::fs::remove_file(&ready.program));
     if let Err(error) = replaced {
@@ -551,9 +564,45 @@ mod tests {
         updates.take_build(&home, lies).unwrap();
         let said = updates.take_part(0, &bytes).await.unwrap_err();
         assert!(said.contains("doesn't start"), "{said}");
-        let waiting = std::fs::read(home.0.join("updates").join(SENT)).unwrap();
+        let wanted = updates.wanted.borrow().clone().unwrap();
+        let waiting = std::fs::read(wanted.sent.unwrap().path()).unwrap();
         assert_eq!(waiting, bytes, "the good one is still there");
         assert_eq!(updates.version(), Some(version("99.0.0-dev.7")));
+        std::fs::remove_dir_all(home.0).unwrap();
+    }
+
+    #[tokio::test]
+    async fn one_build_never_ends_up_in_anothers_file() {
+        let (home, updates) = (new_home(), Updates::default());
+        updates.running.send_replace(Some(Running {
+            file: file_name(),
+            sum: "own".into(),
+            takes_any: true,
+        }));
+        let [slow, other] = ["sleep 0.3", "exit 1"].map(|does| {
+            let program = home.0.join("new");
+            let script = format!("#!/bin/sh\n{does}\necho mehd 99.0.0-dev.7\n");
+            std::fs::write(&program, &script).unwrap();
+            (sent(&program, "99.0.0-dev.7"), script.into_bytes())
+        });
+        updates.take_build(&home, slow.0).unwrap();
+        let (finished, begun) = tokio::join!(updates.take_part(0, &slow.1), async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            updates.take_build(&home, other.0.clone())?;
+            updates.take_part(0, &other.1[..9]).await
+        });
+        assert_eq!((finished, begun), (Ok(true), Ok(false)));
+        let wanted = updates.wanted.borrow().clone().unwrap();
+        let path = wanted.sent.as_ref().unwrap().path().to_owned();
+        assert_eq!(std::fs::read(&path).unwrap(), slow.1);
+
+        assert!(updates.take_part(5, &slow.1[5..]).await.is_err());
+        let ended = updates.take_part(9, &other.1[9..]).await.unwrap_err();
+        assert!(ended.contains("doesn't start"), "it went on: {ended}");
+        updates.wanted.send_replace(None);
+        assert!(path.exists(), "it's about to start");
+        drop(wanted);
+        assert!(!path.exists(), "nothing needs it");
         std::fs::remove_dir_all(home.0).unwrap();
     }
 
@@ -635,6 +684,28 @@ mod tests {
         assert_eq!(updates.version(), Some(version("98.0.0")));
         let replayed = updates.take_build(&home, good).unwrap_err();
         assert!(replayed.contains("98.0.0 is on offer"), "{replayed}");
+
+        let worker = Updates {
+            notices: Some(Notices::checked_with(keys, &home.0)),
+            keys: Some(keys),
+            ..Updates::default()
+        };
+        worker
+            .running
+            .send_replace(updates.running.borrow().clone());
+        let again = proven(&ours, ours.notice(3, "99.0.0"));
+        worker.take_build(&home, again.clone()).unwrap();
+        assert_eq!(worker.take_part(0, &bytes).await, Ok(true));
+        worker.take_notice(&ours.notice(4, "99.1.0")).unwrap();
+        assert_eq!(worker.version(), Some(version("99.0.0")), "it still works");
+        worker.take_notice(&ours.notice(5, "98.0.0")).unwrap();
+        assert_eq!(worker.version(), None, "it was waiting to start");
+        worker.take_notice(&ours.notice(6, "99.0.0")).unwrap();
+        let again = proven(&ours, ours.notice(7, "99.0.0"));
+        worker.take_build(&home, again).unwrap();
+        worker.take_notice(&ours.notice(8, "98.0.0")).unwrap();
+        let said = worker.take_part(0, &bytes).await.unwrap_err();
+        assert!(said.contains("withdrawn"), "{said}");
         std::fs::remove_dir_all(home.0).unwrap();
     }
 
