@@ -26,8 +26,7 @@ if [ "$size" != 0 ]; then
 fi
 exec < /dev/null
 
-path=$("${SHELL:-/bin/sh}" -lic 'printf "\nmeh-path:%s\n" "$PATH"' 2> /dev/null | sed -n 's/^meh-path://p' | tail -n 1)
-[ -z "$path" ] || PATH=$path
+own_path "${SHELL:-/bin/sh}"
 export PATH
 command -v git > /dev/null || ended 1 "it needs git. Install that there, then try again"
 if [ ! -x "$own" ]; then
@@ -44,23 +43,29 @@ attempt() {
   case $status-$said in
     0-*) ;;
     *"couldn't start mehd"*)
-      said=$("$meh" start 2>&1)
-      status=$?
+      if said=$("$meh" start 2>&1); then status=0; else status=1; fi
       ;;
-    *) return ;;
+  esac
+}
+
+be_gateway() {
+  set -- setup gateway "$@"
+  attempt "$@"
+  [ "$status" != 0 ] || case $said in
+    *https://*) ;;
+    *) attempt "$@" ;;
   esac
 }
 
 case $what in
-  code) attempt setup code ;;
+  code)
+    attempt setup code
+    [ "$status" = 0 ] || be_gateway
+    ;;
   gateway)
-    set -- setup gateway --code "$code"
+    set -- --code "$code"
     [ -z "$more" ] || set -- "$@" --leave
-    attempt "$@"
-    [ "$status" != 0 ] || case $said in
-      *https://*) ;;
-      *) attempt "$@" ;;
-    esac
+    be_gateway "$@"
     ;;
   join)
     for address in $more; do

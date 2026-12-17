@@ -18,7 +18,7 @@ use tokio::{
     task::JoinSet,
 };
 
-const SCRIPT: &str = include_str!("ssh.sh");
+const SCRIPT: &str = concat!(include_str!("path.sh"), include_str!("ssh.sh"));
 const ASKS: &str = "MEH_SSH_ASKS";
 const UNREACHABLE: &str = "4";
 const LAST_WORDS: Duration = Duration::from_secs(3);
@@ -344,7 +344,7 @@ fn read_end(status: &str, said: &str, goal: &Goal, there: &There) -> Result<Reac
                 }),
             })
         }
-        (UNREACHABLE, Goal::Join { .. }) => Err(SshError::CantReach),
+        (UNREACHABLE, Goal::Join { .. }) if there.role != "gateway" => Err(SshError::CantReach),
         _ => Err(SshError::Said(complaint(said))),
     }
 }
@@ -366,7 +366,9 @@ fn addresses(link: &str, reached_at: Option<&str>) -> Vec<String> {
 }
 
 fn complaint(said: &str) -> String {
-    let line = said.lines().map(str::trim).find(|line| !line.is_empty());
+    let mut lines = said.lines().map(str::trim);
+    let error = lines.clone().find(|line| line.starts_with("error: "));
+    let line = error.or_else(|| lines.find(|line| !line.is_empty()));
     let line = line.unwrap_or("it stopped without saying why");
     let line = line
         .strip_prefix("error: ")
@@ -542,14 +544,25 @@ exec env -i PATH="$PATH" HOME="$here/there" SHELL=/bin/sh SSH_CONNECTION="10.0.0
     const PRETEND_MEHD: &str = r#"#!/bin/sh
 [ "$1" != --version ] || { echo "mehd VERSION"; exit; }
 echo "$*" >> "$HOME/asked"
+echo "$PATH" > "$HOME/path"
 case "$*" in
   *unreachable*) echo "error: can't reach it" >&2; exit 4 ;;
   *taken*) printf "error: it belongs to atlas\n  Try: meh setup reset\n" >&2; exit 1 ;;
   "setup gateway --code"*)
     [ -e "$HOME/started" ] || { echo "error: couldn't start mehd: timed out" >&2; exit 1; }
     echo "  https://192.168.1.24:7433" ;;
-  "setup code") echo "https://192.168.1.24:7433/#ABC234" ;;
-  start) touch "$HOME/started" ;;
+  "setup gateway")
+    touch "$HOME/started"
+    echo "meh: installed as a service for you"
+    [ ! -e "$HOME/busy" ] || { printf "error: port 7433 is taken\n  Try: meh logs\n" >&2; exit 1; }
+    echo "  https://192.168.1.24:7433/#DEF567" ;;
+  "setup code")
+    [ ! -e "$HOME/stopped" ] || { echo "error: mehd isn't running on this device" >&2; exit 4; }
+    echo "https://192.168.1.24:7433/#ABC234" ;;
+  *stuck*) echo "error: couldn't start mehd: timed out" >&2; exit 1 ;;
+  start)
+    [ ! -e "$HOME/stopped" ] || { echo "error: mehd isn't running on this device" >&2; exit 4; }
+    touch "$HOME/started" ;;
 esac
 "#;
 
@@ -693,6 +706,52 @@ esac
         let said = "it belongs to atlas. Try there: meh setup reset";
         assert_eq!(refused.unwrap_err(), SshError::Said(said.into()));
         assert!(place.read(".local/bin/mehd").contains("dev.1"));
+    }
+
+    #[tokio::test]
+    async fn a_gateway_that_stopped_is_started_and_its_own_words_are_passed_on() {
+        let place = Place::new();
+        place.mehd("there/.local/bin/mehd", "0.1.0-dev.1");
+        place.has_role("gateway");
+        place.program("there/stopped", "");
+        let reached = place.set_up(join(&["atlas:7433"]), &[]).await.unwrap();
+        let Reached::Gateway { code, .. } = reached else {
+            panic!("it's a gateway");
+        };
+        assert_eq!(code.unwrap().reveal(), "DEF567");
+        assert_eq!(place.read("asked"), "setup code\nsetup gateway\n");
+
+        place.program("there/busy", "");
+        let busy = place.set_up(join(&["atlas:7433"]), &[]).await;
+        let said = "port 7433 is taken. Try there: meh logs";
+        assert_eq!(busy.unwrap_err(), SshError::Said(said.into()));
+    }
+
+    #[tokio::test]
+    async fn only_a_gateway_that_didnt_answer_counts_as_out_of_reach() {
+        let place = Place::new();
+        place.mehd("there/.local/bin/mehd", "0.1.0-dev.1");
+        place.program("there/stopped", "");
+        let joined = place.set_up(join(&["stuck:1", "atlas:7433"]), &[]).await;
+        let said = "mehd isn't running on that device";
+        assert_eq!(joined.unwrap_err(), SshError::Said(said.into()));
+        assert_eq!(
+            place.read("asked"),
+            "setup join stuck:1 --code K7Q4M2\nstart\n",
+            "it joined, so it doesn't join again"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_profile_that_leaves_something_running_doesnt_hold_it_up() {
+        let place = Place::new();
+        place.mehd("there/.local/bin/mehd", "0.1.0-dev.1");
+        let profile = "sleep 60 &\necho hello\nPATH=/own/tools:$PATH\n";
+        std::fs::write(place.0.join("there/.profile"), profile).unwrap();
+        let joining = place.set_up(join(&["atlas:7433"]), &[]);
+        let joined = tokio::time::timeout(Duration::from_secs(20), joining).await;
+        assert!(matches!(joined, Ok(Ok(Reached::Joined))));
+        assert!(place.read("path").starts_with("/own/tools:"));
     }
 
     #[tokio::test]

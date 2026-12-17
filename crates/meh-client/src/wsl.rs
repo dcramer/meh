@@ -21,7 +21,7 @@ impl InWsl {
     }
 }
 
-const SCRIPT: &str = include_str!("wsl.sh");
+const SCRIPT: &str = concat!(include_str!("path.sh"), include_str!("wsl.sh"));
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct System {

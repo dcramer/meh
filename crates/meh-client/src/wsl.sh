@@ -49,9 +49,7 @@ run() {
     place) place "$more"; return ;;
   esac
   shell=${SHELL:-$(getent passwd "$(id -u)" | cut -d : -f 7)}
-  path=$(timeout 10 "$shell" -lic 'printf "\nmeh-path:%s\n" "$PATH"' 2> /dev/null |
-    sed -n 's/^meh-path://p' | tail -n 1)
-  [ -z "$path" ] || PATH=$path
+  own_path "$shell"
   meh=${mehd%/*}/meh
   [ ! -x "$mehd" ] || [ -e "$meh" ] || ln -s "${mehd##*/}" "$meh"
 
