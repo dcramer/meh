@@ -824,10 +824,10 @@ impl Shell {
     ) -> Vec<AnyElement> {
         let now = adding.harness;
         let agents = Harness::ALL.map(|harness| {
-            segment(words::tile(harness), harness.name(), now == harness, cx)
+            segment(harness.name(), harness.name(), now == harness, cx)
                 .flex_row_reverse()
                 .gap(px(8.))
-                .child(ui::tile(harness, &look(cx)))
+                .child(ui::agent(harness, &look(cx)))
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     if let Some(adding) = shell.adding() {
                         adding.harness = harness;

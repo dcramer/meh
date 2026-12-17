@@ -1,6 +1,7 @@
 use crate::{
     about::CHANGELOG,
     groups::Grouped,
+    logos,
     look::look,
     names::Named as _,
     over::{Line, then},
@@ -160,7 +161,7 @@ impl Shell {
         } else if needs_github {
             row.lead(needs_you(cx))
         } else {
-            row.icon("server", cx)
+            row.icon(logos::device(hub, id), cx)
         };
         let running = Some(self.running_on(id, cx)).filter(|n| info.online && *n > 0);
         let state = match update.is_proving {
@@ -194,11 +195,11 @@ impl Shell {
         let hub = self.hub.read(cx);
         let device = hub.index.state.devices.get(&id)?;
         let (name, is_own) = (device.name.clone(), id == hub.device);
-        let (icon, what) = match device.kind {
-            DeviceKind::Phone => ("smartphone", ""),
-            DeviceKind::Script => ("terminal", "Script"),
-            _ => ("laptop", ""),
+        let what = match device.kind {
+            DeviceKind::Script => "Script",
+            _ => "",
         };
+        let icon = logos::device(hub, id);
         let info = hub.index.apps.get(&id).cloned();
         let release = match (is_own, &info) {
             (true, _) => release::VERSION.to_owned(),

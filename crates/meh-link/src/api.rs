@@ -126,6 +126,7 @@ pub struct AppInfo {
     pub online: bool,
     pub seen_ms: u64,
     pub release: String,
+    pub system: String,
 }
 
 pub type Threads = BTreeMap<ThreadId, Listed>;

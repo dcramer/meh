@@ -396,6 +396,7 @@ mod tests {
             online,
             seen_ms: NOW - ago,
             release: "0.4.3".into(),
+            ..AppInfo::default()
         };
         assert_eq!(seen(&app(true, 90_000_000), NOW), "Connected");
         assert_eq!(seen(&app(false, 5 * 60_000), NOW), "Seen 5 minutes ago");

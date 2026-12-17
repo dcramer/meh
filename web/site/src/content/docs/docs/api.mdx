@@ -103,7 +103,7 @@ everything you had. After it:
 | `thread` | `thread`, `listed`: a thread is new or changed |
 | `thread_gone` | `thread` |
 | `worker` | `worker`, `info`: a device came, went, or changed |
-| `app` | `app`, `info`: an app or script connected or left. `info` has `online`, `seen_ms` and `release` |
+| `app` | `app`, `info`: an app or script connected or left. `info` has `online`, `seen_ms`, `release` and `system`, which is what it sent as `meh-system` when it asked for the news: `macos`, `linux` or `windows` |
 | `quota` | `profile`, `readings` |
 | `alert` | `thread`, `why`, `text`: worth a notification. Only one app gets it |
 | `moved` | `to`: another device is the gateway now. It's the last news from this one |

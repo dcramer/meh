@@ -518,7 +518,7 @@ impl Shell {
                     .gap(px(8.))
                     .flex_row_reverse()
                     .justify_start()
-                    .child(ui::tile(harness, &look))
+                    .child(ui::agent(harness, &look))
                     .into_any_element(),
                 None => heading.into_any_element(),
             };
@@ -540,7 +540,7 @@ impl Shell {
             })
             .or_else(|| {
                 line.harness
-                    .map(|harness| ui::tile(harness, &look).into_any_element())
+                    .map(|harness| ui::agent(harness, &look).into_any_element())
             })
             .or_else(|| line.mark.map(|mark| ui::mark(mark, ("mark", at), &look)));
         let lead = lead.map(|lead| {

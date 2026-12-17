@@ -17,6 +17,7 @@ mod hub;
 mod jump;
 mod large;
 mod licenses;
+mod logos;
 mod look;
 mod motion;
 mod names;
@@ -219,7 +220,7 @@ fn main() {
     }
     let telemetry = meh_telemetry::start("meh-app");
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::AllAssets)
+        .with_assets(logos::Assets)
         .run(|cx| {
             if let Err(error) = start(cx) {
                 tracing::error!("exception.message" = format!("{error:#}"), "couldn't start");

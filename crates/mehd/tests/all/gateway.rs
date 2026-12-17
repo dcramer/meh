@@ -504,6 +504,7 @@ async fn an_app_is_known_by_its_version_and_when_it_was_last_open() {
     let is_open = |index: &Index| index.apps.get(&id).is_some_and(|app| app.online);
     until(&mut news, &mut index, is_open).await;
     assert_eq!(index.apps[&id].release, meh_link::release::VERSION);
+    assert_eq!(index.apps[&id].system, std::env::consts::OS);
     let opened = index.apps[&id].seen_ms;
 
     let again = laptop.stream::<News>("/v1/news").await.unwrap();

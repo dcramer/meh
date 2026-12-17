@@ -112,7 +112,7 @@ pub enum Fit {
     Full,
     ShortModel,
     IconForPlace,
-    TileForProfile,
+    LogoForProfile,
     One,
 }
 
@@ -122,7 +122,7 @@ impl Fit {
             Self::Full,
             Self::ShortModel,
             Self::IconForPlace,
-            Self::TileForProfile,
+            Self::LogoForProfile,
         ]
         .into_iter()
         .find(|fit| width(*fit) <= room)
@@ -798,7 +798,7 @@ mod tests {
             Fit::Full => 400.0,
             Fit::ShortModel => 350.0,
             Fit::IconForPlace => 280.0,
-            Fit::TileForProfile => 200.0,
+            Fit::LogoForProfile => 200.0,
             Fit::One => 90.0,
         };
         let fits = [500.0, 399.0, 300.0, 200.0, 120.0, 10.0].map(|room| Fit::into(room, width));
@@ -808,7 +808,7 @@ mod tests {
                 Fit::Full,
                 Fit::ShortModel,
                 Fit::IconForPlace,
-                Fit::TileForProfile,
+                Fit::LogoForProfile,
                 Fit::One,
                 Fit::One
             ]

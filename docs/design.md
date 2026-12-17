@@ -436,7 +436,8 @@ New thread
 No dialog: an empty thread with the cursor in the composer. Where it runs, the profile and the
 model are already picked; where and profile can change until the first message is sent, and
 every picker ends with an "Add…" row. Each project allows only some profiles, so the list stays
-short even with many accounts. The CC and CX tiles stand in for the agents' real icons.
+short even with many accounts. Each agent has its own logo, in one color like every other icon,
+so only a thread's state brings color.
 
 ### Where a thread runs
 
@@ -719,8 +720,8 @@ matters in code, paths and branch names.
 - Code · auth/refresh.rs B8 Il1 · 13 mono, 12 in diffs and output
 - Small · Ctrl+N · 12
 
-These five sizes are all there is. The wordmark and the letters on an agent's tile are
-drawn to fit, and aren't text to read.
+These five sizes are all there is. The wordmark is drawn to fit, and isn't text to
+read.
 
 ### Color
 

@@ -1,4 +1,5 @@
 use crate::{
+    logos,
     look::{Look, look},
     names::Named as _,
     over::{Kind, Line},
@@ -12,7 +13,10 @@ use meh_client::{
     limits,
     words::{self, Room},
 };
-use meh_link::api::{UsageReport, WorkerCommand};
+use meh_link::{
+    api::{UsageReport, WorkerCommand},
+    shared::Where,
+};
 use meh_proto::{id::ProfileId, profile::Harness};
 
 const GAP: f32 = 4.;
@@ -23,7 +27,7 @@ const GETTING_READY: &str = "Getting your agents ready";
 enum Lead {
     None,
     Icon(&'static str),
-    Tile(Harness),
+    Agent(Harness),
 }
 
 struct Chip {
@@ -65,7 +69,7 @@ impl Chip {
         match self.lead {
             Lead::None => {}
             Lead::Icon(_) => parts.push(13.),
-            Lead::Tile(_) => parts.push(17.),
+            Lead::Agent(_) => parts.push(f32::from(ui::AGENT)),
         }
         if !self.words.is_empty() {
             parts.push(text_width(&self.words, window));
@@ -133,7 +137,7 @@ impl Shell {
         let model = said(words::choice);
 
         if fit == Fit::One {
-            let lead = profile.map_or(Lead::None, |(_, profile)| Lead::Tile(profile.harness));
+            let lead = profile.map_or(Lead::None, |(_, profile)| Lead::Agent(profile.harness));
             let short = said(words::model_only);
             let words = short.unwrap_or_else(|| {
                 if self.is_getting_agents_ready(cx) {
@@ -168,7 +172,13 @@ impl Shell {
             _ => None,
         };
         if let Some(name) = place {
-            let mut chip = Chip::new("where", Lead::Icon("monitor"), name);
+            let device = match &self.composer.start.on {
+                _ if started => self.worker(cx),
+                Some(Where::Computer { id }) => Some(*id),
+                _ => None,
+            };
+            let icon = device.map_or("monitor", |id| logos::device(hub, id));
+            let mut chip = Chip::new("where", Lead::Icon(icon), name);
             if started || self.composer.start.on.is_some() {
                 chip.name = format!("Runs on {}", chip.words);
             }
@@ -184,13 +194,13 @@ impl Shell {
         match profile {
             Some(_) if started && limit.meter.is_none() => {}
             Some((_, profile)) => {
-                let tile = Lead::Tile(profile.harness);
-                let mut chip = Chip::new("profile", tile, profile.name.clone());
+                let lead = Lead::Agent(profile.harness);
+                let mut chip = Chip::new("profile", lead, profile.name.clone());
                 chip.limit = limit;
                 if let Some(words) = &chip.limit.words {
                     chip.name = format!("{}, {words}", chip.words);
                 }
-                if shorter(Fit::TileForProfile) {
+                if shorter(Fit::LogoForProfile) {
                     chip.words.clear();
                     chip.limit.words = None;
                 }
@@ -258,7 +268,7 @@ impl Shell {
                     .text_color(look.quiet)
                     .into_any_element(),
             ),
-            Lead::Tile(harness) => Some(ui::tile(harness, &look).into_any_element()),
+            Lead::Agent(harness) => Some(ui::agent(harness, &look).into_any_element()),
         };
         let shortened = chip.name != chip.words;
         let tip = ui::tip(chip.name.clone(), &self.holes);
@@ -360,7 +370,7 @@ impl Shell {
                 };
                 let (icon, harness) = match chip.lead {
                     Lead::Icon(name) => (Some(name), None),
-                    Lead::Tile(harness) => (None, Some(harness)),
+                    Lead::Agent(harness) => (None, Some(harness)),
                     Lead::None => (Some("cpu"), None),
                 };
                 let line = Line {
@@ -451,7 +461,7 @@ impl Shell {
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(ui::tile(profile.harness, &look))
+                        .child(ui::agent(profile.harness, &look))
                         .child(
                             div()
                                 .flex_none()

@@ -10,7 +10,10 @@ use crate::{
     tls,
 };
 use meh_proto::id::DeviceId;
-use reqwest::{Method, Response, StatusCode};
+use reqwest::{
+    Method, Response, StatusCode,
+    header::{HeaderName, HeaderValue},
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     sync::Arc,
@@ -95,6 +98,7 @@ pub enum ClientError {
 type Result<T> = std::result::Result<T, ClientError>;
 
 pub const USER_AGENT: &str = "meh/";
+pub const SYSTEM: &str = "meh-system";
 const CONNECT: Duration = Duration::from_secs(5);
 const SILENCE: Duration = Duration::from_secs(40);
 
@@ -110,9 +114,15 @@ pub async fn can_reach(addresses: &[String]) -> bool {
 }
 
 fn http(tls: rustls::ClientConfig) -> Result<reqwest::Client> {
+    let system = HeaderValue::from_static(std::env::consts::OS);
     reqwest::Client::builder()
         .tls_backend_preconfigured(tls)
         .user_agent(format!("{USER_AGENT}{}", Version::own()))
+        .default_headers(
+            [(HeaderName::from_static(SYSTEM), system)]
+                .into_iter()
+                .collect(),
+        )
         .https_only(true)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())

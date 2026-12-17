@@ -16,6 +16,7 @@
   {"name":"@fontsource/geist-mono","version":"5.3.1","license":"OFL-1.1","kind":"npm","installed_by_meh":false,"texts":["1c639074d9"]},
   {"name":"@fontsource/geist-sans","version":"5.3.1","license":"OFL-1.1","kind":"npm","installed_by_meh":false,"texts":["934b987e21"]},
   {"name":"@hono/node-server","version":"2.1.12","license":"MIT","kind":"npm","installed_by_meh":true,"texts":["35d16fc259"]},
+  {"name":"@lobehub/icons-static-svg","version":"1.107.0","license":"MIT","kind":"npm","installed_by_meh":false,"standard_text":true,"by":"LobeHub","texts":["07c7993a08"]},
   {"name":"@modelcontextprotocol/sdk","version":"1.32.2","license":"MIT","kind":"npm","installed_by_meh":true,"texts":["8694aa57be"]},
   {"name":"@openai/codex","version":"0.177.4","license":"Apache-2.0","kind":"npm","installed_by_meh":true,"standard_text":true,"texts":["c274f80372"]},
   {"name":"@openai/codex-darwin-arm64","version":"0.177.4-darwin-arm64","license":"Apache-2.0","kind":"npm","installed_by_meh":true,"standard_text":true,"texts":["c274f80372"]},

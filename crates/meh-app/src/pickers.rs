@@ -1,4 +1,5 @@
 use crate::{
+    logos,
     look::look,
     over::{Kind, Line, then},
     shell::{At, Shell},
@@ -56,7 +57,7 @@ impl Shell {
             let icon = match on {
                 Where::Anywhere => "globe",
                 Where::Tag { .. } => "tag",
-                Where::Computer { .. } => "server",
+                Where::Computer { id } => logos::device(hub, id),
             };
             let base = Line {
                 icon: Some(icon),

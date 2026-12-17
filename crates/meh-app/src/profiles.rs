@@ -1,5 +1,6 @@
 use crate::{
     groups::Grouped,
+    logos,
     look::look,
     names::Named as _,
     over::{Line, then},
@@ -20,11 +21,8 @@ use meh_proto::{
     profile::{Account, Harness},
 };
 
-fn big_tile(harness: Harness, cx: &App) -> Div {
-    ui::tile(harness, &look(cx))
-        .size(px(32.))
-        .rounded(px(6.))
-        .text_size(px(13.))
+fn big_logo(harness: Harness, cx: &App) -> Svg {
+    ui::agent(harness, &look(cx)).size(px(28.))
 }
 
 impl Shell {
@@ -95,7 +93,7 @@ impl Shell {
             .flex_wrap()
             .items_center()
             .gap(px(12.))
-            .child(big_tile(profile.harness, cx))
+            .child(big_logo(profile.harness, cx))
             .child(
                 div()
                     .flex_1()
@@ -158,7 +156,7 @@ impl Shell {
             }));
         let who = words::account(profile.harness, &profile.account);
         let mut head = Head::new(profile.name.clone())
-            .lead(big_tile(profile.harness, cx))
+            .lead(big_logo(profile.harness, cx))
             .about(ui::quiet(who, cx).text_size(px(13.)));
         if let Some(sign_in) = sign_in {
             head = head.action(sign_in);
@@ -218,7 +216,8 @@ impl Shell {
         let rows = workers.into_iter().enumerate();
         let rows: Vec<_> = rows
             .map(|(at, (worker, is_online, is_in))| {
-                let name = self.hub.read(cx).device_name(worker);
+                let hub = self.hub.read(cx);
+                let (name, icon) = (hub.device_name(worker), logos::device(hub, worker));
                 let sign_in = (is_online && !is_in).then(|| {
                     ui::button(("sign-in-on", at), "Sign in", Weight::Plain, cx)
                         .aria_label(format!("Sign in on {name}"))
@@ -227,7 +226,7 @@ impl Shell {
                         }))
                 });
                 Row::new(name)
-                    .icon("server", cx)
+                    .icon(icon, cx)
                     .faint(!is_online)
                     .state(if is_online { "" } else { "Offline" }, cx)
                     .show_some(sign_in)

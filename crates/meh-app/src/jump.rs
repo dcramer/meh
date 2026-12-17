@@ -1,4 +1,5 @@
 use crate::{
+    logos,
     over::Line,
     shell::{At, Shell},
 };
@@ -7,7 +8,8 @@ use meh_client::sidebar::{self, Place};
 
 impl Shell {
     pub fn jump_lines(&self, typed: &str, cx: &App) -> Vec<Line> {
-        let index = &self.hub.read(cx).index;
+        let hub = self.hub.read(cx);
+        let index = &hub.index;
         let found = sidebar::jump(index, typed, meh_client::now_ms());
         found
             .into_iter()
@@ -27,7 +29,7 @@ impl Shell {
                     Place::AddProject => Some("folder-plus"),
                     Place::AddComputer => Some("server"),
                     Place::Connector(_) => Some("plug"),
-                    Place::Device(_) => Some("server"),
+                    Place::Device(id) => Some(logos::device(hub, id)),
                     Place::Settings(_) | Place::Profile(_) | Place::ProjectSettings(_) => {
                         Some("settings")
                     }

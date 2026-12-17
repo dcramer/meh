@@ -112,14 +112,6 @@ pub fn agent(harness: Harness) -> &'static str {
     }
 }
 
-pub fn tile(harness: Harness) -> &'static str {
-    match harness {
-        Harness::ClaudeCode => "CC",
-        Harness::Codex => "CX",
-        Harness::Antigravity => "AG",
-    }
-}
-
 pub fn account(harness: Harness, account: &Account) -> String {
     match account {
         Account::Subscription { email, plan } => {

@@ -26,6 +26,16 @@ const NPM_FOLDERS = [
   { folder: 'agents', installedByMeh: true },
 ];
 
+const COPIED_IN = [
+  {
+    name: '@lobehub/icons-static-svg',
+    version: '1.107.0',
+    license: 'MIT',
+    resolved: 'https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz',
+    integrity: 'sha512-eCcev8PGmtOMm67S/bzLHM/XH9XOMbdv5PW8h2gfpT7O81DbD+dz+91+I5P9YPS1HdLXViXFsHZH/jUBBvJNcA==',
+  },
+].map((it) => ({ ...it, kind: 'npm', installed_by_meh: false }));
+
 const withoutColor = { ...process.env, CARGO_TERM_COLOR: 'never' };
 const cargo = (...args) =>
   execFileSync('cargo', args, {
@@ -64,7 +74,7 @@ function npmPackages({ folder, usedOnlyToBuild = [], only, installedByMeh = fals
 }
 
 function everything() {
-  const all = [...cratesInReleases(), ...NPM_FOLDERS.flatMap(npmPackages)];
+  const all = [...cratesInReleases(), ...NPM_FOLDERS.flatMap(npmPackages), ...COPIED_IN];
   const once = new Map(all.map((it) => [`${it.kind} ${it.name} ${it.version}`, it]));
   const order = new Intl.Collator('en', { numeric: true });
   return [...once.values()].sort((a, b) => order.compare(a.name, b.name) || order.compare(a.version, b.version));

@@ -630,15 +630,25 @@ impl Gateway {
             .subscribe()
     }
 
-    fn app_opened(&self, app: DeviceId, release: Option<Version>) -> Option<OpenApp> {
+    fn app_opened(
+        &self,
+        app: DeviceId,
+        release: Option<Version>,
+        system: String,
+    ) -> Option<OpenApp> {
         let mut core = self.core();
         let device = core.index.state.devices.get(&app)?;
         if device.kind == DeviceKind::Computer {
             return None;
         }
         *core.open_apps.entry(app).or_default() += 1;
-        let release = release.map_or_else(String::new, |release| release.to_string());
-        self.set_app(&mut core, app, true, release);
+        let info = AppInfo {
+            online: true,
+            seen_ms: now_ms(),
+            release: release.map_or_else(String::new, |release| release.to_string()),
+            system,
+        };
+        self.set_app(&mut core, app, info);
         Some(OpenApp {
             gateway: self.clone(),
             app,
@@ -656,17 +666,16 @@ impl Gateway {
         }
         core.open_apps.remove(&app);
         if let Some(info) = core.index.apps.get(&app) {
-            let release = info.release.clone();
-            self.set_app(&mut core, app, false, release);
+            let info = AppInfo {
+                online: false,
+                seen_ms: now_ms(),
+                ..info.clone()
+            };
+            self.set_app(&mut core, app, info);
         }
     }
 
-    fn set_app(&self, core: &mut Core, app: DeviceId, online: bool, release: String) {
-        let info = AppInfo {
-            online,
-            seen_ms: now_ms(),
-            release,
-        };
+    fn set_app(&self, core: &mut Core, app: DeviceId, info: AppInfo) {
         if let Err(error) = core.store.put_app(app, &info) {
             tracing::error!("exception.message" = %error, "couldn't save when an app was seen");
         }

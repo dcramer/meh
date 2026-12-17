@@ -20,7 +20,7 @@ use meh_link::{
         StartChatGpt, StartSignIn, StartThread, TakeSecrets, ThreadCommand, WantCode,
         WorkerCommand,
     },
-    client::USER_AGENT,
+    client::{SYSTEM, USER_AGENT},
     pairing::PairError,
     release::Version as Release,
     shared::{Refused, Signed},
@@ -440,6 +440,11 @@ fn release_of(headers: &HeaderMap) -> Option<Release> {
     agent.strip_prefix(USER_AGENT)?.parse().ok()
 }
 
+fn system_of(headers: &HeaderMap) -> String {
+    let system = headers.get(SYSTEM).and_then(|system| system.to_str().ok());
+    system.unwrap_or_default().to_owned()
+}
+
 async fn news(
     State(gateway): State<Gateway>,
     Caller(device): Caller,
@@ -447,7 +452,7 @@ async fn news(
 ) -> Response {
     let (out, received) = mpsc::channel(64);
     let mut session = gateway.session(device);
-    let open = gateway.app_opened(device, release_of(&headers));
+    let open = gateway.app_opened(device, release_of(&headers), system_of(&headers));
     tokio::spawn(async move {
         let _open = open;
         let follow = async {

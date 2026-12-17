@@ -1,4 +1,5 @@
 use crate::{
+    logos,
     look::{Look, MONO, look, mix},
     motion::{self, News},
     names::Named as _,
@@ -136,19 +137,12 @@ pub fn live_mark(
     }
 }
 
-pub fn tile(harness: Harness, look: &Look) -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(17.))
-        .rounded(px(4.))
-        .bg(look.tile)
+pub const AGENT: Pixels = px(15.);
+
+pub fn agent(harness: Harness, look: &Look) -> Svg {
+    icon(logos::agent(harness))
+        .size(AGENT)
         .text_color(look.code)
-        .text_size(px(8.5))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(meh_client::words::tile(harness))
 }
 
 pub trait Ring: StatefulInteractiveElement + Styled + Sized {
