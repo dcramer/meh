@@ -173,7 +173,7 @@ export async function launch(): Promise<{ tab(): Promise<Tab>; close(): Promise<
   const profile = await temporary("meh-chrome-");
   const chrome: ChildProcess = spawn(
     process.env.CHROME ?? "google-chrome",
-    ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile.path}`, "--no-first-run", "--disable-gpu", "--hide-scrollbars", "--disable-background-networking", "--proxy-server=direct://", "about:blank"],
+    ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile.path}`, "--no-first-run", "--password-store=basic", "--disable-gpu", "--hide-scrollbars", "--disable-background-networking", "--proxy-server=direct://", "about:blank"],
     { stdio: ["ignore", "ignore", "pipe"], detached: true, env: { ...process.env, TMPDIR: profile.path } },
   );
   profile.usedBy(chrome);

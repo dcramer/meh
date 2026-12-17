@@ -129,7 +129,7 @@ what you'd type after `meh` on it:
 A mehd built here doesn't update itself. After a change, send it again, or let the app do it. The one
 `./dev run` opens has a mehd of this build for devices of this computer's kind, and **Add device** puts it on
 new ones, through SSH or with a command. For another kind, run the app on a computer like it.
-**Settings > Devices** has **Update from this app** for the devices that run an older build. That
+In **Settings > Devices**, an arrow shows up on each device that runs an older build. Updating that way
 needs no SSH, waits for running turns, and goes back if the new build doesn't work.
 
 ## Releasing
