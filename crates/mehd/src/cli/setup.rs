@@ -272,7 +272,8 @@ fn reset(home: &Home, yes: bool, out: Out) -> Result<()> {
 }
 
 fn uninstall(home: &Home, yes: bool, delete_threads: bool, out: Out) -> Result<()> {
-    if !confirm("Remove meh from this device", yes)? {
+    let role = Config::load(home).map_or_else(|_| Role::Undecided, |config| config.role);
+    if !confirm(&before_uninstalling(&role, now_ms()), yes)? {
         return Ok(());
     }
     let program = service::program()?;
@@ -288,10 +289,21 @@ fn uninstall(home: &Home, yes: bool, delete_threads: bool, out: Out) -> Result<(
         }
     }
     let folder = home.0.display();
-    out.say(format!("meh: removed. Your threads are still in {folder}"));
-    let question = format!(
-        "Also delete every thread, worktree and sign-in in {folder}? Work that isn't pushed is lost"
-    );
+    let (kept, all) = match role {
+        Role::Gateway { .. } => (
+            "Your threads and your gateway's settings",
+            "thread, worktree, sign-in and gateway setting",
+        ),
+        _ => ("Your threads", "thread, worktree and sign-in"),
+    };
+    out.say(format!("meh: removed. {kept} are still in {folder}"));
+    if let Role::Worker { paired, .. } = &role {
+        out.say(format!(
+            "If {} still lists this device, remove it in the app, under Settings, Devices",
+            paired.gateway_name
+        ));
+    }
+    let question = format!("Also delete every {all} in {folder}? Work that isn't pushed is lost");
     let may_ask = !yes;
     let is_deleted = delete_threads || (may_ask && confirm(&question, false)?);
     if is_deleted {
@@ -300,6 +312,23 @@ fn uninstall(home: &Home, yes: bool, delete_threads: bool, out: Out) -> Result<(
     }
     out.data(&json!({"removed": true, "deleted_threads": is_deleted}));
     Ok(())
+}
+
+fn before_uninstalling(role: &Role, now: u64) -> String {
+    let breaks = match role {
+        Role::Gateway { .. } => {
+            "? It's your gateway, so your apps and other devices can't connect without it. To keep them connected, first make another device the gateway, under Settings, Devices in the app".to_owned()
+        }
+        Role::Worker {
+            paired,
+            hosted: Some(hosted),
+        } if now < hosted.until_ms => format!(
+            "? It was your gateway before {}, and still tells your devices where to go. Any that haven't connected since then have to be added again",
+            paired.gateway_name
+        ),
+        _ => String::new(),
+    };
+    format!("Remove meh from this device{breaks}")
 }
 
 pub async fn start(out: Out) -> Result<()> {
@@ -386,7 +415,8 @@ pub async fn owner(home: &Home, method: &'static str, params: Value) -> Result<V
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{adapter::Work, problem::Exit};
+    use crate::{adapter::Work, config::Hosted, problem::Exit};
+    use meh_link::{client::Paired, pairing::Bytes};
     use meh_proto::id::ThreadId;
     use std::sync::{
         Arc,
@@ -423,6 +453,39 @@ mod tests {
             lost("atlas").to_string(),
             "this device belongs to atlas, which doesn't answer\n  Try: meh setup reset, to leave it, and then this again"
         );
+    }
+
+    #[test]
+    fn uninstalling_says_who_it_cuts_off() {
+        let worker = |until_ms: Option<u64>| Role::Worker {
+            paired: Box::new(Paired {
+                device: DeviceId::made_at(1),
+                gateway: DeviceId::made_at(2),
+                gateway_key: DeviceKey::generate().public(),
+                gateway_name: "atlas".into(),
+                addresses: vec![],
+                certificate: Bytes(vec![]),
+            }),
+            hosted: until_ms.map(|until_ms| Hosted {
+                listen: vec![],
+                port: 7433,
+                until_ms,
+            }),
+        };
+        let gateway = Role::Gateway {
+            listen: vec![],
+            port: 7433,
+            from: None,
+            to: None,
+        };
+        let plain = "Remove meh from this device";
+        assert_eq!(before_uninstalling(&Role::Undecided, 5), plain);
+        assert_eq!(before_uninstalling(&worker(None), 5), plain);
+        assert_eq!(before_uninstalling(&worker(Some(5)), 5), plain);
+        let asked = before_uninstalling(&gateway, 5);
+        assert!(asked.contains("It's your gateway"), "{asked}");
+        let asked = before_uninstalling(&worker(Some(6)), 5);
+        assert!(asked.contains("your gateway before atlas"), "{asked}");
     }
 
     struct NoTools;

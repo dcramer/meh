@@ -45,4 +45,16 @@ The keys your gateway lent it are gone with it, because they're only kept in mem
 still has its threads, code and own sign-ins on disk. The app shows the commands that sign out there.
 If it was stolen, change those sign-ins too.
 
+meh itself stays there as well. To remove it, sign out first, then run this on the device:
+
+```sh
+meh setup uninstall
+```
+
+It stops mehd and deletes its program and meh's copies of the agents. Then it asks whether to delete your threads,
+worktrees and sign-ins too. It doesn't take the device off your list, so do both.
+
+Your gateway can't be removed. [Move it](/docs/gateway/#moving-it) to another device first. If you uninstall meh
+there anyway, nothing can connect until you set up a gateway again.
+
 <Source files={["crates/meh-link/src/pairing.rs", "crates/meh-link/src/tls.rs"]} />
