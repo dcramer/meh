@@ -23,8 +23,11 @@ A thread has at most one open pull request. meh watches the one it opened, not o
 
 ## Signing in
 
-On your gateway's page in **Settings > Devices**, choose **Sign in** beside GitHub and enter the code on the page that
+On your gateway's page in **Settings > Devices**, choose **Sign in** beside GitHub and say yes on the page that
 opens. Once is enough for all your devices, and they don't need GitHub's `gh`.
+
+The browser has to be on the same computer as the app. If it isn't, its last page won't load. Paste that page's address
+into meh instead.
 
 meh can then reach every repository you can. An organization may have to approve it first.
 
@@ -83,6 +86,8 @@ you archive it.
 - **Only the gateway has your GitHub sign-in.** GitHub gives it a token that lasts 8 hours, and it gets new ones. It
   lends a worker that token for each push, clone or fetch. The worker doesn't save it, but a
   [tricked agent](/docs/security/#if-an-agent-is-tricked) there could catch it in that moment.
-- **Enter only a code you just asked for.** Somebody else's code would sign them in as you.
-- **Signing out** makes the gateway forget it. To end meh's access too, revoke it
-  [on GitHub](https://github.com/settings/applications).
+- **GitHub's answer goes to your own computer,** never to a server of ours. Paste that last page's address only into meh.
+- **meh's name on GitHub's page doesn't prove it's meh.** Anyone can copy what identifies an open-source app. Say yes
+  only when you just chose **Sign in** yourself.
+- **Signing out** ends meh's access on GitHub, for every gateway you signed in on. If GitHub can't be reached, meh says so,
+  and you can revoke it [there](https://github.com/settings/applications).

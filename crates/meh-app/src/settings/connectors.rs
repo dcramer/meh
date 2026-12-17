@@ -2,7 +2,7 @@ use crate::{
     groups::Grouped,
     look::look,
     over::{Line, Over, then},
-    rows::{Head, Row, group, needs_you, panel, section},
+    rows::{Head, Row, failed, group, needs_you, panel, section},
     setup::Setup,
     shell::{At, Shell},
     ui::{self, Weight, field, mono, sentence},
@@ -121,7 +121,7 @@ impl Shell {
                 let mark = ui::icon("x").text_color(look(cx).failed);
                 row.lead(mark).detail(problem)
             }
-            (None, None) => row.icon("plug", cx).detail(it.address),
+            (None, None) => row.icon("plug", cx).code(it.address),
         };
         let row = row
             .state(if is_trying { "Trying it" } else { "" }, cx)
@@ -192,10 +192,8 @@ impl Shell {
             rows.push(row.render(cx));
         }
         for problem in problems {
-            let mark = ui::icon("x").text_color(look(cx).failed);
             let again = self.try_button("Try again", id, cx);
-            let row = Row::new(problem).lead(mark).control(again);
-            rows.push(row.render(cx));
+            rows.push(failed(problem, cx).control(again).render(cx));
         }
         rows.push(self.group_row(Grouped::Connector(id), cx));
         let is_open = self.fields.connectors.open;
@@ -454,7 +452,7 @@ impl Shell {
                     format!("Remove {name}?"),
                     "Agents lose its tools in every project. Your gateway forgets its key or ends its sign-in.",
                     vec![],
-                    "Remove",
+                    "Remove connector",
                     then(move |shell, window, cx| {
                         shell.change(Op::ConnectorGone { id }, cx);
                         shell.leave_removed(Page::Connectors, window, cx);

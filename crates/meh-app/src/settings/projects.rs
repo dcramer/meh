@@ -18,10 +18,13 @@ impl Shell {
             .on_click(cx.listener(|shell, _, window, cx| shell.add_project(window, cx)));
         let projects = self.hub.read(cx).index.state.projects.clone();
         let rows = projects.into_iter().enumerate().map(|(at, (id, project))| {
-            Row::new(project.name.clone())
-                .icon("folder", cx)
-                .detail(self.where_from(id, &project, cx))
-                .show_some(project.group.map(|group| ui::tag(group, true, cx)))
+            let from = self.where_from(id, &project, cx);
+            let row = Row::new(project.name.clone()).icon("folder", cx);
+            let row = match project.remote {
+                Some(_) => row.code(from),
+                None => row.detail(from),
+            };
+            row.show_some(project.group.map(|group| ui::tag(group, true, cx)))
                 .opens(
                     ("project", at),
                     cx.listener(move |shell, _, window, cx| shell.go(At::Project(id), window, cx)),
@@ -225,7 +228,7 @@ impl Shell {
                 );
                 Row::new(name.clone())
                     .icon("plug", cx)
-                    .detail(what)
+                    .code(what)
                     .control(more)
                     .render(cx)
             })
@@ -293,13 +296,19 @@ impl Shell {
         }));
         lines.push(Line {
             danger: true,
-            ..Line::new("Remove", move |shell, _, cx| {
-                shell.change(
-                    Op::ProjectServer {
-                        id,
-                        name: name.clone(),
-                        server: None,
-                    },
+            ..Line::new("Remove…", move |shell, window, cx| {
+                let gone = Op::ProjectServer {
+                    id,
+                    name: name.clone(),
+                    server: None,
+                };
+                shell.confirm_removal(
+                    format!("Remove {name}?"),
+                    "Agents lose its tools in this project.",
+                    vec![],
+                    "Remove connector",
+                    then(move |shell, _, cx| shell.change(gone.clone(), cx)),
+                    window,
                     cx,
                 );
             })

@@ -3,6 +3,11 @@
 set -eux
 cd "$(dirname "$0")/.."
 
+if grep -q 'CLIENT_SECRET: &str = ""' crates/mehd/src/gateway/github.rs; then
+  echo "meh's GitHub app has no client secret in crates/mehd/src/gateway/github.rs, so nobody could sign in" >&2
+  exit 1
+fi
+
 npm --prefix web/conversation ci
 npm --prefix web/conversation test
 web/conversation/node_modules/.bin/ast-grep scan --no-ignore hidden

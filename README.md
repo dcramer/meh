@@ -239,6 +239,10 @@ Releasing needs this once:
    ```bash
    sentry token create meh-21/github-releases --json | jq -r .token | gh secret set SENTRY_AUTH_TOKEN
    ```
+5. meh's OAuth app on GitHub, with one callback URL, `http://127.0.0.1/auth/callback`, for everyone. GitHub lets
+   the port differ. Turn device flow off, or anyone can use our name to send people a code and get their
+   token. Its client secret goes in `CLIENT_SECRET` in `crates/mehd/src/gateway/github.rs`, in the open. An app
+   people run can't keep one, and GitHub's own `gh` does the same. Changing it signs everyone out of older versions.
 
 If the first key is lost or stolen, the spare takes its place, and a new key becomes the spare:
 

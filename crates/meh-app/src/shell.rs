@@ -5,6 +5,7 @@ use crate::{
     decode,
     escape::Escape,
     hub::{Hub, HubEvent, Status, hub},
+    logos,
     look::{SLAB, look},
     motion::{News, pace},
     names,
@@ -28,7 +29,7 @@ use meh_client::{
     prefs::{self, Look},
     sidebar::{self, Page, Showing, State},
 };
-use meh_link::api::{ThreadCommand, UsageReport};
+use meh_link::api::{Index, ThreadCommand, UsageReport};
 use meh_proto::{
     content::{Block, Data},
     event::EventKind,
@@ -81,6 +82,18 @@ impl At {
             _ => None,
         }
     }
+
+    fn is_in(self, index: &Index) -> bool {
+        let state = &index.state;
+        match self {
+            Self::Thread(thread) => index.threads.contains_key(&thread),
+            Self::New(Some(id)) | Self::Project(id) => state.projects.contains_key(&id),
+            Self::Profile(id) => state.profiles.contains_key(&id),
+            Self::Connector(id) => state.connectors.contains_key(&id),
+            Self::Device(id) => state.devices.contains_key(&id),
+            _ => true,
+        }
+    }
 }
 
 pub const GAP: f32 = 8.;
@@ -94,6 +107,7 @@ pub struct Shell {
     pub room: Rc<Cell<Pixels>>,
     away: Rc<Cell<bool>>,
     pub at: At,
+    was_there: bool,
     back: Vec<At>,
     forward: Vec<At>,
     pub composer: Composer,
@@ -259,6 +273,7 @@ impl Shell {
             room: Rc::default(),
             away: Rc::default(),
             at: At::Nothing,
+            was_there: false,
             back: vec![],
             forward: vec![],
             composer,
@@ -386,6 +401,7 @@ impl Shell {
             self.at = At::Nothing;
             self.new_thread(window, cx);
         }
+        self.leave_if_removed_elsewhere(window, cx);
         if let Some(setup) = &mut self.setup {
             let step = setup.hub_changed(&self.hub, cx);
             self.setup_moved(step, window, cx);
@@ -535,21 +551,25 @@ impl Shell {
         } else {
             (&mut self.forward, &mut self.back)
         };
-        let hub = self.hub.read(cx);
-        let exists = |project| hub.index.state.projects.contains_key(&project);
-        let next = std::iter::from_fn(|| from.pop()).find(|at| match at {
-            At::Thread(thread) => hub.index.threads.contains_key(thread),
-            At::New(project) => project.is_none_or(exists),
-            At::Project(project) => exists(*project),
-            At::Profile(profile) => hub.index.state.profiles.contains_key(profile),
-            At::Connector(id) => hub.index.state.connectors.contains_key(id),
-            At::Device(id) => hub.index.state.devices.contains_key(id),
-            _ => true,
-        });
+        let index = &self.hub.read(cx).index;
+        let next = std::iter::from_fn(|| from.pop()).find(|at| at.is_in(index));
         if let Some(at) = next {
             to.push(self.at);
             self.arrive(at, window, cx);
         }
+    }
+
+    fn is_there(&self, at: At, cx: &App) -> bool {
+        at.is_in(&self.hub.read(cx).index)
+    }
+
+    fn leave_if_removed_elsewhere(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = self.at.page() else { return };
+        let is_there = self.is_there(self.at, cx);
+        if self.was_there && !is_there && self.hub.read(cx).status == Status::Online {
+            return self.leave_removed(page, window, cx);
+        }
+        self.was_there |= is_there;
     }
 
     pub fn leave_removed(&mut self, to: Page, window: &mut Window, cx: &mut Context<Self>) {
@@ -588,6 +608,7 @@ impl Shell {
 
     fn arrive(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
         self.at = at;
+        self.was_there = self.is_there(at, cx);
         (self.showing.held, self.left_unread) = (None, None);
         let is_new = matches!(at, At::New(_));
         self.peek = is_new.then(|| cx.new(Peek::new));
@@ -1105,13 +1126,32 @@ impl Shell {
             .as_ref()
             .map(|page| page.read(cx).state().to_owned());
         let state = state.filter(|_| thread.is_some()).unwrap_or_default();
+        let hub = self.hub.read(cx);
         let on = self
-            .worker_name(cx)
-            .filter(|_| index.workers.len() > 1 && thread.is_some());
-        let place = match on {
-            Some(device) => format!("{project} on {device}"),
-            None => project,
-        };
+            .worker(cx)
+            .filter(|_| index.workers.len() > 1 && thread.is_some())
+            .map(|worker| {
+                div()
+                    .flex()
+                    .items_center()
+                    .min_w_0()
+                    .gap(px(5.))
+                    .child(
+                        ui::icon(logos::device(hub, worker))
+                            .size(px(12.))
+                            .text_color(look.quiet),
+                    )
+                    .child(div().min_w_0().truncate().child(hub.device_name(worker)))
+            });
+        let state = (!state.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(10.))
+                .child(div().w(px(1.)).h(px(10.)).bg(look.faint))
+                .child(state)
+        });
         let unread = || {
             let unread = sidebar::unread(index);
             let others = unread.iter().filter(|it| Some(**it) != thread).count();
@@ -1163,12 +1203,14 @@ impl Shell {
                         .child(
                             div()
                                 .flex()
+                                .items_center()
                                 .gap(px(10.))
                                 .text_size(px(12.))
                                 .line_height(px(16.))
                                 .text_color(look.quiet)
-                                .child(div().min_w_0().truncate().child(place))
-                                .child(div().flex_none().child(state)),
+                                .child(div().min_w_0().truncate().child(project))
+                                .children(on)
+                                .children(state),
                         ),
                 )
                 .children(self.trouble(cx).filter(|_| hidden).map(|words| {
@@ -1678,10 +1720,5 @@ impl Shell {
         if self.setup.is_none() {
             self.show_list(Kind::Keys, None, window, cx);
         }
-    }
-
-    pub fn worker_name(&self, cx: &App) -> Option<String> {
-        self.worker(cx)
-            .map(|worker| self.hub.read(cx).device_name(worker))
     }
 }

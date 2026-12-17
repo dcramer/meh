@@ -6,9 +6,9 @@ use crate::{
 use meh_link::{
     api::{
         BecomeWorker, ChatGptStarted, ConnectorUse, Expect, Expected, FinishChatGpt, FinishSignIn,
-        FoundAccount, GitHubStarted, Index, MoveGateway, Moved, NewCode, News, SetSecret,
-        SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeSecrets, TerminalChunk,
-        ThreadCommand, ThreadNews, WantCode, WorkerCommand,
+        FoundAccount, Index, MoveGateway, Moved, NewCode, News, SetSecret, SignInStarted,
+        StartChatGpt, StartSignIn, StartThread, TakeSecrets, TerminalChunk, ThreadCommand,
+        ThreadNews, WantCode, WorkerCommand,
     },
     build::PART,
     client::{Client, ClientError, Paired, can_reach},
@@ -604,8 +604,12 @@ impl Link {
         self.post(path, FinishSignIn { back })
     }
 
-    pub fn begin_github(&self) -> Asked<GitHubStarted> {
-        self.post("/v1/github".into(), ())
+    pub fn begin_github(&self, redirect: String) -> Asked<SignInStarted> {
+        self.post("/v1/github".into(), StartSignIn { redirect })
+    }
+
+    pub fn finish_github(&self, back: String) -> Asked<()> {
+        self.post("/v1/github/finish".into(), FinishSignIn { back })
     }
 
     pub fn leave_github(&self) -> Asked<()> {

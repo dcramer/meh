@@ -1,6 +1,6 @@
 use super::{
     Core, Gateway, GatewayError, Result,
-    sign_in::{self, Session},
+    sign_in::{self, NOT_OPEN, Session},
 };
 use crate::secrets::{connector_secret, connector_secrets, connector_sign_in, is_sign_in};
 use meh_link::{
@@ -13,8 +13,6 @@ use meh_link::{
 use meh_proto::id::{ConnectorId, DeviceId};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-
-const NOT_OPEN: &str = "that sign-in isn't open any more. Start again";
 
 impl Core {
     pub fn connectors_for(&self, worker: DeviceId) -> impl Iterator<Item = String> {

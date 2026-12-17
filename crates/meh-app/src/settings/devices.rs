@@ -9,7 +9,7 @@ use crate::{
     look::look,
     names::Named as _,
     over::{Line, then},
-    rows::{Head, Row, group, needs_you, panel, section},
+    rows::{Head, Row, failed, group, needs_you, panel, section},
     shell::Shell,
     ui::{self, Ring as _, Weight, sentence},
 };
@@ -28,7 +28,7 @@ use meh_link::{
     load::Short,
     pairing::DeviceKind,
     place, release,
-    shared::Op,
+    shared::{Device, Op},
 };
 use meh_proto::{id::DeviceId, profile::Harness};
 use std::collections::BTreeSet;
@@ -157,6 +157,11 @@ impl Shell {
                 .then_some(Sending::InItsTurn),
         };
         devices::sign(update, sending, &hub.device_name(id))
+    }
+
+    fn has_failed_to_update(&self, id: DeviceId, update: &Update, cx: &App) -> bool {
+        let is_trying_again = |sign: Sign| sign.act.is_none();
+        update.went_wrong && !self.sign(id, update, cx).is_some_and(is_trying_again)
     }
 
     fn sign_icon(&self, id: DeviceId, sign: Sign, cx: &Context<Self>) -> Stateful<Div> {
@@ -396,48 +401,12 @@ impl Shell {
             true => head,
             false => head.about(ui::quiet(about, cx).text_size(px(13.))),
         };
-        let mut rows = vec![];
-        for problem in info.problems.iter().filter(|_| info.online) {
-            let mark = ui::icon("x").text_color(look(cx).failed);
-            rows.push(Row::new(capital(problem)).lead(mark).render(cx));
-        }
-        if let Some(words) = info.to_stay_on.clone().filter(|_| info.online) {
-            rows.push(Row::new("Keep it on").detail(words).render(cx));
-        }
-        rows.push(self.group_row(Grouped::Device(id), cx));
-        if gateway == Some(id) {
-            rows.push(self.github_row(cx));
-        }
-        rows.extend(self.clones_row(id, &info, cx));
-        let on = !device.no_threads;
-        let still = self.running_on(id, cx);
-        let words = match (on, still) {
-            (true, _) => String::new(),
-            (false, 0) => "Takes no threads".into(),
-            (false, _) => "Takes no more threads. The ones running there finish first.".into(),
-        };
-        let switch = ui::switch("runs", "Run threads", on, cx).on_click(
-            cx.listener(move |shell, _, _, cx| shell.change(Op::DeviceThreads { id, on: !on }, cx)),
-        );
-        let runs = Row::new("Run threads").detail(words).control(switch);
-        rows.push(runs.render(cx));
-        let tags = self.render_tags(id, &device.name, &info.tags, &device.tags, cx);
-        let name = div()
-            .text_size(px(13.))
-            .font_weight(FontWeight::MEDIUM)
-            .child("Tags");
-        rows.push(
-            panel(cx)
-                .min_h(px(52.))
-                .justify_between()
-                .id("tags")
-                .child(name)
-                .child(tags),
-        );
         let mut content = vec![head.render()];
+        let waiting = self.what_needs_you(id, &info, &update, cx);
+        content.extend((!waiting.is_empty()).then(|| group(waiting)));
         content.extend(self.render_load(id, &info, cx));
         content.extend(self.render_heaviest(id, cx));
-        content.push(group(rows));
+        content.push(group(self.device_settings(id, &device, &info, cx)));
         let versions = self.version_rows(id, &info, &update, cx);
         if !versions.is_empty() {
             content.push(section("Versions", versions));
@@ -448,6 +417,75 @@ impl Shell {
             content.push(self.render_who_connects(cx));
         }
         content
+    }
+
+    fn what_needs_you(
+        &self,
+        id: DeviceId,
+        info: &WorkerInfo,
+        update: &Update,
+        cx: &mut Context<Self>,
+    ) -> Vec<Stateful<Div>> {
+        let mut rows = vec![];
+        for problem in info.problems.iter().filter(|_| info.online) {
+            rows.push(failed(capital(problem), cx).render(cx));
+        }
+        if self.has_failed_to_update(id, update, cx) {
+            let act = self.sign(id, update, cx).and_then(|sign| sign.act);
+            let button = act.map(|act| self.update_button(id, act, false, cx));
+            let row = failed(update.words.clone(), cx);
+            rows.push(match button {
+                Some(button) => row.control(button).render(cx),
+                None => row.render(cx),
+            });
+        }
+        if self.needs_github(id, cx) {
+            rows.push(self.github_row(cx));
+        }
+        if let Some(words) = info.to_stay_on.clone().filter(|_| info.online) {
+            rows.push(Row::new("Keep it on").detail(words).render(cx));
+        }
+        rows
+    }
+
+    fn device_settings(
+        &self,
+        id: DeviceId,
+        device: &Device,
+        info: &WorkerInfo,
+        cx: &mut Context<Self>,
+    ) -> Vec<Stateful<Div>> {
+        let on = !device.no_threads;
+        let words = match (on, self.running_on(id, cx)) {
+            (true, _) => "",
+            (false, 0) => "Takes no threads",
+            (false, _) => "Takes no more threads. The ones running there finish first.",
+        };
+        let switch = ui::switch("runs", "Run threads", on, cx).on_click(
+            cx.listener(move |shell, _, _, cx| shell.change(Op::DeviceThreads { id, on: !on }, cx)),
+        );
+        let runs = Row::new("Run threads").detail(words).control(switch);
+        let tags = self.render_tags(id, &device.name, &info.tags, &device.tags, cx);
+        let name = div()
+            .text_size(px(13.))
+            .font_weight(FontWeight::MEDIUM)
+            .child("Tags");
+        let tags = panel(cx)
+            .min_h(px(52.))
+            .justify_between()
+            .id("tags")
+            .child(name)
+            .child(tags);
+        let mut rows = vec![
+            runs.render(cx),
+            self.group_row(Grouped::Device(id), cx),
+            tags,
+        ];
+        rows.extend(self.clones_row(id, info, cx));
+        if self.gateway(cx) == Some(id) && !self.needs_github(id, cx) {
+            rows.push(self.github_row(cx));
+        }
+        rows
     }
 
     fn render_addresses(
@@ -529,8 +567,8 @@ impl Shell {
     }
 
     fn confirm_leaving_github(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let what = "meh stops following pull requests, and agents can't open them. To end its access \
-                    too, revoke meh on GitHub, under Settings, Applications.";
+        let what = "meh stops following pull requests, and agents can't open them. Any other \
+                    gateway you signed in on is signed out too.";
         let leave = then(|shell, _, cx| {
             if let Some(link) = shell.link(cx) {
                 let asked = link.leave_github();
@@ -549,11 +587,15 @@ impl Shell {
     ) -> Vec<Stateful<Div>> {
         let mut rows = vec![];
         if !info.release.is_empty() {
-            let sign = self.sign(id, update, cx);
+            let has_failed = self.has_failed_to_update(id, update, cx);
+            let sign = self.sign(id, update, cx).filter(|_| !has_failed);
             let still = sign.as_ref().filter(|sign| sign.act.is_none());
             let why = self.stuck(id, cx).map(|why| why.words().to_owned());
             let words = still.map(|sign| sign.words.clone()).or(why);
-            let words = words.unwrap_or_else(|| update.words.clone());
+            let words = words.unwrap_or_else(|| match has_failed {
+                true => String::new(),
+                false => update.words.clone(),
+            });
             let row = Row::new("meh").detail(joined(&[release::title(&info.release), words]));
             let row = match sign {
                 Some(Sign { act: Some(act), .. }) => {
