@@ -1,0 +1,40 @@
+import SwiftUI
+
+enum Size {
+    static let title: CGFloat = 22
+    static let body: CGFloat = 15
+    static let control: CGFloat = 13
+    static let note: CGFloat = 12
+    static let name: CGFloat = 18
+    static let row: CGFloat = 44
+}
+
+enum Rounded {
+    static let control: CGFloat = 6
+    static let card: CGFloat = 8
+    static let popup: CGFloat = 10
+    static let frame: CGFloat = 12
+}
+
+enum Face {
+    static let sans = "Geist"
+    static let mono = "Geist Mono"
+    static let slab = "Besley"
+}
+
+extension Font {
+    static func sans(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+        .custom(Face.sans, fixedSize: size).weight(weight)
+    }
+
+    static func mono(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+        .custom(Face.mono, fixedSize: size).weight(weight)
+    }
+
+    static let pageTitle = sans(Size.title, .semibold)
+    static let reading = sans(Size.body)
+    static let control = sans(Size.control)
+    static let note = sans(Size.note)
+    static let code = mono(Size.control)
+    static let name = Font.custom(Face.slab, fixedSize: Size.name).weight(.heavy)
+}
