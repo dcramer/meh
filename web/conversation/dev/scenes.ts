@@ -131,6 +131,21 @@ export function scenes(now: number): Record<string, Scene> {
       [6, { kind: "asked", id: "q1", question: "sqlx 0.9 removes the offline mode your CI uses (`SQLX_OFFLINE` in `ci.yml`). How should I handle it?", choices: ["Generate query data with `cargo sqlx prepare` and commit it", "Keep the macros on 0.8 for now", "Stop here, I'll look at it"], pick: 0 }],
     ], now, { running: true, question: "q1", waiting_since_ms: now - 6 * MINUTE }),
 
+    answered: scene("Bump sqlx to 0.9", [
+      [19, { kind: "user_message", id: "m1", device: DESK, content: text("Bump sqlx to 0.9 across the workspace and fix whatever breaks.") }],
+      [19, { kind: "turn_started" }],
+      [18, { kind: "step", id: "s1", action: "edit", subject: "Cargo.toml", status: "done", files: [{ path: "Cargo.toml", added: 1, removed: 1 }] }],
+      [16, { kind: "step", id: "s2", action: "run", subject: "cargo build", status: "failed" }],
+      [15, { kind: "agent_message", id: "a1", content: text("The build needs a database now, and CI has none.") }],
+      [15, { kind: "asked", id: "q1", question: "How should CI get its query data? sqlx 0.9 removes the offline mode it uses now (`SQLX_OFFLINE` in `ci.yml`). Generated data has to be committed again whenever a query changes, and a check fails when somebody forgets. Postgres in CI needs none of that, but every run takes a minute longer.", choices: ["Generate it with `cargo sqlx prepare` and commit it", "Start Postgres in CI"], pick: 0 }],
+      [14, { kind: "agent_message", id: "a2", content: text("I'd generate it. **Nothing in CI has changed yet.**\n\n| | Generated | Postgres in CI |\n| --- | --- | --- |\n| **Each run** | As fast as now | A minute longer |\n| **A changed query** | Commit its data too | Nothing to do |\n\nOnce you pick, I'll do it and open a pull request.") }],
+      [14, { kind: "turn_finished", outcome: "finished", usage }],
+      [3, { kind: "answered", id: "q1", answer: "Generate it with `cargo sqlx prepare` and commit it", device: PHONE }],
+      [3, { kind: "turn_started" }],
+      [2, { kind: "agent_message", id: "a3", content: text("Generating it now, with a check in CI that it's up to date.") }],
+      [1, { kind: "step", id: "s3", action: "run", subject: "cargo sqlx prepare --workspace", status: "running" }],
+    ], now, { running: true }),
+
     paused: scene("Settings page redesign", [
       [70, { kind: "user_message", id: "m1", device: PHONE, content: text("Rebuild the settings page with the new form components.") }],
       [70, { kind: "turn_started" }],

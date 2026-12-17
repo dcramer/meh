@@ -1,5 +1,5 @@
 import type { Names } from "./bridge.ts";
-import { type Answer, type ItemOf, type Picture, type PlacedStep, type Stretch, type Turn, elapsed, isRunning } from "./items.ts";
+import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Turn, elapsed, isRunning } from "./items.ts";
 import type { Action, ModelChoice, PlanItem, PullRequest, Step, Summary, Wait } from "./proto.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
 
@@ -253,19 +253,7 @@ export function gallery(pictures: Picture[]): Part[] {
   return listed([...same.values()].map(({ noun, from, count: n }) => [count(n, noun), ...(from ? [" from ", from] : [])]));
 }
 
-export function answered(asked: { question: string; choices: string[]; answer: Answer | "dropped" }, agent: string, names: Names, now: number): Part[] {
-  const start: Part[] = [`${agent} asked, “`, { said: asked.question }, "” "];
-  if (asked.answer === "dropped") return [...start, "It stopped before you answered."];
-  const { text, device, at } = asked.answer;
-  const chose = asked.choices.includes(text);
-  const from = names.devices[device];
-  return [
-    ...start,
-    chose ? "You chose " : "You said ",
-    { strong: chose ? text : `“${text}”` },
-    from ? `, from ${from}, at ${clockOn(at, now)}.` : ` at ${clockOn(at, now)}.`,
-  ];
-}
+export const unanswered = (question: string, agent: string): Part[] => [`${agent} asked, “`, { said: question }, "” It stopped before you answered."];
 
 export function paused(pause: Omit<ItemOf<"pause">, "is" | "key" | "rev">, profile: string, now: number): string {
   if (pause.signIn) {

@@ -232,9 +232,10 @@ test("the work before a question folds, and what comes after your answer goes un
   await tell({ kind: "step", id: "s9", action: "read", subject: "db.rs", status: "done" });
   const classes = await tab.run<string[]>("return [...document.querySelector('.turn').children].map((node) => node.className.split(' ').at(-1))");
   assert.deepEqual(classes, ["you", "fold", "arrives", "did", "now-line"]);
+  assert.equal(await tab.run("return document.querySelector('.turn > .arrives').classList.contains('you')"), true);
   await tell(said("m9", "It builds."));
   await tell(finished, { running: false });
-  assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /2 steps, 1 failed .*You chose Keep the macros.* Worked for .*, 1 step .*It builds\. 4 files \+4 −4/);
+  assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /2 steps, 1 failed .*How should I handle it\?.* Keep the macros on 0\.8 for now Worked for .*, 1 step .*It builds\. 4 files \+4 −4/);
 });
 
 test("a reply shows at once, and a subthread is one row that opens it", async () => {
@@ -543,6 +544,31 @@ test("you're still at the end when the thread gets shorter just before it grows"
   const reply: Event = { seq, at_ms: Date.now(), ...said("long", Array(9).fill("One more thing to know about it.").join("\n\n")) };
   await tab.run(`${shorten(100)} meh.append(${JSON.stringify(reply)}, ${JSON.stringify({ ...scene.summary, seq })}); ${settled}`);
   assert.equal(await tab.run(atEnd), true);
+});
+
+test("an answer waits above the composer while the agent finishes what it's saying", async () => {
+  const { tab, scene } = await host.open("question");
+  const tell = teller(tab, scene);
+  await tell({ kind: "answered", id: "q1", answer: "Keep the macros on 0.8 for now", device: "phone", queued: true }, { question: null });
+  const tray = () => tab.run<string>("const t = document.querySelector('.tray'); return t.hidden ? '' : t.innerText.replace(/\\s+/g, ' ').trim()");
+  assert.equal(await tray(), "Claude gets this after its current step. How should I handle it? Keep the macros on 0.8 for now Stop and send");
+  assert.equal(await tab.run("return document.querySelectorAll('.log .asked').length"), 0);
+  assert.match(await tab.run("return document.querySelector('.now-line').innerText"), /^Working for 13m \d\ds\.$/);
+  await tell(said("m9", "I'd keep 0.8."));
+  await tell(finished, { running: false });
+  await tell({ kind: "delivered", messages: [], answers: ["q1"] });
+  assert.equal(await tray(), "");
+  assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /I'd keep 0\.8\..*How should I handle it\?.* Keep the macros on 0\.8 for now$/);
+});
+
+test("an answer you give while you read back takes you to it", async () => {
+  const { tab, scene } = await host.open("asksInLong");
+  await tab.run(back(400));
+  await tab.run(`document.querySelector(".dock-line").click(); document.querySelector(".option").click(); ${settled}`);
+  await teller(tab, scene)({ kind: "answered", id: "q1", answer: "Check them against the dev database", device: "phone" }, { question: null });
+  assert.equal(await tab.run("return document.querySelector('.latest').hidden"), true);
+  const [answer, end] = await tab.run<number[]>("return ['.you:has(.asked)', '.scroll'].map((s) => document.querySelector(s).getBoundingClientRect().bottom)");
+  assert.ok(answer! > 0 && answer! <= end!, `${answer} of ${end}`);
 });
 
 test("a number typed while a question is folded opens it", async () => {

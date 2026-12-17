@@ -21,7 +21,7 @@ test("the page asks the network for nothing but itself", async () => {
   assert.deepEqual(tab.errors, []);
 });
 
-test("a number shows what Enter sends, and the answer folds when the log has it", async () => {
+test("a number shows what Enter sends, and the answer is your message when the log has it", async () => {
   const { tab, scene } = await host.open("question");
   const chosen = () => tab.run<string[]>("return [...document.querySelectorAll('.option')].filter((o) => o.innerText.includes('Enter sends this')).map((o) => o.querySelector('kbd').innerText)");
   await tab.key("2");
@@ -38,7 +38,11 @@ test("a number shows what Enter sends, and the answer folds when the log has it"
   const seq = scene.events.length + 1;
   await append(tab, { seq, at_ms: Date.now(), kind: "answered", id: "q1", answer: "Keep the macros on 0.8 for now", device: "01JDEVICE00000000000000001" }, { ...scene.summary, seq, question: null });
   await tab.until("return !document.querySelector('.question')");
-  assert.match(await tab.run(text(".log")), /You chose Keep the macros on 0\.8 for now, from your phone, at \d\d:\d\d\./);
+  assert.equal(await tab.run(text(".you:has(.asked) .words")), "Keep the macros on 0.8 for now");
+  assert.equal(await tab.run(text(".you > .what > .asked")), "How should I handle it? Show all");
+  await tab.run("document.querySelector('.asked button').click()");
+  assert.equal(await tab.run(text(".you > .what > .asked")), "sqlx 0.9 removes the offline mode your CI uses (SQLX_OFFLINE in ci.yml). How should I handle it?");
+  assert.match(await tab.run(text(".you:has(.asked) time")), /^\d\d:\d\d, from your phone$/);
 });
 
 test("an answer that looks like a key is held until you say so", async () => {
@@ -438,7 +442,7 @@ test("only a new turn, a question, its answer, a reply and what a turn made move
     if (moves(kind)) expected++;
     const moving = await push(kind, change);
     assert.equal(moving.filter((name) => name === "arrive").length, expected, JSON.stringify(kind));
-    if (kind.kind === "answered") assert.equal(await tab.run("return document.querySelector('.log .is-done').closest('.entry').getAnimations().length"), 1, "the answer takes the question's place");
+    if (kind.kind === "answered") assert.equal(await tab.run("return document.querySelector('.log .asked').closest('.entry').getAnimations().length"), 1, "the answer comes in as your message");
   }
   await push({ kind: "user_message", id: "next", device: null, content: [{ type: "text", text: "Another." }] });
   assert.equal(await tab.run("return document.querySelector('.turn:last-child').getAnimations().length"), 1);

@@ -354,10 +354,7 @@ impl Actor {
                     self.tries_again |= needs_sign_in;
                 }
                 let id = id.unwrap_or_else(|| MessageId::made_at(now_ms()));
-                let queued = self.summary.running
-                    || self.summary.paused_until_ms.is_some()
-                    || self.summary.sign_in.is_some()
-                    || self.waiting.is_some();
+                let queued = self.cant_hear_yet();
                 if device.is_none() && !queued && self.local.wakes >= MOST_WAKES {
                     let said = texts(&content).collect::<Vec<_>>().join("\n\n");
                     self.wake(said.clone(), &said);
@@ -410,6 +407,7 @@ impl Actor {
                     return Err(WorkerError::NoQuestion);
                 }
                 let native = self.native.take() == Some(question) && !self.outlived;
+                let queued = !native && self.cant_hear_yet();
                 if native {
                     let (agent, _) = self.agent.as_ref().ok_or(WorkerError::NoQuestion)?;
                     agent
@@ -424,6 +422,7 @@ impl Actor {
                     self.nudge(format!(
                         "The person answered your question \"{asked}\": {answer}"
                     ));
+                    self.local.answers.extend(queued.then_some(question));
                     self.local.wakes = 0;
                     self.local.next_turn_is_free = true;
                     self.save();
@@ -432,6 +431,7 @@ impl Actor {
                     id: question,
                     answer,
                     device,
+                    queued,
                 })?;
             }
             Command::Choose(choice) if choice != self.summary.choice => {
@@ -628,6 +628,13 @@ impl Actor {
         if let Err(error) = saved {
             tracing::error!("exception.message" = %error, "gen_ai.conversation.id" = %self.thread, "couldn't save a thread");
         }
+    }
+
+    fn cant_hear_yet(&self) -> bool {
+        self.summary.running
+            || self.summary.paused_until_ms.is_some()
+            || self.summary.sign_in.is_some()
+            || self.waiting.is_some()
     }
 
     async fn deliver(&mut self) {
@@ -885,13 +892,17 @@ impl Actor {
     }
 
     fn handed(&mut self, queued: Option<&Queued>) {
-        let Some(queued) = queued else { return };
-        self.local.delivered = queued.last;
+        if queued.is_none() && self.local.answers.is_empty() {
+            return;
+        }
+        let answers = std::mem::take(&mut self.local.answers);
+        let messages = queued.map_or_else(Vec::new, |queued| queued.waiting.clone());
+        if let Some(queued) = queued {
+            self.local.delivered = queued.last;
+        }
         self.save();
-        if !queued.waiting.is_empty() {
-            self.record(EventKind::Delivered {
-                messages: queued.waiting.clone(),
-            });
+        if !messages.is_empty() || !answers.is_empty() {
+            self.record(EventKind::Delivered { messages, answers });
         }
     }
 
