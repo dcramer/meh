@@ -243,6 +243,8 @@ export function source(by: Step | string): Part | null {
   return path === by.subject ? { code: path } : { code: path, title: by.subject };
 }
 
+export const address = (url: string): string => url.replace(/^https?:\/\//, "").replace(/\/+$/, "");
+
 export function madeBy(by: Step | string): Part[] {
   const from = source(by);
   return from ? ["From ", from] : [];

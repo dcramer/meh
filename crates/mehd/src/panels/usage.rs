@@ -29,7 +29,7 @@ impl Panel for Usage {
         let used = summary.map(|summary| total(&summary.usage));
         let used = used.filter(|used| *used > 0);
         Some(Tab {
-            glance: used.map(|used| Glance::new(short(used), "Tokens")),
+            glance: used.map(|used| Glance::new(format!("{} tokens", short(used)), "")),
             ..tab
         })
     }

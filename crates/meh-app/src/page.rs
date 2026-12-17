@@ -6,6 +6,7 @@ use meh_client::{
     prefs::Place,
     sending::Sending,
     subthreads,
+    tabs::Things,
 };
 use meh_link::api::ThreadNews;
 use meh_proto::{
@@ -724,6 +725,10 @@ impl Page {
             content.push(Block::text(text.trim()));
         }
         Some(content)
+    }
+
+    pub fn read_things(&self, things: &mut Things) {
+        things.read(&self.lock().events);
     }
 
     pub fn event_at(&self, seq: u64) -> Option<Event> {

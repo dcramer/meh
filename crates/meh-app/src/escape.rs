@@ -79,8 +79,7 @@ impl Shell {
     }
 
     fn close_whats_open(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let is_wide = self.side.large.as_ref().is_some_and(|large| large.wide);
-        if self.over.is_some() || self.setup.is_some() || is_wide {
+        if self.over.is_some() || self.setup.is_some() || self.is_side_wide() {
             self.dismiss(window, cx);
             return true;
         }
@@ -89,8 +88,8 @@ impl Shell {
             page.read(cx).dismiss();
             return true;
         }
-        if self.side.large.is_some() {
-            self.close_large(window, cx);
+        if self.is_side_brief() {
+            self.close_side(window, cx);
             return true;
         }
         false

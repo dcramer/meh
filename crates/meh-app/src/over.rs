@@ -624,8 +624,8 @@ impl Shell {
             }
             self.focus_main(window, cx);
             cx.notify();
-        } else if let Some(large) = self.side.large.as_mut().filter(|large| large.wide) {
-            large.wide = false;
+        } else if self.is_side_wide() {
+            self.side.wide = false;
             cx.notify();
         } else if self.setup.as_ref().is_some_and(Setup::closable) {
             self.close_setup(window, cx);

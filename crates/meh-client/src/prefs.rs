@@ -1,4 +1,7 @@
-use crate::wsl::{Awake, InWsl};
+use crate::{
+    tabs::Tabs,
+    wsl::{Awake, InWsl},
+};
 use meh_link::{
     client::Paired,
     keys::{DeviceKey, replace_private},
@@ -35,8 +38,7 @@ pub struct Notify {
 #[serde(default)]
 pub struct Window {
     pub sidebar_hidden: bool,
-    pub panel: Option<String>,
-    pub last_panel: Option<String>,
+    pub panel_open: bool,
     pub panel_width: Option<f32>,
     pub folded: BTreeSet<ProjectId>,
     pub bounds: Option<[f32; 4]>,
@@ -69,6 +71,7 @@ pub struct Prefs {
     pub window: Window,
     pub thread: Option<ThreadId>,
     pub places: BTreeMap<ThreadId, Place>,
+    pub tabs: BTreeMap<ThreadId, Tabs>,
     pub drafts: BTreeMap<String, String>,
     pub last_place: BTreeMap<ProjectId, Where>,
     pub last_project: Option<ProjectId>,

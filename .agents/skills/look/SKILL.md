@@ -50,9 +50,10 @@ What you type decides what the pretend agents do:
 | `wait` | A thread that waits 40 minutes for something. `wait short` takes 6 seconds, and then has nothing for you |
 | `background` | A thread whose tests run on in the background for 10 minutes, and print something every second or so. `background short` takes 6 seconds, and then goes on. From Claude only |
 | `reply` | A reply, with the work behind it. From Claude only |
-| `pull` | A pull request, with checks that take 15 seconds. `pull draft` makes it a draft. Needs `--github`, and to be signed in there. From Claude only |
+| `pull` | A pull request, with checks that take 15 seconds. `pull draft` makes it a draft, and one of the checks fails with `pull red`. Needs `--github`, and to be signed in there. From Claude only |
 | `split` | Three subthreads: one that keeps running, one that finishes and one that asks. From Claude only |
 | `pictures` | Seven pictures in one turn. From Claude only |
+| `show` | A table, a drawing and a page, for the side panel's tabs. From Claude only |
 | `fail` | A turn that fails |
 | `low` | An account with 9% of a limit left. From Claude only |
 | `out` | One with nothing left, and a thread that waits for more. From Claude and Antigravity |
