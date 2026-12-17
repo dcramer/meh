@@ -462,7 +462,7 @@ test("something in the background opens to its latest output, and can be stopped
   assert.equal(await tab.run("return document.querySelector('.background .steps button').disabled"), true, "there's nothing to open yet");
 
   await hear("", null);
-  assert.match(await line(), /^Run the whole test suite 8m \d\ds no output for 8m$/);
+  assert.match(await line(), /^Run the whole test suite 8m \d\ds · no output for 8m$/);
   await tab.run("document.querySelector('.background .steps button').click()");
   assert.match(await inside(), /^No output yet\s+Stop\s+\$ \.\/dev test\s+Copy$/);
 
@@ -471,11 +471,27 @@ test("something in the background opens to its latest output, and can be stopped
   assert.match(await inside(), /^Last output just now\s+Stop\s+\$ \.\/dev test\ntest 10\n[^]*test 29\s+Copy$/);
 
   await hear("test 29", 6);
-  assert.match(await line(), / no output for 6m$/);
+  assert.match(await line(), / · no output for 6m$/);
   assert.match(await inside(), /Last output 6 minutes ago/);
   await tab.run(`${button("Stop")}.click()`);
   const [stop] = await calls(tab);
   assert.deepEqual(stop && "task" in stop && [stop.call, stop.task], ["stopTask", "b1"]);
+});
+
+test("a long command in the background ends in an ellipsis, clear of its time", async () => {
+  for (const width of [1000, 360]) {
+    const { tab } = await host.open("backgroundLong", { width });
+    await tab.run(`meh.live(${JSON.stringify(heard("", null))})`);
+    const line = await tab.run<{ isCut: boolean; display: string; overflow: string; gap: number; over: number }>(`
+      const act = document.querySelector(".background .steps .act");
+      const said = act.querySelector(".said"), time = act.querySelector(".took");
+      const { display, textOverflow } = getComputedStyle(said);
+      const right = (node) => node.getBoundingClientRect().right;
+      return { isCut: said.scrollWidth > said.clientWidth, display, overflow: textOverflow,
+        gap: time.getBoundingClientRect().left - right(said), over: right(act) - right(act.closest(".background")) };`);
+    assert.deepEqual([line.isCut, line.display, line.overflow], [true, "block", "ellipsis"], `at ${width}`);
+    assert.ok(line.gap >= 6 && line.over <= 0, `at ${width}: ${JSON.stringify(line)}`);
+  }
 });
 
 test("a pull request's card follows what's known about it, and opens it", async () => {
