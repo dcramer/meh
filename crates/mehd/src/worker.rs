@@ -120,6 +120,12 @@ pub enum Cleanup {
     Kept,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnUnsaved {
+    Keep,
+    Save,
+}
+
 enum Command {
     Send {
         id: Option<MessageId>,
@@ -174,6 +180,7 @@ enum Command {
     Clean {
         cleanup: Option<String>,
         merged_at: Option<String>,
+        on_unsaved: OnUnsaved,
         done: oneshot::Sender<Result<Cleanup>>,
     },
     DropFolder,
@@ -696,11 +703,13 @@ impl Worker {
         thread: ThreadId,
         cleanup: Option<String>,
         merged_at: Option<String>,
+        on_unsaved: OnUnsaved,
     ) -> Result<Cleanup> {
         let (done, result) = oneshot::channel();
         let clean = Command::Clean {
             cleanup,
             merged_at,
+            on_unsaved,
             done,
         };
         self.ask(thread, clean).await?;
@@ -713,7 +722,7 @@ impl Worker {
 
     pub async fn unsaved_folder(&self, thread: ThreadId) -> Result<Option<UnsavedFolder>> {
         let (summary, local) = (self.summary(thread)?, self.local(thread)?);
-        if local.removed || summary.archived.is_none() {
+        if local.removed || summary.archived.is_none() || local.is_dropped(&summary) {
             return Ok(None);
         }
         let merged = summary.pr.is_some_and(|pr| pr.state == PrState::Merged);

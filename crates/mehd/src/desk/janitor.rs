@@ -1,4 +1,9 @@
-use crate::{desk::Desk, log_error, now_ms, worker::WorkerError, worktree};
+use crate::{
+    desk::Desk,
+    log_error, now_ms,
+    worker::{OnUnsaved, WorkerError},
+    worktree,
+};
 use meh_link::shared::Archiving;
 use meh_proto::{
     event::{Archived, PrState},
@@ -14,6 +19,7 @@ use std::{
 
 const EVERY: Duration = Duration::from_secs(60);
 const KEEP_FOLDER_MS: u64 = 5 * 60 * 1000;
+const KEEP_UNSAVED_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const KEEP_SNAPSHOT_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 const STALE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const MEASURE: Duration = Duration::from_secs(60 * 60);
@@ -55,6 +61,13 @@ fn stale(summary: &Summary, kept_ms: u64, now_ms: u64) -> bool {
 
 fn folder_can_go(archived_at_ms: u64, now_ms: u64) -> bool {
     now_ms.saturating_sub(archived_at_ms) >= KEEP_FOLDER_MS
+}
+
+fn on_unsaved(archived_at_ms: u64, now_ms: u64) -> OnUnsaved {
+    match now_ms.saturating_sub(archived_at_ms) {
+        KEEP_UNSAVED_MS.. => OnUnsaved::Save,
+        _ => OnUnsaved::Keep,
+    }
 }
 
 fn snapshot_can_go(archived_at_ms: u64, now_ms: u64) -> bool {
@@ -187,22 +200,28 @@ impl Desk {
             }
         }
         archived.sort_unstable();
-        for (at_ms, thread, project) in archived {
+        for (at_ms, thread, project) in &archived {
+            let (at_ms, thread) = (*at_ms, *thread);
             if !folder_can_go(at_ms, now_ms()) {
                 break;
             }
             let cleanup = state
                 .projects
-                .get(&project)
+                .get(project)
                 .and_then(|p| p.setup.cleanup.clone());
             let merged = self
                 .known_pr(thread)
                 .filter(|pr| pr.state == PrState::Merged);
             let merged_at = merged.map(|pr| pr.head).filter(|head| !head.is_empty());
-            if let Err(error) = self.worker().clean(thread, cleanup, merged_at).await {
+            let on_unsaved = on_unsaved(at_ms, now_ms());
+            let cleaned = self.worker().clean(thread, cleanup, merged_at, on_unsaved);
+            if let Err(error) = cleaned.await {
                 meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't clean up a thread");
             }
         }
+        let threads = archived.into_iter().map(|(_, thread, _)| thread);
+        let unsaved = self.unsaved_among(threads).await;
+        self.set_info(|info| info.unsaved = unsaved);
         Ok(())
     }
 }
@@ -333,10 +352,14 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_goes_in_minutes_and_its_snapshot_stays_a_month() {
+    fn a_folder_goes_in_minutes_with_unsaved_work_in_a_week_and_its_snapshot_in_a_month() {
         let (minute, archived) = (HOUR / 60, HOUR);
         assert!(!folder_can_go(archived, archived + 5 * minute - 1));
         assert!(folder_can_go(archived, archived + 5 * minute));
+        let week = 7 * 24 * HOUR;
+        let before = on_unsaved(archived, archived + week - 1);
+        assert_eq!(before, OnUnsaved::Keep);
+        assert_eq!(on_unsaved(archived, archived + week), OnUnsaved::Save);
         assert!(!snapshot_can_go(archived, archived + 30 * 24 * HOUR - 1));
         assert!(snapshot_can_go(archived, archived + 30 * 24 * HOUR));
     }

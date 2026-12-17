@@ -194,9 +194,15 @@ impl ArchiveList {
                     .truncate()
                     .child(gone.title.clone()),
             )
+            .children(gone.kept.clone().map(|why| {
+                let why = div().child(why).text_color(look.quiet);
+                why.flex_none().text_size(px(12.))
+            }))
             .child(
                 div()
                     .flex_none()
+                    .min_w(px(64.))
+                    .text_right()
                     .text_size(px(12.))
                     .text_color(look.faint)
                     .when(chosen, Styled::invisible)

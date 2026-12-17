@@ -1744,7 +1744,10 @@ async fn a_folder_that_comes_back_is_set_up_again() {
         .join(".git-ignored");
     assert!(made.exists());
     worker.archive(thread, Archived::ByHand).await.unwrap();
-    let cleaned = worker.clean(thread, None, None).await.unwrap();
+    let cleaned = worker
+        .clean(thread, None, None, OnUnsaved::Keep)
+        .await
+        .unwrap();
     assert_eq!(cleaned, Cleanup::Removed);
     assert!(!made.exists());
 
@@ -1847,7 +1850,8 @@ async fn a_cleanup_script_that_hangs_is_stopped_and_not_run_again_at_once() {
     let hangs = format!("echo x >> {}; sleep 600", began.display());
     let worker = bench.worker.clone();
     let script = Some(hangs.clone());
-    let cleaning = tokio::spawn(async move { worker.clean(thread, script, None).await });
+    let cleaning =
+        tokio::spawn(async move { worker.clean(thread, script, None, OnUnsaved::Keep).await });
     appears(&began).await;
     passes(CLEANUP_LIMIT).await;
     assert_eq!(cleaning.await.unwrap().unwrap(), Cleanup::Kept);
@@ -1856,10 +1860,16 @@ async fn a_cleanup_script_that_hangs_is_stopped_and_not_run_again_at_once() {
         .await;
     assert!(folder.exists());
 
-    let again = bench.worker.clean(thread, Some(hangs), None).await;
+    let again = bench
+        .worker
+        .clean(thread, Some(hangs), None, OnUnsaved::Keep)
+        .await;
     assert_eq!(again.unwrap(), Cleanup::Kept);
     assert_eq!(std::fs::read_to_string(&began).unwrap(), "x\n", "ran once");
-    let fixed = bench.worker.clean(thread, Some("true".into()), None).await;
+    let fixed = bench
+        .worker
+        .clean(thread, Some("true".into()), None, OnUnsaved::Keep)
+        .await;
     assert_eq!(fixed.unwrap(), Cleanup::Removed, "a new script is tried");
     assert!(!folder.exists());
 }
@@ -1871,7 +1881,11 @@ async fn a_message_doesnt_wait_for_a_cleanup_script() {
     let began = bench.dir.join("began");
     let hangs = format!("touch {}; sleep 600", began.display());
     let worker = bench.worker.clone();
-    let cleaning = tokio::spawn(async move { worker.clean(thread, Some(hangs), None).await });
+    let cleaning = tokio::spawn(async move {
+        worker
+            .clean(thread, Some(hangs), None, OnUnsaved::Keep)
+            .await
+    });
     appears(&began).await;
     bench.tell(thread, "two").await;
     bench.started().await;
@@ -2277,7 +2291,10 @@ async fn an_archived_folder_goes_only_when_nothing_is_lost_and_comes_back() {
         bench.worker.local(thread).unwrap().worktree,
     );
     assert_eq!(
-        worker.clean(thread, None, None).await.unwrap(),
+        worker
+            .clean(thread, None, None, OnUnsaved::Keep)
+            .await
+            .unwrap(),
         Cleanup::Kept,
         "still in use"
     );
@@ -2290,13 +2307,19 @@ async fn an_archived_folder_goes_only_when_nothing_is_lost_and_comes_back() {
 
     std::fs::write(tree.path.join("work.txt"), "unsaved").unwrap();
     assert_eq!(
-        worker.clean(thread, None, None).await.unwrap(),
+        worker
+            .clean(thread, None, None, OnUnsaved::Keep)
+            .await
+            .unwrap(),
         Cleanup::Kept
     );
     assert!(tree.path.join("work.txt").exists());
     std::fs::remove_file(tree.path.join("work.txt")).unwrap();
     assert_eq!(
-        worker.clean(thread, None, None).await.unwrap(),
+        worker
+            .clean(thread, None, None, OnUnsaved::Keep)
+            .await
+            .unwrap(),
         Cleanup::Removed
     );
     assert!(!tree.path.exists());
@@ -2329,7 +2352,7 @@ async fn a_folder_with_unsaved_work_goes_once_you_say_so() {
             unpushed: 0
         })
     );
-    let clean = || worker.clean(thread, None, None);
+    let clean = || worker.clean(thread, None, None, OnUnsaved::Keep);
     assert_eq!(clean().await.unwrap(), Cleanup::Kept, "it wasn't archived");
 
     worker.drop_folder(thread).await.unwrap();
@@ -2340,11 +2363,28 @@ async fn a_folder_with_unsaved_work_goes_once_you_say_so() {
     assert_eq!(clean().await.unwrap(), Cleanup::Kept, "that was before");
 
     worker.drop_folder(thread).await.unwrap();
+    assert_eq!(worker.unsaved_folder(thread).await.unwrap(), None);
     assert_eq!(clean().await.unwrap(), Cleanup::Removed);
     assert!(!tree.path.exists());
-    assert_eq!(worker.unsaved_folder(thread).await.unwrap(), None);
     worker.restore(thread).await.unwrap();
     assert!(tree.path.exists() && !work.exists());
+}
+
+#[tokio::test]
+async fn unsaved_work_goes_in_the_snapshot_and_comes_back_with_a_message() {
+    let mut bench = Bench::new();
+    let (thread, folder) = archived(&mut bench).await;
+    std::fs::write(folder.join("work.txt"), "unsaved").unwrap();
+    let worker = bench.worker.clone();
+    let clean = |on_unsaved| worker.clean(thread, None, None, on_unsaved);
+    assert_eq!(clean(OnUnsaved::Keep).await.unwrap(), Cleanup::Kept);
+    assert_eq!(clean(OnUnsaved::Save).await.unwrap(), Cleanup::Removed);
+    assert!(!folder.exists());
+
+    bench.tell(thread, "two").await;
+    bench.started().await;
+    let work = std::fs::read_to_string(folder.join("work.txt"));
+    assert_eq!(work.unwrap(), "unsaved");
 }
 
 #[tokio::test]

@@ -696,6 +696,18 @@ impl Shell {
             format!("once {worker} is back online")
         };
         lines.push(Line::default());
+        let kept = folders::kept(&hub.index, thread);
+        if !kept.is_empty() {
+            let name = if kept.len() == 1 {
+                "Delete folder…"
+            } else {
+                "Delete folders…"
+            };
+            let ask = Line::new(name, move |shell: &mut Self, window, cx| {
+                shell.ask_about_folders(&kept, window, cx);
+            });
+            lines.push(ask.by_key('f'));
+        }
         lines.push(Line {
             danger: true,
             key: Some('d'),

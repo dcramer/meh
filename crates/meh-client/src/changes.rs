@@ -1,5 +1,5 @@
 use meh_link::{
-    api::{Index, Listed, ThreadCommand, family},
+    api::{Index, Listed, ThreadCommand, UnsavedFolder, family},
     shared::{Op, State},
 };
 use meh_proto::{
@@ -39,6 +39,7 @@ pub struct Shown {
 struct Real {
     threads: BTreeMap<ThreadId, Option<Listed>>,
     stale: BTreeMap<DeviceId, BTreeSet<ThreadId>>,
+    unsaved: BTreeMap<DeviceId, Vec<UnsavedFolder>>,
     state: Option<State>,
 }
 
@@ -95,6 +96,11 @@ impl Real {
         for (worker, stale) in std::mem::take(&mut self.stale) {
             if let Some(info) = index.workers.get_mut(&worker) {
                 info.stale = stale;
+            }
+        }
+        for (worker, unsaved) in std::mem::take(&mut self.unsaved) {
+            if let Some(info) = index.workers.get_mut(&worker) {
+                info.unsaved = unsaved;
             }
         }
         if let Some(state) = self.state.take() {
@@ -154,6 +160,19 @@ impl Real {
                     }
                 }
                 was_stale
+            }
+            ThreadCommand::DropFolder => {
+                let mut was_unsaved = false;
+                for (worker, info) in &mut index.workers {
+                    if info.unsaved.iter().any(|it| it.thread == thread) {
+                        self.unsaved
+                            .entry(*worker)
+                            .or_insert_with(|| info.unsaved.clone());
+                        info.unsaved.retain(|it| it.thread != thread);
+                        was_unsaved = true;
+                    }
+                }
+                was_unsaved
             }
             ThreadCommand::Archive => {
                 let mut changed = self.happens(index, thread, at_ms, |summary| {
@@ -504,6 +523,25 @@ mod tests {
         assert!(app.shown.workers[&worker].stale.is_empty());
         app.shown.forget(number);
         assert!(app.shown.workers[&worker].stale.contains(&thread));
+    }
+
+    #[test]
+    fn a_folder_you_let_go_of_isnt_shown_as_kept() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("a", |_| {});
+        let worker = bench.worker;
+        let kept = vec![UnsavedFolder {
+            thread,
+            uncommitted: true,
+            unpushed: 0,
+        }];
+        let info = bench.index.workers.get_mut(&worker).unwrap();
+        info.unsaved = kept.clone();
+        let mut app = App::new(bench);
+        let number = app.tell(thread, ThreadCommand::DropFolder).unwrap();
+        assert!(app.shown.workers[&worker].unsaved.is_empty());
+        app.shown.forget(number);
+        assert_eq!(app.shown.workers[&worker].unsaved, kept);
     }
 
     #[test]

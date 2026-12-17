@@ -320,6 +320,55 @@ fn remove_with(repo: &Path, tree: &Worktree, flags: &[&str]) -> Result<()> {
     git(repo, args.chain([tree.path.as_ref()])).map(drop)
 }
 
+pub fn can_be_saved(tree: &Worktree) -> Result<bool> {
+    let modules = git(&tree.path, ["rev-parse", "--git-path", "modules"])?;
+    if tree.path.join(modules).exists() {
+        return Ok(false);
+    }
+    let status = ["status", "--porcelain", "-z", "--untracked-files=all"];
+    let status = git(&tree.path, status)?;
+    let is_a_repository = |entry: &str| entry.starts_with("?? ") && entry.ends_with('/');
+    if status.split('\0').any(is_a_repository) {
+        return Ok(false);
+    }
+    let but = format!("--exclude={DEVICES}/*");
+    let on_no_branch = ["rev-list", "--count", "HEAD", "--not", "--branches", &but];
+    let on_no_branch = on_no_branch.into_iter().chain(["--remotes"]);
+    Ok(git(&tree.path, on_no_branch)? == "0")
+}
+
+pub fn remove_and_save(repo: &Path, tree: &Worktree) -> Result<()> {
+    git(&tree.path, ["add", "--all"])?;
+    let files = git(&tree.path, ["write-tree"])?;
+    if files != git(&tree.path, ["rev-parse", "HEAD^{tree}"])? {
+        let commit = [
+            "-c",
+            "user.name=meh",
+            "-c",
+            "user.email=meh@localhost",
+            "commit-tree",
+            &files,
+            "-p",
+            "HEAD",
+            "-m",
+            "Not committed when its folder was deleted",
+        ];
+        let commit = git(&tree.path, commit)?;
+        git(repo, ["update-ref", &uncommitted(tree), &commit])?;
+    }
+    remove_with_unsaved(repo, tree)
+}
+
+fn bring_back_uncommitted(repo: &Path, tree: &Worktree) -> Result<()> {
+    let saved = uncommitted(tree);
+    if git(repo, ["rev-parse", "--verify", "--quiet", &saved]).is_err() {
+        return Ok(());
+    }
+    let source = format!("--source={saved}");
+    git(&tree.path, ["restore", &source, "--worktree", "--", "."])?;
+    git(repo, ["update-ref", "-d", &saved]).map(drop)
+}
+
 pub fn drop_branch_merged_at(repo: &Path, tree: &Worktree, commit: &str) -> Result<()> {
     if git(repo, ["rev-parse", &kept(tree)])? != commit {
         return Ok(());
@@ -328,6 +377,7 @@ pub fn drop_branch_merged_at(repo: &Path, tree: &Worktree, commit: &str) -> Resu
 }
 
 pub fn forget(repo: &Path, tree: &Worktree) -> Result<()> {
+    git(repo, ["update-ref", "-d", &uncommitted(tree)])?;
     git(repo, ["update-ref", "-d", &kept(tree)]).map(drop)
 }
 
@@ -351,7 +401,19 @@ fn kept(tree: &Worktree) -> String {
     format!("refs/meh/{}", tree.branch.trim_start_matches("meh/"))
 }
 
+fn uncommitted(tree: &Worktree) -> String {
+    format!(
+        "refs/meh-uncommitted/{}",
+        tree.branch.trim_start_matches("meh/")
+    )
+}
+
 pub fn restore(repo: &Path, tree: &Worktree) -> Result<()> {
+    add_again(repo, tree)?;
+    bring_back_uncommitted(repo, tree)
+}
+
+fn add_again(repo: &Path, tree: &Worktree) -> Result<()> {
     git(repo, ["worktree", "prune"])?;
     let branch = format!("refs/heads/{}", tree.branch);
     let path: &OsStr = tree.path.as_ref();
@@ -893,6 +955,60 @@ mod tests {
         forget(&repo.repo(), &tree).unwrap();
         let error = restore(&repo.repo(), &tree).unwrap_err().to_string();
         assert!(error.contains("more than 30 days ago"), "{error}");
+    }
+
+    #[test]
+    fn what_wasnt_committed_comes_back_with_its_folder_once() {
+        let repo = Repo::new();
+        let tree = repo.thread("Work");
+        commit(&tree.path, "old");
+        commit(&tree.path, "changed");
+        fs::remove_file(tree.path.join("old")).unwrap();
+        fs::write(tree.path.join("changed"), "again").unwrap();
+        fs::write(tree.path.join("new"), "x").unwrap();
+        assert!(can_be_saved(&tree).unwrap());
+        remove_and_save(&repo.repo(), &tree).unwrap();
+        assert!(!tree.path.exists());
+
+        restore(&repo.repo(), &tree).unwrap();
+        let read = |file: &str| fs::read_to_string(tree.path.join(file)).ok();
+        assert_eq!(read("old"), None);
+        assert_eq!(read("changed").unwrap(), "again");
+        assert_eq!(read("new").unwrap(), "x");
+        assert_eq!(
+            unsaved(&tree).unwrap(),
+            Unsaved {
+                uncommitted: true,
+                unpushed: 2
+            }
+        );
+
+        remove_with_unsaved(&repo.repo(), &tree).unwrap();
+        restore(&repo.repo(), &tree).unwrap();
+        assert_eq!(read("new"), None, "you said it could go");
+
+        fs::write(tree.path.join("new"), "x").unwrap();
+        remove_and_save(&repo.repo(), &tree).unwrap();
+        forget(&repo.repo(), &tree).unwrap();
+        restore(&repo.repo(), &tree).unwrap();
+        assert_eq!(read("new"), None, "it was too long ago");
+    }
+
+    #[test]
+    fn work_that_a_snapshot_would_miss_cant_be_saved() {
+        let repo = Repo::new();
+        let nested = repo.thread("Nested");
+        let inside = nested.path.join("inside");
+        fs::create_dir(&inside).unwrap();
+        git(&inside, ["init", "--quiet"]).unwrap();
+        commit(&inside, "file");
+        assert!(!can_be_saved(&nested).unwrap());
+
+        let loose = repo.thread("Loose");
+        git(&loose.path, ["checkout", "--quiet", "--detach"]).unwrap();
+        assert!(can_be_saved(&loose).unwrap());
+        commit(&loose.path, "on-no-branch");
+        assert!(!can_be_saved(&loose).unwrap());
     }
 
     #[test]

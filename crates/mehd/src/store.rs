@@ -138,6 +138,13 @@ pub struct Local {
     pub cut_offs: Vec<u64>,
 }
 
+impl Local {
+    pub fn is_dropped(&self, summary: &Summary) -> bool {
+        let archived_at = summary.archived_at_ms;
+        archived_at.is_some() && self.dropped_when_archived_at == archived_at
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Unheard {
     pub delivered: u64,

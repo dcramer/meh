@@ -1,5 +1,5 @@
 use super::{
-    super::{Cleanup, Result},
+    super::{Cleanup, OnUnsaved, Result},
     Actor,
 };
 use crate::{
@@ -35,6 +35,7 @@ pub(super) struct Cleaning {
     script: String,
     pub(super) running: SettingUp,
     merged_at: Option<String>,
+    on_unsaved: OnUnsaved,
     done: oneshot::Sender<Result<Cleanup>>,
 }
 
@@ -53,16 +54,17 @@ impl Actor {
         &mut self,
         cleanup: Option<String>,
         merged_at: Option<String>,
+        on_unsaved: OnUnsaved,
         done: oneshot::Sender<Result<Cleanup>>,
     ) {
-        match self.can_clean(cleanup.as_deref()).await {
+        match self.can_clean(cleanup.as_deref(), on_unsaved).await {
             Ok(None) => {}
             Ok(Some(cleanup)) => return drop(done.send(Ok(cleanup))),
             Err(error) => return drop(done.send(Err(error))),
         }
         self.stop(TurnEnd::Interrupted).await;
         let Some(script) = cleanup else {
-            return drop(done.send(self.remove_folder(merged_at).await));
+            return drop(done.send(self.remove_folder(merged_at, on_unsaved).await));
         };
         let (folder, thread, port) = (
             self.local.worktree.path.clone(),
@@ -76,11 +78,16 @@ impl Actor {
                 run_script(&runs, &folder, thread, port, CLEANUP_LIMIT).await
             }),
             merged_at,
+            on_unsaved,
             done,
         });
     }
 
-    async fn can_clean(&mut self, cleanup: Option<&str>) -> Result<Option<Cleanup>> {
+    async fn can_clean(
+        &mut self,
+        cleanup: Option<&str>,
+        on_unsaved: OnUnsaved,
+    ) -> Result<Option<Cleanup>> {
         if self.local.removed {
             return Ok(Some(Cleanup::Removed));
         }
@@ -96,8 +103,13 @@ impl Actor {
             return Ok(None);
         }
         let (tree, merged) = (self.local.worktree.clone(), self.is_merged());
-        let unsaved = meh_telemetry::blocking(move || worktree::unsaved(&tree)).await??;
-        Ok((!nothing_lost(&unsaved, merged)).then_some(Cleanup::Kept))
+        let can_go = meh_telemetry::blocking(move || {
+            Ok::<_, worktree::GitError>(
+                nothing_lost(&worktree::unsaved(&tree)?, merged)
+                    || (on_unsaved == OnUnsaved::Save && worktree::can_be_saved(&tree)?),
+            )
+        });
+        Ok((!can_go.await??).then_some(Cleanup::Kept))
     }
 
     pub(super) async fn cleaned_up(&mut self, result: std::result::Result<(), String>) {
@@ -107,7 +119,9 @@ impl Actor {
         processes::stop_soon(self.thread).await;
         let Err(error) = result else {
             self.local.cleanup_failed = None;
-            let removed = self.remove_folder(cleaning.merged_at).await;
+            let removed = self
+                .remove_folder(cleaning.merged_at, cleaning.on_unsaved)
+                .await;
             return drop(cleaning.done.send(removed));
         };
         let before = self.local.cleanup_failed.take();
@@ -140,8 +154,7 @@ impl Actor {
     }
 
     fn is_dropped(&self) -> bool {
-        let archived_at = self.summary.archived_at_ms;
-        archived_at.is_some() && self.local.dropped_when_archived_at == archived_at
+        self.local.is_dropped(&self.summary)
     }
 
     fn is_merged(&self) -> bool {
@@ -149,7 +162,11 @@ impl Actor {
         pr.is_some_and(|pr| pr.state == PrState::Merged)
     }
 
-    async fn remove_folder(&mut self, merged_at: Option<String>) -> Result<Cleanup> {
+    async fn remove_folder(
+        &mut self,
+        merged_at: Option<String>,
+        on_unsaved: OnUnsaved,
+    ) -> Result<Cleanup> {
         let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
         let (merged, dropped) = (self.is_merged(), self.is_dropped());
         meh_telemetry::blocking(move || {
@@ -157,6 +174,8 @@ impl Actor {
                 worktree::remove_with_unsaved(&repo, &tree)?;
             } else if nothing_lost(&worktree::unsaved(&tree)?, merged) {
                 worktree::remove(&repo, &tree)?;
+            } else if on_unsaved == OnUnsaved::Save && worktree::can_be_saved(&tree)? {
+                worktree::remove_and_save(&repo, &tree)?;
             } else {
                 return Ok::<_, worktree::GitError>(Cleanup::Kept);
             }

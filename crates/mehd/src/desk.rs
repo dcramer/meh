@@ -36,8 +36,8 @@ use found_servers::{Found, Places};
 use meh_link::{
     api::{
         BlobReply, CloneFolders, Commits, FoundRepository, KnownProject, Lent, Order, PutAway,
-        Report, StartThread, TerminalAction, TerminalChunk, ThreadCommand, UsageReport, UsedTurn,
-        What, Why, WorkerCommand, WorkerInfo,
+        Report, StartThread, TerminalAction, TerminalChunk, ThreadCommand, UnsavedFolder,
+        UsageReport, UsedTurn, What, Why, WorkerCommand, WorkerInfo,
     },
     build::unpack,
     load::{Load, Moment},
@@ -830,7 +830,9 @@ impl Desk {
                 self.archive(thread, Archived::ByHand).await.map_err(say)?;
                 return Ok(json!(self.put_away(thread).await));
             }
-            ThreadCommand::DropFolder => worker.drop_folder(thread).await,
+            ThreadCommand::DropFolder => worker.drop_folder(thread).await.map(|()| {
+                self.set_info(|info| info.unsaved.retain(|it| it.thread != thread));
+            }),
             ThreadCommand::Restore => worker.restore(thread).await,
             ThreadCommand::Keep => self.keep(thread),
             ThreadCommand::Delete => match worker.delete(thread).await {
@@ -878,9 +880,22 @@ impl Desk {
     }
 
     async fn put_away(&self, thread: ThreadId) -> PutAway {
-        let mut unsaved = vec![];
         let family = self.family(thread).unwrap_or_default();
-        for thread in [thread].into_iter().chain(family) {
+        let threads: Vec<_> = [thread].into_iter().chain(family).collect();
+        let unsaved = self.unsaved_among(threads.iter().copied()).await;
+        self.set_info(|info| {
+            info.unsaved.retain(|it| !threads.contains(&it.thread));
+            info.unsaved.extend(unsaved.iter().cloned());
+        });
+        PutAway { unsaved }
+    }
+
+    async fn unsaved_among(
+        &self,
+        threads: impl IntoIterator<Item = ThreadId>,
+    ) -> Vec<UnsavedFolder> {
+        let mut unsaved = vec![];
+        for thread in threads {
             match self.0.worker.unsaved_folder(thread).await {
                 Ok(folder) => unsaved.extend(folder),
                 Err(error) => {
@@ -888,7 +903,7 @@ impl Desk {
                 }
             }
         }
-        PutAway { unsaved }
+        unsaved
     }
 
     pub fn family(&self, thread: ThreadId) -> Result<Vec<ThreadId>, WorkerError> {

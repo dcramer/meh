@@ -238,6 +238,7 @@ pub struct WorkerInfo {
     pub installing: Option<Vec<String>>,
     pub problems: Vec<String>,
     pub stale: BTreeSet<ThreadId>,
+    pub unsaved: Vec<UnsavedFolder>,
     pub disk_bytes: u64,
     pub update: Option<NewVersion>,
     #[serde(default)]

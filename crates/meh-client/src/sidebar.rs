@@ -1,6 +1,6 @@
 use crate::{
     find::{is_many, score},
-    project_name, words,
+    folders, project_name, words,
 };
 use meh_link::api::{Index, Listed, family};
 use meh_proto::{
@@ -351,6 +351,7 @@ pub struct Gone {
     pub title: String,
     pub pr: Option<u64>,
     pub since_ms: u64,
+    pub kept: Option<String>,
 }
 
 pub fn archived(index: &Index, typed: &str) -> Vec<Archive> {
@@ -372,6 +373,7 @@ pub fn archived(index: &Index, typed: &str) -> Vec<Archive> {
                 title: found.title,
                 pr: summary.pr.as_ref().map(|pr| pr.number),
                 since_ms: summary.archived_at_ms.unwrap_or(summary.last_active_ms),
+                kept: folders::why_kept(&folders::kept(index, top)),
             });
         }
     }
