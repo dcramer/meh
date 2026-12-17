@@ -1541,7 +1541,8 @@ with numbers of their own.
   wakes a thread. `mehd` then skips the notification, and the page shows its one line instead. A
   subthread isn't asked, because its last message goes to its parent.
 - **Agents** are yours first (this replaces ON8). mehd runs the one on the device, and gets its own
-  from npm only where that's missing or too old. npm's key is built in, so if npm ever changes it,
+  from npm only where that's missing or too old, or where you choose meh's copy for a device, so
+  that nobody has to update it there. npm's key is built in, so if npm ever changes it,
   meh's copies stay as they are until a release has the new one.
 - **The oldest agents that work,** Claude Code 2.1.219 and Codex 0.150.0, are the oldest that were
   tried: a turn with a tool, hooks and a connector. What a Claude model needs is from Claude Code's

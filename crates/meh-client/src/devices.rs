@@ -195,24 +195,58 @@ pub struct AgentLine {
     pub words: String,
     pub whose: &'static str,
     pub update: Option<String>,
+    pub can_choose: bool,
 }
 
-pub fn agent_lines(name: &str, about: &AgentVersion) -> Vec<AgentLine> {
+const YOURS: &str = "Yours";
+const MEHS_COPY: &str = "meh's copy";
+
+pub fn copies(updates_itself: bool) -> [(bool, &'static str, &'static str); 2] {
+    let how = match updates_itself {
+        true => "meh keeps it up to date",
+        false => "Automatic updates are off",
+    };
+    [
+        (false, YOURS, "You keep it up to date"),
+        (true, MEHS_COPY, how),
+    ]
+}
+
+pub fn agent_lines(name: &str, about: &AgentVersion, wants_mehs: bool) -> Vec<AgentLine> {
     let line = |version: &str, whose| AgentLine {
         name: format!("{name} {version}"),
         words: String::new(),
         whose,
         update: None,
+        can_choose: false,
     };
+    if about.can_choose && wants_mehs {
+        let words = match (about.is_own, &about.problem) {
+            (false, _) => String::new(),
+            (true, None) => "Installing meh's copy. Yours runs until it's here.".to_owned(),
+            (true, Some(why)) => {
+                format!("Couldn't install meh's copy: {why}. Yours runs while it keeps trying.")
+            }
+        };
+        return vec![AgentLine {
+            words,
+            can_choose: true,
+            ..line(&about.version, MEHS_COPY)
+        }];
+    }
     let old = about.yours.as_ref().map(|old| AgentLine {
         words: too_old(old),
         update: Some(old.update.clone()),
-        ..line(&old.version, "")
+        can_choose: about.can_choose,
+        ..line(&old.version, if about.can_choose { YOURS } else { "" })
     });
     let in_use = match about.is_own {
         true if old.is_some() => None,
-        true => Some(line(&about.version, "Yours")),
-        false => Some(line(&about.version, "meh's copy")),
+        true => Some(AgentLine {
+            can_choose: about.can_choose,
+            ..line(&about.version, YOURS)
+        }),
+        false => Some(line(&about.version, MEHS_COPY)),
     };
     old.into_iter().chain(in_use).collect()
 }
@@ -301,8 +335,9 @@ mod tests {
                 version,
                 is_own,
                 yours,
+                ..AgentVersion::default()
             };
-            agent_lines("Claude Code", &about)
+            agent_lines("Claude Code", &about, false)
         };
         let fine = lines("2.1.348", true, None);
         assert_eq!((fine.len(), fine[0].whose), (1, "Yours"));
@@ -324,6 +359,35 @@ mod tests {
 
         let ancient = lines("2.1.348", false, old(&["meh"]));
         assert!(ancient[0].words.contains("too old for meh"));
+    }
+
+    #[test]
+    fn mehs_copy_can_be_chosen_only_where_yours_would_do() {
+        let lines = |is_own, can_choose, problem: Option<&str>, wants_mehs| {
+            let about = AgentVersion {
+                version: "2.1.348".into(),
+                is_own,
+                can_choose,
+                problem: problem.map(str::to_owned),
+                yours: None,
+            };
+            let mut lines = agent_lines("Claude Code", &about, wants_mehs);
+            assert_eq!(lines.len(), 1);
+            lines.remove(0)
+        };
+        let yours = lines(true, true, None, false);
+        assert_eq!((yours.whose, yours.can_choose), ("Yours", true));
+        let coming = lines(true, true, None, true);
+        assert_eq!((coming.whose, coming.can_choose), ("meh's copy", true));
+        assert!(coming.words.starts_with("Installing"));
+        let failed = lines(true, true, Some("npm can't be reached"), true);
+        assert!(failed.words.contains("npm can't be reached"));
+        let here = lines(false, true, None, true);
+        assert_eq!((here.whose, &*here.words), ("meh's copy", ""));
+        let only = lines(false, false, None, true);
+        assert_eq!((only.whose, only.can_choose), ("meh's copy", false));
+        let older_mehd = lines(true, false, None, true);
+        assert_eq!((older_mehd.whose, older_mehd.can_choose), ("Yours", false));
     }
 
     #[test]
@@ -444,6 +508,7 @@ mod tests {
                     tags: Default::default(),
                     group: None,
                     no_threads: false,
+                    mehs_copies: Default::default(),
                 };
                 index.state.devices.insert(id, device);
                 let info = WorkerInfo {

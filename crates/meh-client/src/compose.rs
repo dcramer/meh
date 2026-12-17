@@ -566,6 +566,7 @@ mod tests {
             tags: Default::default(),
             group: None,
             no_threads: false,
+            mehs_copies: BTreeSet::new(),
         };
         bench.index.state.devices.insert(id, device);
         bench.index.workers.insert(id, info);
@@ -1049,7 +1050,7 @@ mod tests {
             let about = AgentVersion {
                 version: version.into(),
                 is_own,
-                yours: None,
+                ..AgentVersion::default()
             };
             let info = WorkerInfo {
                 versions: [("Claude Code".to_owned(), about)].into(),

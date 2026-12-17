@@ -78,7 +78,11 @@ The repository's own files still count, such as `CLAUDE.md` and `AGENTS.md`.
 meh runs the agent you already have. It doesn't update it or change its settings, so what you use in a
 terminal is what your threads use.
 
-It installs its own copy only where there's none, or where yours is too old:
+On a device you rarely open a terminal on, yours can fall behind. To let meh keep the agent up to date
+there, open the device in **Settings > Devices**, and under **Versions** change **Yours** to **meh's copy**.
+Yours runs until meh's copy is installed, and stays as it is. Each device has its own choice for each agent.
+
+Unless you choose that, meh installs its own copy only where there's none, or where yours is too old:
 
 | | Claude Code | Codex | Antigravity |
 | --- | --- | --- | --- |
@@ -95,7 +99,8 @@ copy, and it names the command that updates yours. Threads on other models still
 Google, and only if it's the file Google's own list describes. It's kept in meh's own folder, and nothing
 else on the device sees it. meh looks for a newer one once a day, and changes over when no turn is
 running on that agent, or after a day of waiting. A running thread keeps the one it started with. Once
-yours is new enough for every model, meh's copy goes. If a new one turns out not to work with meh,
+yours is new enough for every model, meh's copy goes, unless you chose it. With **Update automatically**
+off, it stays at the version it has. If a new one turns out not to work with meh,
 [we can hold it back](/docs/mehd/#what-it-asks-mehtools). That never touches yours.
 
 Claude Code also needs a small program of meh's, and Node to run it. Those are always meh's own.

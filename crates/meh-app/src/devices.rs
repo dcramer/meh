@@ -419,18 +419,59 @@ impl Shell {
             };
             rows.push(row.render(cx));
         }
-        let agents = info.versions.iter();
-        let lines = agents.flat_map(|(name, about)| devices::agent_lines(name, about));
-        let device = self.hub.read(cx).device_name(id);
-        rows.extend(lines.enumerate().map(|(at, line)| {
-            let row = Row::new(line.name).detail(line.words);
-            let row = match line.update {
-                Some(command) => row.control(copy_update(at, command, device.clone(), cx)),
-                None => row.state(line.whose, cx),
+        let hub = self.hub.read(cx);
+        let device = hub.device_name(id);
+        let its = hub.index.state.devices.get(&id);
+        let mehs_copies = its.map(|its| its.mehs_copies.clone()).unwrap_or_default();
+        for of in Harness::ALL {
+            let Some(about) = info.versions.get(of.name()) else {
+                continue;
             };
-            row.render(cx)
-        }));
+            for line in devices::agent_lines(of.name(), about, mehs_copies.contains(&of)) {
+                let row = Row::new(line.name).detail(line.words);
+                let row = match line.update {
+                    Some(command) => {
+                        row.control(copy_update(rows.len(), command, device.clone(), cx))
+                    }
+                    None => row,
+                };
+                let row = match line.can_choose {
+                    true => row.control(self.copy_picker(id, of, line.whose, cx)),
+                    false => row.state(line.whose, cx),
+                };
+                rows.push(row.render(cx));
+            }
+        }
         rows
+    }
+
+    fn copy_picker(
+        &self,
+        id: DeviceId,
+        harness: Harness,
+        whose: &'static str,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let key = SharedString::from(format!("copy-{}", harness.name()));
+        ui::select(key.clone(), None, whose, &self.spots, cx)
+            .named(format!("{}: {whose}", harness.name()))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                let updates_itself = !shell.hub.read(cx).index.state.no_updates;
+                let lines = devices::copies(updates_itself).map(|(mehs_copy, words, detail)| {
+                    let op = Op::DeviceAgent {
+                        id,
+                        harness,
+                        mehs_copy,
+                    };
+                    Line {
+                        on: words == whose,
+                        detail: detail.to_owned(),
+                        ..Line::new(words, move |shell, _, cx| shell.change(op.clone(), cx))
+                    }
+                });
+                let at = shell.spots.menu(key.clone());
+                shell.show_menu(at, lines.into(), window, cx)
+            }))
     }
 
     fn update_button(

@@ -487,6 +487,9 @@ impl Launcher for Agents {
 
     fn remark(&self, profile: ProfileId, choice: &ModelChoice) -> Option<String> {
         let of = self.harness(profile)?;
+        if self.programs.installer.prefers_mehs(of) {
+            return None;
+        }
         let own = self.programs.installer.yours(of)?;
         let model = Some(choice.model.as_str());
         let needed = agent_versions::needed(of, model);

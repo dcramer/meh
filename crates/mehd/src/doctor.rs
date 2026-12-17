@@ -7,7 +7,7 @@ use crate::{
 use meh_link::api::WorkerInfo;
 use meh_proto::profile::Harness;
 use serde_json::{Value, json};
-use std::{path::Path, process::Stdio, time::Duration};
+use std::{collections::BTreeSet, path::Path, process::Stdio, time::Duration};
 use tokio::process::Command;
 
 pub type Check = (bool, String);
@@ -39,6 +39,11 @@ fn git_is_recent(version: &str) -> bool {
     (parts.next(), parts.next()) >= (Some(2), Some(20))
 }
 
+fn runs_mehs(info: &WorkerInfo) -> BTreeSet<Harness> {
+    let is_mehs = |of: &Harness| info.versions.get(of.name()).is_some_and(|it| !it.is_own);
+    Harness::ALL.into_iter().filter(is_mehs).collect()
+}
+
 async fn tools(programs: &Programs, info: Option<WorkerInfo>) -> Vec<Check> {
     let mut checks = vec![];
     match version(Path::new("git")).await {
@@ -53,8 +58,9 @@ async fn tools(programs: &Programs, info: Option<WorkerInfo>) -> Vec<Check> {
         )),
     }
     let installer = &programs.installer;
-    installer.look_around().await;
     let info = info.unwrap_or_default();
+    installer.prefer_mehs(runs_mehs(&info));
+    installer.look_around().await;
     let mut none = true;
     for of in Harness::ALL {
         let (name, program) = (of.name(), installer.ready(of));

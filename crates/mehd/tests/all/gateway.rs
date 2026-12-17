@@ -31,6 +31,7 @@ use mehd::{
 };
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeSet,
     path::PathBuf,
     process::Command,
     sync::{Arc, Mutex},
@@ -1818,6 +1819,34 @@ async fn a_second_install_on_the_same_device_is_turned_away() {
     let other = Some("another".to_owned());
     let joined = join(other, DeviceKind::Computer).await;
     assert!(joined.is_ok(), "the code still works");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_hears_whose_copy_of_an_agent_to_run() {
+    let remote = remote_in(Net::new().await).await;
+    let (mut news, mut index) = remote.ready().await;
+    let (id, harness) = (remote.worker, Harness::Codex);
+    for (mehs_copy, copies) in [(true, vec![harness]), (false, vec![])] {
+        let copies: BTreeSet<_> = copies.into_iter().collect();
+        let op = Op::DeviceAgent {
+            id,
+            harness,
+            mehs_copy,
+        };
+        change(&remote.app, [op]).await;
+        until(&mut news, &mut index, |index| {
+            index.state.devices[&id].mehs_copies == copies
+        })
+        .await;
+        soon(async {
+            while remote.desk.mehs_copies() != copies {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        let kept: BTreeSet<Harness> = remote.desk.worker().setting("mehs-copies").unwrap();
+        assert_eq!(kept, copies, "it still knows when it starts offline");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
