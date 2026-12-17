@@ -1207,10 +1207,7 @@ impl Shell {
                 ))
             });
         let another = ui::button("another-gateway", "Use another gateway", Weight::Plain, cx)
-            .on_click(cx.listener(|shell, _, window, cx| {
-                shell.setup = Some(Setup::another_gateway(&shell.hub, window, cx));
-                shell.setup_shown(window, cx);
-            }));
+            .on_click(cx.listener(|shell, _, window, cx| shell.use_another_gateway(window, cx)));
         div()
             .size_full()
             .flex()

@@ -558,6 +558,11 @@ impl Shell {
         cx.notify();
     }
 
+    pub fn use_another_gateway(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.setup = Some(Setup::another_gateway(&self.hub, window, cx));
+        self.setup_shown(window, cx);
+    }
+
     pub fn setup_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.over = None;
         self.let_go_of_page(cx);

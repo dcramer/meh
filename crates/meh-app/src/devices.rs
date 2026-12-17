@@ -664,6 +664,10 @@ impl Shell {
         let info = hub.index.workers.get(&id);
         if is_gateway {
             lines.extend(self.move_line(id, at, cx));
+            lines.push(Line::new(
+                "Use another gateway…",
+                move |shell, window, cx| shell.use_another_gateway(window, cx),
+            ));
         } else if info.is_some_and(|info| info.online) {
             let name = name.clone();
             lines.push(Line::new(
