@@ -139,7 +139,7 @@ struct Net {
 
 async fn a_gateway(name: &str) -> (Computer, String, Client, DeviceKey) {
     let mut computer = Computer::new(name);
-    let (probe, port) = free_port();
+    let (probe, port) = crate::free_port();
     drop(probe);
     let mut config = computer.config();
     config.role = Role::Gateway {
@@ -462,16 +462,10 @@ fn handed_over(net: &mut Net, port: u16) -> Moved {
     }
 }
 
-fn free_port() -> (std::net::TcpListener, u16) {
-    let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = probe.local_addr().unwrap().port();
-    (probe, port)
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_move_the_old_gateway_gave_up_on_is_undone() {
     let mut net = Net::new().await;
-    let (probe, port) = free_port();
+    let (probe, port) = crate::free_port();
     drop(probe);
     net.with_secret().await;
     let there = handed_over(&mut net, port);
@@ -500,7 +494,7 @@ async fn a_move_the_old_gateway_gave_up_on_is_undone() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_move_that_was_cut_off_is_finished() {
     let mut net = Net::new().await;
-    let (probe, port) = free_port();
+    let (probe, port) = crate::free_port();
     drop(probe);
     net.with_secret().await;
     let there = handed_over(&mut net, port);
@@ -524,7 +518,7 @@ async fn a_move_that_was_cut_off_is_finished() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_computer_that_cant_be_the_gateway_goes_back() {
     let mut net = Net::new().await;
-    let (_taken, port) = free_port();
+    let (_taken, port) = crate::free_port();
     net.with_secret().await;
     handed_over(&mut net, port);
     net.atlas.run(&[]);

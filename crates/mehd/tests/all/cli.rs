@@ -16,7 +16,6 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     io::{BufRead, BufReader, Read, Write},
-    net::TcpListener,
     os::unix::fs::{PermissionsExt, symlink},
     path::PathBuf,
     process::{Child, Command, Stdio},
@@ -59,8 +58,7 @@ struct Place {
 impl Place {
     fn new() -> Self {
         let folder = std::env::temp_dir().join(format!("meh-cli-{:x}", rand::random::<u32>()));
-        let port = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = port.local_addr().unwrap().port();
+        let (_, port) = crate::free_port();
         let place = Self {
             folder,
             port,
