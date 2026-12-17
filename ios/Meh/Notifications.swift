@@ -19,7 +19,7 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         withObservationTracking {
             _ = gateway.waiting
             _ = gateway.standing
-        } onChange: {
+        } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.badge()
                 self?.watch(gateway)
