@@ -1,7 +1,7 @@
 use crate::{project_name, words};
 use meh_link::api::{Index, Listed};
 use meh_proto::{
-    event::Checks,
+    event::{BackgroundTask, Checks},
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     thread::{Mark, Summary},
 };
@@ -139,12 +139,21 @@ fn news(index: &Index, listed: &Listed) -> Option<String> {
             format!("{what} on #{}", pr.number)
         }),
         Mark::Running if !is_online(index, listed) => Some("Its device is offline".into()),
+        Mark::Running if !summary.running => in_the_background(&summary.background),
         Mark::Running => {
             let doing = said().or_else(|| summary.step.clone());
             Some(doing.unwrap_or_else(|| "Working".into()))
         }
         Mark::Done | Mark::Paused | Mark::Waiting | Mark::Idle => None,
     }
+}
+
+fn in_the_background(tasks: &[BackgroundTask]) -> Option<String> {
+    let first = &tasks.first()?.subject;
+    Some(match tasks.len() - 1 {
+        0 => format!("In the background: {first}"),
+        more => format!("In the background: {first}, and {more} more"),
+    })
 }
 
 fn families(index: &Index) -> BTreeMap<ThreadId, Vec<ThreadId>> {
@@ -461,6 +470,7 @@ pub(crate) mod tests {
             sign_in: None,
             said: None,
             step: None,
+            background: vec![],
         }
     }
 
@@ -656,6 +666,13 @@ pub(crate) mod tests {
         bench.thread("Stepping", |s| {
             (s.running, s.step) = (true, Some("Running cargo test".into()));
         });
+        bench.thread("Testing", |s| {
+            let task = |subject: &str| BackgroundTask {
+                id: subject.into(),
+                subject: subject.into(),
+            };
+            s.background = vec![task("Run the tests"), task("Build the docs")];
+        });
         bench.thread("Talking", |s| {
             (s.running, s.pinned) = (true, true);
             (s.said, s.step) = (Some("Nearly there.".into()), Some("Editing a.rs".into()));
@@ -681,6 +698,8 @@ pub(crate) mod tests {
                 "    \"Checks failed on #91\"",
                 "  Talking api-server",
                 "    \"Nearly there.\"",
+                "  Testing api-server",
+                "    \"In the background: Run the tests, and 1 more\"",
                 "  Stepping api-server",
                 "    \"Running cargo test\"",
                 "api-server (1 archived)",

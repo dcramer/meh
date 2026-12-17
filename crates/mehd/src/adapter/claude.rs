@@ -2,8 +2,8 @@ use super::{Capabilities, Output};
 use meh_proto::{
     content::{Block, Data},
     event::{
-        EventKind, FileChange, Live, PlanItem, PlanStatus, Step, StepKind, StepStatus, TurnEnd,
-        Usage,
+        BackgroundTask, EventKind, FileChange, Live, PlanItem, PlanStatus, Step, StepKind,
+        StepStatus, TurnEnd, Usage,
     },
     id::MessageId,
     quota::Reading,
@@ -36,6 +36,7 @@ pub struct Translator {
     readings: BTreeMap<String, Reading>,
     full: Option<(String, u64)>,
     signed_out: bool,
+    background: Vec<BackgroundTask>,
 }
 
 impl Translator {
@@ -52,6 +53,7 @@ impl Translator {
             readings: BTreeMap::new(),
             full: None,
             signed_out: false,
+            background: vec![],
         }
     }
 
@@ -108,6 +110,9 @@ impl Translator {
             Some("system") if message["subtype"] == "compact_boundary" => {
                 vec![Output::Event(EventKind::Compacted)]
             }
+            Some("system") if message["subtype"] == "background_tasks_changed" => {
+                self.background(&message["tasks"])
+            }
             Some("system") if message["subtype"] == "api_retry" => {
                 let text = super::retrying("Anthropic", message["error_status"].as_u64());
                 vec![Output::Live(Live::Trouble { text })]
@@ -116,6 +121,26 @@ impl Translator {
             Some("result") => self.turn_finished(message, now_ms),
             _ => vec![],
         }
+    }
+
+    fn background(&mut self, tasks: &Value) -> Vec<Output> {
+        let tasks: Vec<_> = tasks
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|task| task["ambient"] != true)
+            .filter_map(|task| {
+                Some(BackgroundTask {
+                    id: task["task_id"].as_str()?.to_owned(),
+                    subject: task["description"].as_str().unwrap_or_default().to_owned(),
+                })
+            })
+            .collect();
+        if tasks == self.background {
+            return vec![];
+        }
+        self.background.clone_from(&tasks);
+        vec![Output::Event(EventKind::Background { tasks })]
     }
 
     fn planned(&mut self, message: &Value) -> Option<()> {
@@ -670,6 +695,31 @@ mod tests {
         assert_eq!(
             events(claude.message(&shorter, NOW)),
             [EventKind::Compacted]
+        );
+    }
+
+    #[test]
+    fn says_what_still_runs_in_the_background_and_leaves_out_watchers() {
+        let mut claude = Translator::new("/work");
+        let changed = |tasks: Value| json!({"type": "system", "subtype": "background_tasks_changed", "tasks": tasks});
+        let tests = json!({"task_id": "b1", "task_type": "local_bash",
+            "description": "Run the tests"});
+        let watcher = json!({"task_id": "w1", "task_type": "monitor",
+            "description": "Watch the log", "ambient": true});
+        let running = BackgroundTask {
+            id: "b1".into(),
+            subject: "Run the tests".into(),
+        };
+        assert_eq!(
+            events(claude.message(&changed(json!([tests, watcher])), NOW)),
+            [EventKind::Background {
+                tasks: vec![running]
+            }]
+        );
+        assert_eq!(claude.message(&changed(json!([tests])), NOW), []);
+        assert_eq!(
+            events(claude.message(&changed(json!([watcher])), NOW)),
+            [EventKind::Background { tasks: vec![] }]
         );
     }
 

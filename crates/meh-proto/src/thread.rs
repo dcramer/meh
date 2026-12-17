@@ -1,7 +1,7 @@
 use crate::{
     event::{
-        Archived, Checks, Event, EventKind, ModelChoice, PrState, PullRequest, StepStatus, TurnEnd,
-        Usage, Wait,
+        Archived, BackgroundTask, Checks, Event, EventKind, ModelChoice, PrState, PullRequest,
+        StepStatus, TurnEnd, Usage, Wait,
     },
     gist,
     id::{ProfileId, QuestionId, ThreadId},
@@ -54,6 +54,8 @@ pub struct Summary {
     pub said: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub background: Vec<BackgroundTask>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -105,6 +107,7 @@ impl Summary {
             sign_in: None,
             said: None,
             step: None,
+            background: vec![],
         })
     }
 
@@ -194,10 +197,12 @@ impl Summary {
                 self.stop_waiting();
                 self.hush();
                 self.waits.clear();
+                self.background.clear();
             }
             EventKind::Delivered { .. } | EventKind::MessageRemoved { .. } => self.due = false,
             EventKind::Waiting(wait) => self.waits.push(wait.clone()),
             EventKind::WaitOver { id, .. } => self.waits.retain(|wait| wait.id != *id),
+            EventKind::Background { tasks } => self.background.clone_from(tasks),
             EventKind::Restored => {
                 self.restore();
                 self.restored = true;
@@ -225,7 +230,7 @@ impl Summary {
         if self.question.is_some() || self.sign_in.is_some() {
             return Mark::NeedsYou;
         }
-        if self.running {
+        if self.running || !self.background.is_empty() {
             return Mark::Running;
         }
         if self.paused_until_ms.is_some() {
@@ -596,5 +601,28 @@ mod tests {
         log.push(EventKind::Waiting(checks));
         let why = Archived::ByHand;
         assert_eq!(log.push(EventKind::Archived { why }), Mark::Idle);
+    }
+
+    #[test]
+    fn work_left_running_in_the_background_keeps_it_running() {
+        let mut log = Log::new();
+        let tasks = |subjects: &[&str]| EventKind::Background {
+            tasks: subjects
+                .iter()
+                .map(|subject| BackgroundTask {
+                    id: (*subject).into(),
+                    subject: (*subject).into(),
+                })
+                .collect(),
+        };
+        log.push(EventKind::TurnStarted);
+        log.push(tasks(&["Run the tests"]));
+        assert_eq!(log.push(finished(TurnEnd::Finished)), Mark::Running);
+        assert!(!log.0.running);
+        assert_eq!(log.push(tasks(&[])), Mark::Idle);
+        log.push(tasks(&["Run the tests"]));
+        let why = Archived::ByHand;
+        assert_eq!(log.push(EventKind::Archived { why }), Mark::Idle);
+        assert!(log.0.background.is_empty());
     }
 }

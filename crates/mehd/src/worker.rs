@@ -265,6 +265,7 @@ impl Shared {
                 usage: Usage::default(),
             })?;
         }
+        actor.forget_background();
         if !goes_on {
             let text = "Something in this thread keeps going wrong in meh, so it's stopped until \
                         meh restarts.";
@@ -337,6 +338,7 @@ impl Worker {
                     usage: Usage::default(),
                 })?;
             }
+            actor.forget_background();
             worker.run(thread, actor);
         }
         Ok(worker)
@@ -1034,6 +1036,7 @@ impl Actor {
                 usage: Usage::default(),
             });
         }
+        self.forget_background();
         processes::stop_soon(self.thread).await;
     }
 
@@ -1490,6 +1493,12 @@ impl Actor {
         });
     }
 
+    fn forget_background(&mut self) {
+        if !self.summary.background.is_empty() {
+            self.record(EventKind::Background { tasks: vec![] });
+        }
+    }
+
     fn record(&mut self, kind: EventKind) {
         if let Err(error) = self.log(kind) {
             tracing::error!("exception.message" = %error, "gen_ai.conversation.id" = %self.thread, "couldn't log an event");
@@ -1534,6 +1543,7 @@ impl Actor {
                     }
                     if self.summary.sign_in.is_some() {
                         self.agent = None;
+                        self.forget_background();
                     }
                     self.deliver().await;
                 }
@@ -1555,6 +1565,7 @@ impl Actor {
             None => {
                 self.agent = None;
                 self.native = None;
+                self.forget_background();
                 if self.summary.running {
                     self.traced.span().in_scope(|| {
                         tracing::error!(
@@ -1728,7 +1739,7 @@ mod tests {
     use super::*;
     use crate::adapter::{Capabilities, Inspected, NotSignedIn, Reply, SignIn};
     use crate::aside::tests::goes_on_while_locked;
-    use meh_proto::{content::Data, profile::Harness, thread::Mark};
+    use meh_proto::{content::Data, event::BackgroundTask, profile::Harness, thread::Mark};
     use std::process::Command as Process;
 
     #[derive(Default)]
@@ -1971,6 +1982,42 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
+    }
+
+    #[tokio::test]
+    async fn background_work_outlives_the_turn_but_not_the_agent() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        let tests = BackgroundTask {
+            id: "b1".into(),
+            subject: "Run the tests".into(),
+        };
+        bench.fake.say(EventKind::Background {
+            tasks: vec![tests.clone()],
+        });
+        bench.fake.say(finished(TurnEnd::Finished));
+        let summary = bench
+            .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+            .await;
+        assert_eq!(
+            (summary.mark(), summary.background),
+            (Mark::Running, vec![tests.clone()])
+        );
+        bench.fake.0.lock().unwrap().say = None;
+        let summary = bench
+            .until(|kind| *kind == EventKind::Background { tasks: vec![] })
+            .await;
+        assert_eq!(summary.mark(), Mark::Idle);
+
+        bench.tell(thread, "two").await;
+        bench.started().await;
+        bench.fake.say(EventKind::Background { tasks: vec![tests] });
+        bench
+            .until(|kind| matches!(kind, EventKind::Background { .. }))
+            .await;
+        bench.restart();
+        assert!(bench.worker.summary(thread).unwrap().background.is_empty());
     }
 
     #[tokio::test]

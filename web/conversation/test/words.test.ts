@@ -211,6 +211,9 @@ test("the line under the title follows meh-proto's order of states", () => {
   assert.equal(stateLine({ ...base, paused_until_ms: at(14, 30) }, times, now), "Paused until 14:30.");
   assert.equal(stateLine({ ...base, sign_in: "Sign in to Claude again", waiting_since_ms: at(13, 54) }, times, now), "Waiting for you to sign in.");
   assert.equal(stateLine({ ...base, failed: true }, times, now), "The last turn failed. Started at 13:46.");
+  const tests = { id: "b1", subject: "Run the tests" };
+  assert.equal(stateLine({ ...base, background: [tests] }, times, now), "Running something in the background.");
+  assert.equal(stateLine({ ...base, background: [tests, { ...tests, id: "b2" }] }, times, now), "Running 2 things in the background.");
 });
 
 test("small sentences", () => {
