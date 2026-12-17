@@ -121,7 +121,7 @@ impl Shell {
                 let mark = ui::icon("x").text_color(look(cx).failed);
                 row.lead(mark).detail(problem)
             }
-            (None, None) => row.icon("plug", cx).code(it.address),
+            (None, None) => row.icon("plug", cx),
         };
         let row = row
             .show_some(is_trying.then(|| ui::busy("Trying it", cx)))
