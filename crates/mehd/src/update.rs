@@ -1,8 +1,10 @@
 mod arriving;
+pub mod hold;
 pub mod trial;
 
 use crate::{desk::Desk, home::Home, now_ms, ports};
 use arriving::{Arriving, SentFile};
+use hold::Hold;
 use meh_link::{
     api::NewVersion,
     build::{Build, Running, Unfit, sum_of},
@@ -296,9 +298,10 @@ impl Updates {
         self.proven().await;
         let mut wanted = self.wanted.subscribe();
         let mut since: Option<(Instant, u64)> = None;
+        let mut hold: Option<Hold> = None;
         loop {
             let Some(Wanted { version, sent }) = wanted.borrow_and_update().clone() else {
-                since = None;
+                (since, hold) = (None, None);
                 self.now.send_replace(false);
                 let failed = trial::sent_one_failed(home).map(|failed| NewVersion {
                     version: failed.version,
@@ -324,6 +327,9 @@ impl Updates {
                 };
                 desk.set_info(|info| info.update = Some(update));
             };
+            if sent.is_none() {
+                hold = None;
+            }
             if !*self.now.borrow() && sent.is_none() {
                 if let Some(failed) = trial::failed(home, version) {
                     say(None, Some(went_back(&failed.why)));
@@ -356,9 +362,13 @@ impl Updates {
                     let (end, by_ms) = *since.get_or_insert_with(day);
                     say(Some(by_ms), None);
                     tracing::info!("{version} is ready, and starts once nothing is running");
+                    let mut holding = hold.take().unwrap_or_else(|| Hold::new(desk.worker()));
                     tokio::select! {
-                        () = self.quiet(desk, end) => return Ready { program, version, sent },
-                        _ = wanted.changed() => {}
+                        () = self.quiet(desk, end, &mut holding) => {
+                            holding.until_it_restarts();
+                            return Ready { program, version, sent };
+                        }
+                        _ = wanted.changed() => hold = Some(holding),
                     }
                 }
                 Err(error) => {
@@ -380,12 +390,13 @@ impl Updates {
         }
     }
 
-    async fn quiet(&self, desk: &Desk, end: Instant) {
+    async fn quiet(&self, desk: &Desk, end: Instant, hold: &mut Hold) {
         let mut now = self.now.subscribe();
         while Instant::now() < end && !*now.borrow() {
             if desk.worker().hold_turns() {
                 return;
             }
+            hold.take_turns();
             let asked = now.wait_for(|now| *now);
             let _ = tokio::time::timeout(QUIET, asked).await;
         }

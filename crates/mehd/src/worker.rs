@@ -24,8 +24,9 @@ use std::{
         Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicU32, Ordering},
     },
+    time::Duration,
 };
-use tokio::sync::{Semaphore, SemaphorePermit, broadcast, mpsc, oneshot};
+use tokio::sync::{Semaphore, SemaphorePermit, broadcast, mpsc, oneshot, watch};
 
 #[derive(Debug, thiserror::Error)]
 pub enum WorkerError {
@@ -189,6 +190,7 @@ type Ask = (Command, oneshot::Sender<Result<()>>);
 struct Shared {
     store: Aside<Store>,
     slots: Arc<Semaphore>,
+    puts_off: watch::Sender<bool>,
     most: u32,
     line: Arc<AtomicU32>,
     name: Mutex<String>,
@@ -249,6 +251,7 @@ impl Worker {
         let shared = Arc::new(Shared {
             store: Aside::new(store),
             slots,
+            puts_off: watch::Sender::new(false),
             most,
             line: Arc::default(),
             name: Mutex::new("this device".to_owned()),
@@ -297,6 +300,18 @@ impl Worker {
         let all = all.unwrap_or_default();
         all.values()
             .any(|(_, summary)| !summary.background.is_empty())
+    }
+
+    pub fn has_run_in_the_background_for(&self, time: Duration) -> bool {
+        let all = log_error("couldn't look for what's in the background", self.all());
+        let all = all.unwrap_or_default();
+        let mut tasks = all.values().flat_map(|(_, summary)| &summary.background);
+        let long_ago = now_ms().saturating_sub(time.as_millis() as u64);
+        tasks.any(|task| task.since_ms.is_some_and(|since| since <= long_ago))
+    }
+
+    pub fn put_off_turns(&self, is_on: bool) {
+        self.shared.puts_off.send_replace(is_on);
     }
 
     pub fn let_turns(&self) {

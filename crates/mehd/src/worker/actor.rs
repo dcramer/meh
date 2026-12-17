@@ -764,23 +764,35 @@ impl Actor {
             return false;
         }
         let slots = self.shared.slots.clone();
-        if let Ok(slot) = slots.clone().try_acquire_owned() {
+        let mut puts_off = self.shared.puts_off.subscribe();
+        let is_put_off = *puts_off.borrow();
+        if !is_put_off && let Ok(slot) = slots.clone().try_acquire_owned() {
             self.slot = Some(slot);
             return true;
         }
         let place = InLine::new(&self.shared.line);
         let ahead = place.ahead;
         self.waiting = Some(Box::pin(async move {
-            let slot = slots.acquire_owned().await.ok();
-            drop(place);
-            slot
+            let _place = place;
+            loop {
+                if puts_off.wait_for(|is_on| !is_on).await.is_err() {
+                    return None;
+                }
+                let slot = slots.clone().acquire_owned().await.ok()?;
+                if !*puts_off.borrow() {
+                    return Some(slot);
+                }
+            }
         }));
         let (name, most) = (self.shared.name.lock().unwrap().clone(), self.shared.most);
         let ahead = match ahead {
             0 => String::new(),
             ahead => format!(", {ahead} ahead"),
         };
-        let text = format!("Waiting for {name}{ahead}. It runs {most} at once.");
+        let text = match is_put_off {
+            true => format!("Waiting for {name} to update."),
+            false => format!("Waiting for {name}{ahead}. It runs {most} at once."),
+        };
         self.record(EventKind::Note { text });
         false
     }
