@@ -87,6 +87,10 @@ pub enum Update {
         profile: ProfileId,
         works: bool,
     },
+    WaitsForYou {
+        thread: ThreadId,
+        text: String,
+    },
     Gone {
         thread: ThreadId,
     },
@@ -1364,8 +1368,7 @@ impl Actor {
             self.nudge(why);
         } else {
             self.local.notes.push(why);
-            let text = format!("{note} {}", waits_for_you());
-            self.record(EventKind::Note { text });
+            self.wait_for_you(format!("{note} {}", waits_for_you()));
         }
         self.save();
     }
@@ -1376,9 +1379,16 @@ impl Actor {
         self.local.notes.extend(self.local.nudge.take());
         self.handed(queued);
         self.save();
-        self.record(EventKind::Note {
-            text: waits_for_you(),
-        });
+        self.wait_for_you(waits_for_you());
+    }
+
+    fn wait_for_you(&mut self, text: String) {
+        self.record(EventKind::Note { text: text.clone() });
+        let thread = self.thread;
+        let _ = self
+            .shared
+            .updates
+            .send(Update::WaitsForYou { thread, text });
     }
 
     fn fail(&mut self, error: String) {

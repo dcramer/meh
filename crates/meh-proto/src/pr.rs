@@ -94,6 +94,22 @@ impl PrDetail {
         }
     }
 
+    pub fn is_open(&self) -> bool {
+        matches!(self.state, PrState::Draft | PrState::Open)
+    }
+
+    pub fn failed_checks(&self) -> Vec<&str> {
+        let failed = |check: &&Check| check.state == CheckState::Failed;
+        let failed = self.checks.iter().filter(failed);
+        failed.map(|check| check.name.as_str()).collect()
+    }
+
+    pub fn asks_for_changes_since(&self, old: &Self) -> bool {
+        self.reviews.iter().any(|review| {
+            review.verdict == Verdict::ChangesRequested && !old.reviews.contains(review)
+        })
+    }
+
     pub fn news(&self, old: Option<&Self>) -> Vec<String> {
         let number = self.number;
         let Some(old) = old else {
@@ -138,19 +154,18 @@ impl PrDetail {
         }
         let (before, now) = (old.checks_state(), self.checks_state());
         if before != now {
-            let failed: Vec<_> = self
-                .checks
-                .iter()
-                .filter(|check| check.state == CheckState::Failed)
-                .map(|check| check.name.as_str())
-                .collect();
             let passed = self
                 .checks
                 .iter()
                 .filter(|check| check.state == CheckState::Passed)
                 .count();
             match now {
-                Checks::Failing => news.push(format!("Checks failed: {}.", failed.join(", "))),
+                Checks::Failing => {
+                    news.push(format!(
+                        "Checks failed: {}.",
+                        self.failed_checks().join(", ")
+                    ));
+                }
                 Checks::Passing if passed == 1 => news.push("The check passed.".to_owned()),
                 Checks::Passing if passed == 2 => news.push("Both checks passed.".to_owned()),
                 Checks::Passing => news.push(format!("All {passed} checks passed.")),
@@ -244,6 +259,28 @@ mod tests {
         assert_eq!(new.short().checks, Checks::Failing);
         new.checks = vec![check("lint", CheckState::Skipped)];
         assert_eq!(new.short().checks, Checks::None);
+    }
+
+    #[test]
+    fn only_a_new_review_asks_for_changes() {
+        let review = |id: &str, verdict| Review {
+            id: id.into(),
+            author: "maria".into(),
+            verdict,
+            body: String::new(),
+        };
+        let asked = PrDetail {
+            reviews: vec![review("1", Verdict::ChangesRequested)],
+            changes_requested: true,
+            ..pr()
+        };
+        assert!(asked.asks_for_changes_since(&pr()));
+        assert!(!asked.asks_for_changes_since(&asked));
+        let mut again = asked.clone();
+        again.reviews.push(review("2", Verdict::Commented));
+        assert!(!again.asks_for_changes_since(&asked));
+        again.reviews[0] = review("3", Verdict::ChangesRequested);
+        assert!(again.asks_for_changes_since(&asked));
     }
 
     #[test]

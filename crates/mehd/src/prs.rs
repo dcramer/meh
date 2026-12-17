@@ -2,7 +2,9 @@ use crate::{
     desk::{Desk, log_error},
     github::{self, GitHubError, MergeMethod},
     worker::WorkerError,
+    worktree,
 };
+use meh_link::api::{Report, Why};
 use meh_proto::{
     event::{Awaited, Checks, EventKind, PrState},
     id::ThreadId,
@@ -14,6 +16,14 @@ const EVERY: Duration = Duration::from_secs(60);
 
 fn key(thread: ThreadId) -> String {
     format!("pr/{thread}")
+}
+
+fn told(thread: ThreadId) -> String {
+    format!("pr-failure-told/{thread}")
+}
+
+fn failing(pr: &PrDetail) -> bool {
+    pr.is_open() && pr.checks_state() == Checks::Failing
 }
 
 fn say(error: impl std::fmt::Display) -> String {
@@ -77,12 +87,16 @@ impl Desk {
         Ok(Some(pr))
     }
 
-    async fn heard(&self, thread: ThreadId, pr: &PrDetail) -> Result<(), WorkerError> {
+    pub async fn heard(&self, thread: ThreadId, pr: &PrDetail) -> Result<(), WorkerError> {
         let old = self.known_pr(thread);
         if old.as_ref() == Some(pr) {
             return Ok(());
         }
+        let before = self.worker().summary(thread)?;
         self.worker().set_setting(&key(thread), pr)?;
+        if !failing(pr) {
+            self.worker().set_setting(&told(thread), &None::<String>)?;
+        }
         let news = pr.news(old.as_ref());
         for note in &news {
             let kind = EventKind::PrChanged {
@@ -95,7 +109,15 @@ impl Desk {
             return Ok(());
         };
         let news = news.join(" ");
-        let waits = self.worker().summary(thread)?.waits;
+        let waits = before.waits;
+        let hears_reviews = waits.iter().any(|wait| wait.what == Awaited::Review);
+        if pr.is_open()
+            && pr.asks_for_changes_since(&old)
+            && !hears_reviews
+            && before.archived.is_none()
+        {
+            self.tell_you(thread, news.clone());
+        }
         let checks = pr.checks_state() != old.checks_state();
         if waits.iter().any(|wait| match wait.what {
             Awaited::Checks => checks,
@@ -104,13 +126,53 @@ impl Desk {
         }) {
             return Ok(());
         }
-        let failing = |pr: &PrDetail| pr.short().checks == Checks::Failing;
         if failing(pr) && !failing(&old) {
             let how = "Fix only the failures this pull request caused, and never skip a check.";
             self.worker().wake(thread, format!("{news} {how}")).await?;
         } else if !self.worker().summary(thread)?.running {
             self.worker().note(thread, news).await?;
         }
+        Ok(())
+    }
+
+    fn tell_you(&self, thread: ThreadId, text: String) {
+        let why = Why::Failed;
+        self.report(Report::Alert { thread, why, text });
+    }
+
+    fn untold_failure(&self, thread: ThreadId) -> Result<Option<PrDetail>, WorkerError> {
+        let summary = self.worker().summary(thread)?;
+        let goes_on = summary.running || summary.due || !summary.waits.is_empty();
+        if goes_on || summary.question.is_some() || summary.archived.is_some() {
+            return Ok(None);
+        }
+        let told: Option<String> = self.worker().setting(&told(thread))?;
+        let pr = self.known_pr(thread).filter(failing);
+        Ok(pr.filter(|pr| told.as_ref() != Some(&pr.head)))
+    }
+
+    pub async fn tell_if_checks_still_fail(&self, thread: ThreadId) -> Result<(), WorkerError> {
+        let Some(pr) = self.untold_failure(thread)? else {
+            return Ok(());
+        };
+        if let Err(error) = self.refresh_pr(thread, pr.number).await {
+            tracing::warn!(
+                "exception.message" = error,
+                "couldn't check a pull request after a turn"
+            );
+        }
+        let Some(pr) = self.untold_failure(thread)? else {
+            return Ok(());
+        };
+        let tree = self.worker().local(thread)?.worktree;
+        let is_on_its_way = worktree::pushed(&tree, &pr.branch).is_some_and(|sent| sent != pr.head);
+        if is_on_its_way {
+            return Ok(());
+        }
+        self.worker().set_setting(&told(thread), &Some(&pr.head))?;
+        let failed = pr.failed_checks().join(", ");
+        let text = format!("Checks still fail on #{}: {failed}.", pr.number);
+        self.tell_you(thread, text);
         Ok(())
     }
 

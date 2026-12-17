@@ -37,6 +37,11 @@ impl Desk {
                             let titled = desk.write_title(thread).await;
                             log_error("couldn't write a title", titled);
                         });
+                        let desk = self.clone();
+                        tokio::spawn(async move {
+                            let told = desk.tell_if_checks_still_fail(thread).await;
+                            log_error("couldn't say that checks still fail", told);
+                        });
                     }
                 }
                 Ok(Update::SignIn { profile, works }) => self.sign_in_changed(profile, works),

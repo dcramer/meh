@@ -1,7 +1,7 @@
 use meh_link::{
     api::{
         FoundAccount, FoundServer, Index, Moved, NewCode, News, StartThread, ThreadCommand,
-        ThreadNews, WorkerCommand,
+        ThreadNews, Why, WorkerCommand,
     },
     client::{self, Client, ClientError, Paired, Stream},
     keys::DeviceKey,
@@ -10,9 +10,10 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    event::{EventKind, ModelChoice, TurnEnd, Usage},
+    event::{Awaited, EventKind, ModelChoice, PrState, TurnEnd, Usage, Wait},
     hlc::Clock,
-    id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
+    id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
+    pr::{Check, CheckState, Mergeable, PrDetail, Review, Verdict},
     profile::{Account, Harness},
     thread::Mark,
 };
@@ -2545,4 +2546,137 @@ async fn a_removed_device_cant_use_a_code_it_asked_for() {
     let again = client::pair(&net.address, &code, false, introduction).await;
     assert!(again.is_err());
     assert_eq!(net.gateway.index().state.devices.len(), 1);
+}
+
+fn pull_request(test: CheckState) -> PrDetail {
+    PrDetail {
+        number: 482,
+        url: "https://github.com/acme/api/pull/482".into(),
+        title: "Fix it".into(),
+        branch: "meh/fix-it".into(),
+        state: PrState::Open,
+        checks: vec![Check {
+            name: "test".into(),
+            state: test,
+            url: None,
+        }],
+        reviews: vec![],
+        comments: vec![],
+        mergeable: Mergeable::Yes,
+        changes_requested: false,
+        yours: true,
+        head: "a".repeat(40),
+    }
+}
+
+fn asking_for_changes(author: &str) -> PrDetail {
+    let review = Review {
+        id: author.into(),
+        author: author.into(),
+        verdict: Verdict::ChangesRequested,
+        body: String::new(),
+    };
+    PrDetail {
+        reviews: vec![review],
+        changes_requested: true,
+        ..pull_request(CheckState::Passed)
+    }
+}
+
+async fn alerted(news: &mut Stream<News>) -> String {
+    soon(async {
+        loop {
+            if let News::Alert { why, text, .. } = news.next().await.unwrap()
+                && why != Why::Finished
+            {
+                return text;
+            }
+        }
+    })
+    .await
+}
+
+impl Remote {
+    async fn idle_with_a_pull_request(&self) -> ThreadId {
+        let thread = self.start("one").await;
+        self.idle_after(thread, 0).await;
+        let pr = pull_request(CheckState::Passed);
+        self.desk.heard(thread, &pr).await.unwrap();
+        thread
+    }
+
+    async fn idle_after(&self, thread: ThreadId, wakes: u32) {
+        soon(async {
+            loop {
+                let worker = self.desk.worker();
+                let woken = worker.local(thread).unwrap().wakes == wakes;
+                let summary = worker.summary(thread).unwrap();
+                if woken && !summary.running && !summary.due {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn you_hear_of_requested_changes_unless_the_agent_waits_for_a_review() {
+    let remote = remote().await;
+    let (mut news, _) = remote.ready().await;
+    let thread = remote.idle_with_a_pull_request().await;
+    let hear = async |author| {
+        let pr = asking_for_changes(author);
+        remote.desk.heard(thread, &pr).await.unwrap();
+    };
+    hear("maria").await;
+    assert_eq!(alerted(&mut news).await, "maria asked for changes on #482.");
+
+    let wait = Wait {
+        id: WaitId::made_at(1),
+        what: Awaited::Review,
+        text: "a review of #482".into(),
+        until_ms: u64::MAX,
+    };
+    let worker = remote.desk.worker();
+    worker.wait(thread, wait.clone()).await.unwrap();
+    hear("jo").await;
+    worker.cancel_wait(thread, wait.id).await.unwrap();
+    hear("sam").await;
+    assert_eq!(alerted(&mut news).await, "sam asked for changes on #482.");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn you_hear_of_failed_checks_once_the_agent_gives_up() {
+    let remote = remote().await;
+    let (mut news, _) = remote.ready().await;
+    tokio::spawn(remote.desk.clone().follow());
+    let thread = remote.idle_with_a_pull_request().await;
+    let (desk, worker) = (&remote.desk, remote.desk.worker());
+    let still_fails = "Checks still fail on #482: test.";
+    let fail = async || {
+        for state in [CheckState::Running, CheckState::Failed] {
+            desk.heard(thread, &pull_request(state)).await.unwrap();
+        }
+    };
+
+    fail().await;
+    assert_eq!(alerted(&mut news).await, still_fails);
+    remote.idle_after(thread, 1).await;
+    desk.tell_if_checks_still_fail(thread).await.unwrap();
+
+    let folder = worker.local(thread).unwrap().worktree.path;
+    git(&folder, "update-ref refs/remotes/origin/meh/fix-it HEAD");
+    fail().await;
+    remote.idle_after(thread, 2).await;
+    desk.tell_if_checks_still_fail(thread).await.unwrap();
+    fail().await;
+    remote.idle_after(thread, 3).await;
+    fail().await;
+    let gave_up = alerted(&mut news).await;
+    assert!(
+        gave_up.starts_with("Checks failed: test.") && gave_up.ends_with("it waits for you."),
+        "told neither twice nor while a fix is on its way: {gave_up}"
+    );
 }

@@ -248,6 +248,12 @@ pub fn has_commits(tree: &Worktree) -> Result<bool> {
     Ok(git(&tree.path, ["rev-parse", "HEAD"])? != tree.base)
 }
 
+pub fn pushed(tree: &Worktree, branch: &str) -> Option<String> {
+    let branch = format!("refs/remotes/origin/{branch}");
+    let commit = git(&tree.path, ["rev-parse", "--verify", "--quiet", &branch]);
+    commit.ok().map(|commit| commit.trim().to_owned())
+}
+
 pub fn unsaved(tree: &Worktree) -> Result<Unsaved> {
     let uncommitted = !git(&tree.path, ["status", "--porcelain"])?.is_empty();
     let range = format!("{}..HEAD", tree.base);
