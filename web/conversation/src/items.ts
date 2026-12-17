@@ -1,10 +1,10 @@
 import type { BlockRef } from "./bridge.ts";
-import type { Block, CutOff, Id, ModelChoice, PlanItem, PrCard, PullRequest, Step } from "./proto.ts";
+import type { Block, CutOff, Id, ModelChoice, PlanItem, PrCard, PullRequest, Step, SubthreadEnd } from "./proto.ts";
 
 export type Placed = { block: Block; ref: BlockRef };
 export type PlacedStep = Step & { seq: number; began: number | null; took: number | null; cutOff?: boolean };
 export type Answers = { question: string; device: Id; workedMs: number; steps: number };
-export type Subthread = { thread: Id; title: string; began: number; ended: number | null; said: string };
+export type Subthread = { thread: Id; title: string; began: number; ended: number | null; end: SubthreadEnd; said: string };
 export type Picture = Placed & { key: string; by: Step | string };
 
 export type Item = { key: string; at: number; rev: number } & (
@@ -59,6 +59,8 @@ export function isPicture(block: Block): boolean {
 }
 
 export const hasEnded = ({ ended }: Subthread) => ended !== null;
+
+export const canFold = (threads: readonly Subthread[]) => threads.every((thread) => hasEnded(thread) && thread.end !== "failed");
 
 export const isRunning = (step: Pick<PlacedStep, "status" | "cutOff">) => step.status === "running" && !step.cutOff;
 
@@ -134,7 +136,7 @@ function settle(turn: Turn, items: Item[]): Pick<Stretch, "items" | "work"> {
   const isLast = (item: Item) => item.is === "question" || answersOf(item) !== null || item === turn.end;
   const answer = turn.quiet || items.some((item) => item.is === "reply") ? null : items.findLast((item) => item.is === "said");
   const said = turn.quiet ? items.filter((item) => item !== turn.answer) : items;
-  const stays = (item: Item) => isTalk(item) || isMade(item) || isLast(item) || item === answer || (item.is === "subthreads" && !item.threads.every(hasEnded));
+  const stays = (item: Item) => isTalk(item) || isMade(item) || isLast(item) || item === answer || (item.is === "subthreads" && !canFold(item.threads));
   return {
     items: [...said.filter((item) => !isMade(item) && !isLast(item)), ...said.filter(isMade), ...said.filter(isLast)],
     work: new Set(said.filter((item) => !stays(item))),

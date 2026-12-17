@@ -6,7 +6,7 @@ use crate::{
 use meh_link::api::Finished;
 use meh_proto::{
     content::Block,
-    event::{Awaited, Event, EventKind, TurnEnd, Wait},
+    event::{Awaited, Event, EventKind, SubthreadEnd, TurnEnd, Wait},
     id::ThreadId,
     thread::Summary,
 };
@@ -24,8 +24,24 @@ fn end_of(kind: EventKind, summary: &Summary) -> Option<TurnEnd> {
     }
 }
 
-fn has_a_result(summary: &Summary) -> bool {
-    summary.question.is_none() && (summary.failed || !summary.is_busy())
+fn is_over(end: &TurnEnd, summary: &Summary) -> bool {
+    let goes_on = summary.due || summary.sign_in.is_some() || summary.paused_until_ms.is_some();
+    summary.question.is_none()
+        && match end {
+            TurnEnd::Finished => !summary.is_busy(),
+            TurnEnd::Failed { .. } => true,
+            TurnEnd::Interrupted => !summary.is_busy() && !goes_on,
+        }
+}
+
+pub fn news_of(title: &str, end: SubthreadEnd, summary: &str) -> String {
+    match end {
+        SubthreadEnd::Finished => format!("Your subthread \"{title}\" finished: {summary}"),
+        SubthreadEnd::Stopped => format!("Your subthread \"{title}\" was stopped."),
+        SubthreadEnd::Failed => {
+            format!("Your subthread \"{title}\" didn't finish. {summary}")
+        }
+    }
 }
 
 impl Desk {
@@ -42,7 +58,7 @@ impl Desk {
                     let Some(end) = end_of(event.kind, &summary) else {
                         continue;
                     };
-                    if let Some(parent) = summary.parent.filter(|_| has_a_result(&summary)) {
+                    if let Some(parent) = summary.parent.filter(|_| is_over(&end, &summary)) {
                         let told = self.tell_parent(parent, thread, &summary.title, &end).await;
                         log_error("couldn't tell a thread its subthread finished", told);
                     }
@@ -73,13 +89,17 @@ impl Desk {
         title: &str,
         end: &TurnEnd,
     ) -> Result<(), WorkerError> {
-        let summary = match end {
+        let (end, summary) = match end {
             TurnEnd::Finished => {
                 let said = self.worker().last_message(thread)?;
-                first_line(&said.unwrap_or_default()).unwrap_or_else(|| "Finished.".to_owned())
+                let line = first_line(&said.unwrap_or_default());
+                (
+                    SubthreadEnd::Finished,
+                    line.unwrap_or_else(|| "Finished.".to_owned()),
+                )
             }
-            TurnEnd::Failed { error } => format!("Failed: {error}"),
-            TurnEnd::Interrupted => return Ok(()),
+            TurnEnd::Failed { error } => (SubthreadEnd::Failed, format!("Failed: {error}")),
+            TurnEnd::Interrupted => (SubthreadEnd::Stopped, "Stopped.".to_owned()),
         };
         if self.worker().summary(parent).is_err() {
             let (desk, title) = (self.clone(), title.to_owned());
@@ -90,6 +110,7 @@ impl Desk {
                         parent,
                         title,
                         summary,
+                        end,
                     })
                     .await;
                 log_error("couldn't tell another device a subthread finished", told);
@@ -99,14 +120,18 @@ impl Desk {
         let own = self.worker().summary(parent)?;
         if !own.running && !awaits(&own, thread) {
             self.worker()
-                .note(
-                    parent,
-                    format!("Your subthread \"{title}\" finished: {summary}"),
-                )
+                .note(parent, news_of(title, end, &summary))
                 .await?;
         }
         self.worker()
-            .record(parent, EventKind::SubthreadFinished { thread, summary })
+            .record(
+                parent,
+                EventKind::SubthreadFinished {
+                    thread,
+                    summary,
+                    end,
+                },
+            )
             .await
     }
 
@@ -187,7 +212,7 @@ mod tests {
     use super::*;
     use meh_proto::{
         event::{BackgroundTask, ModelChoice, Usage},
-        id::ProfileId,
+        id::{MessageId, ProfileId},
     };
 
     #[test]
@@ -212,7 +237,7 @@ mod tests {
             for (seq, kind) in (2..).zip(kinds) {
                 summary.apply(&event(seq, kind.clone())).unwrap();
                 let end = end_of(kind.clone(), &summary);
-                told.push(end.is_some() && has_a_result(&summary));
+                told.push(end.is_some_and(|end| is_over(&end, &summary)));
             }
             told
         };
@@ -272,6 +297,58 @@ mod tests {
         );
         assert_eq!(clean("\n\n"), None);
         assert_eq!(clean(&"I can't tell what this is about. ".repeat(3)), None);
+    }
+
+    #[test]
+    fn a_parent_hears_of_a_stop_only_when_nothing_brings_it_back() {
+        let paused = EventKind::Paused {
+            window: "five hours".into(),
+            until_ms: 9,
+            auto_resume: true,
+            tries_again: false,
+            cut_off: None,
+        };
+        let signed_out = EventKind::SignInNeeded {
+            text: "Sign in to Claude again".into(),
+            told: false,
+        };
+        let queued = EventKind::UserMessage {
+            id: MessageId::made_at(1),
+            content: vec![Block::text("And this")],
+            device: None,
+            queued: true,
+        };
+        let is_told = |before: &[EventKind]| {
+            let start = EventKind::Created {
+                title: "Child".into(),
+                profile: ProfileId::made_at(1),
+                choice: ModelChoice {
+                    model: "m".into(),
+                    effort: None,
+                },
+                parent: Some(ThreadId::made_at(1)),
+            };
+            let event = |kind| Event {
+                seq: 1,
+                at_ms: 1,
+                kind,
+            };
+            let mut summary = Summary::start(&event(start)).unwrap();
+            let over = EventKind::TurnFinished {
+                end: TurnEnd::Interrupted,
+                usage: Usage::default(),
+            };
+            let all = [EventKind::TurnStarted].into_iter();
+            for (seq, kind) in (2..).zip(all.chain(before.iter().cloned()).chain([over])) {
+                let next = Event { seq, ..event(kind) };
+                summary.apply(&next).unwrap();
+            }
+            is_over(&TurnEnd::Interrupted, &summary)
+        };
+        assert!(is_told(&[]), "someone stopped it");
+        assert!(!is_told(&[paused]), "it goes on once the limit resets");
+        assert!(!is_told(&[signed_out]), "it goes on after signing in");
+        assert!(!is_told(&[queued]), "it takes the next message");
     }
 
     #[test]

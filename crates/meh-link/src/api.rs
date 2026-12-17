@@ -8,7 +8,7 @@ use crate::{
 };
 use meh_proto::{
     content::Block,
-    event::{Event, Live, ModelChoice},
+    event::{Event, Live, ModelChoice, SubthreadEnd},
     hlc::Stamp,
     id::{
         BlobId, ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId,
@@ -799,6 +799,8 @@ pub struct Finished {
     pub parent: ThreadId,
     pub title: String,
     pub summary: String,
+    #[serde(default)]
+    pub end: SubthreadEnd,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

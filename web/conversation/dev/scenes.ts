@@ -261,6 +261,14 @@ export function scenes(now: number): Record<string, Scene> {
       [1, { kind: "turn_finished", outcome: "finished", usage }],
     ], now),
 
+    cutShort: scene("Release 2.5", [...handedOut,
+      [6, { kind: "subthread_finished", thread: INSTALLS.windows, summary: "Installs and updates. SmartScreen warns once." }],
+      [4, { kind: "subthread_finished", thread: INSTALLS.linux, summary: "Failed: No space left on device", end: "failed" }],
+      [3, { kind: "subthread_finished", thread: INSTALLS.macos, summary: "Stopped.", end: "stopped" }],
+      [2, { kind: "agent_message", id: "m3", content: text("Windows works. Linux ran out of disk, so I couldn't check it.") }],
+      [2, { kind: "turn_finished", outcome: "finished", usage }],
+    ], now),
+
     quiet: scene("Release 2.5", [
       [40, { kind: "user_message", id: "m1", device: DESK, content: text("Open a pull request for 2.5 and keep an eye on its checks.") }],
       [40, { kind: "turn_started" }],

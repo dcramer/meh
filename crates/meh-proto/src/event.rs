@@ -79,6 +79,15 @@ pub enum TurnEnd {
     Failed { error: String },
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubthreadEnd {
+    #[default]
+    Finished,
+    Stopped,
+    Failed,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanItem {
     pub text: String,
@@ -245,6 +254,8 @@ pub enum EventKind {
     SubthreadFinished {
         thread: ThreadId,
         summary: String,
+        #[serde(default)]
+        end: SubthreadEnd,
     },
     ModelChanged {
         choice: ModelChoice,
@@ -461,6 +472,7 @@ mod tests {
             EventKind::SubthreadFinished {
                 thread,
                 summary: text(),
+                end: SubthreadEnd::Stopped,
             },
             EventKind::ModelChanged { choice },
             EventKind::Paused {

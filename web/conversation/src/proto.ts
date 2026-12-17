@@ -80,6 +80,8 @@ export interface PrCard {
 
 export type CutOff = "meh" | "agent" | "unknown";
 
+export type SubthreadEnd = "finished" | "stopped" | "failed";
+
 export type EventKind =
   | { kind: "created"; title: string; profile: Id; choice: ModelChoice; parent?: Id }
   | { kind: "renamed"; title: string }
@@ -102,7 +104,7 @@ export type EventKind =
   | { kind: "asked"; id: Id; question: string; choices: string[]; pick: number | null }
   | { kind: "answered"; id: Id; answer: string; device: Id; queued?: boolean }
   | { kind: "subthread_started"; thread: Id; title: string }
-  | { kind: "subthread_finished"; thread: Id; summary: string }
+  | { kind: "subthread_finished"; thread: Id; summary: string; end?: SubthreadEnd }
   | { kind: "model_changed"; choice: ModelChoice }
   | { kind: "paused"; window: string; until_ms: number; auto_resume: boolean; tries_again?: boolean; cut_off?: CutOff }
   | { kind: "resumed" }

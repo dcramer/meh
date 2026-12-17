@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Item, type ItemOf, type Turn, lead, stretches } from "../src/items.ts";
-import type { Block, Event, EventKind, PrCard } from "../src/proto.ts";
+import type { Block, Event, EventKind, PrCard, SubthreadEnd } from "../src/proto.ts";
 import { Turns } from "../src/turns.ts";
+import { made } from "../src/words.ts";
 import { MINUTE, delivered, failed, finished, interrupted, log, queued, replied, said, started, step, turnsOf, you } from "./log-of.ts";
 
 const note = (text: string): EventKind => ({ kind: "note", text });
@@ -99,7 +100,7 @@ test("a turn with nothing but an answer has no work to show", () => {
 });
 
 const begin = (thread: string): EventKind => ({ kind: "subthread_started", thread, title: `Title ${thread}` });
-const end = (thread: string, summary = "Done."): EventKind => ({ kind: "subthread_finished", thread, summary });
+const end = (thread: string, summary = "Done.", how?: SubthreadEnd): EventKind => ({ kind: "subthread_finished", thread, summary, ...(how && { end: how }) });
 const waitFor = (...threads: string[]): EventKind => ({ kind: "waiting", id: "w", for: { what: "threads", threads }, text: "them", until_ms: 0 });
 const waitOver: EventKind = { kind: "wait_over", id: "w", end: "happened", note: "They are finished." };
 const rows = (list: Item[]) => list.flatMap((item) => (item.is === "subthreads" ? [item.threads.map(({ thread, said }) => `${thread} ${said}`.trim())] : []));
@@ -107,6 +108,14 @@ const rows = (list: Item[]) => list.flatMap((item) => (item.is === "subthreads" 
 test("a subthread shows until it's done, and is in the work after that", () => {
   const of = (...kinds: EventKind[]) => rows(shown(turnsOf(you("a"), started, begin("t"), ...kinds).last!));
   assert.deepEqual([of(), of(end("t")), of(said("m"), finished), of(end("t"), said("m"), finished)], [[["t"]], [["t Done."]], [["t"]], []]);
+});
+
+test("a stopped subthread is over, and one that failed stays in sight", () => {
+  const after = (how?: SubthreadEnd) => {
+    const { all, hasRunningSubthread } = turnsOf(you("a"), started, begin("t"), end("t", "So.", how), said("m"), finished);
+    return [rows(shown(all[0]!)), made(all[0]!).length, hasRunningSubthread];
+  };
+  assert.deepEqual([after(), after("stopped"), after("failed")], [[[], 1, false], [[], 1, false], [[["t So."]], 0, false]]);
 });
 
 test("subthreads started together are one card, and stay until the last one is done", () => {

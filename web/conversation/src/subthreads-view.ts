@@ -69,11 +69,12 @@ class Row {
   }
 
   update(now: number) {
-    const { ended, said } = this.#thread;
-    const drawn = `${ended === null} ${said}`;
+    const { ended, end, said } = this.#thread;
+    const state = ended === null ? "running" : end;
+    const drawn = `${state} ${said}`;
     if (drawn !== this.#drawn) {
       this.#drawn = drawn;
-      this.#mark.replaceChildren(ended === null ? icon("running") : icon("done"));
+      this.#mark.replaceChildren(MARKS[state]());
       this.#said.hidden = !said;
       this.#said.replaceChildren(...drawSaid(said, this.#context.send));
     }
@@ -84,4 +85,17 @@ class Row {
     const time = took(this.#thread, now);
     if (this.#time.textContent !== time) this.#time.textContent = time;
   }
+}
+
+const MARKS = {
+  running: () => icon("running"),
+  finished: () => icon("done"),
+  stopped: () => icon("stopped"),
+  failed: () => dot("dot is-failed", "Failed"),
+};
+
+function dot(kind: string, label: string): HTMLElement {
+  const mark = el("span", { class: kind, label });
+  mark.setAttribute("role", "img");
+  return mark;
 }

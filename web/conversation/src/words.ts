@@ -1,5 +1,5 @@
 import type { Names } from "./bridge.ts";
-import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Subthread, type Turn, elapsed, hasEnded, isRunning } from "./items.ts";
+import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Subthread, type Turn, canFold, elapsed, isRunning } from "./items.ts";
 import type { Action, ModelChoice, PlanItem, PullRequest, Step, Summary, Wait } from "./proto.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
 
@@ -67,7 +67,7 @@ export type Made = { said: Part[]; opens: "changes" | "pr" | "subthread"; about:
 
 export function folded(turn: Turn): Subthread[] {
   const groups = turn.items.slice(turn.leadCount).flatMap((item) => (item.is === "subthreads" ? [item.threads] : []));
-  return [...new Set(groups.filter((threads) => threads.every(hasEnded)).flat())];
+  return [...new Set(groups.filter((threads) => canFold(threads)).flat())];
 }
 
 export function made(turn: Turn): Made[] {

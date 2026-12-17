@@ -26,6 +26,7 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "watching", scene: "running", height: 860, do: `meh.live(${JSON.stringify({ live: "text", message: "live1", append: half })})` },
   { name: "delegated", scene: "delegated", height: 760 },
   { name: "handed-out", scene: "handedOut", height: 560 },
+  { name: "cut-short", scene: "cutShort", height: 620 },
   { name: "handed-back", scene: "handedBack", height: 760 },
   { name: "handed-back-open", scene: "handedBack", height: 860, do: `[...document.querySelectorAll(".made [aria-expanded]")].forEach((b) => b.click())` },
   { name: "quiet", scene: "quiet", height: 560 },

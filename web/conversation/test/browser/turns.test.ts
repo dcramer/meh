@@ -259,6 +259,12 @@ test("a card has what each subthread said, and one that ends says so in place", 
   assert.equal(await tab.run("return window.row === document.querySelectorAll('.subthreads li')[1]"), true);
 });
 
+test("a card tells a subthread that failed or was stopped from one that finished", async () => {
+  const { tab } = await host.open("cutShort");
+  const rows = await tab.run<string[]>("return [...document.querySelectorAll('.subthreads li')].map((row) => `${row.querySelector('.mark [aria-label]')?.getAttribute('aria-label') ?? ''} ${row.innerText.replace(/\\s+/g, ' ')}`.trim())");
+  assert.deepEqual(rows, ["Install on Windows 4m Installs and updates. SmartScreen warns once.", "Failed Install on Linux 5m Failed: No space left on device", "Install on macOS 6m Stopped."]);
+});
+
 test("finished subthreads fold into a button that lists them, and keeps the keyboard", async () => {
   const { tab } = await host.open("handedBack");
   const lists = () => tab.run<number[]>("return [...document.querySelectorAll('.subthreads')].map((list) => list.children.length)");

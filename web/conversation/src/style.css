@@ -173,6 +173,8 @@ main { max-width: 700px; margin: 0 auto; padding-top: 4px; padding-bottom: calc(
 .subthreads p { grid-column: 2 / -1; text-wrap: pretty; overflow-wrap: anywhere; }
 .subthreads p .link { position: relative; z-index: 1; }
 .subthreads p code { font-size: 12px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; }
+.dot.is-failed { background: var(--failed); }
 .made .pr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0 10px; width: 100%; }
 .pr > .icon { grid-row: span 2; width: 16px; height: 16px; }
 .pr .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 600; }

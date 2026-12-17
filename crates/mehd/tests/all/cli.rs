@@ -640,6 +640,11 @@ async fn agents_reach_meh_through_mcp_and_people_through_the_command() {
     let of_race = marks.as_array().unwrap().iter();
     let of_race = of_race.clone().find(|thread| thread["name"] == "race");
     assert_ne!(of_race.unwrap()["state"], json!(Mark::NeedsYou));
+
+    place.done("meh thread archive test --yes");
+    let heard = |said: &Said| said.out.contains("  a subthread was stopped\n");
+    let follow = "meh thread follow race --deadline 1s";
+    place.until(follow, heard).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
