@@ -258,15 +258,19 @@ fn reset(home: &Home, yes: bool, out: Out) -> Result<()> {
     let Some(name) = config.belongs_to().map(str::to_owned) else {
         return Err("this device hasn't joined a gateway".into());
     };
-    let question =
-        format!("Leave {name}? Its threads stay on this device, but nothing can reach them");
-    if !confirm(&question, yes)? {
+    let is_gateway = matches!(config.role, Role::Gateway { .. });
+    if !confirm(&before_leaving(&name, &config.role, now_ms()), yes)? {
         return Ok(());
     }
     service::remove(home)?;
     config.role = Role::Undecided;
     config.save(home)?;
-    out.say("meh: done. Remove this device in the app too, under Settings, Devices");
+    if is_gateway {
+        out.say("meh: done. To make this device your gateway again, with the settings it had, run: meh setup gateway");
+        out.say("Joining another gateway deletes those settings");
+    } else {
+        out.say("meh: done. Remove this device in the app too, under Settings, Devices");
+    }
     out.data(&json!({"left": name}));
     Ok(())
 }
@@ -315,20 +319,34 @@ fn uninstall(home: &Home, yes: bool, delete_threads: bool, out: Out) -> Result<(
 }
 
 fn before_uninstalling(role: &Role, now: u64) -> String {
-    let breaks = match role {
-        Role::Gateway { .. } => {
-            "? It's your gateway, so your apps and other devices can't connect without it. To keep them connected, first make another device the gateway, under Settings, Devices in the app".to_owned()
-        }
+    match who_it_cuts_off(role, now) {
+        Some(who) => format!("Remove meh from this device? {who}"),
+        None => "Remove meh from this device".to_owned(),
+    }
+}
+
+fn before_leaving(name: &str, role: &Role, now: u64) -> String {
+    let leaves =
+        format!("Leave {name}? Its threads stay on this device, but nothing can reach them");
+    match (role, who_it_cuts_off(role, now)) {
+        (Role::Gateway { .. }, Some(who)) => format!("Reset this device? {who}"),
+        (_, Some(who)) => format!("{leaves}. {who}"),
+        (_, None) => leaves,
+    }
+}
+
+fn who_it_cuts_off(role: &Role, now: u64) -> Option<String> {
+    match role {
+        Role::Gateway { .. } => Some("It's your gateway, so your apps and other devices can't connect without it. To keep them connected, first make another device the gateway, under Settings, Devices in the app".to_owned()),
         Role::Worker {
             paired,
             hosted: Some(hosted),
-        } if now < hosted.until_ms => format!(
-            "? It was your gateway before {}, and still tells your devices where to go. Any that haven't connected since then have to be added again",
+        } if now < hosted.until_ms => Some(format!(
+            "It was your gateway before {}, and still tells your devices where to go. Any that haven't connected since then have to be added again",
             paired.gateway_name
-        ),
-        _ => String::new(),
-    };
-    format!("Remove meh from this device{breaks}")
+        )),
+        _ => None,
+    }
 }
 
 pub async fn start(out: Out) -> Result<()> {
@@ -456,7 +474,7 @@ mod tests {
     }
 
     #[test]
-    fn uninstalling_says_who_it_cuts_off() {
+    fn uninstalling_and_leaving_say_who_they_cut_off() {
         let worker = |until_ms: Option<u64>| Role::Worker {
             paired: Box::new(Paired {
                 device: DeviceId::made_at(1),
@@ -486,6 +504,17 @@ mod tests {
         assert!(asked.contains("It's your gateway"), "{asked}");
         let asked = before_uninstalling(&worker(Some(6)), 5);
         assert!(asked.contains("your gateway before atlas"), "{asked}");
+
+        let leaves = "Leave atlas? Its threads stay on this device, but nothing can reach them";
+        assert_eq!(before_leaving("atlas", &worker(None), 5), leaves);
+        let asked = before_leaving("atlas", &worker(Some(6)), 5);
+        assert!(asked.starts_with(leaves), "{asked}");
+        assert!(asked.contains("your gateway before atlas"), "{asked}");
+        let asked = before_leaving("itself", &gateway, 5);
+        assert!(
+            asked.starts_with("Reset this device? It's your gateway"),
+            "{asked}"
+        );
     }
 
     struct NoTools;
