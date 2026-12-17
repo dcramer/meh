@@ -174,6 +174,14 @@ struct Queued {
     content: Vec<Block>,
     waiting: Vec<MessageId>,
     last: u64,
+    from_a_person: bool,
+}
+
+fn texts(content: &[Block]) -> impl Iterator<Item = String> {
+    content.iter().filter_map(|block| match block {
+        Block::Text { text } => Some(text.clone()),
+        _ => None,
+    })
 }
 
 fn sentence(error: &str) -> String {
@@ -762,6 +770,11 @@ impl Actor {
                     || self.summary.paused_until_ms.is_some()
                     || self.summary.sign_in.is_some()
                     || self.waiting.is_some();
+                if device.is_none() && !queued && self.local.wakes >= MOST_WAKES {
+                    let said = texts(&content).collect::<Vec<_>>().join("\n\n");
+                    self.wake(said.clone(), &said);
+                    return Ok(());
+                }
                 self.log(EventKind::UserMessage {
                     id,
                     content,
@@ -1137,6 +1150,16 @@ impl Actor {
             Ok(queued) => queued,
             Err(error) => return self.fail(error.to_string()),
         };
+        let from_threads = queued
+            .as_ref()
+            .filter(|queued| !queued.from_a_person && self.local.nudge.is_none());
+        if let Some(queued) = from_threads
+            && !working
+            && self.local.wakes >= MOST_WAKES
+        {
+            return self.set_aside(queued);
+        }
+        let counts = from_threads.is_some() && self.local.session.is_some();
         if !self.summary.running && !self.has_slot() {
             return;
         }
@@ -1155,6 +1178,7 @@ impl Actor {
             }
             return;
         }
+        self.local.wakes += u32::from(counts);
         let nudge = self.local.nudge.take();
         let content = match (&queued, nudge) {
             (None, nudge) => nudge
@@ -1203,6 +1227,7 @@ impl Actor {
         let store = self.shared.store.lock().unwrap();
         let mut messages = vec![];
         let mut last = 0;
+        let mut people = BTreeSet::new();
         let mut after = self.local.delivered;
         loop {
             let page = store.after(self.thread, after, 500)?;
@@ -1214,8 +1239,11 @@ impl Actor {
                         id,
                         content,
                         queued,
-                        ..
+                        device,
                     } => {
+                        if device.is_some() {
+                            people.insert(id);
+                        }
                         messages.push((id, content, queued));
                         last = event.seq;
                     }
@@ -1233,6 +1261,7 @@ impl Actor {
         if messages.is_empty() {
             return Ok(None);
         }
+        let from_a_person = messages.iter().any(|(id, ..)| people.contains(id));
         let shown = messages.iter().filter(|(.., queued)| *queued);
         let waiting = shown.map(|(id, ..)| *id).collect();
         let mut content: Vec<_> = messages.into_iter().flat_map(|(_, c, _)| c).collect();
@@ -1241,6 +1270,7 @@ impl Actor {
             content,
             waiting,
             last,
+            from_a_person,
         }))
     }
 
@@ -1317,11 +1347,7 @@ impl Actor {
     fn start_unheard(&mut self, content: &[Block], queued: Option<&Queued>) {
         self.tries_again = false;
         if queued.is_none() {
-            let news = content.iter().filter_map(|block| match block {
-                Block::Text { text } => Some(text.clone()),
-                _ => None,
-            });
-            self.local.notes.extend(news);
+            self.local.notes.extend(texts(content));
             self.save();
         }
         self.record(EventKind::TurnStarted);
@@ -1365,14 +1391,18 @@ impl Actor {
             self.nudge(why);
         } else {
             self.local.notes.push(why);
-            self.record(EventKind::Note {
-                text: format!(
-                    "{note} It has carried on {MOST_WAKES} times without you, so now it waits \
-                     for you."
-                ),
-            });
+            let text = format!("{note} {}", waits_for_you());
+            self.record(EventKind::Note { text });
         }
         self.save();
+    }
+
+    fn set_aside(&mut self, queued: &Queued) {
+        self.local.notes.extend(texts(&queued.content));
+        self.handed(Some(queued));
+        self.record(EventKind::Note {
+            text: waits_for_you(),
+        });
     }
 
     fn fail(&mut self, error: String) {
@@ -1488,7 +1518,11 @@ impl Actor {
 
     async fn resume(&mut self, why: &str) {
         self.record(EventKind::Resumed);
-        if self.local.nudge.is_none() && matches!(self.queued(), Ok(None)) {
+        let starts_a_turn = |queued: Queued| queued.from_a_person || self.local.wakes < MOST_WAKES;
+        let has_nothing_to_send = self
+            .queued()
+            .is_ok_and(|queued| !queued.is_some_and(starts_a_turn));
+        if self.local.nudge.is_none() && has_nothing_to_send {
             self.nudge(format!("{why} Carry on where you left off."));
             self.save();
         }
@@ -1507,6 +1541,10 @@ impl Actor {
         let all: Vec<_> = before.into_iter().chain([text]).collect();
         self.local.nudge = Some(all.join("\n\n"));
     }
+}
+
+fn waits_for_you() -> String {
+    format!("This thread has carried on {MOST_WAKES} times without you, so now it waits for you.")
 }
 
 fn note(text: &str) -> Block {
@@ -1808,6 +1846,26 @@ mod tests {
                 .unwrap();
         }
 
+        async fn say_as_a_person(&self, thread: ThreadId, text: &str) {
+            let person = Some(DeviceId::made_at(1));
+            let content = vec![Block::text(text)];
+            self.worker.send(thread, content, person).await.unwrap();
+        }
+
+        async fn finish(&mut self) -> Summary {
+            self.fake.say(finished(TurnEnd::Finished));
+            self.until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+                .await
+        }
+
+        async fn use_up_turns_without_a_person(&mut self, thread: ThreadId) {
+            for n in 1..=MOST_WAKES {
+                self.finish().await;
+                self.tell(thread, &format!("from a thread {n}")).await;
+                self.started().await;
+            }
+        }
+
         async fn until(&mut self, mut wanted: impl FnMut(&EventKind) -> bool) -> Summary {
             loop {
                 let wait = tokio::time::timeout(Duration::from_secs(5), self.updates.recv());
@@ -1950,15 +2008,95 @@ mod tests {
         });
         let note = note.unwrap();
         assert!(
-            note.starts_with("fix 4 It has carried on 3 times"),
+            note.starts_with("fix 4 This thread has carried on 3 times"),
             "{note}"
         );
-        bench.tell(thread, "two").await;
+        bench.say_as_a_person(thread, "two").await;
         bench.started().await;
         let heard = bench.fake.heard();
         let fixes = [1, 2, 3].map(|n| format!("send fix {n}\n\n{NOBODY_ASKED}"));
         assert_eq!(heard[1..4], fixes);
         assert_eq!(heard[4], "send two+<meh-note>\nfix 4\n</meh-note>");
+    }
+
+    #[tokio::test]
+    async fn threads_start_a_few_turns_in_a_row_at_most() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        bench.use_up_turns_without_a_person(thread).await;
+        bench.finish().await;
+        bench.restart();
+        bench.tell(thread, "one too many").await;
+        let log = bench.worker.after(thread, 0, 100).unwrap();
+        let note = format!("one too many {}", waits_for_you());
+        assert_eq!(log.last().unwrap().kind, EventKind::Note { text: note });
+        assert_eq!(bench.worker.summary(thread).unwrap().mark(), Mark::Idle);
+        assert_eq!(bench.fake.heard().len(), 4);
+
+        bench.say_as_a_person(thread, "go on").await;
+        bench.started().await;
+        let expected = "send go on+<meh-note>\none too many\n</meh-note>";
+        assert_eq!(bench.fake.heard()[4], expected);
+        bench.use_up_turns_without_a_person(thread).await;
+        assert_eq!(bench.fake.heard().len(), 8, "it starts counting again");
+    }
+
+    #[tokio::test]
+    async fn messages_between_busy_threads_count_too() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        for n in 1..=MOST_WAKES {
+            bench.tell(thread, &format!("from a thread {n}")).await;
+            bench.fake.say(finished(TurnEnd::Finished));
+            bench.started().await;
+        }
+        bench.tell(thread, "one too many").await;
+        bench.fake.say(finished(TurnEnd::Finished));
+        let summary = bench
+            .until(|kind| matches!(kind, EventKind::Note { .. }))
+            .await;
+        assert!(!summary.due && !summary.running);
+        assert_eq!(bench.fake.heard().len(), 4);
+
+        bench.say_as_a_person(thread, "go on").await;
+        bench.started().await;
+        let expected = "send go on+<meh-note>\none too many\n</meh-note>";
+        assert_eq!(bench.fake.heard()[4], expected);
+    }
+
+    #[tokio::test]
+    async fn a_persons_message_starts_a_turn_whatever_else_is_queued() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        bench.use_up_turns_without_a_person(thread).await;
+        bench.say_as_a_person(thread, "from you").await;
+        bench.tell(thread, "from a thread").await;
+        bench.fake.say(finished(TurnEnd::Finished));
+        bench.started().await;
+        assert_eq!(bench.fake.heard()[4], "send from you+from a thread");
+        assert_eq!(bench.worker.local(thread).unwrap().wakes, 0);
+    }
+
+    #[tokio::test]
+    async fn a_turn_cut_off_by_a_limit_resumes_when_only_threads_have_written() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        bench.use_up_turns_without_a_person(thread).await;
+        bench.tell(thread, "one too many").await;
+        bench.fake.say(EventKind::Paused {
+            window: "5-hour".into(),
+            until_ms: now_ms() + 100,
+            auto_resume: true,
+        });
+        bench.fake.say(finished(TurnEnd::Interrupted));
+        bench.started().await;
+        let heard = bench.fake.heard().pop().unwrap();
+        assert!(heard.starts_with("send one too many+"), "{heard}");
+        assert!(heard.contains("Carry on where you left off."), "{heard}");
     }
 
     #[tokio::test]

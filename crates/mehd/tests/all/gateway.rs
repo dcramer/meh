@@ -1227,6 +1227,8 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         }
     })
     .await;
+    let wakes = there.worker().local(child).unwrap().wakes;
+    assert_eq!(wakes, 1, "nobody asked for that turn, on any device");
     git(&folder, "merge -q devices/gpu-01/train-it");
     assert!(folder.join("model").exists(), "its commits came back");
     let read = use_tool("thread_read", json!({"thread": "meh/train-it"}))
