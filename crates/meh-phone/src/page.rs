@@ -1,0 +1,274 @@
+use crate::phone::Ear;
+use meh_client::{
+    link::{Following, Link},
+    sending::Sending,
+};
+use meh_link::api::ThreadNews;
+use meh_proto::{
+    content::Block,
+    event::{Event, EventKind},
+    id::{DeviceId, ThreadId},
+    thread::Summary,
+};
+use serde_json::{Value, json};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Waiting {
+    No,
+    Loading,
+    Offline,
+    Gone,
+}
+
+impl Waiting {
+    fn name(self) -> &'static str {
+        match self {
+            Self::No => "no",
+            Self::Loading => "loading",
+            Self::Offline => "offline",
+            Self::Gone => "gone",
+        }
+    }
+}
+
+pub struct Page {
+    ear: Ear,
+    pub token: String,
+    ready: bool,
+    setup: Value,
+    pub thread: Option<ThreadId>,
+    pub summary: Option<Summary>,
+    pub events: Vec<Event>,
+    shown: bool,
+    waiting: Waiting,
+    pub sending: Sending,
+    pub following: Option<Following<ThreadNews>>,
+}
+
+pub enum Heard {
+    Nothing,
+    Ask(Value),
+}
+
+impl Page {
+    pub fn new(ear: Ear, token: String) -> Self {
+        Self {
+            ear,
+            token,
+            ready: false,
+            setup: Value::Null,
+            thread: None,
+            summary: None,
+            events: vec![],
+            shown: false,
+            waiting: Waiting::No,
+            sending: Sending::default(),
+            following: None,
+        }
+    }
+
+    fn call(&self, method: &str, arguments: &[String]) {
+        if self.ready {
+            let js = format!("meh.{method}({})", arguments.join(","));
+            (self.ear)(json!({"heard": "page", "js": js}).to_string());
+        }
+    }
+
+    fn json(value: &impl serde::Serialize) -> String {
+        serde_json::to_string(value).unwrap_or_else(|_| "null".into())
+    }
+
+    pub fn set_up(&mut self, theme: &str, names: Value) {
+        let setup = json!({
+            "token": self.token,
+            "theme": theme,
+            "motion": "system",
+            "pace": 1.0,
+            "capabilities": {"device": "phone", "frames": null},
+            "names": names,
+        });
+        if self.setup == setup {
+            return;
+        }
+        let was = std::mem::replace(&mut self.setup, setup);
+        if was.is_null() {
+            return self.begin();
+        }
+        if was["theme"] != self.setup["theme"] {
+            self.call("theme", &[Self::json(&self.setup["theme"])]);
+        }
+        if was["names"] != self.setup["names"] {
+            self.call("names", &[Self::json(&self.setup["names"])]);
+        }
+    }
+
+    fn begin(&self) {
+        self.call("start", &[Self::json(&self.setup)]);
+        self.call("inset", &["8".into(), "false".into()]);
+        self.call("round", &["false".into()]);
+        self.call("place", &["null".into()]);
+    }
+
+    fn set_waiting(&mut self, waiting: Waiting) {
+        self.waiting = waiting;
+        let said = json!({"heard": "waiting", "thread": self.thread, "waiting": waiting.name()});
+        (self.ear)(said.to_string());
+    }
+
+    pub fn open(&mut self, link: &Link, thread: ThreadId) {
+        if self.thread == Some(thread) {
+            return;
+        }
+        self.close();
+        self.thread = Some(thread);
+        self.set_waiting(Waiting::Loading);
+        self.following = Some(link.follow_thread(thread, 0));
+    }
+
+    pub fn close(&mut self) {
+        self.following = None;
+        self.thread = None;
+        self.summary = None;
+        self.events.clear();
+        self.shown = false;
+    }
+
+    fn load(&mut self) {
+        let (Some(thread), Some(summary)) = (self.thread, &self.summary) else {
+            return;
+        };
+        let sending = self.sending.to(thread);
+        self.call(
+            "load",
+            &[
+                Self::json(&thread),
+                Self::json(summary),
+                Self::json(&self.events),
+                "null".into(),
+                Self::json(&sending),
+            ],
+        );
+        self.shown = self.ready;
+    }
+
+    pub fn news(&mut self, news: ThreadNews, own: DeviceId) {
+        match news {
+            ThreadNews::Event { event } => self.event(event, own),
+            ThreadNews::Live { live } => self.call("live", &[Self::json(&live)]),
+            ThreadNews::CaughtUp => {
+                self.set_waiting(Waiting::No);
+                if !self.shown {
+                    self.load();
+                }
+            }
+            ThreadNews::Offline => self.set_waiting(Waiting::Offline),
+            ThreadNews::Gone => {
+                self.set_waiting(Waiting::Gone);
+                self.shown = false;
+            }
+        }
+    }
+
+    fn event(&mut self, event: Event, own: DeviceId) {
+        let applied = match &mut self.summary {
+            Some(summary) if summary.seq > 0 => summary.apply(&event),
+            _ => Summary::start(&event).map(|summary| self.summary = Some(summary)),
+        };
+        if applied.is_err() {
+            return;
+        }
+        let landed = self
+            .thread
+            .and_then(|thread| self.sending.landed(thread, own, &event));
+        if self.shown {
+            self.call(
+                "append",
+                &[
+                    Self::json(&event),
+                    Self::json(&self.summary),
+                    Self::json(&landed),
+                ],
+            );
+        }
+        if self.events.last().is_none_or(|last| last.seq < event.seq) {
+            self.events.push(event);
+        }
+    }
+
+    pub fn sends(&mut self, thread: ThreadId, summary: &Summary, text: String) -> u64 {
+        let content = vec![Block::Text { text }];
+        let message = self
+            .sending
+            .add(thread, summary, content, meh_client::now_ms())
+            .clone();
+        if self.thread == Some(thread) {
+            self.call("sending", &[Self::json(&message)]);
+        }
+        message.number
+    }
+
+    pub fn wasnt_sent(&mut self, number: u64) {
+        self.sending.forget(number);
+        self.call("unsent", &[number.to_string()]);
+    }
+
+    pub fn reply(&self, text: &str) {
+        self.call("reply", &[Self::json(&text)]);
+    }
+
+    pub fn has_question(&self, thread: ThreadId) -> bool {
+        self.thread == Some(thread)
+            && self
+                .summary
+                .as_ref()
+                .is_some_and(|summary| summary.question.is_some())
+    }
+
+    pub fn heard(&mut self, said: Value) -> Heard {
+        if said["call"] == "ready" && said.get("token").is_none() {
+            self.ready = true;
+            if !self.setup.is_null() {
+                self.begin();
+            }
+            if self.waiting == Waiting::No || self.shown {
+                self.load();
+            }
+            return Heard::Nothing;
+        }
+        if said["token"].as_str() != Some(self.token.as_str()) {
+            return Heard::Nothing;
+        }
+        let from = said["thread"].as_str().and_then(|id| id.parse().ok());
+        if from.is_some() && from != self.thread {
+            return Heard::Nothing;
+        }
+        if said["call"] == "needEvents" {
+            let after = said["after"].as_u64().unwrap_or_default();
+            let missed: Vec<String> = self
+                .events
+                .iter()
+                .filter(|event| event.seq > after)
+                .map(Self::json)
+                .collect();
+            for event in missed {
+                self.call("append", &[event, Self::json(&self.summary)]);
+            }
+            return Heard::Nothing;
+        }
+        Heard::Ask(said)
+    }
+
+    pub fn block_text(&self, seq: u64, index: usize) -> Option<String> {
+        let event = self.events.iter().find(|event| event.seq == seq)?;
+        let content = match &event.kind {
+            EventKind::UserMessage { content, .. } | EventKind::AgentMessage { content, .. } => {
+                content
+            }
+            _ => return None,
+        };
+        match content.get(index)? {
+            Block::Text { text } => Some(text.clone()),
+            _ => None,
+        }
+    }
+}
