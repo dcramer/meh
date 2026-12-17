@@ -28,7 +28,6 @@ struct Shot: Sendable {
     let typed: String?
     let say: String?
     let size: CGSize?
-    let seam: Bool
 
     static let asked: Shot? = {
         #if DEBUG
@@ -45,8 +44,7 @@ struct Shot: Sendable {
                 screen: screen, scheme: scheme, file: URL(fileURLWithPath: path),
                 thread: said.string(forKey: "MehShotThread"), typed: said.string(forKey: "MehShotTyped"),
                 say: said.string(forKey: "MehShotSay"),
-                size: said.string(forKey: "MehShotSize").flatMap(Self.size(from:)),
-                seam: said.bool(forKey: "MehShotSeam"))
+                size: said.string(forKey: "MehShotSize").flatMap(Self.size(from:)))
         #else
             return nil
         #endif

@@ -12,8 +12,10 @@ struct MehApp: App {
                 .environment(gateway)
                 .onAppear {
                     Notifications.shared.watch(gateway)
+                    Drive.opened = { gateway.heard(link: $0) }
                     Drive.start()
                 }
+                .onOpenURL { url in gateway.heard(link: url) }
         }
     }
 }

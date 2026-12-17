@@ -42,10 +42,17 @@ The first design was made as screenshots in December 2026. These are its decisio
   in Split View or Stage Manager, or a Mac window, the sidebar is a 280-point column beside the thread.
   The button at the top left hides it and brings it back, and so do swipes, so an iPad in portrait can
   give the thread the whole screen. Below 600 it slides over, as on an iPhone.
-- **On a folding screen** the columns split at the crease, so nothing crosses the fold: threads on the
-  left half, the thread on the right. Closed, it's an iPhone.
+- **On iPhone Duo,** open, the window is 951 by 669 points, so it has columns. Half folded like a book,
+  the columns split at the crease, so nothing crosses the fold: threads on the left half, the thread on
+  the right. iOS 27.1 reports the crease as a `division` reserved region only while it's folded, and the
+  app follows that: flat, it's the usual 280-point sidebar. Closed, it's an iPhone. Folding keeps the
+  thread and the draft. Apple says to lay out by reserved regions, not by the hinge's angle.
 - **The conversation stays readable:** at most 700 points wide, centred, and the composer lines up
   with it. Settings and New thread are at most 640, and pairing 440.
+- **Pairing is by camera.** Add device on the desktop has iPhone or iPad, which shows the invitation as a
+  QR code of a `meh://pair/` link. The Camera app offers to open it in meh, which pairs at once, and meh's
+  own pair screen is a viewfinder that does the same. Pasting the link is the fallback, and the only way
+  where there's no camera: the simulator and the Mac. Nobody types a code.
 - **Notifications** have at most four actions, which is Apple's limit: the first three choices, plus a
   text action for your own words. One per question, never repeated. With previews hidden they say only
   "A thread needs you". The badge counts threads that need you.
@@ -79,24 +86,30 @@ the phone. Shots pair with that link, so every screen is the real app talking to
 `./dev ios look stop` stops it and deletes its folder.
 
 `./dev ios qa` is the walk-through: in the checkout's own simulator, against a fresh gateway, it pairs
-(after a wrong link first), answers a question by tapping a choice in the conversation and another by
+by handing the app a `meh://pair/` link, as the Camera app would (after a wrong link first), answers a question by tapping a choice in the conversation and another by
 typing it, uses Next, Jump to anything, a failed thread, a new thread, every look, Add
-device and Unpair. It saves a simulator screenshot of every step in `target/ios-qa/shots`. Look at them:
+device and Unpair. Where the sidebar is a column, it also hides it and brings it back. It saves a simulator screenshot of every step in `target/ios-qa/shots`. Look at them:
 a step can pass while the screen is wrong. The flow is in [`ios-qa.mjs`](../scripts/ios-qa.mjs).
 
 Not built yet: the desktop and the phone sharing one `./dev look`.
 
 - **The app drives itself.** Debug builds started with `-MehDrive <folder>` read `0001.json`, `0002.json`
   and so on from it, and answer each in `0001.done.json`. They find a control by the name `.named(...)`
-  gives it and act in-process: `tap`, `type`, `see`, `gone`, `look`, `tree`, and `page_see` and
+  gives it and act in-process: `tap`, `type`, `see`, `gone`, `look`, `tree`, `open_link`, and `page_see` and
   `page_tap` for the conversation, through JavaScript. Each waits up to `within` seconds. It needs no
   permission. A failure answers with everything that was on screen, and `ios-qa.mjs` saves it as
   `seen.json` beside a screenshot.
 - **A tap reaches what a person could scroll to.** It prefers what's on screen. So anything hidden must be
   hidden from accessibility too, as the closed sidebar is, or the driver and VoiceOver both find it.
-- **XCUITest doesn't run here yet.** On macOS 27, Xcode 26's test helper, DTServiceHub, is refused by the
-  kernel as too old, so the runner hangs before it connects. Xcode 27 should fix that, and bring back
-  Apple's accessibility audit. On the Mac build, XCUITest's taps report success and reach nothing.
+- **XCUITest does what the driver can't:** real swipes, turning an iPad, moving the Duo's hinge with
+  `XCUIDevice.shared.hinge`, and Apple's accessibility audit, in light and dark. `./dev ios uitest` runs
+  it against a fresh gateway. It needs Xcode 27 on macOS 27: Xcode 26's test helper is refused by the
+  kernel there. On the Mac build, XCUITest's taps report success and reach nothing.
+- **XCUITest's coordinates turn with the screen,** and the Duo's inner screen is natively portrait. So
+  `app.frame` is portrait while elements are landscape, and its screenshots come out on their side.
+  Measure from elements and `app.windows.firstMatch`, and swipe from an element's coordinate.
+- **The Duo simulator has two screens.** `simctl io screenshot` needs `--display` there, and it starts
+  closed.
 - **The app takes its own screenshots** on the Mac build. A debug build saves its key window as a PNG once
   two frames 300 ms apart match, then exits. That needs no screen recording permission. On the
   simulator, `simctl io` takes them, system alerts and the keyboard included.
@@ -154,10 +167,13 @@ app directly is how cold builds and dialogs come back. Each run that starts the 
 | `./dev ios build --phone` | Check that the iPhone version compiles, for the simulator |
 | `./dev ios sim` | Build the iPhone version and open it in a simulator of the checkout's own, `meh <checkout>`, paired with the `look` gateway if one is running. `./dev ios sim stop` shuts it down |
 | `./dev ios qa` | Walk through everything a person does, in that simulator, with a screenshot of every step |
+| `./dev ios qa --on ipad` | The same on an iPad mini, or `duo` for an iPhone Duo. `sim` and `uitest` take `--on` too |
+| `./dev ios device` | Build it for the iPhone connected to this Mac, signed with the team's wildcard profile, install it and open it |
+| `./dev ios uitest` | The XCUITests: swipes, turning, folding and Apple's accessibility audit. Name one, such as `LayoutTests`, to run only it |
 | `./dev ios look start` | Start the throwaway gateway that shots pair with. `stop` stops it |
 | `./dev ios shot sidebar dark` | Build it, save one screen in `target/ios-shots`, and quit. Screens are in `Screen`, in `Shot.swift` |
 | `./dev ios shot thread dark --thread "Fix add"` | The first thread whose title has those words. Also `--typed` for Jump, `--say` to answer, and `--name` for the picture |
-| `./dev ios shot thread dark --size 890x626 --seam` | A Mac window of that size in points instead of an iPhone's, and `--seam` splits the columns in the middle as a folding screen does |
+| `./dev ios shot thread dark --size 1180x820` | A Mac window of that size in points instead of an iPhone's |
 
 `pair` needs no gateway. Every other screen needs `look start` first.
 

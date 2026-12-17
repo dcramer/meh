@@ -23,6 +23,11 @@ usage() {
 ./dev ios sim stop               shut that simulator down
 ./dev ios qa                     tap through everything a person does, in that simulator, against a fresh
                                  throwaway gateway, with a screenshot of every step in target/ios-qa/shots
+./dev ios device                 build it for the iPhone connected to this Mac, install it and open it
+./dev ios uitest [Test]          run the XCUITests, which swipe, turn the iPad, fold the Duo and run Apple's
+                                 accessibility audit, against a fresh throwaway gateway
+  --on iphone|ipad|duo           for sim, sim stop, qa and uitest: which simulator. An iPhone 17 Pro, an iPad mini
+                                 or an iPhone Duo. Each is the checkout's own
 ./dev ios look start             start a throwaway gateway with pretend agents and threads, for shots.
                                  It never touches your own meh. ./dev ios look stop ends it
 ./dev ios shot <screen> <look>   build it, render one screen to target/ios-shots and quit. The screen is
@@ -33,7 +38,6 @@ usage() {
   --say words                    send these in the thread first, as if typed, then take the shot
   --name name                    the picture's name, instead of <screen>-<look>
   --size 890x626                 the window's size in points, instead of an iPhone's. It must fit this screen
-  --seam                         split the columns at the middle, as on a folding screen
 USAGE
 }
 
@@ -46,6 +50,8 @@ bundle=tools.meh.phone.dev.$checkout
 app=$built/Build/Products/Debug-maccatalyst/Meh.app
 phone_app=$built/Build/Products/Debug-iphonesimulator/Meh.app
 simulator="meh $checkout"
+device=iPhone-17-Pro
+word=phone
 simulator_gigabytes=10
 
 free_gigabytes() { df -Pk "$1" | awk 'END { print int($4 / 1048576) }'; }
@@ -156,6 +162,27 @@ phone_xcodebuild() {
     MEH_PHONE_LIBRARY="$library"
 }
 
+real_phone() {
+  xcrun devicectl list devices --json-output "$built/devices.json" > /dev/null 2>&1 || fail "couldn't list devices"
+  phone=$(node -e '
+    const { result } = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+    const real = result.devices.filter((one) => one.hardwareProperties?.reality !== "simulated"
+      && one.hardwareProperties?.platform === "iOS" && one.connectionProperties?.pairingState === "paired");
+    if (real.length === 1) console.log(real[0].hardwareProperties.udid);
+    else console.error(real.length ? "more than one phone is connected" : "no paired phone is connected");' "$built/devices.json")
+  [ -n "$phone" ] || fail "connect one iPhone by cable or Wi-Fi, unlock it and trust this Mac"
+}
+
+team_profile() {
+  for found in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"/*.mobileprovision; do
+    said=$(security cms -D -i "$found" 2> /dev/null) || continue
+    [ "$(echo "$said" | plutil -extract Entitlements.application-identifier raw -o - - 2> /dev/null)" = "$team.*" ] || continue
+    echo "$said" | plutil -extract ProvisionedDevices json -o - - 2> /dev/null | grep -q "$phone" || continue
+    basename "$found" .mobileprovision
+    return
+  done
+}
+
 phone_ready() {
   signer
   rust_for aarch64-apple-ios-sim
@@ -210,7 +237,16 @@ new_simulator() {
     const newest = ios.sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true })).at(-1);
     if (newest) console.log(newest.identifier);')
   [ -n "$runtime" ] || fail "there's no iOS 26 simulator. In Xcode, open Settings > Components and get iOS"
-  xcrun simctl create "$simulator" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro "$runtime"
+  xcrun simctl create "$simulator" "com.apple.CoreSimulator.SimDeviceType.$device" "$runtime"
+}
+
+pick_simulator() {
+  case "$1" in
+    iphone) ;;
+    ipad) simulator="$simulator ipad" device=iPad-mini-A17-Pro word=iPad ;;
+    duo) simulator="$simulator duo" device=iPhone-Duo ;;
+    *) fail "--on takes iphone, ipad or duo, not $1" ;;
+  esac
 }
 
 launch() {
@@ -250,6 +286,11 @@ case "$command" in
     launch 720
     ;;
   sim)
+    if [ "${1:-}" = --on ]; then
+      [ $# -ge 2 ] || fail '--on needs iphone, ipad or duo'
+      pick_simulator "$2"
+      shift 2
+    fi
     if [ "${1:-}" = stop ]; then
       [ $# = 1 ] || fail 'sim stop takes nothing else'
       udid=$(simulator_id)
@@ -271,7 +312,12 @@ case "$command" in
     echo "running in the simulator called $simulator. ./dev ios sim stop shuts it down"
     ;;
   qa)
-    [ $# = 0 ] || fail 'qa takes nothing else'
+    if [ "${1:-}" = --on ]; then
+      [ $# -ge 2 ] || fail '--on needs iphone, ipad or duo'
+      pick_simulator "$2"
+      shift 2
+    fi
+    [ $# = 0 ] || fail 'qa takes nothing else, or --on'
     phone_build
     own_simulator
     xcrun simctl install "$udid" "$phone_app"
@@ -281,10 +327,60 @@ case "$command" in
     qa=$repo/target/ios-qa
     rm -rf "$qa"
     status=0
-    node scripts/ios-qa.mjs "$udid" "$bundle" "$(cat "$look_at/invitation")" "$qa" || status=$?
+    node scripts/ios-qa.mjs "$udid" "$bundle" "$(cat "$look_at/invitation")" "$qa" "$word" || status=$?
     node scripts/ios-look.mjs stop > /dev/null
     [ "$status" = 0 ] || fail "QA found trouble. The screens are in $qa/shots"
     echo "QA passed. The screens are in $qa/shots"
+    ;;
+  device)
+    [ $# = 0 ] || fail 'device takes nothing else'
+    signer
+    mkdir -p "$built"
+    real_phone
+    profile=$(team_profile)
+    [ -n "$profile" ] || fail "there's no team profile for $team.* that lists this phone. In Xcode, open any app
+project, choose this phone and build once, so Xcode makes one"
+    rust_for aarch64-apple-ios
+    prune
+    xcodegen generate --quiet --spec ios/project.yml
+    on_device=$repo/target/ios-device.noindex
+    take_slot builds 3 xcodebuild build -quiet -project ios/Meh.xcodeproj -scheme Meh -configuration Debug \
+      -destination 'generic/platform=iOS' -derivedDataPath "$on_device" \
+      COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$cache" \
+      SWIFT_ENABLE_PREFIX_MAPPING=YES CLANG_ENABLE_PREFIX_MAPPING=YES ARCHS=arm64 \
+      CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" DEVELOPMENT_TEAM="$team" \
+      MEH_BUNDLE="$bundle" INFOPLIST_KEY_CFBundleDisplayName="meh $checkout" MEH_PHONE_LIBRARY="$library" \
+      > "$on_device.log" 2>&1 || { grep -E 'error:' "$on_device.log" >&2; fail "it doesn't build for a phone. All of it is in $on_device.log"; }
+    xcrun devicectl device install app --device "$phone" "$on_device/Build/Products/Debug-iphoneos/Meh.app" > "$built/install.log" 2>&1 \
+      || { tail -5 "$built/install.log" >&2; fail "couldn't install it. Is the phone unlocked, with Developer Mode on?"; }
+    xcrun devicectl device process launch --device "$phone" "$bundle" > "$built/launch.log" 2>&1 \
+      || { tail -5 "$built/launch.log" >&2; fail "it's installed, but didn't open. Unlock the phone and open meh $checkout"; }
+    echo "it's on the phone, as meh $checkout. To pair it, use Add device on your computer"
+    ;;
+  uitest)
+    if [ "${1:-}" = --on ]; then
+      [ $# -ge 2 ] || fail '--on needs iphone, ipad or duo'
+      pick_simulator "$2"
+      shift 2
+    fi
+    [ $# -le 1 ] || fail 'uitest takes --on and at most one test, such as LayoutTests'
+    only=${1:+-only-testing:MehUITests/$1}
+    phone_ready
+    own_simulator
+    node scripts/ios-look.mjs stop > /dev/null
+    look_start
+    look_at=$(node scripts/ios-look.mjs where)
+    out=$repo/target/ios-uitest
+    rm -rf "$out"
+    mkdir -p "$out/shots" "$out/homes"
+    status=0
+    TEST_RUNNER_MEH_INVITATION=$(cat "$look_at/invitation") TEST_RUNNER_MEH_HOMES=$out/homes \
+      TEST_RUNNER_MEH_SHOTS=$out/shots phone_xcodebuild test -destination "id=$udid" \
+      -resultBundlePath "$out/result.xcresult" ${only:+"$only"} > "$out/test.log" 2>&1 || status=$?
+    node scripts/ios-look.mjs stop > /dev/null
+    grep -E "Test (Case|case) .*(passed|failed|skipped)|error:|XCTAssert" "$out/test.log" || true
+    [ "$status" = 0 ] || fail "the UI tests failed. All of it is in $out/test.log, and $out/result.xcresult opens in Xcode"
+    echo "the UI tests passed. The screens are in $out/shots"
     ;;
   look)
     case "${1:-}" in
@@ -304,12 +400,6 @@ case "$command" in
     name=$screen-$look
     count=$#
     while [ "$count" -gt 0 ]; do
-      if [ "$1" = --seam ]; then
-        shift
-        count=$((count - 1))
-        set -- "$@" -MehShotSeam YES
-        continue
-      fi
       case "$1" in
         --thread | --typed | --say | --name | --size) [ "$count" -ge 2 ] || fail "$1 needs words after it" ;;
         *) fail "don't know $1. ./dev ios says what there is" ;;
