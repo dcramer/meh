@@ -34,9 +34,8 @@ pub fn is_an_address(typed: &str) -> bool {
     typed.starts_with("https://") || has_port
 }
 
-pub fn join_command(address: &str, code: &str) -> String {
-    let address = address.strip_suffix(":7433").unwrap_or(address);
-    format!("{INSTALL} --join {address} --code {code}")
+pub fn join_command(addresses: &[String], code: &str) -> String {
+    format!("{INSTALL} --join '{}'", client::invitation(addresses, code))
 }
 
 pub async fn pair(
@@ -787,8 +786,8 @@ mod tests {
         assert!(!is_an_address("you@192.168.1.24"));
         assert!(!is_an_address("fd7a::24"));
         assert_eq!(
-            join_command("192.168.1.24:7433", "K7Q4M2"),
-            "curl -fsSL https://meh.tools/install | sh -s -- --join 192.168.1.24 --code K7Q4M2"
+            join_command(&["192.168.1.24:7433".into()], "K7Q4M2"),
+            "curl -fsSL https://meh.tools/install | sh -s -- --join 'https://192.168.1.24:7433/#K7Q4M2'"
         );
     }
 }

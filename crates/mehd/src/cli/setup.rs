@@ -44,7 +44,10 @@ pub async fn run(what: Setup, out: Out) -> Result<()> {
         } => {
             let given = address.as_deref().and_then(client::read_invitation);
             let code = code.or_else(|| given.as_ref().and_then(|(_, code)| code.clone()));
-            let address = given.map(|(address, _)| address);
+            let address = match given {
+                Some((addresses, _)) => the_one_that_answers(addresses).await,
+                None => None,
+            };
             if let Some(name) = script {
                 let address = address.ok_or_else(which_gateway)?;
                 return join_as_script(&address, code, &name, out).await;
@@ -102,6 +105,17 @@ fn cant_reach(address: &str) -> Problem {
         .detail("Put this device on your tailnet, or connect it through SSH from the app.")
 }
 
+async fn the_one_that_answers(mut addresses: Vec<String>) -> Option<String> {
+    if addresses.len() > 1 {
+        for at in 0..addresses.len() {
+            if client::can_reach(&addresses[at..=at]).await {
+                return Some(addresses.swap_remove(at));
+            }
+        }
+    }
+    addresses.into_iter().next()
+}
+
 fn which_gateway() -> Problem {
     Problem::usage("which gateway?").hint("meh setup join <address>")
 }
@@ -118,15 +132,16 @@ async fn show_gateway(home: &Home, config: &Config, code: Option<Code>, out: Out
         "meh: {} is your gateway, listening on {host}",
         config.name
     ));
+    let ways: Vec<_> = addresses.iter().map(ToString::to_string).collect();
     let link = match code {
         Some(known_to_the_app) => {
             let code = known_to_the_app.reveal();
             owner(home, "offer", json!({"code": code})).await?;
-            format!("https://{shown}")
+            client::invitation(&ways, code)
         }
         None => {
             let new = owner(home, "code", Value::Null).await?;
-            client::invitation(shown, new["code"].as_str().unwrap_or_default())
+            client::invitation(&ways, new["code"].as_str().unwrap_or_default())
         }
     };
     out.say(format!(
@@ -236,8 +251,9 @@ async fn show_code(home: &Home, out: Out) -> Result<()> {
     };
     let new = owner(home, "code", Value::Null).await.map_err(not_here)?;
     let code = new["code"].as_str().unwrap_or_default();
-    let address = new["addresses"][0].as_str().unwrap_or_default();
-    let link = client::invitation(address, code);
+    let ways = new["addresses"].as_array().into_iter().flatten();
+    let ways: Vec<_> = ways.filter_map(Value::as_str).map(str::to_owned).collect();
+    let link = client::invitation(&ways, code);
     out.say(format!("{link}\n"));
     out.say("Paste it into meh on another device. It works once, for 10 minutes.");
     out.data(&json!({

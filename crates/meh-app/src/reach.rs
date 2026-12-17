@@ -29,7 +29,7 @@ pub struct Reaching {
 
 pub struct SwitchTo {
     name: String,
-    links: Vec<String>,
+    addresses: Vec<String>,
     code: Option<Code>,
 }
 
@@ -43,11 +43,11 @@ impl Shell {
             return self.setup_failed(words.into(), cx);
         }
         if setup::is_an_address(&typed) {
-            let Some((address, code)) = client::read_invitation(&typed) else {
+            let Some((addresses, code)) = client::read_invitation(&typed) else {
                 return self.setup_failed("That isn't a device or a link.".into(), cx);
             };
-            let name = address.trim_end_matches(":7433").to_owned();
-            return self.ask_to_switch(name, vec![address], code, cx);
+            let name = addresses[0].trim_end_matches(":7433").to_owned();
+            return self.ask_to_switch(name, addresses, code, cx);
         }
         if !ssh::is_host(&typed) {
             return self.setup_failed("That isn't a device or a link.".into(), cx);
@@ -66,42 +66,53 @@ impl Shell {
     fn ask_to_switch(
         &mut self,
         name: String,
-        links: Vec<String>,
+        addresses: Vec<String>,
         code: Option<Code>,
         cx: &mut Context<Self>,
     ) {
         let own = self.own_addresses(cx);
         let gateway = self.hub.read(cx).gateway_name();
-        let is_own = |link: &String| own.contains(&client::read_address(link));
-        let is_shared = |link: &String| client::read_address(link).starts_with("127.");
-        if links.iter().any(|link| is_own(link) && !is_shared(link)) {
+        let is_shared = |address: &String| address.starts_with("127.");
+        if addresses
+            .iter()
+            .any(|it| own.contains(it) && !is_shared(it))
+        {
             let words = format!("That's {gateway}, the gateway this app uses.");
             return self.setup_failed(words, cx);
         }
         if let Some(setup) = &mut self.setup {
             setup.waiting = false;
-            setup.switch_to = Some(SwitchTo { name, links, code });
+            setup.switch_to = Some(SwitchTo {
+                name,
+                addresses,
+                code,
+            });
         }
         cx.notify();
     }
 
     fn switch_gateway(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let to = self.setup.as_mut().and_then(|setup| setup.switch_to.take());
-        let Some(SwitchTo { links, code, .. }) = to else {
+        let Some(SwitchTo {
+            addresses, code, ..
+        }) = to
+        else {
             return;
         };
         let mut setup = Setup::another_gateway(&self.hub, window, cx);
         setup.step = Step::another();
         setup.start_typing("atlas", window, cx);
-        if let Some(link) = links.last() {
-            setup
-                .field
-                .update(cx, |field, cx| field.set_value(link.clone(), window, cx));
-        }
+        let link = match &code {
+            Some(code) => client::invitation(&addresses, code.reveal()),
+            None => addresses[0].clone(),
+        };
+        setup
+            .field
+            .update(cx, |field, cx| field.set_value(link, window, cx));
         self.setup = Some(setup);
         self.setup_shown(window, cx);
         if let Some(code) = code {
-            self.pair_in(None, links, code, cx);
+            self.pair_in(None, addresses, code, cx);
         }
     }
 
@@ -248,13 +259,13 @@ impl Shell {
                     reaching.words = "Waiting for it to connect";
                 }
             }
-            Ok(Reached::Gateway { links, code }) => {
+            Ok(Reached::Gateway { addresses, code }) => {
                 let Some(reaching) = self.setup.as_mut().and_then(|it| it.reaching.take()) else {
                     return;
                 };
                 match code {
-                    Some(code) if is_first => self.pair_in(None, links, code, cx),
-                    code => self.ask_to_switch(reaching.host, links, code, cx),
+                    Some(code) if is_first => self.pair_in(None, addresses, code, cx),
+                    code => self.ask_to_switch(reaching.host, addresses, code, cx),
                 }
             }
             Err(error) => {

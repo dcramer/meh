@@ -267,20 +267,40 @@ pub fn read_address(text: &str) -> String {
     }
 }
 
-pub fn invitation(address: &str, code: &str) -> String {
-    format!("https://{address}/#{code}")
+pub fn invitation(addresses: &[String], code: &str) -> String {
+    let is_only_here = |address: &&String| address.starts_with("127.");
+    let mut ways: Vec<_> = addresses.iter().filter(|it| !is_only_here(it)).collect();
+    if ways.is_empty() {
+        ways.extend(addresses.first());
+    }
+    ways.sort_by_key(|address| !is_on_a_tailnet(address));
+    let mut ways = ways.into_iter();
+    let first = ways.next().map_or("", String::as_str);
+    let others: String = ways.map(|address| format!(",{address}")).collect();
+    format!("https://{first}/#{code}{others}")
 }
 
-pub fn read_invitation(text: &str) -> Option<(String, Option<Code>)> {
+fn is_on_a_tailnet(address: &str) -> bool {
+    let address = address.parse::<std::net::SocketAddrV4>();
+    address.is_ok_and(|address| {
+        let [a, b, ..] = address.ip().octets();
+        a == 100 && b & 0xC0 == 64
+    })
+}
+
+pub fn read_invitation(text: &str) -> Option<(Vec<String>, Option<Code>)> {
     let words = || text.split_whitespace();
     let is_code = |word: &&str| word.parse::<Code>().is_ok() && *word == word.to_uppercase();
     let link = words()
         .find(|word| word.starts_with("https://"))
         .or_else(|| words().find(|word| word.contains(['.', ':'])))
         .or_else(|| words().find(|word| !is_code(word)))?;
-    let inside = link.split_once('#').map_or("", |(_, code)| code);
+    let mut inside = link.split_once('#').map_or("", |(_, more)| more).split(',');
+    let code = inside.next().and_then(|code| code.parse().ok());
     let beside = || words().find(is_code).and_then(|word| word.parse().ok());
-    Some((read_address(link), inside.parse().ok().or_else(beside)))
+    let others = inside.filter(|other| !other.is_empty()).map(read_address);
+    let addresses = std::iter::once(read_address(link)).chain(others).collect();
+    Some((addresses, code.or_else(beside)))
 }
 
 pub async fn pair(
@@ -575,11 +595,15 @@ mod tests {
     #[test]
     fn a_link_is_found_in_whatever_was_pasted() {
         let read = |text: &str| {
-            let (address, code) = read_invitation(text)?;
-            Some((address, code.map(|code| code.reveal().to_owned())))
+            let (mut addresses, code) = read_invitation(text)?;
+            assert_eq!(addresses.len(), 1);
+            Some((
+                addresses.remove(0),
+                code.map(|code| code.reveal().to_owned()),
+            ))
         };
         let both = Some(("10.0.0.2:7433".to_owned(), Some("K7Q4M2".to_owned())));
-        let link = invitation("10.0.0.2:7433", "K7Q4M2");
+        let link = invitation(&["10.0.0.2:7433".into()], "K7Q4M2");
         for text in [
             link.clone(),
             format!(
@@ -595,6 +619,24 @@ mod tests {
         for text in ["", "K7Q4M2"] {
             assert_eq!(read(text), None, "there's nowhere to connect to in {text}");
         }
+    }
+
+    #[test]
+    fn a_link_names_every_way_in_and_the_tailnet_comes_first() {
+        let link = |addresses: &[&str]| {
+            let addresses: Vec<_> = addresses.iter().map(ToString::to_string).collect();
+            invitation(&addresses, "K7Q4M2")
+        };
+        let both = link(&["192.168.1.40:7433", "100.91.0.2:7433", "127.0.0.1:7433"]);
+        assert_eq!(both, "https://100.91.0.2:7433/#K7Q4M2,192.168.1.40:7433");
+        let (addresses, code) = read_invitation(&both).unwrap();
+        assert_eq!(addresses, ["100.91.0.2:7433", "192.168.1.40:7433"]);
+        assert_eq!(code.unwrap().reveal(), "K7Q4M2");
+        assert_eq!(link(&["127.0.0.1:7433"]), "https://127.0.0.1:7433/#K7Q4M2");
+        assert_eq!(
+            link(&["100.128.0.2:7433", "10.0.0.2:7433"])[8..19],
+            *"100.128.0.2"
+        );
     }
 
     #[test]

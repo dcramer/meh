@@ -24,7 +24,7 @@ use meh_client::{
     ssh, words, wsl,
 };
 use meh_link::{
-    api::{FoundAccount, FoundRepository, NewCode, WorkerCommand, WorkerInfo},
+    api::{DEFAULT_PORT, FoundAccount, FoundRepository, NewCode, WorkerCommand, WorkerInfo},
     client::{self, ClientError},
     keys::DeviceKey,
     pairing::{Code, DeviceKind},
@@ -655,8 +655,8 @@ impl Shell {
                     None => {
                         setup.trouble = Some("That isn't a device or a link.".into())
                     }
-                    Some((address, code)) => match code.or_else(|| beside.parse().ok()).or(own) {
-                        Some(code) => self.pair_in(None, vec![address], code, cx),
+                    Some((addresses, code)) => match code.or_else(|| beside.parse().ok()).or(own) {
+                        Some(code) => self.pair_in(None, addresses, code, cx),
                         None if beside.is_empty() => {}
                         None => {
                             setup.trouble =
@@ -791,7 +791,11 @@ impl Shell {
         cx.spawn(async move |shell, cx| {
             let started = started.await;
             let _ = shell.update(cx, |shell, cx| match started {
-                Ok((link, code)) => shell.pair_in(system, vec![link], code, cx),
+                Ok((link, code)) => {
+                    let read = client::read_invitation(&link);
+                    let addresses = read.map_or(vec![], |(addresses, _)| addresses);
+                    shell.pair_in(system, addresses, code, cx)
+                }
                 Err(error) => shell.setup_failed(error.to_string(), cx),
             });
         })
@@ -836,15 +840,16 @@ impl Shell {
             {
                 return Ok(paired);
             }
-            let mut unreachable = String::new();
+            let mut unreachable = vec![];
             for address in addresses {
                 match pair(address).await {
-                    Err(ClientError::Unreachable { address }) => unreachable = address,
+                    Err(ClientError::Unreachable { address }) => unreachable.push(address),
                     done => return done.map_err(|error| error.to_string()),
                 }
             }
+            let tried = unreachable.join(" or ");
             Err(format!(
-                "Can't reach {unreachable}. Put both devices on the same network, or on a VPN like Tailscale. A firewall there has to let port {port} in."
+                "Can't reach {tried} from here. Put both devices on the same network, or on a VPN like Tailscale. If it has another address, put that in the link. A firewall there has to let port {port} in."
             ))
         });
         cx.spawn(async move |shell, cx| {
@@ -1383,17 +1388,20 @@ impl Shell {
                 content.push(line.into_any_element());
             }
             Some(code) => {
-                let first = code.addresses.first().cloned().unwrap_or_default();
                 let (what, command) = if is_app {
                     (
                         "In meh there, choose “Another device” and paste this",
-                        client::invitation(&first, &code.code),
+                        client::invitation(&code.addresses, &code.code),
                     )
                 } else {
-                    let address = ssh.as_ref().map_or(first, |_| "127.0.0.1".into());
+                    let through = [format!("127.0.0.1:{DEFAULT_PORT}")];
+                    let addresses = match ssh {
+                        Some(_) => &through[..],
+                        None => &code.addresses[..],
+                    };
                     (
                         "Run this on it, in any terminal",
-                        setup::join_command(&address, &code.code),
+                        setup::join_command(addresses, &code.code),
                     )
                 };
                 content.push(

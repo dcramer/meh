@@ -259,7 +259,7 @@ itself.
 - **1** **In the app, Add a computer** (from the "where" chip, Settings or ⌘K). It shows one
   command with your gateway's address and a one-time code filled in.
 - **2** **Run it on the new computer,** in any terminal: curl -fsSL https://meh.tools/install |
-  sh -s -- --join 192.168.1.24 --code K7Q4M2. It installs the signed release as a service for
+  sh -s -- --join 'https://192.168.1.24:7433/#K7Q4M2'. It installs the signed release as a service for
   your user, dials the gateway, and proves the code through SPAKE2, so nobody watching learns
   it. Sudo is asked only if the system needs it.
 - **3** **It joins by itself.** The app moves on: the worker installs the agents (ON8) and

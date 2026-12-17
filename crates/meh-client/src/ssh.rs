@@ -69,7 +69,7 @@ pub enum News {
 pub enum Reached {
     Joined,
     Gateway {
-        links: Vec<String>,
+        addresses: Vec<String>,
         code: Option<Code>,
     },
 }
@@ -337,7 +337,7 @@ fn read_end(status: &str, said: &str, goal: &Goal, there: &There) -> Result<Reac
             let link = link_in(said).ok_or_else(|| SshError::Said(complaint(said)))?;
             let own = client::read_invitation(&link).and_then(|(_, code)| code);
             Ok(Reached::Gateway {
-                links: links(link, there.address.as_deref()),
+                addresses: addresses(&link, there.address.as_deref()),
                 code: own.or_else(|| match goal {
                     Goal::Gateway { code, .. } => Some(code.clone()),
                     Goal::Join { .. } => None,
@@ -349,15 +349,20 @@ fn read_end(status: &str, said: &str, goal: &Goal, there: &There) -> Result<Reac
     }
 }
 
-fn links(link: String, reached_at: Option<&str>) -> Vec<String> {
-    let port = crate::setup::port_of(&link);
-    let same = reached_at.map(|at| match at.parse::<Ipv6Addr>() {
-        Ok(at) => format!("https://[{at}]:{port}"),
-        Err(_) => format!("https://{at}:{port}"),
+fn addresses(link: &str, reached_at: Option<&str>) -> Vec<String> {
+    let port = crate::setup::port_of(link);
+    let elsewhere = reached_at.filter(|at| !at.starts_with("127.") && *at != "::1");
+    let same = elsewhere.map(|at| match at.parse::<Ipv6Addr>() {
+        Ok(at) => format!("[{at}]:{port}"),
+        Err(_) => format!("{at}:{port}"),
     });
-    let mut links: Vec<_> = same.into_iter().collect();
-    links.push(link);
-    links
+    let mut all: Vec<_> = same.into_iter().collect();
+    for address in client::read_invitation(link).map_or(vec![], |(them, _)| them) {
+        if !all.contains(&address) {
+            all.push(address);
+        }
+    }
+    all
 }
 
 fn complaint(said: &str) -> String {
@@ -656,13 +661,10 @@ esac
         let place = Place::new();
         let carried = [place.carries("0.1.0-dev.2")];
         let reached = place.set_up(gateway(), &carried).await.unwrap();
-        let Reached::Gateway { links, code } = reached else {
+        let Reached::Gateway { addresses, code } = reached else {
             panic!("it's a worker");
         };
-        assert_eq!(
-            links,
-            ["https://100.64.0.7:7433", "https://192.168.1.24:7433"]
-        );
+        assert_eq!(addresses, ["100.64.0.7:7433", "192.168.1.24:7433"]);
         assert_eq!(code.unwrap().reveal(), "K7Q4M2");
         assert_eq!(
             place.read("asked"),
@@ -754,9 +756,16 @@ esac
     }
 
     #[test]
-    fn an_ipv6_address_is_put_in_brackets() {
-        let all = links("https://10.0.0.2:7000/#ABC234".into(), Some("fd7a::7"));
-        assert_eq!(all[0], "https://[fd7a::7]:7000");
+    fn the_way_ssh_got_in_is_tried_first() {
+        let link = "https://10.0.0.2:7000/#ABC234,10.0.0.3:7000";
+        let all = |at| addresses(link, Some(at));
+        assert_eq!(
+            all("fd7a::7"),
+            ["[fd7a::7]:7000", "10.0.0.2:7000", "10.0.0.3:7000"]
+        );
+        let known = ["10.0.0.2:7000", "10.0.0.3:7000"];
+        assert_eq!(all("10.0.0.2"), known, "it's in the link already");
+        assert_eq!(all("127.0.0.1"), known, "that's this computer");
     }
 
     #[tokio::test]
