@@ -66,6 +66,7 @@
 | --- | --- |
 | Setup, Windows from WSL, releases | `README.md` |
 | Design: why, what's next, how each part works | `web/site/src/content/docs/docs`, from `design.mdx` and `roadmap.mdx` |
+| Colours, type, voice, drawings and logo | `DESIGN.md` |
 | The first design, a record | `docs/design.md` |
 | Installers and updates, before changing either | `docs/installers.md` |
 | Animation and tone | `docs/motion.md` |

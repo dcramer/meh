@@ -284,7 +284,7 @@ stops if a GPUI update has changed them, and says how to make them again.
 [`scripts/release.sh`](scripts/release.sh) signs a release.
 
 Icons, the logo and pictures for the site, phones and app stores are drawn by
-[`scripts/icons.ts`](scripts/icons.ts). [`brand`](brand/README.md) says which is for what.
+[`scripts/icons.ts`](scripts/icons.ts). [DESIGN.md](DESIGN.md#logo-and-icons) says which is for what.
 
 ## License
 

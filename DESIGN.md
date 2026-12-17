@@ -1,0 +1,200 @@
+---
+version: alpha
+name: meh
+description: An app you glance at. Grey and calm until something needs you.
+omitted:
+  - section: spacing
+    reason: There's no scale. ui.rs has the sizes of each part
+  - section: components
+    reason: They're code, in crates/meh-app/src/ui.rs
+colors:
+  primary: "#161719"
+  on-primary: "#eceae6"
+  secondary: "#f0b341"
+  on-secondary: "#1b1c1e"
+  dark:
+    ink: "#191a1d"
+    rail: "#0c0d0e"
+    raise: "#232428"
+    raise-2: "#2c2d32"
+    pop: "#26272b"
+    line: "#303237"
+    text: "#f1efeb"
+    quiet: "#a3a19c"
+    needs-you: "#f0b341"
+    running: "#7cc4dc"
+    failed: "#ef7b62"
+    added: "#7fb2ee"
+    removed: "#efa06a"
+    focus: "#bfd8ea"
+  light:
+    ink: "#ffffff"
+    rail: "#ebe9e5"
+    raise: "#f4f3f0"
+    raise-2: "#e8e6e1"
+    pop: "#ffffff"
+    line: "#dcdad4"
+    text: "#1b1c1e"
+    quiet: "#5e5c57"
+    needs-you: "#b87503"
+    running: "#1b7a99"
+    failed: "#c4412a"
+    added: "#1c5fa8"
+    removed: "#a04e0c"
+    focus: "#1b5e80"
+typography:
+  name:
+    fontFamily: Besley
+    fontWeight: 800
+    letterSpacing: -0.03em
+  title:
+    fontFamily: Geist
+    fontSize: 22px
+    fontWeight: 600
+  body:
+    fontFamily: Geist
+    fontSize: 15px
+    fontWeight: 400
+    lineHeight: 1.6
+  control:
+    fontFamily: Geist
+    fontSize: 13px
+    fontWeight: 400
+  note:
+    fontFamily: Geist
+    fontSize: 12px
+    fontWeight: 400
+  code:
+    fontFamily: Geist Mono
+    fontSize: 13px
+    fontWeight: 400
+    lineHeight: 1.6
+rounded:
+  control: 6px
+  card: 8px
+  popup: 10px
+  frame: 12px
+motion:
+  quick:
+    duration: 120ms
+    timingFunction: cubic-bezier(0.2, 0.8, 0.2, 1)
+  usual:
+    duration: 200ms
+    timingFunction: cubic-bezier(0.2, 0.8, 0.2, 1)
+  slow:
+    duration: 480ms
+    timingFunction: cubic-bezier(0.2, 0.8, 0.2, 1)
+---
+
+# How meh looks and sounds
+
+## Overview
+
+You give agents work and go do something else. So meh is made to be glanced at: grey, quiet and dry, with one
+thing at most that catches your eye. All the character is in the drawings, and they stay out of the way of work.
+
+[How it looks](https://meh.tools/docs/look/) says the same to people who use it.
+
+## Colors
+
+- **Night and day** (`primary`, `secondary`) are for the site, the drawings and the icon. Night is a pale moon on
+  near-black. Day is a black sun on amber.
+- **`dark` and `light`** are for the app. There, colour means something happened, and amber only ever means that
+  something needs you. Don't use it to decorate, or for a button.
+- **The colour goes on the mark, not the words.** Each mark has a shape of its own too.
+- The main button is `text` with `ink` on it.
+
+The app has a few more greys, in [`look.rs`](crates/meh-app/src/look.rs).
+
+## Typography
+
+- **Besley** is for the name, a greeting and the site's headings.
+- **Geist** is for people, **Geist Mono** for machines: code, paths and commands.
+- 22 for a page's title, 15 for what you read, 13 for controls, 12 for what's beside them.
+
+## Elevation & Depth
+
+No shadows. A lighter ground groups things, and a popup also gets a `line` around it.
+
+## Shapes
+
+The bigger the thing, the rounder: a button 6, a popup 10, a page in a conversation 12.
+
+## Motion
+
+Only news moves, and you never have to wait for it. `quick` answers what you did, `usual` is for what turns up by
+itself, `slow` is for what happens once. [docs/motion.md](docs/motion.md) says which piece to use.
+
+## Voice & Content Strategy
+
+meh talks like a colleague who's good at the job and not that impressed by it. Casual, tongue in cheek, and the joke
+is on us. It's an app for ignoring your computer, and it's called meh. We know.
+
+- **Casual.** Short words, contractions, “you”. Say it the way you'd say it across a desk.
+- **Deadpan.** State it flatly and move on. No winking, no exclamation marks, no emoji.
+- **Self-deprecating.** Laugh at meh, never at the person using it, their code or other people's tools. Never sell:
+  no “powerful”, “seamless” or “supercharge”.
+- **True.** A joke that isn't also a fact gets cut.
+
+| We'd say | Not |
+| --- | --- |
+| Go to bed. | Ship faster while you sleep! |
+| A meta-harness that runs on your devices and works with any client. We named it accordingly. | The next-generation agent platform |
+| Nothing needs you. Meh. | You're all caught up! 🎉 |
+| It's late. This can run while you sleep. | Unlock 24/7 productivity |
+
+**One joke at a time, where there's nothing else to do:** the splash page, an empty screen, a release, a drawing. In the
+docs, at most in a description or a first line.
+
+**No jokes when something's wrong or at stake:** errors, questions from an agent, security, money, or deleting things.
+Those are still casual, just plain:
+
+- **Say what happened.** “Paused until 14:30”, not “Rate limit exceeded”.
+- **A button says what it does.** “Restart to update”, not “OK”.
+- **An error says what to do next.**
+
+The name is always lowercase, except when it's a word: “Nothing needs you. Meh.” Everything else is in sentence case.
+
+## Drawings
+
+Everything is engraved: one ink on one ground, with light and shade made of lines. Code draws it, from one face, in
+[`web/site/src/face.js`](web/site/src/face.js). Don't paste in pictures from elsewhere.
+
+| | Stands for |
+| --- | --- |
+| **Sun** | The gateway |
+| **Planet** | A worker |
+| **Moon** | A thread, and the agent in it |
+| **Star** | An app |
+
+- **Faces are bored.** Lids half down, mouth flat. They can look, sleep or be wide awake, but never smile.
+- **Light comes from the upper left.** By day the lines are shade, and by night they're light.
+- **One idea in a scene,** shown with an object people know: a sun with an ear trumpet, a moon on a pulley. If it
+  needs arrows, it's a diagram.
+- **It works in both.** Look at each one by day, by night and on a phone.
+- **Each page of the docs has its own.** They're in [`web/site/src/plates`](web/site/src/plates).
+
+## Logo and icons
+
+[`scripts/icons.ts`](scripts/icons.ts) draws them all. Change that, then run `node scripts/icons.ts`. It needs Chrome,
+and `npm ci` in `web/site`.
+
+| In [`brand`](brand) | For |
+| --- | --- |
+| `logo-on-dark.svg`, `logo-on-light.svg` | The face and the name together |
+| `wordmark-on-dark.svg`, `wordmark-on-light.svg` | The name alone |
+| `face.svg` | One colour or small: a menu bar, a stamp |
+| `moon.svg`, `sun.svg` | Pictures, from about 100 pixels. Smaller, their lines run together |
+| `banner.png` | The top of a profile. `ios/icon.png` is its picture |
+| `ios/icon.png` | The app and the App Store. iOS rounds it |
+| `ios/icon-dark.png`, `ios/icon-tinted.png` | The same for a dark or tinted home screen. The dark one is also the front layer in Icon Composer |
+| `android/foreground.png` | In front of `primary`, at 108 dp. Android cuts the shape |
+| `android/monochrome.svg` | Themed icons |
+| `android/notification.svg` | Notifications, which only use its shape |
+| `android/play-icon.png`, `android/play-feature.png` | Google Play |
+
+The site's are in [`web/site/public`](web/site/public), the desktop app's in
+[`crates/meh-app/icons`](crates/meh-app/icons).
+
+- Don't recolour, tilt or outline the logo, and leave some room around it.
+- The agents' logos belong to their makers. Show them in one colour, and only to say which agent it is.

@@ -63,6 +63,12 @@ async function wordmark() {
   return { d, width: tenth(right), height: tenth(top - bottom) };
 }
 
+function logo({ d, width, height }: Awaited<ReturnType<typeof wordmark>>, colour: string) {
+  const left = +(height * 1.28).toFixed(1);
+  const face = simpleFace(height / 2, height / 2, true);
+  return svg(left + width, height, `<g fill="${colour}"><path fill-rule="evenodd" d="${face}"/><path transform="translate(${left})" d="${d}"/></g>`);
+}
+
 const face = (await readFile(new URL("web/site/src/face.js", root), "utf8")).replaceAll("export ", "");
 const word = await wordmark();
 const page = `
@@ -159,6 +165,7 @@ try {
   await save(`${site}/share.png`, await solid(await png("banner(1200, 630)")));
 
   const moon = await png("layer(1024)");
+  await save("brand/banner.png", await solid(await png("banner(1500, 500)")));
   await save("brand/ios/icon.png", await solid(moon));
   await save("brand/ios/icon-dark.png", moon);
   await save("brand/ios/icon-tinted.png", await sharp(moon).greyscale().toColourspace("srgb").png().toBuffer());
@@ -174,8 +181,10 @@ try {
 await save("brand/moon.svg", engraving(NIGHT, 240, 1.01));
 await save("brand/sun.svg", engraving(DAY, 200, 1.55));
 await save("brand/face.svg", svg(24, 24, `<path fill-rule="evenodd" d="${simpleFace(12, 12, true)}"/>`));
-await save("brand/wordmark-on-dark.svg", svg(word.width, word.height, `<path fill="${TEXT}" d="${word.d}"/>`));
-await save("brand/wordmark-on-light.svg", svg(word.width, word.height, `<path fill="${DAY.ink}" d="${word.d}"/>`));
+for (const [on, colour] of [["dark", TEXT], ["light", DAY.ink]]) {
+  await save(`brand/wordmark-on-${on}.svg`, svg(word.width, word.height, `<path fill="${colour}" d="${word.d}"/>`));
+  await save(`brand/logo-on-${on}.svg`, logo(word, colour));
+}
 
 function ico(images: [number, Buffer][]): Buffer {
   const head = Buffer.alloc(6 + 16 * images.length);
