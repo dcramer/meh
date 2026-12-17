@@ -7,7 +7,10 @@ use meh_proto::{
     id::{DeviceId, ThreadId},
     thread::Summary,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Deref,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
@@ -25,7 +28,8 @@ struct Waiting {
 }
 
 #[derive(Default)]
-pub struct Changes {
+pub struct Shown {
+    index: Index,
     last: u64,
     waiting: Vec<Waiting>,
     real: Real,
@@ -38,9 +42,17 @@ struct Real {
     state: Option<State>,
 }
 
-impl Changes {
-    pub fn add(&mut self, index: &mut Index, change: Change, now_ms: u64) -> Option<u64> {
-        if !self.real.lay(index, &change, now_ms) {
+impl Deref for Shown {
+    type Target = Index;
+
+    fn deref(&self) -> &Index {
+        &self.index
+    }
+}
+
+impl Shown {
+    pub fn add(&mut self, change: Change, now_ms: u64) -> Option<u64> {
+        if !self.real.lay(&mut self.index, &change, now_ms) {
             return None;
         }
         self.last += 1;
@@ -52,28 +64,23 @@ impl Changes {
         Some(self.last)
     }
 
-    pub fn beneath<T>(&mut self, index: &mut Index, learn: impl FnOnce(&mut Index) -> T) -> T {
-        self.real.lift(index);
+    pub fn beneath<T>(&mut self, learn: impl FnOnce(&mut Index) -> T) -> T {
+        let (index, real) = (&mut self.index, &mut self.real);
+        real.lift(index);
         let learned = learn(index);
-        let real = &mut self.real;
         self.waiting
             .retain(|waiting| real.lay(index, &waiting.change, waiting.at_ms));
         learned
     }
 
-    pub fn forget(&mut self, index: &mut Index, number: u64) -> bool {
+    pub fn forget(&mut self, number: u64) -> bool {
         let before = self.waiting.len();
         self.waiting.retain(|waiting| waiting.number != number);
         let was_waiting = self.waiting.len() < before;
         if was_waiting {
-            self.beneath(index, |_| ());
+            self.beneath(|_| ());
         }
         was_waiting
-    }
-
-    pub fn clear(&mut self) {
-        self.waiting.clear();
-        self.real = Real::default();
     }
 }
 
@@ -252,30 +259,60 @@ fn means(command: &ThreadCommand, summary: &Summary) -> Option<EventKind> {
         ThreadCommand::Unread => {
             (summary.unread.is_none()).then_some(EventKind::Unread { unread: true })
         }
-        _ => None,
+        ThreadCommand::Archive
+        | ThreadCommand::Restore
+        | ThreadCommand::Keep
+        | ThreadCommand::Delete
+        | ThreadCommand::Send { .. }
+        | ThreadCommand::Edit { .. }
+        | ThreadCommand::Remove { .. }
+        | ThreadCommand::CancelWait { .. }
+        | ThreadCommand::StopTask { .. }
+        | ThreadCommand::Interrupt
+        | ThreadCommand::Answer { .. }
+        | ThreadCommand::DontResume
+        | ThreadCommand::Panels
+        | ThreadCommand::Panel { .. }
+        | ThreadCommand::App { .. }
+        | ThreadCommand::Fetch { .. } => None,
     }
 }
 
 impl Change {
-    pub fn didnt_happen(&self, index: &Index) -> Option<String> {
+    pub fn didnt_happen(&self, index: &Index) -> String {
         let Self::Thread { thread, command } = self else {
-            return Some("Couldn't change that".into());
+            return "Couldn't change that".into();
         };
-        let title = &index.threads.get(thread)?.summary.title;
+        let listed = index.threads.get(thread);
+        let it = listed.map_or_else(
+            || "that thread".to_owned(),
+            |listed| format!("“{}”", listed.summary.title),
+        );
         let did = match command {
-            ThreadCommand::Archive => format!("archive “{title}”"),
-            ThreadCommand::Restore => format!("restore “{title}”"),
-            ThreadCommand::Delete => format!("delete “{title}”"),
-            ThreadCommand::Rename { .. } => format!("rename “{title}”"),
-            ThreadCommand::Pin { pinned: true } => format!("pin “{title}”"),
-            ThreadCommand::Pin { pinned: false } => format!("unpin “{title}”"),
-            ThreadCommand::Unread => format!("mark “{title}” as unread"),
-            ThreadCommand::Choose { .. } => format!("change the model of “{title}”"),
-            ThreadCommand::Keep => format!("keep “{title}”"),
-            ThreadCommand::Interrupt => format!("stop “{title}”"),
-            _ => return None,
+            ThreadCommand::Archive => format!("archive {it}"),
+            ThreadCommand::Restore => format!("restore {it}"),
+            ThreadCommand::Delete => format!("delete {it}"),
+            ThreadCommand::Rename { .. } => format!("rename {it}"),
+            ThreadCommand::Pin { pinned: true } => format!("pin {it}"),
+            ThreadCommand::Pin { pinned: false } => format!("unpin {it}"),
+            ThreadCommand::Read { .. } => format!("mark {it} as read"),
+            ThreadCommand::Unread => format!("mark {it} as unread"),
+            ThreadCommand::Choose { .. } => format!("change the model of {it}"),
+            ThreadCommand::Keep => format!("keep {it}"),
+            ThreadCommand::Interrupt => format!("stop {it}"),
+            ThreadCommand::Send { .. } => "send that".into(),
+            ThreadCommand::Edit { .. } => "change that message".into(),
+            ThreadCommand::Remove { .. } => "remove that message".into(),
+            ThreadCommand::CancelWait { .. } => "stop that wait".into(),
+            ThreadCommand::StopTask { .. } => "stop that".into(),
+            ThreadCommand::Answer { .. } => "answer that".into(),
+            ThreadCommand::DontResume => format!("leave {it} stopped"),
+            ThreadCommand::Panels
+            | ThreadCommand::Panel { .. }
+            | ThreadCommand::App { .. }
+            | ThreadCommand::Fetch { .. } => "do that".into(),
         };
-        Some(format!("Couldn't {did}"))
+        format!("Couldn't {did}")
     }
 }
 
@@ -288,31 +325,32 @@ mod tests {
     const NOW: u64 = 5;
 
     struct App {
-        index: Index,
-        changes: Changes,
+        shown: Shown,
     }
 
     impl App {
         fn new(bench: Bench) -> Self {
             Self {
-                index: bench.index,
-                changes: Changes::default(),
+                shown: Shown {
+                    index: bench.index,
+                    ..Shown::default()
+                },
             }
         }
 
         fn tell(&mut self, thread: ThreadId, command: ThreadCommand) -> Option<u64> {
             let change = Change::Thread { thread, command };
-            self.changes.add(&mut self.index, change, NOW)
+            self.shown.add(change, NOW)
         }
 
         fn hears(&mut self, thread: ThreadId, change: impl FnOnce(&mut Summary)) {
-            self.changes.beneath(&mut self.index, |index| {
+            self.shown.beneath(|index| {
                 change(&mut index.threads.get_mut(&thread).unwrap().summary);
             });
         }
 
         fn sees(&self, thread: ThreadId) -> &Summary {
-            &self.index.threads[&thread].summary
+            &self.shown.threads[&thread].summary
         }
     }
 
@@ -348,13 +386,10 @@ mod tests {
         let mut app = App::new(bench);
         let number = app.tell(thread, ThreadCommand::Archive).unwrap();
         app.hears(thread, |summary| summary.title = "b".into());
-        assert!(app.changes.forget(&mut app.index, number));
+        assert!(app.shown.forget(number));
         let summary = app.sees(thread);
         assert_eq!((summary.title.as_str(), summary.archived), ("b", None));
-        assert!(
-            !app.changes.forget(&mut app.index, number),
-            "it's said once"
-        );
+        assert!(!app.shown.forget(number), "it's said once");
     }
 
     #[test]
@@ -364,7 +399,7 @@ mod tests {
         let mut app = App::new(bench);
         let number = app.tell(thread, pin(true)).unwrap();
         app.hears(thread, |summary| summary.pinned = true);
-        assert!(!app.changes.forget(&mut app.index, number));
+        assert!(!app.shown.forget(number));
         assert!(app.sees(thread).pinned);
     }
 
@@ -414,9 +449,9 @@ mod tests {
         assert_eq!(app.sees(child).archived, None);
         assert_eq!(app.sees(gone).archived, Some(Archived::ByHand));
         let number = app.tell(parent, ThreadCommand::Delete).unwrap();
-        assert!(app.index.threads.is_empty());
-        app.changes.forget(&mut app.index, number);
-        assert_eq!(app.index.threads.len(), 3);
+        assert!(app.shown.threads.is_empty());
+        app.shown.forget(number);
+        assert_eq!(app.shown.threads.len(), 3);
     }
 
     #[test]
@@ -449,7 +484,7 @@ mod tests {
         };
         let number = app.tell(thread, command).unwrap();
         assert_eq!(app.sees(thread).choice, choice);
-        app.changes.forget(&mut app.index, number);
+        app.shown.forget(number);
         assert_ne!(app.sees(thread).choice, choice);
     }
 
@@ -462,9 +497,9 @@ mod tests {
         stale.insert(thread);
         let mut app = App::new(bench);
         let number = app.tell(thread, ThreadCommand::Keep).unwrap();
-        assert!(app.index.workers[&worker].stale.is_empty());
-        app.changes.forget(&mut app.index, number);
-        assert!(app.index.workers[&worker].stale.contains(&thread));
+        assert!(app.shown.workers[&worker].stale.is_empty());
+        app.shown.forget(number);
+        assert!(app.shown.workers[&worker].stale.contains(&thread));
     }
 
     #[test]
@@ -479,15 +514,15 @@ mod tests {
             }])
         };
         let new = meh_proto::id::ProjectId::made_at(77);
-        let added = app.changes.add(&mut app.index, named(new, "x"), NOW);
+        let added = app.shown.add(named(new, "x"), NOW);
         assert_eq!(added, None);
-        let number = app.changes.add(&mut app.index, named(project, "site"), NOW);
+        let number = app.shown.add(named(project, "site"), NOW);
         let off = Change::Settings(vec![Op::AutomaticUpdates { on: false }]);
-        app.changes.add(&mut app.index, off, NOW).unwrap();
-        assert_eq!(app.index.state.projects[&project].name, "site");
-        app.changes.forget(&mut app.index, number.unwrap());
-        assert_eq!(app.index.state.projects[&project].name, "api-server");
-        assert!(app.index.state.no_updates, "only the one that failed");
+        app.shown.add(off, NOW).unwrap();
+        assert_eq!(app.shown.state.projects[&project].name, "site");
+        app.shown.forget(number.unwrap());
+        assert_eq!(app.shown.state.projects[&project].name, "api-server");
+        assert!(app.shown.state.no_updates, "only the one that failed");
     }
 
     #[test]
@@ -496,7 +531,8 @@ mod tests {
         let thread = bench.thread("Fix the race", |_| {});
         let says = |command| Change::Thread { thread, command }.didnt_happen(&bench.index);
         let archive = says(ThreadCommand::Archive);
-        assert_eq!(archive.unwrap(), "Couldn't archive “Fix the race”");
-        assert_eq!(says(ThreadCommand::DontResume), None);
+        assert_eq!(archive, "Couldn't archive “Fix the race”");
+        let stopped = says(ThreadCommand::DontResume);
+        assert_eq!(stopped, "Couldn't leave “Fix the race” stopped");
     }
 }

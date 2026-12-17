@@ -208,6 +208,7 @@ impl Terminal {
         match keystroke.key.as_str() {
             "c" if copy_paste => {
                 if let Some(text) = self.term.selection_to_string() {
+                    #[expect(clippy::disallowed_methods, reason = "the text is still selected")]
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
                 return cx.stop_propagation();

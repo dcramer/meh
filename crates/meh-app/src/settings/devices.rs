@@ -589,7 +589,9 @@ impl Shell {
         let leave = then(|shell, _, cx| {
             if let Some(link) = shell.link(cx) {
                 let asked = link.leave_github();
-                shell.hub.update(cx, |hub, cx| hub.report(asked, cx));
+                shell.hub.update(cx, |hub, cx| {
+                    hub.report(asked, "Couldn't sign out of GitHub", cx)
+                });
             }
         });
         self.confirm("Sign out of GitHub?", what, "Sign out", leave, window, cx);
@@ -664,7 +666,7 @@ impl Shell {
                     shell.hub.update(cx, |hub, _| hub.updates.wants.clear());
                 }
                 let name = shell.hub.read(cx).device_name(id);
-                shell.failed(format!("Couldn't update {name}: {error}."), cx);
+                shell.failed(format!("Couldn't update {name}"), &error, cx);
             }
         });
     }
@@ -724,7 +726,7 @@ impl Shell {
                 if let Err(why) = started {
                     let name = shell.hub.read(cx).device_name(id);
                     shell.hub.update(cx, |hub, cx| hub.didnt_start(id, cx));
-                    shell.failed(format!("Couldn't update {name}. {}", sentence(&why)), cx);
+                    shell.failed(format!("Couldn't update {name}"), &why, cx);
                 }
             });
         }
@@ -829,7 +831,7 @@ impl Shell {
                 cx.notify();
             });
             if let Err(error) = moved {
-                shell.failed(sentence(&error), cx);
+                shell.failed("Couldn't move your gateway", &error, cx);
             }
         });
     }
@@ -850,7 +852,7 @@ impl Shell {
                 "{name} is in WSL, where only its own PC can connect to it. {} couldn't. Install Tailscale in it first.",
                 words::all(&names)
             );
-            return self.mention(words, cx);
+            return self.cant(words, cx);
         }
         self.confirm(
             format!("Make {name} your gateway?"),
@@ -872,7 +874,7 @@ impl Shell {
             return Some(Line {
                 detail: "None online".into(),
                 off: true,
-                ..Line::new(title, move |shell, _, cx| shell.mention(why, cx))
+                ..Line::new(title, move |shell, _, cx| shell.cant(why, cx))
             });
         }
         Some(Line::new(title, move |shell, window, cx| {
@@ -974,7 +976,8 @@ impl Shell {
                 let can = info.online && info.installing.is_some();
                 if can && compose::presence(info, harness) != Presence::Absent {
                     let off = WorkerCommand::UseAgent { harness, on: false };
-                    hub.report(link.ask_worker::<()>(*worker, off), cx);
+                    let what = format!("Couldn't stop using {}", harness.name());
+                    hub.report(link.ask_worker::<()>(*worker, off), what, cx);
                 }
             }
         });

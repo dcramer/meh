@@ -387,14 +387,13 @@ impl Shell {
         }
         for added in &self.adding {
             let name = name_of(&added.what);
-            let words = match &added.stands {
-                Stands::Failed(why) => format!("Couldn't add {name}. {why}"),
-                _ => continue,
-            };
-            return self.failed(words, cx);
+            if let Stands::Failed(why) = &added.stands {
+                let why = why.clone();
+                return self.failed(format!("Couldn't add {name}"), &why, cx);
+            }
         }
         let names: Vec<_> = self.adding.iter().map(|it| name_of(&it.what)).collect();
-        self.mention(format!("{} added", words::all(&names)), cx);
+        self.done_unseen(format!("{} added", words::all(&names)), cx);
     }
 
     fn use_own_gateway(&mut self, what: Pick, cx: &mut Context<Self>) {

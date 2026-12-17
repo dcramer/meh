@@ -193,18 +193,18 @@ impl Shell {
             match joined {
                 Ok(_) => {
                     shell.use_what_is_there(there, window, cx);
-                    shell.mention(format!("{old} runs threads for {new} now"), cx);
+                    shell.done_unseen(format!("{old} runs threads for {new} now"), cx);
                 }
                 Err(why) => {
-                    let words = format!("Joining {new} didn't work. {}", sentence(&why));
+                    let what = format!("Couldn't join {new}");
                     match shell.bring() {
                         Some(bring) => {
                             bring.doing = Doing::Nothing;
-                            shell.setup_failed(words, cx);
+                            shell.setup_failed(format!("{what}. {}", sentence(&why)), cx);
                         }
                         None => {
                             shell.forget_there(there.0, there.1, cx);
-                            shell.failed(words, cx)
+                            shell.failed(what, &why, cx)
                         }
                     }
                 }
@@ -241,17 +241,17 @@ impl Shell {
                     if is_open {
                         shell.show_joined(device, window, cx);
                     } else {
-                        shell.mention(format!("{name} runs threads for {gateway} now"), cx);
+                        shell.done_unseen(format!("{name} runs threads for {gateway} now"), cx);
                     }
                 }
                 Err(why) => {
-                    let words = format!("Joining {gateway} didn't work. {}", sentence(&why));
+                    let what = format!("Couldn't join {gateway}");
                     match shell.bring() {
                         Some(bring) => {
                             bring.doing = Doing::Nothing;
-                            shell.setup_failed(words, cx);
+                            shell.setup_failed(format!("{what}. {}", sentence(&why)), cx);
                         }
-                        None => shell.failed(words, cx),
+                        None => shell.failed(what, &why, cx),
                     }
                 }
             }
@@ -310,7 +310,7 @@ impl Shell {
                         shell.setup = None;
                     }
                     shell.reopen(cx);
-                    shell.mention(format!("{name} is your gateway now"), cx);
+                    shell.done_unseen(format!("{name} is your gateway now"), cx);
                     cx.notify();
                 }
                 Err(error) => shell.didnt_move(&error, &old, cx),
@@ -327,13 +327,13 @@ impl Shell {
             }
             _ => format!("Nothing moved, and {old} is still your gateway."),
         };
-        let words = format!("{} {still}", sentence(&error.to_string()));
+        let why = format!("{} {still}", sentence(&error.to_string()));
         match self.bring() {
             Some(bring) => {
                 bring.doing = Doing::Nothing;
-                self.setup_failed(words, cx);
+                self.setup_failed(why, cx);
             }
-            None => self.failed(words, cx),
+            None => self.failed("Couldn't move your gateway", &why, cx),
         }
     }
 

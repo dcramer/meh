@@ -90,7 +90,7 @@ impl Line {
     pub fn refused(self, why: String) -> Self {
         let said = format!("{why}.");
         let about = said.clone();
-        let tell = then(move |shell, _, cx| shell.mention(said.clone(), cx));
+        let tell = then(move |shell, _, cx| shell.cant(said.clone(), cx));
         let after = why
             .strip_prefix(&format!("{} is ", self.title))
             .map(str::to_owned);
@@ -698,7 +698,7 @@ impl Shell {
                     dialog.waits = false;
                 }
                 (Err(why), None) => {
-                    shell.failed(format!("Couldn't {to}. {}", sentence(&why)), cx);
+                    shell.failed(format!("Couldn't {to}"), &why, cx);
                 }
             }
         });

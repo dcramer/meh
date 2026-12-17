@@ -296,7 +296,7 @@ impl Shell {
         let was = self.choice(cx).and_then(|choice| choice.effort);
         let effort = new.effort(was.as_deref());
         if let Some(words) = effort_changed(new, was.as_deref(), effort.as_deref()) {
-            self.mention(words, cx);
+            self.cant(words, cx);
         }
         let model = new.id.clone();
         self.choose_model(ModelChoice { model, effort }, cx);

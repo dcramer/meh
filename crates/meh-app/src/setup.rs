@@ -402,7 +402,7 @@ impl Shell {
     fn say_it_shares_anyway(&mut self, cx: &mut Context<Self>) {
         let setup = self.setup.as_ref();
         if let Some(words) = setup.and_then(|setup| self.shares_anyway(setup, cx)) {
-            self.mention(words, cx);
+            self.cant(words, cx);
         }
     }
 
@@ -447,7 +447,7 @@ impl Shell {
         let asked = link.ask_worker::<Vec<FoundAccount>>(worker, WorkerCommand::FindAccounts);
         self.ask_either(asked, window, cx, move |shell, accounts, window, cx| {
             let accounts = accounts.unwrap_or_else(|error| {
-                shell.failed(sentence(&error), cx);
+                shell.failed("Couldn't look for your accounts", &error, cx);
                 vec![]
             });
             let agents = shell.new_agents(worker);
@@ -926,6 +926,7 @@ impl Shell {
         if let Some(setup) = &mut self.setup {
             setup.waiting = true;
         }
+        #[expect(clippy::disallowed_methods, reason = "the dialog shows it is at work")]
         let done = {
             let link = link.clone();
             async move {

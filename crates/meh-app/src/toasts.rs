@@ -1,8 +1,10 @@
 use crate::{
-    look::look,
+    look::{Look, look},
     motion,
+    names::Named as _,
+    over::Then,
     shell::Shell,
-    ui::{self, Weight},
+    ui::{self, Ring as _, Weight, sentence},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -15,14 +17,21 @@ const STAYS_COPIED: Duration = Duration::from_millis(1600);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Failed,
-    Unseen,
+    Cant,
+    Done,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Words {
+    what: SharedString,
+    more: Option<SharedString>,
+}
+
 struct Toast {
     id: usize,
     kind: Kind,
-    words: SharedString,
+    words: Words,
+    again: Option<Then>,
     left: Duration,
     leaving: bool,
 }
@@ -37,22 +46,47 @@ pub struct Toasts {
     copied: Option<(SharedString, Task<()>)>,
 }
 
+impl Words {
+    fn failed(what: &str, why: &str) -> Self {
+        Self {
+            what: what.trim_end_matches('.').to_owned().into(),
+            more: Some(sentence(why).into()),
+        }
+    }
+
+    fn of(all: &str) -> Self {
+        let (what, more) = match all.split_once(". ") {
+            Some((what, more)) => (what, Some(more.to_owned().into())),
+            None => (all.trim_end_matches('.'), None),
+        };
+        Self {
+            what: what.to_owned().into(),
+            more,
+        }
+    }
+
+    fn letters(&self) -> usize {
+        let more = self.more.as_ref().map_or(0, |more| more.chars().count());
+        self.what.chars().count() + more
+    }
+}
+
 impl Kind {
-    fn time_to_read(self, words: &str) -> Duration {
-        let letters = Duration::from_millis(60) * words.chars().count() as u32;
+    fn time_to_read(self, words: &Words) -> Duration {
+        let letters = Duration::from_millis(60) * words.letters() as u32;
         let read = Duration::from_millis(1500) + letters;
         match self {
-            Self::Unseen => read.clamp(Duration::from_secs(3), Duration::from_secs(10)),
+            Self::Cant | Self::Done => read.clamp(Duration::from_secs(3), Duration::from_secs(10)),
             Self::Failed => (read * 2).clamp(Duration::from_secs(8), Duration::from_secs(20)),
         }
     }
 }
 
 impl Toasts {
-    fn add(&mut self, kind: Kind, words: SharedString) {
+    fn add(&mut self, kind: Kind, words: Words, again: Option<Then>) {
         self.all.retain(|toast| toast.words != words);
         if self.all.len() == MOST {
-            let least = self.all.iter().position(|toast| toast.kind == Kind::Unseen);
+            let least = self.all.iter().position(|toast| toast.kind != Kind::Failed);
             self.all.remove(least.unwrap_or(0));
         }
         self.last += 1;
@@ -61,6 +95,7 @@ impl Toasts {
             kind,
             left: kind.time_to_read(&words),
             words,
+            again,
             leaving: false,
         });
     }
@@ -89,17 +124,54 @@ impl Toasts {
     }
 }
 
+pub fn card(look: &Look) -> Div {
+    div()
+        .flex()
+        .items_start()
+        .gap(px(10.))
+        .max_w(px(360.))
+        .pl(px(12.))
+        .pr(px(14.))
+        .py(px(11.))
+        .rounded(px(10.))
+        .bg(look.text)
+        .text_color(look.ink)
+        .text_size(px(13.))
+        .line_height(px(20.))
+}
+
 impl Shell {
-    pub fn failed(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.show_toast(Kind::Failed, words.into(), cx);
+    pub fn failed(&mut self, what: impl Into<SharedString>, why: &str, cx: &mut Context<Self>) {
+        self.failed_for_now(what, why, None, cx);
     }
 
-    pub fn mention(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.show_toast(Kind::Unseen, words.into(), cx);
+    pub fn failed_for_now(
+        &mut self,
+        what: impl Into<SharedString>,
+        why: &str,
+        again: Option<Then>,
+        cx: &mut Context<Self>,
+    ) {
+        let words = Words::failed(&what.into(), why);
+        self.show_toast(Kind::Failed, words, again, cx);
     }
 
-    fn show_toast(&mut self, kind: Kind, words: SharedString, cx: &mut Context<Self>) {
-        self.toasts.add(kind, words);
+    pub fn cant(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.show_toast(Kind::Cant, Words::of(&words.into()), None, cx);
+    }
+
+    pub fn done_unseen(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.show_toast(Kind::Done, Words::of(&words.into()), None, cx);
+    }
+
+    fn show_toast(
+        &mut self,
+        kind: Kind,
+        words: Words,
+        again: Option<Then>,
+        cx: &mut Context<Self>,
+    ) {
+        self.toasts.add(kind, words, again);
         cx.notify();
         if self.toasts.counts.is_some() {
             return;
@@ -139,65 +211,110 @@ impl Shell {
             .id("toasts")
             .flex()
             .flex_col()
-            .items_center()
-            .gap(px(6.))
+            .items_end()
+            .gap(px(8.))
             .children(toasts.map(|toast| self.render_toast(toast, cx)))
             .on_hover(cx.listener(|shell, is_over: &bool, _, _| {
                 shell.toasts.is_pointed_at = *is_over;
             }));
-        let place = div()
-            .absolute()
-            .top(px(52.))
-            .left_0()
-            .right_0()
-            .flex()
-            .justify_center()
-            .child(all);
+        let place = div().absolute().top(px(60.)).right(px(20.)).child(all);
         Some(deferred(place).with_priority(20).into_any_element())
     }
 
     fn render_toast(&self, toast: &Toast, cx: &Context<Self>) -> AnyElement {
         let look = look(cx);
+        let paper = look.other_way_round();
         let id = toast.id;
         let has_failed = toast.kind == Kind::Failed;
-        let mark = has_failed.then(|| {
-            let mark = ui::icon("x").size(px(14.)).text_color(look.failed);
-            div().flex_none().mt(px(3.)).child(mark)
-        });
-        let close = has_failed.then(|| {
-            ui::button(("close-toast", id), "Close", Weight::Quiet, cx)
+        let close = move |shell: &mut Self, cx: &mut Context<Self>| {
+            shell.toasts.close(id, motion::paced(motion::QUICK, cx));
+            cx.notify();
+        };
+        let leave = has_failed.then(|| {
+            div()
+                .id(("close-toast", id))
+                .role(Role::Button)
+                .named("Close")
+                .tab_index(0)
+                .flex()
                 .flex_none()
-                .h(px(20.))
-                .text_color(look.quiet)
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    let leaving = motion::paced(motion::QUICK, cx);
-                    shell.toasts.close(id, leaving);
-                    cx.notify();
+                .items_center()
+                .justify_center()
+                .size(px(22.))
+                .mr(px(-4.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(|style| style.bg(paper.raise_3))
+                .ring(paper.focus)
+                .child(ui::icon("x").size(px(14.)).text_color(paper.quiet))
+                .on_click(cx.listener(move |shell, _, _, cx| close(shell, cx)))
+        });
+        let again = toast.again.clone().map(|again| {
+            div()
+                .id(("again", id))
+                .role(Role::Button)
+                .named("Try again")
+                .tab_index(0)
+                .flex()
+                .items_center()
+                .h(px(26.))
+                .px(px(10.))
+                .mt(px(8.))
+                .rounded(px(6.))
+                .bg(paper.raise_3)
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .hover(|style| style.bg(paper.pick))
+                .ring(paper.focus)
+                .child("Try again")
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    close(shell, cx);
+                    again(shell, window, cx);
                 }))
         });
+        let (icon, colour) = match toast.kind {
+            Kind::Failed => ("x", paper.failed),
+            Kind::Cant => ("minus", paper.quiet),
+            Kind::Done => ("check", look.ink),
+        };
+        let mark = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(18.))
+            .mt(px(1.))
+            .rounded_full()
+            .bg(colour)
+            .child(ui::icon(icon).size(px(12.)).text_color(look.text));
         let role = if has_failed {
             Role::Alert
         } else {
             Role::Status
         };
-        let box_ = div()
+        let words = div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .min_w_0()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(toast.words.what.clone()),
+            )
+            .children(toast.words.more.clone().map(|more| {
+                let more = div().child(more);
+                more.text_color(paper.quiet)
+            }))
+            .children(again);
+        let box_ = card(&look)
             .id(("toast-box", id))
             .relative()
             .occlude()
-            .flex()
-            .items_start()
-            .gap(px(9.))
-            .max_w(px(560.))
-            .px(px(14.))
-            .py(px(9.))
-            .rounded(px(10.))
-            .bg(look.raise_3)
-            .text_size(px(13.))
-            .line_height(px(20.))
             .role(role)
-            .children(mark)
-            .child(div().min_w_0().child(toast.words.clone()))
-            .children(close);
+            .child(mark)
+            .child(words)
+            .children(leave);
         let box_ = if toast.leaving {
             motion::leave(box_, ("toast-leaves", id), cx)
         } else {
@@ -211,6 +328,7 @@ impl Shell {
     }
 
     pub fn copy(&mut self, button: impl Into<SharedString>, text: String, cx: &mut Context<Self>) {
+        #[expect(clippy::disallowed_methods, reason = "this is what shows it")]
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         let over = cx.spawn(async move |shell, cx| {
             cx.background_executor().timer(STAYS_COPIED).await;
@@ -266,28 +384,39 @@ mod tests {
             ..Toasts::default()
         };
         for (kind, words) in all {
-            toasts.add(*kind, (*words).into());
+            toasts.add(*kind, Words::of(words), None);
         }
         toasts
     }
 
     fn says(toasts: &Toasts) -> Vec<&str> {
-        toasts.all.iter().map(|toast| &*toast.words).collect()
+        toasts.all.iter().map(|toast| &*toast.words.what).collect()
     }
 
     #[test]
     fn what_takes_longer_to_read_stays_longer_and_a_failure_longest() {
-        let long = "studio is offline. Your message stays here until you send it.";
-        let short = Kind::Unseen.time_to_read("Copied the link");
+        let long = Words::of("studio is offline. Your message stays here until you send it.");
+        let short = Kind::Done.time_to_read(&Words::of("Copied the link"));
         assert_eq!(short, 3 * SECOND);
-        assert!(Kind::Unseen.time_to_read(long) > short);
-        assert!(Kind::Failed.time_to_read("No") >= 8 * SECOND);
-        assert!(Kind::Failed.time_to_read(long) > Kind::Unseen.time_to_read(long));
+        assert!(Kind::Done.time_to_read(&long) > short);
+        assert!(Kind::Failed.time_to_read(&Words::of("No")) >= 8 * SECOND);
+        assert!(Kind::Failed.time_to_read(&long) > Kind::Done.time_to_read(&long));
+    }
+
+    #[test]
+    fn what_happened_stands_above_why() {
+        let words = Words::failed("Couldn't archive “a”", "can't reach atlas");
+        assert_eq!(&*words.what, "Couldn't archive “a”");
+        assert_eq!(words.more.as_deref(), Some("Can't reach atlas."));
+        let words = Words::of("studio is offline. Your message stays here.");
+        assert_eq!(&*words.what, "studio is offline");
+        assert_eq!(words.more.as_deref(), Some("Your message stays here."));
+        assert_eq!(Words::of("Copied the link").more, None);
     }
 
     #[test]
     fn it_leaves_once_there_was_time_to_read_it() {
-        let mut toasts = toasts(&[(Kind::Unseen, "Copied the link")]);
+        let mut toasts = toasts(&[(Kind::Done, "Copied the link")]);
         toasts.pass(2 * SECOND, SECOND);
         assert!(!toasts.all[0].leaving);
         toasts.pass(SECOND, SECOND);
@@ -312,16 +441,12 @@ mod tests {
 
     #[test]
     fn the_same_again_isnt_said_twice_and_failures_are_the_last_to_make_room() {
-        let mut toasts = toasts(&[
-            (Kind::Failed, "a"),
-            (Kind::Unseen, "b"),
-            (Kind::Failed, "c"),
-        ]);
-        toasts.add(Kind::Failed, "a".into());
+        let mut toasts = toasts(&[(Kind::Failed, "a"), (Kind::Done, "b"), (Kind::Failed, "c")]);
+        toasts.add(Kind::Failed, Words::of("a"), None);
         assert_eq!(says(&toasts), ["b", "c", "a"]);
-        toasts.add(Kind::Failed, "d".into());
+        toasts.add(Kind::Failed, Words::of("d"), None);
         assert_eq!(says(&toasts), ["c", "a", "d"]);
-        toasts.add(Kind::Unseen, "e".into());
+        toasts.add(Kind::Done, Words::of("e"), None);
         assert_eq!(says(&toasts), ["a", "d", "e"]);
     }
 }

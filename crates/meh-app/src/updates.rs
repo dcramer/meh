@@ -1,5 +1,5 @@
 use crate::{
-    hub::{Hub, HubEvent},
+    hub::{Hub, HubEvent, Problem},
     shell::Shell,
     ui::{self, Weight, sentence},
 };
@@ -249,9 +249,13 @@ impl Hub {
                     cx.restart();
                 }
                 Err(error) => {
-                    let why = format!("Couldn't update meh: {error}");
-                    hub.update_stands(Standing::Failed(why.clone()), cx);
-                    cx.emit(HubEvent::Problem(why));
+                    let (what, why) = ("Couldn't update meh", error.to_string());
+                    hub.update_stands(Standing::Failed(format!("{what}: {why}")), cx);
+                    cx.emit(HubEvent::Problem(Problem {
+                        what: what.into(),
+                        why,
+                        again: None,
+                    }));
                 }
             });
         })

@@ -1,8 +1,8 @@
-use crate::{look, tunnel::Tunnels, ui::sentence, updates::AppUpdates};
+use crate::{look, tunnel::Tunnels, updates::AppUpdates};
 use gpui_kit::*;
 use meh_client::sidebar::State;
 use meh_client::{
-    changes::{Change, Changes},
+    changes::{Change, Shown},
     devices,
     link::{Asked, Link, Network, Told},
     prefs::{Folder, Prefs},
@@ -12,7 +12,7 @@ use meh_client::{
     wsl,
 };
 use meh_link::{
-    api::{Index, Listed, News, StartThread, ThreadCommand, Why},
+    api::{Listed, News, StartThread, ThreadCommand, Why},
     client::{ClientError, Paired, is_on_a_tailnet},
     keys::DeviceKey,
     pairing::DeviceKind,
@@ -36,9 +36,15 @@ pub enum Status {
 }
 
 pub enum HubEvent {
-    Problem(String),
+    Problem(Problem),
     Open(ThreadId),
     Moved(String),
+}
+
+pub struct Problem {
+    pub what: String,
+    pub why: String,
+    pub again: Option<Change>,
 }
 
 pub struct Hub {
@@ -48,9 +54,8 @@ pub struct Hub {
     pub device: DeviceId,
     network: Network,
     pub link: Option<Link>,
-    pub index: Index,
+    pub index: Shown,
     new_threads: Starting,
-    changes: Changes,
     pub status: Status,
     pub tunnels: Tunnels,
     pub updates: AppUpdates,
@@ -97,9 +102,8 @@ impl Hub {
             device,
             network,
             link: None,
-            index: Index::default(),
+            index: Shown::default(),
             new_threads: Starting::default(),
-            changes: Changes::default(),
             status: Status::Connecting,
             tunnels,
             updates,
@@ -162,9 +166,11 @@ impl Hub {
     pub fn save(&mut self, cx: &mut Context<Self>) {
         self.saving = None;
         if let Err(error) = self.folder.save(&self.prefs) {
-            cx.emit(HubEvent::Problem(format!(
-                "Couldn't save this window's settings: {error}"
-            )));
+            cx.emit(HubEvent::Problem(Problem {
+                what: "Couldn't save this window's settings".into(),
+                why: error.to_string(),
+                again: None,
+            }));
         }
     }
 
@@ -185,9 +191,8 @@ impl Hub {
         (self.device, self.key) = (paired.device, key);
         self.prefs.device = Some(self.device);
         (self.prefs.wsl, self.prefs.thread) = (wsl, None);
-        self.index = Index::default();
+        self.index = Shown::default();
         self.new_threads.clear();
-        self.changes.clear();
         self.pair(paired, cx);
         Ok(())
     }
@@ -330,7 +335,7 @@ impl Hub {
                 self.start_failed = None;
                 self.tried = true;
                 let new_threads = &mut self.new_threads;
-                self.changes.beneath(&mut self.index, |index| {
+                self.index.beneath(|index| {
                     meh_client::apply(index, news);
                     new_threads.show(index);
                 });
@@ -444,6 +449,7 @@ impl Hub {
         }
     }
 
+    #[expect(clippy::disallowed_methods, reason = "this is what shows it")]
     pub fn change(&mut self, ops: Vec<Op>, cx: &mut Context<Self>) {
         let Some(link) = self.link.clone() else {
             return;
@@ -459,12 +465,20 @@ impl Hub {
         Some(was)
     }
 
+    #[expect(clippy::disallowed_methods, reason = "this is what shows it")]
     pub fn tell(&mut self, thread: ThreadId, command: ThreadCommand, cx: &mut Context<Self>) {
         let Some(link) = self.link.clone() else {
             return;
         };
         let asked = link.tell_thread(thread, command.clone());
         self.show_early(asked, Change::Thread { thread, command }, cx);
+    }
+
+    pub fn try_again(&mut self, change: Change, cx: &mut Context<Self>) {
+        match change {
+            Change::Settings(ops) => self.change(ops, cx),
+            Change::Thread { thread, command } => self.tell(thread, command, cx),
+        }
     }
 
     fn show_early<T: Send + 'static>(
@@ -483,7 +497,7 @@ impl Hub {
             }
         );
         let now = meh_client::now_ms();
-        let shown = self.changes.add(&mut self.index, change, now);
+        let shown = self.index.add(change.clone(), now);
         cx.notify();
         cx.spawn(async move |hub, cx| {
             let answer = asked.await;
@@ -494,7 +508,7 @@ impl Hub {
                 cx.background_executor().timer(NEWS_FOLLOWS_WITHIN).await;
             }
             let _ = hub.update(cx, |hub, cx| {
-                let was_there = shown.is_some_and(|it| hub.changes.forget(&mut hub.index, it));
+                let was_there = shown.is_some_and(|it| hub.index.forget(it));
                 if was_there && answer.is_ok() {
                     tracing::warn!("a change was made, but no news of it came");
                 }
@@ -505,9 +519,11 @@ impl Hub {
                 if let Err(error) = answer
                     && (was_there || shown.is_none())
                 {
-                    let why = sentence(&hub.why(&error));
-                    let failed = failed.map(|failed| format!("{failed}. {why}"));
-                    cx.emit(HubEvent::Problem(failed.unwrap_or(why)));
+                    cx.emit(HubEvent::Problem(Problem {
+                        what: failed,
+                        why: hub.why(&error),
+                        again: Some(change),
+                    }));
                 }
             });
         })
@@ -516,22 +532,30 @@ impl Hub {
 
     pub fn thread_starts(&mut self, start: &StartThread, listed: Listed) {
         let new_threads = &mut self.new_threads;
-        self.changes.beneath(&mut self.index, |index| {
+        self.index.beneath(|index| {
             new_threads.add(index, start, listed);
         });
     }
 
     pub fn thread_failed(&mut self, thread: ThreadId) -> bool {
         let new_threads = &mut self.new_threads;
-        self.changes
-            .beneath(&mut self.index, |index| new_threads.failed(index, thread))
+        self.index
+            .beneath(|index| new_threads.failed(index, thread))
     }
 
-    pub fn report<T: Send + 'static>(&self, asked: Asked<T>, cx: &mut Context<Self>) {
+    pub fn report<T: Send + 'static>(
+        &self,
+        asked: Asked<T>,
+        what: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let what = what.into();
         cx.spawn(async move |hub, cx| {
             if let Err(error) = asked.await {
                 let _ = hub.update(cx, |hub, cx| {
-                    cx.emit(HubEvent::Problem(sentence(&hub.why(&error))));
+                    let why = hub.why(&error);
+                    let again = None;
+                    cx.emit(HubEvent::Problem(Problem { what, why, again }));
                 });
             }
         })

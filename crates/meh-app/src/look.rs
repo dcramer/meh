@@ -92,6 +92,12 @@ const LIGHT: Look = Look {
     focus: hex(0x1b5e80),
 };
 
+impl Look {
+    pub fn other_way_round(&self) -> Self {
+        if self.dark { LIGHT } else { DARK }
+    }
+}
+
 pub const fn hex(value: u32) -> Rgba {
     Rgba {
         r: ((value >> 16) & 0xff) as f32 / 255.0,

@@ -151,7 +151,7 @@ impl Shell {
         });
         match worker {
             Some(worker) => self.add_profile_on(worker, window, cx),
-            None => self.mention(NOWHERE, cx),
+            None => self.cant(NOWHERE, cx),
         }
     }
 
@@ -207,7 +207,7 @@ impl Shell {
             .or_else(|| index.workers.keys().copied().find(could));
         match worker {
             Some(worker) => self.sign_in_on(worker, profile, window, cx),
-            None => self.mention(NOWHERE, cx),
+            None => self.cant(NOWHERE, cx),
         }
     }
 
@@ -260,7 +260,7 @@ impl Shell {
             };
             let why = match found {
                 Ok(found) if found.iter().any(is_it) => {
-                    return shell.mention(format!("{on} can use {}", profile.name), cx);
+                    return shell.done_unseen(format!("{on} can use {}", profile.name), cx);
                 }
                 Ok(_) => {
                     let way = words::account(profile.harness, &profile.account);
@@ -269,9 +269,9 @@ impl Shell {
                         "{agent} on {on} isn't set up for {way}. Do that there, then try again."
                     )
                 }
-                Err(error) => ui::sentence(&error),
+                Err(error) => error,
             };
-            shell.failed(why, cx);
+            shell.failed(format!("{on} can't use {} yet", profile.name), &why, cx);
         });
     }
 
@@ -404,7 +404,9 @@ impl Shell {
         adding.stage = Stage::Installing;
         let (worker, harness) = (adding.worker, adding.harness);
         let asked = link.ask_worker::<()>(worker, WorkerCommand::UseAgent { harness, on: true });
-        self.hub.update(cx, |hub, cx| hub.report(asked, cx));
+        self.hub.update(cx, |hub, cx| {
+            hub.report(asked, format!("Couldn't install {}", harness.name()), cx)
+        });
         cx.notify();
     }
 
@@ -590,6 +592,7 @@ impl Shell {
         if let Some(adding) = self.adding() {
             adding.stage = Stage::Checking;
         }
+        #[expect(clippy::disallowed_methods, reason = "the dialog shows it is at work")]
         let asked = link.change(ops);
         self.ask_either(
             asked,

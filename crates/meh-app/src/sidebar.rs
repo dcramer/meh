@@ -643,8 +643,12 @@ impl Shell {
             })
             .by_key('r'),
             Line::new("Copy link", move |shell, _, cx| {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "the menu is gone, so a toast says it"
+                )]
                 cx.write_to_clipboard(ClipboardItem::new_string(meh_client::link_to(thread)));
-                shell.mention("Copied the link", cx);
+                shell.done_unseen("Copied the link", cx);
             })
             .by_key('c'),
             Line::new("Open in new window", move |_, _, cx| {

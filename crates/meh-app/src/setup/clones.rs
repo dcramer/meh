@@ -104,7 +104,7 @@ impl Shell {
                     }
                 }
                 Err(why) if is_open => shell.setup_failed(why, cx),
-                Err(why) => shell.failed(format!("Couldn't change it on {name}: {why}"), cx),
+                Err(why) => shell.failed(format!("Couldn't change it on {name}"), &why, cx),
             }
         });
         cx.notify();

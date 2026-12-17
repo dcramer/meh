@@ -301,12 +301,14 @@ impl Shell {
             match shown {
                 Ok(shown) => {
                     if let Some(toast) = shown.toast {
-                        shell.mention(toast, cx);
+                        shell.done_unseen(toast, cx);
                     }
                     shell.side.trouble = None;
                     shell.set_view(shown.view, window, cx);
                 }
-                Err(error) if shell.side.view.is_some() => shell.failed(sentence(&error), cx),
+                Err(error) if shell.side.view.is_some() => {
+                    shell.failed("Couldn't do that", &error, cx)
+                }
                 Err(error) => shell.side.trouble = Some(sentence(&error)),
             }
         });

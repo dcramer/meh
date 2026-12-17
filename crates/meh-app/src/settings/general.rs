@@ -311,7 +311,7 @@ impl Shell {
                 .map(|(_, name, _)| format!("== {name}\nOffline")),
         );
         if online.is_empty() {
-            return self.mention("None of your devices is online.", cx);
+            return self.cant("None of your devices is online.", cx);
         }
         self.fields.report = Some((parts, online.len()));
         for (worker, name, _) in online {

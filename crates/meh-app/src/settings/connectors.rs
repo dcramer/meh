@@ -303,6 +303,10 @@ impl Shell {
         if group.is_some() {
             ops.push(Op::ConnectorGroup { id, group });
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a new thing waits for the gateway"
+        )]
         let changed = link.change(ops);
         let imported = from.map(|(worker, found)| {
             let link = link.clone();
@@ -342,7 +346,9 @@ impl Shell {
                         let words = words.trim_end_matches('.').to_owned();
                         shell.fields.connectors.refused.insert(id, words);
                     }
-                    Err(error) => shell.failed(sentence(&error.to_string()), cx),
+                    Err(error) => {
+                        shell.failed("Couldn't set up that connector", &error.to_string(), cx)
+                    }
                 }
                 cx.notify();
             });
@@ -383,7 +389,7 @@ impl Shell {
                     Ok(()) => {
                         shell.try_connector_after(id, std::future::ready(Ok(())), window, cx);
                     }
-                    Err(error) => shell.failed(sentence(&error), cx),
+                    Err(error) => shell.failed("Couldn't sign in", &error, cx),
                 }
                 cx.notify();
             });
@@ -571,6 +577,10 @@ async fn come_back(
     let back = link.run(async { Ok(door.wait().await) }).await;
     let back = back.map_err(said)?.map_err(lost)?;
     if let Some(op) = signs_in {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the sign-in after it needs it done"
+        )]
         link.change(vec![op]).await.map_err(said)?;
     }
     link.finish_sign_in(id, back).await.map_err(said)

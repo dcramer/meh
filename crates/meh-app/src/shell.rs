@@ -4,12 +4,12 @@ use crate::{
     composer::Composer,
     decode,
     escape::Escape,
-    hub::{Hub, HubEvent, Status, hub},
+    hub::{Hub, HubEvent, Problem, Status, hub},
     logos,
     look::{SLAB, look},
     motion::{News, pace},
     names,
-    over::{Kind, Over},
+    over::{Kind, Over, then},
     page::{self, PageEvent, Said, ThreadsPr, Waiting},
     panel::{Region, Side},
     peek::Peek,
@@ -194,13 +194,20 @@ impl Shell {
                 |shell, _, event: &HubEvent, window, cx| match event {
                     HubEvent::Problem(problem) => {
                         if shell.is_the_last_used(window, cx) {
-                            shell.failed(problem.clone(), cx);
+                            let Problem { what, why, again } = problem;
+                            let again = again.clone().map(|change| {
+                                then(move |shell, _, cx| {
+                                    let hub = shell.hub.clone();
+                                    hub.update(cx, |hub, cx| hub.try_again(change.clone(), cx));
+                                })
+                            });
+                            shell.failed_for_now(what.clone(), why, again, cx);
                         }
                     }
                     HubEvent::Moved(name) => {
                         shell.reopen(cx);
                         if shell.is_the_last_used(window, cx) {
-                            shell.mention(format!("{name} is your gateway now"), cx);
+                            shell.done_unseen(format!("{name} is your gateway now"), cx);
                         }
                     }
                     HubEvent::Open(thread) => {
@@ -376,6 +383,7 @@ impl Shell {
     pub fn ask<T: Send + 'static>(
         &self,
         asked: Asked<T>,
+        what: &'static str,
         window: &Window,
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
@@ -384,9 +392,9 @@ impl Shell {
             asked,
             window,
             cx,
-            |shell, answer, window, cx| match answer {
+            move |shell, answer, window, cx| match answer {
                 Ok(answer) => then(shell, answer, window, cx),
-                Err(error) => shell.failed(sentence(&error), cx),
+                Err(error) => shell.failed(what, &error, cx),
             },
         );
     }
@@ -784,7 +792,7 @@ impl Shell {
         let next = waiting.get(here.map_or(0, |at| (at + 1) % waiting.len()));
         match next {
             Some(thread) => self.go(At::Thread(*thread), window, cx),
-            None => self.mention(say(Moment::AllQuiet, meh_client::now_ms()), cx),
+            None => self.cant(say(Moment::AllQuiet, meh_client::now_ms()), cx),
         }
     }
 
@@ -850,6 +858,7 @@ impl Shell {
             ),
             Said::AskToFix { seq } => self.ask_to_fix(thread, *seq, window, cx),
             Said::Copy { text } => {
+                #[expect(clippy::disallowed_methods, reason = "the page shows it was copied")]
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
             }
             Said::CopyBlock { block } => self.with_block(*block, window, cx, Self::copy_block),
@@ -1017,6 +1026,7 @@ impl Shell {
             Data::Base64(text) => then(self, block, decode(&text).unwrap_or_default(), window, cx),
             Data::Blob { id, .. } => self.ask(
                 link.blob(thread, id),
+                "Couldn't get that",
                 window,
                 cx,
                 move |shell, (_, bytes), window, cx| {
@@ -1026,6 +1036,7 @@ impl Shell {
         }
     }
 
+    #[expect(clippy::disallowed_methods, reason = "the page shows it was copied")]
     fn copy_block(&mut self, block: Block, bytes: Vec<u8>, _: &mut Window, cx: &mut Context<Self>) {
         let image = match &block {
             Block::Image { mime, .. } => ImageFormat::from_mime_type(mime),
@@ -1066,13 +1077,17 @@ impl Shell {
                 .background_spawn(async move { std::fs::write(path, bytes) })
                 .await;
             let _ = shell.update(cx, |shell, cx| match saved {
-                Ok(()) => shell.mention(format!("Saved {name}"), cx),
-                Err(error) => shell.failed(format!("Couldn't save {name}: {error}"), cx),
+                Ok(()) => shell.done_unseen(format!("Saved {name}"), cx),
+                Err(error) => shell.failed(format!("Couldn't save {name}"), &error.to_string(), cx),
             });
         })
         .detach();
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the page it came from gets the answer"
+    )]
     fn app_called(
         &mut self,
         page: Entity<page::Page>,

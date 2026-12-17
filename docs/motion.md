@@ -48,9 +48,12 @@ have a copy of the numbers, and a test fails if they differ.
 ## What you change shows right away
 
 Archive a thread, flip a switch, give something a new name: you know what comes of it, so the app shows
-that at once and tells the gateway meanwhile. Send it with `Hub::tell` or `Hub::change`, and it does. They
-lay the change over what the gateway says (`crates/meh-client/src/changes.rs`). If it fails, they put
-things back and say so. Never change `Hub::index` by hand: the next news undoes it.
+that at once and tells the gateway meanwhile. `Hub::tell` and `Hub::change` lay the change over what the
+gateway says (`crates/meh-client/src/changes.rs`). If it fails, they put things back and say so.
+
+The build checks this. `Hub::index` can only be read, a new command doesn't compile until `changes.rs` says what
+it shows, and Clippy refuses to send one past the hub. An exception needs an `#[expect]` that says what shows
+it instead.
 
 When you can't know what comes of it, such as an update or a sign-in, show that it's under way on what was
 clicked: `ui::working` in the button, or in its row. It stays there until there's an answer.
@@ -65,9 +68,9 @@ A toast covers what someone is reading, so it's for what they can't see. Find th
 | It's under way | On the button or the row |
 | A button copied something | On the button: `copy_button`, then `copy` |
 | What someone typed won't do | Under the field, with the dialog still open |
-| It didn't work, and nothing on screen says so | `failed`: what didn't happen, then why |
-| It worked, and nothing on screen says so: a file was saved, a move you walked away from is done | `mention` |
-| It can't be done now, such as sending to a device that's offline | `mention`: why, and what to do |
+| It didn't work, and nothing on screen says so | `failed`: what didn't happen, then why. `failed_for_now` also has **Try again** |
+| It worked, and nothing on screen says so: a file was saved, a move you walked away from is done | `done_unseen` |
+| It can't be done now, such as sending to a device that's offline | `cant`: why, and what to do |
 
 A toast stays for as long as it takes to read. A failure stays twice as long, and can be closed. Time only
 counts while the window is in front and the pointer is somewhere else. There are never more than three.
