@@ -616,23 +616,11 @@ impl Shell {
             };
             rows.push(row.render(cx));
         }
-        let hub = self.hub.read(cx);
-        let device = hub.device_name(id);
-        for of in Harness::ALL {
-            let Some(about) = info.versions.get(of.name()) else {
-                continue;
-            };
-            for line in devices::agent_lines(of.name(), about) {
-                let row = Row::new(line.name).detail(line.words);
-                let row = match line.update {
-                    Some(command) => {
-                        row.control(copy_update(rows.len(), command, device.clone(), cx))
-                    }
-                    None => row,
-                };
-                rows.push(row.state(line.whose, cx).render(cx));
-            }
-        }
+        let agents = info.versions.iter();
+        rows.extend(agents.map(|(name, about)| {
+            let row = Row::new(name.clone()).detail(about.version.clone());
+            row.render(cx)
+        }));
         rows
     }
 
@@ -991,19 +979,6 @@ fn joined(parts: &[String]) -> String {
         true => words + ".",
         false => words,
     }
-}
-
-fn copy_update(at: usize, command: String, device: String, cx: &Context<Shell>) -> Stateful<Div> {
-    ui::button(
-        ("copy-update", at),
-        "Copy update command",
-        Weight::Plain,
-        cx,
-    )
-    .on_click(cx.listener(move |shell, _, _, cx| {
-        cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
-        shell.toast(format!("Copied “{command}”. Run it on {device}."), None, cx);
-    }))
 }
 
 fn version(release: &str, is_behind: bool, cx: &App) -> Option<Div> {

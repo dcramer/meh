@@ -68,7 +68,6 @@ fn new_session_id() -> String {
 fn about(claude: &Program) -> Value {
     json!({
         "path": claude.path,
-        "is_own": claude.is_own,
         "takes_servers_on_stdin": claude.is_at_least(TAKES_SERVERS_ON_STDIN),
         "takes_settings_on_stdin": claude.is_at_least(TAKES_SETTINGS_ON_STDIN),
     })

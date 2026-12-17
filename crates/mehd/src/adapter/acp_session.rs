@@ -102,9 +102,7 @@ pub fn spawn(
         command.env("GOOGLE_CLOUD_PROJECT", project);
         command.env("GOOGLE_CLOUD_LOCATION", location);
     }
-    if !program.is_own {
-        command.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
-    }
+    command.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
     let mut child = command.spawn()?;
     rpc::log_errors("Antigravity", &mut child);
     Ok(child)

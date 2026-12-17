@@ -190,6 +190,11 @@ pub enum EventKind {
     MessageRemoved {
         id: MessageId,
     },
+    MessageMoved {
+        id: MessageId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<MessageId>,
+    },
     TurnStarted,
     AgentMessage {
         id: MessageId,
@@ -391,6 +396,10 @@ mod tests {
                 content: content(),
             },
             EventKind::MessageRemoved { id: message },
+            EventKind::MessageMoved {
+                id: message,
+                before: Some(MessageId::made_at(2)),
+            },
             EventKind::Replied {
                 id: message,
                 content: content(),
@@ -502,6 +511,7 @@ mod tests {
                 EventKind::PrChanged { .. } => 16,
                 EventKind::Pinned { .. } => 17,
                 EventKind::Unread { .. } => 31,
+                EventKind::MessageMoved { .. } => 32,
                 EventKind::Archived { .. } => 18,
                 EventKind::Restored => 19,
                 EventKind::Unknown => 20,
@@ -517,7 +527,7 @@ mod tests {
                 EventKind::Background { .. } => 30,
             });
         }
-        assert_eq!(seen.len(), 32, "a kind is missing from the list");
+        assert_eq!(seen.len(), 33, "a kind is missing from the list");
         kinds
     }
 

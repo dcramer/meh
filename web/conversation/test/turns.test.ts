@@ -185,6 +185,15 @@ test("a queued message can be changed and removed, and then it was never there",
   assert.equal(turns.queue[0]!.seq, 5);
 });
 
+test("a queued message moves in front of another, or to the end, and is taken in that order", () => {
+  const move = (id: string, before?: string): EventKind => ({ kind: "message_moved", id, before });
+  const turns = turnsOf(you("a"), started, queued("b"), queued("c"), queued("d"), move("d", "b"), move("b"), move("gone", "c"), move("c", "c"));
+  assert.deepEqual(turns.queue.map((one) => one.id), ["d", "c", "b"]);
+  const [taken] = log(...Array(10).fill(started), delivered("b", "c", "d")).slice(10);
+  turns.apply(taken!);
+  assert.deepEqual(turns.last!.items.map((item) => item.key), ["a", "d", "c", "b"]);
+});
+
 test("a log from an older mehd has no queue, and its messages are where they were sent", () => {
   const turns = turnsOf(you("a"), started, step("1", "read", "a"), you("b"), said("m"), finished, you("c"), started, finished);
   assert.deepEqual(turns.queue, []);

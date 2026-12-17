@@ -53,6 +53,6 @@ host. The host calls `window.meh.*`; the page posts JSON to `window.ipc.postMess
 6. **Call `inset`** with how many pixels of the page's bottom its composer covers, and
    **`place`** with the name of the computer the thread runs on, or null when it's this one.
    Links to `localhost` say which computer they mean.
-7. **Act on `editMessage`, `removeMessage`, `stopAndSend` and `cancelWait`**. The page shows
+7. **Act on `editMessage`, `removeMessage`, `moveMessage`, `stopAndSend` and `cancelWait`**. The page shows
    what came of them once the log says so.
 8. For an `app` call, **look the server up from the block**, not from anything the app said.

@@ -387,6 +387,13 @@ impl Actor {
                 self.still_queued(id)?;
                 self.log(EventKind::MessageRemoved { id })?;
             }
+            Command::Move { message, before } if before != Some(message) => {
+                self.still_queued(message)?;
+                before.map_or(Ok(()), |before| self.still_queued(before))?;
+                let id = message;
+                self.log(EventKind::MessageMoved { id, before })?;
+            }
+            Command::Move { .. } => {}
             Command::ToolDone => self.hand_over(true).await,
             Command::Interrupt if self.setup.is_some() => {
                 let queued = self.queued()?;
@@ -808,6 +815,15 @@ impl Actor {
                         }
                     }
                     EventKind::MessageRemoved { id } => messages.retain(|(its, ..)| *its != id),
+                    EventKind::MessageMoved { id, before } => {
+                        if let Some(from) = messages.iter().position(|(its, ..)| *its == id) {
+                            let moved = messages.remove(from);
+                            let to = before.and_then(|before| {
+                                messages.iter().position(|(its, ..)| *its == before)
+                            });
+                            messages.insert(to.unwrap_or(messages.len()), moved);
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -866,11 +882,6 @@ impl Actor {
                 Ok(running) => {
                     self.local.session = Some(running.0.session());
                     self.agent = Some(running);
-                    let launcher = &self.shared.launcher;
-                    let remark = launcher.remark(self.summary.profile, &self.summary.choice);
-                    if let Some(text) = remark {
-                        self.record(EventKind::Note { text });
-                    }
                 }
                 Err(error) => {
                     meh_telemetry::report!(

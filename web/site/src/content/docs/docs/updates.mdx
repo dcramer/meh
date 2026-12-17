@@ -13,8 +13,7 @@ import Steps from "../../../drawings/Steps.astro";
 | **The app** | When it starts, then every 6 hours | When you restart or quit it |
 | **mehd on the gateway** | Every 6 hours | Once no turn is running there |
 | **mehd on workers** | They follow the gateway | The same, on each |
-| **Your own agents** | Never. They're yours to update | |
-| **meh's copies of agents** | Once a day | Once no turn is running on that agent |
+| **Agents** | Once a day, on each device | Once no turn is running on that agent |
 
 ## mehd
 
@@ -39,19 +38,16 @@ stores things, what happened since is lost: a few minutes of messages and settin
 
 ## Agents
 
-meh runs the agent you already have, so your threads and your terminal use the same one. It installs a
-copy of its own only where there's none, or where yours is too old:
+meh installs its own copy of each agent you use, on every device that needs it, and keeps it current. New models
+show up by themselves, usually within a day. You don't pick versions, and there's nothing to set per device. An agent
+takes 300 to 400 MB on each.
 
-| | Claude Code | Codex | Antigravity |
-| --- | --- | --- | --- |
-| **For meh** | 2.1.219 | 0.150.0 | 1.5.28 |
-| **For Opus 5.5** | 2.1.280 | | |
-| **For Sonnet 5.5** | 2.1.284 | | |
-| **For Haiku 5.5** | 2.1.293 | | |
-| **For Fable 5.2** | 2.1.321 | | |
+- **A device that doesn't have an agent yet** gets it when you sign in there, or with a thread's first message.
+- **A model that needs a newer agent** doesn't wait for the daily look. The thread updates it first.
+- **An agent you installed yourself** stays as it is, for your terminal. meh doesn't run it or update it, so the two can
+  be different versions. They share its sign-in.
 
-There's nothing to choose per device. If a thread needs an agent its device doesn't have, its first message
-installs it. meh keeps its own copies up to date, and leaves yours alone.
+Turn off [**Update automatically**](#by-hand) and agents only update when a model needs it.
 
 ## What can't happen
 

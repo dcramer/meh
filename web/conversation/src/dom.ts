@@ -85,6 +85,11 @@ const ICONS = {
   right: ["M9.5 6l6 6-6 6", 2.2],
   pending: ["M12 18.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13z", 2],
   background: ["M3 12h4l3-8 4 16 3-8h4", 2],
+  edit: ["M21.2 6.8a2.8 2.8 0 0 0-4-4L3.8 16.2a2 2 0 0 0-.5.8L2 21.4a.5.5 0 0 0 .6.6L7 20.7a2 2 0 0 0 .8-.5zM15 5l4 4", 2],
+  remove: ["M18 6L6 18M6 6l12 12", 2],
+  send: ["M5 12l7-7 7 7M12 19V5", 2],
+  grip: ["M9 5v.01M9 12v.01M9 19v.01M15 5v.01M15 12v.01M15 19v.01", 3],
+  copy: ["M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2", 2],
   doing: ["M12 18.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z", 2],
 } as const;
 
@@ -118,6 +123,20 @@ export function icon(name: IconName | "running"): SVGSVGElement {
     svg.append(make("path", { d, "stroke-width": String(width), pathLength: "1" }));
   }
   return svg;
+}
+
+export function iconButton(name: IconName, label: string, act: () => void): HTMLButtonElement {
+  const onclick = ({ detail }: MouseEvent) => {
+    const isTheRestOfADoubleClick = detail > 1;
+    if (!isTheRestOfADoubleClick) act();
+  };
+  return el("button", { class: "icon-button", title: label, label, onclick }, icon(name));
+}
+
+export function name(button: HTMLButtonElement, label: string) {
+  if (button.title === label) return;
+  button.title = label;
+  button.setAttribute("aria-label", label);
 }
 
 export function make<K extends keyof SVGElementTagNameMap>(tag: K, attributes: Record<string, string>) {
