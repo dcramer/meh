@@ -6,7 +6,7 @@ use super::{
 use crate::{
     names::Named,
     now_ms,
-    problem::{Problem, Result},
+    problem::{Exit, Problem, Result},
     words,
 };
 use meh_link::api::ThreadNews;
@@ -112,6 +112,19 @@ fn ended(summary: &Summary, name: &str) -> Result<()> {
     if summary.failed && summary.question.is_none() {
         let why = Problem::from(format!("{name} failed"));
         return Err(why.hint(format!("meh thread read {name}")));
+    }
+    let unfinished = |why: &str, next: &str| {
+        let why = Problem::new(Exit::Unfinished, format!("{name} {why}"));
+        Err(why.hint(format!("meh thread {next} {name}")))
+    };
+    if summary.question.is_some() {
+        return unfinished("asked you something", "answer");
+    }
+    if summary.sign_in.is_some() {
+        return unfinished("needs you to sign in", "read");
+    }
+    if summary.paused_until_ms.is_some() {
+        return unfinished("ran out of usage", "read");
     }
     Ok(())
 }

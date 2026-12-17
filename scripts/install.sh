@@ -81,9 +81,14 @@ main() {
   fi
 
   mkdir -p "$BIN"
-  chmod 755 "$folder/download"
-  cp "$folder/download" "$BIN/mehd.new"
-  mv -f "$BIN/mehd.new" "$BIN/mehd"
+  has=$("$BIN/mehd" --version 2> /dev/null | sed 's/.* //') || has=''
+  if [ -n "$has" ] && is_newer "$has" "$version"; then
+    say "mehd $has is already here and newer, so it stays"
+  else
+    chmod 755 "$folder/download"
+    cp "$folder/download" "$BIN/mehd.new"
+    mv -f "$BIN/mehd.new" "$BIN/mehd"
+  fi
   ln -sf mehd "$BIN/meh"
   case ":$PATH:" in
     *":$BIN:"*) ;;
@@ -94,7 +99,11 @@ main() {
     gateway) set -- setup gateway ;;
     join) set -- setup join "$address" ;;
     *)
-      if "$BIN/meh" start 2> /dev/null; then return; fi
+      if "$BIN/meh" start 2> "$folder/why"; then return; fi
+      if ! grep -q "isn't set up" "$folder/why"; then
+        cat "$folder/why" >&2
+        exit 1
+      fi
       say "installed. Next, run: meh setup gateway, or meh setup join <address>"
       return
       ;;
@@ -140,6 +149,13 @@ need() {
     fi
   done
   fail "this needs $1. Install it, then run this again"
+}
+
+ordered() { echo "$1" | sed 's/+.*//; s/-/~/'; }
+
+is_newer() {
+  one=$(ordered "$1") other=$(ordered "$2")
+  [ "$one" != "$other" ] && [ "$(printf '%s\n%s\n' "$one" "$other" | sort -V | tail -n 1)" = "$one" ]
 }
 
 is_signed() {

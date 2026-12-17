@@ -421,7 +421,13 @@ async fn each_exit_code_means_one_thing() {
     place.stop();
     let away = place.run("meh thread");
     let as_json = place.run("meh thread --json");
+    let nobody = place.run_with("meh thread", &[("MEH_APP_HOME", "/nowhere")]);
 
+    assert!(
+        nobody.problem.contains("nothing has joined"),
+        "{}",
+        nobody.problem
+    );
     assert_eq!(failed.code, 1, "{}", failed.problem);
     assert_eq!(wrong.code, 2, "{}", wrong.problem);
     assert_eq!(refused.code, 3, "{}", refused.problem);

@@ -1500,12 +1500,9 @@ impl Gateway {
                     .get(id)
                     .is_some_and(|s| s.receiver_count() > 0)
         };
-        let app = core
-            .used
-            .iter()
-            .filter(|(id, _)| open(id))
-            .max_by_key(|(_, at)| **at);
-        if let Some((app, _)) = app {
+        let connected = core.sessions.keys().filter(|id| open(id));
+        let app = connected.max_by_key(|id| core.used.get(id));
+        if let Some(app) = app {
             let _ = self
                 .0
                 .news
