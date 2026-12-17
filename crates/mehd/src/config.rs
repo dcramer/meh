@@ -1,8 +1,8 @@
-use crate::{desk::Home, machine, moving, pc, secrets::write_private};
+use crate::{desk::Home, machine, moving, pc};
 use meh_link::{
     api::{DEFAULT_PORT, Index},
     client::{self, Client, ClientError, Paired},
-    keys::DeviceKey,
+    keys::{DeviceKey, replace_private},
     listen::addresses,
     pairing::{CODE_LIFETIME_MS, Code, DeviceKind, Introduction},
 };
@@ -140,7 +140,7 @@ impl Config {
     pub fn save(&self, home: &Home) -> io::Result<()> {
         std::fs::create_dir_all(&home.0)?;
         std::fs::set_permissions(&home.0, std::fs::Permissions::from_mode(0o700))?;
-        write_private(&home.0.join("meh.json"), &serde_json::to_vec_pretty(self)?)
+        replace_private(&home.0.join("meh.json"), &serde_json::to_vec_pretty(self)?)
     }
 
     pub fn belongs_to(&self) -> Option<&str> {

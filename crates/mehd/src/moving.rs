@@ -2,13 +2,12 @@ use crate::{
     config::{self, Before, Config, PORTS, Role},
     desk::{Desk, Home, log_error},
     gateway::{Gateway, GatewayError},
-    secrets::write_private,
     trial,
 };
 use meh_link::{
     api::{Index, Lent, Moved, WorkerCommand},
     client::{Client, ClientError, Paired, can_reach},
-    keys::DeviceKey,
+    keys::{DeviceKey, replace_private},
     listen,
     pairing::Bytes,
     shared::Op,
@@ -134,9 +133,9 @@ pub fn take_over(desk: &Desk, to: &Moved, database: &Bytes, secrets: &Lent) -> R
     let keep = || {
         remove(&home.0.join("gateway.db-wal"));
         remove(&home.0.join("gateway.db-shm"));
-        write_private(&home.0.join("gateway.db"), &database.0)?;
+        replace_private(&home.0.join("gateway.db"), &database.0)?;
         let secrets = serde_json::to_vec(&secrets.0)?;
-        write_private(&home.0.join("secrets.json"), &secrets)?;
+        replace_private(&home.0.join("secrets.json"), &secrets)?;
         config.save(home)
     };
     keep().map_err(|error| {

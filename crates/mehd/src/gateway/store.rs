@@ -1,10 +1,10 @@
 use crate::{
     aside::aside,
     migrate::{MigrateError, Step, migrate},
-    secrets::write_private,
 };
 use meh_link::{
     api::{AppInfo, Listed, WorkerInfo},
+    keys::replace_private,
     pairing::Bytes,
     shared::Signed,
 };
@@ -124,7 +124,7 @@ impl Store {
     pub fn copy_with(&self, beside: &Path, slot: &str, signed: &Signed) -> Result<Vec<u8>> {
         let path = beside.join("gateway.with");
         let unreadable = |error: std::io::Error| StoreError::Unreadable(error.to_string());
-        write_private(&path, &self.copy(beside)?).map_err(unreadable)?;
+        replace_private(&path, &self.copy(beside)?).map_err(unreadable)?;
         let copy = Self::open(&path)?;
         copy.put_change(slot, signed)?;
         let bytes = copy.copy(beside);
