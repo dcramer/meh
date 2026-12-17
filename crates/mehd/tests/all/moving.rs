@@ -8,7 +8,7 @@ use meh_link::{
 };
 use meh_proto::{
     hlc::Clock,
-    id::{DeviceId, ProjectId, ThreadId},
+    id::{DeviceId, ProjectId},
 };
 use mehd::{
     config::{Before, Config, Role, Taken},
@@ -34,7 +34,7 @@ struct Computer {
 
 impl Computer {
     fn new(name: &str) -> Self {
-        let home = std::env::temp_dir().join(format!("meh-moving-{}", ThreadId::made_at(1)));
+        let home = std::env::temp_dir().join(format!("meh-moving-{:x}", rand::random::<u32>()));
         std::fs::create_dir_all(&home).unwrap();
         let mut config = Config::load(&Home(home.clone())).unwrap();
         config.name = name.into();
@@ -120,6 +120,9 @@ impl Drop for Computer {
     fn drop(&mut self) {
         if self.running.is_some() {
             self.stop();
+        }
+        if std::thread::panicking() {
+            crate::say_what_happened(&self.home, &self.home.join("test.log"));
         }
         let _ = std::fs::remove_dir_all(&self.home);
     }

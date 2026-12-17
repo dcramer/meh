@@ -17,6 +17,7 @@ pictures. Do it before saying a change to a screen is done.
 ./dev look start --asks          # a build that asks about diagnostics, on the first question
 ./dev look do click:Message "type:Fix it" key:enter "wait:Fix it in place" shot:asks
 ./dev look see                   # what can be clicked now
+./dev trace                      # what the app and mehd did, and how long it took
 ./dev look stop
 ```
 
@@ -27,7 +28,8 @@ pictures. Do it before saying a change to a screen is done.
 - Click by name, not by position: `click:Continue`. It waits until that's there, scrolls to
   it when it's further down, and each step waits until the screen is still. Give several
   steps to one `do`.
-- It can't reach the user's own meh, the network, Windows, or a real account. It costs nothing.
+- It can't reach the user's own meh, the network, Windows, or a real account. It costs nothing. Only its
+  traces get out, to `sentry local` on this computer.
 - A web page never opens. `do` says which one would have.
 
 What you type decides what the pretend agents do:
@@ -93,6 +95,12 @@ This is the Linux app. The Windows one can't be used from here, so say it wasn't
 - The first step also lists WSL systems.
 - The conversation is a window of its own over the app, so menus have to be cut out of it.
 - Icons are found another way, and screens are often scaled.
+
+## When it's slow, or does the wrong thing
+
+`./dev trace` lists what happened since, one line each. `./dev trace thread/send` shows one from the click to
+the last program that ran, with what each step took and logged. It still works after `stop`. Look there before
+reading code or taking more pictures.
 
 ## When it doesn't work
 

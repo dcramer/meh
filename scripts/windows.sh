@@ -74,6 +74,10 @@ until cp "$target/windows/meh-app.exe" "$folder/" 2> /dev/null; do
   [ "$tries" -lt 20 ] || fail "couldn't replace meh-app.exe in $folder. Close meh on Windows, then run this again"
   sleep 0.5
 done
-export WSLENV="MEHD:MEH_CARRIES/p:MEH_CARRIES_VERSION:MEH_APP_HOME/p:MEH_HOME:RUST_LOG:RUST_BACKTRACE:${WSLENV:-}"
+if [ "$profile" = debug ] && [ -s target/traces-to ]; then
+  MEH_TRACES_TO=$(cat target/traces-to)
+  export MEH_TRACES_TO
+fi
+export WSLENV="MEH_TRACES_TO:MEHD:MEH_CARRIES/p:MEH_CARRIES_VERSION:MEH_APP_HOME/p:MEH_HOME:RUST_LOG:RUST_BACKTRACE:${WSLENV:-}"
 cd "$folder"
 exec ./meh-app.exe "$@"

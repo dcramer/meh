@@ -19,23 +19,49 @@ the setting needs no restart, and why nothing can get around the cleaning.
 in there stays out, so **a new attribute on a span has to be added to `FACTS`** before it
 shows up anywhere but in full details.
 
-## Debugging meh with `sentry local`
+## While working on meh
 
-It needs Node 20 or later, and no account:
+Every build that isn't for release traces itself, with full details and its log, whatever the setting says.
+`./dev look`, `./dev run` and `./dev test` start [`sentry local`](https://cli.sentry.dev/commands/local/) when
+it isn't running, and write its address to `target/traces-to`. A program reads that file each time it has
+something to send, so nothing has to be restarted. Each folder has its own, and so do worktrees. The app on
+Windows can't read it, and gets it as `MEH_TRACES_TO`.
+
+It isn't `sentry local run -- ./dev …`, because that would miss a plain `cargo test`. The agents meh
+starts would also get its `SENTRY_SPOTLIGHT`, and mix what they're working on into meh's own traces.
+
+`./dev trace` reads it:
 
 ```
-npx sentry local
+./dev trace                     the latest, one line each
+./dev trace git fetch           those with both words, from start to finish, with their logs
+./dev trace --slow              the slowest last
+./dev trace --home meh-moving-2a0100c6   what one device in a test did
+```
+
+It only ever goes to this computer: [`developing.rs`](../crates/meh-telemetry/src/developing.rs) refuses any
+other address, and isn't in what people download. Nothing is hidden except what's
+certainly a key or a password, so those don't end up in what an agent reads. It's kept in memory, 5,000 reports for each folder, until `sentry local` stops.
+
+What the setting says is still followed at the same time, cleaned as always.
+
+## Trying what people get
+
+To see what somebody's own Sentry gets, run it on a port of its own:
+
+```
+npx sentry local --port 8979
 ```
 
 Then, in the app's settings, under General, choose **My own Sentry** and use
-`http://meh@localhost:8969/1`, with **Full details**. If `sentry local` says another port, use that.
+`http://meh@localhost:8979/1`, with **Full details**.
 Every device reports to its own `localhost`, so run it on the one you're looking at.
 
 ## Reporting to Sentry
 
 There's one address for everything (DG6): meh's Sentry, or the one in Settings. The gateway keeps
 it, and every client and device uses it. No environment variable and no file on a device changes
-that. meh's own is `MEH_SENTRY_DSN` while building. A copy built without it never asks. The signed
+that in what people download. meh's own is `MEH_SENTRY_DSN` while building. A copy built without it never asks. The signed
 [notice](../README.md#changing-something-without-a-release) on meh.tools can move meh's own address or
 take it away, but can't give one to a copy that was built without.
 
@@ -98,4 +124,4 @@ meh sees people's code and conversations, so:
 - Only the first line of an error is kept, without what's in quotes. The rest is usually
   another program's output.
 - What agents and MCP servers print goes in mehd's log and is never sent. Neither is the
-  log itself.
+  log itself, except to `sentry local` while working on meh.

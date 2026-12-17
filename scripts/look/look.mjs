@@ -39,6 +39,7 @@ const repo = resolve(here, '../..');
 const pictures = join(repo, 'target/look');
 const base = join(tmpdir(), `meh-look-${createHash('sha256').update(repo).digest('hex').slice(0, 8)}`);
 const socket = join(base, 'look.sock');
+const traces = join(base, 'traces.sock');
 const home = join(base, 'home');
 const names = join(base, 'names.json');
 const opened = join(base, 'opened');
@@ -149,8 +150,24 @@ const KEYS = {
   ',': 'comma', '.': 'period', '/': 'slash',
 };
 
-async function inside({ app, mehd, size, wsl }) {
+function relay(from, to) {
+  return createServer((one) => {
+    const other = createConnection(to);
+    for (const [end, far] of [[one, other], [other, one]]) end.on('error', () => far.destroy()).on('close', () => far.destroy()).pipe(far);
+  }).listen(from);
+}
+
+function letTracesOut(port) {
+  relay(traces, { host: '127.0.0.1', port });
+  createServer((look) => look.on('error', () => {}).once('close', () => process.exit(0)).resume()).listen(`${traces}.open`);
+}
+
+async function inside({ app, mehd, size, wsl, port }) {
   spawnSync('ip', ['link', 'set', 'lo', 'up']);
+  if (port) {
+    relay({ host: '127.0.0.1', port }, { path: traces });
+    createConnection(`${traces}.open`).on('error', () => {});
+  }
   const host = wsl ? 'desk' : 'atlas';
   spawnSync('hostname', [host]);
   fs.writeFileSync(join(base, 'hostname'), `${host}\n`);
@@ -392,7 +409,12 @@ async function start([app, mehd, ...options]) {
   fs.mkdirSync(base, { recursive: true, mode: 0o700 });
   furnish(wanted);
   const log = fs.openSync(join(base, 'look.log'), 'a');
-  const what = JSON.stringify({ app: resolve(app), mehd: resolve(mehd), size: wanted.size, wsl: wanted.wsl });
+  const port = Number(URL.parse(read(join(repo, 'target/traces-to')).trim())?.port) || undefined;
+  if (port) {
+    spawn(process.execPath, [import.meta.filename, 'traces', String(port)], { detached: true, stdio: ['ignore', log, log] }).unref();
+    for (const end = Date.now() + 5000; !fs.existsSync(`${traces}.open`) && Date.now() < end; ) await sleep(20);
+  }
+  const what = JSON.stringify({ app: resolve(app), mehd: resolve(mehd), size: wanted.size, wsl: wanted.wsl, port });
   const apart = ['--map-root-user', '--mount', '--net', '--pid', '--fork', '--mount-proc', '--uts', '--kill-child'];
   const child = spawn('unshare', [...apart, process.execPath, import.meta.filename, 'inside', what], {
     detached: true,
@@ -416,6 +438,7 @@ if (process.argv[1] === import.meta.filename) {
   const [command, ...rest] = process.argv.slice(2);
   if (command === 'start') await start(rest);
   else if (command === 'inside') await inside(JSON.parse(rest[0]));
+  else if (command === 'traces') letTracesOut(Number(rest[0]));
   else if (command === 'do') await tell(rest);
   else if (command === 'see') await tell(['see']);
   else if (command === 'stop') await stop();

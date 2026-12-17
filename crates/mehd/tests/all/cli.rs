@@ -308,6 +308,10 @@ impl Place {
 impl Drop for Place {
     fn drop(&mut self) {
         self.stop();
+        if std::thread::panicking() {
+            let home = self.folder.join("home/.meh");
+            crate::say_what_happened(&home, &self.folder.join("mehd.log"));
+        }
         let _ = std::fs::remove_dir_all(&self.folder);
     }
 }
