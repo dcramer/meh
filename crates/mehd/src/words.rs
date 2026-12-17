@@ -1,29 +1,11 @@
 use crate::problem::{Exit, Problem};
-use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use meh_link::shared::Where;
+use meh_proto::words::local;
+pub use meh_proto::words::{all, when};
 
 const MINUTE: u64 = 60_000;
 const HOUR: u64 = 60 * MINUTE;
 const DAY: u64 = 24 * HOUR;
-
-fn local(ms: u64) -> ZonedDateTime {
-    let ms = i64::try_from(ms).unwrap_or(i64::MAX);
-    let at = Timestamp::from_millisecond(ms).unwrap_or(Timestamp::UNIX_EPOCH);
-    at.to_zoned_datetime(TimeZone::system())
-}
-
-pub fn when(ms: u64, now: u64) -> String {
-    let (at, today) = (local(ms), local(now));
-    let days = (at.date() - today.date()).get_days();
-    let clock = at.strftime("%H:%M");
-    match days {
-        0 => clock.to_string(),
-        1 => format!("tomorrow at {clock}"),
-        -1 => format!("yesterday at {clock}"),
-        -6..=6 => format!("{} at {clock}", at.strftime("%A")),
-        _ => at.strftime("%-d %B").to_string(),
-    }
-}
 
 pub fn stamp(ms: u64) -> String {
     local(ms).strftime("%Y-%m-%d %H:%M:%S").to_string()
@@ -41,14 +23,6 @@ pub fn span(ms: u64) -> String {
 pub fn count(n: usize, thing: &str) -> String {
     let ending = if n == 1 { "" } else { "s" };
     format!("{n} {thing}{ending}")
-}
-
-pub fn all(names: &[String]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => one.clone(),
-        [most @ .., last] => format!("{} and {last}", most.join(", ")),
-    }
 }
 
 pub fn offline(name: &str, tag: Option<&str>, gone_ms: Option<u64>, now: u64) -> String {
@@ -173,14 +147,5 @@ mod tests {
         let problem = no_device(why(), &Where::Anywhere, vec![("a", None)], true);
         assert_eq!((problem.exit, problem.details), (Exit::Refused, vec![]));
         assert_eq!(sentence("Atlas is offline"), "Atlas is offline");
-    }
-
-    #[test]
-    fn names_are_listed_the_way_people_say_them() {
-        let names =
-            |names: &[&str]| all(&names.iter().map(ToString::to_string).collect::<Vec<_>>());
-        assert_eq!(names(&["a"]), "a");
-        assert_eq!(names(&["a", "b"]), "a and b");
-        assert_eq!(names(&["a", "b", "c"]), "a, b and c");
     }
 }
