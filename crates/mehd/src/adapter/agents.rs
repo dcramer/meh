@@ -292,8 +292,7 @@ impl Agents {
                         INSTRUCTIONS,
                         &self.door.program,
                     )
-                    .await
-                    .map_err(|e| e.to_string())?;
+                    .await?;
                 (Box::new(claude), outputs)
             }
             Harness::Codex => {

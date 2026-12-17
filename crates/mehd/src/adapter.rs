@@ -128,6 +128,7 @@ pub struct SignIn {
     pub plan: Option<Plan>,
     pub cloud: Option<Cloud>,
     pub as_it_is: bool,
+    pub on_plan: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

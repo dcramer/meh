@@ -121,7 +121,37 @@ function environment({ claude, config_dir, as_it_is, api_key, env }) {
   return result;
 }
 
+const OTHER_WAYS_TO_PAY = [
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'ANTHROPIC_PROFILE',
+  'ANTHROPIC_FEDERATION_RULE_ID',
+  'CLAUDE_CODE_USE_BEDROCK',
+  'CLAUDE_CODE_USE_VERTEX',
+  'CLAUDE_CODE_USE_FOUNDRY',
+  'CLAUDE_CODE_USE_ANTHROPIC_AWS',
+  'CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD',
+  'CLAUDE_CODE_USE_MANTLE',
+  'CLAUDE_CODE_USE_GATEWAY',
+];
+
+const keepsToOneAccount = ({ as_it_is, on_plan }) => !as_it_is || on_plan;
+
+function paying(params) {
+  const { claude, as_it_is, api_key } = params;
+  const settingsDelivery = claude.takes_settings_on_stdin ? 'initialize' : 'argv';
+  if (!keepsToOneAccount(params)) return { settingsDelivery };
+  if (api_key && !claude.takes_settings_on_stdin) {
+    return { env: { CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: '1' }, settingsDelivery };
+  }
+  const env = Object.fromEntries(OTHER_WAYS_TO_PAY.map((name) => [name, '']));
+  if (!as_it_is) env.CLAUDE_CODE_OAUTH_TOKEN = '';
+  if (api_key) env.ANTHROPIC_API_KEY = api_key;
+  return { settings: { apiKeyHelper: '', env }, settingsDelivery };
+}
+
 function open(params) {
+  const { env, ...account } = paying(params);
   const inbox = new Inbox();
   const claude = query({
     prompt: inbox,
@@ -129,7 +159,8 @@ function open(params) {
       pathToClaudeCodeExecutable: params.claude.path,
       mcpServersDelivery: params.claude.takes_servers_on_stdin ? 'initialize' : 'argv',
       cwd: params.folder,
-      env: environment(params),
+      env: { ...environment(params), ...env },
+      ...account,
       model: params.model ?? undefined,
       effort: params.effort ?? undefined,
       resume: params.resume ?? undefined,
@@ -197,8 +228,15 @@ const methods = {
     const session = open(params);
     session.choice = { model: params.model, effort: params.effort };
     threads.set(params.thread, session);
-    pump(params.thread, session);
-    return {};
+    try {
+      const account = keepsToOneAccount(params) ? await session.claude.accountInfo() : null;
+      pump(params.thread, session);
+      return { account };
+    } catch (cause) {
+      threads.delete(params.thread);
+      session.claude.close();
+      throw cause;
+    }
   },
 
   async send({ thread, content, model, effort }) {
@@ -239,17 +277,20 @@ const methods = {
   },
 
   async ask({ system, prompt, ...sign_in }) {
+    const { env, settings, settingsDelivery } = paying(sign_in);
+    const quiet = sign_in.as_it_is ? { disableAllHooks: true } : {};
     const claude = query({
       prompt,
       options: {
         pathToClaudeCodeExecutable: sign_in.claude.path,
-        env: environment(sign_in),
+        env: { ...environment(sign_in), ...env },
         model: 'haiku',
         systemPrompt: system,
         tools: [],
         mcpServers: {},
         settingSources: sign_in.as_it_is ? ['user'] : [],
-        settings: sign_in.as_it_is ? { disableAllHooks: true } : undefined,
+        settings: { ...quiet, ...settings },
+        settingsDelivery,
         strictMcpConfig: true,
         maxTurns: 1,
         persistSession: false,
