@@ -6,14 +6,17 @@ use super::{
 use crate::{
     now_ms,
     problem::{Exit, Problem, Result},
-    words,
+    update, words,
 };
 use meh_link::{
     api::{NewVersion, WorkerCommand, WorkerInfo},
+    build::PART,
+    pairing::Bytes,
     release::{KEYS, name as version_name},
 };
 use meh_proto::id::DeviceId;
 use serde_json::{Value, json};
+use std::path::Path;
 
 pub enum Whose {
     Own,
@@ -39,16 +42,56 @@ fn is_startable(update: &NewVersion) -> bool {
     !(update.was_sent && update.problem.is_some())
 }
 
+fn own(reach: &Reach) -> Result<DeviceId> {
+    let none = || Problem::usage("this device has the app, but doesn't run mehd");
+    let own = reach.own();
+    own.ok_or_else(|| none().hint("meh update <device>, or meh update --all"))
+}
+
+pub async fn send(device: Option<&str>, from: &Path, out: Out) -> Result<()> {
+    let build = update::build_at(from).await.map_err(|error| {
+        let file = from.display();
+        Problem::from(format!("{file} can't be used: {error}"))
+    })?;
+    let bytes = tokio::fs::read(from).await?;
+    let reach = reach::connect().await?;
+    let id = match device {
+        Some(name) => reach.device(name)?,
+        None => own(&reach)?,
+    };
+    let name = reach.device_name(id);
+    let info = reach.index.workers.get(&id).cloned().unwrap_or_default();
+    if !info.online {
+        return Err(devices::is_offline(&name, &info));
+    }
+    let version = build.version.clone();
+    let shown = version_name(&version);
+    let is_running = info.build.is_some_and(|running| running.sum == build.sum);
+    if is_running {
+        out.say(format!("{name} runs {shown} already."));
+    } else {
+        let begin = WorkerCommand::TakeBuild { build };
+        reach.worker::<Value>(id, &begin).await?;
+        for (part, bytes) in bytes.chunks(PART).enumerate() {
+            let at = (part * PART) as u64;
+            let bytes = Bytes(bytes.to_vec());
+            let take = WorkerCommand::TakePart { at, bytes };
+            reach.worker::<bool>(id, &take).await?;
+        }
+        out.say(format!(
+            "{name} has {shown}, and starts it once nothing is running."
+        ));
+    }
+    out.data(&json!({"device": id, "name": name, "version": version, "sent": !is_running}));
+    Ok(())
+}
+
 pub async fn run(whose: Whose, check: bool, yes: bool, out: Out) -> Result<()> {
     let reach = reach::connect().await?;
     let wanted: Vec<DeviceId> = match &whose {
         Whose::Named(name) => vec![reach.device(name)?],
         Whose::All => reach.index.workers.keys().copied().collect(),
-        Whose::Own => {
-            let none = || Problem::usage("this device has the app, but doesn't run mehd");
-            let own = reach.own();
-            vec![own.ok_or_else(|| none().hint("meh update <device>, or meh update --all"))?]
-        }
+        Whose::Own => vec![own(&reach)?],
     };
     let newest = newest(&reach).await;
     let info = |id: &DeviceId| {

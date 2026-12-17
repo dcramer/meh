@@ -9,7 +9,7 @@ use crate::{
 use gpui_kit::*;
 use meh_client::{sidebar::Page, words};
 use meh_link::shared::{McpServer, Op, Project, Setup};
-use meh_proto::id::ProjectId;
+use meh_proto::{id::ProjectId, pr::github_repository};
 use std::collections::BTreeMap;
 
 impl Shell {
@@ -20,8 +20,9 @@ impl Shell {
         let rows = projects.into_iter().enumerate().map(|(at, (id, project))| {
             let from = self.where_from(id, &project, cx);
             let row = Row::new(project.name.clone()).icon("folder", cx);
-            let row = match project.remote {
-                Some(_) => row.code(from),
+            let row = match project.remote.as_deref().map(github_repository) {
+                Some(Some(repository)) => row.detail(repository),
+                Some(None) => row.code(from),
                 None => row.detail(from),
             };
             row.show_some(project.group.map(|group| ui::tag(group, true, cx)))

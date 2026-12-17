@@ -235,12 +235,6 @@ impl Shell {
         };
         let icon = logos::device(hub, id);
         let info = hub.index.apps.get(&id).cloned();
-        let release = match (is_own, &info) {
-            (true, _) => release::VERSION.to_owned(),
-            (false, Some(info)) => info.release.clone(),
-            (false, None) => String::new(),
-        };
-        let is_behind = devices::is_old_app(&hub.index, &release);
         let seen = info.map(|info| devices::seen(&info, meh_client::now_ms()));
         let more = ui::more(("app", at), &self.spots, &self.holes, cx).on_click(cx.listener(
             move |shell, _, window, cx| {
@@ -254,7 +248,6 @@ impl Shell {
         } else {
             row.detail(joined(&[what.to_owned(), seen.unwrap_or_default()]))
         };
-        let row = row.show_some(version(&release, is_behind, cx));
         Some(row.control(more).render(cx))
     }
 
@@ -386,13 +379,17 @@ impl Shell {
         content.extend(self.render_load(id, &info, cx));
         content.extend(self.render_heaviest(id, cx));
         content.push(group(self.device_settings(id, &device, &info, cx)));
-        let versions = self.version_rows(id, &info, &update, cx);
-        if !versions.is_empty() {
-            content.push(section("Versions", versions));
-        }
         if gateway == Some(id) {
             let addresses = device.gateway.map(|its| its.addresses).unwrap_or_default();
             content.push(self.render_addresses(id, addresses, cx));
+        }
+        if let Some(row) = self.update_row(id, &update, cx) {
+            content.push(section("Updates", [row]));
+        }
+        let versions = devices::versions(&info);
+        if !versions.is_empty() {
+            let versions = ui::quiet(versions, cx).text_size(px(12.));
+            content.push(versions.text_color(look(cx).faint).into_any_element());
         }
         content
     }
@@ -568,40 +565,32 @@ impl Shell {
         self.confirm("Sign out of GitHub?", what, "Sign out", leave, window, cx);
     }
 
-    fn version_rows(
+    fn update_row(
         &self,
         id: DeviceId,
-        info: &WorkerInfo,
         update: &Update,
         cx: &mut Context<Self>,
-    ) -> Vec<Stateful<Div>> {
-        let mut rows = vec![];
-        if !info.release.is_empty() {
-            let has_failed = self.has_failed_to_update(id, update, cx);
-            let sign = self.sign(id, update, cx).filter(|_| !has_failed);
-            let still = sign.as_ref().filter(|sign| sign.act.is_none());
-            let why = self.stuck(id, cx).map(|why| why.words().to_owned());
-            let words = still.map(|sign| sign.words.clone()).or(why);
-            let words = words.unwrap_or_else(|| match has_failed {
-                true => String::new(),
-                false => update.words.clone(),
-            });
-            let row = Row::new("meh").detail(joined(&[release::title(&info.release), words]));
-            let row = match sign {
-                Some(Sign { act: Some(act), .. }) => {
-                    row.control(self.update_button(id, act, update.starts_itself, cx))
-                }
-                Some(sign) => row.show(self.sign_icon(id, sign, cx)),
-                None => row,
-            };
-            rows.push(row.render(cx));
+    ) -> Option<Stateful<Div>> {
+        if self.has_failed_to_update(id, update, cx) {
+            return None;
         }
-        let agents = info.versions.iter();
-        rows.extend(agents.map(|(name, about)| {
-            let row = Row::new(name.clone()).detail(about.version.clone());
-            row.render(cx)
-        }));
-        rows
+        let sign = self.sign(id, update, cx);
+        let still = sign.as_ref().filter(|sign| sign.act.is_none());
+        let why = self.stuck(id, cx).map(|why| why.words().to_owned());
+        let words = still.map(|sign| sign.words.clone()).or(why);
+        let words = words.unwrap_or_else(|| update.words.clone());
+        if sign.is_none() && words.is_empty() {
+            return None;
+        }
+        let row = Row::new("meh").detail(joined(&[words]));
+        let row = match sign {
+            Some(Sign { act: Some(act), .. }) => {
+                row.control(self.update_button(id, act, update.starts_itself, cx))
+            }
+            Some(sign) => row.show(self.sign_icon(id, sign, cx)),
+            None => row,
+        };
+        Some(row.render(cx))
     }
 
     fn update_button(
@@ -905,6 +894,12 @@ impl Shell {
                 })
             });
         }
+        let release = match (own, hub.index.apps.get(&id)) {
+            (true, _) => release::VERSION,
+            (false, Some(info)) => &info.release,
+            (false, None) => "",
+        };
+        lines.extend((!release.is_empty()).then(|| Line::note(release::title(release))));
         self.show_menu(at, lines, window, cx);
     }
 
@@ -938,13 +933,6 @@ fn joined(parts: &[String]) -> String {
         true => words + ".",
         false => words,
     }
-}
-
-fn version(release: &str, is_behind: bool, cx: &App) -> Option<Div> {
-    (!release.is_empty()).then(|| {
-        let words = ui::quiet(release::name(release), cx).flex_none();
-        words.when(is_behind, |words| words.text_color(look(cx).text))
-    })
 }
 
 #[cfg(test)]

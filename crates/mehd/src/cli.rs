@@ -101,7 +101,11 @@ async fn perform(command: Option<Command>, out: Out) -> Result<()> {
             all,
             check,
             yes,
+            from,
         }) => {
+            if let Some(from) = from {
+                return updates::send(device.as_deref(), &from, out).await;
+            }
             let wanted = match (device, all) {
                 (Some(device), _) => updates::Whose::Named(device),
                 (None, true) => updates::Whose::All,
