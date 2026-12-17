@@ -69,6 +69,13 @@ export interface PullRequest {
   changes_requested: boolean;
 }
 
+export interface SubthreadNow {
+  state: "needs_you" | "failed" | "unread" | "working" | "later" | "quiet";
+  asks: string | null;
+  device: string | null;
+  pr: number | null;
+}
+
 export interface PrCard {
   number: number;
   url: string;

@@ -1,5 +1,5 @@
 import type { Names } from "./bridge.ts";
-import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Subthread, type Turn, canFold, elapsed, isRunning } from "./items.ts";
+import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Subthread, type Turn, canFold, elapsed, isRunning, stateOf } from "./items.ts";
 import type { Action, ModelChoice, PlanItem, PullRequest, Step, Summary, Wait } from "./proto.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
 
@@ -322,6 +322,12 @@ export function took({ began, ended }: Subthread, now: number): string {
   const ms = Math.max(0, (ended ?? now) - began);
   if (ms >= 60_000) return brief(ms);
   return ended === null ? "" : spent(ms);
+}
+
+export function facts(subthread: Subthread, now: number): string {
+  const { device, pr } = subthread.now ?? {};
+  const time = stateOf(subthread) === "needs-you" ? "" : took(subthread, now);
+  return [device, pr && `#${pr}`, time].filter(Boolean).join(", ");
 }
 
 const SILENT_MS = 5 * 60_000;

@@ -259,6 +259,18 @@ test("a card has what each subthread said, and one that ends says so in place", 
   assert.equal(await tab.run("return window.row === document.querySelectorAll('.subthreads li')[1]"), true);
 });
 
+test("a card says which subthread needs you and what it asks, until it's answered", async () => {
+  const { tab, scene } = await host.open("needsYou");
+  const rows = () => tab.run<string[]>("return [...document.querySelectorAll('.subthreads li')].map((row) => `${row.querySelector('.mark [aria-label]')?.getAttribute('aria-label') ?? ''} ${row.innerText.replace(/\\s+/g, ' ')}`.trim())");
+  const [windows, linux, macos] = await rows();
+  assert.deepEqual([windows, linux], ["Install on Windows surface-07, #491, 4m Installs and updates. SmartScreen warns once.", "Goes on later Install on Linux 9m"]);
+  assert.equal(macos, "Needs you Install on macOS mac-mini Which certificate should sign the installer?");
+  const mac = "01JTHREADINSTALLMACOS00000";
+  const now = { ...scene.subthreads, [mac]: { ...scene.subthreads![mac], state: "working", asks: null } };
+  await tab.run(`meh.subthreads(${JSON.stringify(scene.thread)}, ${JSON.stringify(now)}); ${frame}`);
+  assert.deepEqual(await rows(), [windows, linux, "Running Install on macOS mac-mini, 9m"]);
+});
+
 test("a card tells a subthread that failed or was stopped from one that finished", async () => {
   const { tab } = await host.open("cutShort");
   const rows = await tab.run<string[]>("return [...document.querySelectorAll('.subthreads li')].map((row) => `${row.querySelector('.mark [aria-label]')?.getAttribute('aria-label') ?? ''} ${row.innerText.replace(/\\s+/g, ' ')}`.trim())");

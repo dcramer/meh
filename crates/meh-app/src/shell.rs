@@ -10,7 +10,7 @@ use crate::{
     motion::{News, pace},
     names,
     over::{Kind, Over, then},
-    page::{self, PageEvent, Said, ThreadsPr, Waiting},
+    page::{self, PageEvent, Said, Subthreads, ThreadsPr, Waiting},
     panel::{Region, Side},
     peek::Peek,
     places::Places,
@@ -29,6 +29,7 @@ use meh_client::{
     pleasantries::{Moment, say},
     prefs::{self, Look},
     sidebar::{self, Page, Showing, State},
+    subthreads,
 };
 use meh_link::api::{Index, ThreadCommand, UsageReport};
 use meh_proto::{
@@ -549,7 +550,11 @@ impl Shell {
         }
         if let Some(page) = &self.page {
             let pr = self.threads_pr(cx);
-            page.update(cx, |page, _| page.set_pr(pr));
+            let subthreads = self.subthreads(cx);
+            page.update(cx, |page, _| {
+                page.set_pr(pr);
+                page.set_subthreads(subthreads);
+            });
         }
     }
 
@@ -562,6 +567,14 @@ impl Shell {
         let id = pr.and_then(|pr| PrId::of_url(&pr.url));
         let card = id.and_then(|id| index.prs.get(&id).cloned());
         Some(ThreadsPr { thread, card })
+    }
+
+    fn subthreads(&self, cx: &App) -> Option<Subthreads> {
+        let At::Thread(of) = self.at else {
+            return None;
+        };
+        let now = subthreads::of(&self.hub.read(cx).index, of);
+        Some(Subthreads { of, now })
     }
 
     pub fn go(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
@@ -684,9 +697,11 @@ impl Shell {
         };
         if let (Some(page), Some(link)) = (&self.page, self.link(cx)) {
             let pr = self.threads_pr(cx);
+            let subthreads = self.subthreads(cx);
             page.update(cx, |page, cx| match at {
                 At::Thread(thread) => {
                     page.set_pr(pr);
+                    page.set_subthreads(subthreads);
                     page.open(&link, thread, place, cx);
                 }
                 _ => page.close(),

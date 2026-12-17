@@ -1,10 +1,11 @@
 import type { BlockRef } from "./bridge.ts";
-import type { Block, CutOff, Id, ModelChoice, PlanItem, PrCard, PullRequest, Step, SubthreadEnd } from "./proto.ts";
+import type { Block, CutOff, Id, ModelChoice, PlanItem, PrCard, PullRequest, Step, SubthreadEnd, SubthreadNow } from "./proto.ts";
 
 export type Placed = { block: Block; ref: BlockRef };
 export type PlacedStep = Step & { seq: number; began: number | null; took: number | null; cutOff?: boolean };
 export type Answers = { question: string; device: Id; workedMs: number; steps: number };
-export type Subthread = { thread: Id; title: string; began: number; ended: number | null; end: SubthreadEnd; said: string };
+export type Subthread = { thread: Id; title: string; began: number; ended: number | null; end: SubthreadEnd; said: string; now: SubthreadNow | null };
+export type SubthreadState = "needs-you" | "running" | "later" | SubthreadEnd;
 export type Picture = Placed & { key: string; by: Step | string };
 
 export type Item = { key: string; at: number; rev: number } & (
@@ -60,7 +61,13 @@ export function isPicture(block: Block): boolean {
 
 export const hasEnded = ({ ended }: Subthread) => ended !== null;
 
-export const canFold = (threads: readonly Subthread[]) => threads.every((thread) => hasEnded(thread) && thread.end !== "failed");
+export function stateOf({ ended, end, now }: Subthread): SubthreadState {
+  if (now?.state === "needs_you") return "needs-you";
+  if (now?.state === "later") return "later";
+  return ended === null || now?.state === "working" ? "running" : end;
+}
+
+export const canFold = (threads: readonly Subthread[]) => threads.every((thread) => ["finished", "stopped"].includes(stateOf(thread)));
 
 export const isRunning = (step: Pick<PlacedStep, "status" | "cutOff">) => step.status === "running" && !step.cutOff;
 

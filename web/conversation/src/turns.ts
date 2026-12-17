@@ -1,5 +1,5 @@
 import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Subthread, type Turn, hasEnded, isNews, isPicture, isRunning, needsFix, standsAlone } from "./items.ts";
-import type { BackgroundTask, Block, Event, Id, Live, PrCard, PullRequest, Step, Wait } from "./proto.ts";
+import type { BackgroundTask, Block, Event, Id, Live, PrCard, PullRequest, Step, SubthreadNow, Wait } from "./proto.ts";
 
 export interface Queued {
   id: Id;
@@ -53,6 +53,7 @@ export class Turns {
   #news: Of<"pr"> | null = null;
   #stopped: Of<"stopped"> | null = null;
   #pr: PullRequest | null = null;
+  #now: Record<Id, SubthreadNow> = {};
   #card: PrCard | null = null;
   #hasPr: Turn | null = null;
   #worked: Turn | null = null;
@@ -189,7 +190,7 @@ export class Turns {
       }
       case "subthread_started": {
         const { thread, title } = event;
-        const subthread = { is: { thread, title, began: at, ended: null, end: "finished" as const, said: "" }, shown: [] };
+        const subthread = { is: { thread, title, began: at, ended: null, end: "finished" as const, said: "", now: this.#now[thread] ?? null }, shown: [] };
         this.#subthreads.set(thread, subthread);
         this.#showSubthread(subthread, this.#working(), key, at);
         break;
@@ -543,6 +544,16 @@ export class Turns {
   showPr(card: PrCard | null) {
     this.#card = card;
     if (this.#hasPr?.pr) this.#givePr(this.#hasPr, this.#hasPr.pr);
+  }
+
+  showSubthreads(now: Record<Id, SubthreadNow>) {
+    this.#now = now;
+    for (const [thread, { is, shown }] of this.#subthreads) {
+      const next = now[thread] ?? null;
+      if (JSON.stringify(is.now) === JSON.stringify(next)) continue;
+      is.now = next;
+      for (const { turn, item } of shown) this.#touch(turn, item);
+    }
   }
 
   #givePr(turn: Turn, pr: PullRequest) {

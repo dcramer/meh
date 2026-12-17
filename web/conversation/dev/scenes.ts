@@ -1,5 +1,5 @@
 import type { Names } from "../src/bridge.ts";
-import type { Block, Event, EventKind, PrCard, Summary, Usage } from "../src/proto.ts";
+import type { Block, Event, EventKind, PrCard, SubthreadNow, Summary, Usage } from "../src/proto.ts";
 import { HOSTILE_APP, HOSTILE_MARKDOWN } from "./hostile.ts";
 
 export interface Scene {
@@ -8,6 +8,7 @@ export interface Scene {
   events: Event[];
   live?: { message: string; text: string };
   card?: PrCard;
+  subthreads?: Record<string, SubthreadNow>;
   then?: [EventKind, Partial<Summary>?][];
 }
 
@@ -260,6 +261,19 @@ export function scenes(now: number): Record<string, Scene> {
       [1, { kind: "agent_message", id: "m4", content: text("Linux works from the .deb, so I dropped the tarball from the release.") }],
       [1, { kind: "turn_finished", outcome: "finished", usage }],
     ], now),
+
+    needsYou: {
+      ...scene("Release 2.5", [...handedOut,
+        [6, { kind: "subthread_finished", thread: INSTALLS.windows, summary: "Installs and updates. SmartScreen warns once." }],
+        [5, { kind: "agent_message", id: "m3", content: text("Windows works. The other two are still going.") }],
+        [5, { kind: "turn_finished", outcome: "finished", usage }],
+      ], now),
+      subthreads: {
+        [INSTALLS.windows]: { state: "quiet", asks: null, device: "surface-07", pr: 491 },
+        [INSTALLS.linux]: { state: "later", asks: null, device: null, pr: null },
+        [INSTALLS.macos]: { state: "needs_you", asks: "Which certificate should sign the installer?", device: "mac-mini", pr: null },
+      },
+    },
 
     cutShort: scene("Release 2.5", [...handedOut,
       [6, { kind: "subthread_finished", thread: INSTALLS.windows, summary: "Installs and updates. SmartScreen warns once." }],

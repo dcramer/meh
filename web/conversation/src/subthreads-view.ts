@@ -1,9 +1,9 @@
 import { el, icon } from "./dom.ts";
 import { type ItemView, type ViewContext, row } from "./item-view.ts";
-import type { Item, ItemOf, Subthread } from "./items.ts";
+import { type Item, type ItemOf, type Subthread, type SubthreadState, stateOf } from "./items.ts";
 import { drawSaid } from "./markdown-view.ts";
 import type { Id } from "./proto.ts";
-import { took } from "./words.ts";
+import { facts } from "./words.ts";
 
 export class SubthreadsView implements ItemView {
   readonly el: HTMLElement;
@@ -56,7 +56,7 @@ class Row {
   #thread: Subthread;
   #context: ViewContext;
   #mark = el("span", { class: "mark" });
-  #time = el("span", { class: "took" });
+  #facts = el("span", { class: "facts" });
   #said = el("p");
   #drawn = "";
 
@@ -65,12 +65,12 @@ class Row {
     this.#context = context;
     const open = () => context.send({ call: "openPanel", name: "thread", detail: thread.thread });
     const title = el("button", { class: "title", title: "Open this subthread", onclick: open }, thread.title);
-    this.el = el("li", {}, this.#mark, title, this.#time, icon("opens"), this.#said);
+    this.el = el("li", {}, this.#mark, title, this.#facts, icon("opens"), this.#said);
   }
 
   update(now: number) {
-    const { ended, end, said } = this.#thread;
-    const state = ended === null ? "running" : end;
+    const state = stateOf(this.#thread);
+    const said = state === "needs-you" ? (this.#thread.now?.asks ?? "") : this.#thread.said;
     const drawn = `${state} ${said}`;
     if (drawn !== this.#drawn) {
       this.#drawn = drawn;
@@ -82,17 +82,25 @@ class Row {
   }
 
   tick(now: number) {
-    const time = took(this.#thread, now);
-    if (this.#time.textContent !== time) this.#time.textContent = time;
+    const known = facts(this.#thread, now);
+    if (this.#facts.textContent !== known) this.#facts.textContent = known;
   }
 }
 
-const MARKS = {
+const MARKS: Record<SubthreadState, () => Element> = {
+  "needs-you": () => dot("needs-you", "Needs you"),
+  later,
   running: () => icon("running"),
   finished: () => icon("done"),
   stopped: () => icon("stopped"),
   failed: () => dot("dot is-failed", "Failed"),
 };
+
+function later(): Element {
+  const ring = icon("pending");
+  ring.setAttribute("aria-label", "Goes on later");
+  return ring;
+}
 
 function dot(kind: string, label: string): HTMLElement {
   const mark = el("span", { class: kind, label });
