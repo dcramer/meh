@@ -184,9 +184,12 @@ async fn fixes_a_bug_and_remembers_it_after_a_restart(bench: Bench) {
         ),
     }
 
-    let exchange = "<asked>\nadd() in calc.py subtracts, please fix it\n</asked>\n\
-                    <answered>\nIt adds now.\n</answered>";
-    let title = agents.title(bench.profile, exchange).await.unwrap();
+    let title = if bench.harness == Harness::ClaudeCode {
+        worker.summary(thread).unwrap().title
+    } else {
+        let asked = "add() in calc.py subtracts, please fix it";
+        agents.title(bench.profile, asked).await.unwrap()
+    };
     println!("  title: {title}");
     assert!(
         title.lines().count() == 1 && title.split_whitespace().count() <= 8,

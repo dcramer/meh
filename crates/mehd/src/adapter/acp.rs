@@ -22,6 +22,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     subthreads: true,
     quotas: false,
     inline_apps: true,
+    names_threads: false,
 };
 
 pub const SIGN_IN_NEEDED: i64 = -32000;

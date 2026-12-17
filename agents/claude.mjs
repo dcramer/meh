@@ -1,4 +1,4 @@
-import { query } from '@anthropic-ai/claude-agent-sdk';
+import { getSessionInfo, query } from '@anthropic-ai/claude-agent-sdk';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { createInterface } from 'node:readline';
@@ -135,13 +135,11 @@ const MAY_SET = new Set([
   'env',
   'hooks',
   'includePartialMessages',
-  'maxTurns',
   'mcpServers',
   'mcpServersDelivery',
   'model',
   'pathToClaudeCodeExecutable',
   'permissionMode',
-  'persistSession',
   'resume',
   'sessionId',
   'settingSources',
@@ -174,6 +172,7 @@ function open(params) {
       effort: params.effort ?? undefined,
       resume: params.resume ?? undefined,
       sessionId: params.session ?? undefined,
+      title: params.title ?? undefined,
       settingSources: ['user', 'project', 'local'],
       strictMcpConfig: true,
       permissionMode: 'bypassPermissions',
@@ -190,6 +189,44 @@ function open(params) {
   return { inbox, claude };
 }
 
+function fromFolder(folder, read) {
+  const { CLAUDE_CONFIG_DIR: before } = process.env;
+  const set = (value) => {
+    if (value === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = value;
+  };
+  set(folder);
+  try {
+    return read();
+  } finally {
+    set(before);
+  }
+}
+
+const LOOKS_AGAIN_MS = [1000, 3000, 10_000];
+
+function looksForItsTitle(params) {
+  const { thread, folder, session, resume } = params;
+  const { CLAUDE_CONFIG_DIR: account } = environment(params);
+  let found = Boolean(params.title);
+  const look = async () => {
+    const info = await fromFolder(account, () => getSessionInfo(session ?? resume, { dir: folder })).catch(() => null);
+    if (found || !info?.customTitle) return;
+    found = true;
+    notify('title', { thread, title: info.customTitle });
+  };
+  return async ({ type }) => {
+    if (found || !['assistant', 'user', 'result'].includes(type)) return;
+    await look();
+    if (type !== 'result') return;
+    for (const wait of LOOKS_AGAIN_MS) {
+      if (found) return;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      await look();
+    }
+  };
+}
+
 function worthSending(message) {
   if (message.type !== 'stream_event') return true;
   const { type, delta, content_block: block } = message.event;
@@ -197,11 +234,14 @@ function worthSending(message) {
   return type === 'message_start' || (type === 'content_block_delta' && delta.type === 'text_delta');
 }
 
-async function pump(thread, session) {
+async function pump(params, session) {
+  const { thread } = params;
+  const lookForItsTitle = looksForItsTitle(params);
   let error = null;
   try {
     for await (const message of session.claude) {
       if (worthSending(message)) notify('message', { thread, message });
+      lookForItsTitle(message);
     }
   } catch (cause) {
     error = cause.message;
@@ -234,7 +274,7 @@ const methods = {
     threads.set(params.thread, session);
     try {
       const account = keepsToOneAccount(params) ? await session.claude.accountInfo() : null;
-      session.over = pump(params.thread, session);
+      session.over = pump(params, session);
       return { account };
     } catch (cause) {
       threads.delete(params.thread);
@@ -284,37 +324,6 @@ const methods = {
     session.claude.close();
     await session.over;
     return {};
-  },
-
-  async ask({ prompt, ...sign_in }) {
-    const { env, settings, settingsDelivery } = paying(sign_in);
-    const quiet = sign_in.as_it_is ? { disableAllHooks: true } : {};
-    const claude = claudeCode({
-      prompt,
-      options: {
-        pathToClaudeCodeExecutable: sign_in.claude.path,
-        env: { ...environment(sign_in), ...env },
-        model: 'haiku',
-        permissionMode: 'dontAsk',
-        mcpServers: {},
-        settingSources: sign_in.as_it_is ? ['user'] : [],
-        settings: { ...quiet, ...settings },
-        settingsDelivery,
-        strictMcpConfig: true,
-        maxTurns: 1,
-        title: 'meh',
-        persistSession: false,
-        stderr: (text) => process.stderr.write(text),
-      },
-    });
-    for await (const message of claude) {
-      if (message.type !== 'result') continue;
-      if (message.subtype !== 'success' || message.is_error) {
-        throw new Error(message.result ?? message.errors?.join(' ') ?? message.subtype);
-      }
-      return message.result;
-    }
-    throw new Error('Claude stopped without answering');
   },
 
   async inspect(params) {
