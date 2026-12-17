@@ -75,7 +75,10 @@ impl Shell {
                 let at = shell.spots.menu("project");
                 shell.show_project_menu(id, at, window, cx)
             }));
-        let head = Head::new(project.name).about(from).action(more);
+        let head = Head::new(project.name)
+            .below(self.at, &cx.weak_entity(), cx)
+            .about(from)
+            .action(more);
         let mut content = vec![
             head.render(),
             group([self.group_row(Grouped::Project(id), cx)]),
