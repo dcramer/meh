@@ -98,7 +98,29 @@ impl Shell {
                 .detail("You always hear when one needs you.")
                 .control(notify),
         ];
+        let rows = rows.into_iter().chain(self.tray_row(cx));
         section("This app", rows.map(|row| row.render(cx)))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn tray_row(&self, _: &mut Context<Self>) -> Option<Row> {
+        None
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn tray_row(&self, cx: &mut Context<Self>) -> Option<Row> {
+        let on = !self.hub.read(cx).prefs.quits_with_window;
+        if on && !crate::tray::is_there(cx) {
+            return None;
+        }
+        let name = "Close to the tray";
+        let switch = ui::switch("tray", name, on, cx).on_click(cx.listener(|shell, _, _, cx| {
+            shell.hub.update(cx, |hub, cx| {
+                hub.remember(cx, |prefs| prefs.quits_with_window ^= true);
+            });
+        }));
+        let detail = "Notifications keep coming while the window is closed.";
+        Some(Row::new(name).detail(detail).control(switch))
     }
 
     fn render_diagnostics(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

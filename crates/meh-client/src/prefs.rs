@@ -74,6 +74,8 @@ pub struct Prefs {
     pub last_project: Option<ProjectId>,
     pub seen_note: Option<String>,
     pub welcomed: bool,
+    pub quits_with_window: bool,
+    pub knows_tray: bool,
     pub knows_chatgpt_pays: bool,
     pub tunnels: Vec<String>,
     pub other_tunnels: Vec<Tunnel>,

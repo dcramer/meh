@@ -67,7 +67,7 @@ cp "$target/windows/WebView2Loader.dll" "$folder/" 2> /dev/null || true
 tries=0
 until cp "$target/windows/meh-app.exe" "$folder/" 2> /dev/null; do
   tries=$((tries + 1))
-  [ "$tries" -lt 20 ] || fail "couldn't replace meh-app.exe in $folder. Close meh on Windows, then run this again"
+  [ "$tries" -lt 20 ] || fail "couldn't replace meh-app.exe in $folder. Quit meh on Windows, also from the tray, then run this again"
   sleep 0.5
 done
 if [ "$profile" = debug ] && [ -s target/traces-to ]; then
