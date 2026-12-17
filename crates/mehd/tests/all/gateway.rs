@@ -5,6 +5,7 @@ use meh_link::{
     },
     client::{self, Client, ClientError, Paired, Stream},
     keys::DeviceKey,
+    load::{Load, Room},
     pairing::{Bytes, DeviceKind, Introduction},
     shared::{Change, McpServer, Op, Signed, State, Where},
 };
@@ -344,6 +345,7 @@ fn until(
                 News::Thread { thread, listed } => drop(index.threads.insert(thread, *listed)),
                 News::ThreadGone { thread } => drop(index.threads.remove(&thread)),
                 News::Worker { worker, info } => drop(index.workers.insert(worker, *info)),
+                News::Load { worker, load } => drop(index.loads.insert(worker, load)),
                 News::App { app, info } => drop(index.apps.insert(app, info)),
                 News::SignIns { sign_ins } => index.sign_ins = sign_ins,
                 News::Quota { .. } | News::Alert { .. } | News::Moved { .. } => {}
@@ -981,6 +983,45 @@ async fn a_thread_deleted_while_its_computer_is_off_goes_when_it_is_back() {
     .await;
 }
 
+fn nearly_out_of_memory() -> Load {
+    let room = |left_bytes, all_bytes| Room {
+        left_bytes,
+        all_bytes,
+    };
+    Load {
+        cores: 16,
+        cpu_percent: 34,
+        average: 5.5,
+        memory: room(3 << 30, 64 << 30),
+        disk: room(395_000_000_000, 1_000_000_000_000),
+        most_turns: 16,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn how_busy_a_device_is_reaches_apps_and_is_forgotten_when_it_leaves() {
+    let mut remote = remote().await;
+    let (mut news, mut index) = remote.ready().await;
+    let (worker, load) = (remote.worker, nearly_out_of_memory());
+    remote.desk.set_load(load.clone());
+    let knows = |index: &Index| index.loads.get(&worker) == Some(&load);
+    until(&mut news, &mut index, knows).await;
+
+    remote.link.abort();
+    let offline = |index: &Index| !index.workers[&worker].online;
+    until(&mut news, &mut index, offline).await;
+    assert_eq!(remote.net.gateway.index().loads.get(&worker), None);
+
+    remote.link = tokio::spawn(link::stay_linked(
+        remote.client.clone(),
+        remote.desk.clone(),
+        Default::default(),
+        |_| {},
+    ));
+    index.loads.clear();
+    until(&mut news, &mut index, knows).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_app_from_before_this_api_is_told_to_update() {
     let remote = remote().await;
@@ -1167,6 +1208,16 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         listed.starts_with("gpu-01: online, 0 running. Tags: big, "),
         "{listed}"
     );
+    remote.desk.set_load(nearly_out_of_memory());
+    soon(async {
+        while !gateway.index().loads.contains_key(&remote.worker) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    let listed = use_tool("devices", json!({"tag": "Big"})).await.unwrap();
+    let expected = "gpu-01: online, 0 of 16 turns running. 16 cores, 34% in use. 3 GB of 64 GB of memory left, and 395 GB of disk. Low memory. Tags: big, ";
+    assert!(listed.starts_with(expected), "{listed}");
     assert!(
         listed.ends_with("Profiles that can run there: Codex"),
         "{listed}"

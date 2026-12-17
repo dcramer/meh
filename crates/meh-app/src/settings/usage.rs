@@ -19,6 +19,8 @@ use meh_proto::id::ProfileId;
 pub const DAYS: u64 = 14;
 const LOW: f64 = 25.;
 const TALLEST: f32 = 56.;
+const WIDEST: f32 = 748.;
+const SIDES: f32 = 24.;
 
 impl Shell {
     pub fn ask_usage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -194,17 +196,7 @@ pub fn meters(id: ProfileId, limits: Vec<Limit>, cx: &App) -> AnyElement {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(left)
             }));
-        let bar = limit.left.map(|_| {
-            let level = motion::follow(
-                div().h_full().rounded_full().bg(level),
-                "level",
-                (share / 100.).clamp(0., 1.) as f32,
-                |level, share| level.w(relative(share)),
-                cx,
-            );
-            let bar = div().h(px(6.)).rounded_full().overflow_hidden();
-            bar.bg(look.raise_3).child(level)
-        });
+        let bar = limit.left.map(|_| bar((share / 100.) as f32, level, cx));
         div()
             .id(SharedString::from(format!("{id}-{}", limit.name)))
             .role(Role::Meter)
@@ -231,6 +223,24 @@ pub fn meters(id: ProfileId, limits: Vec<Limit>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+pub fn bar(share: f32, level: Rgba, cx: &App) -> Div {
+    let level = motion::follow(
+        div().h_full().rounded_full().bg(level),
+        "level",
+        share.clamp(0., 1.),
+        |level, share| level.w(relative(share)),
+        cx,
+    );
+    let track = div().h(px(6.)).rounded_full().overflow_hidden();
+    track.bg(look(cx).raise_3).child(level)
+}
+
+impl Shell {
+    pub fn room_on_a_page(&self, window: &Window) -> f32 {
+        self.room_beside(window).min(WIDEST) - SIDES * 2.
+    }
+}
+
 pub fn page(name: impl Into<SharedString>, gap: Pixels, content: Vec<AnyElement>) -> AnyElement {
     let name = name.into();
     div()
@@ -244,8 +254,8 @@ pub fn page(name: impl Into<SharedString>, gap: Pixels, content: Vec<AnyElement>
         .child(
             div()
                 .w_full()
-                .max_w(px(748.))
-                .px(px(24.))
+                .max_w(px(WIDEST))
+                .px(px(SIDES))
                 .pt(px(28.))
                 .pb(px(48.))
                 .flex()

@@ -12,6 +12,7 @@ pub mod github;
 pub mod home;
 pub mod install;
 pub mod link;
+mod load;
 mod machine;
 mod migrate;
 pub mod moving;

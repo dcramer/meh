@@ -14,6 +14,7 @@ use crate::{
 use definitions::definitions;
 use meh_link::{
     api::{Ask as AskGateway, Listed, StartThread, ThreadCommand, family},
+    load::Load,
     place,
     shared::{State, Where},
 };
@@ -509,7 +510,10 @@ async fn devices(desk: &Desk, thread: ThreadId, tag: Option<&str>) -> Answer {
         };
         let tags: Vec<_> = its.tags.iter().map(String::as_str).collect();
         let state = match gone_ms {
-            _ if its.online => format!("online, {} running", its.running),
+            _ if its.online => match its.load.as_ref().map(|load| load.most_turns) {
+                Some(most @ 1..) => format!("online, {} of {most} turns running", its.running),
+                _ => format!("online, {} running", its.running),
+            },
             Some(ms) => format!("offline since {}", words::when(*ms, now_ms())),
             None => "offline".to_owned(),
         };
@@ -518,10 +522,27 @@ async fn devices(desk: &Desk, thread: ThreadId, tag: Option<&str>) -> Answer {
         } else {
             format!("Profiles that can run there: {}", its.profiles.join(", "))
         };
-        let (name, tags) = (&its.name, tags.join(", "));
-        format!("{name}{own}: {state}. Tags: {tags}. {profiles}")
+        let load = its.load.as_ref().filter(|_| its.online);
+        let load = load.map(|load| format!(" {}", said(load)));
+        let (name, tags, load) = (&its.name, tags.join(", "), load.unwrap_or_default());
+        format!("{name}{own}: {state}.{load} Tags: {tags}. {profiles}")
     };
     Ok(or_none(all.iter().map(line).collect()))
+}
+
+fn said(load: &Load) -> String {
+    let room = format!(
+        "{} cores, {}% in use. {} of {} of memory left, and {} of disk.",
+        load.cores,
+        load.cpu_percent,
+        load.memory_left(),
+        load.memory_in_all(),
+        load.disk_left()
+    );
+    let short = load.short_of().into_iter();
+    room + &short
+        .map(|it| format!(" {}.", it.words()))
+        .collect::<String>()
 }
 
 async fn nowhere(desk: &Desk, thread: ThreadId, on: &Where, wanted: &str, why: String) -> Problem {
