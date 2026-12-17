@@ -51,7 +51,7 @@ async fn all<T: Send + 'static>(
     answers
 }
 
-fn refuse(why: String) -> GatewayError {
+pub(crate) fn refuse(why: String) -> GatewayError {
     GatewayError::Worker(why)
 }
 
@@ -69,7 +69,7 @@ async fn cut_off(gateway: &Gateway, app: DeviceId, addresses: &[String]) -> Vec<
     all(asked).await.into_iter().flatten().collect()
 }
 
-async fn nearest_first(addresses: Vec<String>) -> Vec<String> {
+pub(crate) async fn nearest_first(addresses: Vec<String>) -> Vec<String> {
     let tried = addresses.into_iter().map(|address| async move {
         let answers = can_reach(std::slice::from_ref(&address)).await;
         (address, answers)

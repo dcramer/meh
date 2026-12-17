@@ -7,7 +7,7 @@ use crate::{
     door::{Door, Owner},
     gateway::{Gateway, http},
     install::{self, Installer},
-    link, moving, moving_out, now_ms, processes, reporting,
+    link, moving, moving_out, now_ms, processes, reporting, stepping_in,
     store::Store,
     tools::Tools,
     trial::{self, Trial},
@@ -49,6 +49,7 @@ impl Daemon {
     pub async fn start(home: Home) -> Result<Self, Error> {
         std::fs::create_dir_all(&home.0)?;
         reporting::resume(&home);
+        stepping_in::finish(&home)?;
         let key = DeviceKey::load_or_create(&home.0.join("device.key"))?;
         moving_out::put_in_place(&home)?;
         let config = moving::finish(&home, &key).await?;

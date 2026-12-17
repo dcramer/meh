@@ -52,6 +52,7 @@ use tracing::{Instrument, Span, field::Empty};
 
 const MEHS_COPIES: &str = "mehs-copies";
 const CLONES_TO: &str = "clones-to";
+const KNOWN_PROFILES: &str = "profiles";
 
 #[derive(Clone, Debug)]
 pub struct Home(pub PathBuf);
@@ -151,6 +152,7 @@ struct Held {
     info: WorkerInfo,
     checkouts: BTreeMap<ProjectId, PathBuf>,
     known: BTreeMap<ProjectId, KnownProject>,
+    known_profiles: BTreeMap<ProfileId, Profile>,
     places: Vec<Place>,
     chosen: BTreeMap<Harness, bool>,
     mehs_copies: BTreeSet<Harness>,
@@ -238,6 +240,7 @@ impl Desk {
             info,
             checkouts,
             known: worker.setting("projects")?,
+            known_profiles: worker.setting(KNOWN_PROFILES)?,
             places,
             chosen: worker.setting("agents")?,
             mehs_copies: worker.setting(MEHS_COPIES)?,
@@ -359,11 +362,20 @@ impl Desk {
             .into_iter()
             .filter_map(|id| Some((id, held.knows(id)?)))
             .collect();
+        let is_signed_in_here = |profile: &Profile| {
+            key_of(profile).is_none() && held.places.iter().any(|place| place.is_for(profile))
+        };
+        let profiles = held.known_profiles.iter();
+        let profiles = profiles
+            .filter(|(_, profile)| is_signed_in_here(profile))
+            .map(|(id, profile)| (*id, profile.clone()))
+            .collect();
         drop(held);
         Ok(Report::Hello {
             info,
             threads: self.0.worker.all().map_err(say)?,
             projects,
+            profiles,
         })
     }
 
@@ -1022,6 +1034,14 @@ impl Desk {
         if state.diagnostics != held.state.diagnostics {
             let saved = reporting::save(&self.0.home, &state.diagnostics);
             log_error("couldn't save the diagnostics setting", saved);
+        }
+        let mut known = held.known_profiles.clone();
+        known.retain(|id, _| !held.state.profiles.contains_key(id));
+        known.extend(state.profiles.clone());
+        if known != held.known_profiles {
+            let saved = self.0.worker.set_setting(KNOWN_PROFILES, &known);
+            log_error("couldn't save which profiles there are", saved);
+            held.known_profiles = known;
         }
         held.state = state;
         let moved = log_error(

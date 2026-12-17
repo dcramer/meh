@@ -601,6 +601,10 @@ impl Shared {
         self.slots.contains_key(&Op::ProjectGone { id }.slot())
     }
 
+    pub fn is_profile_gone(&self, id: ProfileId) -> bool {
+        self.slots.contains_key(&Op::ProfileGone { id }.slot())
+    }
+
     pub fn is_gone(&self, id: DeviceId) -> bool {
         self.slots.contains_key(&Op::DeviceGone { id }.slot())
     }

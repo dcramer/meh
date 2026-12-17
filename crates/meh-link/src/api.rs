@@ -3,7 +3,7 @@ use crate::{
     keys::PublicKey,
     pairing::{Bytes, Introduction, Welcome},
     release::name,
-    shared::{McpServer, State, Where},
+    shared::{McpServer, Profile, State, Where},
 };
 use meh_proto::{
     content::Block,
@@ -125,6 +125,13 @@ pub struct TakeIn {
     pub name: String,
     pub database: Bytes,
     pub secrets: Lent,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BecomeWorker {
+    pub of: DeviceId,
+    pub addresses: Vec<String>,
+    pub code: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -747,6 +754,8 @@ pub enum Report {
         threads: BTreeMap<ThreadId, (ProjectId, Summary)>,
         #[serde(default)]
         projects: BTreeMap<ProjectId, KnownProject>,
+        #[serde(default)]
+        profiles: BTreeMap<ProfileId, Profile>,
     },
     Info {
         info: WorkerInfo,

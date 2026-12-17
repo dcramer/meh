@@ -29,6 +29,8 @@ pub struct Config {
     pub taken: Option<Taken>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub calls_off: Vec<Paired>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub was_gateway: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,6 +119,7 @@ impl Config {
                     role: Role::default(),
                     taken: None,
                     calls_off: vec![],
+                    was_gateway: false,
                 };
                 config.save(home)?;
                 Ok(config)

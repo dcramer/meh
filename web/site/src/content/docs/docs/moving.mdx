@@ -9,7 +9,7 @@ import Source from "../../../drawings/Source.astro";
 | You want | Your settings and keys | Your threads |
 | --- | --- | --- |
 | [To move it](#moving-it) to another device | Go along | Stay where they are |
-| [To use another one](#using-another-one) you have | Stay behind | Stay behind |
+| [To use another one](#using-another-one) you have | Stay behind | Come along, if you want |
 | [To go on without it](#losing-it) | Gone | The ones on other devices stay |
 
 ## Moving it
@@ -39,8 +39,14 @@ the link from `meh setup code`. Then choose:
 
 - **Move to studio** takes your settings along. This also works from WSL, which other devices often can't
   reach.
-- **Use what's on studio** or **Start fresh instead** leaves them where they are. You can go back the same
-  way.
+- **Use what's on studio** or **Start fresh instead** doesn't.
+
+If you don't take your settings, the app asks if the old gateway should keep running threads:
+
+- **Yes, for studio:** it becomes a worker. Its threads, projects and the agents signed in there come along. The
+  rest of its settings are deleted, and its other devices have to be added again. Threads that used an API key
+  or a sign-in made for every device can't go on.
+- **No, leave it as it is:** it stays a gateway, and you can go back the same way.
 
 :::caution[Two sets of settings can't be combined]
 If studio has its own and you replace them, its settings, API keys and sign-ins are deleted. Its other
@@ -53,6 +59,7 @@ Click **Can't reach atlas** in the app, then **Use another gateway**. You can st
 lets you in.
 
 - **Gone:** settings, API keys, connectors, sign-ins made for every device, and the threads that ran on it.
-- **Still there:** threads on your other devices. Run `meh setup reset` on each, then add it again.
+- **Still there:** threads on your other devices. Run `meh setup reset` on each, then add it again. Its
+  projects and the agents signed in there come along.
 
-<Source files={["crates/mehd/src/moving.rs", "crates/mehd/src/moving_out.rs"]} />
+<Source files={["crates/mehd/src/moving.rs", "crates/mehd/src/moving_out.rs", "crates/mehd/src/stepping_in.rs"]} />

@@ -590,6 +590,66 @@ async fn a_thread_on_another_computer_from_start_to_catching_up() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn threads_can_go_on_when_their_computer_joins_another_gateway() {
+    let r = remote().await;
+    r.ready().await;
+    let thread = r.start("hello").await;
+    r.link.abort();
+    let account = Account::Subscription {
+        email: Some("dana@acme.dev".into()),
+        plan: None,
+    };
+    let there = ProfileId::made_at(7);
+    for (has_it_already, name) in [(false, "Codex"), (true, "Codex, on gpu-01")] {
+        let other = Net::new().await;
+        let app = other.join("laptop", DeviceKind::App).await;
+        if has_it_already {
+            let same = Op::Profile {
+                id: there,
+                harness: Harness::Codex,
+                account: account.clone(),
+            };
+            change(&app, [same]).await;
+        }
+        let client = other.join("gpu-01", DeviceKind::Computer).await;
+        let link = tokio::spawn(link::stay_linked(
+            client,
+            r.desk.clone(),
+            Default::default(),
+            |_| {},
+        ));
+        let mut news = app.stream::<News>("/v1/news").await.unwrap();
+        let mut index = Index::default();
+        let is_back = |index: &Index| {
+            let ready = index.workers.values();
+            let mut ready = ready.filter(|info| info.profiles.contains(&r.profile));
+            index.threads.contains_key(&thread) && ready.next().is_some()
+        };
+        until(&mut news, &mut index, is_back).await;
+        let profile = &index.state.profiles[&r.profile];
+        assert_eq!((profile.name.as_str(), &profile.account), (name, &account));
+        assert_eq!(index.threads[&thread].summary.profile, r.profile);
+        assert!(index.state.projects.contains_key(&r.project));
+
+        if has_it_already {
+            change(&app, [Op::ProfileGone { id: r.profile }]).await;
+            let knows = || {
+                let known: std::collections::BTreeMap<ProfileId, Value> =
+                    r.desk.worker().setting("profiles").unwrap();
+                known.contains_key(&r.profile)
+            };
+            let forgets = async {
+                while knows() {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            };
+            timeout(Duration::from_secs(10), forgets).await.unwrap();
+        }
+        link.abort();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_project_is_cloned_once_into_the_folder_you_chose() {
     let r = remote().await;
     let mut news = r.app.stream::<News>("/v1/news").await.unwrap();

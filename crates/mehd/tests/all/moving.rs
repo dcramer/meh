@@ -14,7 +14,7 @@ use mehd::{
     config::{Before, Config, Role, Taken},
     desk::Home,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     os::unix::process::CommandExt,
     path::PathBuf,
@@ -610,6 +610,49 @@ async fn everything_moves_to_another_gateway() {
         matches!(forgotten, ClientError::Refused { status: 403, .. }),
         "{forgotten}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gateway_becomes_a_worker_of_another_and_brings_no_settings() {
+    let mut net = Net::new().await;
+    net.with_secret().await;
+    let other = Another::new().await;
+    let (before, of) = (net.atlas.device(), other.computer.device());
+    let there = other.app.paired().addresses.clone();
+    let ask =
+        |addresses: &[String], code: &str| json!({"of": of, "addresses": addresses, "code": code});
+    let asks = async |body| net.app.post::<DeviceId>("/v1/gateway/worker", &body).await;
+
+    let wrong = asks(ask(&there, "AAAAAA")).await.unwrap_err();
+    assert!(
+        matches!(&wrong, ClientError::Refused { status, .. } if *status < 500),
+        "{wrong}"
+    );
+    let nowhere = asks(ask(&["127.0.0.1:1".into()], "AAAAAA")).await;
+    let why = nowhere.unwrap_err().to_string();
+    assert!(why.contains("can't reach"), "{why}");
+    let own_code: Value = net.app.post("/v1/codes", &json!({})).await.unwrap();
+    let own = json!({"of": before, "addresses": there, "code": own_code["code"]});
+    let why = asks(own).await.unwrap_err().to_string();
+    assert!(why.contains("already"), "{why}");
+    assert_eq!(net.atlas.device(), before);
+    assert!(net.atlas.keeps("hush"));
+    net.app.get::<Index>("/v1/index").await.unwrap();
+
+    let code: Value = other.app.post("/v1/codes", &json!({})).await.unwrap();
+    let joined = asks(ask(&there, code["code"].as_str().unwrap()))
+        .await
+        .unwrap();
+    assert_ne!(joined, before);
+    let index = linked(&other.app, &[&net.atlas, &other.computer]).await;
+    assert_eq!(index.state.devices[&joined].name, "atlas");
+    assert!(index.state.devices[&joined].gateway.is_none());
+    assert_eq!(index.state.projects[&other.project].name, "left behind");
+    assert!(other.computer.keeps("stale") && !other.computer.keeps("hush"));
+    assert!(!net.atlas.keeps("hush"));
+    assert!(!net.atlas.home.join("gateway.db").exists());
+    assert!(!net.atlas.home.join("device.next").exists());
+    assert!(!net.atlas.config().was_gateway);
 }
 
 #[tokio::test(flavor = "multi_thread")]

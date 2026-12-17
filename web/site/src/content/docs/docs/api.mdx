@@ -240,6 +240,13 @@ all the connections, so this works even if the new one can't reach it.
 This replaces what the new gateway keeps. Other apps that were paired only with it have to pair again. If
 anything fails before the new gateway runs with everything, both go back to what they had.
 
+### To a gateway that keeps its own settings
+
+`POST /v1/gateway/worker` `{"of", "addresses", "code"}` makes the gateway you ask a worker of another one. `of`
+is the other gateway's ID, and the code comes from its `POST /v1/codes`. The answer is the worker's new device
+ID. Its settings and keys are deleted once the other gateway has let it in. Its other apps and devices have to
+pair with the new gateway themselves.
+
 ## Terminals
 
 1. Open `GET /v1/terminals/{terminal}`. It streams `{"at", "bytes"}`, where `at` counts bytes from

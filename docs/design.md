@@ -1518,8 +1518,6 @@ with numbers of their own.
 - **The gateway moves** to one of its workers, or to a gateway you have already. For the second, the old
   one makes every connection, because the new one often can't reach it, as with WSL. Two gateways are
   never combined: you keep one's settings or the other's.
-- **Cloned repos** go where each device says. The device keeps that setting itself and tries the folder
-  when you save, so a wrong one shows up then and not in a thread.
 - **The queue** is in the log. A message sent while the agent works can be edited and removed until
   the agent takes it, in between two tool calls or when its turn ends. meh holds it until then,
   because neither agent gives one back. An agent that's only writing hears when it's done.

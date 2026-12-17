@@ -7,7 +7,7 @@ use crate::{
     ui::{self, Weight},
 };
 use gpui_kit::*;
-use meh_client::{devices, link, wsl};
+use meh_client::{devices, link, words, wsl};
 use meh_link::{
     api::Index,
     client::{ClientError, Paired},
@@ -20,8 +20,22 @@ pub struct Bring {
     key: DeviceKey,
     wsl: Option<wsl::InWsl>,
     has: Option<String>,
-    replaces: bool,
-    is_moving: bool,
+    asks: Asks,
+    doing: Doing,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asks {
+    WhatToUse,
+    ToReplace,
+    AboutOld,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Doing {
+    Nothing,
+    Moving,
+    Joining,
 }
 
 impl Bring {
@@ -63,8 +77,8 @@ impl Shell {
             key,
             wsl,
             has,
-            replaces: false,
-            is_moving: false,
+            asks: Asks::WhatToUse,
+            doing: Doing::Nothing,
         }));
         cx.notify();
     }
@@ -81,7 +95,7 @@ impl Shell {
             step: Step::Bring(bring),
             ..
         }) = &self.setup
-            && !bring.is_moving
+            && bring.doing == Doing::Nothing
         {
             self.forget_there(bring.there.clone(), bring.key.clone(), cx);
         }
@@ -94,9 +108,74 @@ impl Shell {
         }
     }
 
-    fn use_what_is_there(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn ask_next(&mut self, asks: Asks, cx: &mut Context<Self>) {
+        if let Some(setup) = &mut self.setup {
+            setup.trouble = None;
+        }
+        if let Some(bring) = self.bring() {
+            bring.asks = asks;
+        }
+        cx.notify();
+    }
+
+    fn leave_old_alone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(bring) = self.bring() else { return };
-        let (there, key, wsl) = (bring.there.clone(), bring.key.clone(), bring.wsl.clone());
+        let there = (bring.there.clone(), bring.key.clone(), bring.wsl.clone());
+        self.use_what_is_there(there, window, cx);
+    }
+
+    fn keep_old_as_worker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(link) = self.link(cx) else {
+            return self.setup_failed("This app isn't connected to your gateway.".into(), cx);
+        };
+        let old = self.hub.read(cx).gateway_name();
+        let Some(bring) = self.bring() else { return };
+        bring.doing = Doing::Joining;
+        let there = (bring.there.clone(), bring.key.clone(), bring.wsl.clone());
+        if let Some(setup) = &mut self.setup {
+            setup.trouble = None;
+        }
+        let asked = link.become_worker(there.0.clone(), there.1.clone());
+        self.ask_either(asked, window, cx, move |shell, joined, window, cx| {
+            let new = there.0.gateway_name.clone();
+            match joined {
+                Ok(_) => {
+                    shell.use_what_is_there(there, window, cx);
+                    shell.toast(format!("{old} runs threads for {new} now"), None, cx);
+                }
+                Err(why) => {
+                    let words = format!("{old} didn't join {new}. {}", sentence(&why));
+                    match shell.bring() {
+                        Some(bring) => {
+                            bring.doing = Doing::Nothing;
+                            shell.setup_failed(words, cx);
+                        }
+                        None => {
+                            shell.forget_there(there.0, there.1, cx);
+                            shell.toast(words, None, cx)
+                        }
+                    }
+                }
+            }
+        });
+        cx.notify();
+    }
+
+    fn who_else_uses_it(&self, cx: &App) -> Vec<String> {
+        let hub = self.hub.read(cx);
+        let own = hub.link.as_ref().map(|link| link.paired().device);
+        let gateway = hub.link.as_ref().map(|link| link.paired().gateway);
+        let devices = hub.index.state.devices.iter();
+        let others = devices.filter(|(id, _)| Some(**id) != own && Some(**id) != gateway);
+        others.map(|(_, device)| device.name.clone()).collect()
+    }
+
+    fn use_what_is_there(
+        &mut self,
+        (there, key, wsl): (Paired, DeviceKey, Option<wsl::InWsl>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let shares = self.setup.as_ref().and_then(|setup| setup.shares);
         let mut setup = Setup::again(&self.hub, window, cx);
         (setup.shares, setup.waiting) = (shares.or(setup.shares), true);
@@ -110,7 +189,7 @@ impl Shell {
         };
         let old = self.hub.read(cx).gateway_name();
         let Some(bring) = self.bring() else { return };
-        bring.is_moving = true;
+        bring.doing = Doing::Moving;
         let (there, key, wsl) = (bring.there.clone(), bring.key.clone(), bring.wsl.clone());
         if let Some(setup) = &mut self.setup {
             setup.trouble = None;
@@ -152,7 +231,7 @@ impl Shell {
         let words = format!("{} {still}", sentence(&error.to_string()));
         match self.bring() {
             Some(bring) => {
-                bring.is_moving = false;
+                bring.doing = Doing::Nothing;
                 self.setup_failed(words, cx);
             }
             None => self.toast(words, None, cx),
@@ -168,15 +247,18 @@ impl Shell {
             return (String::new(), vec![]);
         };
         let (new, old) = (bring.name(), self.hub.read(cx).gateway_name());
-        let title = match (&bring.has, bring.replaces) {
-            (Some(_), false) => format!("{new} has its own settings"),
-            (Some(_), true) => format!("Replace what's on {new}?"),
+        let title = match (&bring.has, bring.asks) {
+            (_, Asks::AboutOld) => format!("Should {old} keep running threads?"),
+            (Some(_), Asks::WhatToUse) => format!("{new} has its own settings"),
+            (Some(_), Asks::ToReplace) => format!("Replace what's on {new}?"),
             (None, _) => format!("Make {new} your gateway?"),
         };
-        if bring.is_moving {
+        if bring.doing != Doing::Nothing {
             let look = look(cx);
-            let words =
-                format!("Moving everything to {new}. {old} keeps it all until that's done.");
+            let words = match bring.doing {
+                Doing::Joining => format!("Connecting {old} to {new}"),
+                _ => format!("Moving everything to {new}. {old} keeps it all until that's done."),
+            };
             let line = div()
                 .flex()
                 .items_center()
@@ -189,18 +271,49 @@ impl Shell {
             .text_color(look(cx).quiet)
             .on_click(cx.listener(|shell, _, window, cx| shell.close_setup(window, cx)));
         let foot = || div().flex().flex_wrap().items_center().gap(px(8.));
-        if let (Some(has), false) = (&bring.has, bring.replaces) {
+        if bring.asks == Asks::AboutOld {
+            let others = self.who_else_uses_it(cx);
+            let joins = "Its threads, projects and the agents signed in there come along. The rest of its settings are deleted. Threads that used an API key or a sign-in made for every device can't go on.".to_owned();
+            let join = answer("join", format!("Yes, for {new}"), joins, false, cx)
+                .child(chevron(cx))
+                .on_click(cx.listener(|shell, _, window, cx| shell.keep_old_as_worker(window, cx)));
+            let stays = "It stays a gateway of its own, with its threads and settings. You can go back to it.".to_owned();
+            let stay = answer("stay", "No, leave it as it is", stays, false, cx)
+                .child(chevron(cx))
+                .on_click(cx.listener(|shell, _, window, cx| shell.leave_old_alone(window, cx)));
+            let mut content = vec![group(vec![join, stay]).into_any_element()];
+            if !others.is_empty() {
+                let words = format!(
+                    "{} {} {old} as the gateway too. If {old} joins {new}, you'll have to add {} there yourself.",
+                    words::all(&others),
+                    if others.len() == 1 { "uses" } else { "use" },
+                    if others.len() == 1 { "it" } else { "them" },
+                );
+                content.push(text(words, cx).into_any_element());
+            }
+            let back = ui::button("back-to-choice", "Back", Weight::Plain, cx)
+                .on_click(cx.listener(|shell, _, _, cx| shell.ask_next(Asks::WhatToUse, cx)));
+            content.push(
+                foot()
+                    .child(back)
+                    .child(div().flex_1())
+                    .child(cancel)
+                    .into_any_element(),
+            );
+            return (title, content);
+        }
+        if let (Some(has), Asks::WhatToUse) = (&bring.has, bring.asks) {
             let words =
                 format!("It has {has}. Two sets of settings can't be combined, so choose one.");
             let use_it = answer(
                 "use-theirs",
                 format!("Use what's on {new}"),
-                format!("{old} keeps its own, and you can go back to it."),
+                format!("Nothing from {old}'s settings comes along."),
                 false,
                 cx,
             )
             .child(chevron(cx))
-            .on_click(cx.listener(|shell, _, window, cx| shell.use_what_is_there(window, cx)));
+            .on_click(cx.listener(|shell, _, _, cx| shell.ask_next(Asks::AboutOld, cx)));
             let replace = answer(
                 "replace",
                 format!("Replace it with what's on {old}…"),
@@ -209,12 +322,7 @@ impl Shell {
                 cx,
             )
             .child(chevron(cx))
-            .on_click(cx.listener(|shell, _, _, cx| {
-                if let Some(bring) = shell.bring() {
-                    bring.replaces = true;
-                }
-                cx.notify();
-            }));
+            .on_click(cx.listener(|shell, _, _, cx| shell.ask_next(Asks::ToReplace, cx)));
             let content = vec![
                 text(words, cx).into_any_element(),
                 group(vec![use_it, replace]).into_any_element(),
@@ -249,7 +357,7 @@ impl Shell {
         ));
         content.push(fact(
             format!("Stays on {old}"),
-            format!("Its threads and their code. {old} keeps running them, now for {new}."),
+            format!("Its threads and their code. It keeps running threads, now for {new}."),
         ));
         content.push(
             text(
@@ -258,23 +366,15 @@ impl Shell {
             )
             .into_any_element(),
         );
-        let other = match bring.replaces {
-            true => ui::button("dont-replace", "Back", Weight::Plain, cx).on_click(cx.listener(
-                |shell, _, _, cx| {
-                    if let Some(setup) = &mut shell.setup {
-                        setup.trouble = None;
-                    }
-                    if let Some(bring) = shell.bring() {
-                        bring.replaces = false;
-                    }
-                    cx.notify();
-                },
-            )),
+        let replaces = bring.asks == Asks::ToReplace;
+        let other = match replaces {
+            true => ui::button("dont-replace", "Back", Weight::Plain, cx)
+                .on_click(cx.listener(|shell, _, _, cx| shell.ask_next(Asks::WhatToUse, cx))),
             false => ui::button("start-fresh", "Start fresh instead", Weight::Quiet, cx)
                 .text_color(look(cx).quiet)
-                .on_click(cx.listener(|shell, _, window, cx| shell.use_what_is_there(window, cx))),
+                .on_click(cx.listener(|shell, _, _, cx| shell.ask_next(Asks::AboutOld, cx))),
         };
-        let go = match bring.replaces {
+        let go = match replaces {
             true => "Replace and move".to_owned(),
             false => format!("Move to {new}"),
         };

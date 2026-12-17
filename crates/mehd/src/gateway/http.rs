@@ -1,5 +1,5 @@
 use super::{Gateway, GatewayError};
-use crate::{moving, moving_out};
+use crate::{moving, moving_out, stepping_in};
 use axum::{
     Json, Router,
     body::Bytes as Body,
@@ -15,10 +15,10 @@ use axum::{
 };
 use meh_link::{
     api::{
-        BlobReply, ChatGptStarted, Expect, Expected, FinishChatGpt, FinishSignIn, Linked,
-        MoveGateway, Moved, News, OLDEST_API, PairFinish, PairStart, Problem, Report, SetSecret,
-        Settle, SignIn, SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets,
-        ThreadCommand, WantCode, WorkerCommand,
+        BecomeWorker, BlobReply, ChatGptStarted, Expect, Expected, FinishChatGpt, FinishSignIn,
+        Linked, MoveGateway, Moved, News, OLDEST_API, PairFinish, PairStart, Problem, Report,
+        SetSecret, Settle, SignIn, SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeIn,
+        TakeSecrets, ThreadCommand, WantCode, WorkerCommand,
     },
     client::{SYSTEM, USER_AGENT},
     pairing::PairError,
@@ -133,6 +133,7 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/gateway", post(move_gateway))
         .route("/v1/gateway/out", post(move_out))
         .route("/v1/gateway/expect", post(expect))
+        .route("/v1/gateway/worker", post(become_worker))
         .route("/v1/gateway/take", post(take_in))
         .route("/v1/gateway/settle", post(settle))
         .route("/v1/chatgpt", post(begin_chatgpt))
@@ -315,6 +316,16 @@ async fn expect(
     Json(Expect { from }): Json<Expect>,
 ) -> Result<Json<Expected>> {
     gateway.expect(device, from).map(Json)
+}
+
+async fn become_worker(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Json(ask): Json<BecomeWorker>,
+) -> Result<Json<DeviceId>> {
+    let joining = tokio::spawn(stepping_in::become_worker(gateway, device, ask));
+    let joined = joining.await.map_err(io::Error::other)?;
+    joined.map(Json)
 }
 
 struct HasTicket;

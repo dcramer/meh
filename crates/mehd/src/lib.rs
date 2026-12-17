@@ -34,6 +34,7 @@ pub mod reporting;
 pub mod rpc;
 pub mod secrets;
 pub mod service;
+pub mod stepping_in;
 pub mod store;
 pub mod tags;
 pub mod terminal;

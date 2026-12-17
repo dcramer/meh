@@ -1,10 +1,10 @@
 use crate::{carried::Carried, now_ms};
 use meh_link::{
     api::{
-        ChatGptStarted, ConnectorUse, Expect, Expected, FinishChatGpt, FinishSignIn, FoundAccount,
-        Index, MoveGateway, Moved, NewCode, News, SetSecret, SignInStarted, StartChatGpt,
-        StartSignIn, StartThread, TakeSecrets, TerminalChunk, ThreadCommand, ThreadNews, WantCode,
-        WorkerCommand,
+        BecomeWorker, ChatGptStarted, ConnectorUse, Expect, Expected, FinishChatGpt, FinishSignIn,
+        FoundAccount, Index, MoveGateway, Moved, NewCode, News, SetSecret, SignInStarted,
+        StartChatGpt, StartSignIn, StartThread, TakeSecrets, TerminalChunk, ThreadCommand,
+        ThreadNews, WantCode, WorkerCommand,
     },
     build::PART,
     client::{Client, ClientError, Paired, can_reach},
@@ -397,6 +397,36 @@ impl Link {
                 }
                 moved => moved.map_err(|error| didnt_move(error, &from.gateway_name)),
             }
+        })
+    }
+
+    pub fn become_worker(&self, there: Paired, key: DeviceKey) -> Asked<DeviceId> {
+        let client = self.client.clone();
+        self.ask(async move {
+            let (old, new) = (&client.paired().gateway_name, there.gateway_name.clone());
+            let (of, addresses) = (there.gateway, there.addresses.clone());
+            let new_gateway = Client::new(there, key)?;
+            let NewCode { code, .. } = new_gateway
+                .post("/v1/codes", &WantCode::default())
+                .await
+                .map_err(|error| didnt_move(error, &new))?;
+            let ask = BecomeWorker {
+                of,
+                addresses,
+                code,
+            };
+            let joined = client.post::<DeviceId>("/v1/gateway/worker", &ask).await;
+            let joined = joined.map_err(|error| didnt_move(error, old))?;
+            for wait in WAITS {
+                let index = new_gateway.get::<Index>("/v1/index").await;
+                let is_there =
+                    |index: Index| index.workers.get(&joined).is_some_and(|it| it.online);
+                if index.is_ok_and(is_there) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_secs(wait)).await;
+            }
+            Ok(joined)
         })
     }
 

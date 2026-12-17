@@ -24,7 +24,7 @@ use meh_link::{
     pairing::{Attempt, Bytes, Code, DeviceKind, Introduction, Offer, PairError, Welcome},
     place,
     release::Version,
-    shared::{Change, Op, Project, Refused, Shared, Signed, State, Where, same_remote},
+    shared::{Change, Op, Profile, Project, Refused, Shared, Signed, State, Where, same_remote},
     tls::GatewayCertificate,
 };
 use meh_proto::{
@@ -35,7 +35,7 @@ use meh_proto::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, OnceLock},
     time::{Duration, Instant},
@@ -1175,9 +1175,12 @@ impl Gateway {
                 info,
                 threads,
                 projects,
+                profiles,
             } => {
                 self.set_info(core, worker, info)?;
                 self.take_in(core, projects)?;
+                let used = threads.values().map(|(_, summary)| summary.profile);
+                self.take_in_profiles(core, worker, profiles, &used.collect())?;
                 let gone =
                     core.index.threads.iter().filter(|(id, listed)| {
                         listed.worker == worker && !threads.contains_key(id)
@@ -1372,6 +1375,42 @@ impl Gateway {
                 ops.push(Op::ProjectRemote { id, remote });
             }
             for op in ops {
+                let signed = core.shared.sign(op, &self.0.key, now_ms());
+                self.accept(core, &signed)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn take_in_profiles(
+        &self,
+        core: &mut Core,
+        worker: DeviceId,
+        known: BTreeMap<ProfileId, Profile>,
+        used: &BTreeSet<ProfileId>,
+    ) -> Result<()> {
+        for (id, profile) in known {
+            let profiles = &core.index.state.profiles;
+            if profiles.contains_key(&id) || core.shared.is_profile_gone(id) {
+                continue;
+            }
+            let is_there_already = profiles
+                .values()
+                .any(|its| its.harness == profile.harness && its.account.is(&profile.account));
+            if is_there_already && !used.contains(&id) {
+                continue;
+            }
+            let name = match is_there_already {
+                true => format!("{}, on {}", profile.name, core.device_name(worker)),
+                false => profile.name,
+            };
+            let (harness, account) = (profile.harness, profile.account);
+            let add = Op::Profile {
+                id,
+                harness,
+                account,
+            };
+            for op in [add, Op::ProfileName { id, name }] {
                 let signed = core.shared.sign(op, &self.0.key, now_ms());
                 self.accept(core, &signed)?;
             }
