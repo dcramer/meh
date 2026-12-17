@@ -35,7 +35,6 @@ use std::collections::BTreeSet;
 pub use day::Measure;
 
 const UNINSTALL: &str = "meh setup uninstall";
-const ONE_BY_ONE: &str = "Updating one by one. Keep this app open.";
 const NOTHING_TO_SEND: &str =
     "It has no mehd to update your devices with. One opened with ./dev run does.";
 
@@ -61,13 +60,9 @@ impl Shell {
         let add = ui::button("new-device", "Add device", Weight::Main, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.add_computer(window, cx)));
         let head = Head::new("Devices");
-        let head = match (is_sending, self.update_all(cx)) {
-            (true, _) => {
-                let words = ui::quiet(ONE_BY_ONE, cx);
-                head.action(words.flex().items_center().min_h(px(28.)))
-            }
-            (false, Some(all)) => head.action(all),
-            (false, None) => head,
+        let head = match self.update_all(cx).filter(|_| !is_sending) {
+            Some(all) => head.action(all),
+            None => head,
         };
         let mut content = vec![head.action(add).render()];
         let list = self.device_list(listed, &search, self.room_on_a_page(window), cx);
