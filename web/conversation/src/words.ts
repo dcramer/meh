@@ -5,7 +5,7 @@ import { clockOn, count, duration, spent } from "./time.ts";
 
 export type Part =
   | string
-  | { code: string; title?: string }
+  | { code: string; title?: string; end?: string }
   | { strong: string }
   | { added: number }
   | { removed: number }
@@ -46,9 +46,15 @@ export function stepsSentence(steps: PlacedStep[], helper: string | null): Part[
   if (helper && !steps.length) return ["A helper, ", { said: helper }, "."];
   const parts = listed([...clauses(settled, 1), ...clauses(running, 0)]);
   const end = ending(steps).filter(Boolean);
-  if (end.length) parts.push(".", ...end);
-  if (helper) parts.unshift("A helper, ", { said: helper }, ", ");
-  return capitalised(parts);
+  const all = end.length ? [...ended(parts), ...end] : parts;
+  if (helper) all.unshift("A helper, ", { said: helper }, ", ");
+  return capitalised(all);
+}
+
+function ended(parts: Part[]): Part[] {
+  const last = parts.at(-1);
+  if (typeof last !== "object" || !("code" in last)) return [...parts, "."];
+  return last.code.endsWith("…") ? parts : [...parts.slice(0, -1), { ...last, end: "." }];
 }
 
 export function worked({ items, workedMs, steps }: Stretch): string {
@@ -129,10 +135,10 @@ function objects(action: Action, steps: Step[]): Part[] {
   }
 }
 
-function lines(files: { added: number; removed: number }[]): Part[] {
+export function lines(files: { added: number; removed: number }[]): Part[] {
   const added = files.reduce((sum, file) => sum + file.added, 0);
   const removed = files.reduce((sum, file) => sum + file.removed, 0);
-  return added || removed ? [" ", { added }, " ", { removed }] : [];
+  return [...(added ? [" ", { added }] : []), ...(removed ? [" ", { removed }] : [])];
 }
 
 const plain = (name: string) => name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[-_]+/g, " ").trim().toLowerCase();
@@ -164,9 +170,11 @@ export function isTrouble(step: Step): boolean {
   return step.status === "failed" && exitCode(step) === null;
 }
 
+export const withCode = (code: number) => `exit code\u00a0${code}`;
+
 function failure(step: Step): string {
   const code = exitCode(step);
-  return code === null ? "It failed." : `It ended with exit code ${code}.`;
+  return code === null ? "It failed." : `It ended with ${withCode(code)}.`;
 }
 
 function ending(steps: PlacedStep[]): Part[] {
@@ -177,7 +185,7 @@ function ending(steps: PlacedStep[]): Part[] {
   const tests = last && last.status !== "running" ? testResult(output(last)) : null;
   if (tests) return [` ${tests}`];
   if (steps.length === 1) return failed || codes.length ? [` ${failure(steps[0]!)}`] : cut ? [" It didn't finish."] : [];
-  const ended = codes.length > 1 ? `${codes.length} commands ended with an exit code.` : `1 command ended with exit code ${codes[0]}.`;
+  const ended = codes.length > 1 ? `${codes.length} commands ended with an exit code.` : `1 command ended with ${withCode(codes[0]!)}.`;
   return [codes.length ? ` ${ended}` : "", failed ? ` ${count(failed, "step")} failed.` : "", cut ? ` ${count(cut, "step")} didn't finish.` : ""];
 }
 
@@ -201,12 +209,10 @@ export function testResult(text: string): string | null {
 
 export function stepLine(step: Step & { cutOff?: boolean }): Part[] {
   const now = isRunning(step);
-  const said = [...named(step, now ? 0 : 1)];
+  const said = named(step, now ? 0 : 1);
   const tests = step.action === "run" && !now ? testResult(output(step)) : null;
-  if (tests) said.push(`. ${tests}`);
-  else if (step.status === "failed") said.push(`. ${failure(step)}`);
-  else if (step.cutOff) said.push(". It didn't finish.");
-  return capitalised(said);
+  const end = tests ?? (step.status === "failed" ? failure(step) : step.cutOff ? "It didn't finish." : "");
+  return capitalised(end ? [...ended(said), ` ${end}`] : said);
 }
 
 function named(step: Step, tense: 0 | 1): Part[] {
@@ -266,10 +272,13 @@ export function paused(pause: Omit<ItemOf<"pause">, "is" | "key" | "rev">, profi
     if (pause.resumed === null) return `${pause.signIn}, and it carries on where it stopped.`;
     return `${profile}'s sign-in stopped working. It picked up again at ${clockOn(pause.resumed, now)}.`;
   }
+  if (pause.tries && pause.resumed === null && pause.auto) {
+    return `${profile} hit its limit, so the thread paused at ${clockOn(pause.at, now)}. OpenAI doesn't say when it resets, so meh tries again at ${clockOn(pause.until, now)}, or when you send something.`;
+  }
   const limit = pause.window ? `its ${pause.window} limit` : "its limit";
   const what = `${profile} hit ${limit}, so the thread paused at ${clockOn(pause.at, now)}.`;
   if (pause.resumed !== null) return `${what} It picked up again at ${clockOn(pause.resumed, now)}.`;
-  if (!pause.auto) return `${what} It won't pick up by itself.`;
+  if (!pause.auto) return `${what} It won't pick up until you send something.`;
   return `${what} It picks up by itself at ${clockOn(pause.until, now)}.`;
 }
 
@@ -320,6 +329,7 @@ export function stateLine(summary: Summary, times: { created: number | null; sta
   const background = summary.background?.length ?? 0;
   if (background) return background === 1 ? "Running something in the background." : `Running ${background} things in the background.`;
   if (summary.paused_until_ms !== null) {
+    if (summary.auto_resume && summary.tries_again) return `Paused. It tries again at ${clockOn(summary.paused_until_ms, now)}.`;
     return summary.auto_resume ? `Paused until ${clockOn(summary.paused_until_ms, now)}.` : "Paused.";
   }
   const said = summary.pr ? [pullRequest(summary.pr)] : [];

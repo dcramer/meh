@@ -2,9 +2,9 @@ use crate::{
     add_device::{Failed, LATE_WORDS, Next, View, steps},
     look::look,
     names,
-    setup::{Setup, Step, text, trouble_line},
-    shell::{At, Shell, sentence},
-    ui::{self, Weight, mono},
+    setup::{Setup, Step},
+    shell::{At, Shell},
+    ui::{self, Weight, mono, sentence, text, trouble_line},
 };
 use gpui_kit::{
     component::input::{Input, InputState},

@@ -2,12 +2,14 @@ pub mod definitions;
 
 use crate::{
     adapter::{Host, Work},
-    desk::{Desk, log_error, new_thread, say},
+    desk::Desk,
+    log_error,
     names::{self, Named},
-    now_ms,
+    new_thread, now_ms,
     problem::{self, Exit, Problem},
     proxy::Refusal,
     traced, words,
+    words::say,
 };
 use definitions::definitions;
 use meh_link::{

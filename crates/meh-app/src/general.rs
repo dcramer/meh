@@ -2,8 +2,8 @@ use crate::{
     about::CHANGELOG,
     names,
     rows::{Head, Row, section, segment, segments},
-    shell::{At, Shell, sentence},
-    ui::{self, Weight},
+    shell::{At, Shell},
+    ui::{self, Weight, sentence},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;

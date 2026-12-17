@@ -2,6 +2,7 @@ use meh_link::{
     api::{DEFAULT_PORT, InWsl},
     client,
     listen::addresses,
+    pretend,
 };
 use std::{
     net::{IpAddr, SocketAddr},
@@ -10,6 +11,9 @@ use std::{
 };
 
 pub fn is_wsl() -> bool {
+    if pretend::name().is_some() {
+        return std::env::var_os("WSL_DISTRO_NAME").is_some();
+    }
     let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
     kernel.to_lowercase().contains("microsoft")
 }
@@ -45,7 +49,8 @@ fn can_be_reached(listen: &[IpAddr], addresses: &[SocketAddr]) -> bool {
 }
 
 pub fn host_name() -> String {
-    let name = said("hostname", &[]).unwrap_or_default();
+    let name = pretend::name().or_else(|| said("hostname", &[]));
+    let name = name.unwrap_or_default();
     let name = name.trim();
     match name.split('.').next().filter(|name| !name.is_empty()) {
         Some(name) => name.to_owned(),

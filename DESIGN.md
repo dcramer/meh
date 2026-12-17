@@ -114,9 +114,19 @@ The app has a few more greys, in [`look.rs`](crates/meh-app/src/look.rs).
 - **Geist** is for people, **Geist Mono** for machines: code, paths and commands.
 - 22 for a page's title, 15 for what you read, 13 for controls, 12 for what's beside them.
 
+## Layout
+
+In a conversation, everything you read starts on one edge, and so does what you type. What you don't read hangs outside
+it: a mark to the left, and a card's ground on both sides, as far as the composer's. What belongs to the line above it,
+such as a step or an item in a list, starts 22 further in.
+
 ## Elevation & Depth
 
 No shadows. A lighter ground groups things, and a popup also gets a `line` around it.
+
+What you point at is always fainter than what's chosen, so two rows never look chosen. `lit` in
+[`ui.rs`](crates/meh-app/src/ui.rs) does it. In a menu, the pointer moves the choice instead. Choosing something never
+moves what's next to it.
 
 ## Shapes
 

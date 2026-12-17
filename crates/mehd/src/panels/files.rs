@@ -1,4 +1,5 @@
-use super::{Context, Panel, say, show};
+use super::{Context, Panel, show};
+use crate::words::say;
 use crate::{adapter::Reply, worktree};
 use meh_proto::ui::{Icon, Row, Shown, View};
 use serde_json::{Value, json};
@@ -32,10 +33,7 @@ impl Panel for Files {
             }
             let path = action["path"].as_str().unwrap_or_default().to_owned();
             let work = move || open(&local.worktree, &path);
-            tokio::task::spawn_blocking(work)
-                .await
-                .map_err(say)?
-                .map(show)
+            meh_telemetry::blocking(work).await.map_err(say)?.map(show)
         })
     }
 }

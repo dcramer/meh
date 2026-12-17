@@ -25,8 +25,11 @@ export interface ItemView {
   readonly el: HTMLElement;
   update(item: Item, turn: Turn): void;
   placed?(): void;
+  fit?(): void;
   tick?(now: number): void;
 }
+
+const CHATGPT_USAGE = "https://chatgpt.com/settings/usage";
 
 export function row(item: { key: string; at: number }, ...what: (Node | false)[]): HTMLElement {
   const when = el("time", { title: fully(item.at) }, clock(item.at));
@@ -36,11 +39,11 @@ export function row(item: { key: string; at: number }, ...what: (Node | false)[]
 export function drawParts(parts: words.Part[], send: Send): Node[] {
   return parts.flatMap((part): Node[] => {
     if (typeof part === "string") return part ? [document.createTextNode(part)] : [];
-    if ("code" in part) return [el("code", { ...(part.title && { title: part.title }) }, part.code)];
+    if ("code" in part) return [el("code", { ...(part.title && { title: part.title }) }, part.code, part.end && el("span", { class: "end" }, part.end))];
     if ("strong" in part) return [el("strong", {}, ...drawSaid(part.strong, send))];
     if ("added" in part) return [el("span", { class: "added" }, `+${part.added}`)];
     if ("removed" in part) return [el("span", { class: "removed" }, `−${part.removed}`)];
-    return drawSaid(part.said, send);
+    return [el("span", { class: "told" }, ...drawSaid(part.said, send))];
   });
 }
 
@@ -84,8 +87,9 @@ export class LineView implements ItemView {
         const said = words.paused(item, words.profileName(names, profile), now);
         const signIn = el("button", { class: "button", onclick: () => send({ call: "signIn" }) }, "Sign in");
         const stop = el("button", { class: "link", onclick: () => send({ call: "dontResume" }) }, "Don't resume");
-        const act = item.over ? null : item.signIn ? signIn : item.auto ? stop : null;
-        return ["paused", said, ...(act ? [" ", act] : [])];
+        const usage = el("button", { class: "link", title: CHATGPT_USAGE, onclick: () => send({ call: "openLink", url: CHATGPT_USAGE }) }, "See your usage");
+        const acts = item.over ? [] : item.signIn ? [signIn] : [...(item.tries ? [usage] : []), ...(item.auto ? [stop] : [])];
+        return ["paused", said, ...acts.flatMap((act, i) => [i ? " · " : " ", act])];
       }
       case "pr": {
         const said = drawNumbered(item.note || words.pullRequest(item.pr), item.pr, send);

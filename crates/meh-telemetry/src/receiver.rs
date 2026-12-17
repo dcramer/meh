@@ -93,6 +93,13 @@ impl Receiver {
         }
     }
 
+    pub(crate) fn own(address: &str) -> Option<Self> {
+        Some(Self {
+            dsn: address.parse().ok()?,
+            full: true,
+        })
+    }
+
     pub fn is_here(&self) -> bool {
         is_here(&self.dsn)
     }

@@ -30,7 +30,6 @@ anyhow.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
 toml.workspace = true
-jiff.workspace = true
 portable-pty.workspace = true
 reqwest.workspace = true
 sha2.workspace = true

@@ -16,7 +16,6 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     io::{BufRead, BufReader, Read, Write},
-    net::TcpListener,
     os::unix::fs::{PermissionsExt, symlink},
     path::PathBuf,
     process::{Child, Command, Stdio},
@@ -59,8 +58,7 @@ struct Place {
 impl Place {
     fn new() -> Self {
         let folder = std::env::temp_dir().join(format!("meh-cli-{:x}", rand::random::<u32>()));
-        let port = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = port.local_addr().unwrap().port();
+        let (_, port) = crate::free_port();
         let place = Self {
             folder,
             port,
@@ -132,8 +130,12 @@ impl Place {
     }
 
     fn start(&mut self) {
+        self.start_with(&[]);
+    }
+
+    fn start_with(&mut self, more: &[(&str, &str)]) {
         let log = std::fs::File::create(self.folder.join("mehd.log")).unwrap();
-        let mut command = self.command("mehd", &[]);
+        let mut command = self.command("mehd", more);
         self.running = Some(command.stdout(Stdio::null()).stderr(log).spawn().unwrap());
     }
 
@@ -308,6 +310,10 @@ impl Place {
 impl Drop for Place {
     fn drop(&mut self) {
         self.stop();
+        if std::thread::panicking() {
+            let home = self.folder.join("home/.meh");
+            crate::say_what_happened(&home, &self.folder.join("mehd.log"));
+        }
         let _ = std::fs::remove_dir_all(&self.folder);
     }
 }
@@ -326,6 +332,34 @@ fn meh_alone_never_starts_or_makes_anything() {
         "error: this device isn't set up\n  Try: meh setup gateway, or meh setup join <address>\n"
     );
     assert!(!place.folder.join("home/.meh").exists());
+}
+
+#[tokio::test]
+async fn a_throwaway_mehd_has_a_pretend_name_and_only_this_computer_reaches_it() {
+    for (more, name) in [
+        (vec![("MEH_PRETEND", "atlas")], "atlas"),
+        (
+            vec![("MEH_PRETEND", "desk"), ("WSL_DISTRO_NAME", "Ubuntu")],
+            "Ubuntu on desk",
+        ),
+    ] {
+        let mut place = Place::new();
+        place.start_with(&more);
+        let file = place.folder.join("home/.meh/meh.json");
+        place.until("meh status", |_| file.exists()).await;
+        place.stop();
+        let mut settings: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(settings["name"], name);
+
+        settings["role"] = json!({"role": "gateway", "listen": [], "port": place.port});
+        std::fs::write(&file, settings.to_string()).unwrap();
+        place.start_with(&more);
+        let said = place
+            .until("meh status", |said| said.out.contains("Listening"))
+            .await;
+        let only = format!("Listening on 127.0.0.1:{}.", place.port);
+        assert!(said.out.lines().any(|line| line == only), "{}", said.out);
+    }
 }
 
 #[test]

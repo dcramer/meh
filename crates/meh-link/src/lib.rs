@@ -6,6 +6,7 @@ pub mod listen;
 pub mod notice;
 pub mod pairing;
 pub mod place;
+pub mod pretend;
 pub mod recent;
 pub mod release;
 pub mod shared;

@@ -467,11 +467,7 @@ impl Launcher for Agents {
         let Ok((harness, sign_in)) = self.profile(profile) else {
             return "Sign in again".to_owned();
         };
-        let agent = match harness {
-            Harness::ClaudeCode => "Claude",
-            Harness::Codex => "Codex",
-            Harness::Antigravity => "Antigravity",
-        };
+        let agent = harness.short_name();
         match sign_in {
             SignIn { cloud: Some(_), .. } => {
                 format!("Sign in to Google Cloud on {device} again")

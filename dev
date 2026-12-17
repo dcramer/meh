@@ -17,6 +17,8 @@ usage() {
 ./dev clean             delete outdated builds, or --check how much that is. What --staged built stays,
                         unless under 30 GB is free
 ./dev look              use a throwaway copy on a hidden display, with pretend agents
+./dev trace             what builds of this folder did lately. With words or an ID it shows those from start
+                        to finish, with their logs. ./dev trace --help says more
 ./dev package [app]     make what people download, in target/packages
 ./dev send atlas        build mehd, put it on that device through SSH and start it. A worker stays one.
                         Anything else becomes your gateway, and you get a link to paste into the app
@@ -38,6 +40,7 @@ command=${1:-}
 case "$command" in
   setup) exec scripts/bootstrap.sh "$@" ;;
   send) exec scripts/send.sh "$@" ;;
+  trace) exec node scripts/traces.mjs "$@" ;;
   look)
     [ "$(uname -s)" = Linux ] || fail 'this needs Linux, or WSL'
     if [ "${1:-}" = start ]; then
@@ -46,6 +49,7 @@ case "$command" in
         *' --asks '*) export MEH_SENTRY_DSN=https://meh@127.0.0.1:9/1 ;;
         *) unset MEH_SENTRY_DSN ;;
       esac
+      node scripts/traces.mjs --receive
       cargo build --locked -p mehd -p meh-app
       built=${CARGO_TARGET_DIR:-target}/debug
       shift
@@ -111,6 +115,7 @@ fi
 if [ "$command" = test ]; then
   [ -d web/conversation/node_modules ] || fail 'run ./dev setup first'
   [ "$system" = mac ] || pkg-config --exists webkit2gtk-4.1 || fail "the app's tests need ./dev setup first"
+  node scripts/traces.mjs --receive
   exec node scripts/checks.mjs ${changes:+--changes "$changes"}
 fi
 
@@ -158,6 +163,8 @@ if [ "$command" = run ]; then
   scripts/symbols.sh "$built" "target/carried/$name"
   export MEH_CARRIES="$PWD/target/carried/$name" MEH_CARRIES_VERSION="$number"
 fi
+
+[ "$command" != run ] || [ -n "$release" ] || node scripts/traces.mjs --receive
 
 if [ "$app" = windows ]; then
   only=''

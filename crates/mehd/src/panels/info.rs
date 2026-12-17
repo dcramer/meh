@@ -1,5 +1,6 @@
-use super::{Context, Panel, say};
+use super::{Context, Panel};
 use crate::adapter::Reply;
+use crate::words::say;
 use meh_proto::ui::{Button, Shown, View};
 use serde_json::{Value, json};
 
@@ -57,7 +58,7 @@ impl Panel for Info {
                 ("Folder".to_owned(), folder),
                 ("Sandbox".to_owned(), sandbox),
             ];
-            let using = tokio::task::spawn_blocking(move || crate::processes::memory(thread));
+            let using = meh_telemetry::blocking(move || crate::processes::memory(thread));
             let using = using.await.map_err(say)?;
             if using > 0 {
                 rows.push(("Memory".to_owned(), format!("{} MB", using / 1_000_000)));

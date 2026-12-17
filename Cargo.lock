@@ -5240,9 +5240,9 @@ name = "meh-client"
 version = "0.1.0"
 dependencies = [
  "axum",
- "jiff 1.1.1",
  "meh-link",
  "meh-proto",
+ "meh-telemetry",
  "mehd",
  "rand 0.10.5",
  "serde",
@@ -5284,6 +5284,7 @@ dependencies = [
 name = "meh-proto"
 version = "0.1.0"
 dependencies = [
+ "jiff 1.1.1",
  "rand 0.10.5",
  "serde",
  "serde_json",
@@ -5320,7 +5321,6 @@ dependencies = [
  "clap",
  "clap_complete",
  "futures-core",
- "jiff 1.1.1",
  "meh-link",
  "meh-proto",
  "meh-telemetry",

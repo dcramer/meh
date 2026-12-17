@@ -2,7 +2,7 @@ import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { createConnection, createServer } from 'node:net';
-import { tmpdir, userInfo } from 'node:os';
+import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { png } from './png.mjs';
@@ -42,7 +42,6 @@ const socket = join(base, 'look.sock');
 const home = join(base, 'home');
 const names = join(base, 'names.json');
 const opened = join(base, 'opened');
-const kernel = join(base, 'kernel');
 
 const fail = (words) => {
   console.error(words);
@@ -62,6 +61,11 @@ function put(file, content, mode) {
   fs.writeFileSync(file, content, { mode });
 }
 
+const PRETEND_SSH = `#!/bin/sh
+echo "ssh: Could not resolve hostname: this copy of meh has no network" >&2
+exit 255
+`;
+
 const PRETEND_WSL = (systems) => `#!/bin/sh
 all='${systems.join(' ')}'
 running="${base}/wsl/running"
@@ -79,16 +83,12 @@ case "$1 $2" in
     home="${base}/wsl/$name"
     [ "$name" != '${systems[0]}' ] || home="${home}"
     mkdir -p "$home" "$home/.run"
-    exec unshare --map-root-user --mount sh -c 'mount --bind "${kernel}-wsl" /proc/sys/kernel/osrelease && exec "$@"' - \\
-      unshare --map-user 1000 --map-group 1000 env -u MEH_APP_HOME -u MEH_PRETEND_WSL HOME="$home" \\
-      MEH_HOME="$home/.meh" XDG_RUNTIME_DIR="$home/.run" WSL_DISTRO_NAME="$name" SHELL=/bin/sh "$@" ;;
+    exec env -u MEH_APP_HOME -u MEH_PRETEND_WSL HOME="$home" MEH_HOME="$home/.meh" \\
+      XDG_RUNTIME_DIR="$home/.run" WSL_DISTRO_NAME="$name" "$@" ;;
 esac
 `;
 
 function furnish({ agents, look, wsl, size: [width, height] }) {
-  const { username } = userInfo();
-  put(join(base, 'passwd'), `root:x:0:0::/root:/bin/sh\n${username}:x:1000:1000::${home}:/bin/sh\n`);
-  put(`${kernel}-wsl`, '6.6.0-microsoft-standard-WSL2\n');
   if (wsl) {
     put(join(base, 'wsl/running'), `${wsl[0]}\n`);
     put(join(base, 'bin/wsl.exe'), PRETEND_WSL(wsl), 0o755);
@@ -110,6 +110,7 @@ function furnish({ agents, look, wsl, size: [width, height] }) {
   if (agents.includes('antigravity')) put(join(home, '.gemini/antigravity-cli/antigravity-oauth-token'), 'pretend');
   put(join(base, 'bin/xdg-open'), `#!/bin/sh\necho "$1" >> "${opened}"\n`, 0o755);
   put(join(base, 'bin/systemctl'), '#!/bin/sh\nexit 1\n', 0o755);
+  put(join(base, 'bin/ssh'), PRETEND_SSH, 0o755);
   put(join(base, 'bin/tickets'), `#!/bin/sh\nexec ${node} "${join(here, 'tickets.mjs')}" "$@"\n`, 0o755);
   put(join(home, '.claude.json'), JSON.stringify({ mcpServers: { tickets: { command: 'tickets', env: { TICKETS_KEY: 'pretend' } } } }));
   put(join(home, '.meh/app/app.json'), JSON.stringify({ look, window: { bounds: [-2, 0, width, height] } }));
@@ -128,11 +129,19 @@ function furnish({ agents, look, wsl, size: [width, height] }) {
   fs.mkdirSync(join(base, 'run'), { mode: 0o700 });
 }
 
+const nowhere = 'http://127.0.0.1:9';
+const around = process.env.PATH.split(delimiter).filter((folder) => !folder.startsWith('/mnt/'));
+
 const environment = (display) => ({
-  PATH: [join(base, 'bin'), dirname(process.execPath), process.env.PATH].join(delimiter),
+  PATH: [join(base, 'bin'), dirname(process.execPath), ...around].join(delimiter),
   ...(process.env.TZ && { TZ: process.env.TZ }),
   HOME: home,
+  SHELL: '/bin/sh',
   LANG: 'C.UTF-8',
+  ...Object.fromEntries(['http_proxy', 'https_proxy', 'all_proxy'].flatMap((name) => [[name, nowhere], [name.toUpperCase(), nowhere]])),
+  no_proxy: 'localhost,127.0.0.1,::1',
+  NO_PROXY: 'localhost,127.0.0.1,::1',
+  DBUS_SESSION_BUS_ADDRESS: 'disabled:',
   XDG_RUNTIME_DIR: join(base, 'run'),
   MEH_HOME: join(home, '.meh'),
   MEH_APP_HOME: join(home, '.meh/app'),
@@ -150,26 +159,12 @@ const KEYS = {
 };
 
 async function inside({ app, mehd, size, wsl }) {
-  spawnSync('ip', ['link', 'set', 'lo', 'up']);
-  const host = wsl ? 'desk' : 'atlas';
-  spawnSync('hostname', [host]);
-  fs.writeFileSync(join(base, 'hostname'), `${host}\n`);
-  fs.writeFileSync(kernel, '6.6.0-generic\n');
-  spawnSync('mount', ['--bind', join(base, 'passwd'), '/etc/passwd']);
-  spawnSync('mount', ['--bind', kernel, '/proc/sys/kernel/osrelease']);
-  spawnSync('mount', ['--bind', join(base, 'hostname'), '/etc/hostname']);
-  if (fs.existsSync('/tmp/.X11-unix')) spawnSync('mount', ['-t', 'tmpfs', 'none', '/tmp/.X11-unix']);
-  if (fs.existsSync('/run/WSL')) {
-    const { status, stderr } = spawnSync('mount', ['-t', 'tmpfs', 'none', '/run/WSL'], { encoding: 'utf8' });
-    if (status !== 0) fail(`couldn't cut it off from Windows: ${stderr}`);
-  }
-  const display = ':97';
   const [width, height] = size;
   const log = (name) => fs.openSync(join(base, `${name}.log`), 'a');
-  const screen = [display, '-nolock', '-screen', '0', `${width}x${height}x24`, '-fbdir', base, '-nolisten', 'tcp', '-displayfd', '3'];
+  const screen = ['-screen', '0', `${width}x${height}x24`, '-fbdir', base, '-nolisten', 'tcp', '-displayfd', '3'];
   const xvfb = spawn('Xvfb', screen, { stdio: ['ignore', log('display'), log('display'), 'pipe'] });
-  await new Promise((done) => {
-    xvfb.stdio[3].once('data', done);
+  const display = await new Promise((done) => {
+    xvfb.stdio[3].setEncoding('utf8').once('data', (number) => done(`:${number.trim()}`));
     xvfb.once('exit', () => fail(`the display didn't start:\n${read(join(base, 'display.log'))}`));
     xvfb.once('error', (error) => fail(`the display didn't start: ${error.message}`));
   });
@@ -181,9 +176,8 @@ async function inside({ app, mehd, size, wsl }) {
     if (!fs.existsSync(carries)) fs.symlinkSync(mehd, carries);
     const own = { MEH_CARRIES: carries, MEH_CARRIES_VERSION: execFileSync(mehd, ['--version'], { encoding: 'utf8' }).trim().split(' ').pop() };
     const { MEH_CARRIES, MEH_CARRIES_VERSION } = process.env;
-    const env = { ...environment(display), MEHD: mehd, ...own, ...(wsl && { MEH_PRETEND_WSL: '1' }), ...(MEH_CARRIES && { MEH_CARRIES, MEH_CARRIES_VERSION }) };
-    const user = ['--map-user', '1000', '--map-group', '1000', app];
-    running = spawn('unshare', user, { cwd: home, env, stdio: ['ignore', log('app'), log('app')] });
+    const env = { ...environment(display), MEH_PRETEND: wsl ? 'desk' : 'atlas', MEHD: mehd, ...own, ...(wsl && { MEH_PRETEND_WSL: '1' }), ...(MEH_CARRIES && { MEH_CARRIES, MEH_CARRIES_VERSION }) };
+    running = spawn(app, { cwd: home, env, stdio: ['ignore', log('app'), log('app')] });
   };
   open();
 
@@ -311,8 +305,7 @@ async function inside({ app, mehd, size, wsl }) {
   }
 
   createServer({ allowHalfOpen: true }, async (client) => {
-    const { stop, steps } = JSON.parse(await heard(client));
-    if (stop) process.exit(0);
+    const { steps } = JSON.parse(await heard(client));
     client.end(await run(steps));
   }).listen(socket);
 }
@@ -363,8 +356,27 @@ async function tell(steps) {
   if (/^! /m.test(said)) process.exit(1);
 }
 
+export function carrying(mark) {
+  const others = fs.readdirSync('/proc').map(Number).filter((id) => id && id !== process.pid);
+  return others.filter((id) => {
+    try {
+      return fs.readFileSync(`/proc/${id}/environ`, 'utf8').split('\0').includes(mark);
+    } catch {
+      return false;
+    }
+  });
+}
+
 async function stop() {
-  await ask({ stop: true });
+  const left = () => carrying(`MEH_LOOK=${names}`);
+  for (const [signal, ms] of [['SIGTERM', 10_000], ['SIGKILL', 2000]]) {
+    for (const id of left()) {
+      try {
+        process.kill(id, signal);
+      } catch {}
+    }
+    for (const end = Date.now() + ms; left().length && Date.now() < end; ) await sleep(50);
+  }
   fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 
@@ -393,19 +405,16 @@ async function start([app, mehd, ...options]) {
   furnish(wanted);
   const log = fs.openSync(join(base, 'look.log'), 'a');
   const what = JSON.stringify({ app: resolve(app), mehd: resolve(mehd), size: wanted.size, wsl: wanted.wsl });
-  const apart = ['--map-root-user', '--mount', '--net', '--pid', '--fork', '--mount-proc', '--uts', '--kill-child'];
-  const child = spawn('unshare', [...apart, process.execPath, import.meta.filename, 'inside', what], {
+  const child = spawn(process.execPath, [import.meta.filename, 'inside', what], {
     detached: true,
+    env: { ...process.env, MEH_LOOK: names },
     stdio: ['ignore', log, log],
   });
   child.unref();
   const gone = new Promise((done) => ['exit', 'error'].forEach((event) => child.once(event, done)));
   for (const end = Date.now() + 15_000; !fs.existsSync(socket); await Promise.race([sleep(100), gone])) {
     if (child.exitCode === null && child.pid && Date.now() < end) continue;
-    const said = read(join(base, 'look.log')).trim();
-    if (!/unshare/.test(said)) fail(said || "it didn't start");
-    fail(`${said}\nThis system doesn't let programs have a network of their own. On Ubuntu 24.04 and later:
-sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`);
+    fail(read(join(base, 'look.log')).trim() || "it didn't start");
   }
   const steps = setup.map((step) => (wanted.wsl && step === 'click:This device' ? `click:${wanted.wsl[0]}, in WSL` : step));
   await tell(ready ? steps : []);

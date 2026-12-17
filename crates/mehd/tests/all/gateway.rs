@@ -22,8 +22,9 @@ use mehd::{
         Agent, Capabilities, Cloud, Inspected, Launch, Launcher, Output, Reply, Running, SignIn,
     },
     config::{Config, Role},
-    desk::{Desk, Home},
+    desk::Desk,
     gateway::{Gateway, http},
+    home::Home,
     install, link,
     problem::Exit,
     store::Store,
@@ -33,6 +34,7 @@ use mehd::{
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
+    panic::Location,
     path::PathBuf,
     process::Command,
     sync::{Arc, Mutex},
@@ -313,14 +315,22 @@ impl Drop for Net {
     }
 }
 
-async fn soon<T>(what: impl Future<Output = T>) -> T {
-    timeout(Duration::from_secs(10), what)
-        .await
-        .expect("took too long")
+#[track_caller]
+fn soon<T>(what: impl Future<Output = T>) -> impl Future<Output = T> {
+    let asked_at = Location::caller();
+    async move {
+        let ended = timeout(Duration::from_secs(10), what).await;
+        ended.unwrap_or_else(|_| panic!("what {asked_at} waits for took too long"))
+    }
 }
 
-async fn until(news: &mut Stream<News>, index: &mut Index, wanted: impl Fn(&Index) -> bool) {
-    soon(async {
+#[track_caller]
+fn until(
+    news: &mut Stream<News>,
+    index: &mut Index,
+    wanted: impl Fn(&Index) -> bool,
+) -> impl Future<Output = ()> {
+    soon(async move {
         while !wanted(index) {
             match news.next().await.unwrap() {
                 News::All { index: all } => *index = *all,
@@ -334,7 +344,6 @@ async fn until(news: &mut Stream<News>, index: &mut Index, wanted: impl Fn(&Inde
             }
         }
     })
-    .await;
 }
 
 async fn turn(events: &mut Stream<ThreadNews>, seen: &mut Vec<u64>) -> String {

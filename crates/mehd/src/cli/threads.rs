@@ -102,6 +102,9 @@ pub fn state(summary: &Summary, now: u64) -> String {
         Mark::Running => "running".to_owned(),
         Mark::Failed => "failed".to_owned(),
         Mark::Paused => match summary.paused_until_ms {
+            Some(ms) if summary.auto_resume && summary.tries_again => {
+                format!("out of usage, tries again at {}", until(ms))
+            }
             Some(ms) if summary.auto_resume => format!("out of usage until {}", until(ms)),
             _ => "out of usage".to_owned(),
         },

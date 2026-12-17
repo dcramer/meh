@@ -1,7 +1,8 @@
 use crate::{
-    desk::{Desk, log_error, say},
-    now_ms,
+    desk::Desk,
+    log_error, now_ms,
     tools::{NO_THREAD, find, state, work},
+    words::say,
     worker::{Over, Update, WorkerError},
 };
 use meh_link::api::Listed;

@@ -97,7 +97,7 @@ class TrayRow {
     } }, "Remove");
     this.#from = el("p", { class: "from", hidden: message.from === "you" }, "From another thread");
     this.actions = el("div", { class: "tray-actions" }, this.#edit, this.#remove);
-    this.#line = el("div", { class: "tray-line" }, el("div", {}, this.#from, el("p", { class: "tray-said" }, this.#words, this.#with)), this.actions);
+    this.#line = el("div", { class: "tray-line" }, this.#from, el("div", { class: "tray-words" }, el("p", { class: "tray-said" }, this.#words, this.#with)), this.actions);
     this.el = el("li", {}, this.#line);
   }
 

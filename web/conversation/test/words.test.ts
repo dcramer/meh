@@ -58,14 +58,23 @@ test("failures are said in words", () => {
 
 test("a command's exit code is said as it is", () => {
   const missing = (id: string) => step(id, "run", "ls x", { status: "failed", ...result("Exit code 2\nls: x: No such file") });
-  assert.equal(sentence(missing("1")), "Ran `ls x`. It ended with exit code 2.");
-  assert.equal(sentence(step("1", "read", "a"), missing("2")), "Read `a`, ran `ls x`. 1 command ended with exit code 2.");
+  assert.equal(sentence(missing("1")), "Ran `ls x`. It ended with exit code\u00a02.");
+  assert.equal(sentence(step("1", "read", "a"), missing("2")), "Read `a`, ran `ls x`. 1 command ended with exit code\u00a02.");
   assert.equal(sentence(missing("1"), missing("2"), step("3", "run", "b", { status: "failed" })), "Ran 3 commands. 2 commands ended with an exit code. 1 step failed.");
 });
 
 test("a long or many-line command is cut to fit the sentence", () => {
   assert.equal(sentence(step("1", "run", "cat <<E\nhello\nE")), "Ran `cat <<E…`");
   assert.ok(sentence(step("1", "run", "x".repeat(500))).length < 100);
+  assert.equal(sentence(step("1", "run", "cat <<E\nhello\nE", { status: "failed" })), "Ran `cat <<E…` It failed.");
+  assert.equal(line("run", "cat <<E\nhello\nE", { status: "failed" }), "Ran `cat <<E…` It failed.");
+});
+
+test("only what changed is counted", () => {
+  const edited = (added: number, removed: number) => sentence(step("1", "edit", "a", { files: [{ path: "a", added, removed }] }));
+  assert.equal(edited(9, 0), "Edited `a` +9");
+  assert.equal(edited(0, 3), "Edited `a` −3");
+  assert.equal(edited(0, 0), "Edited `a`");
 });
 
 test("other tools are named for people, and a description isn't shown as code", () => {
@@ -184,7 +193,10 @@ test("an answered question folds to what was chosen, where and when", () => {
 test("a pause says whose limit, and whether it picks up by itself", () => {
   const pause = { window: "5-hour", until: at(14, 30), auto: true, resumed: null, over: false, at: at(13, 38) };
   assert.equal(paused(pause, "Work Claude", today), "Work Claude hit its 5-hour limit, so the thread paused at 13:38. It picks up by itself at 14:30.");
-  assert.equal(paused({ ...pause, auto: false }, "Work Claude", today), "Work Claude hit its 5-hour limit, so the thread paused at 13:38. It won't pick up by itself.");
+  const tries = { ...pause, window: "", tries: true };
+  assert.equal(paused(tries, "Codex", today), "Codex hit its limit, so the thread paused at 13:38. OpenAI doesn't say when it resets, so meh tries again at 14:30, or when you send something.");
+  assert.equal(paused({ ...tries, auto: false }, "Codex", today), "Codex hit its limit, so the thread paused at 13:38. It won't pick up until you send something.");
+  assert.equal(paused({ ...pause, auto: false }, "Work Claude", today), "Work Claude hit its 5-hour limit, so the thread paused at 13:38. It won't pick up until you send something.");
 });
 
 test("a dead sign-in says what to do, and later that it's over", () => {
@@ -209,6 +221,7 @@ test("the line under the title follows meh-proto's order of states", () => {
   assert.equal(stateLine({ ...base, running: true }, times, now), "Running for 14 minutes.");
   assert.equal(stateLine({ ...base, running: true, question: "q", waiting_since_ms: at(13, 54) }, times, now), "Waiting for you since 13:54.");
   assert.equal(stateLine({ ...base, paused_until_ms: at(14, 30) }, times, now), "Paused until 14:30.");
+  assert.equal(stateLine({ ...base, paused_until_ms: at(14, 30), tries_again: true }, times, now), "Paused. It tries again at 14:30.");
   assert.equal(stateLine({ ...base, sign_in: "Sign in to Claude again", waiting_since_ms: at(13, 54) }, times, now), "Waiting for you to sign in.");
   assert.equal(stateLine({ ...base, failed: true }, times, now), "The last turn failed. Started at 13:46.");
   const tests = { id: "b1", subject: "Run the tests" };

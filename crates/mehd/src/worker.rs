@@ -65,6 +65,12 @@ pub enum WorkerError {
     Io(#[from] std::io::Error),
 }
 
+impl From<tokio::task::JoinError> for WorkerError {
+    fn from(_: tokio::task::JoinError) -> Self {
+        Self::Gone
+    }
+}
+
 type Result<T> = std::result::Result<T, WorkerError>;
 
 const MOST_WAKES: u32 = 3;
@@ -487,7 +493,8 @@ impl Worker {
         let titled = title.is_some();
         let title = title.unwrap_or_else(|| gist::title(&new.content));
         let (repo, root, from, name) = (new.repo.clone(), new.root, new.from, title.clone());
-        let tree = blocking(move || worktree::create(&repo, &root, &name, &from)).await??;
+        let tree =
+            meh_telemetry::blocking(move || worktree::create(&repo, &root, &name, &from)).await??;
 
         let (profile, choice, parent) = (new.profile, new.choice, new.parent);
         let kind = EventKind::Created {
@@ -775,7 +782,7 @@ impl Actor {
                     self.deliver().await;
                 }
                 output = next_output(&mut self.agent) => self.output(output).await,
-                () = sleep(resume), if resume.is_some() => self.resume("Your usage limit has reset.").await,
+                () = sleep(resume), if resume.is_some() => self.resume(self.why_now()).await,
                 () = tokio::time::sleep(WRITE_AGAIN), if is_behind => {
                     if self.write_rest().is_ok() {
                         self.deliver().await;
@@ -912,9 +919,10 @@ impl Actor {
                     return Err(WorkerError::Empty);
                 }
                 self.traced.asked_by(traceparent);
-                if device.is_some() && self.summary.sign_in.is_some() {
+                let needs_sign_in = self.summary.sign_in.is_some();
+                if device.is_some() && (needs_sign_in || self.summary.goes_on_when_told()) {
                     self.log(EventKind::Resumed)?;
-                    self.tries_again = true;
+                    self.tries_again |= needs_sign_in;
                 }
                 let id = MessageId::made_at(now_ms());
                 let queued = self.summary.running
@@ -1066,6 +1074,7 @@ impl Actor {
                     window,
                     until_ms,
                     auto_resume: false,
+                    tries_again: self.summary.tries_again,
                 })?;
             }
             Command::SignedIn => {
@@ -1148,10 +1157,10 @@ impl Actor {
     async fn delete(&mut self) -> Result<()> {
         self.stop(TurnEnd::Interrupted).await;
         let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
-        blocking(move || worktree::discard(&repo, &tree)).await??;
+        meh_telemetry::blocking(move || worktree::discard(&repo, &tree)).await??;
         if let Some(session) = self.local.session.clone() {
             let (launcher, profile) = (self.shared.launcher.clone(), self.summary.profile);
-            blocking(move || launcher.forget(profile, &session)).await?;
+            meh_telemetry::blocking(move || launcher.forget(profile, &session)).await?;
         }
         self.shared.store.with(|store| store.delete(self.thread))?;
         let _ = self.shared.updates.send(Update::Gone {
@@ -1163,7 +1172,7 @@ impl Actor {
     async fn forget_folder(&mut self) -> Result<()> {
         if self.local.removed && !self.local.forgotten {
             let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
-            blocking(move || worktree::forget(&repo, &tree)).await??;
+            meh_telemetry::blocking(move || worktree::forget(&repo, &tree)).await??;
             self.local.forgotten = true;
             self.save();
         }
@@ -1214,7 +1223,7 @@ impl Actor {
             return Ok(Some(Cleanup::Kept));
         }
         let (tree, merged) = (self.local.worktree.clone(), self.is_merged());
-        let unsaved = blocking(move || worktree::unsaved(&tree)).await??;
+        let unsaved = meh_telemetry::blocking(move || worktree::unsaved(&tree)).await??;
         Ok((!nothing_lost(&unsaved, merged)).then_some(Cleanup::Kept))
     }
 
@@ -1258,7 +1267,7 @@ impl Actor {
     async fn remove_folder(&mut self, merged_at: Option<String>) -> Result<Cleanup> {
         let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
         let merged = self.is_merged();
-        blocking(move || {
+        meh_telemetry::blocking(move || {
             if !nothing_lost(&worktree::unsaved(&tree)?, merged) {
                 return Ok::<_, worktree::GitError>(Cleanup::Kept);
             }
@@ -1283,7 +1292,7 @@ impl Actor {
     async fn unpack(&mut self) -> Result<()> {
         if self.local.removed {
             let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
-            blocking(move || worktree::restore(&repo, &tree)).await??;
+            meh_telemetry::blocking(move || worktree::restore(&repo, &tree)).await??;
             (self.local.removed, self.local.forgotten) = (false, false);
             self.local.setup = self.local.made_with.clone();
             self.save();
@@ -1306,7 +1315,7 @@ impl Actor {
         let (thread, port) = (self.thread, self.local.port);
         self.setup = Some(Box::pin(async move {
             let (folder, files) = (tree.path.clone(), setup.copy);
-            blocking(move || worktree::copy(&repo, &tree, &files))
+            meh_telemetry::blocking(move || worktree::copy(&repo, &tree, &files))
                 .await
                 .map_err(|e| e.to_string())?
                 .map_err(|e| format!("couldn't copy the project's files: {e}"))?;
@@ -1763,6 +1772,13 @@ impl Actor {
         Some(Duration::from_millis(until.saturating_sub(now_ms())))
     }
 
+    fn why_now(&self) -> &'static str {
+        if self.summary.tries_again {
+            return "Your usage limit may have reset.";
+        }
+        "Your usage limit has reset."
+    }
+
     fn signed_out(&mut self) {
         let profile = self.summary.profile;
         let name = self.shared.name.lock().unwrap().clone();
@@ -1854,13 +1870,6 @@ async fn turn_came(waiting: &mut Option<WaitingForSlot>) -> Option<OwnedSemaphor
         Some(waiting) => waiting.await,
         None => std::future::pending().await,
     }
-}
-
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T> {
-    let span = tracing::Span::current();
-    tokio::task::spawn_blocking(move || span.in_scope(work))
-        .await
-        .map_err(|_| WorkerError::Gone)
 }
 
 fn setup_step(script: &str, status: StepStatus, error: Option<String>) -> EventKind {
@@ -2501,6 +2510,7 @@ mod tests {
                 window: "5-hour".into(),
                 until_ms: now_ms() + 100,
                 auto_resume: true,
+                tries_again: false,
             });
             bench.fake.say(finished(TurnEnd::Interrupted));
             bench.started().await;
@@ -2779,6 +2789,7 @@ mod tests {
             window,
             until_ms,
             auto_resume: true,
+            tries_again: false,
         });
         bench.fake.say(finished(TurnEnd::Interrupted));
         let paused = bench
@@ -2789,6 +2800,41 @@ mod tests {
         bench.started().await;
         assert!(now_ms() >= until_ms);
         assert_eq!(bench.fake.heard(), ["send one", "send two"]);
+    }
+
+    fn runs_out(bench: &Bench, until_ms: u64) {
+        bench.fake.say(EventKind::Paused {
+            window: String::new(),
+            until_ms,
+            auto_resume: true,
+            tries_again: true,
+        });
+        bench.fake.say(finished(TurnEnd::Interrupted));
+    }
+
+    #[tokio::test]
+    async fn a_limit_that_doesnt_say_when_it_resets_is_tried_until_it_works() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        for _ in 0..3 {
+            runs_out(&bench, now_ms() + 50);
+            bench.started().await;
+            let heard = bench.fake.heard().pop().unwrap();
+            assert!(heard.contains("may have reset. Carry on"), "{heard}");
+        }
+        assert_eq!(bench.fake.heard().len(), 4);
+
+        runs_out(&bench, now_ms() + 3_600_000);
+        bench
+            .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+            .await;
+        bench.tell(thread, "news").await;
+        assert_eq!(bench.fake.heard().len(), 4, "only a person hurries it");
+        bench.say_as_a_person(thread, "try now").await;
+        bench.started().await;
+        assert_eq!(bench.fake.heard()[4], "send news+try now");
+        assert_eq!(bench.finish().await.mark(), Mark::Idle);
     }
 
     fn needs_sign_in(kind: &EventKind) -> bool {
@@ -2959,6 +3005,7 @@ mod tests {
             window: "w".into(),
             until_ms,
             auto_resume: true,
+            tries_again: false,
         });
         bench.fake.say(finished(TurnEnd::Interrupted));
         bench
@@ -2968,6 +3015,12 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(400)).await;
         assert_eq!(bench.worker.summary(thread).unwrap().mark(), Mark::Paused);
         assert_eq!(bench.fake.heard(), ["send one"]);
+
+        bench.tell(thread, "news").await;
+        assert_eq!(bench.fake.heard(), ["send one"], "only a person starts it");
+        bench.say_as_a_person(thread, "go on").await;
+        bench.started().await;
+        assert_eq!(bench.fake.heard()[1], "send news+go on");
     }
 
     #[tokio::test]

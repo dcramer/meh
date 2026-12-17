@@ -11,6 +11,13 @@ const NAMES: [&str; 4] = [
     "mehd-darwin-arm64",
 ];
 
+pub const BUILT_HERE: &str = match (cfg!(target_os = "macos"), cfg!(target_arch = "aarch64")) {
+    (false, false) => NAMES[0],
+    (false, true) => NAMES[1],
+    (true, false) => NAMES[2],
+    (true, true) => NAMES[3],
+};
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Carried {
     pub path: PathBuf,

@@ -2,12 +2,13 @@ use crate::{
     adapter::{acp_session, agents::Agents},
     agent_versions::oldest,
     config::{Config, Hosted, Role},
-    desk::{Desk, Home, log_error},
+    desk::Desk,
     doctor,
     door::{Door, Owner},
     gateway::{Gateway, http},
+    home::Home,
     install::{self, Installer},
-    link, moving, moving_out, now_ms,
+    link, log_error, moving, moving_out, now_ms,
     panics::{self, keep},
     pc, ports, processes, reporting, stepping_in,
     store::Store,
@@ -97,7 +98,7 @@ impl Daemon {
 
         let updates = desk.updates().clone();
         let (looking, telling) = (updates.clone(), desk.clone());
-        tokio::task::spawn_blocking(move || {
+        meh_telemetry::blocking(move || {
             let running = looking.look_at_itself();
             telling.set_info(|info| info.build = running);
         });
@@ -281,7 +282,7 @@ impl Daemon {
     pub async fn stop(self) {
         self.desk.worker().stop().await;
         let threads = self.desk.worker().threads();
-        let _ = tokio::task::spawn_blocking(move || processes::stop_all(&threads)).await;
+        let _ = meh_telemetry::blocking(move || processes::stop_all(&threads)).await;
     }
 }
 

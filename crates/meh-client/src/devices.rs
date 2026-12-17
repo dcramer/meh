@@ -1,4 +1,8 @@
-use crate::{carried::Carried, limits::capital, words};
+use crate::{
+    carried::{BUILT_HERE, Carried},
+    limits::capital,
+    words,
+};
 use meh_link::pairing::DeviceKind;
 use meh_link::{
     api::{AgentVersion, AppInfo, Index, NewVersion, OldAgent, WorkerInfo},
@@ -11,6 +15,7 @@ pub enum Act {
     Update,
     TryAgain,
     Send,
+    SendAfterTheGateway,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -20,6 +25,7 @@ pub struct Update {
     pub is_proving: bool,
     pub is_behind: bool,
     pub went_wrong: bool,
+    pub starts_itself: bool,
 }
 
 pub fn update(
@@ -33,8 +39,17 @@ pub fn update(
         return Update::default();
     };
     let said = without_this_app(index, gateway, id, info, now);
-    let sends = to_send(index, gateway, id, carried);
-    let Some(version) = sends.and_then(|it| it.build.version()) else {
+    let now = to_send(index, gateway, id, carried).map(|it| (it, Act::Send));
+    let later = || {
+        Some((
+            after_its_gateway(index, gateway?, id, carried)?,
+            Act::SendAfterTheGateway,
+        ))
+    };
+    let Some((sends, act)) = now.or_else(later) else {
+        return said;
+    };
+    let Some(version) = sends.build.version() else {
         return said;
     };
     if said.is_proving || (coming(info) >= Some(version) && !said.went_wrong) {
@@ -47,8 +62,9 @@ pub fn update(
             true => format!("This app has a different {has}."),
             false => format!("This app has {has}."),
         },
-        act: Some(Act::Send),
+        act: Some(act),
         is_behind: true,
+        starts_itself: false,
         ..said
     }
 }
@@ -59,13 +75,136 @@ pub fn to_send<'a>(
     id: DeviceId,
     carried: &'a [Carried],
 ) -> Option<&'a Carried> {
-    let info = index.workers.get(&id).filter(|info| info.online)?;
-    let (running, own) = (info.build.as_ref()?, read(&info.release)?);
     let first = gateway.filter(|gateway| *gateway != id);
     let first = first.map(|gateway| index.workers.get(&gateway).and_then(|it| read(&it.release)));
-    carried.iter().find(|carried| {
-        let fits = carried.build.fits(running, own);
-        fits.is_ok_and(|version| first.is_none_or(|first| first >= Some(version)))
+    let mut fits = that_fit(index, id, carried);
+    fits.find(|it| first.is_none_or(|first| first >= it.build.version()))
+}
+
+fn that_fit<'a>(
+    index: &Index,
+    id: DeviceId,
+    carried: &'a [Carried],
+) -> impl Iterator<Item = &'a Carried> {
+    let info = index.workers.get(&id).filter(|info| info.online);
+    let takes = info.and_then(|info| Some((info.build.clone()?, read(&info.release)?)));
+    let fits = move |it: &&Carried| {
+        let takes = takes.as_ref();
+        takes.is_some_and(|(running, own)| it.build.fits(running, *own).is_ok())
+    };
+    carried.iter().filter(fits)
+}
+
+fn after_its_gateway<'a>(
+    index: &Index,
+    gateway: DeviceId,
+    id: DeviceId,
+    carried: &'a [Carried],
+) -> Option<&'a Carried> {
+    let first = that_fit(index, gateway, carried).next()?;
+    let mut fits = that_fit(index, id, carried);
+    fits.find(|it| gateway != id && it.build.version() <= first.build.version())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sending {
+    Now,
+    InItsTurn,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shows {
+    Ready,
+    Waiting,
+    Updating,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sign {
+    pub shows: Shows,
+    pub words: String,
+    pub act: Option<Act>,
+}
+
+pub fn sign(update: &Update, sending: Option<Sending>, name: &str) -> Option<Sign> {
+    let still = |shows, words: &str| {
+        Some(Sign {
+            shows,
+            words: words.to_owned(),
+            act: None,
+        })
+    };
+    match sending {
+        Some(Sending::Now) => return still(Shows::Updating, "Updating. This app is sending it."),
+        _ if update.is_proving => {
+            return still(Shows::Updating, "Updating. It's making sure it works.");
+        }
+        Some(Sending::InItsTurn) => {
+            return still(
+                Shows::Waiting,
+                "It goes after the gateway. Keep this app open.",
+            );
+        }
+        None => {}
+    }
+    let Some(act) = update.act else {
+        return update
+            .starts_itself
+            .then(|| still(Shows::Waiting, &update.words))?;
+    };
+    let words = match act {
+        Act::TryAgain => format!("Try again on {name}"),
+        _ if update.starts_itself => format!("{} Click to start it now.", update.words),
+        Act::SendAfterTheGateway => format!("Update {name}, after the gateway. {}", update.words),
+        _ if update.went_wrong => format!("Update {name}"),
+        _ => format!("Update {name}. {}", update.words),
+    };
+    Some(Sign {
+        shows: match update.starts_itself {
+            true => Shows::Waiting,
+            false => Shows::Ready,
+        },
+        words,
+        act: Some(act),
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stuck {
+    BuiltThere,
+    NothingToSend,
+    OtherKind,
+}
+
+impl Stuck {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::BuiltThere => "You built it on the device itself, so update it there.",
+            Self::NothingToSend => {
+                "It doesn't update by itself, and this app has no mehd to send. One opened with ./dev run does."
+            }
+            Self::OtherKind => {
+                "It doesn't update by itself, and this app has no mehd for this kind of device. One opened with ./dev run on a computer like it does."
+            }
+        }
+    }
+}
+
+pub fn stuck(index: &Index, id: DeviceId, carried: &[Carried]) -> Option<Stuck> {
+    let info = index.workers.get(&id).filter(|info| info.online)?;
+    if info.is_proving || info.update.is_some() {
+        return None;
+    }
+    if read(&info.release)?.is_local() {
+        return Some(Stuck::BuiltThere);
+    }
+    let running = info.build.as_ref().filter(|build| build.takes_any)?;
+    if carried.iter().any(|it| it.build.file == running.file) {
+        return None;
+    }
+    Some(match running.file == BUILT_HERE {
+        true => Stuck::NothingToSend,
+        false => Stuck::OtherKind,
     })
 }
 
@@ -107,6 +246,7 @@ fn without_this_app(
         is_proving: false,
         is_behind: true,
         went_wrong,
+        starts_itself: info.online && !went_wrong && (is_automatic || new.was_sent),
     }
 }
 
@@ -127,7 +267,7 @@ fn after_the_gateway(
     };
     let offered = coming(first);
     let updates_itself = !info.build.as_ref().is_some_and(|build| build.takes_any);
-    let (own, its) = (read(&info.release), read(&first.release));
+    let (own, its) = (numbered(&info.release), read(&first.release));
     let is_behind = own.is_some() && own < its.max(offered);
     let has_to_wait = first.is_proving || own >= its;
     let words = match (is_behind, info.online) {
@@ -138,6 +278,7 @@ fn after_the_gateway(
         (true, true) => String::new(),
     };
     Update {
+        starts_itself: info.online && !words.is_empty(),
         words,
         is_behind,
         ..Update::default()
@@ -146,6 +287,10 @@ fn after_the_gateway(
 
 fn read(version: &str) -> Option<Version> {
     version.parse().ok()
+}
+
+fn numbered(version: &str) -> Option<Version> {
+    read(version).filter(|version| !version.is_local())
 }
 
 fn new_version(new: &NewVersion, is_automatic: bool, now: u64) -> String {
@@ -174,12 +319,12 @@ fn new_version(new: &NewVersion, is_automatic: bool, now: u64) -> String {
 fn newest(index: &Index) -> Option<Version> {
     let workers = || index.workers.values();
     let offered = workers().filter_map(coming);
-    let running = workers().filter_map(|info| read(&info.release));
+    let running = workers().filter_map(|info| numbered(&info.release));
     offered.chain(running).max()
 }
 
 pub fn is_old_app(index: &Index, release: &str) -> bool {
-    let own = read(release);
+    let own = numbered(release);
     own.is_some() && own < newest(index)
 }
 
@@ -259,34 +404,6 @@ fn too_old(old: &OldAgent) -> String {
         [_] => format!("Yours, and too old for {what}. meh uses its own copy for that."),
         _ => format!("Yours, and too old for {what}. meh uses its own copy for those."),
     }
-}
-
-pub fn progress(index: &Index) -> Option<String> {
-    let workers = || index.workers.values();
-    let sent = workers().filter(|info| info.update.as_ref().is_some_and(|new| new.was_sent));
-    let newest =
-        newest(index).filter(|newest| sent.clone().all(|it| coming(it) != Some(*newest)))?;
-    let is_on_it = |info: &&WorkerInfo| read(&info.release) == Some(newest);
-    let newest = newest.name();
-    let proving = workers().any(|info| info.online && info.is_proving);
-    let updated = workers()
-        .filter(is_on_it)
-        .filter(|info| !info.is_proving)
-        .count();
-    let all = workers().filter(|info| read(&info.release).is_some());
-    let all = all.count();
-    match updated {
-        _ if updated == all && !proving => None,
-        0 if proving => Some(format!("Updating to {newest}")),
-        0 => Some(format!("{} is out", capital(&newest))),
-        _ => Some(format!("{updated} of {all} updated to {newest}")),
-    }
-}
-
-pub fn can_update(index: &Index) -> Vec<DeviceId> {
-    let workers = index.workers.iter();
-    let ready = workers.filter(|(_, info)| info.online && coming(info).is_some());
-    ready.map(|(id, _)| *id).collect()
 }
 
 pub fn older_than_this_app(index: &Index, carried: &[Carried]) -> Vec<DeviceId> {
@@ -539,6 +656,109 @@ mod tests {
     }
 
     #[test]
+    fn a_sign_says_what_a_click_does_or_what_its_waiting_for() {
+        let mut bench = Bench::new();
+        let (first, second) = (bench.first, bench.second);
+        let shown = |bench: &Bench, id| {
+            let sign = sign(&bench.says(id), None, "linux-01")?;
+            Some((sign.shows, sign.act, sign.words))
+        };
+        assert_eq!(shown(&bench, first), None, "nothing is new");
+
+        bench.offer(first, None, None);
+        let (shows, act, words) = shown(&bench, first).unwrap();
+        assert_eq!((shows, act), (Shows::Waiting, Some(Act::Update)));
+        assert_eq!(words, "0.4.4 is on its way. Click to start it now.");
+        let (shows, act, words) = shown(&bench, second).unwrap();
+        assert_eq!((shows, act), (Shows::Waiting, None));
+        assert_eq!(words, "Updates after linux-01");
+        bench.at(second).online = false;
+        assert_eq!(shown(&bench, second), None, "its row says it's offline");
+
+        bench.index.state.no_updates = true;
+        let (shows, act, words) = shown(&bench, first).unwrap();
+        assert_eq!((shows, act), (Shows::Ready, Some(Act::Update)));
+        assert_eq!(words, "Update linux-01. 0.4.4 is out.");
+
+        bench.offer(first, None, Some("It went back, because it crashed"));
+        let (shows, act, words) = shown(&bench, first).unwrap();
+        assert_eq!((shows, act), (Shows::Ready, Some(Act::TryAgain)));
+        assert_eq!(words, "Try again on linux-01");
+
+        bench.at(first).is_proving = true;
+        let (shows, act, _) = shown(&bench, first).unwrap();
+        assert_eq!((shows, act), (Shows::Updating, None));
+    }
+
+    #[test]
+    fn a_sign_follows_what_this_app_sends() {
+        let mut bench = Bench::new();
+        let (first, second) = (bench.first, bench.second);
+        bench.takes(first, "0.5.0-dev.141", true);
+        bench.takes(second, "0.5.0-dev.141", true);
+        let shown = |id, sending| {
+            let update = bench.says_with(id, "0.5.0-dev.142");
+            sign(&update, sending, "linux-02").unwrap()
+        };
+        let ready = shown(first, None);
+        assert_eq!(ready.words, "Update linux-02. This app has build 142.");
+        assert_eq!((ready.shows, ready.act), (Shows::Ready, Some(Act::Send)));
+        let after = shown(second, None);
+        assert_eq!(
+            after.words,
+            "Update linux-02, after the gateway. This app has build 142."
+        );
+        assert_eq!(after.shows, Shows::Ready);
+        let queued = shown(second, Some(Sending::InItsTurn));
+        assert_eq!((queued.shows, queued.act), (Shows::Waiting, None));
+        let sending = shown(first, Some(Sending::Now));
+        assert_eq!((sending.shows, sending.act), (Shows::Updating, None));
+    }
+
+    #[test]
+    fn a_device_that_cant_be_updated_from_here_says_why() {
+        let mut bench = Bench::new();
+        let first = bench.first;
+        let says = |bench: &Bench, carried: &[Carried]| stuck(&bench.index, first, carried);
+        assert_eq!(says(&bench, &[]), None, "a release gets them from us");
+        bench.takes(first, "0.5.0-dev.153", true);
+        bench.at(first).build.as_mut().unwrap().file = BUILT_HERE.into();
+        assert_eq!(says(&bench, &[]), Some(Stuck::NothingToSend));
+        let mut own = carries("0.5.0-dev.153");
+        own.build.file = BUILT_HERE.into();
+        assert_eq!(says(&bench, &[own]), None, "it has the newest there is");
+
+        bench.at(first).build.as_mut().unwrap().file = "mehd-plan9-x64".into();
+        assert_eq!(says(&bench, &[]), Some(Stuck::OtherKind));
+        bench.at(first).is_proving = true;
+        assert_eq!(says(&bench, &[]), None, "it just got one");
+        bench.at(first).is_proving = false;
+        bench.at(first).online = false;
+        assert_eq!(says(&bench, &[]), None);
+
+        *bench.at(first) = WorkerInfo {
+            online: true,
+            release: "0.5.0-dev.0".into(),
+            ..WorkerInfo::default()
+        };
+        assert_eq!(says(&bench, &[]), Some(Stuck::BuiltThere));
+    }
+
+    #[test]
+    fn a_local_build_is_never_called_older() {
+        let mut bench = Bench::new();
+        let (first, second) = (bench.first, bench.second);
+        bench.takes(first, "0.5.0-dev.153", true);
+        bench.at(second).release = "0.5.0-dev.0".into();
+        assert_eq!(bench.says(second), Update::default());
+        bench.at(second).online = false;
+        assert_eq!(bench.says(second), Update::default());
+        assert!(!is_old_app(&bench.index, "0.5.0-dev.0"));
+        bench.at(second).release = "0.6.0-dev.0".into();
+        assert!(!is_old_app(&bench.index, "0.5.0-dev.153"));
+    }
+
+    #[test]
     fn what_was_sent_waits_or_says_why_it_went_back() {
         let mut bench = Bench::new();
         let first = bench.first;
@@ -554,19 +774,12 @@ mod tests {
             bench.says_with(first, "0.5.0-dev.142").act,
             Some(Act::Update)
         );
-        assert_eq!(can_update(&bench.index), [first]);
-        assert_eq!(progress(&bench.index), None, "nobody put it out");
 
         bench.at(first).update = Some(sent(None, Some("It went back, because it crashed")));
         let says = bench.says(first);
         assert_eq!(says.words, "Build 142 crashed, so it went back.");
         assert_eq!((says.act, says.went_wrong), (None, true));
         assert_eq!(bench.says_with(first, "0.5.0-dev.143").act, Some(Act::Send));
-        assert!(can_update(&bench.index).is_empty());
-        assert_eq!(
-            progress(&bench.index).as_deref(),
-            Some("1 of 2 updated to build 141")
-        );
     }
 
     #[test]
@@ -576,7 +789,12 @@ mod tests {
         bench.takes(first, "0.5.0-dev.141", true);
         bench.takes(second, "0.5.0-dev.141", true);
         let newer = "0.5.0-dev.142";
-        assert_eq!(bench.says_with(second, newer).act, None);
+        let says = bench.says_with(second, newer);
+        assert_eq!(says.act, Some(Act::SendAfterTheGateway));
+        assert_eq!(says.words, "This app has build 142.");
+        bench.at(first).build = None;
+        let says = bench.says_with(second, newer);
+        assert_eq!(says.act, None, "its gateway would never have it");
         bench.takes(first, newer, true);
         assert_eq!(bench.says_with(second, newer).act, Some(Act::Send));
         assert_eq!(bench.says(second).words, "", "it doesn't update by itself");
@@ -751,7 +969,6 @@ mod tests {
         let bench = Bench::new();
         assert_eq!(bench.says(bench.first), Update::default());
         assert_eq!(bench.says(bench.second), Update::default());
-        assert_eq!(progress(&bench.index), None);
     }
 
     #[test]
@@ -767,8 +984,6 @@ mod tests {
         assert_eq!(says.act, Some(Act::Update));
         assert_eq!(bench.says(second).words, "Updates after linux-01");
         assert_eq!(bench.says(second).act, None);
-        assert_eq!(progress(&bench.index).as_deref(), Some("0.4.4 is out"));
-        assert_eq!(can_update(&bench.index), [first]);
 
         *bench.at(first) = WorkerInfo {
             online: true,
@@ -778,15 +993,10 @@ mod tests {
         };
         assert!(bench.says(first).is_proving);
         assert_eq!(bench.says(second).words, "Updates after linux-01");
-        assert_eq!(progress(&bench.index).as_deref(), Some("Updating to 0.4.4"));
 
         bench.at(first).is_proving = false;
         assert_eq!(bench.says(second).words, "");
         assert!(bench.says(second).is_behind);
-        assert_eq!(
-            progress(&bench.index).as_deref(),
-            Some("1 of 2 updated to 0.4.4")
-        );
         bench.at(second).online = false;
         assert_eq!(bench.says(second).words, "Updates when it's back");
     }
@@ -801,16 +1011,11 @@ mod tests {
         assert!(!bench.says(first).is_behind);
         assert!(is_old_app(&bench.index, "0.4.3"));
         assert!(!is_old_app(&bench.index, "0.5.0"));
-        assert_eq!(
-            progress(&bench.index).as_deref(),
-            Some("1 of 2 updated to build 114")
-        );
         bench.at(first).update = Some(NewVersion {
             version: "0.5.0-dev.120".into(),
             ..NewVersion::default()
         });
         assert_eq!(bench.says(first).words, "Build 120 is on its way.");
-        assert_eq!(progress(&bench.index).as_deref(), Some("Build 120 is out"));
     }
 
     #[test]

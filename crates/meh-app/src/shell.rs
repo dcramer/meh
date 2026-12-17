@@ -1,6 +1,6 @@
 use crate::{
-    Back, CloseWindow, Confirm, Dismiss, Down, Forward, Jump, NewThread, NextThread, NextWaiting,
-    OpenSettings, PreviousThread, ShowKeys, ToggleSidebar, ToggleTerminal, Up,
+    Back, CloseWindow, Confirm, Dismiss, Down, Forward, GoIn, GoOut, Jump, NewThread, NextThread,
+    NextWaiting, OpenSettings, Pick, PreviousThread, ShowKeys, ToggleSidebar, ToggleTerminal, Up,
     add_device::Added,
     composer::Composer,
     decode,
@@ -17,7 +17,7 @@ use crate::{
     settings::Fields,
     setup::{Settling, Setup},
     tips::Tips,
-    ui::{self, Holes, Spots, Weight},
+    ui::{self, Holes, Spots, Weight, heading, sentence},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -396,7 +396,12 @@ impl Shell {
         let profiles: BTreeMap<_, _> = state
             .profiles
             .iter()
-            .map(|(id, p)| (*id, json!({"agent": agent_name(p.harness), "name": p.name})))
+            .map(|(id, p)| {
+                (
+                    *id,
+                    json!({"agent": p.harness.short_name(), "name": p.name}),
+                )
+            })
             .collect();
         let models: BTreeMap<_, _> = self
             .models
@@ -1537,6 +1542,11 @@ impl Render for Shell {
             .on_action(cx.listener(|shell, _: &Dismiss, window, cx| shell.escape(window, cx)))
             .on_action(cx.listener(|shell, _: &Up, _, cx| shell.move_choice(-1, cx)))
             .on_action(cx.listener(|shell, _: &Down, _, cx| shell.move_choice(1, cx)))
+            .on_action(cx.listener(|shell, _: &GoIn, _, cx| shell.go_in(cx)))
+            .on_action(cx.listener(|shell, _: &GoOut, _, cx| shell.go_out(cx)))
+            .on_action(cx.listener(|shell, Pick(key): &Pick, window, cx| {
+                shell.pick_by_key(*key, window, cx)
+            }))
             .on_action(cx.listener(|shell, _: &Confirm, window, cx| shell.take_choice(window, cx)))
             .capture_any_mouse_down(cx.listener(|shell, _, _, cx| shell.let_go_of_page(cx)))
             .when(self.is_covered() && !is_first_run, |shell| {
@@ -1577,30 +1587,6 @@ pub fn room_for_lights(window: &Window, usual: Pixels) -> Pixels {
         px(84.)
     } else {
         usual
-    }
-}
-
-pub fn heading(text: impl Into<SharedString>) -> Div {
-    div()
-        .text_size(px(22.))
-        .line_height(relative(1.2))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(text.into())
-}
-
-pub fn sentence(why: &str) -> String {
-    let mut letters = why.trim_end_matches('.').chars();
-    let end = if why.ends_with(['?', '!']) { "" } else { "." };
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().collect::<String>() + letters.as_str() + end
-    })
-}
-
-pub fn agent_name(harness: meh_proto::profile::Harness) -> &'static str {
-    match harness {
-        meh_proto::profile::Harness::ClaudeCode => "Claude",
-        meh_proto::profile::Harness::Codex => "Codex",
-        meh_proto::profile::Harness::Antigravity => "Antigravity",
     }
 }
 

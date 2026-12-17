@@ -1,6 +1,8 @@
 use crate::{
-    desk::{Answer, Desk, blocking, log_error, say},
+    desk::{Answer, Desk},
     follow::awaits,
+    log_error,
+    words::say,
     worker::WorkerError,
     worktree,
 };
@@ -77,7 +79,10 @@ impl Desk {
 
     pub async fn commits(&self, thread: ThreadId) -> Result<Commits, String> {
         let tree = self.worker().local(thread).map_err(say)?.worktree;
-        blocking(move || worktree::pack(&tree)).await?.map_err(say)
+        meh_telemetry::blocking(move || worktree::pack(&tree))
+            .await
+            .map_err(say)?
+            .map_err(say)
     }
 
     pub async fn bring(
@@ -95,8 +100,9 @@ impl Desk {
             commits.branch.trim_start_matches("meh/")
         );
         let to = name.clone();
-        blocking(move || worktree::receive(&repo, &commits, Some(&to)))
-            .await?
+        meh_telemetry::blocking(move || worktree::receive(&repo, &commits, Some(&to)))
+            .await
+            .map_err(say)?
             .map_err(say)?;
         Ok(name)
     }

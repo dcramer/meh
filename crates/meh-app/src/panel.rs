@@ -6,9 +6,9 @@ use crate::{
     over::then,
     page::BlockRef,
     preview::Preview,
-    shell::{At, GAP, Shell, room_for_lights, sentence},
+    shell::{At, GAP, Shell, room_for_lights},
     terminal::Terminal,
-    ui::{self, Weight, mono},
+    ui::{self, Ring as _, Weight, mono, sentence},
     web::Web,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -548,21 +548,25 @@ impl Shell {
                 .child(self.render_view(&view, "v".into(), window, cx))
                 .when_some(profile, |body, (profile, words)| {
                     body.child(
-                        div()
-                            .id("all-usage")
-                            .role(Role::Link)
-                            .named(words.clone())
-                            .tab_index(0)
-                            .pt(px(18.))
-                            .text_size(px(13.))
-                            .text_color(look.quiet)
-                            .underline()
-                            .cursor_pointer()
-                            .hover(|style| style.text_color(look.text))
-                            .child(words)
-                            .on_click(cx.listener(move |shell, _, window, cx| {
-                                shell.go(At::Profile(profile), window, cx);
-                            })),
+                        div().flex().pt(px(18.)).ml(px(-4.)).child(
+                            div()
+                                .id("all-usage")
+                                .role(Role::Link)
+                                .named(words.clone())
+                                .tab_index(0)
+                                .px(px(3.))
+                                .rounded(px(6.))
+                                .ring(look.focus)
+                                .text_size(px(13.))
+                                .text_color(look.quiet)
+                                .underline()
+                                .cursor_pointer()
+                                .hover(|style| style.text_color(look.text))
+                                .child(words)
+                                .on_click(cx.listener(move |shell, _, window, cx| {
+                                    shell.go(At::Profile(profile), window, cx);
+                                })),
+                        ),
                     )
                 })
                 .into_any_element(),
@@ -916,9 +920,10 @@ impl Shell {
                 .named(row.title.clone())
                 .tab_index(0)
                 .mx(px(-8.))
-                .px(px(8.))
+                .px(px(7.))
                 .cursor_pointer()
-                .hover(|style| style.bg(look.pick))
+                .hover(|style| style.bg(look.raise_2))
+                .ring(look.focus)
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.show_tool(open.clone(), window, cx)
                 }))

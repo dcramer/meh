@@ -1,9 +1,4 @@
-use crate::{
-    desk::{Desk, log_error},
-    now_ms,
-    worker::WorkerError,
-    worktree,
-};
+use crate::{desk::Desk, log_error, now_ms, worker::WorkerError, worktree};
 use meh_link::shared::Archiving;
 use meh_proto::{
     event::{Archived, PrState},
@@ -83,7 +78,7 @@ impl Desk {
                 );
             }
             let spare = self.home().spare();
-            let kept = tokio::task::spawn_blocking(move || spare.keep()).await;
+            let kept = meh_telemetry::blocking(move || spare.keep()).await;
             if let Ok(kept) = kept {
                 log_error("couldn't keep space for when the disk is full", kept);
             }
@@ -95,7 +90,7 @@ impl Desk {
             if measured.is_none_or(|at| at.elapsed() >= MEASURE) {
                 measured = Some(Instant::now());
                 let folder = self.home().worktrees();
-                let bytes = tokio::task::spawn_blocking(move || size(&folder))
+                let bytes = meh_telemetry::blocking(move || size(&folder))
                     .await
                     .unwrap_or(0);
                 self.set_info(|info| info.disk_bytes = bytes);

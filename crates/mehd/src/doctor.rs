@@ -1,8 +1,9 @@
 use crate::{
     adapter::agents::Programs,
     config::{Config, Role},
-    desk::Home,
-    door, install, service,
+    door,
+    home::Home,
+    install, service,
 };
 use meh_link::api::WorkerInfo;
 use meh_proto::profile::Harness;
@@ -136,7 +137,7 @@ pub async fn check(home: &Home) -> Vec<Check> {
     }
     let socket = home.0.join("run/mehd.sock");
     let status =
-        tokio::task::spawn_blocking(move || door::ask(&socket, None, "status", Value::Null)).await;
+        meh_telemetry::blocking(move || door::ask(&socket, None, "status", Value::Null)).await;
     let mut info = None;
     match status {
         Ok(Ok(status)) => {

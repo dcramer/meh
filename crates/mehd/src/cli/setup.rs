@@ -6,15 +6,15 @@ use super::{
 };
 use crate::{
     config::{self, Config, JoinError, Role},
-    desk::Home,
-    door, now_ms,
+    door,
+    home::Home,
+    now_ms,
     problem::{Problem, Result},
-    secrets::write_private,
     service,
 };
 use meh_link::{
     client::{self, ClientError},
-    keys::DeviceKey,
+    keys::{DeviceKey, replace_private},
     listen,
     pairing::{Code, DeviceKind, Introduction},
 };
@@ -286,7 +286,7 @@ async fn join_as_script(address: &str, code: Option<Code>, name: &str, out: Out)
     let gateway = paired.gateway_name.clone();
     let settings_text = serde_json::to_vec_pretty(&json!({"device": device, "paired": paired}));
     let settings_text = settings_text.map_err(|error| error.to_string())?;
-    write_private(&settings, &settings_text)?;
+    replace_private(&settings, &settings_text)?;
     let name = another_name.unwrap_or_else(|| name.to_owned());
     let folder = folder.display();
     out.say(format!(
@@ -495,7 +495,7 @@ fn last_words(log: &[u8]) -> Option<String> {
 
 pub async fn owner(home: &Home, method: &'static str, params: Value) -> Result<Value> {
     let socket = home.0.join("run/mehd.sock");
-    let asked = tokio::task::spawn_blocking(move || door::ask(&socket, None, method, params));
+    let asked = meh_telemetry::blocking(move || door::ask(&socket, None, method, params));
     asked.await.map_err(|error| error.to_string())?
 }
 

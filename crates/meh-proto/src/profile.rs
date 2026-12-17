@@ -19,6 +19,13 @@ impl Harness {
         }
     }
 
+    pub fn short_name(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "Claude",
+            Self::Codex | Self::Antigravity => self.name(),
+        }
+    }
+
     pub fn provider(self) -> &'static str {
         match self {
             Self::ClaudeCode => "anthropic",

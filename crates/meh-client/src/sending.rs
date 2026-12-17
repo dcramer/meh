@@ -40,7 +40,7 @@ impl Sending {
             number: self.last,
             at_ms,
             queued: summary.running
-                || summary.paused_until_ms.is_some()
+                || (summary.paused_until_ms.is_some() && !summary.goes_on_when_told())
                 || summary.sign_in.is_some(),
             content,
             thread,

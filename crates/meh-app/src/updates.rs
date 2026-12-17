@@ -1,7 +1,7 @@
 use crate::{
     hub::{Hub, HubEvent},
-    shell::{Shell, sentence},
-    ui::{self, Weight},
+    shell::Shell,
+    ui::{self, Weight, sentence},
 };
 use gpui_kit::*;
 use meh_client::{
@@ -30,6 +30,7 @@ pub struct AppUpdates {
     updater: Option<Arc<Updater>>,
     pub standing: Standing,
     pub carried: Vec<Carried>,
+    pub knows_carried: bool,
     pub sending: BTreeSet<DeviceId>,
     pub wants: BTreeSet<DeviceId>,
     prepared: Option<Prepared>,
@@ -47,6 +48,7 @@ impl AppUpdates {
             updater: updater.map(Arc::new),
             standing,
             carried: vec![],
+            knows_carried: false,
             sending: BTreeSet::new(),
             wants: BTreeSet::new(),
             prepared: None,
@@ -62,6 +64,7 @@ impl Hub {
             let carried = carried.await;
             let _ = hub.update(cx, |hub, cx| {
                 hub.updates.carried = carried;
+                hub.updates.knows_carried = true;
                 hub.prove_carried(cx);
                 cx.notify();
             });

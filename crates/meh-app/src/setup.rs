@@ -5,18 +5,19 @@ use crate::{
     handoff::{Handoff, Site},
     hub::{Hub, Status},
     look::look,
-    motion,
     names::{self, Named as _},
     profile::Adding,
     reach::{Reaching, SwitchTo},
-    shell::{At, Shell, sentence},
+    shell::{At, Shell},
     terminal::Terminal,
-    ui::{self, Ring as _, Weight, mono},
+    ui::{
+        self, Ring as _, Weight, busy, done, failed, mono, sentence, text, trouble_line, working,
+    },
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    component::input::{Input, InputEvent, InputState},
+    component::input::{InputEvent, InputState},
     *,
 };
 use meh_client::{
@@ -1363,28 +1364,6 @@ impl Shell {
     }
 }
 
-pub fn trouble_line(trouble: &str, cx: &App) -> AnyElement {
-    div()
-        .id("trouble")
-        .flex()
-        .gap(px(8.))
-        .items_start()
-        .text_size(px(13.))
-        .role(Role::Alert)
-        .child(
-            div()
-                .pt(px(2.))
-                .child(ui::icon("x").text_color(look(cx).failed)),
-        )
-        .child(
-            div()
-                .min_w_0()
-                .line_height(relative(1.5))
-                .child(sentence(trouble)),
-        )
-        .into_any_element()
-}
-
 pub fn terminal_box(terminal: Entity<Terminal>) -> AnyElement {
     div()
         .w_full()
@@ -1392,24 +1371,6 @@ pub fn terminal_box(terminal: Entity<Terminal>) -> AnyElement {
         .rounded(px(8.))
         .overflow_hidden()
         .child(terminal)
-        .into_any_element()
-}
-
-pub fn text(words: impl Into<SharedString>, cx: &App) -> Div {
-    div()
-        .text_color(look(cx).quiet)
-        .text_size(px(13.))
-        .line_height(relative(1.5))
-        .child(words.into())
-}
-
-pub fn field(name: &'static str, state: &Entity<InputState>, cx: &App) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(5.))
-        .child(ui::label(name, cx))
-        .child(names::field(name, Input::new(state).aria_label(name)))
         .into_any_element()
 }
 
@@ -1456,45 +1417,4 @@ fn answer(
                         .child(detail.to_owned()),
                 ),
         )
-}
-
-fn sign(icon: AnyElement, words: impl Into<SharedString>) -> AnyElement {
-    div()
-        .flex()
-        .items_start()
-        .gap(px(10.))
-        .child(div().pt(px(3.)).child(icon))
-        .child(
-            div()
-                .min_w_0()
-                .line_height(relative(1.5))
-                .child(words.into()),
-        )
-        .into_any_element()
-}
-
-pub fn done(words: impl Into<SharedString>, cx: &App) -> AnyElement {
-    let words = words.into();
-    let tick = ui::icon("check").size(px(14.)).text_color(look(cx).quiet);
-    sign(motion::pop(tick, words.clone(), cx), words)
-}
-
-pub fn failed(words: impl Into<SharedString>, cx: &App) -> AnyElement {
-    sign(
-        ui::icon("x")
-            .size(px(14.))
-            .text_color(look(cx).failed)
-            .into_any_element(),
-        words,
-    )
-}
-
-pub fn working(is: bool, cx: &App) -> Option<AnyElement> {
-    let ring = || ui::mark(meh_proto::thread::Mark::Running, "working", &look(cx));
-    is.then(|| ring().into_any_element())
-}
-
-pub fn busy(words: &'static str, cx: &App) -> AnyElement {
-    let ring = ui::mark(meh_proto::thread::Mark::Running, words, &look(cx));
-    sign(ring, words)
 }

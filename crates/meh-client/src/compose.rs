@@ -121,9 +121,9 @@ pub fn likely_project(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fit {
     Full,
-    ShortModel,
     IconForPlace,
     LogoForProfile,
+    ModelAlone,
     One,
 }
 
@@ -131,9 +131,9 @@ impl Fit {
     pub fn into(room: f32, width: impl Fn(Self) -> f32) -> Self {
         [
             Self::Full,
-            Self::ShortModel,
             Self::IconForPlace,
             Self::LogoForProfile,
+            Self::ModelAlone,
         ]
         .into_iter()
         .find(|fit| width(*fit) <= room)
@@ -146,13 +146,6 @@ pub fn where_name(index: &Index, on: &Where) -> String {
         Where::Anywhere => "Anywhere".to_owned(),
         Where::Tag { tag } => tag.clone(),
         Where::Computer { id } => name(index, *id),
-    }
-}
-
-pub fn where_words(index: &Index, on: &Where) -> String {
-    match on {
-        Where::Tag { tag } => format!("Anywhere tagged {tag}"),
-        _ => where_name(index, on),
     }
 }
 
@@ -817,19 +810,19 @@ mod tests {
     fn chips_give_up_words_in_order() {
         let width = |fit| match fit {
             Fit::Full => 400.0,
-            Fit::ShortModel => 350.0,
             Fit::IconForPlace => 280.0,
             Fit::LogoForProfile => 200.0,
+            Fit::ModelAlone => 150.0,
             Fit::One => 90.0,
         };
-        let fits = [500.0, 399.0, 300.0, 200.0, 120.0, 10.0].map(|room| Fit::into(room, width));
+        let fits = [500.0, 399.0, 200.0, 199.0, 120.0, 10.0].map(|room| Fit::into(room, width));
         assert_eq!(
             fits,
             [
                 Fit::Full,
-                Fit::ShortModel,
                 Fit::IconForPlace,
                 Fit::LogoForProfile,
+                Fit::ModelAlone,
                 Fit::One,
                 Fit::One
             ]

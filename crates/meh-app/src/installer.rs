@@ -1,7 +1,6 @@
 use crate::{
-    setup::{busy, trouble_line},
-    shell::{Shell, sentence},
-    ui,
+    shell::Shell,
+    ui::{self, busy, sentence, trouble_line},
 };
 use gpui_kit::*;
 use meh_client::{carried, installer::Installer};

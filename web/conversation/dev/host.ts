@@ -74,7 +74,7 @@ function received(message: Posted) {
       break;
     case "dontResume":
       scene.summary.auto_resume = false;
-      push({ kind: "paused", window: "", until_ms: scene.summary.paused_until_ms, auto_resume: false });
+      push({ kind: "paused", window: "", until_ms: scene.summary.paused_until_ms, auto_resume: false, tries_again: scene.summary.tries_again });
       break;
     case "signIn":
       delete scene.summary.sign_in;

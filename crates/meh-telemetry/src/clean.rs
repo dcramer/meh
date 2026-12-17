@@ -111,16 +111,7 @@ regex!(QUOTED, r#"(^|[\s(\[:=,])('[^']*'|"[^"]*"|‘[^’]*’|“[^”]*”)"#)
 regex!(CODE, r"`([^`]*)`");
 
 pub fn without_keys(text: &str) -> String {
-    let text = PEM.replace_all(text, "[key]");
-    let text = KNOWN.replace_all(&text, "[key]");
-    let text = SAID.replace_all(&text, |found: &Captures| {
-        let spaced = found[2].trim().is_empty();
-        if spaced && !found[1].eq_ignore_ascii_case("bearer") {
-            return found[0].to_owned();
-        }
-        format!("{}{}[key]", &found[1], &found[2])
-    });
-    let text = LOGIN.replace_all(&text, "$1[key]@");
+    let text = without_known_keys(text);
     LONG.replace_all(&text, |found: &Captures| {
         let text = &found[0];
         let has = |kind: fn(&u8) -> bool| text.bytes().any(|b| kind(&b));
@@ -132,6 +123,19 @@ pub fn without_keys(text: &str) -> String {
         }
     })
     .into_owned()
+}
+
+pub fn without_known_keys(text: &str) -> String {
+    let text = PEM.replace_all(text, "[key]");
+    let text = KNOWN.replace_all(&text, "[key]");
+    let text = SAID.replace_all(&text, |found: &Captures| {
+        let spaced = found[2].trim().is_empty();
+        if spaced && !found[1].eq_ignore_ascii_case("bearer") {
+            return found[0].to_owned();
+        }
+        format!("{}{}[key]", &found[1], &found[2])
+    });
+    LOGIN.replace_all(&text, "$1[key]@").into_owned()
 }
 
 pub fn text(text: &str) -> String {
@@ -231,11 +235,11 @@ fn path(found: &str) -> String {
     }
 }
 
-pub fn keys_out(value: &mut Value) {
+pub fn keys_out(value: &mut Value, without: fn(&str) -> String) {
     match value {
-        Value::String(text) => *text = without_keys(text),
-        Value::Array(all) => all.iter_mut().for_each(keys_out),
-        Value::Object(all) => all.values_mut().for_each(keys_out),
+        Value::String(text) => *text = without(text),
+        Value::Array(all) => all.iter_mut().for_each(|value| keys_out(value, without)),
+        Value::Object(all) => all.values_mut().for_each(|value| keys_out(value, without)),
         _ => {}
     }
 }
@@ -634,6 +638,10 @@ mod tests {
         ] {
             assert_eq!(without_keys(said), sent);
         }
+        let folder = "/tmp/meh-moving-0000000001W7QNK4DRSGXTH45R";
+        assert_eq!(without_keys(folder), "/tmp/[key]");
+        assert_eq!(without_known_keys(folder), folder);
+        assert_eq!(without_known_keys("ghp_abcdefghij0123456789"), "[key]");
         let pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----";
         assert_eq!(without_keys(pem), "[key]");
     }

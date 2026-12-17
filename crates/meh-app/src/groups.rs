@@ -1,8 +1,8 @@
 use crate::{
     look::look,
     over::Line,
-    shell::{Shell, sentence},
-    ui,
+    shell::Shell,
+    ui::{self, sentence},
 };
 use gpui_kit::*;
 use meh_link::{

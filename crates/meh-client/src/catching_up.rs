@@ -138,7 +138,7 @@ async fn in_time(back: impl Future<Output = Result<(), ClientError>>) -> Result<
 }
 
 async fn start_here(here: Here) -> Result<(), ClientError> {
-    let started = tokio::task::spawn_blocking(move || here.start_the_newest()).await;
+    let started = meh_telemetry::blocking(move || here.start_the_newest()).await;
     let started = started.map_err(|error| refused(error.to_string()))?;
     started.map_err(|error| refused(error.to_string()))
 }

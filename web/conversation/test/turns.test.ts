@@ -241,6 +241,18 @@ test("a dead sign-in holds the turn, which goes on as the same one", () => {
   assert.equal(only(all[0]!.items, "pause").over, true);
 });
 
+test("tries that hit the limit again stay one pause", () => {
+  const out: EventKind[] = [{ kind: "paused", window: "", until_ms: 0, auto_resume: true, tries_again: true }, interrupted];
+  const again: EventKind[] = [{ kind: "resumed" }, started, ...out];
+  const { all, last } = turnsOf(you("a"), started, ...out, ...again, ...again);
+  assert.equal(all.length, 1);
+  assert.equal(last!.state, "paused");
+  assert.deepEqual(is(last!.items), ["message", "pause"]);
+  const pause = only(last!.items, "pause");
+  assert.deepEqual([pause.at, pause.over, pause.resumed], [2 * MINUTE, false, null]);
+  assert.deepEqual(is(items(started, ...out, { kind: "resumed" }, started, said("m"), ...out)), ["pause", "said", "pause"]);
+});
+
 test("don't resume keeps the pause and the limit's name", () => {
   const pause: EventKind = { kind: "paused", window: "5-hour", until_ms: 0, auto_resume: true };
   const list = items(started, pause, interrupted, { ...pause, window: "", auto_resume: false });

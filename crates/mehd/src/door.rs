@@ -241,7 +241,7 @@ mod tests {
         let environment = door.environment(one, Some(4100));
         assert_ne!(environment[KEY], door.environment(two, None)[KEY]);
         let socket = door.socket().to_owned();
-        let asked = tokio::task::spawn_blocking(move || {
+        let asked = meh_telemetry::blocking(move || {
             let params = json!({"name": "notify", "thread": two});
             (
                 ask(&socket, Some(&environment[KEY]), "call", params),

@@ -1,5 +1,5 @@
-use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use meh_link::shared::Profile;
+pub use meh_proto::words::{all, clock, local, when};
 use meh_proto::{
     event::ModelChoice,
     profile::{Account, Harness, Model},
@@ -9,28 +9,6 @@ use meh_proto::{
 const MINUTE: u64 = 60_000;
 const HOUR: u64 = 60 * MINUTE;
 const DAY: u64 = 24 * HOUR;
-
-pub fn local(ms: u64) -> ZonedDateTime {
-    let at = Timestamp::from_millisecond(ms.min(i64::MAX as u64) as i64)
-        .unwrap_or(Timestamp::UNIX_EPOCH);
-    at.to_zoned_datetime(TimeZone::system())
-}
-
-pub fn clock(ms: u64) -> String {
-    local(ms).strftime("%H:%M").to_string()
-}
-
-pub fn when(ms: u64, now: u64) -> String {
-    let (at, today) = (local(ms), local(now));
-    let days = (at.date() - today.date()).get_days();
-    match days {
-        0 => clock(ms),
-        1 => format!("tomorrow at {}", clock(ms)),
-        -1 => format!("yesterday at {}", clock(ms)),
-        2..=6 => format!("{} at {}", at.strftime("%A"), clock(ms)),
-        _ => at.strftime("%-d %B").to_string(),
-    }
-}
 
 pub fn ago(ms: u64, now: u64) -> String {
     let past = now.saturating_sub(ms);
@@ -49,14 +27,6 @@ pub fn ago(ms: u64, now: u64) -> String {
         days @ 2..=6 => format!("{days} days ago"),
         7..=13 => "last week".into(),
         _ => local(ms).strftime("%-d %B").to_string(),
-    }
-}
-
-pub fn all(names: &[String]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => one.clone(),
-        [most @ .., last] => format!("{} and {last}", most.join(", ")),
     }
 }
 
@@ -102,14 +72,6 @@ pub fn tokens(n: u64) -> String {
 
 pub fn dollars(micros: u64) -> String {
     format!("${:.2}", micros as f64 / 1e6)
-}
-
-pub fn agent(harness: Harness) -> &'static str {
-    match harness {
-        Harness::ClaudeCode => "Claude",
-        Harness::Codex => "Codex",
-        Harness::Antigravity => "Antigravity",
-    }
 }
 
 pub fn account(harness: Harness, account: &Account) -> String {
@@ -199,13 +161,6 @@ pub fn choice(choice: &ModelChoice, models: &[Model]) -> String {
         Some(effort) => format!("{name}, {} effort", effort_name(effort).to_lowercase()),
         None => name,
     }
-}
-
-pub fn choice_short(of: &ModelChoice, models: &[Model]) -> String {
-    let words = choice(of, models);
-    words
-        .strip_suffix(" effort")
-        .map_or(words.clone(), str::to_owned)
 }
 
 pub fn model_only(of: &ModelChoice, models: &[Model]) -> String {

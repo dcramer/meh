@@ -1,4 +1,5 @@
 mod clean;
+mod developing;
 mod exception;
 mod outbox;
 mod receiver;
@@ -9,14 +10,14 @@ mod trace;
 pub use clean::{set_names, without_keys};
 pub use outbox::{content, follow, follow_ours, is_on, test};
 pub use receiver::{Ours, Receiver, Setting, is_built_in, is_dsn};
-pub use trace::{exited, failed, here, process, resume, timed};
+pub use trace::{blocking, exited, failed, here, process, resume, timed};
 
 use meh_version::VERSION;
 use outbox::Outbox;
-use sentry::protocol::{AppContext, Context, Event};
+use sentry::protocol::{AppContext, Context, Event, Log};
 use sentry::{
     ClientOptions, SessionMode,
-    integrations::tracing::{BreadcrumbLayer, ErrorLayer, SpanLayer},
+    integrations::tracing::{BreadcrumbLayer, ErrorLayer, LogLayer, SpanLayer},
 };
 use std::{io::IsTerminal, sync::Arc, time::Duration};
 use tracing::level_filters::LevelFilter;
@@ -46,10 +47,18 @@ pub fn start(service: &'static str) -> Telemetry {
     outbox::began();
     set_names([]);
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    let guard = sentry::init(options(Outbox::open()));
+    let home = std::env::var("MEH_HOME").ok();
+    let home = home.filter(|_| cfg!(debug_assertions));
+    let guard = sentry::init(options(Outbox::open()).before_send_log({
+        let home = home.clone();
+        move |log| Some(said_by(log, service, home.as_deref()))
+    }));
     sentry::configure_scope(|scope| {
         scope.set_tag("service.name", service);
         scope.set_tag("service.version", VERSION);
+        if let Some(home) = home {
+            scope.set_tag("meh.home", home);
+        }
     });
     let meh = |level| {
         Targets::new()
@@ -66,8 +75,11 @@ pub fn start(service: &'static str) -> Telemetry {
         .with_filter(meh(LevelFilter::INFO))
         .and_then(BreadcrumbLayer::new().with_filter(meh(LevelFilter::INFO)))
         .and_then(ErrorLayer::new().with_filter(LevelFilter::ERROR));
+    let traced_log = cfg!(debug_assertions)
+        .then(|| LogLayer::new().with_filter(meh(level).with_target(OTHERS, level)));
     let _ = tracing_subscriber::registry()
         .with(reporting)
+        .with(traced_log)
         .with(log)
         .try_init();
     Telemetry(guard)
@@ -94,6 +106,16 @@ fn options(outbox: Arc<Outbox>) -> ClientOptions {
         })
         .before_send(|event| is_on().then(|| since_when(exception::found(event))))
         .before_breadcrumb(|crumb| content().then_some(crumb))
+}
+
+fn said_by(mut log: Log, service: &str, home: Option<&str>) -> Log {
+    let about = [("service.name", Some(service)), ("meh.home", home)];
+    for (name, value) in about {
+        if let Some(value) = value {
+            log.attributes.insert(name.into(), value.into());
+        }
+    }
+    log
 }
 
 fn since_when(mut event: Event<'static>) -> Event<'static> {

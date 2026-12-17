@@ -3,8 +3,8 @@ use crate::{
     names::{self, Named as _},
     over::{Kind, then},
     peek,
-    shell::{At, Shell, agent_name, sentence},
-    ui::{self, Weight, shortcut},
+    shell::{At, Shell},
+    ui::{self, Ring as _, Weight, sentence, shortcut},
 };
 use base64::prelude::*;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -172,7 +172,7 @@ impl Shell {
         let agent = self
             .profile(cx)
             .and_then(|id| index.state.profiles.get(&id))
-            .map(|profile| agent_name(profile.harness));
+            .map(|profile| profile.harness.short_name());
         let summary = match self.at {
             At::Thread(thread) => index.threads.get(&thread).map(|listed| &listed.summary),
             _ => None,
@@ -180,8 +180,10 @@ impl Shell {
         let has_choices = self.has_choice(1, cx);
         let words = match (summary, agent) {
             (None, _) => "What should we work on?".to_owned(),
-            (Some(summary), _) if summary.paused_until_ms.is_some() => {
-                let until = summary.paused_until_ms.unwrap_or_default();
+            (Some(summary), _)
+                if !summary.goes_on_when_told()
+                    && let Some(until) = summary.paused_until_ms =>
+            {
                 format!("Reply, sent at {}", words::clock(until))
             }
             (Some(_), _) if has_choices => "Or answer in your own words".to_owned(),
@@ -759,8 +761,9 @@ impl Shell {
             .items_center()
             .justify_center()
             .size(px(28.))
-            .rounded(px(7.))
+            .rounded(px(6.))
             .bg(if looks_off { look.raise_3 } else { look.text })
+            .ring_outside(&look)
             .when(!empty, |button| button.cursor_pointer())
             .children(names::off(empty))
             .tooltip(ui::tip(

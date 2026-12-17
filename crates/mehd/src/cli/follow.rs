@@ -177,6 +177,15 @@ fn say(kind: &EventKind, name: &str) -> Option<String> {
         EventKind::SubthreadFinished { summary, .. } => {
             format!("  a subthread finished: {summary}")
         }
+        EventKind::Paused {
+            until_ms,
+            tries_again: true,
+            auto_resume: true,
+            ..
+        } => format!(
+            "Out of usage. It tries again at {}.",
+            words::when(*until_ms, now)
+        ),
         EventKind::Paused { until_ms, .. } => {
             format!("Out of usage until {}.", words::when(*until_ms, now))
         }

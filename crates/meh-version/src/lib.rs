@@ -67,6 +67,11 @@ pub fn name(version: &str) -> String {
     read.map_or_else(|()| version.to_owned(), Version::name)
 }
 
+pub fn title(version: &str) -> String {
+    let read = version.parse::<Version>();
+    read.map_or_else(|()| version.to_owned(), Version::title)
+}
+
 pub fn name_and_commit(version: &str) -> String {
     match version.split_once('+') {
         Some((_, commit)) => format!("{} ({commit})", name(version)),
@@ -156,7 +161,8 @@ mod tests {
         assert_eq!(name_and_commit("0.4.2"), "0.4.2");
         assert_eq!(name("something else"), "something else");
         assert_eq!(version("0.4.2").title(), "Version 0.4.2");
-        assert_eq!(version("0.1.0-dev.114").title(), "Build 114");
+        assert_eq!(title("0.1.0-dev.114+e3a62bd"), "Build 114");
+        assert_eq!(title("something else"), "something else");
     }
 
     #[test]

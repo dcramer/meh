@@ -1,8 +1,8 @@
-use crate::{desk::Home, machine, moving, pc, secrets::write_private};
+use crate::{home::Home, machine, moving, pc};
 use meh_link::{
     api::{DEFAULT_PORT, Index},
     client::{self, Client, ClientError, Paired},
-    keys::DeviceKey,
+    keys::{DeviceKey, replace_private},
     listen::addresses,
     pairing::{CODE_LIFETIME_MS, Code, DeviceKind, Introduction},
 };
@@ -99,7 +99,7 @@ pub fn home() -> Home {
 fn home_from(named: Option<OsString>) -> Home {
     let named = named.filter(|folder| !folder.is_empty());
     let folder = named.map(PathBuf::from);
-    Home(folder.unwrap_or_else(|| crate::desk::home_folder().join(".meh")))
+    Home(folder.unwrap_or_else(|| crate::home::home_folder().join(".meh")))
 }
 
 impl Config {
@@ -140,7 +140,7 @@ impl Config {
     pub fn save(&self, home: &Home) -> io::Result<()> {
         std::fs::create_dir_all(&home.0)?;
         std::fs::set_permissions(&home.0, std::fs::Permissions::from_mode(0o700))?;
-        write_private(&home.0.join("meh.json"), &serde_json::to_vec_pretty(self)?)
+        replace_private(&home.0.join("meh.json"), &serde_json::to_vec_pretty(self)?)
     }
 
     pub fn belongs_to(&self) -> Option<&str> {
@@ -283,7 +283,7 @@ mod tests {
 
     #[test]
     fn a_home_that_is_named_but_empty_is_the_usual_one() {
-        let usual = crate::desk::home_folder().join(".meh");
+        let usual = crate::home::home_folder().join(".meh");
         assert_eq!(home_from(None).0, usual);
         assert_eq!(home_from(Some("".into())).0, usual);
         assert_eq!(home_from(Some("/a".into())).0, PathBuf::from("/a"));

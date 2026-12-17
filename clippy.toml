@@ -1,0 +1,5 @@
+disallowed-methods = [
+    { path = "tokio::task::spawn_blocking", reason = "it loses the trace: use meh_telemetry::blocking" },
+    { path = "tokio::runtime::Handle::spawn_blocking", reason = "it loses the trace: use meh_telemetry::blocking" },
+    { path = "tokio::runtime::Runtime::spawn_blocking", reason = "it loses the trace: use meh_telemetry::blocking" },
+]

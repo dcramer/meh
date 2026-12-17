@@ -14,7 +14,7 @@ use gpui_kit::{
     *,
 };
 use meh_client::pleasantries::{Moment, say};
-use meh_proto::{profile::Harness, thread::Mark};
+use meh_proto::{id::ThreadId, profile::Harness, thread::Mark};
 use std::{rc::Rc, time::Duration};
 
 pub type Then = Rc<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
@@ -37,6 +37,9 @@ pub struct Line {
     pub danger: bool,
     pub on: bool,
     pub note: bool,
+    pub about: String,
+    pub key: Option<usize>,
+    pub inside: Vec<Line>,
     pub then: Option<Then>,
 }
 
@@ -54,6 +57,7 @@ impl Line {
 
     pub fn refused(self, why: String) -> Self {
         let said = format!("{why}.");
+        let about = said.clone();
         let tell = then(move |shell, _, cx| shell.toast(said.clone(), None, cx));
         let after = why
             .strip_prefix(&format!("{} is ", self.title))
@@ -61,6 +65,7 @@ impl Line {
         let detail = after.map_or(why, |rest| rest[..1].to_uppercase() + &rest[1..]);
         Self {
             detail,
+            about,
             off: true,
             then: Some(tell),
             ..self
@@ -72,6 +77,27 @@ impl Line {
             title: title.into(),
             ..Self::default()
         }
+    }
+
+    pub fn note(words: impl Into<String>) -> Self {
+        Self {
+            note: true,
+            ..Self::heading(words)
+        }
+    }
+
+    pub fn opens(title: impl Into<String>, inside: Vec<Self>) -> Self {
+        let chosen = inside.iter().find(|line| line.on);
+        Self {
+            right: chosen.map(|line| line.title.clone()).unwrap_or_default(),
+            on: chosen.is_some(),
+            inside,
+            ..Self::heading(title)
+        }
+    }
+
+    fn can_be_chosen(&self) -> bool {
+        self.then.is_some() || !self.inside.is_empty()
     }
 }
 
@@ -93,7 +119,27 @@ pub struct List {
     pub field: Option<Entity<InputState>>,
     pub chosen: usize,
     pub scroll: ScrollHandle,
+    inside: Option<Inside>,
+    pointer: Pixels,
+    pointed: Option<(usize, Task<()>)>,
+    thread: Option<ThreadId>,
 }
+
+struct Inside {
+    of: usize,
+    opened: usize,
+    chosen: Option<usize>,
+    scroll: ScrollHandle,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Level {
+    List,
+    Inside,
+}
+
+const OPENS_AFTER: Duration = Duration::from_millis(80);
+const WAITS_ON_THE_WAY_IN: Duration = Duration::from_millis(250);
 
 pub struct Dialog {
     opened: usize,
@@ -149,9 +195,13 @@ impl Shell {
             field,
             chosen: 0,
             scroll: ScrollHandle::new(),
+            inside: None,
+            pointer: px(0.),
+            pointed: None,
+            thread: None,
         }));
         let lines = self.lines(cx);
-        let start = lines.iter().position(|line| line.on && line.then.is_some());
+        let start = first_on(&lines);
         self.choose(start.or_else(|| next(&lines, None, 1)).unwrap_or(0));
         cx.notify();
     }
@@ -164,6 +214,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.show_list(Kind::Menu { at, lines }, None, window, cx);
+    }
+
+    pub fn menu_is_of(&mut self, thread: ThreadId) {
+        if let Some(Over::List(list)) = &mut self.over {
+            list.thread = Some(thread);
+        }
+    }
+
+    pub fn has_menu_of(&self, thread: ThreadId) -> bool {
+        matches!(&self.over, Some(Over::List(list)) if list.thread == Some(thread))
     }
 
     pub fn new_field(
@@ -199,8 +259,149 @@ impl Shell {
     fn choose(&mut self, at: usize) {
         if let Some(Over::List(list)) = &mut self.over {
             list.chosen = at;
+            list.inside = None;
+            list.pointed = None;
             list.scroll.scroll_to_item(at);
         }
+    }
+
+    fn open_inside(&mut self, of: usize, chosen: Option<usize>, cx: &mut Context<Self>) {
+        let opened = self.next_opened();
+        let Some(Over::List(list)) = &mut self.over else {
+            return;
+        };
+        list.chosen = of;
+        list.pointed = None;
+        match &mut list.inside {
+            Some(inside) if inside.of == of => inside.chosen = chosen,
+            _ => {
+                list.inside = Some(Inside {
+                    of,
+                    opened,
+                    chosen,
+                    scroll: ScrollHandle::new(),
+                });
+            }
+        }
+        if let (Some(inside), Some(at)) = (&list.inside, chosen) {
+            inside.scroll.scroll_to_item(at);
+        }
+        cx.notify();
+    }
+
+    fn point_at(&mut self, level: Level, at: usize, x: Pixels, cx: &mut Context<Self>) {
+        let opens = match level {
+            Level::List => self.lines(cx).get(at).is_some_and(|l| !l.inside.is_empty()),
+            Level::Inside => false,
+        };
+        let opened_right = self.spots.is_right_of("inside", "list");
+        let Some(Over::List(list)) = &mut self.over else {
+            return;
+        };
+        let moved = x - std::mem::replace(&mut list.pointer, x);
+        if level == Level::Inside {
+            list.pointed = None;
+            if let Some(inside) = list.inside.as_mut().filter(|i| i.chosen != Some(at)) {
+                inside.chosen = Some(at);
+                cx.notify();
+            }
+            return;
+        }
+        let open = list.inside.as_ref().map(|inside| inside.of);
+        let on_the_way_in = if opened_right {
+            moved > px(0.)
+        } else {
+            moved < px(0.)
+        };
+        if open.is_some_and(|of| of != at) && on_the_way_in {
+            return self.rest_on(at, WAITS_ON_THE_WAY_IN, cx);
+        }
+        if open == Some(at) {
+            list.pointed = None;
+            if let Some(inside) = list.inside.as_mut().filter(|i| i.chosen.is_some()) {
+                inside.chosen = None;
+                cx.notify();
+            }
+            return;
+        }
+        if list.chosen != at || open.is_some() {
+            list.chosen = at;
+            list.inside = None;
+            list.pointed = None;
+            cx.notify();
+        }
+        if opens {
+            self.rest_on(at, OPENS_AFTER, cx);
+        }
+    }
+
+    fn rest_on(&mut self, at: usize, after: Duration, cx: &mut Context<Self>) {
+        let Some(Over::List(list)) = &mut self.over else {
+            return;
+        };
+        let waits = list.pointed.as_ref().is_some_and(|(row, _)| *row == at);
+        if waits && after == OPENS_AFTER {
+            return;
+        }
+        let rested = cx.spawn(async move |shell, cx| {
+            cx.background_executor().timer(after).await;
+            let _ = shell.update(cx, |shell, cx| {
+                let lines = shell.lines(cx);
+                if lines.get(at).is_some_and(|line| !line.inside.is_empty()) {
+                    return shell.open_inside(at, None, cx);
+                }
+                if let Some(Over::List(list)) = &mut shell.over {
+                    list.chosen = at;
+                    list.inside = None;
+                    list.pointed = None;
+                    cx.notify();
+                }
+            });
+        });
+        list.pointed = Some((at, rested));
+    }
+
+    fn point_away(&mut self, from: usize) {
+        if let Some(Over::List(list)) = &mut self.over {
+            list.pointed.take_if(|(row, _)| *row == from);
+        }
+    }
+
+    pub fn go_in(&mut self, cx: &mut Context<Self>) {
+        let Some(Over::List(list)) = &self.over else {
+            return;
+        };
+        let (chosen, lines) = (list.chosen, self.lines(cx));
+        let is_in = list.inside.as_ref().is_some_and(|i| i.chosen.is_some());
+        let Some(line) = lines.get(chosen).filter(|_| !is_in) else {
+            return;
+        };
+        if let Some(first) = first_on(&line.inside).or_else(|| next(&line.inside, None, 1)) {
+            self.open_inside(chosen, Some(first), cx);
+        }
+    }
+
+    pub fn go_out(&mut self, cx: &mut Context<Self>) {
+        if let Some(Over::List(list)) = &mut self.over
+            && list.inside.take().is_some()
+        {
+            cx.notify();
+        }
+    }
+
+    pub fn pick_by_key(&mut self, key: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let lines = self.lines(cx);
+        let line = lines.into_iter().find(|line| line.key == Some(key));
+        if let Some(run) = line.and_then(|line| line.then) {
+            self.take(&run, window, cx);
+        }
+    }
+
+    fn take(&mut self, run: &Then, window: &mut Window, cx: &mut Context<Self>) {
+        self.over = None;
+        self.focus_main(window, cx);
+        run(self, window, cx);
+        cx.notify();
     }
 
     fn next_opened(&mut self) -> usize {
@@ -369,10 +570,19 @@ impl Shell {
 
     pub fn move_choice(&mut self, by: isize, cx: &mut Context<Self>) {
         let lines = self.lines(cx);
-        let Some(Over::List(list)) = &self.over else {
+        let Some(Over::List(list)) = &mut self.over else {
             return;
         };
-        if let Some(to) = next(&lines, Some(list.chosen), by) {
+        if let Some(inside) = &mut list.inside
+            && let Some(at) = inside.chosen
+            && let Some(line) = lines.get(inside.of)
+        {
+            if let Some(to) = next(&line.inside, Some(at), by) {
+                inside.chosen = Some(to);
+                inside.scroll.scroll_to_item(to);
+                cx.notify();
+            }
+        } else if let Some(to) = next(&lines, Some(list.chosen), by) {
             self.choose(to);
             cx.notify();
         }
@@ -381,16 +591,13 @@ impl Shell {
     pub fn take_choice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &self.over {
             Some(Over::List(list)) => {
-                let chosen = list.chosen;
-                if let Some(run) = self
-                    .lines(cx)
-                    .get(chosen)
-                    .and_then(|line| line.then.clone())
-                {
-                    self.over = None;
-                    self.focus_main(window, cx);
-                    run(self, window, cx);
-                    cx.notify();
+                let lines = self.lines(cx);
+                let inside = list.inside.as_ref();
+                let inside = inside.and_then(|i| lines.get(i.of)?.inside.get(i.chosen?));
+                let line = inside.or_else(|| lines.get(list.chosen));
+                match line.and_then(|line| line.then.clone()) {
+                    Some(run) => self.take(&run, window, cx),
+                    None => self.go_in(cx),
                 }
             }
             Some(Over::Dialog(dialog)) => {
@@ -429,50 +636,96 @@ impl Shell {
 
     pub fn render_over(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let element = match self.over.as_ref()? {
-            Over::List(list) => self.render_list(list, window, cx),
+            Over::List(list) => {
+                let lines = self.lines(cx);
+                let inside = self.render_inside(list, &lines, window, cx);
+                let list = self.render_list(list, &lines, window, cx);
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(list)
+                    .children(inside)
+                    .into_any_element()
+            }
             Over::Dialog(dialog) => self.render_dialog(dialog, window, cx),
         };
         Some(deferred(element).with_priority(10).into_any_element())
     }
 
-    fn render_list(&self, list: &List, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let lines = self.lines(cx);
+    fn render_inside(
+        &self,
+        list: &List,
+        lines: &[Line],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let inside = list.inside.as_ref()?;
+        let line = lines
+            .get(inside.of)
+            .filter(|line| !line.inside.is_empty())?;
+        let size = window.viewport_size();
+        let rows = line.inside.iter().enumerate().map(|(at, line)| {
+            let chosen = inside.chosen == Some(at);
+            self.render_line(Level::Inside, at, line, chosen, false, cx)
+        });
+        let rows = scrolling("lines-inside", rows, &inside.scroll, size.height * 0.65);
+        let popup = ui::popup(cx)
+            .w(ui::MENU)
+            .child(rows)
+            .child(self.spots.record("inside".into()));
+        let popup = ui::float(popup, ("inside", inside.opened), &self.holes, cx);
+        let row = ("opens", inside.of);
+        let (anchor, at) = self.spots.beside(row, "list", ui::MENU, size.width);
+        let place = anchored()
+            .anchor(anchor)
+            .position(at)
+            .snap_to_window_with_margin(px(8.))
+            .child(popup);
+        Some(place.into_any_element())
+    }
+
+    fn render_list(
+        &self,
+        list: &List,
+        lines: &[Line],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let size = window.viewport_size();
         let (width, most) = match list.kind {
             Kind::Menu { .. } => (ui::MENU, px(420.)),
             Kind::Jump => (px(560.), px(400.)),
             Kind::Keys => (px(400.), px(560.)),
-            Kind::Projects | Kind::Computers | Kind::Profiles => (px(400.), px(420.)),
-            Kind::Models | Kind::Choices => (px(360.), px(420.)),
+            Kind::Profiles => (px(400.), px(420.)),
+            Kind::Projects | Kind::Computers => (px(340.), px(420.)),
+            Kind::Choices => (px(300.), px(420.)),
+            Kind::Models => {
+                let says_whats_left = |line: &Line| line.then.is_some() && !line.right.is_empty();
+                let roomy = lines.iter().any(says_whats_left);
+                (if roomy { px(290.) } else { ui::MENU }, px(420.))
+            }
         };
-        let tall = !matches!(list.kind, Kind::Menu { .. } | Kind::Jump | Kind::Keys);
+        let tall = matches!(list.kind, Kind::Profiles);
+        let boxed = !matches!(list.kind, Kind::Jump);
         let share = match list.kind {
             Kind::Keys => 0.8,
             _ => 0.65,
         };
         let limits = matches!(list.kind, Kind::Profiles)
-            .then(|| self.render_limits(cx))
+            .then(|| self.render_limits(lines.is_empty(), cx))
             .flatten();
         let only_limits = limits.is_some() && lines.is_empty() && list.field.is_none();
-        let rows = lines
-            .iter()
-            .enumerate()
-            .map(|(at, line)| self.render_line(at, line, at == list.chosen, tall, cx));
-        let rows = div()
-            .id("lines")
-            .flex()
-            .flex_col()
-            .max_h(most.min(size.height * share))
-            .overflow_y_scroll()
-            .track_scroll(&list.scroll)
-            .children(rows);
-        let bar = Scrollbar::vertical(&list.scroll).mode(ScrollbarMode::Always);
-        let rows = div()
-            .relative()
-            .child(rows)
-            .child(div().absolute().inset_0().right(px(-5.)).child(bar));
+        let rows = lines.iter().enumerate().map(|(at, line)| {
+            let chosen = at == list.chosen;
+            self.render_line(Level::List, at, line, chosen, tall, cx)
+        });
+        let rows = scrolling("lines", rows, &list.scroll, most.min(size.height * share));
         let box_ = ui::popup(cx)
-            .key_context("List")
+            .key_context(if list.field.is_some() {
+                "List"
+            } else {
+                "List Menu"
+            })
             .track_focus(&self.list_focus)
             .w(width.min(size.width - px(24.)))
             .children(limits.map(|limits| {
@@ -487,7 +740,7 @@ impl Shell {
                     div()
                         .px(px(5.))
                         .py(px(3.))
-                        .child(Input::new(field).appearance(tall)),
+                        .child(Input::new(field).appearance(boxed)),
                 )
             })
             .child(rows)
@@ -496,9 +749,18 @@ impl Shell {
                 popup.child(ui::quiet(words, cx).p(px(9.)))
             })
             .when(matches!(list.kind, Kind::Models), |popup| {
-                popup.children(self.render_efforts(cx))
+                popup.children(self.render_model_notes(cx))
             })
-            .on_mouse_down_out(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)));
+            .child(self.spots.record("list".into()))
+            .on_mouse_down_out(cx.listener(|shell, event: &MouseDownEvent, window, cx| {
+                let inside = match &shell.over {
+                    Some(Over::List(list)) => list.inside.is_some(),
+                    _ => false,
+                };
+                if !inside || !shell.spots.is_on("inside", event.position) {
+                    shell.dismiss(window, cx);
+                }
+            }));
         let box_ = ui::float(box_, ("list", list.opened), &self.holes, cx);
         match &list.kind {
             Kind::Menu { at, .. } => anchored()
@@ -528,6 +790,7 @@ impl Shell {
 
     fn render_line(
         &self,
+        level: Level,
         at: usize,
         line: &Line,
         chosen: bool,
@@ -535,7 +798,19 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let look = look(cx);
-        let Some(run) = line.then.clone() else {
+        if !line.can_be_chosen() {
+            if line.note {
+                return div()
+                    .flex_none()
+                    .px(px(9.))
+                    .pt(px(6.))
+                    .pb(px(5.))
+                    .text_color(look.faint)
+                    .text_size(px(12.))
+                    .line_height(relative(1.4))
+                    .child(line.title.clone())
+                    .into_any_element();
+            }
             if line.title.is_empty() {
                 return div()
                     .flex_none()
@@ -560,7 +835,7 @@ impl Shell {
                     .into_any_element(),
                 None => heading.into_any_element(),
             };
-        };
+        }
         let title = if line.danger {
             look.failed
         } else if line.off {
@@ -608,7 +883,7 @@ impl Shell {
                     div()
                         .truncate()
                         .text_color(title)
-                        .font_weight(FontWeight::MEDIUM)
+                        .when(two, |title| title.font_weight(FontWeight::MEDIUM))
                         .child(line.title.clone()),
                 )
                 .when(two, |words| {
@@ -645,9 +920,34 @@ impl Shell {
                         .child(line.detail.clone()),
                 )
         };
-        ui::item(("line", at), chosen, cx)
+        let opens = !line.inside.is_empty();
+        let tail = if opens {
+            let icon = ui::icon("chevron-right").size(px(13.));
+            Some(icon.text_color(look.quiet).into_any_element())
+        } else if line.on {
+            let icon = ui::icon("check").size(px(14.));
+            Some(icon.text_color(look.quiet).into_any_element())
+        } else {
+            line.key.map(|key| {
+                let number = div().text_size(px(12.)).text_color(look.faint);
+                number.child(key.to_string()).into_any_element()
+            })
+        };
+        let run = line.then.clone();
+        let id = match level {
+            Level::List => ("line", at),
+            Level::Inside => ("line-inside", at),
+        };
+        ui::item(id, chosen, cx)
             .named(line.title.clone())
+            .relative()
             .flex_none()
+            .when(opens, |row| {
+                row.child(self.spots.record(("opens", at).into()))
+            })
+            .when(!line.about.is_empty(), |row| {
+                row.tooltip(ui::tip_in_list(line.about.clone(), &self.holes))
+            })
             .when(two, |row| row.items_start().py(px(7.)))
             .when(tall && !two, |row| row.min_h(px(36.)))
             .when(line.note, |row| row.py(px(5.)))
@@ -679,24 +979,34 @@ impl Shell {
                 row.child(
                     div()
                         .flex_none()
+                        .max_w(px(190.))
+                        .truncate()
                         .text_color(if line.off { look.faint } else { look.quiet })
                         .text_size(px(12.))
                         .child(line.right.clone()),
                 )
             })
-            .when(line.on, |row| {
-                row.child(
-                    ui::icon("check")
-                        .size(px(14.))
-                        .when(two, |tick| tick.mt(px(2.)))
-                        .text_color(look.quiet),
-                )
-            })
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.over = None;
-                shell.focus_main(window, cx);
-                run(shell, window, cx);
-                cx.notify();
+            .children(tail.map(|tail| {
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .w(px(14.))
+                    .when(two, |tail| tail.h(px(18.)))
+                    .child(tail)
+            }))
+            .on_mouse_move(cx.listener(move |shell, event: &MouseMoveEvent, _, cx| {
+                shell.point_at(level, at, event.position.x, cx)
+            }))
+            .on_hover(cx.listener(move |shell, on: &bool, _, _| {
+                if !on && level == Level::List {
+                    shell.point_away(at);
+                }
+            }))
+            .on_click(cx.listener(move |shell, _, window, cx| match &run {
+                Some(run) => shell.take(run, window, cx),
+                None => shell.open_inside(at, None, cx),
             }))
             .into_any_element()
     }
@@ -852,12 +1162,39 @@ fn centred(top: Pixels, child: impl IntoElement) -> Div {
         .child(child)
 }
 
+fn scrolling(
+    id: &'static str,
+    rows: impl IntoIterator<Item = AnyElement>,
+    scroll: &ScrollHandle,
+    most: Pixels,
+) -> Div {
+    let rows = div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .max_h(most)
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .children(rows);
+    let bar = Scrollbar::vertical(scroll).mode(ScrollbarMode::Always);
+    div()
+        .relative()
+        .child(rows)
+        .child(div().absolute().inset_0().right(px(-5.)).child(bar))
+}
+
+fn first_on(lines: &[Line]) -> Option<usize> {
+    lines
+        .iter()
+        .position(|line| line.on && line.can_be_chosen())
+}
+
 fn next(lines: &[Line], from: Option<usize>, by: isize) -> Option<usize> {
     let count = lines.len() as isize;
     let start = from.map_or(if by > 0 { -1 } else { count }, |at| at as isize);
     (1..=count)
         .map(|step| (start + by * step).rem_euclid(count) as usize)
-        .find(|at| lines[*at].then.is_some())
+        .find(|at| lines[*at].can_be_chosen())
 }
 
 #[cfg(test)]
@@ -875,5 +1212,20 @@ mod tests {
         assert_eq!(next(&lines, Some(1), -1), Some(3));
         assert_eq!(next(&[Line::heading("h")], None, 1), None);
         assert_eq!(next(&[], None, 1), None);
+    }
+
+    #[test]
+    fn a_line_that_opens_says_whats_chosen_inside() {
+        let line = |title: &str, on| Line {
+            on,
+            ..Line::new(title, |_, _, _| {})
+        };
+        let effort = Line::opens("Effort", vec![line("Low", false), line("High", true)]);
+        assert_eq!((effort.right.as_str(), effort.on), ("High", true));
+        let older = Line::opens("More models", vec![line("Opus 5", false)]);
+        assert_eq!((older.right.as_str(), older.on), ("", false));
+        let lines = [line("Fable", false), older, effort];
+        assert_eq!(first_on(&lines), Some(2), "it can be chosen too");
+        assert_eq!(next(&lines, Some(0), 1), Some(1));
     }
 }
