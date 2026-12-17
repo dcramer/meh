@@ -1,3 +1,4 @@
+use meh_proto::id::ThreadId;
 use serde::{Deserialize, Serialize};
 
 const GB: u64 = 1_000_000_000;
@@ -5,6 +6,8 @@ const GIB: u64 = 1 << 30;
 const LOW_DISK: u64 = 20 * GB;
 const BUSY_CPU: u8 = 90;
 const WAITING_PER_CORE: f64 = 1.5;
+pub const MOMENT_MS: u64 = 15 * 60 * 1000;
+pub const MOMENTS: usize = 24 * 4;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -24,10 +27,38 @@ pub struct Room {
     pub all_bytes: u64,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LoadReport {
+    pub moments: Vec<Moment>,
+    pub threads: Vec<ThreadLoad>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Moment {
+    pub at_ms: u64,
+    pub cpu_percent: u8,
+    pub memory_bytes: u64,
+    pub threads_bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadLoad {
+    pub thread: ThreadId,
+    #[serde(default)]
+    pub memory_bytes: u64,
+    #[serde(default)]
+    pub disk_bytes: u64,
+}
+
 impl Room {
+    pub fn used_bytes(self) -> u64 {
+        self.all_bytes.saturating_sub(self.left_bytes)
+    }
+
     pub fn percent_used(self) -> u8 {
-        let used = self.all_bytes.saturating_sub(self.left_bytes);
-        let percent = used.saturating_mul(100) / self.all_bytes.max(1);
+        let percent = self.used_bytes().saturating_mul(100) / self.all_bytes.max(1);
         percent.min(100) as u8
     }
 
@@ -72,20 +103,24 @@ impl Load {
     }
 
     pub fn memory_left(&self) -> String {
-        size(self.memory.left_bytes, GIB)
+        memory_size(self.memory.left_bytes)
     }
 
     pub fn memory_in_all(&self) -> String {
-        size(self.memory.all_bytes.next_multiple_of(GIB), GIB)
+        memory_size(self.memory.all_bytes.next_multiple_of(GIB))
     }
 
     pub fn disk_left(&self) -> String {
-        size(self.disk.left_bytes, GB)
+        disk_size(self.disk.left_bytes)
     }
 
     pub fn disk_in_all(&self) -> String {
-        size(self.disk.all_bytes, GB)
+        disk_size(self.disk.all_bytes)
     }
+}
+
+pub fn memory_size(bytes: u64) -> String {
+    size(bytes, GIB)
 }
 
 pub fn disk_size(bytes: u64) -> String {

@@ -4,6 +4,7 @@ mod elsewhere;
 mod follow;
 mod found_servers;
 mod janitor;
+mod load;
 mod prs;
 mod tags;
 mod waits;
@@ -37,7 +38,7 @@ use meh_link::{
         StartThread, TerminalAction, TerminalChunk, ThreadCommand, UsageReport, UsedTurn, What,
         Why, WorkerCommand, WorkerInfo,
     },
-    load::Load,
+    load::{Load, Moment},
     pairing::Bytes,
     place,
     shared::{self, Profile, Project, State, shares},
@@ -98,6 +99,9 @@ struct Held {
     state: State,
     info: WorkerInfo,
     load: Option<Load>,
+    moments: Vec<Moment>,
+    memory: BTreeMap<ThreadId, u64>,
+    folders: BTreeMap<ThreadId, u64>,
     checkouts: BTreeMap<ProjectId, PathBuf>,
     known: BTreeMap<ProjectId, KnownProject>,
     known_profiles: BTreeMap<ProfileId, Profile>,
@@ -186,6 +190,9 @@ impl Desk {
             state,
             info,
             load: None,
+            moments: vec![],
+            memory: BTreeMap::new(),
+            folders: BTreeMap::new(),
             checkouts,
             known: worker.setting("projects")?,
             known_profiles: worker.setting(KNOWN_PROFILES)?,
@@ -706,14 +713,6 @@ impl Desk {
         }
     }
 
-    pub fn set_load(&self, load: Load) {
-        let mut held = self.0.held.lock().unwrap();
-        if held.load.as_ref() != Some(&load) {
-            held.load = Some(load.clone());
-            self.report(Report::Load { load });
-        }
-    }
-
     fn set_state(&self, state: State) {
         let mut held = self.0.held.lock().unwrap();
         if let Some(own) = state.devices.get(&self.0.own) {
@@ -956,6 +955,7 @@ impl Desk {
                 let report = self.usage(since_ms).map_err(say)?;
                 Ok(json!(report))
             }
+            WorkerCommand::Load => Ok(json!(self.load_report())),
             WorkerCommand::CouldHost => Ok(json!(moving::could_host(self.home(), self.0.own)?)),
             WorkerCommand::CanReach { addresses } => {
                 Ok(json!(meh_link::client::can_reach(&addresses).await))

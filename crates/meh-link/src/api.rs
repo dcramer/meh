@@ -458,6 +458,7 @@ pub enum WorkerCommand {
     Usage {
         since_ms: u64,
     },
+    Load,
     DebugReport,
     LookForUpdate,
     Update,
@@ -572,6 +573,7 @@ impl WorkerCommand {
             | Self::TakePart { .. }
             | Self::CouldHost
             | Self::CanReach { .. }
+            | Self::Load
             | Self::Usage { .. } => return None,
         })
     }
