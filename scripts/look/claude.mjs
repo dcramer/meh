@@ -69,7 +69,7 @@ async function turn(thread, words) {
     await wait(ms);
     const result = { type: 'tool_result', tool_use_id: id, content };
     message({ type: 'user', message: { role: 'user', content: [result] }, tool_use_result: detail });
-    await request('steer', { thread, tool: name, input }).catch(console.error);
+    await request('tool_done', { thread }).catch(console.error);
     for (const _ of heard.get(thread) ?? []) await say('Noted. I\'ll keep that in mind.');
     heard.delete(thread);
   };
