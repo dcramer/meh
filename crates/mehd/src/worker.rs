@@ -1,6 +1,8 @@
 use crate::{
     adapter::{Agent, Launch, Launcher, Output, Running},
-    now_ms, processes,
+    now_ms,
+    panics::{Panics, panicked},
+    processes,
     store::{Local, Store, StoreError},
     traced::Traced,
     worktree::{self, GitError, Unsaved},
@@ -202,6 +204,12 @@ fn cut_off() -> TurnEnd {
     }
 }
 
+fn crashed() -> TurnEnd {
+    TurnEnd::Failed {
+        error: "Something went wrong in meh while this was running.".to_owned(),
+    }
+}
+
 type Ask = (Command, oneshot::Sender<Result<()>>);
 
 struct Shared {
@@ -223,6 +231,67 @@ impl Shared {
             Some(traceparent) => traces.insert(thread, traceparent),
             None => traces.remove(&thread),
         };
+    }
+
+    fn actor(self: &Arc<Self>, thread: ThreadId) -> Result<Actor> {
+        let store = self.store.lock().unwrap();
+        let summary = store.summary(thread)?.ok_or(StoreError::NoThread)?;
+        let local = store.local(thread)?;
+        Ok(Actor {
+            outlived: summary.question.is_some() && !summary.running,
+            shared: self.clone(),
+            thread,
+            summary,
+            local,
+            agent: None,
+            native: None,
+            setup: None,
+            slot: None,
+            waiting: None,
+            traced: Traced::default(),
+            tries_again: false,
+        })
+    }
+
+    async fn after_a_panic(self: &Arc<Self>, thread: ThreadId, goes_on: bool) -> Result<Actor> {
+        processes::stop_soon(thread).await;
+        self.trace(thread, None);
+        let mut actor = self.actor(thread)?;
+        if actor.summary.running {
+            actor.log(EventKind::TurnFinished {
+                end: crashed(),
+                usage: Usage::default(),
+            })?;
+        }
+        if !goes_on {
+            let text = "Something in this thread keeps going wrong in meh, so it's stopped until \
+                        meh restarts.";
+            actor.log(EventKind::Note { text: text.into() })?;
+        }
+        Ok(actor)
+    }
+
+    async fn run(self: Arc<Self>, mut actor: Actor, commands: mpsc::UnboundedReceiver<Ask>) {
+        let thread = actor.thread;
+        let commands = Arc::new(tokio::sync::Mutex::new(commands));
+        let mut panics = Panics::default();
+        loop {
+            let commands = commands.clone();
+            let running = tokio::spawn(async move { actor.run(&mut *commands.lock().await).await });
+            if !panicked(running).await || self.store.is_poisoned() {
+                return;
+            }
+            let goes_on = panics.can_go_on();
+            tracing::warn!("gen_ai.conversation.id" = %thread, goes_on, "a thread crashed");
+            match self.after_a_panic(thread, goes_on).await {
+                Ok(again) if goes_on => actor = again,
+                Ok(_) => return,
+                Err(error) => {
+                    tracing::error!("exception.message" = %error, "gen_ai.conversation.id" = %thread, "couldn't start a thread again");
+                    return;
+                }
+            }
+        }
     }
 }
 
@@ -259,7 +328,7 @@ impl Worker {
             threads: Arc::default(),
         };
         for thread in threads.into_keys() {
-            let mut actor = worker.actor(thread)?;
+            let mut actor = worker.shared.actor(thread)?;
             if actor.summary.running {
                 actor.log(EventKind::TurnFinished {
                     end: cut_off(),
@@ -285,6 +354,14 @@ impl Worker {
 
     pub fn let_turns(&self) {
         self.shared.slots.add_permits(self.shared.most as usize);
+    }
+
+    pub fn is_broken(&self) -> bool {
+        self.shared.store.is_poisoned()
+    }
+
+    pub fn threads(&self) -> Vec<ThreadId> {
+        self.threads.lock().unwrap().keys().copied().collect()
     }
 
     pub async fn stop(&self) {
@@ -419,7 +496,7 @@ impl Worker {
             event,
             summary,
         });
-        self.run(thread, self.actor(thread)?);
+        self.run(thread, self.shared.actor(thread)?);
         self.send(thread, new.content, new.device).await?;
         Ok(thread)
     }
@@ -606,31 +683,10 @@ impl Worker {
         wait.await.map_err(|_| WorkerError::Gone)?
     }
 
-    fn actor(&self, thread: ThreadId) -> Result<Actor> {
-        let store = self.shared.store.lock().unwrap();
-        let summary = store.summary(thread)?.ok_or(StoreError::NoThread)?;
-        let local = store.local(thread)?;
-        let shared = self.shared.clone();
-        Ok(Actor {
-            outlived: summary.question.is_some() && !summary.running,
-            shared,
-            thread,
-            summary,
-            local,
-            agent: None,
-            native: None,
-            setup: None,
-            slot: None,
-            waiting: None,
-            traced: Traced::default(),
-            tries_again: false,
-        })
-    }
-
     fn run(&self, thread: ThreadId, actor: Actor) {
         let (sender, commands) = mpsc::unbounded_channel();
         self.threads.lock().unwrap().insert(thread, sender);
-        tokio::spawn(actor.run(commands));
+        tokio::spawn(self.shared.clone().run(actor, commands));
     }
 }
 
@@ -654,7 +710,7 @@ struct Actor {
 }
 
 impl Actor {
-    async fn run(mut self, mut commands: mpsc::UnboundedReceiver<Ask>) {
+    async fn run(mut self, commands: &mut mpsc::UnboundedReceiver<Ask>) {
         self.deliver().await;
         loop {
             let resume = self.resume_in();
@@ -1651,6 +1707,7 @@ mod tests {
         signed_out: bool,
         broken: bool,
         too_old_for: Option<String>,
+        panics: usize,
     }
 
     #[derive(Clone, Default)]
@@ -1684,6 +1741,14 @@ mod tests {
             let text = format!("{verb} {}", text.collect::<Vec<_>>().join("+"));
             self.0.lock().unwrap().heard.push(text);
         }
+
+        fn panic_if_told_to(&self) {
+            let mut script = self.0.lock().unwrap();
+            let left = script.panics.checked_sub(1);
+            script.panics = left.unwrap_or_default();
+            drop(script);
+            assert!(left.is_none(), "on purpose");
+        }
     }
 
     impl Agent for Fake {
@@ -1700,6 +1765,7 @@ mod tests {
         }
         fn send<'a>(&'a mut self, content: &'a [Block], _: &'a ModelChoice) -> Reply<'a, ()> {
             self.hear("send", content);
+            self.panic_if_told_to();
             self.say(EventKind::TurnStarted);
             Box::pin(async { Ok(()) })
         }
@@ -1708,6 +1774,7 @@ mod tests {
             Box::pin(async { Ok(()) })
         }
         fn interrupt(&self) -> Reply<'_, ()> {
+            self.panic_if_told_to();
             self.say(finished(TurnEnd::Interrupted));
             Box::pin(async { Ok(()) })
         }
@@ -1914,6 +1981,68 @@ mod tests {
             1,
             "one agent throughout"
         );
+    }
+
+    #[tokio::test]
+    async fn a_thread_goes_on_after_a_panic() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        bench.fake.0.lock().unwrap().panics = 1;
+        let interrupted = bench.worker.interrupt(thread).await;
+        assert!(matches!(interrupted, Err(WorkerError::Gone)));
+        bench.tell(thread, "two").await;
+        let summary = bench.until(|kind| *kind == finished(crashed())).await;
+        assert!(!summary.running);
+        bench.started().await;
+        assert_eq!(bench.fake.heard(), ["send one", "send two"]);
+        let launches = bench.fake.0.lock().unwrap().launches.clone();
+        assert_eq!(launches, [None, Some("session-1".to_owned())]);
+    }
+
+    #[tokio::test]
+    async fn a_thread_that_keeps_panicking_stops_alone() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        bench.finish().await;
+        bench.fake.0.lock().unwrap().panics = usize::MAX;
+        let mut sent = 0;
+        let person = Some(DeviceId::made_at(1));
+        let again = || vec![Block::text("again")];
+        while bench.worker.send(thread, again(), person).await.is_ok() {
+            sent += 1;
+            assert!(sent < 20);
+        }
+        bench
+            .until(|kind| matches!(kind, EventKind::Note { text } if text.contains("keeps going wrong")))
+            .await;
+        assert!(!bench.worker.is_broken());
+
+        bench.fake.0.lock().unwrap().panics = 0;
+        bench.thread("another").await;
+        bench.started().await;
+        assert_eq!(bench.fake.heard().last().unwrap(), "send another");
+    }
+
+    #[tokio::test]
+    async fn a_panic_while_using_the_database_breaks_the_worker_but_it_can_stop() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        assert!(!bench.worker.is_broken());
+        let shared = bench.worker.shared.clone();
+        let panicked = std::thread::spawn(move || {
+            let _held = shared.store.lock().unwrap();
+            panic!("on purpose");
+        });
+        assert!(panicked.join().is_err());
+        assert!(bench.worker.is_broken());
+        assert_eq!(bench.worker.threads(), [thread]);
+        let stopping = bench.worker.stop();
+        tokio::time::timeout(Duration::from_secs(10), stopping)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

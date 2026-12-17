@@ -365,6 +365,10 @@ impl Gateway {
         })))
     }
 
+    pub fn is_broken(&self) -> bool {
+        self.0.core.is_poisoned()
+    }
+
     fn core(&self) -> MutexGuard<'_, Core> {
         self.0.core.lock().unwrap()
     }

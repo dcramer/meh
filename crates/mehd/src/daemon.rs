@@ -7,7 +7,9 @@ use crate::{
     door::{Door, Owner},
     gateway::{Gateway, http},
     install::{self, Installer},
-    link, moving, moving_out, now_ms, pc, processes, reporting, stepping_in,
+    link, moving, moving_out, now_ms,
+    panics::{self, keep},
+    pc, processes, reporting, stepping_in,
     store::Store,
     tools::Tools,
     trial::{self, Trial},
@@ -108,9 +110,12 @@ impl Daemon {
             }
         };
         heed(notice.borrow_and_update().clone());
-        tokio::spawn(async move {
-            while notice.changed().await.is_ok() {
-                heed(notice.borrow_and_update().clone());
+        keep("passing on the notice", move || {
+            let (mut notice, heed) = (notice.clone(), heed.clone());
+            async move {
+                while notice.changed().await.is_ok() {
+                    heed(notice.borrow_and_update().clone());
+                }
             }
         });
         moving_out::call_off(&home, &key);
@@ -134,22 +139,35 @@ impl Daemon {
                 };
                 say_who_can_reach_it(listen, &config::addresses(listen, *port));
                 let (gateway, listen, port) = (gateway.clone(), listen.clone(), *port);
-                tokio::spawn(link::stay_here(gateway.clone(), desk.clone()));
-                tokio::spawn(http::drop_silent(gateway.clone()));
+                let (here, its_desk) = (gateway.clone(), desk.clone());
+                keep("running the gateway's own threads", move || {
+                    link::stay_here(here.clone(), its_desk.clone())
+                });
+                let listening_to = gateway.clone();
+                keep("dropping silent devices", move || {
+                    http::drop_silent(listening_to.clone())
+                });
                 let (hosting, before, its_home) = (gateway.clone(), from.clone(), home.clone());
                 let taken = config.taken.clone();
-                tokio::spawn(async move {
-                    if let Some(taken) = taken {
-                        moving_out::settle_in(&hosting, &taken).await;
+                keep("finishing a move", move || {
+                    let (hosting, its_home) = (hosting.clone(), its_home.clone());
+                    let (taken, before) = (taken.clone(), before.clone());
+                    async move {
+                        if let Some(taken) = taken {
+                            moving_out::settle_in(&hosting, &taken).await;
+                        }
+                        if let Some(before) = before
+                            && !moving::settle_in(&hosting, &its_home, &before).await
+                        {
+                            return;
+                        }
+                        keep("renewing sign-ins", move || {
+                            http::renew_sign_ins(hosting.clone())
+                        });
                     }
-                    if let Some(before) = before
-                        && !moving::settle_in(&hosting, &its_home, &before).await
-                    {
-                        return;
-                    }
-                    http::renew_sign_ins(hosting).await;
                 });
-                tokio::spawn(updates.clone().look());
+                let looking = updates.clone();
+                keep("looking for updates", move || looking.clone().look());
                 let (offering, proven) = (gateway.clone(), updates.clone());
                 if KEYS.is_some() {
                     tokio::spawn(async move {
@@ -157,13 +175,17 @@ impl Daemon {
                         offering.offer_release();
                     });
                 }
-                tokio::spawn(async move {
-                    loop {
-                        tokio::time::sleep(NETWORK).await;
-                        let now = config::addresses(&listen, port);
-                        say_who_can_reach_it(&listen, &now);
-                        let moved = listen_on(&gateway, &now, &listening).await;
-                        log_error("couldn't listen on a new network", moved);
+                keep("listening on new networks", move || {
+                    let (gateway, listen) = (gateway.clone(), listen.clone());
+                    let (listening, say) = (listening.clone(), say_who_can_reach_it.clone());
+                    async move {
+                        loop {
+                            tokio::time::sleep(NETWORK).await;
+                            let now = config::addresses(&listen, port);
+                            say(&listen, &now);
+                            let moved = listen_on(&gateway, &now, &listening).await;
+                            log_error("couldn't listen on a new network", moved);
+                        }
                     }
                 });
             }
@@ -172,42 +194,22 @@ impl Daemon {
                 let old = log_error("couldn't point to the gateway", opened).flatten();
                 if let (Some(hosted), Some(old)) = (hosted, &old) {
                     old.point_to(paired.moved());
-                    tokio::spawn(point(old.clone(), home.clone(), hosted.clone()));
+                    let (old, home, hosted) = (old.clone(), home.clone(), hosted.clone());
+                    keep("pointing to the new gateway", move || {
+                        point(old.clone(), home.clone(), hosted.clone())
+                    });
                 }
-                let mut paired = (**paired).clone();
-                let mut client = Client::new(paired.clone(), key.clone())?;
-                let (desk, updates, its_home) = (desk.clone(), updates.clone(), home.clone());
-                tokio::spawn(async move {
-                    loop {
-                        let found = |addresses| {
-                            let now = Paired {
-                                addresses,
-                                ..paired.clone()
-                            };
-                            if let Some(old) = &old {
-                                old.point_to(now.moved());
-                            }
-                            let saved = Config::load(&its_home).and_then(|mut config| {
-                                if let Role::Worker { paired, .. } = &mut config.role {
-                                    **paired = now;
-                                }
-                                config.save(&its_home)
-                            });
-                            log_error("couldn't save the gateway's new addresses", saved);
-                        };
-                        let linked =
-                            link::stay_linked(client, desk.clone(), updates.clone(), found);
-                        let moved = linked.await;
-                        paired = moving::follow(&its_home, &paired, &moved);
-                        if let Some(old) = &old {
-                            old.point_to(moved);
-                        }
-                        let next = Client::new(paired.clone(), key.clone());
-                        let Some(next) = log_error("couldn't use the new gateway", next) else {
-                            return;
-                        };
-                        client = next;
-                    }
+                Client::new((**paired).clone(), key.clone())?;
+                let linking = Linking {
+                    paired: Arc::new(Mutex::new((**paired).clone())),
+                    key: key.clone(),
+                    desk: desk.clone(),
+                    updates: updates.clone(),
+                    home: home.clone(),
+                    old,
+                };
+                keep("staying linked to the gateway", move || {
+                    linking.clone().stay()
                 });
             }
             _ => {
@@ -217,18 +219,29 @@ impl Daemon {
                 );
             }
         }
-        tokio::spawn(desk.clone().watch_prs());
-        tokio::spawn(desk.clone().watch_waits());
-        tokio::spawn(desk.clone().tidy());
-        tokio::spawn(desk.clone().follow());
-        let mut agents = installer.watch();
-        let telling = desk.clone();
-        tokio::spawn(async move {
-            while agents.changed().await.is_ok() {
-                telling.show_agents();
+        let its = desk.clone();
+        keep("watching pull requests", move || its.clone().watch_prs());
+        let its = desk.clone();
+        keep("watching what threads wait for", move || {
+            its.clone().watch_waits()
+        });
+        let its = desk.clone();
+        keep("tidying up", move || its.clone().tidy());
+        let its = desk.clone();
+        keep("following threads", move || its.clone().follow());
+        let (agents, telling) = (installer.watch(), desk.clone());
+        keep("showing which agents there are", move || {
+            let (mut agents, telling) = (agents.clone(), telling.clone());
+            async move {
+                while agents.changed().await.is_ok() {
+                    telling.show_agents();
+                }
             }
         });
-        tokio::spawn(keep_agents(desk.clone(), installer));
+        let its = desk.clone();
+        keep("keeping agents up to date", move || {
+            keep_agents(its.clone(), installer.clone())
+        });
         Ok(Self {
             desk,
             gateway,
@@ -254,15 +267,62 @@ impl Daemon {
         }
     }
 
+    pub async fn broken(&self) {
+        panics::until(|| {
+            let gateway = self.gateway.as_ref();
+            self.desk.is_broken() || gateway.is_some_and(Gateway::is_broken)
+        })
+        .await;
+    }
+
     pub async fn stop(self) {
         self.desk.worker().stop().await;
-        let threads = self
-            .desk
-            .worker()
-            .all()
-            .map(|all| all.into_keys().collect::<Vec<_>>());
-        let threads = threads.unwrap_or_default();
+        let threads = self.desk.worker().threads();
         let _ = tokio::task::spawn_blocking(move || processes::stop_all(&threads)).await;
+    }
+}
+
+#[derive(Clone)]
+struct Linking {
+    paired: Arc<Mutex<Paired>>,
+    key: DeviceKey,
+    desk: Desk,
+    updates: Updates,
+    home: Home,
+    old: Option<Gateway>,
+}
+
+impl Linking {
+    async fn stay(self) {
+        loop {
+            let paired = self.paired.lock().unwrap().clone();
+            let client = Client::new(paired.clone(), self.key.clone());
+            let Some(client) = log_error("couldn't use the gateway", client) else {
+                return;
+            };
+            let found = |addresses| {
+                let now = Paired {
+                    addresses,
+                    ..paired.clone()
+                };
+                if let Some(old) = &self.old {
+                    old.point_to(now.moved());
+                }
+                let saved = Config::load(&self.home).and_then(|mut config| {
+                    if let Role::Worker { paired, .. } = &mut config.role {
+                        **paired = now;
+                    }
+                    config.save(&self.home)
+                });
+                log_error("couldn't save the gateway's new addresses", saved);
+            };
+            let (desk, updates) = (self.desk.clone(), self.updates.clone());
+            let moved = link::stay_linked(client, desk, updates, found).await;
+            *self.paired.lock().unwrap() = moving::follow(&self.home, &paired, &moved);
+            if let Some(old) = &self.old {
+                old.point_to(moved);
+            }
+        }
     }
 }
 

@@ -27,6 +27,10 @@ mehd
 All of it runs as your user, never as root. systemd or launchd starts mehd with the device. Where there's
 neither, run `meh start` after each restart.
 
+If a bug crashes one thread, mehd ends its turn and starts that thread again. What mehd does in the background,
+such as checking pull requests, also starts again by itself. All of mehd only restarts if a crash leaves its
+data locked, which also ends the turns that were running.
+
 ## What it keeps
 
 ```text

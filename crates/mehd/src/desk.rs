@@ -294,6 +294,16 @@ impl Desk {
         &self.0.home
     }
 
+    pub fn is_broken(&self) -> bool {
+        let own = &self.0;
+        own.worker.is_broken()
+            || own.held.is_poisoned()
+            || own.lent.is_poisoned()
+            || own.asked.is_poisoned()
+            || own.watched.is_poisoned()
+            || own.gateways.is_poisoned()
+    }
+
     pub fn worker(&self) -> &Worker {
         &self.0.worker
     }

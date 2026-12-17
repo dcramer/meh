@@ -6,8 +6,10 @@ use mehd::{
     trial::Trial,
     update,
 };
-use std::process::ExitCode;
+use std::{process::ExitCode, time::Duration};
 use tokio::signal::unix::{SignalKind, signal};
+
+const BEFORE_STARTING_AGAIN: Duration = Duration::from_secs(2);
 
 fn main() -> ExitCode {
     let asked = match cli::begin(std::env::args_os().collect()) {
@@ -90,8 +92,11 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Update(update::Ready),
         Again,
         GoBack(String),
+        Broken,
     }
     let next = tokio::select! {
+        biased;
+        () = daemon.broken() => Next::Broken,
         _ = terminate.recv() => Next::Stop,
         _ = interrupt.recv() => Next::Stop,
         ready = daemon.updated(), if updates => Next::Update(ready),
@@ -112,6 +117,15 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Next::Again => {
             drop(telemetry);
             Err(update::start_over(&own).into())
+        }
+        Next::Broken => {
+            tracing::error!("starting again, because a crash left something locked");
+            drop(telemetry);
+            tokio::select! {
+                _ = terminate.recv() => Ok(()),
+                _ = interrupt.recv() => Ok(()),
+                () = tokio::time::sleep(BEFORE_STARTING_AGAIN) => Err(update::start_over(&own).into()),
+            }
         }
         Next::GoBack(why) => match go_back(&why) {
             Some(error) => Err(error.into()),
