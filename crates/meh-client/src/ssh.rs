@@ -1022,7 +1022,7 @@ esac
         });
         let ask = |secret: &str, prompt: &str, hint: &str| {
             let (asks, prompt, hint) = (format!("{port} {secret}"), prompt.into(), hint.into());
-            tokio::task::spawn_blocking(move || answer_from(&asks, prompt, hint))
+            meh_telemetry::blocking(move || answer_from(&asks, prompt, hint))
         };
         assert_eq!(ask("another", "Password:", "").await.unwrap(), None);
 

@@ -65,6 +65,12 @@ pub enum WorkerError {
     Io(#[from] std::io::Error),
 }
 
+impl From<tokio::task::JoinError> for WorkerError {
+    fn from(_: tokio::task::JoinError) -> Self {
+        Self::Gone
+    }
+}
+
 type Result<T> = std::result::Result<T, WorkerError>;
 
 const MOST_WAKES: u32 = 3;
@@ -487,7 +493,8 @@ impl Worker {
         let titled = title.is_some();
         let title = title.unwrap_or_else(|| gist::title(&new.content));
         let (repo, root, from, name) = (new.repo.clone(), new.root, new.from, title.clone());
-        let tree = blocking(move || worktree::create(&repo, &root, &name, &from)).await??;
+        let tree =
+            meh_telemetry::blocking(move || worktree::create(&repo, &root, &name, &from)).await??;
 
         let (profile, choice, parent) = (new.profile, new.choice, new.parent);
         let kind = EventKind::Created {
@@ -1150,10 +1157,10 @@ impl Actor {
     async fn delete(&mut self) -> Result<()> {
         self.stop(TurnEnd::Interrupted).await;
         let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
-        blocking(move || worktree::discard(&repo, &tree)).await??;
+        meh_telemetry::blocking(move || worktree::discard(&repo, &tree)).await??;
         if let Some(session) = self.local.session.clone() {
             let (launcher, profile) = (self.shared.launcher.clone(), self.summary.profile);
-            blocking(move || launcher.forget(profile, &session)).await?;
+            meh_telemetry::blocking(move || launcher.forget(profile, &session)).await?;
         }
         self.shared.store.with(|store| store.delete(self.thread))?;
         let _ = self.shared.updates.send(Update::Gone {
@@ -1165,7 +1172,7 @@ impl Actor {
     async fn forget_folder(&mut self) -> Result<()> {
         if self.local.removed && !self.local.forgotten {
             let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
-            blocking(move || worktree::forget(&repo, &tree)).await??;
+            meh_telemetry::blocking(move || worktree::forget(&repo, &tree)).await??;
             self.local.forgotten = true;
             self.save();
         }
@@ -1216,7 +1223,7 @@ impl Actor {
             return Ok(Some(Cleanup::Kept));
         }
         let (tree, merged) = (self.local.worktree.clone(), self.is_merged());
-        let unsaved = blocking(move || worktree::unsaved(&tree)).await??;
+        let unsaved = meh_telemetry::blocking(move || worktree::unsaved(&tree)).await??;
         Ok((!nothing_lost(&unsaved, merged)).then_some(Cleanup::Kept))
     }
 
@@ -1260,7 +1267,7 @@ impl Actor {
     async fn remove_folder(&mut self, merged_at: Option<String>) -> Result<Cleanup> {
         let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
         let merged = self.is_merged();
-        blocking(move || {
+        meh_telemetry::blocking(move || {
             if !nothing_lost(&worktree::unsaved(&tree)?, merged) {
                 return Ok::<_, worktree::GitError>(Cleanup::Kept);
             }
@@ -1285,7 +1292,7 @@ impl Actor {
     async fn unpack(&mut self) -> Result<()> {
         if self.local.removed {
             let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
-            blocking(move || worktree::restore(&repo, &tree)).await??;
+            meh_telemetry::blocking(move || worktree::restore(&repo, &tree)).await??;
             (self.local.removed, self.local.forgotten) = (false, false);
             self.local.setup = self.local.made_with.clone();
             self.save();
@@ -1308,7 +1315,7 @@ impl Actor {
         let (thread, port) = (self.thread, self.local.port);
         self.setup = Some(Box::pin(async move {
             let (folder, files) = (tree.path.clone(), setup.copy);
-            blocking(move || worktree::copy(&repo, &tree, &files))
+            meh_telemetry::blocking(move || worktree::copy(&repo, &tree, &files))
                 .await
                 .map_err(|e| e.to_string())?
                 .map_err(|e| format!("couldn't copy the project's files: {e}"))?;
@@ -1863,13 +1870,6 @@ async fn turn_came(waiting: &mut Option<WaitingForSlot>) -> Option<OwnedSemaphor
         Some(waiting) => waiting.await,
         None => std::future::pending().await,
     }
-}
-
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T> {
-    let span = tracing::Span::current();
-    tokio::task::spawn_blocking(move || span.in_scope(work))
-        .await
-        .map_err(|_| WorkerError::Gone)
 }
 
 fn setup_step(script: &str, status: StepStatus, error: Option<String>) -> EventKind {

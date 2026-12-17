@@ -340,7 +340,7 @@ async fn take_in(
     _: HasTicket,
     Json(take): Json<TakeIn>,
 ) -> Result<Json<()>> {
-    let taking = tokio::task::spawn_blocking(move || moving_out::take_in(&gateway, &take));
+    let taking = meh_telemetry::blocking(move || moving_out::take_in(&gateway, &take));
     taking.await.map_err(io::Error::other)?.map(Json)
 }
 

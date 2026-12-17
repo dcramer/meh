@@ -5242,6 +5242,7 @@ dependencies = [
  "axum",
  "meh-link",
  "meh-proto",
+ "meh-telemetry",
  "mehd",
  "rand 0.10.5",
  "serde",

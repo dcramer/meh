@@ -10,7 +10,7 @@ mod trace;
 pub use clean::{set_names, without_keys};
 pub use outbox::{content, follow, follow_ours, is_on, test};
 pub use receiver::{Ours, Receiver, Setting, is_built_in, is_dsn};
-pub use trace::{exited, failed, here, process, resume, timed};
+pub use trace::{blocking, exited, failed, here, process, resume, timed};
 
 use meh_version::VERSION;
 use outbox::Outbox;

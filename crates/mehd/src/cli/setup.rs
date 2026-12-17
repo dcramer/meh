@@ -495,7 +495,7 @@ fn last_words(log: &[u8]) -> Option<String> {
 
 pub async fn owner(home: &Home, method: &'static str, params: Value) -> Result<Value> {
     let socket = home.0.join("run/mehd.sock");
-    let asked = tokio::task::spawn_blocking(move || door::ask(&socket, None, method, params));
+    let asked = meh_telemetry::blocking(move || door::ask(&socket, None, method, params));
     asked.await.map_err(|error| error.to_string())?
 }
 

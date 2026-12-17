@@ -167,7 +167,7 @@ async fn diff(context: &Context<'_>, path: &str) -> Result<View, String> {
         .map_err(say)?
         .worktree;
     let name = path.to_owned();
-    let text = tokio::task::spawn_blocking(move || worktree::diff(&tree, &name)).await;
+    let text = meh_telemetry::blocking(move || worktree::diff(&tree, &name)).await;
     let text = text.map_err(say)?.map_err(say)?;
     Ok(View::Diff {
         path: path.to_owned(),
@@ -182,7 +182,7 @@ async fn overview(context: &Context<'_>) -> Result<View, String> {
         vec![]
     } else {
         let tree = local.worktree.clone();
-        tokio::task::spawn_blocking(move || worktree::changes(&tree))
+        meh_telemetry::blocking(move || worktree::changes(&tree))
             .await
             .map_err(say)?
             .map_err(say)?

@@ -33,10 +33,7 @@ impl Panel for Files {
             }
             let path = action["path"].as_str().unwrap_or_default().to_owned();
             let work = move || open(&local.worktree, &path);
-            tokio::task::spawn_blocking(work)
-                .await
-                .map_err(say)?
-                .map(show)
+            meh_telemetry::blocking(work).await.map_err(say)?.map(show)
         })
     }
 }

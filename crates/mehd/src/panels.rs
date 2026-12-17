@@ -38,7 +38,7 @@ const ALL: [&dyn Panel; 6] = [
 
 pub async fn tabs(desk: &Desk, thread: ThreadId) -> Vec<Tab> {
     let desk = desk.clone();
-    let tabs = tokio::task::spawn_blocking(move || {
+    let tabs = meh_telemetry::blocking(move || {
         let tab = |panel: &&dyn Panel| Tab {
             id: panel.id().to_owned(),
             name: panel.name().to_owned(),

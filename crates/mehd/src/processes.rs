@@ -62,7 +62,7 @@ pub fn memory(thread: ThreadId) -> u64 {
 }
 
 pub async fn stop_soon(thread: ThreadId) {
-    let _ = tokio::task::spawn_blocking(move || stop(thread)).await;
+    let _ = meh_telemetry::blocking(move || stop(thread)).await;
 }
 
 #[cfg(target_os = "linux")]

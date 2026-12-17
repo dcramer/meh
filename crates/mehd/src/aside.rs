@@ -1,10 +1,8 @@
-use crate::words::say;
 use std::sync::{Mutex, MutexGuard};
 use tokio::{
     runtime::{Handle, RuntimeFlavor},
-    task::{block_in_place, spawn_blocking},
+    task::block_in_place,
 };
-use tracing::Span;
 
 pub fn aside<T>(work: impl FnOnce() -> T) -> T {
     let flavor = Handle::try_current().map(|handle| handle.runtime_flavor());
@@ -13,14 +11,6 @@ pub fn aside<T>(work: impl FnOnce() -> T) -> T {
     } else {
         work()
     }
-}
-
-pub async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> T + Send + 'static,
-) -> Result<T, String> {
-    let span = Span::current();
-    let work = spawn_blocking(move || span.in_scope(work));
-    work.await.map_err(say)
 }
 
 pub struct Aside<T>(Mutex<T>);

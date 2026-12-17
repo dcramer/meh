@@ -366,7 +366,7 @@ impl Host for Arc<Tools> {
                 let done = desk.worker().tool_done(thread).await;
                 log_error("couldn't pass on what was said", done);
             }
-            let advice = tokio::task::spawn_blocking(move || tools.advise(thread, &params)).await;
+            let advice = meh_telemetry::blocking(move || tools.advise(thread, &params)).await;
             advice.unwrap_or_else(|_| json!({}))
         })
     }
