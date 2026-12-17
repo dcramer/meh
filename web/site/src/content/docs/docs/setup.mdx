@@ -22,8 +22,14 @@ in there. If there's none, the first thread asks you to sign in.
 
 ## On another device
 
-Choose **Another device**. The app shows a command. Run it there, and paste the link it prints back
-into the app.
+Choose **Another device** and type what you'd type after `ssh`, such as `atlas` or `you@192.168.1.24`. The
+app puts mehd there, makes it the gateway and connects to it. If `ssh` asks for a password, or whether you
+trust the device's key, the app shows you that. It doesn't keep the password.
+
+If meh is a gateway there already, the app only connects to it. You can also paste the link from
+`meh setup code`.
+
+Without SSH, choose **Use a command**. Run it there, and paste the link it prints back into the app.
 
 ```sh
 curl -fsSL https://meh.tools/install | sh -s -- --gateway --code K7Q4M2
@@ -64,12 +70,17 @@ runs agents doesn't need the app.
 
 ## Add more
 
-**Add device** in **Settings > Devices** asks what it's for:
+**Add device** in **Settings > Devices** takes:
 
 | | |
 | --- | --- |
-| **Run threads** | Gives you a command to run there. **It isn't joining** has what to try if nothing happens |
-| **Just the app** | Gives you a link. In the other app, choose **Another device**, then **It already has meh**, and paste it |
+| **What you'd type after `ssh`** | Puts mehd there and joins it to your gateway |
+| **A link from another gateway** | Asks whether this app should [use that one](/docs/gateway/#using-another-one) instead |
+| **Use a command** | For a device without SSH. Run it there. **It isn't joining** has what to try if nothing happens |
+| **Just the app** | Gives you a link. In the other app, choose **Another device** and paste it |
+
+The app carries mehd for some systems. On others, the device downloads it from meh.tools. A device that's
+set up already keeps the mehd it has.
 
 :::caution[Agents can do anything your user can]
 If a device has things an agent shouldn't touch, have only the app there, and run agents on another

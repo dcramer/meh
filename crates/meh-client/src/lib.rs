@@ -14,6 +14,7 @@ pub mod servers;
 pub mod setup;
 pub mod sidebar;
 pub mod sky;
+pub mod ssh;
 pub mod updater;
 pub mod usage;
 pub mod words;

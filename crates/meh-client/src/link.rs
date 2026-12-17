@@ -86,6 +86,17 @@ pub struct Following<T> {
     task: AbortHandle,
 }
 
+impl<T: Send + 'static> Following<T> {
+    pub(crate) fn start<F: Future<Output = ()> + Send + 'static>(
+        runtime: &Handle,
+        run: impl FnOnce(UnboundedSender<T>) -> F,
+    ) -> Self {
+        let (out, news) = unbounded_channel();
+        let task = runtime.spawn(run(out)).abort_handle();
+        Self { news, task }
+    }
+}
+
 impl<T> Drop for Following<T> {
     fn drop(&mut self) {
         self.task.abort();
@@ -265,9 +276,7 @@ impl Link {
         &self,
         run: impl FnOnce(UnboundedSender<T>) -> F,
     ) -> Following<T> {
-        let (out, news) = unbounded_channel();
-        let task = self.runtime.spawn(run(out)).abort_handle();
-        Following { news, task }
+        Following::start(&self.runtime, run)
     }
 
     fn ask<T: Send + 'static>(

@@ -27,6 +27,13 @@ pub fn is_a_command(typed: &str) -> bool {
     first.is_some_and(|first| ["curl", "meh"].contains(&first))
 }
 
+pub fn is_an_address(typed: &str) -> bool {
+    let has_port = typed
+        .split_once(':')
+        .is_some_and(|(host, port)| !host.contains('@') && port.parse::<u16>().is_ok());
+    typed.starts_with("https://") || has_port
+}
+
 pub fn join_command(address: &str, code: &str) -> String {
     let address = address.strip_suffix(":7433").unwrap_or(address);
     format!("{INSTALL} --join {address} --code {code}")
@@ -775,6 +782,10 @@ mod tests {
         );
         assert!(is_a_command(&gateway_command(&code)));
         assert!(!is_a_command("https://192.168.1.24:7433#K7Q4M2"));
+        assert!(is_an_address("https://192.168.1.24:7433#K7Q4M2"));
+        assert!(is_an_address("192.168.1.24:7433"));
+        assert!(!is_an_address("you@192.168.1.24"));
+        assert!(!is_an_address("fd7a::24"));
         assert_eq!(
             join_command("192.168.1.24:7433", "K7Q4M2"),
             "curl -fsSL https://meh.tools/install | sh -s -- --join 192.168.1.24 --code K7Q4M2"

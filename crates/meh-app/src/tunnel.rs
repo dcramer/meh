@@ -42,10 +42,6 @@ impl Tunnels {
     }
 }
 
-pub fn is_host(host: &str) -> bool {
-    !host.is_empty() && !host.starts_with('-') && !host.contains(char::is_whitespace)
-}
-
 const HOLD: &str = "exec sh -c 'cat > /dev/null; kill $PPID'";
 
 fn arguments(host: &str, gateway: &str) -> Vec<String> {
@@ -103,6 +99,7 @@ mod tests {
 
     #[test]
     fn a_host_is_never_an_option() {
+        use meh_client::ssh::is_host;
         assert!(is_host("dana@cloud-01"));
         for bad in ["", "-oProxyCommand=x", "a b"] {
             assert!(!is_host(bad), "{bad}");

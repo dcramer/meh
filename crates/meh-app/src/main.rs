@@ -29,6 +29,7 @@ mod preview;
 mod profile;
 mod profiles;
 mod projects;
+mod reach;
 mod relief;
 mod rows;
 mod settings;
@@ -192,6 +193,9 @@ fn in_wsl() -> bool {
 }
 
 fn main() {
+    if let Some(answered) = meh_client::ssh::answer_ssh() {
+        std::process::exit(i32::from(!answered));
+    }
     if std::env::args().nth(1).as_deref() == Some("--version") {
         println!("meh {}", meh_link::release::VERSION);
         return;

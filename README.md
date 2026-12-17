@@ -123,7 +123,8 @@ A mehd built here doesn't update itself. After a change, send it again, or let t
 ./dev run --with-mehd
 ```
 
-Then **Settings > Devices** has **Update from this app** for the devices that run an older build. That
+That app also puts its mehd on new devices, with **Add device** and the same name you'd give `./dev send`.
+**Settings > Devices** has **Update from this app** for the devices that run an older build. That
 needs no SSH, waits for running turns, and goes back if the new build doesn't work.
 
 ## Releasing

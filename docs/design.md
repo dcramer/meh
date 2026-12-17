@@ -267,6 +267,10 @@ itself.
   is asked for the first time it's needed there.
 - **4** **Back where you were,** with the new computer chosen.
 
+Changed since: Add device takes a name first. The app runs ssh, shows what it asks, sends the
+mehd it carries and joins the device by itself. The command is for devices without SSH. A link in
+the same box switches the app to that gateway, after asking.
+
 #### Other paths
 
 - **AD1** **The first computer** gets --gateway instead of --join. It becomes the gateway and

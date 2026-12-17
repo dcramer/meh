@@ -2,6 +2,7 @@ use crate::{
     face::Face,
     look::{SLAB, look},
     names::{self, Named as _},
+    reach::NAME_OR_LINK,
     setup::{Pick, Setup, Step, busy, field, online, text, trouble_line},
     shell::{Shell, heading, sentence},
     ui::{self, Ring as _, Weight},
@@ -324,53 +325,48 @@ impl Shell {
         let Some(setup) = &self.setup else {
             return vec![];
         };
-        let Step::Another { code, has_meh, .. } = &setup.step else {
+        let Step::Another { code, by_hand, .. } = &setup.step else {
             return vec![];
         };
-        let (look, has_meh, waiting) = (look(cx), *has_meh, setup.waiting);
-        let kinds = [(false, "It's new"), (true, "It already has meh")].map(|(has, name)| {
-            ui::choice(("has-meh", usize::from(has)), name, has == has_meh, cx).on_click(
-                cx.listener(move |shell, _, window, cx| {
-                    let Some(setup) = shell.setup.as_mut().filter(|setup| !setup.waiting) else {
-                        return;
-                    };
-                    if let Step::Another { has_meh, .. } = &mut setup.step {
-                        *has_meh = has;
-                    }
-                    setup.trouble = None;
-                    setup.field.update(cx, |field, cx| field.focus(window, cx));
-                    cx.notify();
-                }),
-            )
-        });
-        let command = if has_meh {
-            "meh setup code".to_owned()
-        } else {
-            setup::gateway_command(code)
-        };
+        let by_hand = *by_hand;
+        let mut content = vec![heading("Set up another device").into_any_element()];
+        let is_reaching = setup.reaching.is_some();
+        let waiting = setup.waiting && !is_reaching;
+        let back = ui::button("start-over", "Back", Weight::Plain, cx)
+            .when(waiting, |button| button.opacity(0.5))
+            .children(names::off(waiting))
+            .on_click(cx.listener(move |shell, _, _, cx| match is_reaching {
+                true => shell.stop_reaching(cx),
+                false => shell.back_to_choose(cx),
+            }));
+        let foot = div().flex().items_center().gap(px(8.)).child(back);
+        if let Some((reaching, buttons)) = self.render_reaching(cx) {
+            content.push(reaching);
+            content.push(foot.children(buttons).into_any_element());
+            return content;
+        }
         let typed = setup.field.read(cx).value();
-        let read = client::read_invitation(&typed);
-        let lacks_code = has_meh && read.is_some_and(|(_, code)| code.is_none());
-        let mut content = vec![
-            heading("Set up another device").into_any_element(),
-            div()
-                .flex()
-                .self_start()
-                .gap(px(2.))
-                .p(px(2.))
-                .rounded(px(8.))
-                .bg(look.raise)
-                .children(kinds)
-                .into_any_element(),
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(ui::label("Run this on it, in any terminal", cx))
-                .child(self.command_box(command, cx))
-                .into_any_element(),
-            field("Then paste the link it prints", &setup.field, cx),
-        ];
+        let is_link = setup::is_an_address(typed.trim());
+        let read = client::read_invitation(&typed).filter(|_| is_link);
+        let lacks_code = !by_hand && read.is_some_and(|(_, code)| code.is_none());
+        if by_hand {
+            let command = setup::gateway_command(code);
+            content.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(ui::label("Run this on it, in any terminal", cx))
+                    .child(self.command_box(command, cx))
+                    .child(ui::quiet("If it has meh already: meh setup code", cx))
+                    .into_any_element(),
+            );
+        }
+        let name = match by_hand {
+            true => "Then paste the link it prints",
+            false => NAME_OR_LINK,
+        };
+        content.push(field(name, &setup.field, cx));
         if lacks_code {
             content.push(field("And the code that goes with it", &setup.second, cx));
         }
@@ -385,19 +381,36 @@ impl Shell {
             Some(_) => "Try again",
             None => "Connect",
         };
-        let back = ui::button("start-over", "Back", Weight::Plain, cx)
+        let other = match by_hand {
+            true => "Use SSH instead",
+            false => "Use a command",
+        };
+        let other = ui::button("by-hand", other, Weight::Quiet, cx)
+            .text_color(look(cx).quiet)
             .when(waiting, |button| button.opacity(0.5))
             .children(names::off(waiting))
-            .on_click(cx.listener(|shell, _, _, cx| shell.back_to_choose(cx)));
+            .on_click(cx.listener(|shell, _, window, cx| {
+                let Some(setup) = shell.setup.as_mut().filter(|setup| !setup.waiting) else {
+                    return;
+                };
+                setup.trouble = None;
+                let mut like = "atlas";
+                if let Step::Another { by_hand, .. } = &mut setup.step {
+                    *by_hand = !*by_hand;
+                    if *by_hand {
+                        like = "https://…";
+                    }
+                }
+                setup.start_typing(like, window, cx);
+                cx.notify();
+            }));
         content.push(
-            div()
-                .flex()
-                .gap(px(8.))
-                .child(back)
-                .when(!typed.trim().is_empty(), |foot| {
-                    foot.child(self.next_button(connect, true, cx))
-                })
-                .into_any_element(),
+            foot.when(!typed.trim().is_empty(), |foot| {
+                foot.child(self.next_button(connect, true, cx))
+            })
+            .child(div().flex_1())
+            .child(other)
+            .into_any_element(),
         );
         content
     }
