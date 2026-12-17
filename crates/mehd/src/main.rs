@@ -2,6 +2,7 @@ use mehd::{
     cli::{self, Begin, Run},
     config::{self, Config},
     daemon::Daemon,
+    log::Log,
     moving::{self, moving_out},
     ports, service,
     update::{self, trial::Trial},
@@ -46,7 +47,9 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let home = config::home();
     let trial = Trial::resume(&home);
     let started = Config::load(&home);
-    let telemetry = meh_telemetry::start("mehd");
+    let log = Log::of(&home);
+    log.swap_when_full();
+    let telemetry = meh_telemetry::start_logging_to("mehd", log);
     let go_back = |why: &str| {
         let trial = trial.as_ref()?;
         Some(update::go_back(trial, &home, &own, why))

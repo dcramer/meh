@@ -13,6 +13,7 @@ pub use kind::kind_of;
 pub use outbox::{content, follow, follow_ours, is_on, test};
 pub use receiver::{Ours, Receiver, Setting, is_built_in, is_dsn};
 pub use trace::{blocking, exited, failed, here, process, resume, timed};
+pub use tracing_subscriber::fmt::MakeWriter;
 pub use uuid::Uuid;
 
 use meh_version::VERSION;
@@ -44,6 +45,13 @@ pub struct Telemetry(
 );
 
 pub fn start(service: &'static str) -> Telemetry {
+    start_logging_to(service, std::io::stderr)
+}
+
+pub fn start_logging_to(
+    service: &'static str,
+    log: impl for<'a> MakeWriter<'a> + Send + Sync + 'static,
+) -> Telemetry {
     let level = std::env::var("MEH_LOG").ok();
     let level = level.and_then(|level| level.parse().ok());
     let level = level.unwrap_or(LevelFilter::INFO);
@@ -69,7 +77,7 @@ pub fn start(service: &'static str) -> Telemetry {
             .with_targets(OWN.map(|target| (target, level)))
     };
     let log = tracing_subscriber::fmt::layer()
-        .with_writer(std::io::stderr)
+        .with_writer(log)
         .with_ansi(std::io::stderr().is_terminal())
         .with_target(false)
         .with_filter(filter_fn(|data| data.is_event()))

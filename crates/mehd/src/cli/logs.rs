@@ -1,32 +1,23 @@
 use super::{out::Out, reach};
 use crate::{
-    config,
+    config, log,
     problem::{Problem, Result},
-    service, words,
+    words,
 };
 use serde::Deserialize;
 use serde_json::json;
-use std::{
-    fs::File,
-    io::{Read, Seek, SeekFrom},
-    time::Duration,
-};
+use std::time::Duration;
 
 const MOST: u64 = 4 * 1024 * 1024;
 const LOOK: Duration = Duration::from_millis(300);
 
 pub async fn show(follow: bool, lines: usize, out: Out) -> Result<()> {
-    let path = service::log_file(&config::home());
+    let home = config::home();
     let none = |_| {
-        let text = format!("there's no log at {}", path.display());
+        let text = format!("there's no log at {}", log::file(&home).display());
         Problem::from(text).hint("meh doctor")
     };
-    let mut file = File::open(&path).map_err(none)?;
-    let end = file.metadata()?.len();
-    file.seek(SeekFrom::Start(end.saturating_sub(MOST)))?;
-    let mut text = vec![];
-    file.read_to_end(&mut text)?;
-    let mut at = file.stream_position()?;
+    let (mut reader, text) = log::Reader::open(&home, MOST).map_err(none)?;
     let mut rest = vec![];
     let all = whole_lines(&mut rest, &text);
     for line in all.iter().skip(all.len().saturating_sub(lines)) {
@@ -40,16 +31,7 @@ pub async fn show(follow: bool, lines: usize, out: Out) -> Result<()> {
     }
     loop {
         tokio::time::sleep(LOOK).await;
-        let Ok(mut file) = File::open(&path) else {
-            continue;
-        };
-        if file.metadata()?.len() < at {
-            (at, rest) = (0, vec![]);
-        }
-        file.seek(SeekFrom::Start(at))?;
-        let mut more = vec![];
-        at += file.read_to_end(&mut more)? as u64;
-        for line in whole_lines(&mut rest, &more) {
+        for line in whole_lines(&mut rest, &reader.more()?) {
             print(&line, out);
         }
     }
