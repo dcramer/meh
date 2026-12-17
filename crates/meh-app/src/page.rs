@@ -1,4 +1,4 @@
-use crate::web::Web;
+use crate::{fence, web::Web};
 use gpui_kit::*;
 use meh_client::{
     frames,
@@ -23,7 +23,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
-use wry::{RequestAsyncResponder, WebViewBuilder, http::Response};
+use wry::{RequestAsyncResponder, http::Response};
 
 const PAGE: &str = include_str!("../assets/conversation.html");
 const KEPT: usize = 12;
@@ -172,7 +172,8 @@ impl Page {
         } else {
             (0xff, 0xff, 0xff, 0xff)
         };
-        let builder = WebViewBuilder::new()
+        let mut context = None;
+        let builder = fence::inside(&mut context)
             .with_background_color(background)
             .with_incognito(true)
             .with_clipboard(true)
@@ -801,6 +802,7 @@ fn serve_frame(served: Arc<Mutex<Served>>) -> Serve {
                 .clone()
                 .filter(|_| served.thread == Some(thread))?;
             let (html, domains) = frames::html(frames::block(&served.events, seq, index)?)?;
+            fence::open_to(domains);
             Some((link, thread, html.clone(), frames::policy(domains)))
         })();
         let Some((link, thread, html, policy)) = found else {

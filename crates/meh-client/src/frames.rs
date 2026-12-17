@@ -61,6 +61,22 @@ pub fn is_domain(domain: &str) -> bool {
         })
 }
 
+pub fn reaches(domain: &str, host: &str, port: u16) -> bool {
+    if !is_domain(domain) {
+        return false;
+    }
+    let (domain, host) = (domain.to_ascii_lowercase(), host.to_ascii_lowercase());
+    let at = domain.split_once("://").map_or("", |(_, at)| at);
+    let (at, its_port) = at.split_once(':').unwrap_or((at, "443"));
+    let is_it = match at.strip_prefix("*.") {
+        Some(parent) => host
+            .strip_suffix(parent)
+            .is_some_and(|sub| sub.len() > 1 && sub.ends_with('.')),
+        None => host == at,
+    };
+    is_it && its_port.parse() == Ok(port)
+}
+
 pub fn blocks(event: &Event) -> &[Block] {
     match &event.kind {
         EventKind::UserMessage { content, .. }
@@ -215,6 +231,28 @@ mod tests {
             "'unsafe-eval'",
         ] {
             assert!(!is_domain(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_domain_covers_only_itself() {
+        for (domain, host, port) in [
+            ("https://api.acme.dev", "API.acme.dev", 443),
+            ("wss://a.b:8443", "a.b", 8443),
+            ("https://*.acme.dev", "x.y.acme.dev", 443),
+        ] {
+            assert!(reaches(domain, host, port), "{domain} {host}");
+        }
+        for (domain, host, port) in [
+            ("https://api.acme.dev", "acme.dev", 443),
+            ("https://api.acme.dev", "api.acme.dev", 80),
+            ("https://*.acme.dev", "acme.dev", 443),
+            ("https://*.acme.dev", ".acme.dev", 443),
+            ("https://*.acme.dev", "evilacme.dev", 443),
+            ("https://acme.dev", "acme.dev.evil.dev", 443),
+            ("*", "evil.dev", 443),
+        ] {
+            assert!(!reaches(domain, host, port), "{domain} {host}");
         }
     }
 

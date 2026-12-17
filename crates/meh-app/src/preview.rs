@@ -1,4 +1,5 @@
 use crate::{
+    fence,
     look::look,
     page::origin,
     panel::Region,
@@ -17,7 +18,7 @@ use std::{
     rc::Rc,
     sync::{Arc, Mutex},
 };
-use wry::{RequestAsyncResponder, WebViewBuilder, http::Response};
+use wry::{RequestAsyncResponder, http::Response};
 
 const SCHEME: &str = "meh-preview";
 
@@ -34,7 +35,8 @@ pub struct Preview {
 impl Preview {
     pub fn new(window: &mut Window, cx: &mut Context<Shell>) -> anyhow::Result<Self> {
         let source = Source::default();
-        let builder = WebViewBuilder::new()
+        let mut context = None;
+        let builder = fence::outside(&mut context)
             .with_incognito(true)
             .with_background_color((0xff, 0xff, 0xff, 0xff))
             .with_devtools(true)

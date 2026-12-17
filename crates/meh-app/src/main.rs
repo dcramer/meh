@@ -10,6 +10,7 @@ mod connectors;
 mod devices;
 mod engraving;
 mod face;
+mod fence;
 mod first_run;
 #[cfg(debug_assertions)]
 mod gallery;
@@ -214,10 +215,7 @@ fn main() {
         }
     }
     #[cfg(windows)]
-    if let Some(data) = std::env::var_os("LOCALAPPDATA") {
-        let data = std::path::Path::new(&data).join("meh/web");
-        unsafe { std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", data) };
-    }
+    fence::folder::tidy();
     #[cfg(windows)]
     if let Some(home) = std::env::home_dir() {
         let _ = std::env::set_current_dir(home);
