@@ -13,6 +13,7 @@ pub mod home;
 pub mod install;
 pub mod link;
 mod load;
+pub mod log;
 mod machine;
 mod migrate;
 pub mod moving;

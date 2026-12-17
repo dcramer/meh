@@ -1,6 +1,6 @@
 use crate::{
     home::{Home, home_folder},
-    pc,
+    log, pc,
 };
 use std::{
     fs, io,
@@ -71,10 +71,6 @@ fn file(manager: Manager) -> Option<PathBuf> {
     }
 }
 
-pub fn log_file(home: &Home) -> PathBuf {
-    home.0.join("mehd.log")
-}
-
 fn unit(program: &Path, home: &Home) -> String {
     let quote = |path: &Path| {
         let path = path.display().to_string();
@@ -93,7 +89,7 @@ fn unit(program: &Path, home: &Home) -> String {
         quote(program),
         quote(&home.0),
         std::env::var("PATH").unwrap_or_default().replace('%', "%%"),
-        log_file(home).display().to_string().replace('%', "%%"),
+        log::file(home).display().to_string().replace('%', "%%"),
     )
 }
 
@@ -120,7 +116,7 @@ fn plist(program: &Path, home: &Home) -> String {
         path(program),
         path(&home.0),
         escape(std::env::var("PATH").unwrap_or_default()),
-        path(&log_file(home)),
+        path(&log::file(home)),
     )
 }
 
@@ -175,15 +171,15 @@ pub fn start(program: &Path, home: &Home) -> io::Result<Started> {
         }
         Manager::None => {
             stop_loose(home);
-            let log = fs::OpenOptions::new()
+            let file = fs::OpenOptions::new()
                 .create(true)
                 .append(true)
-                .open(log_file(home))?;
+                .open(log::file(home))?;
             Command::new(program)
                 .env("MEH_HOME", &home.0)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
-                .stderr(log)
+                .stderr(file)
                 .process_group(0)
                 .spawn()?;
             Ok(Started::ByItself)

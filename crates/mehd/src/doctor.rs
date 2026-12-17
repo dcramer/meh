@@ -3,7 +3,7 @@ use crate::{
     config::{Config, Role},
     door,
     home::Home,
-    install, service,
+    install, log, service,
 };
 use meh_link::api::WorkerInfo;
 use meh_proto::profile::Harness;
@@ -171,12 +171,12 @@ pub async fn check(home: &Home) -> Vec<Check> {
             }
         }
         _ if config.belongs_to().is_some() => {
-            let log = service::log_file(home);
+            let file = log::file(home);
             checks.push((
                 false,
                 format!(
                     "mehd isn't running. Run: meh start. Its log is {}",
-                    log.display()
+                    file.display()
                 ),
             ));
         }
@@ -210,7 +210,7 @@ pub async fn report(home: &Home) -> String {
             .iter()
             .map(|(fine, text)| format!("{} {text}", if *fine { "ok " } else { "BAD" })),
     );
-    let log = std::fs::read_to_string(service::log_file(home)).unwrap_or_default();
+    let log = log::latest(home, 1024 * 1024);
     let tail: Vec<_> = log.lines().rev().take(200).collect();
     lines.push("\nLatest from the log:".to_owned());
     lines.extend(tail.into_iter().rev().map(str::to_owned));

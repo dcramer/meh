@@ -8,7 +8,7 @@ use crate::{
     config::{self, Config, JoinError, Role},
     door,
     home::Home,
-    now_ms,
+    log, now_ms,
     problem::{Problem, Result},
     service,
 };
@@ -460,7 +460,6 @@ fn start_service(home: &Home, out: Out) -> Result<()> {
 }
 
 async fn wait_for(home: &Home) -> Result<Value> {
-    let log = service::log_file(home);
     for _ in 0..100 {
         let status = owner(home, "status", Value::Null).await;
         if let Ok(status) = status
@@ -470,13 +469,13 @@ async fn wait_for(home: &Home) -> Result<Value> {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    let why = std::fs::read(&log).ok().and_then(|log| last_words(&log));
+    let why = last_words(&log::latest(home, 64 * 1024));
     let text = why.map_or_else(
         || "mehd didn't start".to_owned(),
         |why| format!("mehd didn't start: {why}"),
     );
     Err(Problem::unreachable(text)
-        .detail(format!("Its log is {}", log.display()))
+        .detail(format!("Its log is {}", log::file(home).display()))
         .hint("meh logs, or meh doctor"))
 }
 
@@ -486,8 +485,7 @@ fn is_up(status: &Value) -> bool {
         .is_none_or(|addresses| !addresses.is_empty())
 }
 
-fn last_words(log: &[u8]) -> Option<String> {
-    let log = String::from_utf8_lossy(log);
+fn last_words(log: &str) -> Option<String> {
     let last = log.lines().rev().find(|line| !line.trim().is_empty())?;
     let why = last.strip_prefix("mehd: ")?.trim_end_matches('.');
     Some(why.to_owned())
@@ -512,16 +510,16 @@ mod tests {
 
     #[test]
     fn a_daemon_that_gave_up_says_why() {
-        let log = b"mehd: an older problem\n2026-12-15T18:05:24Z ERROR couldn't start\nmehd: another program already uses port 7433\n\n";
+        let log = "mehd: an older problem\n2026-12-15T18:05:24Z ERROR couldn't start\nmehd: another program already uses port 7433\n\n";
         assert_eq!(
             last_words(log).as_deref(),
             Some("another program already uses port 7433")
         );
         assert_eq!(
-            last_words(b"mehd: an older problem\n2026-12-15T18:05:24Z  INFO started\n"),
+            last_words("mehd: an older problem\n2026-12-15T18:05:24Z  INFO started\n"),
             None
         );
-        assert_eq!(last_words(b""), None);
+        assert_eq!(last_words(""), None);
     }
 
     #[test]

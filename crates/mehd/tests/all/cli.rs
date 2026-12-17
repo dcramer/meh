@@ -362,6 +362,53 @@ async fn a_throwaway_mehd_has_a_pretend_name_and_only_this_computer_reaches_it()
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn the_log_is_swapped_when_its_full_and_nothing_is_missed() {
+    let mut place = Place::with_a_gateway().await;
+    place.stop();
+    let log = place.folder.join("home/.meh/mehd.log");
+    let older = place.folder.join("home/.meh/mehd.log.1");
+    let open = || {
+        let mut options = std::fs::OpenOptions::new();
+        options.create(true).append(true).open(&log).unwrap()
+    };
+    let fill = |last: &str| {
+        let line = format!("{}\n", "x".repeat(1023));
+        open().write_all(line.repeat(10 * 1024).as_bytes()).unwrap();
+        writeln!(open(), "{last}").unwrap();
+    };
+    let is_small = || std::fs::metadata(&log).unwrap().len() < 100_000;
+
+    fill("before it started");
+    let mut command = place.command("mehd", &[]);
+    let running = command.stdout(Stdio::null()).stderr(open()).spawn();
+    place.running = Some(running.unwrap());
+    let logs = place
+        .until("meh logs -n 30", |said| said.out.contains("ready"))
+        .await;
+    assert!(logs.out.contains("before it started"), "{}", logs.out);
+    assert!(is_small());
+
+    fill("while it ran");
+    let mut running = place.running.take().unwrap();
+    let mut stop = Command::new("kill");
+    assert!(
+        stop.arg(running.id().to_string())
+            .status()
+            .unwrap()
+            .success()
+    );
+    running.wait().unwrap();
+    assert!(is_small());
+    let new = std::fs::read_to_string(&log).unwrap();
+    assert!(new.contains("stopping"), "{new}");
+    let before = std::fs::read_to_string(&older).unwrap();
+    assert!(before.contains("ready") && before.ends_with("while it ran\n"));
+    assert!(!before.contains("before it started"));
+    let logs = place.done("meh logs -n 30");
+    assert!(logs.out.contains("while it ran") && logs.out.contains("stopping"));
+}
+
 #[test]
 fn both_programs_say_their_version_and_what_they_are_for() {
     let place = Place::new();
