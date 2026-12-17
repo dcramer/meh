@@ -22,6 +22,7 @@ The first design was made as screenshots in December 2026. These are its decisio
 
 - **Threads are in a sidebar on the left,** as on the desktop: Pinned first, then each project. The app opens
   with it out. The button at the top left of every screen, or a swipe from the left, brings it back.
+  It slides over the thread and leaves 56 points of it showing, so it works the same on the Mac.
 - **Jump to anything** is the field at the top of the sidebar. It narrows the list in place, and finds
   archived threads too.
 - **Next:** once you answer, a bar above the composer offers the oldest thread that needs you, as Shift+N

@@ -16,6 +16,7 @@ fail() { echo "$*" >&2; exit 1; }
 usage() {
   cat << 'USAGE'
 ./dev ios build                  build the Mac version of the iPhone app
+./dev ios build --phone          only compile the iPhone version, for the simulator, to see that it still does
 ./dev ios run                    build it and open it in the background. It holds a run slot until you quit it
 ./dev ios shot <screen> <look>   build it, render one screen to target/ios-shots and quit.
                                  The screen is sidebar or thread, the look dark or light
@@ -135,6 +136,19 @@ command=${1:-}
 [ $# = 0 ] || shift
 case "$command" in
   build)
+    if [ "${1:-}" = --phone ]; then
+      [ $# = 1 ] || fail 'build --phone takes nothing else'
+      xcodegen generate --quiet --spec ios/project.yml
+      mkdir -p "$built"
+      take_slot builds 3 xcodebuild build -quiet -project ios/Meh.xcodeproj -scheme Meh -configuration Debug \
+        -destination 'generic/platform=iOS Simulator' -derivedDataPath "$built" \
+        COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$cache" \
+        SWIFT_ENABLE_PREFIX_MAPPING=YES CLANG_ENABLE_PREFIX_MAPPING=YES CODE_SIGNING_ALLOWED=NO \
+        > "$built/phone.log" 2>&1 || { grep -E 'error:' "$built/phone.log" >&2; fail "it doesn't compile. All of it is in $built/phone.log"; }
+      ! grep -E '\bwarning:' "$built/phone.log" | grep -vE 'Metal\.xctoolchain' >&2 || fail 'it has warnings. Fix them'
+      echo 'the iPhone version compiles'
+      exit
+    fi
     [ $# = 0 ] || fail 'build takes nothing else'
     build
     echo "built $app"
