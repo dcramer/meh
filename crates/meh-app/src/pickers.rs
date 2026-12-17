@@ -234,7 +234,7 @@ impl Shell {
         };
         let (newest, older) = models::newest_and_older(all);
         let numbered = |(at, model)| Line {
-            key: (at < 9).then_some(at + 1),
+            key: ('1'..='9').nth(at),
             ..line(model)
         };
         let mut lines: Vec<_> = newest.into_iter().enumerate().map(numbered).collect();

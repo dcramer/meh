@@ -662,7 +662,8 @@ impl Shell {
         let mut lines = vec![
             Line::new(if pinned { "Unpin" } else { "Pin" }, move |shell, _, cx| {
                 shell.pin(thread, !pinned, cx)
-            }),
+            })
+            .by_key('p'),
             Line::new("Rename", move |shell, window, cx| {
                 shell.ask_for(
                     "Rename this thread",
@@ -674,26 +675,30 @@ impl Shell {
                     window,
                     cx,
                 );
-            }),
+            })
+            .by_key('r'),
             Line::new("Copy link", move |shell, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(meh_client::link_to(thread)));
                 shell.toast("Copied the link", None, cx);
-            }),
+            })
+            .by_key('c'),
             Line::new("Open in new window", move |_, _, cx| {
                 Self::open(Some(At::Thread(thread)), cx)
-            }),
+            })
+            .by_key('o'),
             Line::default(),
         ];
         if let Some(reads) = reads {
-            lines.insert(1, reads);
+            lines.insert(1, reads.by_key('u'));
         }
-        lines.push(if archived {
+        let away = if archived {
             Line::new("Restore", move |shell, _, cx| {
                 shell.tell(thread, ThreadCommand::Restore, cx)
             })
         } else {
             Line::new("Archive", move |shell, _, cx| shell.archive(thread, cx))
-        });
+        };
+        lines.push(away.by_key('a'));
         let below = meh_link::api::family(&hub.index.threads, thread).len() as u64;
         let (what, branch) = match below {
             0 => ("Its conversation".to_owned(), "Its branch stays"),
@@ -711,6 +716,7 @@ impl Shell {
         lines.push(Line::default());
         lines.push(Line {
             danger: true,
+            key: Some('d'),
             ..Line::new("Delete…", move |shell, window, cx| {
                 shell.confirm_removal(
                     format!("Delete “{title}”?"),

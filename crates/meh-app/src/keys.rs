@@ -12,6 +12,7 @@ pub struct Shortcut {
 }
 
 const IS_MAC: bool = cfg!(target_os = "macos");
+const PICKS: &str = "123456789abcdefghijklmnopqrstuvwxyz";
 
 macro_rules! pressed {
     (main $key:literal) => {
@@ -61,11 +62,8 @@ macro_rules! shortcuts {
             }
             all.push(KeyBinding::new("right", GoIn, Some("Menu")));
             all.push(KeyBinding::new("left", GoOut, Some("Menu")));
-            for (at, key) in ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
-                .into_iter()
-                .enumerate()
-            {
-                all.push(KeyBinding::new(key, Pick(at + 1), Some("Menu")));
+            for (at, key) in PICKS.char_indices() {
+                all.push(KeyBinding::new(&PICKS[at..=at], Pick(key), Some("Menu")));
             }
             all
         }
@@ -155,10 +153,14 @@ mod tests {
     }
 
     #[test]
-    fn numbers_and_arrows_only_pick_where_nobody_types() {
+    fn numbers_letters_and_arrows_only_pick_where_nobody_types() {
         let menu = ["Root", "Shell", "List Menu"];
         let search = ["Root", "Shell", "List", "Input"];
-        for (key, does) in [("3", "meh::Pick"), ("right", "meh::GoIn")] {
+        for (key, does) in [
+            ("3", "meh::Pick"),
+            ("a", "meh::Pick"),
+            ("right", "meh::GoIn"),
+        ] {
             assert_eq!(runs(key, &menu), [does]);
             assert_eq!(runs(key, &search), [""; 0]);
         }
