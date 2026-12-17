@@ -24,6 +24,8 @@ usage() {
 ./dev ios qa                     tap through everything a person does, in that simulator, against a fresh
                                  throwaway gateway, with a screenshot of every step in target/ios-qa/shots
 ./dev ios device                 build it for the iPhone connected to this Mac, install it and open it
+./dev ios testflight             build the iPhone app for the App Store, signed by Xcode's account, and upload
+                                 it to TestFlight. Its build number is the count of commits
 ./dev ios uitest [Test]          run the XCUITests, which swipe, turn the iPad, fold the Duo and run Apple's
                                  accessibility audit, against a fresh throwaway gateway
   --on iphone|ipad|duo           for sim, sim stop, qa and uitest: which simulator. An iPhone 17 Pro, an iPad mini
@@ -356,6 +358,42 @@ project, choose this phone and build once, so Xcode makes one"
     xcrun devicectl device process launch --device "$phone" "$bundle" > "$built/launch.log" 2>&1 \
       || { tail -5 "$built/launch.log" >&2; fail "it's installed, but didn't open. Unlock the phone and open meh $checkout"; }
     echo "it's on the phone, as meh $checkout. To pair it, use Add device on your computer"
+    ;;
+  testflight)
+    [ $# = 0 ] || fail 'testflight takes nothing else'
+    signer
+    rustup target list --installed | grep -qx aarch64-apple-ios || fail "this needs Rust for the iPhone: rustup target add aarch64-apple-ios"
+    release=$repo/target/ios-release.noindex
+    rm -rf "$release"
+    mkdir -p "$release"
+    IPHONEOS_DEPLOYMENT_TARGET=26.0 cargo build --locked --quiet --release -p meh-phone --lib --target aarch64-apple-ios \
+      > "$release/rust.log" 2>&1 || { cat "$release/rust.log" >&2; fail "meh-phone doesn't build for the iPhone"; }
+    library=${CARGO_TARGET_DIR:-$repo/target}/aarch64-apple-ios/release
+    xcodegen generate --quiet --spec ios/project.yml
+    number=$(git rev-list --count HEAD)
+    take_slot builds 3 xcodebuild archive -quiet -project ios/Meh.xcodeproj -scheme Meh -configuration Release \
+      -destination 'generic/platform=iOS' -archivePath "$release/Meh.xcarchive" -derivedDataPath "$release/derived" \
+      -allowProvisioningUpdates ARCHS=arm64 \
+      CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" DEVELOPMENT_TEAM="$team" \
+      MEH_BUNDLE=tools.meh.phone CURRENT_PROJECT_VERSION="$number" MEH_PHONE_LIBRARY="$library" \
+      > "$release/archive.log" 2>&1 || { grep -E 'error:' "$release/archive.log" >&2; fail "it doesn't archive. All of it is in $release/archive.log"; }
+    cat > "$release/upload.plist" << PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>method</key><string>app-store-connect</string>
+  <key>destination</key><string>upload</string>
+  <key>teamID</key><string>$team</string>
+  <key>signingStyle</key><string>automatic</string>
+  <key>manageAppVersionAndBuildNumber</key><false/>
+</dict>
+</plist>
+PLIST
+    xcodebuild -exportArchive -archivePath "$release/Meh.xcarchive" -exportOptionsPlist "$release/upload.plist" \
+      -exportPath "$release/export" -allowProvisioningUpdates > "$release/upload.log" 2>&1 \
+      || { grep -iE 'error' "$release/upload.log" >&2; fail "the upload failed. All of it is in $release/upload.log"; }
+    echo "uploaded build $number. TestFlight has it once Apple has processed it, in about 15 minutes"
     ;;
   uitest)
     if [ "${1:-}" = --on ]; then

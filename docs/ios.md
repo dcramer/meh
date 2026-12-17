@@ -169,6 +169,7 @@ app directly is how cold builds and dialogs come back. Each run that starts the 
 | `./dev ios qa` | Walk through everything a person does, in that simulator, with a screenshot of every step |
 | `./dev ios qa --on ipad` | The same on an iPad mini, or `duo` for an iPhone Duo. `sim` and `uitest` take `--on` too |
 | `./dev ios device` | Build it for the iPhone connected to this Mac, signed with the team's wildcard profile, install it and open it |
+| `./dev ios testflight` | Build it for the App Store and upload it to TestFlight, signed through the Apple account Xcode is signed in to. The build number is the count of commits, so build from an up-to-date `main` |
 | `./dev ios uitest` | The XCUITests: swipes, turning, folding and Apple's accessibility audit. Name one, such as `LayoutTests`, to run only it |
 | `./dev ios look start` | Start the throwaway gateway that shots pair with. `stop` stops it |
 | `./dev ios shot sidebar dark` | Build it, save one screen in `target/ios-shots`, and quit. Screens are in `Screen`, in `Shot.swift` |

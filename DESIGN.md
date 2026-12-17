@@ -220,7 +220,8 @@ and `npm ci` in `web/site`.
 | `android/play-icon.png`, `android/play-feature.png` | Google Play |
 
 The site's are in [`web/site/public`](web/site/public), the desktop app's in
-[`crates/meh-app/icons`](crates/meh-app/icons).
+[`crates/meh-app/icons`](crates/meh-app/icons), and the iPhone app's in
+[`ios/Meh/Assets.xcassets`](ios/Meh/Assets.xcassets).
 
 - Don't recolour, tilt or outline the logo, and leave some room around it.
 - The agents' logos belong to their makers. Show them in one colour, and only to say which agent it is.
