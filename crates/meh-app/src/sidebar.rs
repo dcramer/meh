@@ -1,11 +1,11 @@
 use crate::{
     hub::{Hub, Status},
-    look::look,
+    look::{Look, look},
     names::Named as _,
     over::{Line, then},
     rows::needs_you,
     shell::{At, Shell, room_for_lights, wordmark},
-    ui::{self, Ring as _, shortcut},
+    ui::{self, Lit as _, Ring as _, shortcut},
     updates::Standing,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -20,6 +20,9 @@ use meh_link::api::ThreadCommand;
 use meh_proto::{id::ThreadId, thread::Mark};
 
 pub const WIDTH: f32 = 280.;
+
+const BETWEEN: Pixels = px(2.);
+const MORE: Pixels = px(22.);
 
 #[derive(Clone)]
 struct Dragged {
@@ -74,10 +77,8 @@ impl Shell {
                     .rounded(px(6.))
                     .cursor_pointer()
                     .text_color(if on { look.text } else { look.quiet })
-                    .when(on, |row| {
-                        row.bg(look.pick).font_weight(FontWeight::SEMIBOLD)
-                    })
-                    .hover(|style| style.bg(look.pick))
+                    .when(on, |row| row.font_weight(FontWeight::SEMIBOLD))
+                    .lit(on.then_some(look.pick), look.hover)
                     .ring(look.focus)
                     .child(div().flex_1().child(page.name()))
                     .children(waits.then(|| needs_you(cx)))
@@ -114,7 +115,7 @@ impl Shell {
                     .role(Role::Navigation)
                     .flex()
                     .flex_col()
-                    .gap(px(1.))
+                    .gap(BETWEEN)
                     .px(px(8.))
                     .children(pages),
             )
@@ -315,6 +316,9 @@ impl Shell {
         let archived = section.archived;
         div()
             .id(SharedString::from(format!("rows-{id}")))
+            .flex()
+            .flex_col()
+            .gap(BETWEEN)
             .child(self.places.label(format!("name-{id}"), name, cx))
             .children(
                 section
@@ -335,7 +339,7 @@ impl Shell {
                         .role(Role::Button)
                         .named(words.clone())
                         .h(px(26.))
-                        .pl(px(29.))
+                        .pl(px(32.))
                         .flex()
                         .items_center()
                         .text_color(look.faint)
@@ -378,7 +382,7 @@ impl Shell {
         };
         let own = SharedString::from(format!("menu-{key}"));
         let more = ui::more(own.clone(), &self.spots, &self.holes, cx)
-            .size(px(22.))
+            .size(MORE)
             .on_click(cx.listener(move |shell, _, window, cx| {
                 cx.stop_propagation();
                 let at = shell.spots.menu(own.clone());
@@ -392,6 +396,22 @@ impl Shell {
             };
             self.render_folded(thread, &key, words, cx)
         });
+        let has_menu = self.has_menu_of(thread);
+        let at_rest = |it: Div| {
+            if has_menu {
+                it.invisible()
+            } else {
+                it.group_hover(group.clone(), |style| style.invisible())
+            }
+        };
+        let pointed_at = |it: Div| {
+            if has_menu {
+                it
+            } else {
+                it.invisible()
+                    .group_hover(group.clone(), |style| style.visible())
+            }
+        };
         let line = div()
             .id(SharedString::from(format!("thread-{key}")))
             .role(Role::Link)
@@ -400,14 +420,14 @@ impl Shell {
             .group(group.clone())
             .relative()
             .flex()
-            .gap(px(6.))
+            .gap(px(8.))
             .map(|line| match (&row.news, row.subthread) {
                 (Some(_), _) => line.items_start().pt(px(6.)).pb(px(7.)),
                 (None, true) => line.items_center().h(px(28.)),
                 (None, false) => line.items_center().h(px(32.)),
             })
-            .pl(if row.subthread { px(25.) } else { px(6.) })
-            .pr(px(5.))
+            .pl(if row.subthread { px(26.) } else { px(7.) })
+            .pr(px(7.))
             .rounded(px(6.))
             .cursor_pointer()
             .text_color(if !selected && (row.subthread || row.mark == Mark::Done) {
@@ -415,22 +435,11 @@ impl Shell {
             } else {
                 look.text
             })
-            .when(selected, |line| {
-                line.bg(look.pick).font_weight(FontWeight::SEMIBOLD)
-            })
-            .when(!selected, |line| line.hover(|style| style.bg(look.pick)))
+            .when(selected, |line| line.font_weight(FontWeight::SEMIBOLD))
+            .lit(selected.then_some(look.pick), look.hover)
+            .when(has_menu && !selected, |line| line.bg(look.hover))
             .ring(look.focus)
-            .when(row.subthread, |line| {
-                line.child(
-                    div()
-                        .absolute()
-                        .left(px(14.))
-                        .top(px(-1.))
-                        .bottom(px(-1.))
-                        .w(px(1.))
-                        .bg(look.line),
-                )
-            })
+            .when(row.subthread, |line| line.child(branch(&look)))
             .child(
                 div()
                     .w(px(16.))
@@ -453,12 +462,15 @@ impl Shell {
                     .min_w_0()
                     .child(
                         div()
+                            .relative()
                             .flex()
                             .items_center()
                             .gap(px(6.))
                             .h(px(19.))
-                            .child(div().flex_1().min_w_0().truncate().child(title.clone()))
-                            .child(
+                            .child(at_rest(
+                                div().flex_1().min_w_0().truncate().child(title.clone()),
+                            ))
+                            .child(at_rest(
                                 div()
                                     .flex_none()
                                     .max_w(px(80.))
@@ -466,9 +478,23 @@ impl Shell {
                                     .text_size(px(12.))
                                     .font_weight(FontWeight::NORMAL)
                                     .text_color(look.faint)
-                                    .group_hover(group.clone(), |style| style.invisible())
                                     .child(row.detail.clone()),
-                            ),
+                            ))
+                            .child(pointed_at(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .right(MORE)
+                                    .truncate()
+                                    .child(title.clone()),
+                            ))
+                            .child(pointed_at(
+                                div()
+                                    .absolute()
+                                    .right(px(-3.))
+                                    .top((px(19.) - MORE) / 2.)
+                                    .child(more),
+                            )),
                     )
                     .children(row.news.clone().map(|news| {
                         div()
@@ -479,26 +505,6 @@ impl Shell {
                             .text_color(look.quiet)
                             .child(news)
                     })),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .right_0()
-                    .top_0()
-                    .bottom_0()
-                    .flex()
-                    .items_center()
-                    .pl(px(24.))
-                    .pr(px(4.))
-                    .rounded_r(px(6.))
-                    .bg(linear_gradient(
-                        90.,
-                        linear_color_stop(look.pick.alpha(0.), 0.),
-                        linear_color_stop(look.pick, 0.4),
-                    ))
-                    .invisible()
-                    .group_hover(group, |style| style.visible())
-                    .child(more),
             )
             .on_click(
                 cx.listener(move |shell, _, window, cx| shell.go(At::Thread(thread), window, cx)),
@@ -534,7 +540,9 @@ impl Shell {
             .role(Role::Button)
             .named(words.clone())
             .h(px(24.))
-            .pl(px(48.))
+            .pl(px(51.))
+            .relative()
+            .child(branch(&look))
             .flex()
             .items_center()
             .text_color(look.faint)
@@ -653,6 +661,7 @@ impl Shell {
             })
         });
         self.show_menu(at, lines, window, cx);
+        self.menu_is_of(thread);
     }
 
     pub fn archive(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
@@ -664,6 +673,16 @@ impl Shell {
         );
         self.toast("Archived", Some(undo), cx);
     }
+}
+
+fn branch(look: &Look) -> Div {
+    div()
+        .absolute()
+        .left(px(15.))
+        .top(px(-1.) - BETWEEN)
+        .bottom(px(-1.))
+        .w(px(1.))
+        .bg(look.line)
 }
 
 fn line(
@@ -688,8 +707,7 @@ fn line(
         .rounded(px(6.))
         .cursor_pointer()
         .text_color(if on { look.text } else { look.quiet })
-        .when(on, |line| line.bg(look.pick))
-        .hover(|style| style.bg(look.pick))
+        .lit(on.then_some(look.pick), look.hover)
         .ring(look.focus)
         .child(ui::icon(icon).text_color(look.quiet))
         .child(div().flex_1().child(title))

@@ -186,6 +186,34 @@ pub trait Ring: StatefulInteractiveElement + Styled + Sized {
 
 impl Ring for Stateful<Div> {}
 
+pub trait Lit: InteractiveElement + Styled + Sized {
+    fn lit(self, chosen: Option<Rgba>, pointed: Rgba) -> Self {
+        match chosen {
+            Some(chosen) => self.bg(chosen),
+            None => self.hover(|style| style.bg(pointed)),
+        }
+    }
+}
+
+impl Lit for Stateful<Div> {}
+
+pub fn steady(label: SharedString, on: bool) -> Div {
+    let widest = div().invisible().font_weight(FontWeight::SEMIBOLD);
+    div()
+        .relative()
+        .flex_none()
+        .child(widest.child(label.clone()))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .justify_center()
+                .when(on, |label| label.font_weight(FontWeight::SEMIBOLD))
+                .child(label),
+        )
+}
+
 const PRESSED: f32 = 0.7;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -458,7 +486,6 @@ pub fn item(id: impl Into<ElementId>, chosen: bool, cx: &App) -> Stateful<Div> {
         .rounded(px(6.))
         .cursor_pointer()
         .when(chosen, |row| row.bg(look.raise_3))
-        .hover(|style| style.bg(look.raise_3))
 }
 
 pub fn mono(text: impl Into<SharedString>) -> Div {
@@ -653,12 +680,9 @@ pub fn choice(
         .text_size(px(13.))
         .cursor_pointer()
         .text_color(if on { look.text } else { look.quiet })
-        .when(on, |choice| {
-            choice.bg(look.raise_3).font_weight(FontWeight::SEMIBOLD)
-        })
-        .hover(|style| style.bg(look.raise_3))
+        .lit(on.then_some(look.raise_3), look.raise_2)
         .ring(look.focus)
-        .child(label)
+        .child(steady(label, on))
 }
 
 pub fn shortcut(key: &str) -> String {
