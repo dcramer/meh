@@ -278,7 +278,7 @@ pub enum Setup {
         )]
         leave: bool,
     },
-    #[command(about = "Show a code for connecting an app, another device or a script")]
+    #[command(about = "Show a code for connecting a client or another device")]
     Code,
     #[command(about = "Leave the gateway this device joined")]
     Reset {

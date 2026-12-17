@@ -22,7 +22,7 @@ Running a device
 Setting up, once
   meh setup gateway   Make this device your gateway
   meh setup join      Join one, so threads can run here too
-  meh setup code      Connect an app, a device or a script
+  meh setup code      Connect a client or another device
                       reset, uninstall
 
   meh completions     For bash, zsh or fish

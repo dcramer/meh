@@ -1,6 +1,6 @@
 ---
 title: The gateway's API
-description: Everything an app can ask of a gateway, for writing your own client.
+description: Everything a client can ask of a gateway, for writing your own client.
 ---
 
 import Plate from "../../../drawings/Plate.astro";
@@ -24,7 +24,7 @@ the types differ, the types are right.
 [`meh-client`](https://github.com/dcramer/meh/tree/main/crates/meh-client) is a complete client in
 Rust.
 
-A gateway understands apps one release older than itself. For that to work both ways, ignore fields,
+A gateway understands clients one release older than itself. For that to work both ways, ignore fields,
 events and news you don't know. Requests under `/link/` are for [workers](/docs/worker/), and aren't
 part of this API.
 
@@ -102,9 +102,9 @@ everything you had. After it:
 | `thread` | `thread`, `listed`: a thread is new or changed |
 | `thread_gone` | `thread` |
 | `worker` | `worker`, `info`: a device came, went, or changed |
-| `app` | `app`, `info`: an app or script connected or left. `info` has `online`, `seen_ms`, `release` and `system`, which is what it sent as `meh-system` when it asked for the news: `macos`, `linux` or `windows` |
+| `app` | `app`, `info`: a client connected or left. `info` has `online`, `seen_ms`, `release` and `system`, which is what it sent as `meh-system` when it asked for the news: `macos`, `linux` or `windows` |
 | `quota` | `profile`, `readings` |
-| `alert` | `thread`, `why`, `text`: worth a notification. Only one app gets it |
+| `alert` | `thread`, `why`, `text`: worth a notification. Only one client gets it |
 | `moved` | `to`: another device is the gateway now. It's the last news from this one |
 
 ## Threads
@@ -236,14 +236,14 @@ all the connections, so this works even if the new one can't reach it.
 2. Send all of step 1's answer to the old gateway: `POST /v1/gateway/out`. When it's done you get the same
    as above.
 
-This replaces what the new gateway keeps. Other apps that were paired only with it have to pair again. If
+This replaces what the new gateway keeps. Other clients that were paired only with it have to pair again. If
 anything fails before the new gateway runs with everything, both go back to what they had.
 
 ### To a gateway that keeps its own settings
 
 `POST /v1/gateway/worker` `{"of", "addresses", "code"}` makes the gateway you ask a worker of another one. `of`
 is the other gateway's ID, and the code comes from its `POST /v1/codes`. The answer is the worker's new device
-ID. Its settings and keys are deleted once the other gateway has let it in. Its other apps and devices have to
+ID. Its settings and keys are deleted once the other gateway has let it in. Its other clients and devices have to
 pair with the new gateway themselves.
 
 ## Terminals

@@ -500,7 +500,7 @@ pub enum Refused {
     Unreadable,
     #[error("that device was removed. Pair it again to use it")]
     Removed,
-    #[error("only an app can change that. Open meh, then Settings")]
+    #[error("only a client can change that. Open meh, then Settings")]
     OnlyApps,
     #[error(transparent)]
     Clock(#[from] TooFarAhead),

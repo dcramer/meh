@@ -155,6 +155,9 @@ Those are still casual, just plain:
 - **A button says what it does.** “Restart to update”, not “OK”.
 - **An error says what to do next.**
 
+**A client** is anything that connects to a gateway to follow threads: the app, `meh` in a terminal, a script, one day a
+phone. **The app** is only the desktop program. An MCP app is a page in a conversation.
+
 The name is always lowercase, except when it's a word: “Nothing needs you. Meh.” Everything else is in sentence case.
 
 ## Drawings
@@ -167,7 +170,7 @@ Everything is engraved: one ink on one ground, with light and shade made of line
 | **Sun** | The gateway |
 | **Planet** | A worker |
 | **Moon** | A thread, and the agent in it |
-| **Star** | An app |
+| **Star** | A client |
 
 - **Faces are bored.** Lids half down, mouth flat. They can look, sleep or be wide awake, but never smile.
 - **Light comes from the upper left.** By day the lines are shade, and by night they're light.

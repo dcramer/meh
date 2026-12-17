@@ -1441,7 +1441,7 @@ async fn a_key_typed_once_works_on_every_computer() {
         secrets: vec!["TOKEN".to_owned()],
     };
     let refused = gateway.set(docs(Some(server.clone()))).unwrap_err();
-    assert!(refused.to_string().contains("app"), "{refused}");
+    assert!(refused.to_string().contains("only a client"), "{refused}");
     change(&remote.app, [docs(Some(server))]).await;
     assert!(kept("hush"));
     let thread = remote.start("Hello").await;

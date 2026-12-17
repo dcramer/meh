@@ -69,7 +69,7 @@ impl Shell {
             section_with("Run threads", div().children(beside), workers),
         ];
         if !apps.is_empty() {
-            content.push(section("Apps", apps));
+            content.push(section("Clients", apps));
         }
         if !tunnels.is_empty() {
             let rows = tunnels.into_iter().enumerate();

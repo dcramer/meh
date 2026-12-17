@@ -1,6 +1,6 @@
 ---
 title: Gateway
-description: The one part of meh that listens. Everything between apps and workers goes through it.
+description: The one part of meh that listens. Everything between clients and workers goes through it.
 ---
 
 import Plate from "../../../drawings/Plate.astro";
@@ -8,8 +8,8 @@ import Status from "../../../drawings/Status.astro";
 
 <Plate name="trumpet" alt="A sun holds an ear trumpet to its ear, and points it at the stars." />
 
-Apps and [workers](/docs/worker/) connect to the gateway, and never to each other. There's one, and the
-device it's on is also a worker.
+[Clients](/docs/#the-words) and [workers](/docs/worker/) connect to the gateway, and never to each
+other. There's one, and the device it's on is also a worker.
 
 Workers call the gateway and stay on the line, and orders come back the same way. So a worker needs no open
 port, and can be behind any router.
@@ -19,7 +19,7 @@ port, and can be behind any router.
 | [Let devices in](/docs/pairing/), and cut them off | Run agents |
 | Keep the [shared settings](/docs/shared-settings/), and every thread's title and state | Keep conversations. Workers do |
 | [Pick a worker](/docs/placement/) for each new thread | Move a thread to another worker |
-| Lend [keys](/docs/profiles/) to workers | Show a key to an app |
+| Lend [keys](/docs/profiles/) to workers | Show a key to a client |
 
 ## When a side is gone
 

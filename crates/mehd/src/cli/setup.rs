@@ -203,7 +203,7 @@ async fn join_as_script(address: &str, code: Option<Code>, name: &str, out: Out)
     let folder = app_folder();
     let settings = folder.join("app.json");
     if settings.exists() {
-        let why = format!("{} belongs to an app or a script already", folder.display());
+        let why = format!("{} belongs to a client already", folder.display());
         return Err(Problem::refused(why)
             .detail("A script needs a folder of its own, for its key.")
             .hint("the same command with MEH_APP_HOME set to a new folder"));
@@ -347,7 +347,7 @@ fn before_leaving(name: &str, role: &Role, now: u64) -> String {
 
 fn who_it_cuts_off(role: &Role, now: u64) -> Option<String> {
     match role {
-        Role::Gateway { .. } => Some("It's your gateway, so your apps and other devices can't connect without it. To keep them connected, first make another device the gateway, under Settings, Devices in the app".to_owned()),
+        Role::Gateway { .. } => Some("It's your gateway, so your clients and other devices can't connect without it. To keep them connected, first make another device the gateway, under Settings, Devices in the app".to_owned()),
         Role::Worker {
             paired,
             hosted: Some(hosted),

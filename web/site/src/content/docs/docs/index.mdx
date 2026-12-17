@@ -11,29 +11,30 @@ when it needs you. It's [open source](https://github.com/dcramer/meh).
 
 <Plate
   name="orrery"
-  alt="A sun with a bored face, the gateway. Two planets go round it, the workers, each with moons of its own, the threads. Two stars look on from outside, the apps."
+  alt="A sun with a bored face, the gateway. Two planets go round it, the workers, each with moons of its own, the threads. Two stars look on from outside, the clients."
   labels={[
     [360, 324, "Home server", "Gateway, and a worker too"],
     [566, 288, "PC with a GPU", "Worker"],
     [634, 20, "Cloud machine", "Worker"],
-    [56, 68, "Laptop", "App"],
-    [62, 358, "Desktop", "App"],
+    [56, 68, "Laptop", "Client"],
+    [62, 358, "Desktop", "Client"],
   ]}
   caption="The moons are threads."
 />
 
 - **The gateway** is the sun. Everything connects to it, and it's the only one that listens.
 - **Workers** are planets. Each one runs threads.
-- **Apps** are stars. They look on, and when one goes out nothing else notices.
+- **Clients** are stars: [the app](/docs/app/), [`meh`](/docs/command/) in a terminal, or [your own](/docs/api/). They
+  look on, and when one goes out nothing else notices.
 
 The gateway and the workers run the same program, [mehd](/docs/mehd/).
 
 ## One message, start to finish
 
 <Seq
-  actors={["App", "Gateway", "Worker", "Agent"]}
+  actors={["Client", "Gateway", "Worker", "Agent"]}
   steps={[
-    { from: "App", to: "Gateway", say: "“Fix the login bug”" },
+    { from: "Client", to: "Gateway", say: "“Fix the login bug”" },
     { from: "Gateway", to: "Worker", say: "Passes it on" },
     { at: "Worker", do: "Writes it in the log" },
     { from: "Worker", to: "Agent", say: "Starts a turn" },
@@ -41,7 +42,7 @@ The gateway and the workers run the same program, [mehd](/docs/mehd/).
     { from: "Agent", to: "Worker", say: "What it did" },
     { at: "Worker", do: "Logs each step" },
     { from: "Worker", to: "Gateway", say: "New events" },
-    { from: "Gateway", to: "App", say: "New events" },
+    { from: "Gateway", to: "Client", say: "New events" },
   ]}
 />
 
@@ -53,8 +54,9 @@ The gateway and the workers run the same program, [mehd](/docs/mehd/).
 | [**Profile**](/docs/profiles/) | An agent and the account it uses |
 | [**Thread**](/docs/threads/) | One conversation with one agent, in a folder of its own |
 | **Turn** | The agent's work from your message until it stops |
-| [**Gateway**](/docs/gateway/) | The device your apps connect to |
+| [**Gateway**](/docs/gateway/) | The device everything else connects to |
 | [**Worker**](/docs/worker/) | A device that runs threads. The app just calls it a device |
+| **Client** | What you use to follow and answer threads, such as [the app](/docs/app/) |
 
 ## Where to go next
 

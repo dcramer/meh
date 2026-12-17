@@ -27,7 +27,7 @@ started on, because that's where its files are.
   ]}
 />
 
-A thread handles one message at a time, so two apps can't start two turns. A worker runs as many turns at once
+A thread handles one message at a time, so two clients can't start two turns. A worker runs as many turns at once
 as it has cores, from 4 to 16. A thread that's waiting for you gives up its place.
 
 ## When something stops
@@ -44,4 +44,4 @@ Each time a worker connects, both sides tell each other everything: the gateway 
 the worker its tags, checkouts, sign-ins and the state of every thread. So a break of a second and a break of a week
 are handled the same way.
 
-A thread's events aren't in there. They go up only while an app has it open.
+A thread's events aren't in there. They go up only while a client has it open.

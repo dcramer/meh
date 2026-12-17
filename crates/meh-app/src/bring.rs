@@ -347,7 +347,7 @@ impl Shell {
             content.push(fact(
                 format!("Deleted from {new}"),
                 format!(
-                    "{has}, with its settings, API keys and sign-ins. Its threads stay. Apps and devices that use it have to be added again."
+                    "{has}, with its settings, API keys and sign-ins. Its threads stay. Clients and devices that use it have to be added again."
                 ),
             ));
         }
