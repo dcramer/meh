@@ -60,6 +60,9 @@ A thread that another thread starts is a **subthread**.
   caption="It can run on another worker, such as one with a GPU. Its commits come back as a branch."
 />
 
+A subthread runs on the same device unless the agent names another. `devices` tells it what each one has left and
+what it's low on, and asks it to look there first. Nothing stops an agent that picks a busy one anyway.
+
 ## What keeps them in check
 
 | What could go wrong | |

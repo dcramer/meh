@@ -1216,7 +1216,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     })
     .await;
     let listed = use_tool("devices", json!({"tag": "Big"})).await.unwrap();
-    let expected = "gpu-01: online, 0 running. 16 cores, 34% in use. 3 GB of 64 GB of memory left, and 395 GB of disk. Low memory. Tags: big, ";
+    let expected = "gpu-01: online, 0 of 16 turns running. 16 cores, 34% in use. 3 GB of 64 GB of memory left, and 395 GB of disk. Low memory. Tags: big, ";
     assert!(listed.starts_with(expected), "{listed}");
     assert!(
         listed.ends_with("Profiles that can run there: Codex"),
