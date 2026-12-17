@@ -182,6 +182,14 @@ pub trait Ring: StatefulInteractiveElement + Styled + Sized {
             .border_color(transparent_black())
             .focus_visible(move |style| style.border_color(color))
     }
+
+    fn ring_outside(self, look: &Look) -> Self {
+        let edge = |color: Rgba, spread: f32| {
+            BoxShadow::new(px(0.), px(0.), color.into()).spread_radius(px(spread))
+        };
+        let ring = vec![edge(look.focus, 3.), edge(look.ink, 1.5)];
+        self.focus_visible(move |style| style.shadow(ring))
+    }
 }
 
 impl Ring for Stateful<Div> {}
@@ -245,21 +253,23 @@ pub fn button(
         .text_size(px(13.))
         .cursor_pointer()
         .active(|style| style.opacity(PRESSED))
-        .ring(look.focus)
         .child(label);
     match weight {
         Weight::Main => base
-            .px(px(11.))
+            .ring_outside(&look)
+            .px(px(12.))
             .bg(look.text)
             .text_color(look.ink)
             .font_weight(FontWeight::SEMIBOLD)
             .hover(|style| style.opacity(0.9)),
         Weight::Plain => base
+            .ring(look.focus)
             .px(px(11.))
             .bg(look.raise_2)
             .text_color(look.text)
             .hover(|style| style.bg(look.raise_3)),
         Weight::Quiet => base
+            .ring(look.focus)
             .h(px(24.))
             .px(px(3.))
             .text_color(look.text)
@@ -642,9 +652,9 @@ pub fn switch(
         .h(px(20.))
         .rounded_full()
         .cursor_pointer()
-        .ring(look.focus)
+        .ring_outside(&look)
         .child(motion::follow(
-            div().size_full().rounded_full().p(px(1.)),
+            div().size_full().rounded_full().p(px(2.)),
             (id, "knob"),
             share,
             move |track, on| {
