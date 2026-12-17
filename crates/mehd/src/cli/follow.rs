@@ -11,7 +11,7 @@ use crate::{
 };
 use meh_link::api::ThreadNews;
 use meh_proto::{
-    event::{EventKind, StepKind, StepStatus, TurnEnd, WaitEnd},
+    event::{CutOff, EventKind, StepKind, StepStatus, TurnEnd, WaitEnd},
     thread::Summary,
 };
 use std::time::Duration;
@@ -123,6 +123,9 @@ fn ended(summary: &Summary, name: &str) -> Result<()> {
     if summary.sign_in.is_some() {
         return unfinished("needs you to sign in", "read");
     }
+    if summary.paused_until_ms.is_some() && summary.cut_off.is_some() {
+        return unfinished("was cut off", "send");
+    }
     if summary.paused_until_ms.is_some() {
         return unfinished("ran out of usage", "read");
     }
@@ -177,6 +180,12 @@ fn say(kind: &EventKind, name: &str) -> Option<String> {
         EventKind::SubthreadFinished { summary, .. } => {
             format!("  a subthread finished: {summary}")
         }
+        EventKind::Paused {
+            cut_off: Some(by), ..
+        } => match by {
+            CutOff::Agent => "The agent stopped unexpectedly.".to_owned(),
+            CutOff::Meh | CutOff::Unknown => "meh restarted while this was running.".to_owned(),
+        },
         EventKind::Paused {
             until_ms,
             tries_again: true,

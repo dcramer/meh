@@ -272,6 +272,18 @@ test("a limit pauses a turn, and it goes on as the same one", () => {
   assert.deepEqual(is(shown(all[0]!)), ["message", "said"]);
 });
 
+test("a turn that was cut off goes on as the same one, without an end between", () => {
+  const cutOff: EventKind = { kind: "paused", window: "", until_ms: 0, auto_resume: true, cut_off: "meh" };
+  const going: EventKind[] = [you("a"), started, step("1", "run", "x", { status: "running" }), cutOff];
+  const turn = turnsOf(...going).last!;
+  assert.equal(turn.state, "paused");
+  assert.equal(only(turn.items, "pause").cutOff, "meh");
+  assert.equal(only(turn.items, "steps").steps[0]!.cutOff, true);
+  const { all } = turnsOf(...going, { kind: "resumed" }, started, said("m"), finished);
+  assert.equal(all.length, 1);
+  assert.equal(all[0]!.state, "done");
+});
+
 test("a dead sign-in holds the turn, which goes on as the same one", () => {
   const needed: EventKind = { kind: "sign_in_needed", text: "Sign in to Claude on linux-02 again" };
   const going: EventKind[] = [you("a"), started, needed, interrupted];

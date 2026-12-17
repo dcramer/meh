@@ -7,7 +7,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_link::shared::Setup;
 use meh_proto::{
     content::{Block, Data, INLINE_LIMIT, Size},
-    event::{Event, EventKind, Usage},
+    event::{self, Event, EventKind, StepStatus, Usage},
     id::{BlobId, MessageId, ProjectId, QuestionId, ThreadId},
     thread::{ApplyError, Summary},
 };
@@ -128,6 +128,21 @@ pub struct Local {
     pub wakes: u32,
     #[serde(default)]
     pub next_turn_is_free: bool,
+    #[serde(default)]
+    pub unheard: Option<Unheard>,
+    #[serde(default)]
+    pub is_stopping: bool,
+    #[serde(default)]
+    pub cut_offs: Vec<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Unheard {
+    pub delivered: u64,
+    #[serde(default)]
+    pub notes: Vec<String>,
+    #[serde(default)]
+    pub in_a_new_session: bool,
 }
 
 pub struct Store {
@@ -307,6 +322,31 @@ impl Store {
         Ok(query
             .query_row([thread.to_string()], |row| row.get(0))
             .optional()?)
+    }
+
+    pub fn unfinished_steps(&self, thread: ThreadId) -> Result<Vec<String>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT body FROM events
+             WHERE thread = ?1 AND body ->> '$.kind' = 'step'
+             AND seq > coalesce((
+                 SELECT max(seq) FROM events
+                 WHERE thread = ?1 AND body ->> '$.kind' = 'turn_started'
+             ), 0)
+             ORDER BY seq",
+        )?;
+        let rows = query.query_map([thread.to_string()], |row| row.get::<_, String>(0))?;
+        let mut running: Vec<event::Step> = vec![];
+        for body in rows {
+            let event: Event = serde_json::from_str(&body?)?;
+            let EventKind::Step(step) = event.kind else {
+                continue;
+            };
+            running.retain(|known| known.id != step.id);
+            if step.status == StepStatus::Running {
+                running.push(step);
+            }
+        }
+        Ok(running.into_iter().map(|step| step.subject).collect())
     }
 
     pub fn turns(&self, thread: ThreadId) -> Result<Vec<(u64, Usage)>> {

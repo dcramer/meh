@@ -13,7 +13,7 @@ use crate::{
 };
 use meh_proto::{
     content::{Block, Data},
-    event::{EventKind, ModelChoice, TurnEnd, Usage},
+    event::ModelChoice,
     id::{QuestionId, ThreadId},
     profile::{Account, Model},
 };
@@ -330,11 +330,7 @@ async fn pump(
     }
     if translator.lock().unwrap().in_turn() {
         let error = error.unwrap_or_else(|| "Claude Code stopped unexpectedly".to_owned());
-        let end = TurnEnd::Failed { error };
-        let _ = outputs.send(Output::Event(EventKind::TurnFinished {
-            end,
-            usage: Usage::default(),
-        }));
+        let _ = outputs.send(Output::CutOff(error));
     }
 }
 
@@ -522,6 +518,7 @@ impl Agent for Claude {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_proto::event::EventKind;
 
     #[test]
     fn whatever_claude_code_already_uses_has_a_name() {

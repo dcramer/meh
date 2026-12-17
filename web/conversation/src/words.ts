@@ -263,6 +263,12 @@ export function paused(pause: Omit<ItemOf<"pause">, "is" | "key" | "rev">, profi
   if (pause.tries && pause.resumed === null && pause.auto) {
     return `${profile} hit its limit, so the thread paused at ${clockOn(pause.at, now)}. OpenAI doesn't say when it resets, so meh tries again at ${clockOn(pause.until, now)}, or when you send something.`;
   }
+  if (pause.cutOff) {
+    const why = pause.cutOff === "agent" ? "The agent stopped unexpectedly at" : "meh restarted while this was running, at";
+    const what = `${why} ${clockOn(pause.at, now)}.`;
+    if (pause.resumed !== null) return `${what} It picked up again at ${clockOn(pause.resumed, now)}.`;
+    return `${what} ${pause.auto ? "It picks up by itself." : "It won't pick up until you send something."}`;
+  }
   const limit = pause.window ? `its ${pause.window} limit` : "its limit";
   const what = `${profile} hit ${limit}, so the thread paused at ${clockOn(pause.at, now)}.`;
   if (pause.resumed !== null) return `${what} It picked up again at ${clockOn(pause.resumed, now)}.`;
@@ -332,6 +338,7 @@ export function stateLine(summary: Summary, times: { created: number | null; sta
   const background = summary.background?.length ?? 0;
   if (background) return `Running ${background === 1 ? "something" : `${background} things`} in the background${times.background === null ? "" : ` for ${duration(now - times.background)}`}.`;
   if (summary.paused_until_ms !== null) {
+    if (summary.cut_off && summary.auto_resume) return "Cut off. It picks up by itself.";
     if (summary.auto_resume && summary.tries_again) return `Paused. It tries again at ${clockOn(summary.paused_until_ms, now)}.`;
     return summary.auto_resume ? `Paused until ${clockOn(summary.paused_until_ms, now)}.` : "Paused.";
   }

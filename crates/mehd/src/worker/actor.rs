@@ -1,3 +1,4 @@
+pub(super) mod cut_off;
 pub(super) mod folder;
 
 use super::{Ask, Command, MOST_WAITS, Over, Result, Shared, Update, WorkerError};
@@ -10,10 +11,11 @@ use crate::{
     traced::Traced,
     worktree,
 };
+use cut_off::shows_it_heard;
 use folder::{Cleaning, SettingUp, finished};
 use meh_proto::{
     content::Block,
-    event::{Event, EventKind, StepStatus, TurnEnd, Usage, WaitEnd},
+    event::{CutOff, Event, EventKind, StepStatus, TurnEnd, Usage, WaitEnd},
     id::{MessageId, QuestionId, ThreadId},
     thread::Summary,
     words,
@@ -33,6 +35,7 @@ use tracing::Instrument;
 
 pub(super) const MOST_WAKES: u32 = 3;
 const CLOSES_WITHIN: Duration = Duration::from_secs(10);
+const INTERRUPTS_WITHIN: Duration = Duration::from_secs(5);
 pub(super) const WRITE_AGAIN: Duration = Duration::from_secs(5);
 pub(super) const NOBODY_ASKED: &str = "The person didn't ask for this turn. If there's nothing in it for them, \
      end with only \"Nothing for you.\"";
@@ -56,18 +59,6 @@ fn sentence(error: &str) -> String {
     let first = letters.next().map(|first| first.to_ascii_uppercase());
     let end = error.ends_with(char::is_alphanumeric).then_some('.');
     first.into_iter().chain(letters).chain(end).collect()
-}
-
-pub(super) fn cut_off() -> TurnEnd {
-    TurnEnd::Failed {
-        error: "meh stopped while this was running.".to_owned(),
-    }
-}
-
-pub(super) fn crashed() -> TurnEnd {
-    TurnEnd::Failed {
-        error: "Something went wrong in meh while this was running.".to_owned(),
-    }
 }
 
 impl Shared {
@@ -101,6 +92,7 @@ impl Shared {
             unwritten: VecDeque::new(),
             is_unsaved: false,
             out_of_room: false,
+            is_quitting: false,
         })
     }
 
@@ -108,14 +100,13 @@ impl Shared {
         processes::stop_soon(thread).await;
         self.trace(thread, None);
         let mut actor = self.actor(thread)?;
-        if actor.summary.running {
-            actor.record(EventKind::TurnFinished {
-                end: crashed(),
-                usage: Usage::default(),
-            });
-        }
-        actor.cut_off_background("Something went wrong in meh while this ran in the background");
-        if !goes_on {
+        if goes_on {
+            actor.was_cut_off(CutOff::Meh, None);
+        } else {
+            actor.give_up(
+                CutOff::Meh,
+                "Something went wrong in meh while this was running",
+            );
             let text = "Something in this thread keeps going wrong in meh, so it's stopped until \
                         meh restarts.";
             actor.record(EventKind::Note { text: text.into() });
@@ -170,6 +161,7 @@ pub(super) struct Actor {
     unwritten: VecDeque<(u64, EventKind)>,
     is_unsaved: bool,
     out_of_room: bool,
+    is_quitting: bool,
 }
 
 impl Actor {
@@ -190,9 +182,7 @@ impl Actor {
                         return;
                     }
                     if matches!(command, Command::Quit) {
-                        if self.summary.running {
-                            self.stop(cut_off()).await;
-                        }
+                        self.stop_for_now().await;
                         let _ = reply.send(Ok(()));
                         return;
                     }
@@ -267,10 +257,16 @@ impl Actor {
     }
 
     async fn stop_if_full(&mut self) {
-        let has_ended = self
-            .unwritten
-            .iter()
-            .any(|(_, kind)| matches!(kind, EventKind::TurnFinished { .. }));
+        let has_ended = self.unwritten.iter().any(|(_, kind)| {
+            matches!(
+                kind,
+                EventKind::TurnFinished { .. }
+                    | EventKind::Paused {
+                        cut_off: Some(_),
+                        ..
+                    }
+            )
+        });
         if !std::mem::take(&mut self.out_of_room) || has_ended {
             return;
         }
@@ -305,6 +301,14 @@ impl Actor {
         }
         if matches!(event.kind, EventKind::Asked { .. }) {
             self.outlived = false;
+        }
+        if matches!(
+            event.kind,
+            EventKind::TurnFinished { .. } | EventKind::Archived { .. }
+        ) && (self.local.unheard.is_some() || self.local.is_stopping)
+        {
+            (self.local.unheard, self.local.is_stopping) = (None, false);
+            self.save();
         }
         self.traced.saw(&event.kind);
         self.shared.trace(self.thread, self.traced.here());
@@ -350,6 +354,7 @@ impl Actor {
                 self.traced.asked_by(traceparent);
                 let needs_sign_in = self.summary.sign_in.is_some();
                 if device.is_some() && (needs_sign_in || self.summary.goes_on_when_told()) {
+                    self.pick_up();
                     self.log(EventKind::Resumed)?;
                     self.tries_again |= needs_sign_in;
                 }
@@ -393,10 +398,17 @@ impl Actor {
             }
             Command::Interrupt => {
                 self.write_rest()?;
-                let Some((agent, _)) = self.agent.as_ref().filter(|_| self.summary.running) else {
+                if !self.summary.running || self.agent.is_none() {
+                    return Err(WorkerError::NotRunning);
+                }
+                self.means_to_stop(true);
+                let Some((agent, _)) = &self.agent else {
                     return Err(WorkerError::NotRunning);
                 };
-                agent.interrupt().await.map_err(WorkerError::Agent)?;
+                if let Err(error) = agent.interrupt().await {
+                    self.means_to_stop(false);
+                    return Err(WorkerError::Agent(error));
+                }
             }
             Command::Answer {
                 question,
@@ -408,20 +420,21 @@ impl Actor {
                 }
                 let native = self.native.take() == Some(question) && !self.outlived;
                 let queued = !native && self.cant_hear_yet();
+                let asked = self
+                    .shared
+                    .store
+                    .with(|store| store.question(self.thread))?;
+                let asked = asked.unwrap_or_default();
+                let answered = format!("The person answered your question \"{asked}\": {answer}");
                 if native {
                     let (agent, _) = self.agent.as_ref().ok_or(WorkerError::NoQuestion)?;
                     agent
                         .answer(question, &answer)
                         .map_err(WorkerError::Agent)?;
+                    self.is_being_told([answered]);
+                    self.save();
                 } else {
-                    let asked = self
-                        .shared
-                        .store
-                        .with(|store| store.question(self.thread))?;
-                    let asked = asked.unwrap_or_default();
-                    self.nudge(format!(
-                        "The person answered your question \"{asked}\": {answer}"
-                    ));
+                    self.nudge(answered);
                     self.local.answers.extend(queued.then_some(question));
                     self.local.wakes = 0;
                     self.local.next_turn_is_free = true;
@@ -517,6 +530,7 @@ impl Actor {
                     until_ms,
                     auto_resume: false,
                     tries_again: self.summary.tries_again,
+                    cut_off: self.summary.cut_off,
                 })?;
             }
             Command::SignedIn => {
@@ -541,6 +555,7 @@ impl Actor {
                     pick,
                 })?;
             }
+            Command::Ready => {}
             Command::Record(kind) => {
                 self.log(kind)?;
             }
@@ -578,14 +593,11 @@ impl Actor {
     }
 
     async fn stop(&mut self, end: TurnEnd) {
-        if let Some((agent, _)) = self.agent.take()
-            && self.summary.running
-        {
-            let _ = tokio::time::timeout(Duration::from_secs(5), agent.interrupt()).await;
+        let was_running = self.summary.running;
+        if was_running && end == TurnEnd::Interrupted {
+            self.means_to_stop(true);
         }
-        self.setup = None;
-        self.native = None;
-        (self.slot, self.waiting) = (None, None);
+        self.let_go(was_running).await;
         self.forget_background();
         if self.summary.running {
             self.record(EventKind::TurnFinished {
@@ -594,6 +606,22 @@ impl Actor {
             });
         }
         processes::stop_soon(self.thread).await;
+    }
+
+    async fn let_go(&mut self, was_running: bool) {
+        if let Some((agent, _)) = self.agent.take()
+            && was_running
+        {
+            let _ = tokio::time::timeout(INTERRUPTS_WITHIN, agent.interrupt()).await;
+        }
+        self.setup = None;
+        self.native = None;
+        (self.slot, self.waiting) = (None, None);
+    }
+
+    fn means_to_stop(&mut self, is_stopping: bool) {
+        self.local.is_stopping = is_stopping;
+        self.save();
     }
 
     async fn stop_background(&mut self) {
@@ -642,6 +670,9 @@ impl Actor {
     }
 
     async fn hand_over(&mut self, between: bool) {
+        if self.is_quitting {
+            return;
+        }
         let working = self.summary.running && self.agent.is_some();
         let is_held = self.summary.paused_until_ms.is_some() || self.summary.sign_in.is_some();
         let at_once = |(agent, _): &Running| agent.capabilities().steers_at_once;
@@ -665,7 +696,7 @@ impl Actor {
             return self.set_aside(queued.as_ref());
         }
         let is_first_turn = queued.is_some() && self.local.session.is_none();
-        if !self.summary.running && !self.has_slot() {
+        if !self.summary.running && !(self.account_is_ready() && self.has_slot()) {
             return;
         }
         if let Err(error) = self.unpack().await {
@@ -681,7 +712,8 @@ impl Actor {
                 .map_or_else(Vec::new, |queued| queued.content.clone());
             content.extend(self.local.nudge.as_deref().map(note));
             if agent.capabilities().steer && agent.steer(&content).await.is_ok() {
-                self.local.nudge = None;
+                let nudge = self.local.nudge.take();
+                self.is_being_told(nudge);
                 self.local.next_turn_is_free = false;
                 self.save();
                 self.handed(queued.as_ref());
@@ -691,6 +723,7 @@ impl Actor {
         self.local.wakes += u32::from(nobody_asked && !is_first_turn);
         self.local.next_turn_is_free = false;
         let nudge = self.local.nudge.take();
+        self.is_being_told(nudge.clone().filter(|_| queued.is_none()));
         let content = match (&queued, nudge) {
             (None, nudge) => nudge
                 .map(|news| Block::text(self.with_a_quiet_end(news)))
@@ -878,6 +911,7 @@ impl Actor {
         if !notes.is_empty() {
             let notes = notes.join("\n\n");
             content.insert(if first { 0 } else { content.len() }, note(&notes));
+            self.is_being_told([notes]);
             self.save();
         }
         content
@@ -1009,6 +1043,9 @@ impl Actor {
                 if let EventKind::Asked { id, .. } = &kind {
                     self.native = Some(*id);
                 }
+                if shows_it_heard(&kind) && self.local.unheard.take().is_some() {
+                    self.save();
+                }
                 self.record(kind);
                 if done {
                     self.hand_over(true).await;
@@ -1040,20 +1077,8 @@ impl Actor {
                     .send(Update::Quota { profile, readings });
             }
             Some(Output::SignedOut) => self.signed_out(),
-            None => {
-                self.agent = None;
-                self.native = None;
-                self.cut_off_background("The agent stopped while this ran in the background");
-                if self.summary.running {
-                    self.traced.span().in_scope(|| {
-                        tracing::error!(
-                            "gen_ai.conversation.id" = %self.thread,
-                            "an agent stopped unexpectedly"
-                        );
-                    });
-                    self.fail("the agent stopped unexpectedly".to_owned());
-                }
-            }
+            Some(Output::CutOff(error)) => self.agent_died(Some(error)).await,
+            None => self.agent_died(None).await,
         }
     }
 
@@ -1061,7 +1086,7 @@ impl Actor {
         let until = self
             .summary
             .paused_until_ms
-            .filter(|_| self.summary.auto_resume)?;
+            .filter(|_| self.summary.auto_resume && self.account_is_ready())?;
         Some(Duration::from_millis(until.saturating_sub(now_ms())))
     }
 
@@ -1088,12 +1113,14 @@ impl Actor {
     }
 
     async fn resume(&mut self, why: &str) {
-        self.record(EventKind::Resumed);
         self.local.next_turn_is_free = true;
-        if self.local.nudge.is_none() && matches!(self.queued(), Ok(None)) {
+        let was_cut_off = self.pick_up();
+        let has_news = self.local.nudge.is_some() || !matches!(self.queued(), Ok(None));
+        if !was_cut_off && !has_news {
             self.nudge(format!("{why} Carry on where you left off."));
         }
         self.save();
+        self.record(EventKind::Resumed);
         self.deliver().await;
     }
 

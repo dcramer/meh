@@ -1,5 +1,5 @@
 import type { BlockRef } from "./bridge.ts";
-import type { Block, Id, ModelChoice, PlanItem, PullRequest, Step } from "./proto.ts";
+import type { Block, CutOff, Id, ModelChoice, PlanItem, PullRequest, Step } from "./proto.ts";
 
 export type Placed = { block: Block; ref: BlockRef };
 export type PlacedStep = Step & { seq: number; began: number | null; took: number | null; cutOff?: boolean };
@@ -16,7 +16,7 @@ export type Item = { key: string; at: number; rev: number } & (
   | { is: "card"; placed: Placed; by: Step | string }
   | { is: "question"; id: Id; question: string; choices: string[]; pick: number | null; state: "open" | "answered" | "dropped"; workedMs: number; steps: number }
   | { is: "subthread"; thread: Id; title: string; finished: boolean }
-  | { is: "pause"; window: string; until: number; auto: boolean; tries?: boolean; signIn?: string; resumed: number | null; over: boolean }
+  | { is: "pause"; window: string; until: number; auto: boolean; tries?: boolean; cutOff?: CutOff; signIn?: string; resumed: number | null; over: boolean }
   | { is: "pr"; pr: PullRequest; note: string; seq: number; canAct: boolean }
   | { is: "model"; choice: ModelChoice }
   | { is: "note"; text: string }
