@@ -1,4 +1,4 @@
-use crate::adapter::Cloud;
+use crate::{adapter::Cloud, aside::aside};
 use meh_link::shared::{Connector, McpServer, Profile, Project, State};
 use meh_proto::{
     id::{ConnectorId, ProjectId},
@@ -167,7 +167,8 @@ impl Secrets {
         } else {
             new.insert(name.to_owned(), value.to_owned());
         }
-        write_private(&self.path, &serde_json::to_vec(&new)?)?;
+        let bytes = serde_json::to_vec(&new)?;
+        aside(|| write_private(&self.path, &bytes))?;
         *held = new;
         Ok(())
     }

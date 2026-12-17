@@ -1,4 +1,5 @@
 use crate::{
+    aside::aside,
     migrate::{MigrateError, Step, migrate},
     secrets::write_private,
 };
@@ -11,7 +12,7 @@ use meh_proto::{
     id::{DeviceId, ProfileId, ThreadId},
     quota::Reading,
 };
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, Params, Statement, params};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{collections::BTreeMap, path::Path, str::FromStr, time::Duration};
 
@@ -62,8 +63,20 @@ pub struct Audited {
 }
 
 pub struct Store {
-    durable: Connection,
-    fast: Connection,
+    durable: Database,
+    fast: Database,
+}
+
+struct Database(Connection);
+
+impl Database {
+    fn execute(&self, sql: &str, params: impl Params) -> rusqlite::Result<usize> {
+        aside(|| self.0.execute(sql, params))
+    }
+
+    fn prepare(&self, sql: &str) -> rusqlite::Result<Statement<'_>> {
+        self.0.prepare(sql)
+    }
 }
 
 fn open(path: &Path, synchronous: &str) -> Result<Connection> {
@@ -92,8 +105,8 @@ impl Store {
         let mut durable = open(path, "FULL")?;
         migrate(&mut durable, Some(path), &STEPS)?;
         Ok(Self {
-            durable,
-            fast: open(path, "NORMAL")?,
+            durable: Database(durable),
+            fast: Database(open(path, "NORMAL")?),
         })
     }
 
@@ -269,7 +282,7 @@ impl Store {
         if added == 0 {
             return Ok(());
         }
-        let newest = self.fast.last_insert_rowid();
+        let newest = self.fast.0.last_insert_rowid();
         self.fast
             .execute("DELETE FROM audit WHERE id <= ?1", [newest - AUDIT_ROWS])?;
         Ok(())
@@ -335,6 +348,7 @@ mod tests {
 
         store
             .durable
+            .0
             .execute_batch("PRAGMA user_version = 99")
             .unwrap();
         drop(store);
