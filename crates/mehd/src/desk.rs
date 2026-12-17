@@ -154,6 +154,7 @@ struct Held {
     checkouts: BTreeMap<ProjectId, PathBuf>,
     known: BTreeMap<ProjectId, KnownProject>,
     known_profiles: BTreeMap<ProfileId, Profile>,
+    listed_profiles: BTreeSet<ProfileId>,
     places: Vec<Place>,
     chosen: BTreeMap<Harness, bool>,
     mehs_copies: BTreeSet<Harness>,
@@ -244,6 +245,7 @@ impl Desk {
             checkouts,
             known: worker.setting("projects")?,
             known_profiles: worker.setting(KNOWN_PROFILES)?,
+            listed_profiles: BTreeSet::new(),
             places,
             chosen: worker.setting("agents")?,
             mehs_copies: worker.setting(MEHS_COPIES)?,
@@ -437,6 +439,7 @@ impl Desk {
     }
 
     pub fn open(&self) -> (Session, mpsc::Receiver<Report>) {
+        self.0.held.lock().unwrap().listed_profiles.clear();
         let (out, received) = mpsc::channel(256);
         let watched = Arc::<Mutex<HashSet<ThreadId>>>::default();
         {
@@ -1043,7 +1046,8 @@ impl Desk {
             log_error("couldn't save the diagnostics setting", saved);
         }
         let mut known = held.known_profiles.clone();
-        known.retain(|id, _| !held.state.profiles.contains_key(id));
+        known.retain(|id, _| !held.listed_profiles.contains(id));
+        held.listed_profiles = state.profiles.keys().copied().collect();
         known.extend(state.profiles.clone());
         if known != held.known_profiles {
             let saved = self.0.worker.set_setting(KNOWN_PROFILES, &known);
