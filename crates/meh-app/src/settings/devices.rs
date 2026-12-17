@@ -1,3 +1,4 @@
+mod day;
 mod list;
 mod load;
 
@@ -31,6 +32,8 @@ use meh_link::{
 };
 use meh_proto::{id::DeviceId, profile::Harness};
 use std::collections::BTreeSet;
+
+pub use day::Measure;
 
 const GITHUB_SIGN_OUT: &str = "gh auth logout --hostname github.com";
 const UNINSTALL: &str = "meh setup uninstall";
@@ -432,6 +435,7 @@ impl Shell {
         );
         let mut content = vec![head.render()];
         content.extend(self.render_load(id, &info, cx));
+        content.extend(self.render_heaviest(id, cx));
         content.push(group(rows));
         let versions = self.version_rows(id, &info, &update, cx);
         if !versions.is_empty() {
