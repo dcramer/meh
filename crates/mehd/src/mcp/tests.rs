@@ -170,7 +170,7 @@ async fn answer(
     if asked["method"] != "notifications/cancelled" {
         site.set(|web| web.began += 1);
         let mut answering = Answering(site.clone(), false);
-        tokio::time::sleep(slow).await;
+        meh_testing::pretend_it_takes(slow).await;
         answering.1 = true;
     }
     let mut web = site.web.lock().unwrap();
@@ -343,11 +343,9 @@ async fn a_program_that_the_question_breaks_starts_afresh_and_isnt_asked() {
     tokio::join!(connected("sulks"), connected("leaves"), connected("exits"));
 }
 
-async fn pass(time: Duration) {
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    tokio::time::pause();
-    tokio::time::advance(time).await;
-    tokio::time::resume();
+async fn passes_once_the_client_waits(time: Duration) {
+    tokio::task::yield_now().await;
+    meh_testing::passes(time).await;
 }
 
 #[tokio::test]
@@ -360,8 +358,8 @@ async fn a_program_that_is_only_slow_is_started_once() {
         for program in [Program::that(speaks), Program::in_a_wrapper(speaks)] {
             let client = program.connect_after(async {
                 soon(|| program.times_started() == 1).await;
-                pass(Duration::from_secs(6)).await;
-                pass(Duration::from_secs(90)).await;
+                passes_once_the_client_waits(Duration::from_secs(6)).await;
+                passes_once_the_client_waits(Duration::from_secs(90)).await;
                 std::fs::write(program.folder.join("heard.go"), "").unwrap();
             });
             let client = client.await;
@@ -377,10 +375,10 @@ async fn a_program_that_the_question_hangs_for_good_starts_afresh_in_the_end() {
     let program = Program::in_a_wrapper("holding-hangs");
     let client = program.connect_after(async {
         soon(|| !program.heard().is_empty()).await;
-        pass(Duration::from_secs(6)).await;
+        passes_once_the_client_waits(Duration::from_secs(6)).await;
         soon(|| program.heard().len() == 2).await;
         assert_eq!(program.times_started(), 1);
-        pass(era::GREETING).await;
+        passes_once_the_client_waits(era::GREETING).await;
     });
     let client = client.await;
     assert_eq!(client.era(), Era::Handshake);
@@ -606,12 +604,12 @@ async fn a_program_that_stops_saying_what_changed_is_asked_to_again() {
     };
     let hush = json!({"name": "hush"});
     client.request("tools/call", hush).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    let almost = Duration::from_secs(1);
+    passes_once_the_client_waits(stdio::LISTENING_AGAIN - almost).await;
+    client.request("tools/call", find()).await.unwrap();
     assert_eq!(listens(), 1, "not right away");
     assert!(!client.tools_changed());
-    tokio::time::pause();
-    tokio::time::advance(stdio::LISTENING_AGAIN).await;
-    tokio::time::resume();
+    passes_once_the_client_waits(almost).await;
     soon(|| listens() == 2).await;
     assert!(client.tools_changed(), "it may have missed some");
     client.list_tools().await.unwrap();
