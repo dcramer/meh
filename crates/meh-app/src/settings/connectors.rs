@@ -13,6 +13,7 @@ use crate::{
     shell::{At, Shell},
     ui::{self, Weight, field, mono, sentence},
 };
+use futures_channel::oneshot;
 use gpui_kit::*;
 use lines::{Mine, Pointed};
 use meh_client::{
@@ -30,7 +31,7 @@ use meh_link::{
     shared::{Connector as Added, McpServer, Op},
 };
 use meh_proto::id::{ConnectorId, DeviceId};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use still::Still;
 
 enum Key {
@@ -51,6 +52,7 @@ pub struct State {
     signing_in: BTreeMap<ConnectorId, SigningIn>,
     refused: BTreeMap<ConnectorId, String>,
     just_added: Vec<(ConnectorId, Added)>,
+    arrived: BTreeSet<ConnectorId>,
     pointed: Option<Pointed>,
     still: Still,
     adds_to: Option<String>,
@@ -63,6 +65,7 @@ impl State {
             open: false,
             refused: BTreeMap::new(),
             just_added: vec![],
+            arrived: BTreeSet::new(),
             pointed: None,
             still: Still::default(),
             ..self
@@ -82,15 +85,29 @@ impl State {
         Some(if it.is_in_browser { WAITING } else { OPENING })
     }
 
-    fn to_take_up(
-        &self,
+    pub fn hear_of(&mut self, connectors: &BTreeMap<ConnectorId, Added>) {
+        let new = self.just_added.iter().map(|(id, _)| *id);
+        self.arrived
+            .extend(new.filter(|id| connectors.contains_key(id)));
+    }
+
+    fn take_up(
+        &mut self,
         server: &McpServer,
-        is_there: impl Fn(&ConnectorId) -> bool,
+        connectors: &BTreeMap<ConnectorId, Added>,
     ) -> Option<ConnectorId> {
-        let given_up = |id: &ConnectorId| !is_there(id) && !self.is_busy_with(*id);
+        self.hear_of(connectors);
+        let given_up = |id: &ConnectorId| !self.arrived.contains(id) && !self.is_busy_with(*id);
         let mut added = self.just_added.iter();
         let found = added.find(|(id, added)| added.server == *server && given_up(id));
-        found.map(|(id, _)| *id)
+        let found = found.map(|(id, _)| *id);
+        let mut added = std::mem::take(&mut self.just_added);
+        added.retain(|(id, _)| {
+            let is_gone = self.arrived.contains(id) && !connectors.contains_key(id);
+            Some(*id) != found && (!is_gone || self.is_busy_with(*id))
+        });
+        self.just_added = added;
+        found
     }
 
     fn is_signing_in(&self, id: ConnectorId) -> bool {
@@ -375,8 +392,7 @@ impl Shell {
         let Some(link) = self.link(cx) else { return };
         let index = &self.hub.read(cx).index;
         let its = &mut self.fields.connectors;
-        let given_up = its.to_take_up(&server, |id| index.state.connectors.contains_key(id));
-        its.just_added.retain(|(id, _)| Some(*id) != given_up);
+        let given_up = its.take_up(&server, &index.state.connectors);
         let name = connectors::free_name(index, &its.just_added, &name);
         let id = given_up.unwrap_or_else(|| ConnectorId::made_at(meh_client::now_ms()));
         let signs_in = matches!(server, McpServer::Http { sign_in: true, .. });
@@ -401,8 +417,17 @@ impl Shell {
             reason = "a new thing waits for the gateway"
         )]
         let changed = link.change(ops);
+        let (tell, told) = oneshot::channel();
+        cx.spawn(async move |shell, cx| {
+            let changed = changed.await;
+            if changed.is_ok() {
+                let _ = shell.update(cx, |shell, _| shell.fields.connectors.arrived.insert(id));
+            }
+            let _ = tell.send(changed);
+        })
+        .detach();
         let work = async move {
-            changed.await?;
+            told.await.unwrap_or(Err(ClientError::Lost))?;
             match key {
                 Key::Found(Found { worker, id: found }) => {
                     link.import_secrets(id, worker, found).await
@@ -765,30 +790,55 @@ mod tests {
         }
     }
 
+    fn cloudflare() -> Added {
+        Added {
+            name: "Cloudflare".into(),
+            server: popular::at("mcp.cloudflare.com").unwrap().server(),
+            group: None,
+        }
+    }
+
     #[test]
     fn adding_one_again_takes_up_what_was_given_up_before_it_arrived() {
-        let [first, second] = [1, 2].map(ConnectorId::made_at);
-        let cloudflare = popular::at("mcp.cloudflare.com").unwrap().server();
-        let added = Added {
-            name: "Cloudflare".into(),
-            server: cloudflare.clone(),
-            group: None,
-        };
+        let (id, it) = (ConnectorId::made_at(1), cloudflare());
+        let nowhere = BTreeMap::new();
         let mut state = State::default();
-        let nowhere = |_: &ConnectorId| false;
-        assert_eq!(state.to_take_up(&cloudflare, nowhere), None);
-        state.just_added.push((first, added));
-        state.signing_in.insert(first, started());
-        assert_eq!(state.to_take_up(&cloudflare, nowhere), None);
-        state.signing_in.remove(&first);
-        assert_eq!(state.to_take_up(&cloudflare, nowhere), Some(first));
-        assert_eq!(
-            state.to_take_up(&cloudflare, |id| *id == second),
-            Some(first)
-        );
-        assert_eq!(state.to_take_up(&cloudflare, |id| *id == first), None);
+        assert_eq!(state.take_up(&it.server, &nowhere), None);
+        state.just_added.push((id, it.clone()));
+        state.signing_in.insert(id, started());
+        assert_eq!(state.take_up(&it.server, &nowhere), None);
+        state.signing_in.remove(&id);
         let linear = popular::at("mcp.linear.app").unwrap().server();
-        assert_eq!(state.to_take_up(&linear, nowhere), None);
+        assert_eq!(state.take_up(&linear, &nowhere), None);
+        assert_eq!(state.take_up(&it.server, &nowhere), Some(id));
+    }
+
+    #[test]
+    fn adding_one_again_makes_a_new_one_once_somebody_else_removed_it() {
+        let (id, it) = (ConnectorId::made_at(1), cloudflare());
+        let (name, server) = (it.name.clone(), it.server.clone());
+        let mut index = Index::default();
+        index.state.apply(Op::Connector { id, name, server });
+        let there = index.state.connectors.clone();
+        index.state.apply(Op::ConnectorGone { id });
+        let gone = &index.state.connectors;
+
+        let mut heard = State::default();
+        heard.just_added.push((id, it.clone()));
+        heard.hear_of(&there);
+        let mut answered = State::default();
+        answered.just_added.push((id, it.clone()));
+        answered.arrived.insert(id);
+        for mut state in [heard, answered] {
+            assert_eq!(state.take_up(&it.server, gone), None);
+            let name = connectors::free_name(&index, &state.just_added, &it.name);
+            assert_eq!(name, "Cloudflare");
+        }
+
+        let mut still_there = State::default();
+        still_there.just_added.push((id, it.clone()));
+        assert_eq!(still_there.take_up(&it.server, &there), None);
+        assert_eq!(still_there.just_added.len(), 1);
     }
 
     #[test]

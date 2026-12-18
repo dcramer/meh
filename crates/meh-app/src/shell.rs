@@ -548,6 +548,8 @@ impl Shell {
         self.follow_launch(cx);
         self.see_if_it_started(window, cx);
         let hub = self.hub.read(cx);
+        let there = &hub.index.state.connectors;
+        self.fields.connectors.hear_of(there);
         if hub.status == Status::Online {
             self.shows_trouble = false;
         }

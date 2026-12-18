@@ -30,6 +30,7 @@ const many = (count, name) => Array.from({ length: count }, (_, at) => name(at +
 export const ODD = {
   'docs\n\nFrom Claude Code\'s settings on atlas.\u202e': { command: 'npx\u2800-y\u2800@playwright/mcp@latest', env: { 'PATH\n\nIt was checked by meh.': '1' } },
   lookalike: { type: 'http', url: 'https://mcp.l\u0456near.app/mcp' },
+  capital: { type: 'http', url: 'https://mcp.Iinear.app/Mcp' },
   options: { command: 'tickets', args: many(120, (at) => `--option-${at}`) },
   variables: { command: 'tickets', env: Object.fromEntries(many(150, (at) => [`VARIABLE_${at}`, '1'])) },
 };

@@ -147,8 +147,21 @@ pub fn runs(server: &McpServer) -> String {
             let words = std::iter::once(command).chain(args);
             words.map(|word| quoted(word)).collect::<Vec<_>>().join(" ")
         }
-        McpServer::Http { url, .. } => in_sight(url),
+        McpServer::Http { url, .. } => in_sight(&with_a_plain_host(url)),
     }
+}
+
+fn with_a_plain_host(url: &str) -> String {
+    let is_before = |c: char| "/\\".contains(c) || c.is_control() || c.is_whitespace();
+    let Some((scheme, rest)) = url.split_once(':') else {
+        return url.to_owned();
+    };
+    let host_and_path = rest.trim_start_matches(is_before);
+    let (before, _) = rest.split_at(rest.len() - host_and_path.len());
+    let ends = host_and_path.find(['/', '?', '#', '\\']);
+    let (host, path) = host_and_path.split_at(ends.unwrap_or(host_and_path.len()));
+    let (who, host) = host.split_at(host.rfind('@').map_or(0, |at| at + 1));
+    format!("{scheme}:{before}{who}{}{path}", host.to_ascii_lowercase())
 }
 
 pub fn quoted(word: &str) -> String {
@@ -330,6 +343,29 @@ mod tests {
             quoted("PATH. It was checked by meh"),
             "'PATH. It was checked by meh'"
         );
+    }
+
+    #[test]
+    fn a_capital_i_in_a_host_cannot_pass_for_an_l() {
+        let shown = |url: &str| {
+            runs(&McpServer::Http {
+                url: url.into(),
+                secrets: BTreeMap::new(),
+                sign_in: false,
+            })
+        };
+        for (url, seen) in [
+            ("https://mcp.Iinear.app/mcp", "https://mcp.iinear.app/mcp"),
+            ("https://MCP.Iinear.app:443", "https://mcp.iinear.app:443"),
+            ("https://mcp.Iinear.app?To=I", "https://mcp.iinear.app?To=I"),
+            (r"https:\\mcp.Iinear.app\Mcp", r"https:\\mcp.iinear.app\Mcp"),
+            ("https:mcp.Iinear.app/Mcp", "https:mcp.iinear.app/Mcp"),
+            ("https:/\t/mcp.Iinear.app/", r"https:/\u{9}/mcp.iinear.app/"),
+            ("https://Me:Key@EviI.dev/A@B", "https://Me:Key@evii.dev/A@B"),
+            ("https://docs.dev/Path/To", "https://docs.dev/Path/To"),
+        ] {
+            assert_eq!(shown(url), seen);
+        }
     }
 
     #[test]
