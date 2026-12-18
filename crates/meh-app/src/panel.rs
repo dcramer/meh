@@ -14,12 +14,12 @@ use self::{
 use crate::{
     edge::Edge,
     large::Large,
+    launching::shown_once_drawn,
     look::{Look, look},
     motion,
     names::{self, Named as _},
-    opening::Opening,
     over::then,
-    page::{Page, Waiting},
+    page::Page,
     preview::{Preview, read_url},
     screen::Screen,
     shell::{At, Shell},
@@ -39,6 +39,8 @@ use gpui_kit::{
 };
 use meh_client::{
     connectors::{self, Missing},
+    conversation::Waiting,
+    opening::Opening,
     outbox::is_starting,
     said::{BlockRef, Opens},
     sidebar::Page as Settings,
@@ -456,15 +458,12 @@ impl Shell {
     }
 
     pub fn things_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(page) = &self.page else { return };
-        let is_loaded = {
-            let page = page.read(cx);
-            page.thread() == self.side.thread && page.waiting == Waiting::No
-        };
+        let page = self.page.read(cx);
+        let is_loaded = page.thread() == self.side.thread && page.waiting() == Waiting::No;
         if self.side.thread.is_none() || !is_loaded {
             return;
         }
-        page.read(cx).read_things(&mut self.side.things);
+        page.read_things(&mut self.side.things);
         let is_seen = self.kept.panel_open;
         for shown_again in self.side.tabs.arrive(&self.side.things, is_seen) {
             self.side.larges.remove(&shown_again);
@@ -561,7 +560,7 @@ impl Shell {
     }
 
     fn open_block(&mut self, at: BlockRef, window: &mut Window, cx: &mut Context<Self>) {
-        let block = self.page.as_ref().and_then(|page| page.read(cx).block(at));
+        let block = self.page.read(cx).block(at);
         if let Some(block) = block {
             let tab = Tab::block(at.seq, at.index, &block);
             self.open_tab(tab, window, cx);
@@ -773,7 +772,7 @@ impl Shell {
                     }
                     shell.side.trouble = None;
                     opening.within(|| shell.set_view(shown.view, window, cx));
-                    opening.shown_once_drawn(window);
+                    shown_once_drawn(opening, window);
                 }
                 Err(error) => {
                     opening.failed("refused");
@@ -810,14 +809,14 @@ impl Shell {
                     .into(),
             };
             self.set_view(view, window, cx);
-            return opening.shown_once_drawn(window);
+            return shown_once_drawn(opening, window);
         }
         if let Some((host, missing)) = self.missing_for(&it, thread, cx) {
             self.side.waiting = false;
             let view = what_it_misses(service_name(&host), missing);
             self.side.missing = Some((host, missing));
             self.set_view(view, window, cx);
-            return opening.shown_once_drawn(window);
+            return shown_once_drawn(opening, window);
         }
         let Some(known) = self.known(thread, cx) else {
             return;
@@ -857,7 +856,7 @@ impl Shell {
                 Ok(view) => {
                     shell.side.trouble = None;
                     opening.within(|| shell.set_view(view, window, cx));
-                    opening.shown_once_drawn(window);
+                    shown_once_drawn(opening, window);
                 }
                 Err(why) => {
                     opening.failed("refused");

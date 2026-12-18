@@ -614,6 +614,16 @@ test("a thread that waits for an update follows it, until its turn starts", asyn
   assert.doesNotMatch(await tab.run("return document.querySelector('.log').innerText"), /offline|updat/i, "nothing of it stays");
 });
 
+test("a thread that's about to start says so before it has an event about that", async () => {
+  const { tab, scene } = await host.open("waiting");
+  const says = () => tab.run<string>(`return posted.filter((said) => said.call === "state").at(-1).text`);
+  const starting = { ...scene.summary, now: { needs: null, doing: { is: "starting" }, failed: false } };
+  await tab.run(`meh.summary(${JSON.stringify({ ...scene.summary, now: { ...starting.now, doing: { is: "over" } } })}); ${frame}`);
+  assert.doesNotMatch(await says(), /About to start/);
+  await tab.run(`meh.summary(${JSON.stringify(starting)}); ${frame}`);
+  assert.equal(await says(), "About to start.");
+});
+
 test("a thread in line says how many start before it, and leads to the limit", async () => {
   const { tab, scene } = await host.open("limited");
   const line = "document.querySelector('.held')";

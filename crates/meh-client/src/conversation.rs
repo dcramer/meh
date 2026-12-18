@@ -1,0 +1,1126 @@
+use crate::{
+    asking::Asking,
+    blocks::{self, decode},
+    board::{Board, Changed},
+    copies::{Copies, Copy, OLDER_TURNS},
+    frames,
+    holds::{self, Held},
+    link::{Asked, Following, Link, Since},
+    on_page::OnPage,
+    opening::{Opening, Screen},
+    outbox::is_starting,
+    read_link,
+    said::{self, BlockRef, Heard, Opens, Place, Said},
+    sending::Sending,
+    subthreads,
+    tabs::Things,
+};
+use meh_link::{
+    api::{StartThread, ThreadNews, TurnPage, for_thread},
+    client::ClientError,
+};
+use meh_proto::{
+    content::{Block, Data},
+    event::{Event, EventKind, Step},
+    id::{BlobId, DeviceId, MessageId, QuestionId, ThreadId},
+    outline::Turn,
+    pr::{PrCard, PrId},
+    thread::Summary,
+};
+use rand::RngExt as _;
+use serde::Serialize;
+use serde_json::{Value, json, value::RawValue};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tracing::Span;
+
+#[cfg(test)]
+mod tests;
+
+const DRAW: &str = "draw";
+
+pub trait View {
+    fn run(&self, script: &str);
+}
+
+pub struct Own {
+    pub device: &'static str,
+    pub frames: String,
+    pub is_rounded: bool,
+    pub before_a_shown_page: &'static str,
+    pub traces: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Waiting {
+    No,
+    Loading,
+    Offline,
+    Gone,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Wants {
+    Unsent(Changed),
+    Answers {
+        typed: Option<String>,
+    },
+    Thread(ThreadId),
+    Link(String),
+    Panel(Opens, String),
+    SignIn,
+    UpdateNow,
+    ChangeLimit,
+    Copy(String),
+    CopyBlock(BlockRef),
+    SaveBlock(BlockRef),
+    Place(Option<Place>),
+    Key {
+        key: String,
+        ctrl: bool,
+        meta: bool,
+        alt: bool,
+        shift: bool,
+    },
+    Released(String),
+    Closable,
+    Queues(bool),
+    State,
+    System {
+        less_motion: bool,
+    },
+    Pressed,
+    Entered,
+}
+
+pub struct Came {
+    opened: u64,
+    what: What,
+}
+
+enum What {
+    News(ThreadNews),
+    Older(Box<TurnPage>),
+    Step(u64, Option<Step>),
+    Turn(u64, Option<Turn>),
+    AppAnswered(u64, Result<Value, ClientError>),
+}
+
+struct Mail {
+    opened: u64,
+    comes: UnboundedSender<Came>,
+}
+
+impl Mail {
+    fn send(&self, what: What) -> bool {
+        let opened = self.opened;
+        self.comes.send(Came { opened, what }).is_ok()
+    }
+}
+
+#[derive(Default)]
+struct Open {
+    copies: Copies,
+    link: Option<Link>,
+    thread: Option<ThreadId>,
+    copy: Option<Copy>,
+    only: Option<Event>,
+    sending: Sending,
+}
+
+impl Open {
+    fn events(&self) -> &[Event] {
+        match (&self.only, &self.copy) {
+            (Some(only), _) => std::slice::from_ref(only),
+            (None, Some(copy)) => &copy.events,
+            (None, None) => &[],
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Serves {
+    open: Arc<Mutex<Open>>,
+    before_a_shown_page: &'static str,
+}
+
+pub struct Framed {
+    pub policy: String,
+    pub html: Vec<u8>,
+}
+
+const NOT_HERE: &str = "There's no such page here";
+
+impl Serves {
+    fn lock(&self) -> MutexGuard<'_, Open> {
+        self.open.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn blob(
+        &self,
+        blob: BlobId,
+        then: impl FnOnce(Result<(String, Vec<u8>), String>) + Send + 'static,
+    ) {
+        let asked = {
+            let open = self.lock();
+            if let Some(unsent) = open.sending.blob(blob).cloned() {
+                drop(open);
+                return then(Ok(unsent));
+            }
+            let from = open.link.as_ref().zip(open.thread);
+            from.map(|(link, thread)| (link.clone(), open.copies.blob(link, thread, blob)))
+        };
+        let Some((link, asked)) = asked else {
+            return then(Err(NOT_HERE.into()));
+        };
+        link.spawn(async move { then(asked.await.map_err(|error| error.to_string())) });
+    }
+
+    pub fn frame(
+        &self,
+        path: &str,
+        open_to: impl FnOnce(&[String]),
+        then: impl FnOnce(Result<Framed, String>) + Send + 'static,
+    ) {
+        let found = {
+            let open = self.lock();
+            let from = open.link.clone().zip(open.thread);
+            from.and_then(|(link, thread)| {
+                let frame = frames::at(path, thread, open.events())?;
+                open_to(frame.domains);
+                let before = match frame.is_an_agents {
+                    true => self.before_a_shown_page,
+                    false => "",
+                };
+                let html = match frame.html {
+                    Data::Text(text) => Ok(text.clone().into_bytes()),
+                    Data::Base64(text) => Ok(decode(text)?),
+                    Data::Blob { id, .. } => Err(open.copies.blob(&link, thread, *id)),
+                };
+                Some((link, frames::policy(frame.domains), before, html))
+            })
+        };
+        let Some((link, policy, before, html)) = found else {
+            return then(Err(NOT_HERE.into()));
+        };
+        let framed = move |html: &[u8]| Framed {
+            policy,
+            html: [before.as_bytes(), html].concat(),
+        };
+        match html {
+            Ok(html) => then(Ok(framed(&html))),
+            Err(asked) => link.spawn(async move {
+                let html = asked.await.map_err(|error| error.to_string());
+                then(html.map(|(_, html)| framed(&html)));
+            }),
+        }
+    }
+}
+
+pub struct Conversation<V> {
+    view: V,
+    own: Own,
+    token: String,
+    ready: bool,
+    serves: Serves,
+    copies: Copies,
+    shown: bool,
+    waiting: Waiting,
+    place: Option<Place>,
+    finds: Option<(u64, Vec<String>)>,
+    kept: Option<(ThreadId, u64)>,
+    starts: bool,
+    started: Option<ThreadId>,
+    listed: Option<Summary>,
+    told: Option<OnPage>,
+    opened: u64,
+    comes: UnboundedSender<Came>,
+    following: Option<Following<()>>,
+    asked_before: Option<u64>,
+    setup: Value,
+    inset: (f32, bool),
+    number: Option<usize>,
+    state: String,
+    closable: bool,
+    queues: bool,
+    elsewhere: Option<String>,
+    pr: Option<(ThreadId, Option<PrCard>)>,
+    subthreads: Option<(ThreadId, BTreeMap<ThreadId, subthreads::Now>)>,
+    held: Option<(ThreadId, Option<Held>)>,
+    updating: BTreeSet<DeviceId>,
+    only: Option<(BlockRef, Block)>,
+    replying: Option<String>,
+    opening: Option<Opening>,
+    starting_view: Option<Span>,
+    drawing: Option<Span>,
+    asking: Option<Asking>,
+}
+
+impl<V: View> Conversation<V> {
+    pub fn new(view: V, own: Own, copies: Copies) -> (Self, UnboundedReceiver<Came>) {
+        let (comes, came) = unbounded_channel();
+        let open = Open {
+            copies: copies.clone(),
+            ..Open::default()
+        };
+        let serves = Serves {
+            open: Arc::new(Mutex::new(open)),
+            before_a_shown_page: own.before_a_shown_page,
+        };
+        let conversation = Self {
+            view,
+            own,
+            token: format!("{:032x}", rand::rng().random::<u128>()),
+            ready: false,
+            serves,
+            copies,
+            shown: false,
+            waiting: Waiting::No,
+            place: None,
+            finds: None,
+            kept: None,
+            starts: false,
+            started: None,
+            listed: None,
+            told: None,
+            opened: 0,
+            comes,
+            following: None,
+            asked_before: None,
+            setup: Value::Null,
+            inset: (0., false),
+            number: None,
+            state: String::new(),
+            closable: false,
+            queues: false,
+            elsewhere: None,
+            pr: None,
+            subthreads: None,
+            held: None,
+            updating: BTreeSet::new(),
+            only: None,
+            replying: None,
+            opening: None,
+            starting_view: None,
+            drawing: None,
+            asking: None,
+        };
+        (conversation, came)
+    }
+
+    pub fn view(&self) -> &V {
+        &self.view
+    }
+
+    pub fn serves(&self) -> &Serves {
+        &self.serves
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Open> {
+        self.serves.lock()
+    }
+
+    pub fn thread(&self) -> Option<ThreadId> {
+        self.lock().thread
+    }
+
+    pub fn waiting(&self) -> Waiting {
+        self.waiting
+    }
+
+    pub fn is_shown(&self) -> bool {
+        self.ready && self.shown
+    }
+
+    pub fn state(&self) -> &str {
+        &self.state
+    }
+
+    pub fn has_something_open(&self) -> bool {
+        self.is_shown() && self.closable
+    }
+
+    pub fn has_a_queue(&self) -> bool {
+        self.is_shown() && self.queues
+    }
+
+    fn call(&self, method: &str, arguments: &[&dyn erased::Json]) {
+        if self.ready {
+            let arguments: Vec<_> = arguments.iter().map(|value| value.json()).collect();
+            self.view
+                .run(&format!("meh.{method}({})", arguments.join(",")));
+        }
+    }
+
+    pub fn set_up(&mut self, theme: &str, pace: f32, names: Value) {
+        let setup = json!({
+            "token": self.token,
+            "theme": theme,
+            "motion": "system",
+            "pace": pace,
+            "capabilities": {"device": self.own.device, "frames": self.own.frames},
+            "names": names,
+        });
+        if self.setup == setup {
+            return;
+        }
+        let was = std::mem::replace(&mut self.setup, setup);
+        if was.is_null() {
+            return self.begin();
+        }
+        for part in ["theme", "names"] {
+            if was[part] != self.setup[part] {
+                self.call(part, &[&self.setup[part]]);
+            }
+        }
+    }
+
+    fn begin(&self) {
+        self.call("start", &[&self.setup]);
+        self.call("inset", &[&self.inset.0, &self.inset.1]);
+        self.call("round", &[&self.own.is_rounded]);
+        self.call("place", &[&self.elsewhere]);
+        self.call("choose", &[&self.number]);
+        self.tell_pr();
+        self.tell_subthreads();
+        self.tell_held();
+    }
+
+    pub fn set_inset(&mut self, bottom: f32, can_join: bool) {
+        let inset = (bottom.round(), can_join);
+        if self.inset != inset {
+            self.inset = inset;
+            self.call("inset", &[&inset.0, &inset.1]);
+        }
+    }
+
+    pub fn set_elsewhere(&mut self, computer: Option<String>) {
+        if self.elsewhere != computer {
+            self.elsewhere = computer;
+            self.call("place", &[&self.elsewhere]);
+        }
+    }
+
+    pub fn set_number(&mut self, number: Option<usize>) {
+        if self.number != number {
+            self.number = number;
+            self.call("choose", &[&number]);
+        }
+    }
+
+    fn tell_pr(&self) {
+        if let Some((thread, card)) = &self.pr {
+            self.call("pullRequest", &[thread, card]);
+        }
+    }
+
+    fn tell_subthreads(&self) {
+        if let Some((of, now)) = &self.subthreads {
+            self.call("subthreads", &[of, now]);
+        }
+    }
+
+    fn tell_held(&self) {
+        if let Some((thread, held)) = &self.held {
+            self.call("held", &[thread, held]);
+        }
+    }
+
+    pub fn set_updating(&mut self, asked: BTreeSet<DeviceId>) {
+        self.updating = asked;
+    }
+
+    pub fn has_started(&mut self) -> Option<ThreadId> {
+        self.started.take()
+    }
+
+    pub fn shows(&mut self, board: &Board) {
+        let Some(thread) = self.thread().filter(|_| self.only.is_none()) else {
+            return;
+        };
+        let index = &board.index;
+        let listed = index.threads.get(&thread);
+        let pr = listed.and_then(|listed| listed.summary.pr.as_ref());
+        let pr = pr.and_then(|pr| PrId::of_url(&pr.url));
+        let pr = Some((thread, pr.and_then(|id| index.prs.get(&id).cloned())));
+        if self.pr != pr {
+            self.pr = pr;
+            self.tell_pr();
+        }
+        let subthreads = Some((thread, subthreads::of(index, thread)));
+        if self.subthreads != subthreads {
+            self.subthreads = subthreads;
+            self.tell_subthreads();
+        }
+        let held = Some((
+            thread,
+            holds::of(index, thread, |id| self.updating.contains(&id)),
+        ));
+        if self.held != held {
+            self.held = held;
+            self.tell_held();
+        }
+        self.show_unsent(thread, board);
+        match listed {
+            Some(listed) if is_starting(listed) => {}
+            Some(listed) => {
+                self.listed = Some(listed.summary.clone());
+                self.tell_summary();
+                self.starts_now(thread);
+            }
+            None if self.starts => self.waiting = Waiting::Gone,
+            None => {}
+        }
+    }
+
+    fn show_unsent(&mut self, thread: ThreadId, board: &Board) {
+        let rows = board.unsent(thread);
+        let isnt_going = |asking: &mut Asking| rows.iter().any(|row| asking.waits_as(row));
+        if let Some(asking) = self.asking.take_if(isnt_going) {
+            asking.failed("not_sent");
+        }
+        let is_new = self.lock().sending.update(thread, rows, board.outbox());
+        if is_new && self.shown {
+            self.call("sending", &[&self.sending_in(thread)]);
+        }
+    }
+
+    fn sending_in(&self, thread: ThreadId) -> erased::Ready {
+        erased::ready(&self.lock().sending.items(thread))
+    }
+
+    fn starts_now(&mut self, thread: ThreadId) {
+        if std::mem::take(&mut self.starts) {
+            self.waiting = Waiting::No;
+            self.started = Some(thread);
+            self.follow(thread, Since::Start);
+        }
+    }
+
+    fn tell_summary(&mut self) {
+        let now = self.on_page();
+        if self.shown && self.told != now {
+            self.call("summary", &[&now]);
+            self.told = now;
+        }
+    }
+
+    pub fn open(&mut self, board: &Board, thread: ThreadId, place: Option<Place>) {
+        let Some(link) = board
+            .link
+            .as_ref()
+            .filter(|_| self.thread() != Some(thread))
+        else {
+            return;
+        };
+        let asking = self.asking.take().filter(|it| it.is_in(thread));
+        self.close();
+        self.asking = asking;
+        let listed = board.index.threads.get(&thread);
+        let starting = listed.filter(|listed| is_starting(listed));
+        let kept = self.copies.open(thread);
+        if let Some(listed) = starting {
+            self.starts = true;
+            let copy = Copy::starting(listed.summary.clone());
+            self.serve(link, thread, Some(copy));
+            self.place = None;
+            self.shows(board);
+            return self.load();
+        }
+        let after = kept.as_ref().map_or(0, Copy::seq);
+        self.serve(link, thread, kept);
+        self.waiting = Waiting::Loading;
+        self.place = place;
+        self.opens(|| Opening::of_thread(thread));
+        if let Some(opening) = &mut self.opening {
+            opening.was_here(after > 0);
+        }
+        self.shows(board);
+        if after > 0 {
+            self.load();
+        }
+        self.follow(thread, Since::Newest(after));
+    }
+
+    fn serve(&self, link: &Link, thread: ThreadId, copy: Option<Copy>) {
+        let mut open = self.lock();
+        open.link = Some(link.clone());
+        open.thread = Some(thread);
+        open.copy = copy;
+    }
+
+    fn link(&self) -> Option<Link> {
+        self.lock().link.clone()
+    }
+
+    fn mail(&self) -> Mail {
+        Mail {
+            opened: self.opened,
+            comes: self.comes.clone(),
+        }
+    }
+
+    fn follow(&mut self, thread: ThreadId, since: Since) {
+        let Some(link) = self.link() else { return };
+        let ask = || link.follow_thread(thread, since);
+        let following = match &self.opening {
+            Some(opening) => opening.within(ask),
+            None => ask(),
+        };
+        let mail = self.mail();
+        self.following = Some(link.relay(following, move |news| mail.send(What::News(news))));
+    }
+
+    pub fn open_only(&mut self, from: &Self, at: BlockRef) -> bool {
+        let found = (|| {
+            let open = from.lock();
+            let copy = open.copy.as_ref()?;
+            let event = copy.events.iter().find(|event| event.seq == at.seq)?;
+            let block = frames::block(&copy.events, at.seq, at.index)?;
+            Some((
+                open.link.clone()?,
+                open.thread?,
+                event.clone(),
+                block.clone(),
+            ))
+        })();
+        let Some((link, thread, event, block)) = found else {
+            return false;
+        };
+        self.lock().only = Some(event);
+        self.serve(&link, thread, None);
+        self.only = Some((at, block));
+        self.opens(|| Opening::of(Screen::Block));
+        self.load();
+        true
+    }
+
+    fn opens(&mut self, opening: impl FnOnce() -> Opening) {
+        if !self.own.traces {
+            return;
+        }
+        let opening = opening();
+        self.starting_view = (!self.ready).then(|| opening.step("start web view"));
+        self.opening = Some(opening);
+    }
+
+    fn stops_opening(&mut self) -> Option<Opening> {
+        (self.starting_view, self.drawing) = (None, None);
+        self.opening.take()
+    }
+
+    fn opening_failed(&mut self, why: &str) {
+        if let Some(opening) = self.stops_opening() {
+            opening.failed(why);
+        }
+    }
+
+    fn drawn(&mut self, script_ms: f64) {
+        let Some(drawing) = self.drawing.take() else {
+            return;
+        };
+        drawing.record("meh.script_ms", script_ms);
+        drop(drawing);
+        if let Some(opening) = self.stops_opening() {
+            opening.shown();
+        }
+    }
+
+    pub fn find(&mut self, thread: ThreadId, seq: u64, words: Vec<String>) {
+        if self.thread() == Some(thread) {
+            self.finds = Some((seq, words));
+            if self.is_shown() {
+                self.tell_what_to_find();
+            }
+        }
+    }
+
+    fn tell_what_to_find(&mut self) {
+        if let Some((seq, words)) = self.finds.take() {
+            self.call("find", &[&seq, &words]);
+        }
+    }
+
+    pub fn close(&mut self) {
+        self.opened += 1;
+        (self.following, self.asking, self.replying) = (None, None, None);
+        drop(self.stops_opening());
+        (self.finds, self.asked_before) = (None, None);
+        (self.listed, self.told) = (None, None);
+        self.shown = false;
+        self.waiting = Waiting::No;
+        self.state.clear();
+        (self.closable, self.queues, self.starts) = (false, false, false);
+        let (thread, copy) = {
+            let mut open = self.lock();
+            open.link = None;
+            (open.thread.take(), open.copy.take())
+        };
+        if let Some(thread) = thread {
+            self.copies.close(thread, copy);
+        }
+    }
+
+    fn load(&mut self) {
+        let step = |name| {
+            let opening = self.opening.as_ref().filter(|_| self.ready);
+            opening.map(|opening| opening.step(name))
+        };
+        if let (Some((at, block)), Some(thread)) = (&self.only, self.thread()) {
+            self.call("only", &[&thread, at, block]);
+            self.drawing = step(DRAW);
+            return;
+        }
+        let Some(thread) = self.thread().filter(|_| self.lock().copy.is_some()) else {
+            return;
+        };
+        let handing_over = step("hand over");
+        let (events, count) = self
+            .read(|copy| (erased::ready(&copy.events), copy.events.len()))
+            .unwrap_or_default();
+        if let Some(handing_over) = &handing_over {
+            handing_over.record("meh.bytes", events.0.len());
+        }
+        let now = self.on_page();
+        let sending = self.sending_in(thread);
+        self.call("load", &[&thread, &now, &events, &self.place, &sending]);
+        drop(handing_over);
+        let drawing = step(DRAW);
+        if let Some(opening) = &self.opening {
+            opening.has_events(count);
+        }
+        self.drawing = drawing;
+        self.told = now;
+        if self.ready {
+            self.tell_what_to_find();
+        }
+        self.shown = true;
+    }
+
+    pub fn came(&mut self, Came { opened, what }: Came, board: &Board) {
+        if opened != self.opened {
+            return;
+        }
+        match what {
+            What::News(news) => self.news(news),
+            What::Older(page) => self.take_older(*page),
+            What::Step(seq, step) => self.call("step", &[&seq, &step]),
+            What::Turn(seq, turn) => {
+                let whole = turn.and_then(|turn| self.change(|copy| copy.put_turn(turn)));
+                self.call("turn", &[&seq, &whole]);
+            }
+            What::AppAnswered(id, answer) => {
+                let reply = match answer {
+                    Ok(result) => json!({"result": result}),
+                    Err(error) => json!({"error": board.why(&error)}),
+                };
+                self.call("appReply", &[&id, &reply]);
+            }
+        }
+    }
+
+    fn news(&mut self, news: ThreadNews) {
+        self.asking = self.asking.take().and_then(|asking| asking.hears(&news));
+        match news {
+            ThreadNews::Turns { page } => {
+                self.lock().copy = Some(Copy::from(*page));
+                if self.shown {
+                    self.load();
+                }
+            }
+            ThreadNews::Event { event } => self.event(event),
+            ThreadNews::Live { live } => self.call("live", &[&live]),
+            ThreadNews::CaughtUp => {
+                self.waiting = Waiting::No;
+                self.asked_before = None;
+                if !self.shown {
+                    self.load();
+                }
+                self.bring_older();
+            }
+            ThreadNews::Offline => {
+                self.waiting = Waiting::Offline;
+                if !self.shown && self.lock().copy.is_some() {
+                    self.load();
+                } else if !self.shown {
+                    self.opening_failed("offline");
+                }
+            }
+            ThreadNews::Gone => {
+                self.waiting = Waiting::Gone;
+                self.opening_failed("gone");
+                self.shown = false;
+            }
+        }
+        self.keep_at_rest();
+    }
+
+    fn keep_at_rest(&mut self) {
+        let Some(thread) = self.thread().filter(|_| self.waiting == Waiting::No) else {
+            return;
+        };
+        let now = self.read(|copy| (copy.summary.seq, copy.summary.now().is_working()));
+        let Some((seq, false)) = now else { return };
+        if self.kept != Some((thread, seq)) {
+            self.kept = Some((thread, seq));
+            self.read(|copy| self.copies.keep(thread, copy));
+        }
+    }
+
+    fn event(&mut self, event: Event) {
+        let added = {
+            let copy = &mut self.lock().copy;
+            match copy {
+                Some(copy) => copy.add(event.clone()),
+                None => Copy::start(event.clone()).map(|started| *copy = Some(started)),
+            }
+        };
+        if added.is_ok() && self.shown {
+            let now = self.on_page();
+            self.call("append", &[&event, &now]);
+            self.told = now;
+        }
+    }
+
+    fn read<T>(&self, read: impl FnOnce(&Copy) -> T) -> Option<T> {
+        self.lock().copy.as_ref().map(read)
+    }
+
+    fn change<T>(&self, change: impl FnOnce(&mut Copy) -> T) -> Option<T> {
+        self.lock().copy.as_mut().map(change)
+    }
+
+    fn on_page(&self) -> Option<OnPage> {
+        self.read(|copy| {
+            let listed = self.listed.as_ref();
+            let listed = listed.filter(|listed| listed.seq == copy.summary.seq);
+            OnPage::from(listed.unwrap_or(&copy.summary))
+        })
+    }
+
+    fn bring_older(&mut self) {
+        let (Some(link), Some(thread)) = (self.link(), self.thread()) else {
+            return;
+        };
+        let before = self.read(Copy::before).flatten();
+        if before.is_none() || before == self.asked_before {
+            return;
+        }
+        self.asked_before = before;
+        let (asked, mail) = (link.turns(thread, before, OLDER_TURNS), self.mail());
+        link.spawn(async move {
+            if let Ok(page) = asked.await {
+                mail.send(What::Older(Box::new(page)));
+            }
+        });
+    }
+
+    fn take_older(&mut self, page: TurnPage) {
+        let older = self.change(|copy| copy.put_older(page)).unwrap_or_default();
+        if older.is_empty() {
+            return;
+        }
+        if self.shown {
+            self.call("older", &[&older]);
+        }
+        self.bring_older();
+    }
+
+    fn bring<T: Send + 'static>(
+        &self,
+        asked: Asked<T>,
+        what: impl FnOnce(Result<T, ClientError>) -> What + Send + 'static,
+    ) {
+        if let Some(link) = self.link() {
+            let mail = self.mail();
+            link.spawn(async move {
+                let _ = mail.send(what(asked.await));
+            });
+        }
+    }
+
+    pub fn heard(&mut self, message: Value, board: &mut Board) -> Option<Wants> {
+        let thread = self.thread();
+        let (from, said) = match said::hear(message, &self.token, thread)? {
+            Heard::Said(from, said) => (from, said),
+            Heard::Ready => {
+                self.is_ready();
+                return None;
+            }
+        };
+        (Some(from) == thread).then(|| self.said(from, said, board))?
+    }
+
+    fn is_ready(&mut self) {
+        self.ready = true;
+        self.starting_view = None;
+        (self.closable, self.queues) = (false, false);
+        if !self.setup.is_null() {
+            self.begin();
+        }
+        if self.waiting == Waiting::No || self.shown {
+            self.load();
+        }
+    }
+
+    fn said(&mut self, thread: ThreadId, said: Said, board: &mut Board) -> Option<Wants> {
+        if let Some(changed) = board.change_unsent(&said) {
+            self.shows(board);
+            return (changed != Changed::Stays).then_some(Wants::Unsent(changed));
+        }
+        let link = self.link()?;
+        Some(match said {
+            Said::Answer { .. } => {
+                self.tell(thread, &said, board);
+                Wants::Answers {
+                    typed: self.replying.take(),
+                }
+            }
+            Said::StartAnyway
+            | Said::DontResume
+            | Said::StopAndSend
+            | Said::EditMessage { .. }
+            | Said::RemoveMessage { .. }
+            | Said::MoveMessage { .. }
+            | Said::CancelWait { .. }
+            | Said::Suggestion { .. }
+            | Said::StopTask { .. } => {
+                self.tell(thread, &said, board);
+                return None;
+            }
+            Said::Resume | Said::AskToFix { .. } => {
+                let content = said.message(self.lock().events());
+                self.write(board, thread, content?);
+                return None;
+            }
+            Said::NeedEvents { after } => {
+                let is_missing = |event: &&Event| event.seq > after;
+                let missed = |copy: &Copy| {
+                    let missed = copy.events.iter().filter(is_missing);
+                    missed.cloned().collect::<Vec<_>>()
+                };
+                let now = self.on_page();
+                for event in self.read(missed)? {
+                    self.call("append", &[&event, &now]);
+                }
+                return None;
+            }
+            Said::NeedStep { seq } => {
+                let asked = link.step(thread, seq);
+                self.bring(asked, move |step| What::Step(seq, step.ok().flatten()));
+                return None;
+            }
+            Said::NeedTurn { seq } => {
+                let asked = link.turn(thread, seq);
+                self.bring(asked, move |turn| What::Turn(seq, turn.ok().flatten()));
+                return None;
+            }
+            Said::App {
+                id,
+                block,
+                method,
+                params,
+            } => {
+                let call = for_thread::App {
+                    seq: block.seq,
+                    index: block.index,
+                    method,
+                    params,
+                };
+                let asked = link.app(thread, call);
+                self.bring(asked, move |answer| What::AppAnswered(id, answer));
+                return None;
+            }
+            Said::Drawn { script } => {
+                self.drawn(script);
+                return None;
+            }
+            Said::Broke { kind, error, stack } => {
+                said::broke(&kind, &error, &stack);
+                return None;
+            }
+            Said::SendNow { .. } | Said::TakeBack { .. } => return None,
+            Said::Place { place } => {
+                self.place.clone_from(&place);
+                Wants::Place(place)
+            }
+            Said::Closable { on } => {
+                self.closable = on;
+                Wants::Closable
+            }
+            Said::Queues { on } => {
+                self.queues = on;
+                Wants::Queues(on)
+            }
+            Said::State { text } => {
+                self.state = text;
+                Wants::State
+            }
+            Said::OpenLink { url } => match read_link(&url) {
+                Some(thread) => Wants::Thread(thread),
+                None => Wants::Link(url),
+            },
+            Said::OpenPanel { name, detail } => match name {
+                Opens::Thread => Wants::Thread(detail.parse().ok()?),
+                name => Wants::Panel(name, detail),
+            },
+            Said::SignIn => Wants::SignIn,
+            Said::UpdateNow => Wants::UpdateNow,
+            Said::ChangeLimit => Wants::ChangeLimit,
+            Said::Copy { text } => Wants::Copy(text),
+            Said::CopyBlock { block } => Wants::CopyBlock(block),
+            Said::SaveBlock { block } => Wants::SaveBlock(block),
+            Said::Key {
+                key,
+                ctrl,
+                meta,
+                alt,
+                shift,
+            } => Wants::Key {
+                key,
+                ctrl,
+                meta,
+                alt,
+                shift,
+            },
+            Said::Released { key } => Wants::Released(key),
+            Said::System { less_motion } => Wants::System { less_motion },
+            Said::Pressed => Wants::Pressed,
+            Said::Entered => Wants::Entered,
+        })
+    }
+
+    fn tell(&mut self, thread: ThreadId, said: &Said, board: &mut Board) {
+        let command = said.command(self.lock().events());
+        if let Some(command) = command {
+            board.tell(thread, command);
+            self.shows(board);
+        }
+    }
+
+    pub fn write(
+        &mut self,
+        board: &mut Board,
+        thread: ThreadId,
+        content: Vec<Block>,
+    ) -> Option<MessageId> {
+        let id = board.write(thread, content)?;
+        self.sends(board, id, || Asking::message(thread, id));
+        if self.thread() == Some(thread) {
+            self.shows(board);
+            self.latest();
+        }
+        Some(id)
+    }
+
+    pub fn start(
+        &mut self,
+        board: &mut Board,
+        start: StartThread,
+        worker: DeviceId,
+    ) -> Option<MessageId> {
+        let thread = start.id;
+        let id = board.start(start, worker)?;
+        self.sends(board, id, || Asking::thread(thread));
+        Some(id)
+    }
+
+    fn sends(&mut self, board: &mut Board, id: MessageId, asking: impl FnOnce() -> Asking) {
+        if !self.own.traces {
+            return board.send_what_waits();
+        }
+        let asking = asking();
+        asking.within(|| board.send_what_waits());
+        if board.outbox().is_going(id) {
+            self.asking = Some(asking);
+        } else {
+            asking.failed("waits");
+        }
+    }
+
+    pub fn reply(&mut self, board: &Board, text: &str) -> Result<(), String> {
+        let asked = self.thread().and_then(|thread| {
+            let listed = board.index.threads.get(&thread)?;
+            Some((thread, listed.summary.question?))
+        });
+        let is_here = self.read(|copy| copy.summary.question).flatten();
+        let Some((thread, question)) = asked.filter(|(_, asked)| is_here == Some(*asked)) else {
+            return Err("This thread is still loading. Try again in a moment".into());
+        };
+        if !self.is_shown() {
+            return Err("This thread is still loading. Try again in a moment".into());
+        }
+        if board.is_answering(thread, question) {
+            return Err("Your answer is on its way".into());
+        }
+        self.replying = Some(text.to_owned());
+        self.call("reply", &[&text]);
+        Ok(())
+    }
+
+    pub fn latest(&self) {
+        self.call("latest", &[]);
+    }
+
+    pub fn dismiss(&self) {
+        self.call("dismiss", &[]);
+    }
+
+    pub fn choice(&self, question: QuestionId, number: usize) -> Option<String> {
+        let chosen = |event: &Event| match &event.kind {
+            EventKind::Asked { id, choices, .. } if *id == question => {
+                choices.get(number.checked_sub(1)?).cloned()
+            }
+            _ => None,
+        };
+        self.read(|copy| copy.events.iter().rev().find_map(chosen))
+            .flatten()
+    }
+
+    pub fn block(&self, at: BlockRef) -> Option<Block> {
+        self.read(|copy| frames::block(&copy.events, at.seq, at.index).cloned())
+            .flatten()
+    }
+
+    pub fn bytes(&self, at: BlockRef) -> Option<(Block, Asked<Vec<u8>>)> {
+        let (block, link, thread) = (self.block(at)?, self.link()?, self.thread()?);
+        let asked = blocks::bytes(block.clone(), &self.copies, &link, thread);
+        Some((block, asked))
+    }
+
+    pub fn read_things(&self, things: &mut Things) {
+        self.read(|copy| things.read(&copy.events));
+    }
+}
+
+mod erased {
+    use super::{RawValue, Serialize};
+
+    pub trait Json {
+        fn json(&self) -> String;
+    }
+
+    impl<T: Serialize> Json for T {
+        fn json(&self) -> String {
+            serde_json::to_string(self).unwrap_or_else(|_| "null".into())
+        }
+    }
+
+    #[derive(Default)]
+    pub struct Ready(pub String);
+
+    pub fn ready(value: &impl Serialize) -> Ready {
+        Ready(value.json())
+    }
+
+    impl Serialize for Ready {
+        fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+            let value: &RawValue =
+                serde_json::from_str(&self.0).map_err(serde::ser::Error::custom)?;
+            value.serialize(to)
+        }
+    }
+}

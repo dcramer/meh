@@ -159,9 +159,9 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
             let page = Bundle.main.url(forResource: "conversation", withExtension: "html")
             let body = page.flatMap { try? Data(contentsOf: $0) } ?? Data("No page.".utf8)
             respond(task, status: 200, mime: "text/html; charset=utf-8", body: body, policy: nil)
-        } else if path.hasPrefix("/blob/"), let thread = gateway.open {
+        } else if path.hasPrefix("/blob/") {
             let blob = String(path.dropFirst("/blob/".count))
-            answer(task, asking: ["ask": "blob", "thread": thread, "blob": blob]) { found in
+            answer(task, asking: ["ask": "blob", "blob": blob]) { found in
                 (found["mime"] as? String).map { ($0, "default-src 'none'; sandbox") }
             }
         } else {

@@ -1,12 +1,12 @@
 use crate::{
     logos,
-    opening::{Opening, Screen},
     over::{Kind, Line, Over, Quote, Sits, next},
     shell::{At, Shell},
     ui::sentence,
 };
 use gpui_kit::{App, Context, Task, Window};
 use meh_client::{
+    opening::{Opening, Screen},
     search::{Looking, Said, Typed},
     sidebar::{self, Place, State},
 };
@@ -112,9 +112,9 @@ impl Shell {
 
     fn go_to_said(&mut self, said: &Said, window: &mut Window, cx: &mut Context<Self>) {
         self.go(At::Thread(said.thread), window, cx);
-        if let Some(page) = &self.page {
-            page.update(cx, |page, _| page.find(said.thread, said.seq, said.words()));
-        }
+        self.page.update(cx, |page, _| {
+            page.find(said.thread, said.seq, said.words());
+        });
     }
 
     fn said_lines(&self, titles: &[ThreadId], cx: &App) -> Vec<Line> {

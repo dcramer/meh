@@ -13,13 +13,15 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    id::{DeviceId, MessageId, ProjectId, ThreadId},
+    id::{DeviceId, MessageId, ProjectId, QuestionId, ThreadId},
 };
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::Instrument as _;
 
 const NEWS_FOLLOWS_WITHIN: Duration = Duration::from_secs(5);
+const MAY_HAVE_ARRIVED: &str =
+    ". Your answer may have arrived. You can send it again: an agent takes only one";
 const LOOKS_AT_WHAT_WAITS_EVERY: Duration = Duration::from_secs(1);
 
 pub struct Board {
@@ -31,6 +33,7 @@ pub struct Board {
     happens: UnboundedSender<Happened>,
     times_back: u64,
     unread_again: Vec<u64>,
+    answers: BTreeMap<ThreadId, QuestionId>,
     has_changed: bool,
 }
 
@@ -55,10 +58,12 @@ struct Answered {
 pub enum Notice {
     Problem(Problem),
     NotSent(ThreadId, Problem),
+    Answered(ThreadId),
+    NotAnswered(ThreadId, Problem),
     SettingsAreBack,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Problem {
     pub what: String,
     pub why: String,
@@ -94,6 +99,7 @@ impl Board {
             happens,
             times_back: 0,
             unread_again: vec![],
+            answers: BTreeMap::new(),
             has_changed: false,
         };
         (board, happened)
@@ -130,9 +136,16 @@ impl Board {
             if outbox.put_away(thread, &command, &self.index, now_ms()) {
                 return self.send_what_waits();
             }
+            if let ThreadCommand::Answer { question, .. } = &command {
+                self.answers.insert(thread, *question);
+            }
             let asked = link.tell_thread(thread, command.clone());
             self.show_early(&link, asked, Change::Thread { thread, command });
         }
+    }
+
+    pub fn is_answering(&self, thread: ThreadId, question: QuestionId) -> bool {
+        self.answers.get(&thread) == Some(&question)
     }
 
     #[expect(clippy::disallowed_methods, reason = "this is what shows it")]
@@ -196,6 +209,7 @@ impl Board {
     pub fn starts_over(&mut self) {
         self.index.start_over();
         self.unread_again.clear();
+        self.answers.clear();
     }
 
     pub fn has_changed(&mut self) -> bool {
@@ -212,11 +226,13 @@ impl Board {
         let gateway = self.link.as_ref()?.paired().gateway;
         let summary = &self.index.threads.get(&thread)?.summary;
         let id = self.outbox.say(gateway, thread, summary, content, now_ms());
+        self.has_changed = true;
         Some(id)
     }
 
     pub fn start(&mut self, start: StartThread, worker: DeviceId) -> Option<MessageId> {
         let gateway = self.link.as_ref()?.paired().gateway;
+        self.has_changed = true;
         Some(self.outbox.start(gateway, start, worker, now_ms()))
     }
 
@@ -251,6 +267,7 @@ impl Board {
             To::NewThread(start) => Some(start.project),
             To::Thread { .. } => None,
         };
+        self.has_changed = true;
         let now = now_ms();
         match said {
             Said::TakeBack { .. } => {
@@ -346,11 +363,17 @@ impl Board {
     }
 
     fn show_early<T: Send + 'static>(&mut self, link: &Link, asked: Asked<T>, change: Change) {
+        self.has_changed = true;
         let failed = change.didnt_happen(&self.index);
         let shown = self.index.add(change.clone(), now_ms());
         let (happens, times_back) = (self.happens.clone(), self.times_back);
+        let answers = change.answers();
         link.spawn(async move {
             let answer = asked.await.map(drop);
+            if let Some(thread) = answers.filter(|_| answer.is_ok()) {
+                let answered = Happened(What::Notice(Notice::Answered(thread)));
+                let _ = happens.send(answered);
+            }
             if answer.is_ok() && shown.is_some() {
                 tokio::time::sleep(NEWS_FOLLOWS_WITHIN).await;
             }
@@ -404,6 +427,24 @@ impl Board {
         if was_there && answer.is_ok() {
             tracing::warn!("a change was made, but no news of it came");
         }
+        if let Some(thread) = change.answers()
+            && let Err(error) = answer
+        {
+            self.answers.remove(&thread);
+            let is_certain =
+                matches!(&error, ClientError::Refused { code, .. } if code.is_certain());
+            let mut why = self.why(&error);
+            if !is_certain {
+                why.push_str(MAY_HAVE_ARRIVED);
+            }
+            let again = Some(change);
+            let problem = Problem {
+                what: failed,
+                why,
+                again,
+            };
+            return vec![Notice::NotAnswered(thread, problem)];
+        }
         let is_setting = matches!(change, Change::Settings(_));
         let settings = (was_there && is_setting).then_some(Notice::SettingsAreBack);
         let problem = answer
@@ -441,7 +482,7 @@ impl Drop for Unsure {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
     use base64::{Engine as _, prelude::BASE64_STANDARD};
@@ -463,7 +504,7 @@ mod tests {
         Link::new(paired, key, tokio::runtime::Handle::current()).unwrap()
     }
 
-    fn board(bench: Bench) -> (Board, UnboundedReceiver<Happened>) {
+    pub fn board(bench: Bench) -> (Board, UnboundedReceiver<Happened>) {
         let nowhere = std::env::temp_dir().join("meh-board-writes-nothing-here");
         let (mut board, happened) = Board::new(Outbox::open(nowhere));
         board.index.beneath(|index| *index = bench.index);
@@ -559,5 +600,35 @@ mod tests {
         });
         assert_eq!(board.happened(happened.recv().await.unwrap()), []);
         assert!(board.index.threads[&thread].summary.pinned);
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_on_its_way_until_it_says_what_became_of_it() {
+        let question = QuestionId::made_at(5);
+        let mut bench = Bench::new();
+        let thread = bench.thread("a", |summary| summary.question = Some(question));
+        let (mut board, mut happened) = board(bench);
+        board.has_changed();
+        let answer = ThreadCommand::Answer {
+            question,
+            answer: "Yes".into(),
+        };
+        board.tell(thread, answer);
+        assert!(board.has_changed() && !board.has_changed());
+        let asks = |board: &Board| board.index.threads[&thread].summary.question;
+        assert_eq!(
+            asks(&board),
+            Some(question),
+            "it asks until the agent has it"
+        );
+        assert!(board.is_answering(thread, question));
+        assert!(!board.is_answering(thread, QuestionId::made_at(6)));
+        let notices = board.happened(happened.recv().await.unwrap());
+        let [Notice::NotAnswered(of, problem)] = &notices[..] else {
+            panic!("{notices:?}");
+        };
+        assert_eq!(*of, thread);
+        assert!(problem.why.contains("may have arrived"), "{problem:?}");
+        assert!(!board.is_answering(thread, question));
     }
 }

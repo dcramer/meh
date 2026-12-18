@@ -52,6 +52,7 @@ export interface Page {
   turn(seq: number, events: Event[] | null): void;
   older(events: Event[]): void;
   append(event: Event, summary: Summary): void;
+  summary(summary: Summary): void;
   sending(messages: Sending[]): void;
   live(live: Live): void;
   pullRequest(thread: Id, card: PrCard | null): void;

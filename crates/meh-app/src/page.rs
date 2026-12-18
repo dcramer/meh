@@ -1,172 +1,95 @@
-use crate::{
-    asking::Asking,
-    fence,
-    opening::{Opening, Screen},
-    web::Web,
-};
+use crate::{fence, hub::Hub, web::Web};
 use gpui_kit::*;
 use meh_client::{
-    blocks::decode,
-    copies::{Copies, Copy, OLDER_TURNS},
-    frames,
-    holds::Held,
-    link::{Following, Link, Since},
-    on_page::OnPage,
-    outbox::{Outbox, Row},
-    said::{self, BlockRef, Heard, Place, Said},
-    sending::Sending,
-    subthreads,
-    tabs::Things,
+    board::Board,
+    conversation::{Conversation, Own, Serves, View, Wants},
+    copies::Copies,
+    said::Place,
 };
-use meh_link::api::{ThreadCommand, ThreadNews, TurnPage};
-use meh_proto::{
-    content::{Block, Data},
-    event::{Event, EventKind},
-    id::{BlobId, QuestionId, ThreadId},
-    pr::PrCard,
-    thread::Summary,
-};
-use rand::RngExt;
-use serde_json::{Value, json};
+use meh_proto::id::{BlobId, ThreadId};
+use serde_json::Value;
 use std::{
     borrow::Cow,
-    collections::BTreeMap,
+    ops::{Deref, DerefMut},
     rc::Rc,
-    sync::{Arc, Mutex},
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
-use tracing::Span;
 use wry::{RequestAsyncResponder, http::Response};
 
-const DRAW: &str = "draw";
+pub struct InWindow(Rc<Web>);
 
-#[derive(Default)]
-struct Served {
-    copies: Copies,
-    link: Option<Link>,
-    thread: Option<ThreadId>,
-    copy: Option<Copy>,
-    only: Option<Event>,
-    sending: Sending,
-}
-
-impl Served {
-    fn events(&self) -> &[Event] {
-        match (&self.only, &self.copy) {
-            (Some(only), _) => std::slice::from_ref(only),
-            (None, Some(copy)) => &copy.events,
-            (None, None) => &[],
-        }
+impl View for InWindow {
+    fn run(&self, script: &str) {
+        self.0.run(script);
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct ThreadsPr {
-    pub thread: ThreadId,
-    pub card: Option<PrCard>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Subthreads {
-    pub of: ThreadId,
-    pub now: BTreeMap<ThreadId, subthreads::Now>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct HeldThread {
-    pub thread: ThreadId,
-    pub held: Option<Held>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Waiting {
-    No,
-    Loading,
-    Offline,
-    Gone,
-}
-
 pub struct Page {
-    web: Rc<Web>,
-    token: String,
-    ready: bool,
-    served: Arc<Mutex<Served>>,
-    shown: bool,
-    pub waiting: Waiting,
-    place: Option<Place>,
-    finds: Option<(u64, Vec<String>)>,
-    copies: Copies,
-    kept: Option<(ThreadId, u64)>,
-    starts: bool,
-    following: Option<Task<()>>,
-    setup: Value,
-    inset: (f32, bool),
-    number: Option<usize>,
-    state: String,
-    closable: bool,
-    queues: bool,
-    elsewhere: Option<String>,
-    pr: Option<ThreadsPr>,
-    subthreads: Option<Subthreads>,
-    held: Option<HeldThread>,
-    only: Option<(BlockRef, Block)>,
-    opening: Option<Opening>,
-    starting_web: Option<Span>,
-    drawing: Option<Span>,
-    asking: Option<Asking>,
+    hub: Entity<Hub>,
+    conversation: Conversation<InWindow>,
+}
+
+impl Deref for Page {
+    type Target = Conversation<InWindow>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.conversation
+    }
+}
+
+impl DerefMut for Page {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.conversation
+    }
 }
 
 pub enum PageEvent {
-    Said(ThreadId, Said),
+    Wants(ThreadId, Wants),
     Failed(String),
 }
 impl EventEmitter<PageEvent> for Page {}
 
 impl Page {
-    pub fn new(copies: Copies, window: &Window, cx: &mut App) -> Entity<Self> {
-        let served = Arc::new(Mutex::new(Served {
-            copies: copies.clone(),
-            ..Served::default()
-        }));
-        let (post, mut posts) = unbounded_channel();
-        let token = format!("{:032x}", rand::rng().random::<u128>());
+    pub fn new(hub: Entity<Hub>, copies: Copies, window: &Window, cx: &mut App) -> Entity<Self> {
         let background = if crate::look::look(cx).dark {
             (0x16, 0x17, 0x19, 0xff)
         } else {
             (0xff, 0xff, 0xff, 0xff)
         };
-        let web = Rc::<Web>::default();
-        let (serves, tells) = (served.clone(), token.clone());
-        let page = cx.new(|_| Self {
-            web,
-            token,
-            ready: false,
-            served,
-            shown: false,
-            waiting: Waiting::No,
-            place: None,
-            finds: None,
-            copies,
-            kept: None,
-            starts: false,
-            following: None,
-            setup: Value::Null,
-            inset: (0., false),
-            number: None,
-            state: String::new(),
-            closable: false,
-            queues: false,
-            elsewhere: None,
-            pr: None,
-            subthreads: None,
-            held: None,
-            only: None,
-            opening: None,
-            starting_web: None,
-            drawing: None,
-            asking: None,
+        let own = Own {
+            device: "desktop",
+            frames: format!("{}/", origin("meh-app", "frame")),
+            is_rounded: true,
+            before_a_shown_page: meh_pages::BEFORE_A_SHOWN_PAGE,
+            traces: true,
+        };
+        let (conversation, mut came) = Conversation::new(InWindow(Rc::default()), own, copies);
+        let web = Rc::downgrade(&conversation.view().0);
+        let serves = conversation.serves().clone();
+        let page = cx.new(|cx: &mut Context<Self>| {
+            cx.spawn(async move |page, cx| {
+                while let Some(first) = came.recv().await {
+                    let mut all = vec![first];
+                    while let Ok(more) = came.try_recv() {
+                        all.push(more);
+                    }
+                    let shown = page.update(cx, |page, cx| {
+                        let board = &page.hub.read(cx).board;
+                        for came in all {
+                            page.conversation.came(came, board);
+                        }
+                        cx.notify();
+                    });
+                    if shown.is_err() {
+                        return;
+                    }
+                }
+            })
+            .detach();
+            Self { hub, conversation }
         });
-        let (hears, web) = (page.downgrade(), Rc::downgrade(&page.read(cx).web));
+        let (post, mut posts) = unbounded_channel();
+        let hears = page.downgrade();
         window
             .spawn(cx, async move |cx| {
                 let mut context = None;
@@ -176,11 +99,8 @@ impl Page {
                     .with_clipboard(true)
                     .with_devtools(cfg!(debug_assertions))
                     .with_asynchronous_custom_protocol("meh".into(), serve_page(serves.clone()))
-                    .with_asynchronous_custom_protocol(
-                        "meh-app".into(),
-                        serve_frame(serves.clone()),
-                    )
-                    .with_ipc_handler(listen(tells, serves.clone(), post))
+                    .with_asynchronous_custom_protocol("meh-app".into(), serve_frame(serves))
+                    .with_ipc_handler(listen(post))
                     .with_navigation_handler(|url| is_own(&url))
                     .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
                     .with_download_started_handler(|_, _| false)
@@ -206,625 +126,49 @@ impl Page {
     }
 
     pub fn web(&self) -> &Rc<Web> {
-        &self.web
+        &self.conversation.view().0
     }
 
-    pub fn thread(&self) -> Option<ThreadId> {
-        self.lock().thread
-    }
-
-    pub fn is_shown(&self) -> bool {
-        self.ready && self.shown
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, Served> {
-        self.served
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    fn call(&self, method: &str, arguments: &[&dyn erased::Json]) {
-        if self.ready {
-            let arguments: Vec<_> = arguments.iter().map(|value| value.json()).collect();
-            self.web
-                .run(&format!("meh.{method}({})", arguments.join(",")));
-        }
-    }
-
-    pub fn set_up(&mut self, theme: &str, pace: f32, names: Value) {
-        let setup = json!({
-            "token": self.token,
-            "theme": theme,
-            "motion": "system",
-            "pace": pace,
-            "capabilities": {"device": "desktop", "frames": format!("{}/", origin("meh-app", "frame"))},
-            "names": names,
-        });
-        if self.setup == setup {
-            return;
-        }
-        let was = std::mem::replace(&mut self.setup, setup);
-        if was.is_null() {
-            return self.begin();
-        }
-        if was["theme"] != self.setup["theme"] {
-            self.call("theme", &[&self.setup["theme"]]);
-        }
-        if was["names"] != self.setup["names"] {
-            self.call("names", &[&self.setup["names"]]);
-        }
-    }
-
-    fn begin(&self) {
-        self.call("start", &[&self.setup]);
-        self.call("inset", &[&self.inset.0, &self.inset.1]);
-        self.call("round", &[&true]);
-        self.call("place", &[&self.elsewhere]);
-        self.call("choose", &[&self.number]);
-        self.tell_pr();
-        self.tell_subthreads();
-        self.tell_held();
-    }
-
-    pub fn set_inset(&mut self, bottom: Pixels, can_join: bool) {
-        let inset = (f32::from(bottom).round(), can_join);
-        if self.inset != inset {
-            self.inset = inset;
-            self.call("inset", &[&inset.0, &inset.1]);
-        }
-    }
-
-    pub fn state(&self) -> &str {
-        &self.state
-    }
-
-    pub fn set_elsewhere(&mut self, computer: Option<String>) {
-        if self.elsewhere != computer {
-            self.elsewhere = computer;
-            self.call("place", &[&self.elsewhere]);
-        }
-    }
-
-    pub fn set_pr(&mut self, pr: Option<ThreadsPr>) {
-        if self.pr != pr {
-            self.pr = pr;
-            self.tell_pr();
-        }
-    }
-
-    fn tell_pr(&self) {
-        if let Some(pr) = &self.pr {
-            self.call("pullRequest", &[&pr.thread, &pr.card]);
-        }
-    }
-
-    pub fn set_subthreads(&mut self, subthreads: Option<Subthreads>) {
-        if self.subthreads != subthreads {
-            self.subthreads = subthreads;
-            self.tell_subthreads();
-        }
-    }
-
-    fn tell_subthreads(&self) {
-        if let Some(all) = &self.subthreads {
-            self.call("subthreads", &[&all.of, &all.now]);
-        }
-    }
-
-    pub fn set_held(&mut self, held: Option<HeldThread>) {
-        if self.held != held {
-            self.held = held;
-            self.tell_held();
-        }
-    }
-
-    fn tell_held(&self) {
-        if let Some(HeldThread { thread, held }) = &self.held {
-            self.call("held", &[thread, held]);
-        }
-    }
-
-    pub fn open(
+    pub fn with_board<T>(
         &mut self,
-        link: &Link,
-        thread: ThreadId,
-        starting: Option<Summary>,
-        place: Option<Place>,
         cx: &mut Context<Self>,
-    ) {
-        if self.thread() == Some(thread) {
-            return;
-        }
-        let asking = self.asking.take().filter(|it| it.is_in(thread));
-        self.close();
-        self.asking = asking;
-        if let Some(summary) = starting {
-            self.starts = true;
-            self.copies.open(thread);
-            self.serve(link, thread, Some(Copy::starting(summary)));
-            self.place = None;
-            self.load();
-            return cx.notify();
-        }
-        let copy = self.copies.open(thread);
-        let after = copy.as_ref().map_or(0, Copy::seq);
-        self.serve(link, thread, copy);
-        self.waiting = Waiting::Loading;
-        self.place = place;
-        self.opens(Opening::of_thread(thread));
-        if let Some(opening) = &mut self.opening {
-            opening.was_here(after > 0);
-        }
-        if after > 0 {
-            self.load();
-        }
-        self.follow(link, thread, Since::Newest(after), cx);
-        cx.notify();
-    }
-
-    fn serve(&self, link: &Link, thread: ThreadId, copy: Option<Copy>) {
-        let mut served = self.lock();
-        served.link = Some(link.clone());
-        served.thread = Some(thread);
-        served.copy = copy;
-    }
-
-    fn follow(&mut self, link: &Link, thread: ThreadId, since: Since, cx: &mut Context<Self>) {
-        let ask = || link.follow_thread(thread, since);
-        let following = match &self.opening {
-            Some(opening) => opening.within(ask),
-            None => ask(),
-        };
-        self.following = Some(cx.spawn(async move |page, cx| follow(following, page, cx).await));
-    }
-
-    pub fn started(&mut self, thread: ThreadId, cx: &mut Context<Self>) -> bool {
-        if self.thread() != Some(thread) || !std::mem::take(&mut self.starts) {
-            return false;
-        }
-        let link = self.lock().link.clone();
-        if let Some(link) = link {
-            self.follow(&link, thread, Since::Start, cx);
-        }
-        true
-    }
-
-    pub fn asks(&mut self, asking: Asking) {
-        self.asking = Some(asking);
-    }
-
-    pub fn set_unsent(&mut self, thread: ThreadId, rows: Vec<Row>, outbox: &Outbox) {
-        let isnt_going = |asking: &mut Asking| rows.iter().any(|row| asking.waits_as(row));
-        if let Some(asking) = self.asking.take_if(isnt_going) {
-            asking.failed("not_sent");
-        }
-        let is_new = self.lock().sending.update(thread, rows, outbox);
-        if is_new && self.shown && self.thread() == Some(thread) {
-            self.call("sending", &[&self.sending_in(thread)]);
-        }
-    }
-
-    fn sending_in(&self, thread: ThreadId) -> erased::Ready {
-        erased::Ready(erased::Json::json(&self.lock().sending.items(thread)))
-    }
-
-    pub fn open_only(
-        &mut self,
-        link: &Link,
-        thread: ThreadId,
-        event: Event,
-        at: BlockRef,
-        block: Block,
-    ) {
-        self.lock().only = Some(event);
-        self.serve(link, thread, None);
-        self.only = Some((at, block));
-        self.opens(Opening::of(Screen::Block));
-        self.load();
-    }
-
-    fn opens(&mut self, opening: Opening) {
-        self.starting_web = (!self.ready).then(|| opening.step("start web view"));
-        self.opening = Some(opening);
-    }
-
-    fn stops_opening(&mut self) -> Option<Opening> {
-        (self.starting_web, self.drawing) = (None, None);
-        self.opening.take()
-    }
-
-    fn opening_failed(&mut self, why: &str) {
-        if let Some(opening) = self.stops_opening() {
-            opening.failed(why);
-        }
-    }
-
-    fn drawn(&mut self, script_ms: f64) {
-        let Some(drawing) = self.drawing.take() else {
-            return;
-        };
-        drawing.record("meh.script_ms", script_ms);
-        drop(drawing);
-        if let Some(opening) = self.stops_opening() {
-            opening.shown();
-        }
-    }
-
-    pub fn find(&mut self, thread: ThreadId, seq: u64, words: Vec<String>) {
-        if self.thread() == Some(thread) {
-            self.finds = Some((seq, words));
-            if self.is_shown() {
-                self.tell_what_to_find();
-            }
-        }
-    }
-
-    fn tell_what_to_find(&mut self) {
-        if let Some((seq, words)) = self.finds.take() {
-            self.call("find", &[&seq, &words]);
-        }
-    }
-
-    pub fn close(&mut self) {
-        (self.following, self.asking) = (None, None);
-        drop(self.stops_opening());
-        self.finds = None;
-        self.shown = false;
-        self.waiting = Waiting::No;
-        self.state.clear();
-        self.closable = false;
-        self.queues = false;
-        self.starts = false;
-        let (thread, copy) = {
-            let mut served = self.lock();
-            served.link = None;
-            (served.thread.take(), served.copy.take())
-        };
-        if let Some(thread) = thread {
-            self.copies.close(thread, copy);
-        }
-    }
-
-    fn load(&mut self) {
-        let step = |name| {
-            let opening = self.opening.as_ref().filter(|_| self.ready);
-            opening.map(|opening| opening.step(name))
-        };
-        if let (Some((at, block)), Some(thread)) = (&self.only, self.thread()) {
-            self.call("only", &[&thread, at, block]);
-            self.drawing = step(DRAW);
-            return;
-        }
-        let Some(thread) = self.thread().filter(|_| self.lock().copy.is_some()) else {
-            return;
-        };
-        let handing_over = step("hand over");
-        let (events, count) =
-            self.read(|copy| (erased::Json::json(&copy.events), copy.events.len()));
-        if let Some(handing_over) = &handing_over {
-            handing_over.record("meh.bytes", events.len());
-        }
-        self.call(
-            "load",
-            &[
-                &thread,
-                &self.on_page(),
-                &erased::Ready(events),
-                &self.place,
-                &self.sending_in(thread),
-            ],
-        );
-        drop(handing_over);
-        let drawing = step(DRAW);
-        if let Some(opening) = &self.opening {
-            opening.has_events(count);
-        }
-        self.drawing = drawing;
-        if self.ready {
-            self.tell_what_to_find();
-        }
-        self.shown = true;
-    }
-
-    fn news(&mut self, news: Vec<ThreadNews>, cx: &mut Context<Self>) {
-        for news in news {
-            self.asking = self.asking.take().and_then(|asking| asking.hears(&news));
-            match news {
-                ThreadNews::Turns { page } => {
-                    self.lock().copy = Some(Copy::from(*page));
-                    if self.shown {
-                        self.load();
-                    }
-                }
-                ThreadNews::Event { event } => {
-                    self.event(event);
-                }
-                ThreadNews::Live { live } => self.call("live", &[&live]),
-                ThreadNews::CaughtUp => {
-                    self.waiting = Waiting::No;
-                    if !self.shown {
-                        self.load();
-                    }
-                    self.bring_older(cx);
-                }
-                ThreadNews::Offline => {
-                    self.waiting = Waiting::Offline;
-                    if !self.shown {
-                        self.opening_failed("offline");
-                    }
-                }
-                ThreadNews::Gone => {
-                    self.waiting = Waiting::Gone;
-                    self.opening_failed("gone");
-                    self.shown = false;
-                }
-            }
-        }
-        self.keep_at_rest();
-        cx.notify();
-    }
-
-    fn keep_at_rest(&mut self) {
-        let Some(thread) = self.thread().filter(|_| self.waiting == Waiting::No) else {
-            return;
-        };
-        let (seq, is_working) =
-            self.read(|copy| (copy.summary.seq, copy.summary.now().is_working()));
-        if !is_working && self.kept != Some((thread, seq)) {
-            self.kept = Some((thread, seq));
-            self.read(|copy| self.copies.keep(thread, copy));
-        }
-    }
-
-    fn event(&mut self, event: Event) {
-        let added = {
-            let copy = &mut self.lock().copy;
-            match copy {
-                Some(copy) => copy.add(event.clone()),
-                None => Copy::start(event.clone()).map(|started| *copy = Some(started)),
-            }
-        };
-        if added.is_err() {
-            return;
-        }
-        if self.shown {
-            self.call("append", &[&event, &self.on_page()]);
-        }
-    }
-
-    fn read<T: Default>(&self, read: impl FnOnce(&Copy) -> T) -> T {
-        self.lock().copy.as_ref().map(read).unwrap_or_default()
-    }
-
-    fn change<T>(&self, change: impl FnOnce(&mut Copy) -> T) -> Option<T> {
-        self.lock().copy.as_mut().map(change)
-    }
-
-    fn on_page(&self) -> Option<OnPage> {
-        self.read(|copy| Some(OnPage::from(&copy.summary)))
-    }
-
-    fn bring_older(&self, cx: &mut Context<Self>) {
-        let (link, thread) = {
-            let served = self.lock();
-            (served.link.clone(), served.thread)
-        };
-        let (Some(link), Some(thread)) = (link, thread) else {
-            return;
-        };
-        cx.spawn(async move |page, cx| {
-            loop {
-                let before = page.update(cx, |page, _| {
-                    let is_open = page.thread() == Some(thread);
-                    page.read(Copy::before).filter(|_| is_open)
-                });
-                let Ok(Some(before)) = before else { return };
-                let asked = link.turns(thread, Some(before), OLDER_TURNS);
-                let Ok(older) = asked.await else { return };
-                let took = page.update(cx, |page, cx| page.take_older(thread, older, cx));
-                if !took.unwrap_or(false) {
-                    return;
-                }
-            }
-        })
-        .detach();
-    }
-
-    fn take_older(&self, thread: ThreadId, page: TurnPage, cx: &mut Context<Self>) -> bool {
-        if self.thread() != Some(thread) {
-            return false;
-        }
-        let older = self.change(|copy| copy.put_older(page)).unwrap_or_default();
-        if self.shown && !older.is_empty() {
-            self.call("older", &[&older]);
-        }
-        cx.notify();
-        !older.is_empty()
-    }
-
-    fn post(&mut self, heard: Heard, cx: &mut Context<Self>) {
-        match heard {
-            Heard::Ready => {
-                self.ready = true;
-                self.starting_web = None;
-                self.closable = false;
-                self.queues = false;
-                if !self.setup.is_null() {
-                    self.begin();
-                }
-                if self.waiting == Waiting::No || self.shown {
-                    self.load();
-                }
+        does: impl FnOnce(&mut Conversation<InWindow>, &mut Board) -> T,
+    ) -> T {
+        let conversation = &mut self.conversation;
+        self.hub.update(cx, |hub, cx| {
+            let done = does(conversation, &mut hub.board);
+            if hub.board.has_changed() {
                 cx.notify();
             }
-            Heard::Said(thread, _) if Some(thread) != self.thread() => {}
-            Heard::Said(_, Said::Drawn { script }) => self.drawn(script),
-            Heard::Said(_, Said::NeedEvents { after }) => {
-                let is_missing = |event: &&Event| event.seq > after;
-                let missed: Vec<_> =
-                    self.read(|copy| copy.events.iter().filter(is_missing).cloned().collect());
-                let now = self.on_page();
-                missed
-                    .iter()
-                    .for_each(|event| self.call("append", &[event, &now]));
-            }
-            Heard::Said(thread, Said::NeedStep { seq }) => self.bring_step(thread, seq, cx),
-            Heard::Said(thread, Said::NeedTurn { seq }) => self.bring_turn(thread, seq, cx),
-            Heard::Said(thread, said) => {
-                if let Said::Place { place } = &said {
-                    self.place = place.clone();
-                }
-                if let Said::Closable { on } = &said {
-                    self.closable = *on;
-                }
-                if let Said::Queues { on } = &said {
-                    self.queues = *on;
-                }
-                if let Said::State { text } = &said {
-                    self.state.clone_from(text);
-                }
-                cx.emit(PageEvent::Said(thread, said));
-            }
-        }
-    }
-
-    fn bring_step(&self, thread: ThreadId, seq: u64, cx: &mut Context<Self>) {
-        let Some(link) = self.lock().link.clone() else {
-            return;
-        };
-        let asked = link.step(thread, seq);
-        cx.spawn(async move |page, cx| {
-            let step = asked.await.ok().flatten();
-            let _ = page.update(cx, |page, _| {
-                if page.thread() == Some(thread) {
-                    page.call("step", &[&seq, &step]);
-                }
-            });
+            done
         })
-        .detach();
     }
 
-    fn bring_turn(&self, thread: ThreadId, seq: u64, cx: &mut Context<Self>) {
-        let Some(link) = self.lock().link.clone() else {
-            return;
-        };
-        let asked = link.turn(thread, seq);
-        cx.spawn(async move |page, cx| {
-            let turn = asked.await.ok().flatten();
-            let _ = page.update(cx, |page, _| {
-                if page.thread() != Some(thread) {
-                    return;
-                }
-                let whole = turn.and_then(|turn| page.change(|copy| copy.put_turn(turn)));
-                page.call("turn", &[&seq, &whole]);
-            });
-        })
-        .detach();
+    pub fn shows(&mut self, cx: &App) {
+        let hub = self.hub.read(cx);
+        self.conversation.set_updating(hub.updates.asked());
+        self.conversation.shows(&hub.board);
     }
 
-    pub fn reply(&self, text: &str) {
-        self.call("reply", &[&text]);
+    pub fn open(&mut self, thread: ThreadId, place: Option<Place>, cx: &mut Context<Self>) {
+        let hub = self.hub.read(cx);
+        self.conversation.set_updating(hub.updates.asked());
+        self.conversation.open(&hub.board, thread, place);
+        cx.notify();
     }
 
-    pub fn set_number(&mut self, number: Option<usize>) {
-        if self.number != number {
-            self.number = number;
-            self.call("choose", &[&number]);
-        }
-    }
-
-    pub fn latest(&self) {
-        self.call("latest", &[]);
-    }
-
-    pub fn has_something_open(&self) -> bool {
-        self.is_shown() && self.closable
-    }
-
-    pub fn has_a_queue(&self) -> bool {
-        self.is_shown() && self.queues
-    }
-
-    pub fn dismiss(&self) {
-        self.call("dismiss", &[]);
-    }
-
-    pub fn choice(&self, question: QuestionId, number: usize) -> Option<String> {
-        let chosen = |event: &Event| match &event.kind {
-            EventKind::Asked { id, choices, .. } if *id == question => {
-                choices.get(number.checked_sub(1)?).cloned()
-            }
-            _ => None,
-        };
-        self.read(|copy| copy.events.iter().rev().find_map(chosen))
-    }
-
-    pub fn app_reply(&self, id: u64, reply: &Result<Value, String>) {
-        let reply = match reply {
-            Ok(result) => json!({"result": result}),
-            Err(error) => json!({"error": error}),
-        };
-        self.call("appReply", &[&id, &reply]);
-    }
-
-    pub fn block(&self, at: BlockRef) -> Option<Block> {
-        self.read(|copy| frames::block(&copy.events, at.seq, at.index).cloned())
-    }
-
-    pub fn command(&self, said: &Said) -> Option<ThreadCommand> {
-        said.command(self.lock().events())
-    }
-
-    pub fn message(&self, said: &Said) -> Option<Vec<Block>> {
-        said.message(self.lock().events())
-    }
-
-    pub fn read_things(&self, things: &mut Things) {
-        self.read(|copy| things.read(&copy.events));
-    }
-
-    pub fn event_at(&self, seq: u64) -> Option<Event> {
-        self.read(|copy| copy.events.iter().find(|event| event.seq == seq).cloned())
-    }
-}
-
-mod erased {
-    pub trait Json {
-        fn json(&self) -> String;
-    }
-
-    impl<T: serde::Serialize> Json for T {
-        fn json(&self) -> String {
-            serde_json::to_string(self).unwrap_or_else(|_| "null".into())
-        }
-    }
-
-    pub struct Ready(pub String);
-
-    impl serde::Serialize for Ready {
-        fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
-            let value: &serde_json::value::RawValue =
-                serde_json::from_str(&self.0).map_err(serde::ser::Error::custom)?;
-            value.serialize(to)
+    fn post(&mut self, message: Value, cx: &mut Context<Self>) {
+        let from = self.thread();
+        let wants = self.with_board(cx, |conversation, board| conversation.heard(message, board));
+        if let Some((thread, wants)) = from.zip(wants) {
+            cx.emit(PageEvent::Wants(thread, wants));
         }
     }
 }
 
-async fn follow(mut following: Following<ThreadNews>, page: WeakEntity<Page>, cx: &mut AsyncApp) {
-    while let Some(first) = following.news.recv().await {
-        let mut news = vec![first];
-        while let Ok(more) = following.news.try_recv() {
-            news.push(more);
-        }
-        if page.update(cx, |page, cx| page.news(news, cx)).is_err() {
-            return;
-        }
-    }
-}
-
-async fn hear(posts: &mut UnboundedReceiver<Heard>, page: &WeakEntity<Page>, cx: &mut AsyncApp) {
-    while let Some(posted) = posts.recv().await {
-        if page.update(cx, |page, cx| page.post(posted, cx)).is_err() {
+async fn hear(posts: &mut UnboundedReceiver<Value>, page: &WeakEntity<Page>, cx: &mut AsyncApp) {
+    while let Some(message) = posts.recv().await {
+        if page.update(cx, |page, cx| page.post(message, cx)).is_err() {
             return;
         }
     }
@@ -845,21 +189,12 @@ fn is_own(url: &str) -> bool {
         || url == "about:blank"
 }
 
-fn listen(
-    token: String,
-    served: Arc<Mutex<Served>>,
-    post: UnboundedSender<Heard>,
-) -> impl Fn(wry::http::Request<String>) {
+fn listen(post: UnboundedSender<Value>) -> impl Fn(wry::http::Request<String>) {
     move |request| {
-        let Ok(message) = serde_json::from_str::<Value>(request.body()) else {
-            return;
-        };
-        if crate::names::heard(&message) {
-            return;
-        }
-        let open = served.lock().ok().and_then(|served| served.thread);
-        if let Some(heard) = said::hear(message, &token, open) {
-            let _ = post.send(heard);
+        if let Ok(message) = serde_json::from_str::<Value>(request.body())
+            && !crate::names::heard(&message)
+        {
+            let _ = post.send(message);
         }
     }
 }
@@ -892,7 +227,7 @@ fn blob_answer(mime: &str, bytes: Vec<u8>) -> Response<Cow<'static, [u8]>> {
     answer(200, mime, policy, bytes.into())
 }
 
-fn serve_page(served: Arc<Mutex<Served>>) -> Serve {
+fn serve_page(serves: Serves) -> Serve {
     Box::new(move |_, request, responder| {
         let path = request.uri().path();
         if path == "/" {
@@ -903,26 +238,12 @@ fn serve_page(served: Arc<Mutex<Served>>) -> Serve {
                 Cow::Borrowed(meh_pages::CONVERSATION.as_bytes()),
             ));
         }
-        let blob = path
-            .strip_prefix("/blob/")
-            .and_then(|id| id.parse::<BlobId>().ok());
-        let unsent = served
-            .lock()
-            .ok()
-            .and_then(|served| served.sending.blob(blob?).cloned());
-        if let Some((mime, bytes)) = unsent {
-            return responder.respond(blob_answer(&mime, bytes));
-        }
-        let open = served
-            .lock()
-            .ok()
-            .and_then(|served| Some((served.link.clone()?, served.thread?, served.copies.clone())));
-        let (Some(blob), Some((link, thread, copies))) = (blob, open) else {
+        let blob = path.strip_prefix("/blob/");
+        let Some(blob) = blob.and_then(|id| id.parse::<BlobId>().ok()) else {
             return responder.respond(missing());
         };
-        let asked = copies.blob(&link, thread, blob);
-        link.spawn(async move {
-            responder.respond(match asked.await {
+        serves.blob(blob, |found| {
+            responder.respond(match found {
                 Ok((mime, bytes)) => blob_answer(&mime, bytes),
                 Err(_) => missing(),
             });
@@ -930,44 +251,17 @@ fn serve_page(served: Arc<Mutex<Served>>) -> Serve {
     })
 }
 
-fn serve_frame(served: Arc<Mutex<Served>>) -> Serve {
+fn serve_frame(serves: Serves) -> Serve {
     Box::new(move |_, request, responder| {
-        let found = (|| {
-            let served = served.lock().ok()?;
-            let (link, thread) = served.link.clone().zip(served.thread)?;
-            let frame = frames::at(request.uri().path(), thread, served.events())?;
-            fence::open_to(frame.domains);
-            let before = match frame.is_an_agents {
-                true => meh_pages::BEFORE_A_SHOWN_PAGE,
-                false => "",
-            };
-            let policy = frames::policy(frame.domains);
-            let from = (link, served.copies.clone(), thread);
-            Some((from, frame.html.clone(), before, policy))
-        })();
-        let Some(((link, copies, thread), html, before, policy)) = found else {
-            return responder.respond(missing());
-        };
-        let page = move |bytes: Vec<u8>| {
-            let whole = [before.as_bytes(), &bytes].concat();
-            answer(200, "text/html; charset=utf-8", Some(policy), whole.into())
-        };
-        match html {
-            Data::Text(text) => responder.respond(page(text.into_bytes())),
-            Data::Base64(text) => responder.respond(match decode(&text) {
-                Some(bytes) => page(bytes),
-                None => missing(),
-            }),
-            Data::Blob { id, .. } => {
-                let asked = copies.blob(&link, thread, id);
-                link.spawn(async move {
-                    responder.respond(match asked.await {
-                        Ok((_, bytes)) => page(bytes),
-                        Err(_) => missing(),
-                    });
-                });
-            }
-        }
+        serves.frame(request.uri().path(), fence::open_to, |found| {
+            responder.respond(match found {
+                Ok(page) => {
+                    let (policy, html) = (Some(page.policy), page.html.into());
+                    answer(200, "text/html; charset=utf-8", policy, html)
+                }
+                Err(_) => missing(),
+            });
+        });
     })
 }
 

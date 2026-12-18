@@ -230,6 +230,20 @@ impl Link {
         self.client.learn(state)
     }
 
+    pub fn relay<T: Send + 'static>(
+        &self,
+        mut following: Following<T>,
+        to: impl Fn(T) -> bool + Send + 'static,
+    ) -> Following<()> {
+        Following::start(&self.runtime, |_| async move {
+            while let Some(news) = following.news.recv().await {
+                if !to(news) {
+                    return;
+                }
+            }
+        })
+    }
+
     pub fn spawn(&self, work: impl Future<Output = ()> + Send + 'static) {
         self.runtime.spawn(work);
     }

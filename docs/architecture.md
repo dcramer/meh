@@ -31,6 +31,15 @@ Both apps are built on [`meh-client`](../crates/meh-client): the connection, cop
 [`meh-desktop`](../crates/meh-desktop) has what only the desktop app can do, and the iPhone app doesn't compile it.
 `meh-desktop` uses `meh-client`, never the other way.
 
+Two things in `meh-client` own what an app does with threads, and each app has one of each:
+
+- **`Board`** in `board.rs` has the list of threads, what changed but isn't confirmed, and what waits to be sent.
+- **`Conversation`** in `conversation.rs` has the open thread: its events, what the page is told, and what the page asks
+  for. An app gives it a `View` that runs JavaScript, and gets back a `Wants` for what only the app can do, such as
+  opening a link, filling the clipboard or showing its own screens. The desktop's panel has one more for a large block.
+
+An app doesn't keep any of this itself. Where the iPhone differs on purpose is in [ios.md](ios.md#where-it-differs-from-the-desktop).
+
 Slim is about decisions, not lines. Drawing a window takes a lot of code, and that's fine.
 
 ## Where a rule goes

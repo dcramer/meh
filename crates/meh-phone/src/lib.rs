@@ -1,5 +1,4 @@
 mod drafts;
-mod page;
 mod phone;
 mod speech;
 mod starting;

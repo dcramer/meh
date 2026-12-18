@@ -1,11 +1,11 @@
 use crate::{
-    asking::Asking, leaving::Leaving, look, notifications::Tag, setup::Pick, shell::At,
-    speech::Speech, tunnel::Tunnels, updates::AppUpdates,
+    leaving::Leaving, look, notifications::Tag, setup::Pick, shell::At, speech::Speech,
+    tunnel::Tunnels, updates::AppUpdates,
 };
 use gpui_kit::*;
 use meh_client::{
     asks::{self, About, Ask},
-    board::{Board, Changed, Happened, Notice, Problem},
+    board::{Board, Happened, Notice, Problem},
     cache::{Cache, Shelf, pack, unpack},
     changes::Change,
     copies::{Copies, Limits},
@@ -15,7 +15,6 @@ use meh_client::{
     notifications,
     outbox::{self, Outbox},
     reach::Reach,
-    said::Said,
 };
 use meh_desktop::{
     prefs::{Folder, Prefs},
@@ -24,7 +23,7 @@ use meh_desktop::{
     wsl,
 };
 use meh_link::{
-    api::{News, StartThread, ThreadCommand, Why},
+    api::{News, ThreadCommand, Why},
     client::Paired,
     concern::Concern,
     keys::DeviceKey,
@@ -33,10 +32,7 @@ use meh_link::{
     release::VERSION,
     shared::Op,
 };
-use meh_proto::{
-    content::Block,
-    id::{DeviceId, MessageId, ThreadId},
-};
+use meh_proto::id::{DeviceId, MessageId, ThreadId};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Deref,
@@ -60,6 +56,7 @@ pub enum HubEvent {
     Open(At),
     Moved(String),
     Unsent(ThreadId, Problem),
+    NotAnswered(ThreadId, Problem),
 }
 
 const COPIES: Limits = Limits {
@@ -539,48 +536,6 @@ impl Hub {
         self.cache.flush();
     }
 
-    pub fn say(
-        &mut self,
-        thread: ThreadId,
-        content: Vec<Block>,
-        cx: &mut Context<Self>,
-    ) -> Option<Asking> {
-        let id = self.board.write(thread, content)?;
-        self.send_first(id, Asking::message(thread, id), cx)
-    }
-
-    pub fn start_thread(
-        &mut self,
-        start: StartThread,
-        worker: DeviceId,
-        cx: &mut Context<Self>,
-    ) -> Option<Asking> {
-        let thread = start.id;
-        let id = self.board.start(start, worker)?;
-        self.send_first(id, Asking::thread(thread), cx)
-    }
-
-    fn send_first(
-        &mut self,
-        id: MessageId,
-        asking: Asking,
-        cx: &mut Context<Self>,
-    ) -> Option<Asking> {
-        asking.within(|| self.board.send_what_waits());
-        cx.notify();
-        if self.board.outbox().is_going(id) {
-            return Some(asking);
-        }
-        asking.failed("waits");
-        None
-    }
-
-    pub fn change_unsent(&mut self, said: &Said, cx: &mut Context<Self>) -> Option<Changed> {
-        let changed = self.board.change_unsent(said)?;
-        cx.notify();
-        Some(changed)
-    }
-
     pub fn went_back(&mut self, message: MessageId, cx: &mut Context<Self>) {
         self.board.went_back(message);
         cx.notify();
@@ -783,6 +738,10 @@ impl Hub {
             match notice {
                 Notice::Problem(problem) => cx.emit(HubEvent::Problem(problem)),
                 Notice::NotSent(thread, problem) => cx.emit(HubEvent::Unsent(thread, problem)),
+                Notice::NotAnswered(thread, problem) => {
+                    cx.emit(HubEvent::NotAnswered(thread, problem));
+                }
+                Notice::Answered(_) => {}
                 Notice::SettingsAreBack => {
                     self.follow_settings(cx);
                     self.follow_asks(cx);

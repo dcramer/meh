@@ -1,19 +1,11 @@
-use crate::{
-    fence,
-    look::look,
-    opening::{Opening, Screen},
-    page::origin,
-    panel::Region,
-    shell::Shell,
-    ui,
-    web::Web,
-};
+use crate::{fence, look::look, page::origin, panel::Region, shell::Shell, ui, web::Web};
 use gpui_kit::{
     component::input::{Input, InputEvent, InputState},
     *,
 };
 use meh_client::{
     link::Link,
+    opening::{Opening, Screen},
     tabs::{Key, address},
 };
 use meh_link::{api::Fetch, pairing::Bytes};

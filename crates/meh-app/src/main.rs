@@ -2,7 +2,6 @@
 
 mod archive;
 mod archiving;
-mod asking;
 mod chips;
 mod composer;
 mod edge;
@@ -17,13 +16,13 @@ mod hub;
 mod jump;
 mod keys;
 mod large;
+mod launching;
 mod leaving;
 mod logos;
 mod look;
 mod motion;
 mod names;
 mod notifications;
-mod opening;
 mod over;
 mod page;
 mod panel;
@@ -150,7 +149,7 @@ fn menus() -> Vec<Menu> {
 fn start(
     openings: Option<Openings>,
     zoom: zoom::Zoom,
-    launching: opening::Launching,
+    launching: launching::Launching,
     cx: &mut App,
 ) -> anyhow::Result<()> {
     gpui_kit::init(cx);
@@ -280,7 +279,7 @@ fn main() {
     if let Ok(prefs) = Folder::usual().load() {
         prefs.diagnostics.apply(prefs.install);
     }
-    let launching = opening::Launching::start();
+    let launching = launching::Launching::start();
     let zoom = zoom::Zoom::default();
     let app = zoom.application().with_assets(logos::Assets);
     app.on_reopen(|cx| shell::come_back(None, cx));

@@ -21,24 +21,18 @@ impl Large {
         window: &mut Window,
         cx: &mut Context<Shell>,
     ) -> Option<Self> {
-        let (Some(link), Some(page)) = (shell.link(cx), &shell.page) else {
+        let page = Page::new(shell.hub.clone(), Copies::default(), window, cx);
+        let is_there = page.update(cx, |page, cx| page.open_only(shell.page.read(cx), at));
+        if !is_there {
             return None;
-        };
-        let page = page.read(cx);
-        let (Some(thread), Some(event), Some(block)) =
-            (page.thread(), page.event_at(at.seq), page.block(at))
-        else {
-            return None;
-        };
-        let page = Page::new(Copies::default(), window, cx);
-        page.update(cx, |page, _| {
-            page.open_only(&link, thread, event, at, block)
-        });
+        }
         let said = cx.subscribe_in(
             &page,
             window,
             |shell, page, event, window, cx| match event {
-                PageEvent::Said(thread, said) => shell.page_said(page, *thread, said, window, cx),
+                PageEvent::Wants(thread, wants) => {
+                    shell.page_wants(*thread, wants, window, cx);
+                }
                 PageEvent::Failed(why) => {
                     let web = Rc::downgrade(page.read(cx).web());
                     shell.web_failed(&web, why, cx);

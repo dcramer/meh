@@ -87,9 +87,9 @@ impl Shell {
             self.take_back_what_you_said(window, cx);
             return true;
         }
-        let page = self.page.as_ref().filter(|_| !self.is_side_alone(window));
-        if let Some(page) = page.filter(|page| page.read(cx).has_something_open()) {
-            page.read(cx).dismiss();
+        let page = self.page.read(cx);
+        if page.has_something_open() && !self.is_side_alone(window) {
+            page.dismiss();
             return true;
         }
         if self.is_side_brief() {

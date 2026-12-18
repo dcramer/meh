@@ -90,6 +90,10 @@ impl AppUpdates {
         self.asked.contains_key(&id)
     }
 
+    pub fn asked(&self) -> BTreeSet<DeviceId> {
+        self.asked.keys().copied().collect()
+    }
+
     fn follow(&mut self, index: &Index) -> bool {
         self.asked
             .retain(|id, (asked, _)| asked.goes_on(index, *id));

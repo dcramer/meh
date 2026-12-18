@@ -5,43 +5,19 @@ use crate::{
 use gpui_kit::*;
 use meh_client::{
     board::{Changed, Problem},
-    outbox::{To, Unsent, is_starting},
-    said::Said,
+    outbox::{To, Unsent},
 };
 use meh_proto::{
     content::Block,
     id::{ProjectId, ThreadId},
-    thread::Summary,
 };
 
 impl Shell {
-    pub fn starting(&self, thread: ThreadId, cx: &App) -> Option<Summary> {
-        let listed = self.hub.read(cx).index.threads.get(&thread);
-        let starting = listed.filter(|listed| is_starting(listed));
-        starting.map(|listed| listed.summary.clone())
-    }
-
     pub fn see_if_it_started(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let At::Thread(thread) = self.at else { return };
-        let listed = self.hub.read(cx).index.threads.get(&thread);
-        let is_there = listed.is_some_and(|listed| !is_starting(listed));
-        let Some(page) = self.page.clone().filter(|_| is_there) else {
-            return;
-        };
-        if page.update(cx, |page, cx| page.started(thread, cx)) {
+        let started = self.page.update(cx, |page, _| page.has_started());
+        if let Some(thread) = started {
             self.side_started(thread, window, cx);
         }
-    }
-
-    pub fn tell_unsent(&self, cx: &mut Context<Self>) {
-        let (Some(page), At::Thread(thread)) = (&self.page, self.at) else {
-            return;
-        };
-        let hub = self.hub.clone();
-        page.update(cx, |page, cx| {
-            let hub = hub.read(cx);
-            page.set_unsent(thread, hub.unsent(thread), hub.outbox());
-        });
     }
 
     pub fn say_it_wasnt_sent(
@@ -55,27 +31,44 @@ impl Shell {
         }
     }
 
-    pub fn change_unsent(
+    pub fn answer_failed(
         &mut self,
         thread: ThreadId,
-        said: &Said,
+        problem: &Problem,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
-        let changed = self.hub.update(cx, |hub, cx| hub.change_unsent(said, cx));
-        match changed {
-            None => return false,
-            Some(Changed::Stays) => {}
-            Some(Changed::NeverStarted(project)) => {
-                self.leave_unstarted(thread, project, window, cx);
-            }
-            Some(Changed::GoesBack(unsent)) => self.change_start(*unsent, window, cx),
+    ) {
+        let typed = self.answering.remove(&thread);
+        let again = problem.again.clone().filter(|_| typed.is_none());
+        let is_ours = typed.is_some() || self.is_the_last_used(window, cx);
+        if let Some(typed) = typed {
+            self.put_back(At::Thread(thread), typed, vec![], window, cx);
+            self.keep_now(cx);
         }
-        self.tell_unsent(cx);
-        true
+        if is_ours {
+            let problem = Problem {
+                again,
+                ..problem.clone()
+            };
+            self.show_problem(&problem, cx);
+        }
     }
 
-    fn change_start(&mut self, unsent: Unsent, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn unsent_changed(
+        &mut self,
+        thread: ThreadId,
+        changed: &Changed,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match changed {
+            Changed::Stays => {}
+            Changed::NeverStarted(project) => self.leave_unstarted(thread, *project, window, cx),
+            Changed::GoesBack(unsent) => self.change_start(unsent, window, cx),
+        }
+    }
+
+    fn change_start(&mut self, unsent: &Unsent, window: &mut Window, cx: &mut Context<Self>) {
         let To::NewThread(start) = &unsent.to else {
             return;
         };
@@ -88,7 +81,7 @@ impl Shell {
         }
         self.leave_unstarted(unsent.thread(), start.project, window, cx);
         self.composer.start.profile = Some(start.profile);
-        self.composer.start.on = Some(unsent.chosen.unwrap_or_else(|| start.on.clone()));
+        self.composer.start.on = Some(unsent.chosen.clone().unwrap_or_else(|| start.on.clone()));
         self.composer.choice = Some(start.choice.clone());
         let at = At::New(Some(start.project));
         self.put_back(at, text.join("\n\n"), attached, window, cx);

@@ -1,6 +1,5 @@
 use crate::{
     drafts::{self, Drafts},
-    page::Page,
     speech::Speech,
     starting::Starting,
     view,
@@ -11,19 +10,19 @@ use meh_client::{
     blocks::{self, Clip},
     board::{Board, Changed, Happened, Notice, Problem},
     compose,
-    copies::{Copies, Copy, Limits, OLDER_TURNS},
+    conversation::{Came, Conversation, Own, View, Waiting, Wants},
+    copies::{Copies, Copy, Limits},
     fence::Fence,
-    folders, frames, holds,
+    folders, frames,
     link::{Following, Link, Network, Told, forget_this_app},
     now_ms,
     outbox::{self, Outbox, Unsent, is_starting},
-    read_link,
-    said::{self, BlockRef, Opens, Said},
+    said::{self, BlockRef},
     sidebar,
     words::sentence,
 };
 use meh_link::{
-    api::{News, StartThread, ThreadCommand, TurnPage, Why, for_thread},
+    api::{News, StartThread, ThreadCommand, Why},
     client::{self, ClientError, Paired},
     keys::{DeviceKey, replace_private},
     pairing::{Code, DeviceKind, Introduction},
@@ -31,13 +30,10 @@ use meh_link::{
     shared::{Op, Where},
 };
 use meh_proto::{
-    content::{Block, Data},
-    event::Step,
+    content::Block,
     extension::Notes,
-    id::{BlobId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
-    outline::Turn,
+    id::{BlobId, DeviceId, MessageId, ProfileId, ProjectId, ThreadId},
 };
-use rand::RngExt as _;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -143,7 +139,6 @@ enum Ask {
         text: String,
     },
     Blob {
-        thread: ThreadId,
         blob: BlobId,
     },
     Frame {
@@ -164,12 +159,7 @@ enum Ask {
 
 enum Done {
     Paired(Result<Box<(Paired, DeviceKey)>, String>, Option<u64>),
-    Answered(Answer, Result<(), ClientError>),
     Forgot(Option<u64>),
-    Step(ThreadId, u64, Option<Step>),
-    Turn(ThreadId, u64, Option<Turn>),
-    Older(ThreadId, Box<TurnPage>),
-    AppCalled(ThreadId, u64, Result<Value, String>),
 }
 
 #[derive(Clone, PartialEq)]
@@ -189,7 +179,6 @@ impl Phone {
         let network = Network::start()?;
         let (asks, heard) = unbounded_channel();
         let (done, finished) = unbounded_channel();
-        let token = format!("{:032x}", rand::rng().random::<u128>());
         let mut outbox = Outbox::open(outbox::folder(&home));
         let (drafts, moved) = drafts_of(&home, &mut outbox);
         if let Err(error) = moved {
@@ -200,6 +189,7 @@ impl Phone {
         let fence = Arc::new(Mutex::new(Fence::raise()));
         let (board, happened) = Board::new(outbox);
         let speech = Speech::start(&home, ear.clone(), &network.handle());
+        let (page, came) = page(ear.clone(), copies.clone());
         let actor = Actor {
             drafts,
             fence: fence.clone(),
@@ -210,16 +200,19 @@ impl Phone {
             starting: Starting::default(),
             standing: Standing::Unpaired,
             news: None,
-            page: Page::new(ear.clone(), token, copies.clone()),
+            page,
+            waiting: None,
             copies,
             done,
-            answering: BTreeMap::new(),
+            outside: BTreeMap::new(),
             dirty: false,
             in_front: false,
             covered: false,
             theme: "dark".into(),
         };
-        network.handle().spawn(actor.run(heard, finished, happened));
+        network
+            .handle()
+            .spawn(actor.run(heard, finished, happened, came));
         Ok(Self {
             asks,
             ear,
@@ -253,6 +246,41 @@ impl Phone {
     }
 }
 
+struct ToSwift(Ear);
+
+impl View for ToSwift {
+    fn run(&self, script: &str) {
+        (self.0)(json!({"heard": "page", "js": script}).to_string());
+    }
+}
+
+fn room_above(is_joined: bool) -> f32 {
+    if is_joined { 0. } else { 8. }
+}
+
+fn page(ear: Ear, copies: Copies) -> (Conversation<ToSwift>, UnboundedReceiver<Came>) {
+    let own = Own {
+        device: "phone",
+        frames: "meh-app://frame/".into(),
+        is_rounded: false,
+        before_a_shown_page: meh_pages::BEFORE_A_SHOWN_PAGE,
+        traces: false,
+    };
+    let (mut page, came) = Conversation::new(ToSwift(ear), own, copies);
+    page.set_inset(room_above(false), false);
+    (page, came)
+}
+
+fn waits(waiting: Waiting, is_shown: bool) -> &'static str {
+    match waiting {
+        Waiting::Loading if !is_shown => "loading",
+        Waiting::No | Waiting::Loading => "no",
+        Waiting::Offline if is_shown => "away",
+        Waiting::Offline => "offline",
+        Waiting::Gone => "gone",
+    }
+}
+
 struct Actor {
     drafts: Drafts,
     fence: Arc<Mutex<Fence>>,
@@ -263,36 +291,20 @@ struct Actor {
     starting: Starting,
     standing: Standing,
     news: Option<Following<Told>>,
-    page: Page,
+    page: Conversation<ToSwift>,
+    waiting: Option<(ThreadId, &'static str)>,
     copies: Copies,
     done: UnboundedSender<Done>,
-    answering: BTreeMap<ThreadId, Answering>,
+    outside: BTreeMap<ThreadId, u64>,
     dirty: bool,
     in_front: bool,
     covered: bool,
     theme: String,
 }
 
-struct Answer {
-    asked: Option<u64>,
-    thread: ThreadId,
-    text: String,
-    from_outside: bool,
-}
-
-struct Answering {
-    typed: String,
-    question: Option<QuestionId>,
-    on_its_way: bool,
-}
-
 fn content(attached: &[File], text: &str) -> Result<Vec<Block>, String> {
     let files: Result<Vec<_>, _> = attached.iter().map(File::block).collect();
     Ok(attached::with_text(files?, text))
-}
-
-fn is_certain(error: &ClientError) -> bool {
-    matches!(error, ClientError::Refused { code, .. } if code.is_certain())
 }
 
 async fn next<T>(following: Option<&mut Following<T>>) -> Option<T> {
@@ -351,6 +363,13 @@ fn words(error: &ClientError) -> String {
     }
 }
 
+fn answer_to(id: Option<u64>, answer: Result<Value, String>) -> Value {
+    match answer {
+        Ok(value) => json!({"heard": "reply", "id": id, "ok": value}),
+        Err(error) => json!({"heard": "reply", "id": id, "error": error}),
+    }
+}
+
 fn copied(block: &Block, bytes: Vec<u8>) -> Value {
     match blocks::clip(block, bytes) {
         Clip::Picture { mime, bytes } => {
@@ -376,10 +395,7 @@ impl Actor {
             }
             return;
         };
-        match answer {
-            Ok(value) => self.tell(json!({"heard": "reply", "id": id, "ok": value})),
-            Err(error) => self.tell(json!({"heard": "reply", "id": id, "error": error})),
-        }
+        self.tell(answer_to(Some(id), answer));
     }
 
     fn own(&self) -> Option<DeviceId> {
@@ -442,29 +458,6 @@ impl Actor {
         self.tell(json!({"heard": "draft", "key": key, "text": text}));
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the message box keeps the answer until the gateway has it"
-    )]
-    fn answer(&mut self, link: &Link, question: QuestionId, answer: Answer) {
-        let thread = answer.thread;
-        if !answer.from_outside
-            && let Some(answering) = self.answering.get_mut(&thread)
-        {
-            answering.question = Some(question);
-            answering.on_its_way = true;
-        }
-        let command = ThreadCommand::Answer {
-            question,
-            answer: answer.text.clone(),
-        };
-        let (asked, done) = (link.tell_thread(thread, command), self.done.clone());
-        self.runtime.spawn(async move {
-            let taken = asked.await.map(drop);
-            let _ = done.send(Done::Answered(answer, taken));
-        });
-    }
-
     fn keep_words(&mut self, thread: ThreadId, words: String) {
         let key = thread.to_string();
         let text = self.drafts.above(&key, words);
@@ -472,53 +465,55 @@ impl Actor {
         self.tell_draft(&key, &text);
     }
 
-    fn answer_taken(&mut self, thread: ThreadId, answer: Option<&str>) {
-        let Some(Answering { typed, .. }) = self.answering.remove(&thread) else {
-            return;
-        };
-        let is_a_number = typed.len() == 1 && typed.parse::<u8>().is_ok_and(|it| it > 0);
-        if answer.is_some_and(|answer| answer.trim() != typed) && !is_a_number {
-            return;
-        }
+    fn answers(&mut self, thread: ThreadId, typed: Option<String>) {
         let key = thread.to_string();
-        if self.drafts.clear(&key, &typed) {
+        if let Some(typed) = typed.filter(|typed| self.drafts.clear(&key, typed)) {
+            self.drafts.answering.insert(thread, typed);
             self.keep_drafts();
             self.tell_draft(&key, "");
         }
     }
 
-    fn answered(&mut self, answer: Answer, taken: Result<(), ClientError>) {
-        let Answer {
-            asked: id,
-            thread,
-            text: answer,
-            from_outside,
-        } = answer;
-        let Err(error) = taken else {
-            self.answer_taken(thread, Some(&answer));
+    fn answered(&mut self, thread: ThreadId, problem: Option<Problem>) {
+        let id = self.outside.remove(&thread);
+        let words = self.drafts.answering.remove(&thread);
+        let Some(Problem { what, why, .. }) = problem else {
+            if words.is_some() {
+                self.keep_drafts();
+            }
             self.tell(json!({"heard": "answered", "thread": thread}));
             return self.reply(id, Ok(Value::Null));
         };
-        let mut why = words(&error);
-        if from_outside {
-            self.keep_words(thread, answer);
+        if let Some(words) = words {
+            self.keep_words(thread, words);
         }
-        if is_certain(&error) {
-            self.answering.remove(&thread);
-        } else {
-            if let Some(answering) = self.answering.get_mut(&thread) {
-                answering.on_its_way = false;
-            }
-            why = format!(
-                "{why} Your answer may have arrived. You can send it again: an agent takes only one"
-            );
+        let text = format!("{what}: {why}");
+        match id {
+            Some(id) => self.reply(Some(id), Err(text)),
+            None => self.tell(json!({"heard": "trouble", "text": text})),
         }
-        self.reply(id, Err(why));
     }
 
-    fn show(&mut self, change: impl FnOnce(&mut Board)) {
-        change(&mut self.board);
-        self.dirty = true;
+    fn answer_from_outside(&mut self, id: Option<u64>, thread: ThreadId, text: String) {
+        let listed = self.board.index.threads.get(&thread);
+        let Some(question) = listed.and_then(|it| it.summary.question) else {
+            self.keep_words(thread, text);
+            let why = "Nothing is waiting for that answer, so it's in the composer";
+            return self.reply(id, Err(why.into()));
+        };
+        if self.board.is_answering(thread, question) {
+            self.keep_words(thread, text);
+            let why = "Another answer is on its way, so this one is in the composer";
+            return self.reply(id, Err(why.into()));
+        }
+        self.drafts.answering.insert(thread, text.clone());
+        self.keep_drafts();
+        self.outside.extend(id.map(|id| (thread, id)));
+        let answer = ThreadCommand::Answer {
+            question,
+            answer: text,
+        };
+        self.board.tell(thread, answer);
     }
 
     fn happened(&mut self, happened: Happened) {
@@ -527,25 +522,16 @@ impl Actor {
                 Notice::Problem(Problem { what, why, .. }) => {
                     self.tell(json!({"heard": "trouble", "text": format!("{what}: {why}")}));
                 }
-                Notice::NotSent(thread, _) if self.page.thread == Some(thread) => {}
+                Notice::Answered(thread) => self.answered(thread, None),
+                Notice::NotAnswered(thread, problem) => self.answered(thread, Some(problem)),
+                Notice::NotSent(thread, _) if self.page.thread() == Some(thread) => {}
                 Notice::NotSent(_, Problem { what, why, .. }) => {
                     self.tell(json!({"heard": "trouble", "text": format!("{what}. {why}")}));
                 }
                 Notice::SettingsAreBack => {}
             }
         }
-        self.dirty |= self.board.has_changed();
-        self.show_unsent();
-    }
-
-    fn page_changed(&mut self) {
-        let Some(thread) = self.page.thread else {
-            return;
-        };
-        let answered = self.answering.get(&thread).and_then(|it| it.question);
-        if answered.is_some_and(|question| self.page.has_answer(question)) {
-            self.answer_taken(thread, None);
-        }
+        self.page.shows(&self.board);
     }
 
     async fn run(
@@ -553,6 +539,7 @@ impl Actor {
         mut asks: UnboundedReceiver<Asked>,
         mut done: UnboundedReceiver<Done>,
         mut happened: UnboundedReceiver<Happened>,
+        mut came: UnboundedReceiver<Came>,
     ) {
         self.tell_drafts();
         self.resume();
@@ -569,41 +556,34 @@ impl Actor {
                 Some(finished) = done.recv() => self.finished(finished),
                 Some(it) = happened.recv() => self.happened(it),
                 Some(told) = next(self.news.as_mut()) => self.told(told),
-                Some(news) = next(self.page.following.as_mut()) => {
-                    self.page.news(news);
-                    self.page_changed();
-                    self.bring_older();
-                }
+                Some(it) = came.recv() => self.page.came(it, &self.board),
                 _ = tick.tick(), if self.dirty => self.flush(),
                 _ = used.tick(), if self.in_front => self.say_its_used(),
             }
+            self.settle();
         }
     }
 
-    fn bring_older(&mut self) {
-        let Some(link) = self.board.link.clone() else {
+    fn settle(&mut self) {
+        self.dirty |= self.board.has_changed();
+        let Some(thread) = self.page.thread() else {
+            self.waiting = None;
             return;
         };
-        let Some((thread, before)) = self.page.wants_older() else {
-            return;
-        };
-        let (asked, done) = (
-            link.turns(thread, Some(before), OLDER_TURNS),
-            self.done.clone(),
-        );
-        self.runtime.spawn(async move {
-            if let Ok(page) = asked.await {
-                let _ = done.send(Done::Older(thread, Box::new(page)));
-            }
-        });
+        let waiting = waits(self.page.waiting(), self.page.is_shown());
+        if self.waiting != Some((thread, waiting)) {
+            self.waiting = Some((thread, waiting));
+            self.tell(json!({"heard": "waiting", "thread": thread, "waiting": waiting}));
+        }
     }
 
     fn flush(&mut self) {
         self.dirty = false;
         let Some(own) = self.own() else { return };
         self.read_open();
+        self.board.has_changed();
         let showing = sidebar::Showing {
-            open: self.page.thread,
+            open: self.page.thread(),
             unsent: self.board.outbox().not_sent(),
             ..sidebar::Showing::default()
         };
@@ -612,29 +592,13 @@ impl Actor {
             self.tell(said);
         }
         self.page
-            .set_up(&self.theme, view::names(&self.board.index, own));
-        let thread = self.page.thread;
-        let held = |thread| (thread, holds::of(&self.board.index, thread, |_| false));
-        self.page.set_held(thread.map(held));
-        self.show_unsent();
-    }
-
-    fn show_unsent(&mut self) {
-        let (Some(thread), Some(link)) = (self.page.thread, &self.board.link) else {
-            return;
-        };
-        let rows = self.board.unsent(thread);
-        self.page.set_unsent(thread, rows, self.board.outbox());
-        match self.board.index.threads.get(&thread) {
-            Some(listed) if is_starting(listed) => {}
-            Some(_) => self.page.started(link, thread),
-            None => self.page.isnt_there(),
-        }
+            .set_up(&self.theme, 1., view::names(&self.board.index, own));
+        self.page.shows(&self.board);
     }
 
     fn read_open(&mut self) {
         let is_seen = self.in_front && !self.covered && self.standing == Standing::Online;
-        let Some(thread) = self.page.thread.filter(|_| is_seen) else {
+        let Some(thread) = self.page.thread().filter(|_| is_seen) else {
             return;
         };
         self.board.read(thread);
@@ -784,14 +748,6 @@ impl Actor {
                 self.reply(id, Ok(json!({"gateway": paired.gateway_name})));
             }
             Done::Paired(Err(error), id) => self.reply(id, Err(error)),
-            Done::Answered(answer, taken) => self.answered(answer, taken),
-            Done::Step(thread, seq, step) => self.page.step(thread, seq, step.as_ref()),
-            Done::Turn(thread, seq, turn) => self.page.turn(thread, seq, turn),
-            Done::Older(thread, page) => {
-                self.page.older(thread, *page);
-                self.bring_older();
-            }
-            Done::AppCalled(thread, call, reply) => self.page.app_reply(thread, call, &reply),
             Done::Forgot(id) => {
                 self.news = None;
                 self.board.forgets();
@@ -799,7 +755,7 @@ impl Actor {
                 self.page.close();
                 self.copies.forget();
                 self.drafts = Drafts::default();
-                self.answering.clear();
+                self.outside.clear();
                 let _ = std::fs::remove_file(drafts::file(&self.home));
                 self.tell_drafts();
                 let _ = std::fs::remove_file(paired_file(&self.home));
@@ -907,10 +863,8 @@ impl Actor {
                 });
             }
             Ask::Open { thread } => {
-                let listed = self.board.index.threads.get(&thread);
-                let starting = listed.filter(|listed| is_starting(listed));
-                let starting = starting.map(|listed| listed.summary.clone());
-                self.page.open(&link, thread, starting);
+                self.page.open(&self.board, thread, None);
+                self.waiting = None;
                 self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
@@ -920,7 +874,7 @@ impl Actor {
                 self.reply(id, Ok(Value::Null));
             }
             Ask::Join { on } => {
-                self.page.set_joined(on);
+                self.page.set_inset(room_above(on), on);
                 self.reply(id, Ok(Value::Null));
             }
             Ask::Say {
@@ -934,7 +888,7 @@ impl Actor {
                 attached,
             } => self.start(id, project, &text, &attached),
             Ask::Tell { thread, command } => {
-                self.show(|board| board.tell(thread, command));
+                self.board.tell(thread, command);
                 self.reply(id, Ok(Value::Null));
             }
             Ask::BeforeArchiving { thread } => {
@@ -942,7 +896,7 @@ impl Actor {
                 let asks = folders::before_archiving(index, thread, &[]);
                 let asks =
                     asks.map(|it| json!({"title": it.title, "text": it.text, "button": it.button}));
-                let open = self.page.thread;
+                let open = self.page.thread();
                 let leaves = open.and_then(|open| sidebar::project_left(index, open, thread));
                 self.reply(id, Ok(json!({"asks": asks, "leaves": leaves})));
             }
@@ -961,38 +915,9 @@ impl Actor {
                 self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
-            Ask::Answer { thread, text } => {
-                let question = self
-                    .board
-                    .index
-                    .threads
-                    .get(&thread)
-                    .and_then(|it| it.summary.question);
-                match question {
-                    Some(question) => {
-                        let answer = Answer {
-                            asked: id,
-                            thread,
-                            text,
-                            from_outside: true,
-                        };
-                        self.answer(&link, question, answer);
-                    }
-                    None => {
-                        self.keep_words(thread, text);
-                        let why = "Nothing is waiting for that answer, so it's in the composer";
-                        self.reply(id, Err(why.into()));
-                    }
-                }
-            }
-            Ask::Blob { thread, blob } => {
-                let asked = link.blob(thread, blob);
-                self.asking(id, async move {
-                    let (mime, bytes) = asked.await?;
-                    Ok(json!({"mime": mime, "bytes": STANDARD.encode(bytes)}))
-                });
-            }
-            Ask::Frame { path } => self.frame(&link, id, &path),
+            Ask::Answer { thread, text } => self.answer_from_outside(id, thread, text),
+            Ask::Blob { blob } => self.blob(id, blob),
+            Ask::Frame { path } => self.frame(id, &path),
             Ask::Jump { typed } => {
                 let found: Vec<Value> = sidebar::jump(&self.board.index, &typed, now_ms())
                     .into_iter()
@@ -1031,163 +956,73 @@ impl Actor {
                 });
             }
             Ask::RemoveDevice { device } => {
-                self.show(|board| board.change(vec![Op::DeviceGone { id: device }]));
+                self.board.change(vec![Op::DeviceGone { id: device }]);
                 self.reply(id, Ok(Value::Null));
             }
         }
     }
 
-    fn frame(&self, link: &Link, id: Option<u64>, path: &str) {
-        let found = self
-            .page
-            .thread
-            .and_then(|thread| Some((thread, frames::at(path, thread, self.page.events())?)));
-        let Some((thread, frame)) = found else {
-            return self.reply(id, Err("There's no such page here".into()));
+    fn frame(&self, id: Option<u64>, path: &str) {
+        let (fence, ear) = (self.fence.clone(), self.ear.clone());
+        let open_to = |domains: &[String]| {
+            let fence = fence.lock().unwrap_or_else(PoisonError::into_inner);
+            fence.open_to(domains);
         };
-        self.fence
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .open_to(frame.domains);
-        let policy = frames::policy(frame.domains);
-        let before = match frame.is_an_agents {
-            true => meh_pages::BEFORE_A_SHOWN_PAGE,
-            false => "",
-        };
-        let page = move |html: &[u8]| {
-            let whole = STANDARD.encode([before.as_bytes(), html].concat());
-            json!({"policy": policy, "bytes": whole})
-        };
-        match frame.html {
-            Data::Text(text) => self.reply(id, Ok(page(text.as_bytes()))),
-            Data::Base64(text) => self.reply(
-                id,
-                STANDARD
-                    .decode(text)
-                    .map(|html| page(&html))
-                    .map_err(|_| "That page is broken".into()),
-            ),
-            Data::Blob { id: blob, .. } => {
-                let asked = link.blob(thread, *blob);
-                self.asking(id, async move { Ok(page(&asked.await?.1)) });
-            }
-        }
+        self.page.serves().frame(path, open_to, move |found| {
+            let page = found.map(|page| {
+                let bytes = STANDARD.encode(page.html);
+                json!({"policy": page.policy, "bytes": bytes})
+            });
+            ear(answer_to(id, page).to_string());
+        });
+    }
+
+    fn blob(&self, id: Option<u64>, blob: BlobId) {
+        let ear = self.ear.clone();
+        self.page.serves().blob(blob, move |found| {
+            let blob =
+                found.map(|(mime, bytes)| json!({"mime": mime, "bytes": STANDARD.encode(bytes)}));
+            ear(answer_to(id, blob).to_string());
+        });
     }
 
     fn page_said(&mut self, said: Value) {
-        let Some((thread, said)) = self.page.heard(said) else {
+        let thread = self.page.thread();
+        let wants = self.page.heard(said, &mut self.board);
+        let Some((thread, wants)) = thread.zip(wants) else {
             return;
         };
-        let Some(link) = self.board.link.clone() else {
-            return;
-        };
-        if let Some(changed) = self.board.change_unsent(&said) {
-            return self.changed_unsent(changed);
-        }
-        match said {
-            Said::Answer { question, text } => {
-                let answer = Answer {
-                    asked: None,
-                    thread,
-                    text,
-                    from_outside: false,
-                };
-                self.answer(&link, question, answer);
-            }
-            Said::StartAnyway
-            | Said::DontResume
-            | Said::StopAndSend
-            | Said::EditMessage { .. }
-            | Said::RemoveMessage { .. }
-            | Said::MoveMessage { .. }
-            | Said::CancelWait { .. }
-            | Said::Suggestion { .. }
-            | Said::StopTask { .. } => {
-                if let Some(command) = said.command(self.page.events()) {
-                    self.show(|board| board.tell(thread, command));
-                }
-            }
-            Said::Resume | Said::AskToFix { .. } => {
-                if let Some(content) = said.message(self.page.events()) {
-                    self.board.write(thread, content);
-                    self.send_what_waits();
-                }
-            }
-            Said::OpenLink { url } => match read_link(&url) {
-                Some(thread) => self.go(thread),
-                None if said::opens_outside(&url) => {
+        match wants {
+            Wants::Unsent(changed) => self.unsent_changed(changed),
+            Wants::Answers { typed } => self.answers(thread, typed),
+            Wants::Thread(thread) => self.go(thread),
+            Wants::Link(url) => {
+                if said::opens_outside(&url) {
                     self.tell(json!({"heard": "open_link", "url": url}));
                 }
-                None => {}
-            },
-            Said::OpenPanel { name, detail } => match name {
-                Opens::Thread => {
-                    if let Ok(thread) = detail.parse() {
-                        self.go(thread);
-                    }
-                }
-                Opens::Changes | Opens::File | Opens::Page | Opens::Attachment => {
-                    self.is_elsewhere("Open that in meh on your computer");
-                }
-            },
-            Said::SignIn => {
+            }
+            Wants::Panel(..) => self.is_elsewhere("Open that in meh on your computer"),
+            Wants::SignIn => {
                 self.is_elsewhere("Sign in on your computer, under Settings, then Profiles");
             }
-            Said::UpdateNow => {
+            Wants::UpdateNow => {
                 self.is_elsewhere("Update it on your computer, under Settings, then Devices");
             }
-            Said::ChangeLimit => {
+            Wants::ChangeLimit => {
                 self.is_elsewhere("Change it on your computer, under Settings, then Devices");
             }
-            Said::Copy { text } => self.tell(json!({"heard": "copy", "text": text})),
-            Said::CopyBlock { block } => self.with_block(&link, thread, block, copied),
-            Said::SaveBlock { block } => self.with_block(&link, thread, block, saved),
-            Said::NeedEvents { after } => self.page.tell_missing(after),
-            Said::NeedStep { seq } => {
-                let (asked, done) = (link.step(thread, seq), self.done.clone());
-                self.runtime.spawn(async move {
-                    let step = asked.await.ok().flatten();
-                    let _ = done.send(Done::Step(thread, seq, step));
-                });
-            }
-            Said::NeedTurn { seq } => {
-                let (asked, done) = (link.turn(thread, seq), self.done.clone());
-                self.runtime.spawn(async move {
-                    let turn = asked.await.ok().flatten();
-                    let _ = done.send(Done::Turn(thread, seq, turn));
-                });
-            }
-            Said::App {
-                id,
-                block,
-                method,
-                params,
-            } => {
-                let called = for_thread::App {
-                    seq: block.seq,
-                    index: block.index,
-                    method,
-                    params,
-                };
-                let (asked, done) = (link.app(thread, called), self.done.clone());
-                self.runtime.spawn(async move {
-                    let reply = asked.await.map_err(|error| words(&error));
-                    let _ = done.send(Done::AppCalled(thread, id, reply));
-                });
-            }
-            Said::Queues { on } => self.tell(json!({"heard": "queues", "on": on})),
-            Said::Broke { kind, error, stack } => said::broke(&kind, &error, &stack),
-            Said::SendNow { .. }
-            | Said::TakeBack { .. }
-            | Said::Drawn { .. }
-            | Said::Place { .. }
-            | Said::Key { .. }
-            | Said::Released { .. }
-            | Said::Closable { .. }
-            | Said::State { .. }
-            | Said::System { .. }
-            | Said::Pressed
-            | Said::Entered => {}
+            Wants::Copy(text) => self.tell(json!({"heard": "copy", "text": text})),
+            Wants::CopyBlock(block) => self.with_block(block, copied),
+            Wants::SaveBlock(block) => self.with_block(block, saved),
+            Wants::Queues(on) => self.tell(json!({"heard": "queues", "on": on})),
+            Wants::Place(_)
+            | Wants::Key { .. }
+            | Wants::Released(_)
+            | Wants::Closable
+            | Wants::State
+            | Wants::System { .. }
+            | Wants::Pressed
+            | Wants::Entered => {}
         }
     }
 
@@ -1201,17 +1036,10 @@ impl Actor {
         self.tell(json!({"heard": "trouble", "text": words}));
     }
 
-    fn with_block(
-        &self,
-        link: &Link,
-        thread: ThreadId,
-        at: BlockRef,
-        then: fn(&Block, Vec<u8>) -> Value,
-    ) {
-        let Some(block) = self.page.block(at).cloned() else {
+    fn with_block(&self, at: BlockRef, then: fn(&Block, Vec<u8>) -> Value) {
+        let Some((block, asked)) = self.page.bytes(at) else {
             return;
         };
-        let asked = blocks::bytes(block.clone(), &self.copies, link, thread);
         let ear = self.ear.clone();
         self.runtime.spawn(async move {
             let said = match asked.await {
@@ -1222,14 +1050,17 @@ impl Actor {
         });
     }
 
-    fn changed_unsent(&mut self, changed: Changed) {
-        if changed != Changed::Stays {
-            self.page.close();
-        }
+    fn unsent_changed(&mut self, changed: Changed) {
         match changed {
             Changed::Stays => {}
-            Changed::NeverStarted(project) => self.start_over(project),
-            Changed::GoesBack(unsent) => self.takes_back(*unsent),
+            Changed::NeverStarted(project) => {
+                self.page.close();
+                self.start_over(project);
+            }
+            Changed::GoesBack(unsent) => {
+                self.page.close();
+                self.takes_back(*unsent);
+            }
         }
         self.flush();
     }
@@ -1258,18 +1089,13 @@ impl Actor {
         self.board.went_back(unsent.id);
     }
 
-    fn send_what_waits(&mut self) {
-        self.board.send_what_waits();
-        self.flush();
-    }
-
-    fn send_from(&mut self, key: &str, message: MessageId) {
+    fn sent_from(&mut self, key: &str, message: MessageId) {
         self.drafts.type_in(key.to_owned(), String::new());
         if self.board.outbox().is_kept(message) {
             self.keep_drafts();
         }
         self.tell_draft(key, "");
-        self.send_what_waits();
+        self.flush();
     }
 
     fn say(&mut self, id: Option<u64>, thread: ThreadId, text: String, attached: &[File]) {
@@ -1282,33 +1108,19 @@ impl Actor {
             let why = "This thread hasn't started yet. Give it a second";
             return self.reply(id, Err(why.into()));
         }
-        if attached.is_empty() && self.page.has_question(thread) {
-            if self.answering.get(&thread).is_some_and(|it| it.on_its_way) {
-                return self.reply(id, Ok(json!({"answered": true})));
-            }
-            if !self.page.is_shown() {
-                return self.reply(
-                    id,
-                    Err("This thread is still loading. Try again in a moment".into()),
-                );
-            }
-            let answering = Answering {
-                typed: text.clone(),
-                question: None,
-                on_its_way: false,
-            };
-            self.answering.insert(thread, answering);
-            self.page.reply(&text);
-            return self.reply(id, Ok(json!({"answered": true})));
+        let asks = listed.is_some_and(|listed| listed.summary.question.is_some());
+        if attached.is_empty() && asks {
+            let replied = self.page.reply(&self.board, &text);
+            return self.reply(id, replied.map(|()| json!({"answered": true})));
         }
         let content = match content(attached, &text) {
             Ok(content) => content,
             Err(why) => return self.reply(id, Err(why)),
         };
-        let Some(message) = self.board.write(thread, content) else {
+        let Some(message) = self.page.write(&mut self.board, thread, content) else {
             return self.reply(id, Err("That thread isn't there any more".into()));
         };
-        self.send_from(&thread.to_string(), message);
+        self.sent_from(&thread.to_string(), message);
         self.reply(id, Ok(json!({"answered": false})));
     }
 
@@ -1346,8 +1158,8 @@ impl Actor {
         };
         let thread = start.id;
         self.starting = Starting::default();
-        if let Some(message) = self.board.start(start, worker) {
-            self.send_from(drafts::NEW, message);
+        if let Some(message) = self.page.start(&mut self.board, start, worker) {
+            self.sent_from(drafts::NEW, message);
         }
         self.reply(id, Ok(json!(thread)));
     }
@@ -1403,9 +1215,10 @@ impl Actor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::{api::ThreadNews, tls::GatewayCertificate};
-    use meh_proto::event::Event;
+    use meh_link::tls::GatewayCertificate;
+    use meh_proto::id::QuestionId;
     use meh_telemetry::Uuid;
+    use rand::RngExt as _;
     use std::sync::mpsc::{Receiver, channel};
 
     struct Trial {
@@ -1520,9 +1333,10 @@ mod tests {
 
     struct Bench {
         actor: Actor,
-        done: UnboundedReceiver<Done>,
         happened: UnboundedReceiver<Happened>,
+        _came: UnboundedReceiver<Came>,
         heard: Receiver<String>,
+        token: String,
         home: PathBuf,
         _runtime: tokio::runtime::Runtime,
     }
@@ -1543,7 +1357,7 @@ mod tests {
         let (ear, heard) = channel();
         let ear = std::sync::Mutex::new(ear);
         let ear: Ear = Arc::new(move |said| drop(ear.lock().map(|ear| ear.send(said))));
-        let (done, finished) = unbounded_channel();
+        let (done, _) = unbounded_channel();
         let certificate = GatewayCertificate::generate()
             .expect("a certificate")
             .fingerprint();
@@ -1561,6 +1375,7 @@ mod tests {
         board.hears(News::All {
             index: Box::default(),
         });
+        let (page, came) = page(ear.clone(), copies.clone());
         let actor = Actor {
             fence: Arc::new(Mutex::new(Fence::raise())),
             drafts: Drafts::default(),
@@ -1571,10 +1386,11 @@ mod tests {
             starting: Starting::default(),
             standing: Standing::Online,
             news: None,
-            page: Page::new(ear, "token".into(), copies.clone()),
+            page,
+            waiting: None,
             copies,
             done,
-            answering: BTreeMap::new(),
+            outside: BTreeMap::new(),
             dirty: false,
             in_front: false,
             covered: false,
@@ -1582,9 +1398,10 @@ mod tests {
         };
         Bench {
             actor,
-            done: finished,
             happened,
+            _came: came,
             heard,
+            token: String::new(),
             home,
             _runtime: runtime,
         }
@@ -1613,39 +1430,40 @@ mod tests {
             thread
         }
 
-        fn page_of(&self, thread: ThreadId, events: Vec<Event>) -> TurnPage {
-            TurnPage {
-                summary: self.actor.board.index.threads[&thread].summary.clone(),
-                turns: vec![Turn {
-                    first: 1,
-                    last: 1,
-                    events,
-                }],
-                before: None,
-            }
+        fn show(&mut self, thread: ThreadId) {
+            self.show_with(thread, &json!([]));
         }
 
-        fn show(&mut self, thread: ThreadId) {
-            let link = self.actor.board.link.clone().expect("a link");
-            self.actor.page.open(&link, thread, None);
-            self.actor.page.set_up("dark", json!({}));
-            self.actor.page.heard(json!({"call": "ready"}));
-            let page = Box::new(self.page_of(thread, vec![]));
-            self.actor.page.news(ThreadNews::Turns { page });
-            self.actor.page.news(ThreadNews::CaughtUp);
+        fn show_with(&mut self, thread: ThreadId, content: &Value) {
+            let summary = self.actor.board.index.threads[&thread].summary.clone();
+            let event = serde_json::from_value(json!({
+                "seq": 1, "at_ms": 1, "kind": "user_message", "id": MessageId::made_at(3),
+                "content": content, "device": self.actor.own(),
+            }));
+            let mut copy = meh_client::copies::Copy::starting(summary);
+            copy.events.push(event.expect("an event"));
+            self.actor.copies.keep(thread, &copy);
+            self.actor.page.open(&self.actor.board, thread, None);
+            self.is_ready();
             self.heard();
+        }
+
+        fn is_ready(&mut self) {
+            self.actor.page.set_up("dark", 1., json!({}));
+            self.heard();
+            let ready = json!({"ask": "page_said", "said": {"call": "ready"}});
+            self.ask(ready);
+            let start = self.last_call("meh.start(");
+            let setup = start.trim_start_matches("meh.start(");
+            let setup: Value = serde_json::from_str(setup.trim_end_matches(')')).expect("JSON");
+            self.token = setup["token"].as_str().expect("a token").into();
         }
 
         fn ask(&mut self, ask: Value) {
             let mut ask = ask;
             ask["id"] = json!(1);
             self.actor.ask(serde_json::from_value(ask).expect("an ask"));
-        }
-
-        fn finishes(&mut self) {
-            let finishes = meh_testing::soon(self.done.recv());
-            let finished = self._runtime.block_on(finishes).expect("it runs");
-            self.actor.finished(finished);
+            self.actor.settle();
         }
 
         fn heard(&self) -> Vec<Value> {
@@ -1713,44 +1531,6 @@ mod tests {
     }
 
     #[test]
-    fn a_long_thread_opens_at_its_end_and_the_rest_comes_after() {
-        let mut bench = bench();
-        let thread = bench.thread(None);
-        let note = |seq: u64| -> Event {
-            serde_json::from_value(
-                json!({"seq": seq, "at_ms": seq, "kind": "note", "text": format!("Note {seq}")}),
-            )
-            .expect("an event")
-        };
-        let page = |bench: &Bench, seqs: std::ops::RangeInclusive<u64>, before| TurnPage {
-            before,
-            ..bench.page_of(thread, seqs.map(note).collect())
-        };
-        bench.show(thread);
-        let newest = Box::new(page(&bench, 8..=9, Some(8)));
-        let news = ThreadNews::Turns { page: newest };
-        bench.actor.page.news(news);
-        bench.actor.page.news(ThreadNews::CaughtUp);
-        let calls = |bench: &Bench, what: &str| -> Vec<String> {
-            let heard = bench.heard().into_iter();
-            let js = heard.filter_map(|said| said["js"].as_str().map(str::to_owned));
-            js.filter(|js| js.starts_with(what)).collect()
-        };
-        assert!(calls(&bench, "meh.load(")[0].contains("Note 9"));
-
-        assert_eq!(bench.actor.page.wants_older(), Some((thread, 8)));
-        assert_eq!(bench.actor.page.wants_older(), None, "it asks once");
-        let older = Box::new(page(&bench, 1..=7, None));
-        bench.actor.finished(Done::Older(thread, older));
-        let came = calls(&bench, "meh.older(");
-        assert!(came[0].contains("Note 1") && !came[0].contains("Note 8"));
-        assert_eq!(bench.actor.page.wants_older(), None, "that was all");
-
-        bench.actor.finished(Done::Turn(thread, 3, None));
-        assert_eq!(calls(&bench, "meh.turn("), ["meh.turn(3,null)"]);
-    }
-
-    #[test]
     fn what_you_send_is_on_the_page_at_once_and_waits_without_an_answer() {
         let mut bench = bench();
         let thread = bench.thread(None);
@@ -1782,11 +1562,11 @@ mod tests {
         assert_eq!(title, "Fix it");
 
         let thread: ThreadId = serde_json::from_value(thread).expect("a thread");
-        bench.actor.page.heard(json!({"call": "ready"}));
+        bench.is_ready();
         bench.ask(json!({"ask": "open", "thread": thread}));
-        bench.actor.flush();
-        let sending = bench.last_call("meh.sending(");
-        assert!(sending.contains(r#""starts":true"#), "{sending}");
+        bench.flush();
+        let load = bench.last_call("meh.load(");
+        assert!(load.contains(r#""starts":true"#), "{load}");
         let message = bench.actor.board.unsent(thread)[0].id;
         bench.happens();
         says(
@@ -1840,7 +1620,7 @@ mod tests {
         let heard = bench.heard();
         let thread = heard.last().expect("a reply")["ok"].clone();
         let thread: ThreadId = serde_json::from_value(thread).expect("a thread");
-        bench.actor.page.heard(json!({"call": "ready"}));
+        bench.is_ready();
         bench.ask(json!({"ask": "open", "thread": thread}));
         bench.actor.flush();
         let message = bench.actor.board.unsent(thread)[0].id;
@@ -1883,20 +1663,20 @@ mod tests {
         let heard = bench.heard();
         let thread = heard.last().expect("a reply")["ok"].clone();
         bench.ask(json!({"ask": "open", "thread": thread}));
-        bench.actor.flush();
+        bench.flush();
         bench.heard();
         let index = &mut bench.actor.board.index;
         index.beneath(|index| {
             index.state.projects.remove(&project);
             index.threads.clear();
         });
-        bench.actor.flush();
+        bench.flush();
         let gone = json!({"heard": "waiting", "thread": thread, "waiting": "gone"});
         assert_eq!(
             bench.heard().iter().filter(|said| **said == gone).count(),
             1
         );
-        bench.actor.flush();
+        bench.flush();
         assert!(!bench.heard().contains(&gone), "it's said once");
     }
 
@@ -1908,7 +1688,7 @@ mod tests {
         bench.say(thread, "One");
         bench.happens();
         assert!(bench.actor.dirty, "it was tried");
-        bench.actor.flush();
+        bench.flush();
         bench.happens();
         assert!(!bench.actor.dirty);
     }
@@ -1942,36 +1722,36 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_stays_in_the_composer_until_the_gateway_has_it() {
+    fn an_answer_is_kept_until_the_gateway_has_it() {
         let mut bench = bench();
         let question = QuestionId::made_at(1);
         let thread = bench.thread(Some(question));
         let key = thread.to_string();
         bench.show(thread);
-        let said = json!({"ask": "page_said", "said": {
-            "token": "token", "call": "answer", "thread": thread, "question": question, "text": "Yes"
-        }});
+        let on_disk = |bench: &Bench| {
+            let kept = Drafts::load(&drafts::file(&bench.home));
+            kept.typed.get(&key).cloned()
+        };
         bench.say(thread, "Yes");
-        assert_eq!(bench.typed(&key), Some("Yes"));
-        bench.ask(said.clone());
-        bench.heard();
-        bench.ask(json!({"ask": "say", "thread": thread, "text": "Yes"}));
-        let replied = |said: &Value| said["js"].as_str().is_some_and(|js| js.contains("reply"));
-        assert!(!bench.heard().iter().any(replied), "a second tap waits");
-        bench.finishes();
-        assert_eq!(bench.typed(&key), Some("Yes"));
+        let replies = |said: &Value| said["js"].as_str().is_some_and(|js| js.contains("reply"));
+        assert!(bench.heard().iter().any(replies));
+        assert_eq!(bench.typed(&key), Some("Yes"), "the page hasn't taken it");
+        let answers = json!({"call": "answer", "question": question, "text": "Yes"});
+        says(&mut bench, thread, answers.clone());
+        assert_eq!(bench.typed(&key), None);
+        assert_eq!(on_disk(&bench).as_deref(), Some("Yes"));
+        bench.say(thread, "And this");
+        assert!(!bench.heard().iter().any(replies), "one at a time");
+        assert_eq!(bench.typed(&key), Some("And this"));
+        bench.happens();
+        assert_eq!(bench.typed(&key), Some("Yes\n\nAnd this"));
         assert!(bench.trouble().contains("may have arrived"));
 
+        bench.ask(json!({"ask": "draft", "key": key, "text": ""}));
         bench.say(thread, "Yes");
-        assert!(bench.heard().iter().any(replied));
-        let answer = Answer {
-            asked: None,
-            thread,
-            text: "Yes".into(),
-            from_outside: false,
-        };
-        bench.actor.finished(Done::Answered(answer, Ok(())));
-        assert_eq!(bench.typed(&key), None);
+        says(&mut bench, thread, answers);
+        bench.actor.answered(thread, None);
+        assert_eq!((bench.typed(&key), on_disk(&bench)), (None, None));
         assert!(bench.heard().iter().any(|said| said["heard"] == "answered"));
     }
 
@@ -1985,7 +1765,7 @@ mod tests {
                 let listed = index.threads.get_mut(&thread);
                 listed.expect("it's there").summary.unread = Some(seq);
             });
-            bench.actor.flush();
+            bench.flush();
             !bench.is_unread(thread)
         };
         assert!(!is_read(&mut bench, 1), "the app isn't in front");
@@ -2046,20 +1826,13 @@ mod tests {
 
     fn showing(bench: &mut Bench, content: &Value) -> ThreadId {
         let thread = bench.thread(None);
-        bench.show(thread);
-        let event = serde_json::from_value(json!({
-            "seq": 1, "at_ms": 1, "kind": "user_message", "id": MessageId::made_at(3),
-            "content": content, "device": bench.actor.own(),
-        }));
-        let page = Box::new(bench.page_of(thread, vec![event.expect("an event")]));
-        bench.actor.page.news(ThreadNews::Turns { page });
-        bench.heard();
+        bench.show_with(thread, content);
         thread
     }
 
     fn says(bench: &mut Bench, thread: ThreadId, said: Value) {
         let mut said = said;
-        (said["token"], said["thread"]) = (json!("token"), json!(thread));
+        (said["token"], said["thread"]) = (json!(bench.token), json!(thread));
         bench.ask(json!({"ask": "page_said", "said": said}));
     }
 
@@ -2112,6 +1885,12 @@ mod tests {
             let happens = meh_testing::soon(self.happened.recv());
             let happened = self._runtime.block_on(happens).expect("it runs");
             self.actor.happened(happened);
+            self.actor.settle();
+        }
+
+        fn flush(&mut self) {
+            self.actor.flush();
+            self.actor.settle();
         }
 
         fn is_unread(&self, thread: ThreadId) -> bool {
@@ -2164,21 +1943,10 @@ mod tests {
 
     #[test]
     fn a_thread_whose_device_is_off_says_so_or_shows_what_it_has() {
-        let mut bench = bench();
-        let thread = bench.thread(None);
-        let waits = |bench: &Bench| {
-            let heard = bench.heard();
-            let mut waiting = heard.iter().filter(|said| said["heard"] == "waiting");
-            waiting.next_back().expect("it says")["waiting"].clone()
-        };
-        bench.ask(json!({"ask": "open", "thread": thread}));
-        bench.actor.page.news(ThreadNews::Offline);
-        assert_eq!(waits(&bench), "offline", "there's nothing to show");
-        bench.show(thread);
-        bench.actor.page.news(ThreadNews::Offline);
-        assert_eq!(waits(&bench), "away", "what was read stays");
-        bench.actor.page.news(ThreadNews::CaughtUp);
-        assert_eq!(waits(&bench), "no");
+        assert_eq!(waits(Waiting::Offline, false), "offline");
+        assert_eq!(waits(Waiting::Offline, true), "away", "what was read stays");
+        assert_eq!(waits(Waiting::Loading, false), "loading");
+        assert_eq!(waits(Waiting::Loading, true), "no");
     }
 
     #[test]
@@ -2196,8 +1964,12 @@ mod tests {
     fn an_answer_from_a_notification_that_failed_is_in_the_composer() {
         let mut bench = bench();
         let thread = bench.thread(Some(QuestionId::made_at(1)));
+        let key = thread.to_string();
         bench.ask(json!({"ask": "answer", "thread": thread, "text": "Yes"}));
-        bench.finishes();
-        assert_eq!(bench.typed(&thread.to_string()), Some("Yes"));
+        assert_eq!(bench.typed(&key), None);
+        bench.ask(json!({"ask": "answer", "thread": thread, "text": "No"}));
+        assert_eq!(bench.typed(&key), Some("No"), "one at a time");
+        bench.happens();
+        assert_eq!(bench.typed(&key), Some("Yes\n\nNo"));
     }
 }

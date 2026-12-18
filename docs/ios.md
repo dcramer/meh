@@ -15,7 +15,7 @@ It's a SwiftUI app in `ios/`, with one target for iPhone and one for Mac Catalys
 | **The conversation** | | [`web/conversation`](../web/conversation), in a `WKWebView` |
 | **Colours, type, words** | | [`DESIGN.md`](../DESIGN.md) and [`look.rs`](../crates/meh-app/src/look.rs) |
 | **What it says to the gateway** | | [`api.rs`](../crates/meh-link/src/api.rs) and [`api/`](../crates/meh-link/src/api), and their `#[serde(default)]` rule |
-| **Pairing, the link, the sidebar's order, drafts, what a reply means** | | [`meh-phone`](../crates/meh-phone), over `meh-client` |
+| **Pairing, the link, the sidebar's order, the open conversation, drafts** | | [`meh-phone`](../crates/meh-phone), over `meh-client` |
 
 SwiftUI only draws. Everything else is the desktop's own Rust, in `crates/meh-phone`, built as a static
 library. Swift talks to it in JSON through C functions: `meh_phone_start` hands it a folder and a
@@ -80,8 +80,7 @@ The first design was made as screenshots in December 2026. These are its decisio
   them. One wider than the screen scrolls sideways inside its frame. There's no panel, so there's no Open.
 - **What the page asks for is one Rust type,** `Said` in [`said.rs`](../crates/meh-client/src/said.rs), and both apps match
   all of it, so a new one doesn't compile until the phone has an answer too. Swift only opens links, fills the clipboard
-  and offers a file to save. What needs the desktop's panel or settings, such as Open changes or Sign in, says that
-  it's done on your computer.
+  and offers a file to save.
 - **A thread counts as read once you can see it:** the sidebar isn't over it and the app is in front. The app
   opens with the sidebar out, so a thread behind it stays unread.
 - **A long thread opens at its end,** as on the desktop: its newest 30 turns first, then the older ones, and a
@@ -99,8 +98,9 @@ The first design was made as screenshots in December 2026. These are its decisio
 - **What an older app left waiting is taken over once.** It had an outbox of its own in `drafts.json`. `Drafts::hand_over`
   moves it, with the same IDs, before anything is sent. The words that app had put back in the message box become a
   message that wasn't sent.
-- **An answer is never sent later.** It stays in the composer until the gateway has taken it. A question can have
-  changed by then, so it goes again only when someone sends it again.
+- **An answer is never sent later.** It leaves the composer at once. If the gateway didn't take it, or the app was closed
+  before it said so, it's back there, above what was typed since. A question can have changed by then, so it goes again
+  only when someone sends it again.
 - **No tab bar, no sideways swipe between threads, no pull to refresh.** The sidebar is the only top
   level. Since iOS 26, Back works from anywhere on the screen, and the conversation scrolls code sideways.
 - **Sentence case everywhere,** notification actions too, though Apple asks for title case there.
@@ -129,6 +129,19 @@ whatever rate they come in, so a headset that takes over halfway changes nothing
 - **To try it without a microphone,** start a debug build with `-MehHears <recording.wav>`. It hears that each time you talk.
   With `MEH_SPEECH_MODELS=http://127.0.0.1:<port>` in its environment, the model comes from there instead of Hugging Face.
   `simctl` passes on what's called `SIMCTL_CHILD_MEH_SPEECH_MODELS`.
+
+## Where it differs from the desktop
+
+Both apps have the same `Conversation` and `Board` from `meh-client`, as [architecture.md](architecture.md#clients) says.
+Only these differ, on purpose:
+
+| | Desktop | iPhone |
+| --- | --- | --- |
+| **An answer while the gateway or the worker can't be reached** | It's refused, and says why | It's tried, and comes back if it failed. The app has often only just been opened, and connects while you type |
+| **Open changes, a file or a large block** | In the panel | Says that it's on your computer |
+| **Sign in, Update now and Change limit** | Goes there | Says that it's on your computer |
+| **Keys and where you were in a thread** | Yes | No. A thread opens at its end |
+| **Traces** | Yes | [None](telemetry.md#the-iphone-app) |
 
 ## Pages in the conversation aren't trusted
 

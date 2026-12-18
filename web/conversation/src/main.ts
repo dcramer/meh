@@ -490,6 +490,11 @@ const page: Page = {
     dropWhatLanded();
     draw();
   },
+  summary(next) {
+    if (!summary) return;
+    summary = next;
+    draw();
+  },
   sending(messages) {
     if (!thread) return;
     sending = messages.filter((message) => turns.isStillSending(message));

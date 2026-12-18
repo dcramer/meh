@@ -185,7 +185,7 @@ drawn first and caught up after.
 
 Anything that takes over 500 ms, or 2 seconds for `open app`, also logs `slow to show`, with `meh.took_ms`. To see those:
 `./dev trace --log slow to show`. A new screen gets this from `Opening` in
-[`opening.rs`](../crates/meh-app/src/opening.rs). Start what it needs inside `within`, because Sentry's layer
+[`opening.rs`](../crates/meh-client/src/opening.rs). Start what it needs inside `within`, because Sentry's layer
 nests a span in the one that's active and ignores any other parent.
 
 Programs that meh runs, such as git, are `process` spans. git also answers with its exit code, such as 1 for "no",

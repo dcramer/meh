@@ -7,13 +7,13 @@ use crate::{
     edge::Held,
     escape::Escape,
     hub::{Hub, HubEvent, Status, hub},
+    launching::Launching,
     leaving, logos,
     look::{SLAB, look},
     motion::{News, pace},
     names,
-    opening::Launching,
     over::{Answer, Kind, Over, Wait, then},
-    page::{self, HeldThread, PageEvent, Subthreads, ThreadsPr, Waiting},
+    page::{self, PageEvent},
     panel::{Agreed, Loaded, Region, Side},
     peek::Peek,
     places::Places,
@@ -30,21 +30,22 @@ use gpui_kit::*;
 use meh_client::{
     blocks::{self, Clip},
     board::Problem,
-    compose, frames, holds,
+    compose,
+    conversation::{Waiting, Wants},
+    frames,
     link::{Asked, Link},
     notes,
     pleasantries::{Moment, say},
-    said::{self, BlockRef, Said},
+    said::{self, BlockRef},
     sidebar::{self, Page, Showing, State},
-    skills, subthreads,
+    skills,
     tabs::local_port,
 };
 use meh_desktop::prefs::{self, Look};
-use meh_link::api::{Index, ThreadCommand, UsageReport, for_thread};
+use meh_link::api::{Index, ThreadCommand, UsageReport};
 use meh_proto::{
     content::Block,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
-    pr::PrId,
     profile::Model,
 };
 use serde_json::json;
@@ -110,8 +111,9 @@ pub const GAP: f32 = 8.;
 
 pub struct Shell {
     pub hub: Entity<Hub>,
-    pub page: Option<Entity<page::Page>>,
+    pub page: Entity<page::Page>,
     page_failed: Option<String>,
+    pub answering: BTreeMap<ThreadId, String>,
     pub holes: Holes,
     pub spots: Spots,
     pub room: Rc<Cell<Pixels>>,
@@ -261,14 +263,7 @@ impl Shell {
                 |shell, _, event: &HubEvent, window, cx| match event {
                     HubEvent::Problem(problem) => {
                         if shell.is_the_last_used(window, cx) {
-                            let Problem { what, why, again } = problem;
-                            let again = again.clone().map(|change| {
-                                then(move |shell, _, cx| {
-                                    let hub = shell.hub.clone();
-                                    hub.update(cx, |hub, cx| hub.try_again(change.clone(), cx));
-                                })
-                            });
-                            shell.failed_for_now(what.clone(), why, again, cx);
+                            shell.show_problem(problem, cx);
                         }
                     }
                     HubEvent::Moved(name) => {
@@ -281,6 +276,9 @@ impl Shell {
                         if shell.is_the_last_used(window, cx) {
                             shell.say_it_wasnt_sent(*thread, problem, cx);
                         }
+                    }
+                    HubEvent::NotAnswered(thread, problem) => {
+                        shell.answer_failed(*thread, problem, window, cx);
                     }
                     HubEvent::Open(at) => {
                         window.activate_window();
@@ -321,24 +319,22 @@ impl Shell {
             }));
         }
         window.on_window_should_close(cx, |_, cx| leaving::may_close(cx));
-        let page = page::Page::new(hub.read(cx).copies.clone(), window, cx);
+        let page = page::Page::new(hub.clone(), hub.read(cx).copies.clone(), window, cx);
         watching.push(cx.observe_in(&page, window, |shell, _, window, cx| {
             shell.things_changed(window, cx);
             cx.notify();
         }));
-        watching.push(cx.subscribe_in(
-            &page,
-            window,
-            |shell, page, event, window, cx| match event {
-                PageEvent::Said(thread, said) => {
-                    shell.page_said(page, *thread, said, window, cx);
+        watching.push(
+            cx.subscribe_in(&page, window, |shell, _, event, window, cx| match event {
+                PageEvent::Wants(thread, wants) => {
+                    shell.page_wants(*thread, wants, window, cx);
                 }
                 PageEvent::Failed(why) => {
-                    (shell.page, shell.page_failed) = (None, Some(why.clone()));
+                    shell.page_failed = Some(why.clone());
                     cx.notify();
                 }
-            },
-        ));
+            }),
+        );
         let paired = hub.read(cx).link.is_some();
         let last = hub.read(cx).prefs.thread.map(At::Thread);
         let ticking = cx.spawn(async |shell, cx| {
@@ -355,8 +351,9 @@ impl Shell {
         let models = hub.read(cx).prefs.models.clone();
         let mut shell = Self {
             hub,
-            page: Some(page),
+            page,
             page_failed: None,
+            answering: BTreeMap::new(),
             holes: Holes::default(),
             spots: Spots::default(),
             room: Rc::default(),
@@ -465,7 +462,7 @@ impl Shell {
         }
     }
 
-    fn is_the_last_used(&self, window: &Window, cx: &App) -> bool {
+    pub fn is_the_last_used(&self, window: &Window, cx: &App) -> bool {
         let last = self.hub.read(cx).last_used;
         let open: Vec<_> = cx
             .windows()
@@ -549,7 +546,6 @@ impl Shell {
 
     fn hub_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.follow_launch(cx);
-        self.see_if_it_started(window, cx);
         let hub = self.hub.read(cx);
         let there = &hub.index.state.connectors;
         self.fields.connectors.hear_of(there);
@@ -590,6 +586,7 @@ impl Shell {
         self.show_leaving(window, cx);
         self.complete_start(window, cx);
         self.tell_page_names(cx);
+        self.see_if_it_started(window, cx);
         self.side_changed(window, cx);
         cx.notify();
     }
@@ -666,51 +663,13 @@ impl Shell {
             .worker(cx)
             .filter(|worker| !hub.is_here(*worker))
             .map(|worker| hub.device_name(worker));
-        for page in self.page.iter().chain(self.side.blocks()) {
+        for page in std::iter::once(&self.page).chain(self.side.blocks()) {
             page.update(cx, |page, _| {
                 page.set_up(theme, pace, names.clone());
                 page.set_elsewhere(elsewhere.clone());
             });
         }
-        if let Some(page) = &self.page {
-            let pr = self.threads_pr(cx);
-            let subthreads = self.subthreads(cx);
-            let held = self.held_thread(cx);
-            page.update(cx, |page, _| {
-                page.set_pr(pr);
-                page.set_subthreads(subthreads);
-                page.set_held(held);
-            });
-        }
-        self.tell_unsent(cx);
-    }
-
-    fn threads_pr(&self, cx: &App) -> Option<ThreadsPr> {
-        let At::Thread(thread) = self.at else {
-            return None;
-        };
-        let index = &self.hub.read(cx).index;
-        let pr = index.threads.get(&thread)?.summary.pr.as_ref();
-        let id = pr.and_then(|pr| PrId::of_url(&pr.url));
-        let card = id.and_then(|id| index.prs.get(&id).cloned());
-        Some(ThreadsPr { thread, card })
-    }
-
-    fn held_thread(&self, cx: &App) -> Option<HeldThread> {
-        let At::Thread(thread) = self.at else {
-            return None;
-        };
-        let hub = self.hub.read(cx);
-        let held = holds::of(&hub.index, thread, |id| hub.updates.is_asked(id));
-        Some(HeldThread { thread, held })
-    }
-
-    fn subthreads(&self, cx: &App) -> Option<Subthreads> {
-        let At::Thread(of) = self.at else {
-            return None;
-        };
-        let now = subthreads::of(&self.hub.read(cx).index, of);
-        Some(Subthreads { of, now })
+        self.page.update(cx, |page, cx| page.shows(cx));
     }
 
     pub fn go(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
@@ -782,9 +741,7 @@ impl Shell {
         self.at = At::Nothing;
         (self.back, self.forward) = (vec![], vec![]);
         (self.wanted, self.shows_trouble) = (None, false);
-        if let Some(page) = &self.page {
-            page.update(cx, |page, _| page.close());
-        }
+        self.page.update(cx, |page, _| page.close());
     }
 
     pub fn is_covered(&self) -> bool {
@@ -794,13 +751,10 @@ impl Shell {
     pub fn reopen(&mut self, cx: &mut Context<Self>) {
         let At::Thread(thread) = self.at else { return };
         let place = self.hub.read(cx).prefs.places.get(&thread).cloned();
-        if let (Some(page), Some(link)) = (&self.page, self.link(cx)) {
-            let starting = self.starting(thread, cx);
-            page.update(cx, |page, cx| {
-                page.close();
-                page.open(&link, thread, starting, place, cx);
-            });
-        }
+        self.page.update(cx, |page, cx| {
+            page.close();
+            page.open(thread, place, cx);
+        });
         self.side_lost();
     }
 
@@ -834,22 +788,10 @@ impl Shell {
             At::Thread(thread) => self.hub.read(cx).prefs.places.get(&thread).cloned(),
             _ => None,
         };
-        self.tell_unsent(cx);
-        if let (Some(page), Some(link)) = (&self.page, self.link(cx)) {
-            let starting = at.thread().and_then(|thread| self.starting(thread, cx));
-            let pr = self.threads_pr(cx);
-            let subthreads = self.subthreads(cx);
-            let held = self.held_thread(cx);
-            page.update(cx, |page, cx| match at {
-                At::Thread(thread) => {
-                    page.set_pr(pr);
-                    page.set_subthreads(subthreads);
-                    page.set_held(held);
-                    page.open(&link, thread, starting, place, cx);
-                }
-                _ => page.close(),
-            });
-        }
+        self.page.update(cx, |page, cx| match at {
+            At::Thread(thread) => page.open(thread, place, cx),
+            _ => page.close(),
+        });
         self.fill_composer(window, cx);
         self.fields = std::mem::take(&mut self.fields).start_over();
         self.arrive_at_settings(window, cx);
@@ -913,9 +855,7 @@ impl Shell {
     }
 
     pub fn let_go_of_page(&self, cx: &App) {
-        if let Some(page) = &self.page {
-            page.read(cx).web().let_go();
-        }
+        self.page.read(cx).web().let_go();
         self.side.let_go(cx);
     }
 
@@ -957,75 +897,66 @@ impl Shell {
         }
     }
 
-    pub fn page_said(
+    pub fn show_problem(&mut self, problem: &Problem, cx: &mut Context<Self>) {
+        let Problem { what, why, again } = problem;
+        let again = again.clone().map(|change| {
+            then(move |shell, _, cx| {
+                let hub = shell.hub.clone();
+                hub.update(cx, |hub, cx| hub.try_again(change.clone(), cx));
+            })
+        });
+        self.failed_for_now(what.clone(), why, again, cx);
+    }
+
+    pub fn page_wants(
         &mut self,
-        page: &Entity<page::Page>,
         thread: ThreadId,
-        said: &Said,
+        wants: &Wants,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if matches!(
-            said,
-            Said::Pressed | Said::Entered | Said::Place { .. } | Said::Key { .. }
+            wants,
+            Wants::Pressed | Wants::Entered | Wants::Place(_) | Wants::Key { .. }
         ) {
             self.is_used(cx);
         }
-        if self.change_unsent(thread, said, window, cx) {
-            return;
-        }
-        match said {
-            Said::Answer { .. }
-            | Said::StartAnyway
-            | Said::DontResume
-            | Said::StopAndSend
-            | Said::EditMessage { .. }
-            | Said::RemoveMessage { .. }
-            | Said::MoveMessage { .. }
-            | Said::CancelWait { .. }
-            | Said::Suggestion { .. }
-            | Said::StopTask { .. } => {
-                let command = page.read(cx).command(said);
-                command
-                    .into_iter()
-                    .for_each(|command| self.tell(thread, command, cx));
+        match wants {
+            Wants::Unsent(changed) => self.unsent_changed(thread, changed, window, cx),
+            Wants::Answers { typed } => {
+                self.answering.remove(&thread);
+                self.answering
+                    .extend(typed.clone().map(|typed| (thread, typed)));
             }
-            Said::Resume | Said::AskToFix { .. } => {
-                let content = page.read(cx).message(said);
-                content
-                    .into_iter()
-                    .for_each(|content| self.say_to(thread, content, cx));
-            }
-            Said::SendNow { .. } | Said::TakeBack { .. } => {}
-            Said::State { .. } | Said::Queues { .. } => cx.notify(),
-            Said::OpenPanel { name, detail } => self.open_from_page(*name, detail, window, cx),
-            Said::OpenLink { url } => self.open_link(url, window, cx),
-            Said::SignIn => {
+            Wants::State | Wants::Queues(_) => cx.notify(),
+            Wants::Thread(thread) => self.go(At::Thread(*thread), window, cx),
+            Wants::Link(url) => self.open_link(url, window, cx),
+            Wants::Panel(name, detail) => self.open_from_page(*name, detail, window, cx),
+            Wants::SignIn => {
                 let threads = &self.hub.read(cx).index.threads;
                 if let Some(profile) = threads.get(&thread).map(|it| it.summary.profile) {
                     self.sign_in_to(profile, window, cx);
                 }
             }
-            Said::UpdateNow => {
+            Wants::UpdateNow => {
                 let threads = &self.hub.read(cx).index.threads;
                 if let Some(worker) = threads.get(&thread).map(|it| it.worker) {
                     self.update_devices(vec![worker], window, cx);
                 }
             }
-            Said::ChangeLimit => {
+            Wants::ChangeLimit => {
                 let threads = &self.hub.read(cx).index.threads;
                 if let Some(worker) = threads.get(&thread).map(|it| it.worker) {
                     self.go(At::Device(worker), window, cx);
                 }
             }
-            Said::Broke { kind, error, stack } => said::broke(kind, error, stack),
-            Said::Copy { text } => {
+            Wants::Copy(text) => {
                 #[expect(clippy::disallowed_methods, reason = "the page shows it was copied")]
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
             }
-            Said::CopyBlock { block } => self.with_block(*block, window, cx, Self::copy_block),
-            Said::SaveBlock { block } => self.with_block(*block, window, cx, Self::save_block),
-            Said::Place { place } => {
+            Wants::CopyBlock(block) => self.with_block(*block, window, cx, Self::copy_block),
+            Wants::SaveBlock(block) => self.with_block(*block, window, cx, Self::save_block),
+            Wants::Place(place) => {
                 let place = place.clone();
                 self.hub.update(cx, |hub, cx| {
                     hub.remember(cx, |prefs| match place {
@@ -1034,7 +965,7 @@ impl Shell {
                     });
                 });
             }
-            Said::Key {
+            Wants::Key {
                 key,
                 ctrl,
                 meta,
@@ -1054,18 +985,18 @@ impl Shell {
                     cx,
                 );
             }
-            Said::Released { key } => self.a_key_was_released(&key.to_lowercase(), cx),
-            Said::System { less_motion } => {
+            Wants::Released(key) => self.a_key_was_released(&key.to_lowercase(), cx),
+            Wants::System { less_motion } => {
                 let less = *less_motion;
                 self.hub.update(cx, |hub, cx| hub.set_less_motion(less, cx));
             }
-            Said::Pressed => {
+            Wants::Pressed => {
                 if self.over.is_some() {
                     self.over = None;
                     cx.notify();
                 }
             }
-            Said::Entered => window.defer(cx, |window, cx| {
+            Wants::Entered => window.defer(cx, |window, cx| {
                 let gone = MouseMoveEvent {
                     position: point(px(-1.), px(-1.)),
                     pressed_button: None,
@@ -1073,28 +1004,10 @@ impl Shell {
                 };
                 window.dispatch_event(PlatformInput::MouseMove(gone), cx);
             }),
-            Said::App {
-                id,
-                block,
-                method,
-                params,
-            } => {
-                let call = for_thread::App {
-                    seq: block.seq,
-                    index: block.index,
-                    method: method.clone(),
-                    params: params.clone(),
-                };
-                self.app_called(page.clone(), thread, *id, call, window, cx);
-            }
-            Said::Closable { .. } => {
+            Wants::Closable => {
                 self.escape.forget_to_ask();
                 cx.notify();
             }
-            Said::NeedEvents { .. }
-            | Said::NeedStep { .. }
-            | Said::NeedTurn { .. }
-            | Said::Drawn { .. } => {}
         }
     }
 
@@ -1149,16 +1062,11 @@ impl Shell {
         cx: &mut Context<Self>,
         then: fn(&mut Self, Block, Vec<u8>, &mut Window, &mut Context<Self>),
     ) {
-        let Some(page) = &self.page else { return };
-        let page = page.read(cx);
-        let (Some(block), Some(thread), Some(link)) =
-            (page.block(at), page.thread(), self.link(cx))
-        else {
+        let Some((block, asked)) = self.page.read(cx).bytes(at) else {
             return;
         };
-        let copies = self.hub.read(cx).copies.clone();
         self.ask(
-            blocks::bytes(block.clone(), &copies, &link, thread),
+            asked,
             "Couldn't get that",
             window,
             cx,
@@ -1214,26 +1122,6 @@ impl Shell {
             });
         })
         .detach();
-    }
-
-    fn app_called(
-        &mut self,
-        page: Entity<page::Page>,
-        thread: ThreadId,
-        id: u64,
-        call: for_thread::App,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(link) = self.link(cx) else { return };
-        self.ask_either(
-            link.app(thread, call),
-            window,
-            cx,
-            move |_, answer, _, cx| {
-                page.read(cx).app_reply(id, &answer);
-            },
-        );
     }
 
     pub fn trouble(&self, cx: &App) -> Option<String> {
@@ -1307,11 +1195,8 @@ impl Shell {
         let (project, title) = thread
             .and_then(|thread| meh_client::path(index, thread))
             .unwrap_or_default();
-        let state = self
-            .page
-            .as_ref()
-            .map(|page| page.read(cx).state().to_owned());
-        let state = state.filter(|_| thread.is_some()).unwrap_or_default();
+        let state = thread.map(|_| self.page.read(cx).state().to_owned());
+        let state = state.unwrap_or_default();
         let hub = self.hub.read(cx);
         let on = self
             .worker(cx)
@@ -1456,20 +1341,14 @@ impl Shell {
     }
 
     fn is_page_shown(&self, cx: &App) -> bool {
-        matches!(self.at, At::Thread(_))
-            && self
-                .page
-                .as_ref()
-                .is_some_and(|page| page.read(cx).is_shown())
+        matches!(self.at, At::Thread(_)) && self.page.read(cx).is_shown()
     }
 
     fn render_thread(&self, thread: ThreadId, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let hub = self.hub.read(cx);
-        let page = self.page.as_ref().map(|page| page.read(cx));
-        if let Some(page) = &page
-            && page.is_shown()
-        {
+        let page = self.page.read(cx);
+        if page.is_shown() {
             let region = self.region.clone();
             return canvas(
                 move |bounds, _, _| region.set(Some(bounds)),
@@ -1482,15 +1361,15 @@ impl Shell {
         let name = listed
             .map(|listed| hub.device_name(listed.worker))
             .unwrap_or_default();
-        let words = match (&self.page_failed, page.map(|page| page.waiting)) {
+        let words = match (&self.page_failed, page.waiting()) {
             (Some(why), _) => format!("The conversation can't be shown: {why}."),
-            (_, Some(Waiting::Offline)) => {
+            (_, Waiting::Offline) => {
                 format!(
                     "{name} is offline, and this conversation lives there. It'll open once {name} is back."
                 )
             }
-            (_, Some(Waiting::Gone)) => "This thread was deleted.".into(),
-            (_, Some(Waiting::Loading)) if matches!(hub.status, Status::Offline(_)) => {
+            (_, Waiting::Gone) => "This thread was deleted.".into(),
+            (_, Waiting::Loading) if matches!(hub.status, Status::Offline(_)) => {
                 let gateway = hub.gateway_name();
                 format!(
                     "This conversation isn't on this device yet. It'll open once {gateway} is back."
@@ -1498,7 +1377,7 @@ impl Shell {
             }
             _ => String::new(),
         };
-        let is_away = matches!(page.map(|page| page.waiting), Some(Waiting::Offline));
+        let is_away = page.waiting() == Waiting::Offline;
         let way_back = listed
             .filter(|_| is_away && self.page_failed.is_none())
             .map(|listed| self.way_back(listed.worker, cx));
@@ -1828,13 +1707,11 @@ impl Render for Shell {
                 window.defer(cx, move |window, cx| {
                     let holes = holes.0.borrow();
                     let (scale, zoom) = (window.scale_factor(), zoom::zoom(cx));
-                    if let Some(page) = page {
-                        page.update(cx, |page, _| {
-                            page.set_inset(under.get(), can_join);
-                        });
-                        let web = page.read(cx).web();
-                        web.place(region.get(), &holes, scale, zoom);
-                    }
+                    page.update(cx, |page, _| {
+                        page.set_inset(under.get().into(), can_join);
+                    });
+                    let web = page.read(cx).web();
+                    web.place(region.get(), &holes, scale, zoom);
                     for (web, bounds) in side {
                         web.place(bounds.get(), &holes, scale, zoom);
                     }

@@ -1,4 +1,4 @@
-use meh_client::outbox::Row;
+use crate::outbox::Row;
 use meh_link::api::ThreadNews;
 use meh_proto::{
     event::{EventKind, Live, SETUP_STEP, TurnEnd},
@@ -179,7 +179,6 @@ mod tests {
         id::DeviceId,
     };
     use meh_telemetry::testing::{Recorded, happenings, spans};
-    use std::prelude::v1::test;
 
     fn said(id: MessageId, queued: bool) -> EventKind {
         EventKind::UserMessage {

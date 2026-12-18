@@ -19,7 +19,7 @@ tracing.workspace = true
 rand.workspace = true
 regex = { workspace = true, features = ["unicode-bool", "unicode-gencat"] }
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 tokio.workspace = true
 
 [dev-dependencies]
@@ -30,5 +30,6 @@ meh-proto = { workspace = true, features = ["typescript"] }
 ts-rs.workspace = true
 futures-core.workspace = true
 mehd = { path = "../mehd" }
+meh-telemetry = { workspace = true, features = ["test"] }
 axum.workspace = true
 tokio-rustls.workspace = true

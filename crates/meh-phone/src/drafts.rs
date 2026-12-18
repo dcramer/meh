@@ -17,6 +17,8 @@ pub const NEW: &str = meh_client::compose::NEW;
 #[serde(default)]
 pub struct Drafts {
     pub typed: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub answering: BTreeMap<ThreadId, String>,
     #[serde(flatten)]
     before: BeforeTheOutbox,
 }
@@ -78,10 +80,13 @@ fn joined(messages: &[Outgoing]) -> String {
 
 impl Drafts {
     pub fn load(file: &Path) -> Self {
-        std::fs::read(file)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+        let kept = std::fs::read(file).ok();
+        let kept = kept.and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok());
+        let mut drafts = kept.unwrap_or_default();
+        for (thread, words) in std::mem::take(&mut drafts.answering) {
+            drafts.above(&thread.to_string(), words);
+        }
+        drafts
     }
 
     pub fn save(&self, file: &Path) -> io::Result<()> {
@@ -321,6 +326,19 @@ mod tests {
         assert_eq!(drafts.above(NEW, "First".into()), "First");
         assert_eq!(drafts.above(NEW, "Before".into()), "Before\n\nFirst");
         assert_eq!(drafts.above(NEW, " ".into()), "Before\n\nFirst");
+    }
+
+    #[test]
+    fn an_answer_nobody_heard_back_about_is_in_the_message_box_after_a_restart() {
+        let home = Home::new();
+        let thread = ThreadId::made_at(1);
+        let mut drafts = Drafts::default();
+        drafts.answering.insert(thread, "Yes".into());
+        drafts.typed.insert(thread.to_string(), "And this".into());
+        drafts.save(&home.file()).unwrap();
+        let drafts = Drafts::load(&home.file());
+        assert_eq!(drafts.typed[&thread.to_string()], "Yes\n\nAnd this");
+        assert!(drafts.answering.is_empty());
     }
 
     #[test]

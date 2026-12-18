@@ -1,10 +1,8 @@
 use crate::{
-    asking::Asking,
     chips::CHIP_PADDING,
     look::{SLAB, look},
     names::{self, Named as _},
     over::{Kind, then},
-    page::Page,
     peek,
     shell::{At, Shell},
     ui::{self, Ring as _, Weight, sentence, shortcut},
@@ -398,8 +396,11 @@ impl Shell {
         }
         let project = listed.project;
         if is_answer {
-            if let Some(page) = &self.page {
-                page.read(cx).reply(&text);
+            let replied = self.page.update(cx, |page, cx| {
+                page.with_board(cx, |conversation, board| conversation.reply(board, &text))
+            });
+            if let Err(why) = replied {
+                return self.cant(why, cx);
             }
             self.remember_project(project, cx);
             return self.clear_composer(window, cx);
@@ -436,18 +437,11 @@ impl Shell {
     }
 
     pub fn say_to(&self, thread: ThreadId, content: Vec<Block>, cx: &mut Context<Self>) {
-        let asking = self.hub.update(cx, |hub, cx| hub.say(thread, content, cx));
-        self.follow_asking(asking, cx);
-        self.tell_unsent(cx);
-        if let Some(page) = &self.page {
-            page.read(cx).latest();
-        }
-    }
-
-    fn follow_asking(&self, asking: Option<Asking>, cx: &mut Context<Self>) {
-        if let (Some(page), Some(asking)) = (&self.page, asking) {
-            page.update(cx, |page, _| page.asks(asking));
-        }
+        self.page.update(cx, |page, cx| {
+            page.with_board(cx, |conversation, board| {
+                conversation.write(board, thread, content);
+            });
+        });
     }
 
     pub fn keep_now(&self, cx: &mut Context<Self>) {
@@ -468,15 +462,14 @@ impl Shell {
         let At::Thread(thread) = self.at else {
             return None;
         };
-        let page = self.page.as_ref()?.read(cx);
+        let page = self.page.read(cx);
         let listed = self.hub.read(cx).index.threads.get(&thread)?;
         listed.summary.question.filter(|_| page.is_shown())
     }
 
     fn has_choice(&self, number: usize, cx: &App) -> bool {
         self.question(cx)
-            .zip(self.page.as_ref())
-            .is_some_and(|(question, page)| page.read(cx).choice(question, number).is_some())
+            .is_some_and(|question| self.page.read(cx).choice(question, number).is_some())
     }
 
     fn start_thread(
@@ -577,11 +570,12 @@ impl Shell {
             return;
         }
         let id = start.id;
-        let asking = self
-            .hub
-            .update(cx, |hub, cx| hub.start_thread(start, worker, cx));
+        self.page.update(cx, |page, cx| {
+            page.with_board(cx, |conversation, board| {
+                conversation.start(board, start, worker);
+            });
+        });
         self.go(At::Thread(id), window, cx);
-        self.follow_asking(asking, cx);
         self.keep_now(cx);
     }
 
@@ -747,8 +741,7 @@ impl Shell {
     }
 
     fn has_a_queue(&self, cx: &App) -> bool {
-        let page = self.page.as_ref().map(|page| page.read(cx));
-        matches!(self.at, At::Thread(_)) && page.is_some_and(Page::has_a_queue)
+        matches!(self.at, At::Thread(_)) && self.page.read(cx).has_a_queue()
     }
 
     fn render_stop(&self, thread: ThreadId, cx: &mut Context<Self>) -> AnyElement {
@@ -835,9 +828,7 @@ impl Shell {
         self.can_join = notice.is_none();
         let joined = self.can_join && (self.has_a_queue(cx) || self.question(cx).is_some());
         let number = self.number_typed(cx);
-        if let Some(page) = &self.page {
-            page.update(cx, |page, _| page.set_number(number));
-        }
+        self.page.update(cx, |page, _| page.set_number(number));
         let send_at = match left {
             Some((_, Room::Out { until_ms })) => Some(until_ms),
             _ => None,
