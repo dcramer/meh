@@ -4,6 +4,7 @@ mod offers;
 mod still;
 
 use crate::{
+    emblem::{self, emblem},
     groups::Grouped,
     look::look,
     over::{Answer, Line, Wait, then},
@@ -167,18 +168,25 @@ impl Shell {
         let cover = self.cover(&shown, window, cx);
         shown.yours.retain(|it| {
             let is_pointed_at = self.focus_of(Mine::Connector(it.id)).is_some();
-            is_pointed_at || search.finds(&it.name, &[Some(&it.address), it.group.as_deref()])
+            let about = [Some(&*it.address), Some(&it.leads_to), it.group.as_deref()];
+            is_pointed_at || search.finds(&it.name, &about)
         });
         shown.offers.retain(|it| {
-            let known = it.known.map(|known| known.about);
-            search.finds(&it.name, &[Some(&it.about), known, it.group.as_deref()])
+            let (says, host) = (it.says(), it.leads_to());
+            let about = [
+                Some(&*says),
+                Some(&host),
+                it.needs_first(),
+                it.group.as_deref(),
+            ];
+            search.finds(&it.name, &about)
         });
         let github = &shown.github;
         let has_github =
             github.is_yours && search.finds(popular::GITHUB.name, &[Some(&inside_github(github))]);
-        let github = has_github.then(|| self.github_row(github, cx));
+        let github = has_github.then(|| self.github_row(github, window, cx));
         let rows = shown.yours.into_iter();
-        let rows = rows.map(|it| self.render_connector_line(it, cx));
+        let rows = rows.map(|it| self.render_connector_line(it, window, cx));
         let rows: Vec<_> = github.into_iter().chain(rows).collect();
 
         let add = ui::button("add-connector", "Add your own", Weight::Plain, cx)
@@ -223,6 +231,10 @@ impl Shell {
                 shell.show_connector_menu(id, at, window, cx)
             }));
         let problems = self.fields.connectors.problems_of(&it);
+        let icon = match it.takes_a_token {
+            true => emblem::githubs(emblem::ON_ITS_OWN, cx),
+            false => emblem(None, emblem::ON_ITS_OWN, cx),
+        };
         let who = it
             .signed_in
             .map(|who| ui::quiet(format!("Signed in as {who}"), cx));
@@ -271,6 +283,7 @@ impl Shell {
         }
         vec![
             Head::new(it.name)
+                .lead(icon)
                 .below(self.at, &cx.weak_entity(), cx)
                 .about(about)
                 .action(more)
@@ -642,7 +655,9 @@ impl Shell {
 fn inside_github(github: &GitHub) -> String {
     let tools = github.tools.iter();
     let tools = tools.flat_map(|it| [&*it.name, &*it.address]);
-    let all = std::iter::once(github.about).chain(tools);
+    let all = [github.about, popular::GITHUB.site]
+        .into_iter()
+        .chain(tools);
     all.collect::<Vec<_>>().join(" ")
 }
 

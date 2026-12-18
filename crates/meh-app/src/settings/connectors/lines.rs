@@ -1,4 +1,5 @@
 use crate::{
+    emblem::{self, emblem},
     look::look,
     motion,
     rows::{Row, needs_you},
@@ -96,24 +97,30 @@ impl Shell {
     pub(super) fn render_connector_line(
         &self,
         it: Connector,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let id = it.id;
         let key = |what: &str| SharedString::from(format!("{what}-{id}"));
         let problem = self.fields.connectors.problems_of(&it).into_iter().next();
-        let row = Row::new(it.name.clone()).short();
-        let row = match self.standing(&it, cx) {
-            Some((mark, words)) => row.lead(mark).detail(words),
-            None => row.icon("plug", cx),
+        let icon = match it.takes_a_token {
+            true => emblem::githubs(emblem::IN_A_ROW, cx),
+            false => emblem(None, emblem::IN_A_ROW, cx),
         };
+        let row = Row::new(it.name.clone()).two_lines();
+        let row = row.lead(icon).detail(it.leads_to.clone());
         let signs_in = self.can_sign_in(&it);
         let sign_in = signs_in.then(|| self.connector_sign_in(id, cx));
         let take_away = self
             .can_be_taken_away(&it)
             .then(|| self.take_connector_away(id, &it.name, cx));
         let mine = Mine::Connector(id);
+        let is_brief = signs_in && !self.has_room_for_two(window);
+        let standing = self.standing(&it, cx);
+        let says = standing.as_ref().map(|(_, words)| words.clone());
         let row = row
             .show_some(it.group.map(|group| ui::tag(group, true, cx)))
+            .show_some(standing.map(|it| said_beside_its_mark(it, is_brief, cx)))
             .show_some(sign_in)
             .show_some(take_away)
             .focus(self.focus_of(mine))
@@ -129,7 +136,10 @@ impl Shell {
             true => row.arrives(key("new")),
             false => row,
         };
-        let row = row.render(cx).children(self.brings_into_view(mine));
+        let row = row
+            .render(cx)
+            .aria_description(described(&it.leads_to, says))
+            .children(self.brings_into_view(mine));
         match problem {
             Some(problem) => row.tooltip(ui::tip(problem, &self.holes)),
             None => row,
@@ -255,6 +265,26 @@ impl Shell {
         let yours = yours.iter().map(|it| Mine::Connector(it.id));
         next_to(&first.into_iter().chain(yours).collect::<Vec<_>>(), id)
     }
+}
+
+pub(super) fn said_beside_its_mark(
+    (mark, words): (AnyElement, SharedString),
+    is_brief: bool,
+    cx: &App,
+) -> Div {
+    let words = (!is_brief).then(|| ui::quiet(words, cx).min_w_0().truncate());
+    div()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .child(div().flex_none().child(mark))
+        .children(words)
+}
+
+pub(super) fn described(host: &str, says: Option<SharedString>) -> SharedString {
+    let says = says.map(|says| format!("{says}. {host}"));
+    says.unwrap_or_else(|| host.to_owned()).into()
 }
 
 fn next_to(all: &[Mine], gone: ConnectorId) -> Option<Mine> {

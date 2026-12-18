@@ -170,13 +170,19 @@ buttons on a Mac and ours on Windows. [`titlebar.rs`](crates/meh-app/src/titleba
 the desktop still draws its own bar.
 
 A page in settings goes from what's urgent to what you rarely read: what needs you, how it's doing, what you can change,
-then the details. Versions, commands and addresses stay in those, never in a list. The pages are in the order you set
+then the details. Versions, commands and addresses stay in those, never in a list. A connector is the exception: only its
+host is under its name, since a name alone could pass for another. The pages are in the order you set
 things up: devices, profiles, projects, connectors.
 
 What opens over a conversation, such as a picture, starts and ends where the header above it does. Its bar is on top,
 with the name on the left and the close icon last on the right. It never covers the composer.
 
 A name that's too long ends in “…”, and its mark stays. The whole name is in the tooltip.
+
+A connector is two lines, 48 high, in every list: its icon, then its name with its host under it. How it's doing is on the
+right, beside the button that deals with it, and never takes the icon's place. A host that's too long loses its start, since
+its end says whose it is. One without an icon of its own gets a plug in a quiet tile, as big and as round as an icon.
+[`emblem.rs`](crates/meh-app/src/emblem.rs) draws both.
 
 A list stays as simple as what's in it. Up to eight things are a plain list. With more, it starts with a search, and a
 menu shows at most five: the one that's chosen, then what was used last. What adds another stays in sight below. `is_many`

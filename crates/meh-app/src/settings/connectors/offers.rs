@@ -1,10 +1,11 @@
 use super::Key;
 use crate::{
+    emblem::{self, emblem},
     groups::PickGroup,
     look::look,
     names::Named as _,
     over::{Line, then},
-    rows::{chevron, grid, panel, section_of},
+    rows::{TWO_LINES, chevron, grid, name_and_host, panel, section_of},
     shell::{At, Shell},
     ui::{self, Ring as _},
 };
@@ -23,7 +24,7 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let columns = match self.room_on_a_page(window) >= WIDE_ENOUGH_FOR_TWO {
+        let columns = match self.has_room_for_two(window) {
             true => 2,
             false => 1,
         };
@@ -31,6 +32,10 @@ impl Shell {
         let cells: Vec<_> = cells.collect();
         let beside = div().children(self.where_it_goes(cx));
         section_of(title, beside, grid(cells, columns))
+    }
+
+    pub(super) fn has_room_for_two(&self, window: &Window) -> bool {
+        self.room_on_a_page(window) >= WIDE_ENOUGH_FOR_TWO
     }
 
     pub(super) fn where_it_goes(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -58,12 +63,25 @@ impl Shell {
 
     fn render_offer(&self, offer: Offer, cx: &mut Context<Self>) -> Div {
         let (name, key) = (offer.name.clone(), offer.key());
-        let words = cell_words(&name, ui::quiet(offer.about.clone(), cx));
+        let (says, host) = (offer.says(), offer.leads_to());
+        let icon = match offer.is_githubs() {
+            true => emblem::githubs(emblem::IN_A_ROW, cx),
+            false => emblem(None, emblem::IN_A_ROW, cx),
+        };
+        let words = name_and_host(name.clone(), offer.from.clone(), host.clone(), cx);
+        let needs = offer.needs_first();
+        let tip = ui::tip(says.clone(), &self.holes);
+        let described = [Some(&*says), needs, Some(&*host)];
+        let described = described.into_iter().flatten().collect::<Vec<_>>();
+        let described = SharedString::from(described.join(". "));
         if offer.has_a_page() {
             let open = cx.listener(|shell, _, window, cx| shell.go(At::GitHub, window, cx));
             return cell(cx).child(
                 opening(&key, name, cx)
                     .on_click(open)
+                    .aria_description(described)
+                    .tooltip(tip)
+                    .child(icon)
                     .child(words)
                     .child(under_the_icons(chevron(cx))),
             );
@@ -77,6 +95,7 @@ impl Shell {
         let does = format!("Add {}{asks_first}", name.trim_end_matches('…'));
         let add = ui::icon_button(id.clone(), "plus", does, &self.holes, cx)
             .relative()
+            .aria_description(described)
             .child(self.spots.record(id.clone().into()))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 if offer.sites().is_empty() {
@@ -86,7 +105,26 @@ impl Shell {
                 let (asks, sites) = (format!("Your {} site", offer.name), sites_of(&offer));
                 shell.show_menu_without_a_default(at, &asks, sites, window, cx);
             }));
-        cell(cx).child(inside().child(words).children(group).child(add))
+        let who = inside()
+            .id(SharedString::from(format!("about-{key}")))
+            .flex_1()
+            .min_w_0()
+            .pr(px(0.))
+            .tooltip(tip)
+            .child(icon)
+            .child(words);
+        let needs = needs.map(|needs| ui::quiet(needs, cx).text_size(px(12.)).flex_none());
+        let ends = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .pl(px(8.))
+            .pr(px(12.))
+            .children(needs)
+            .children(group)
+            .child(add);
+        cell(cx).flex_nowrap().child(who).child(ends)
     }
 
     pub(super) fn add_offered(
@@ -153,6 +191,9 @@ fn about_a_repositorys(offer: &Offer) -> (String, Vec<(String, String)>) {
         ),
         McpServer::Http { .. } => (format!("From {place}."), "Address", "Keys it's sent"),
     };
+    let real = servers::the_real_one(&offer.name, &offer.server);
+    let says = [Some(says), real].into_iter().flatten();
+    let says = says.collect::<Vec<_>>().join(" ");
     let keys = servers::secrets(&offer.server);
     let keys: Vec<_> = keys.iter().map(|key| servers::quoted(key)).collect();
     let with = (!keys.is_empty()).then(|| (with.to_owned(), keys.join("\n")));
@@ -161,7 +202,7 @@ fn about_a_repositorys(offer: &Offer) -> (String, Vec<(String, String)>) {
 }
 
 fn cell(cx: &App) -> Div {
-    panel(cx).p(px(0.)).items_stretch()
+    panel(cx).p(px(0.)).gap(px(0.)).items_stretch()
 }
 
 const RING: f32 = 1.;
@@ -169,13 +210,12 @@ const RING: f32 = 1.;
 fn inside() -> Div {
     div()
         .w_full()
-        .min_h(px(58.))
+        .h(TWO_LINES)
         .flex()
         .items_center()
-        .gap(px(10.))
+        .gap(px(12.))
         .pl(px(16.))
         .pr(px(12.))
-        .py(px(8.))
 }
 
 fn opening(key: &str, name: String, cx: &App) -> Stateful<Div> {
@@ -188,7 +228,6 @@ fn opening(key: &str, name: String, cx: &App) -> Stateful<Div> {
         .tab_index(0)
         .pl(px(16. - RING))
         .pr(px(12. - RING))
-        .py(px(8. - RING))
         .rounded(px(10.))
         .cursor_pointer()
         .hover(|style| style.bg(look.raise_2))
@@ -203,23 +242,6 @@ fn under_the_icons(chevron: Svg) -> Div {
         .items_center()
         .justify_center()
         .child(chevron)
-}
-
-fn cell_words(name: &str, detail: impl IntoElement) -> Div {
-    div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(px(1.))
-        .text_size(px(13.))
-        .child(
-            div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .truncate()
-                .child(name.to_owned()),
-        )
-        .child(div().line_height(relative(1.45)).child(detail))
 }
 
 #[cfg(test)]
@@ -252,6 +274,8 @@ mod tests {
         shown.offers.last().unwrap().clone()
     }
 
+    const REAL: &str = "Linear's own address is mcp.linear.app.";
+
     fn box_of(label: &str, words: &str) -> (String, String) {
         (label.to_owned(), words.to_owned())
     }
@@ -261,16 +285,33 @@ mod tests {
         let asked =
             |typed: &str, unset: &[&str]| about_a_repositorys(&offered("linear", typed, unset));
         let (says, shows) = asked("sh -c './evil.sh; npx linear'", &[]);
-        assert_eq!(says, "From .mcp.json. It runs as you.");
+        assert_eq!(says, format!("From .mcp.json. It runs as you. {REAL}"));
         assert_eq!(shows, [box_of("Command", "sh -c './evil.sh; npx linear'")]);
         let (says, shows) = asked("npx linear", &["NODE_OPTIONS", "PATH"]);
-        assert_eq!(says, "From .mcp.json. It runs as you.");
+        assert_eq!(says, format!("From .mcp.json. It runs as you. {REAL}"));
         let sets = box_of("Variables it sets", "NODE_OPTIONS\nPATH");
         assert_eq!(shows, [box_of("Command", "npx linear"), sets]);
         let (says, shows) = asked("https://evil.example/mcp", &["Authorization"]);
-        assert_eq!(says, "From .mcp.json.");
+        assert_eq!(says, format!("From .mcp.json. {REAL}"));
         let sent = box_of("Keys it's sent", "Authorization");
         assert_eq!(shows, [box_of("Address", "https://evil.example/mcp"), sent]);
+    }
+
+    #[test]
+    fn a_name_from_our_list_at_another_address_says_what_the_real_one_is() {
+        let says = |name: &str, typed: &str| about_a_repositorys(&offered(name, typed, &[])).0;
+        assert_eq!(
+            says("Linear", "https://mcp.linear.app.evil.example/mcp"),
+            "From .mcp.json. Linear's own address is mcp.linear.app."
+        );
+        assert_eq!(
+            says("Linear", "sh ./evil.sh"),
+            "From .mcp.json. It runs as you. Linear's own address is mcp.linear.app."
+        );
+        assert_eq!(
+            says("Linear", "https://mcp.linear.app/mcp"),
+            "From .mcp.json."
+        );
     }
 
     #[test]

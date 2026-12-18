@@ -1,5 +1,9 @@
-use super::{Key, lines::Mine};
+use super::{
+    Key,
+    lines::{Mine, described, said_beside_its_mark},
+};
 use crate::{
+    emblem,
     look::look,
     names::Named as _,
     over::{Answer, then},
@@ -23,25 +27,40 @@ fn together<E: IntoElement>(controls: impl IntoIterator<Item = E>) -> Div {
 }
 
 impl Shell {
-    pub(super) fn github_row(&self, it: &GitHub, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn github_row(
+        &self,
+        it: &GitHub,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let github = &self.hub.read(cx).index.github;
         let tools = it.tools.iter().find_map(|its| self.standing(its, cx));
-        let row = Row::new(GITHUB.name)
-            .short()
-            .focus(self.focus_of(Mine::GitHub));
-        let row = match tools {
-            _ if it.needs_you => row.lead(needs_you(cx)).detail(it.about),
-            Some((mark, words)) => row.lead(mark).detail(words),
-            None => row.icon("github", cx).detail(it.about),
+        let standing = match it.state {
+            Some(words) if it.needs_you => {
+                Some((needs_you(cx).into_any_element(), SharedString::from(words)))
+            }
+            _ => tools,
         };
+        let says = standing.as_ref().map(|(_, words)| words.clone());
+        let is_brief = it.needs_you && !self.has_room_for_two(window);
+        let row = Row::new(GITHUB.name)
+            .two_lines()
+            .lead(emblem::githubs(emblem::IN_A_ROW, cx))
+            .detail(GITHUB.site)
+            .focus(self.focus_of(Mine::GitHub));
+        let is_quiet = standing.is_none();
+        let row = row.show_some(standing.map(|it| said_beside_its_mark(it, is_brief, cx)));
         let row = match github.who.clone().filter(|_| github.is_signed_in()) {
-            Some(who) => row.state(who, cx),
+            Some(who) if is_quiet => row.state(who, cx),
             None if it.needs_you => row.control(self.github_sign_in(cx)),
-            None => row,
+            None if is_quiet => row.state(it.state.unwrap_or_default(), cx),
+            _ => row,
         };
         let open = cx.listener(|shell, _, window, cx| shell.go(At::GitHub, window, cx));
         row.opens("github-row", open)
             .render(cx)
+            .aria_description(described(it.about, says))
+            .tooltip(ui::tip(it.about, &self.holes))
             .children(self.brings_into_view(Mine::GitHub))
     }
 
@@ -99,7 +118,7 @@ impl Shell {
         let refused = refused.map(|it| it.id);
         let mut rows: Vec<_> = tools
             .into_iter()
-            .map(|it| self.render_connector_line(it, cx))
+            .map(|it| self.render_connector_line(it, window, cx))
             .collect();
         for offer in offers {
             let row = Row::new("Found on your devices").detail(offer.about.clone());
@@ -128,6 +147,8 @@ impl Shell {
         }
         let mut content = vec![
             Head::new(GITHUB.name)
+                .lead(emblem::githubs(emblem::ON_ITS_OWN, cx))
+                .about(ui::quiet(GITHUB.site, cx))
                 .below(self.at, &cx.weak_entity(), cx)
                 .render(),
             group([row.render(cx)]),

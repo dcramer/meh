@@ -27,6 +27,7 @@ pub enum Needs {
 pub struct Popular {
     pub name: &'static str,
     pub about: &'static str,
+    pub site: &'static str,
     pub reach: Reach,
     pub needs: Needs,
 }
@@ -35,12 +36,14 @@ pub const ALL: [Popular; 13] = [
     Popular {
         name: "Sentry",
         about: "Errors, traces and logs",
+        site: "sentry.io",
         reach: Reach::Address("https://mcp.sentry.dev/mcp"),
         needs: Needs::SignIn,
     },
     Popular {
         name: "Linear",
         about: "Issues and projects",
+        site: "linear.app",
         reach: Reach::Address("https://mcp.linear.app/mcp"),
         needs: Needs::SignIn,
     },
@@ -48,60 +51,70 @@ pub const ALL: [Popular; 13] = [
     Popular {
         name: "Context7",
         about: "Up-to-date docs for libraries",
+        site: "context7.com",
         reach: Reach::Address("https://mcp.context7.com/mcp"),
         needs: Needs::Nothing,
     },
     Popular {
         name: "Notion",
         about: "Pages and databases",
+        site: "notion.com",
         reach: Reach::Address("https://mcp.notion.com/mcp"),
         needs: Needs::SignIn,
     },
     Popular {
         name: "Atlassian",
         about: "Jira and Confluence",
+        site: "atlassian.com",
         reach: Reach::Address("https://mcp.atlassian.com/v2/mcp"),
         needs: Needs::SignIn,
     },
     Popular {
         name: "Playwright",
-        about: "Clicks through a browser. Needs Node",
+        about: "Clicks through a browser",
+        site: "playwright.dev",
         reach: Reach::Command(&["npx", "-y", "@playwright/mcp@latest"]),
         needs: Needs::Node,
     },
     Popular {
         name: "Datadog",
         about: "Logs, metrics and traces",
+        site: "datadoghq.com",
         reach: Reach::Sites(DATADOG),
         needs: Needs::SignIn,
     },
     Popular {
         name: "Supabase",
         about: "Postgres, sign-ins and storage",
+        site: "supabase.com",
         reach: Reach::Address("https://mcp.supabase.com/mcp"),
         needs: Needs::SignIn,
     },
     Popular {
         name: "Cloudflare",
         about: "Workers, DNS and storage",
+        site: "cloudflare.com",
         reach: Reach::Address("https://mcp.cloudflare.com/mcp"),
         needs: Needs::SignIn,
     },
     Popular {
         name: "Neon",
         about: "Postgres databases",
+        site: "neon.com",
         reach: Reach::Address("https://mcp.neon.tech/mcp"),
         needs: Needs::SignIn,
     },
     Popular {
         name: "PlanetScale",
         about: "MySQL and Postgres databases",
+        site: "planetscale.com",
         reach: Reach::Address("https://mcp.pscale.dev/mcp/planetscale"),
         needs: Needs::SignIn,
     },
     Popular {
         name: "DeepWiki",
         about: "Answers about public repositories",
+        site: "deepwiki.com",
         reach: Reach::Address("https://mcp.deepwiki.com/mcp"),
         needs: Needs::Nothing,
     },
@@ -150,6 +163,7 @@ const GITHUB_ADDRESS: &str = "https://api.githubcopilot.com/mcp/";
 pub const GITHUB: Popular = Popular {
     name: "GitHub",
     about: "Pull requests, issues and code",
+    site: "github.com",
     reach: Reach::Address(GITHUB_ADDRESS),
     needs: Needs::Token,
 };
@@ -164,12 +178,28 @@ impl Popular {
         }
     }
 
+    pub fn site_at(&self, address: &str) -> &'static str {
+        let mut sites = self.sites().iter();
+        sites
+            .find(|site| site.url == address)
+            .map_or(self.site, |site| site.of)
+    }
+
+    pub fn needs_first(&self) -> Option<&'static str> {
+        (self.needs == Needs::Node).then_some("Needs Node")
+    }
+
     fn addresses(&self) -> Vec<&'static str> {
         match self.reach {
             Reach::Address(url) => vec![url],
             Reach::Sites(sites) => sites.iter().map(|site| site.url).collect(),
             Reach::Command(_) => vec![],
         }
+    }
+
+    pub fn hosts(&self) -> Vec<&'static str> {
+        let addresses = self.addresses().into_iter();
+        addresses.filter_map(host_of).collect()
     }
 
     pub fn server_at(&self, url: &str) -> McpServer {
@@ -193,6 +223,17 @@ impl Popular {
             }
         }
     }
+}
+
+pub fn at(host: &str) -> Option<&'static Popular> {
+    ALL.iter().find(|it| it.hosts().contains(&host))
+}
+
+pub fn host_of(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("https://");
+    let rest = rest.or_else(|| url.strip_prefix("http://"))?;
+    let host = rest.split(['/', '?', '#']).next()?;
+    (!host.is_empty() && !host.contains('@')).then_some(host)
 }
 
 pub fn github() -> McpServer {
@@ -234,8 +275,40 @@ mod tests {
             assert!(!it.about.ends_with('.') && !it.about.contains("http"));
             let is_a_command = matches!(it.reach, Reach::Command(_));
             assert_eq!(it.needs == Needs::Node, is_a_command);
-            assert_eq!(is_a_command, it.about.contains("Needs Node"));
+            assert_eq!(is_a_command, it.needs_first().is_some());
         }
+    }
+
+    #[test]
+    fn each_has_a_site_of_its_own_that_is_only_a_host() {
+        let sites: BTreeSet<_> = ALL.iter().map(|it| it.site).collect();
+        assert_eq!(sites.len(), ALL.len());
+        for site in sites {
+            let is_plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.';
+            assert!(site.contains('.') && site.chars().all(is_plain), "{site}");
+            assert!(!site.starts_with("mcp.") && !site.starts_with("www."));
+        }
+        let (planetscale, datadog) = (named("PlanetScale"), named("Datadog"));
+        assert_eq!(
+            planetscale.site_at(planetscale.addresses()[0]),
+            "planetscale.com"
+        );
+        assert_eq!(datadog.site_at(datadog.addresses()[1]), "us3.datadoghq.com");
+    }
+
+    #[test]
+    fn a_host_leads_to_the_one_there_and_a_command_has_none() {
+        for it in &ALL {
+            assert_eq!(it.hosts().is_empty(), it.needs == Needs::Node);
+            assert_eq!(it.hosts().len(), it.addresses().len());
+            for host in it.hosts() {
+                assert_eq!(at(host), Some(it), "{host}");
+            }
+        }
+        for host in ["", "npx", "notion.com", "mcp.notion.com.evil.example"] {
+            assert_eq!(at(host), None, "{host}");
+        }
+        assert_eq!(host_of("https://mcp.linear.app@evil.example/mcp"), None);
     }
 
     #[test]

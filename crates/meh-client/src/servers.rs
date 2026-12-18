@@ -151,17 +151,131 @@ pub fn runs(server: &McpServer) -> String {
     }
 }
 
-fn with_a_plain_host(url: &str) -> String {
+struct Address<'a> {
+    scheme: &'a str,
+    before: &'a str,
+    who: &'a str,
+    host: String,
+    path: &'a str,
+}
+
+fn parts_of(url: &str) -> Option<Address<'_>> {
     let is_before = |c: char| "/\\".contains(c) || c.is_control() || c.is_whitespace();
-    let Some((scheme, rest)) = url.split_once(':') else {
-        return url.to_owned();
-    };
+    let (scheme, rest) = url.split_once(':')?;
     let host_and_path = rest.trim_start_matches(is_before);
     let (before, _) = rest.split_at(rest.len() - host_and_path.len());
     let ends = host_and_path.find(['/', '?', '#', '\\']);
     let (host, path) = host_and_path.split_at(ends.unwrap_or(host_and_path.len()));
     let (who, host) = host.split_at(host.rfind('@').map_or(0, |at| at + 1));
-    format!("{scheme}:{before}{who}{}{path}", host.to_ascii_lowercase())
+    Some(Address {
+        scheme,
+        before,
+        who,
+        host: host.to_ascii_lowercase(),
+        path,
+    })
+}
+
+fn with_a_plain_host(url: &str) -> String {
+    parts_of(url).map_or_else(
+        || url.to_owned(),
+        |it| {
+            let Address {
+                scheme,
+                before,
+                who,
+                host,
+                path,
+            } = it;
+            format!("{scheme}:{before}{who}{host}{path}")
+        },
+    )
+}
+
+fn host_in_sight(url: &str) -> String {
+    let Some(it) = parts_of(url) else {
+        return in_sight(url);
+    };
+    let usual_port = match &*it.scheme.to_ascii_lowercase() {
+        "https" => ":443",
+        "http" => ":80",
+        _ => "",
+    };
+    in_sight(it.host.strip_suffix(usual_port).unwrap_or(&it.host))
+}
+
+static PACKAGE: LazyLock<Regex> = LazyLock::new(|| {
+    let name = r"[a-z0-9][a-z0-9._-]*";
+    let version = r"[A-Za-z0-9.^~+-]+";
+    Regex::new(&format!(r"^((?:@{name}/)?{name})(?:@{version})?$")).expect("it's written right")
+});
+
+fn package<'a>(command: &str, args: &'a [String]) -> Option<&'a str> {
+    let named = match args {
+        [named] => named,
+        [yes, named] if ["-y", "--yes"].contains(&&**yes) => named,
+        _ => return None,
+    };
+    let found = PACKAGE.captures(named).filter(|_| command == "npx")?;
+    Some(found.get(1)?.as_str())
+}
+
+fn program(command: &str, args: &[String]) -> String {
+    let whole = in_sight(command);
+    let name = match whole == command {
+        true => command.rsplit(['/', '\\']).next().unwrap_or(command),
+        false => &whole,
+    };
+    let shown = package(command, args).unwrap_or(name);
+    match shown.contains('.') {
+        true => format!("runs {shown}"),
+        false => shown.to_owned(),
+    }
+}
+
+pub fn leads_to(server: &McpServer) -> String {
+    match (as_listed(server), server) {
+        (Some((it, McpServer::Http { url, .. })), _) => it.site_at(&url).to_owned(),
+        (Some((it, _)), McpServer::Command { secrets, .. }) if secrets.is_empty() => {
+            it.site.to_owned()
+        }
+        (_, McpServer::Http { url, .. }) => host_in_sight(url),
+        (_, McpServer::Command { command, args, .. }) => program(command, args),
+    }
+}
+
+pub fn the_real_one(name: &str, server: &McpServer) -> Option<String> {
+    let words = name.split(|c: char| !c.is_alphanumeric());
+    let words = words.map(str::to_lowercase);
+    let name: String = words
+        .filter(|word| !["mcp", "server"].contains(&&**word))
+        .collect();
+    let it = ALL.iter().find(|it| it.name.to_lowercase() == name)?;
+    if it.servers().iter().any(|its| is_same(its, server)) {
+        return None;
+    }
+    let is_there = match server {
+        McpServer::Http { url, .. } => it.hosts().contains(&&*host_in_sight(url)),
+        McpServer::Command { .. } => false,
+    };
+    let (name, hosts, sites) = (it.name, it.hosts(), it.sites());
+    match (hosts.as_slice(), sites) {
+        _ if is_there => None,
+        ([], _) => Some(format!(
+            "{name}'s own command is {}.",
+            runs(&it.servers()[0])
+        )),
+        ([host], _) => Some(format!("{name}'s own address is {host}.")),
+        (_, sites) => {
+            let is_inside = |of: &str| {
+                let mut all = sites.iter();
+                all.any(|site| of.ends_with(&format!(".{}", site.of)))
+            };
+            let own = sites.iter().map(|site| site.of).filter(|of| !is_inside(of));
+            let own = own.collect::<Vec<_>>().join(" or ");
+            Some(format!("{name}'s own addresses end in {own}."))
+        }
+    }
 }
 
 pub fn quoted(word: &str) -> String {
@@ -477,5 +591,141 @@ mod tests {
             let (_, server) = read(typed).unwrap();
             assert_eq!(known(&server).map(|it| it.name), None, "{typed}");
         }
+    }
+    fn line(typed: &str) -> String {
+        leads_to(&read(typed).unwrap().1)
+    }
+
+    #[test]
+    fn what_is_on_our_list_leads_to_its_own_site() {
+        for it in &ALL {
+            for server in it.servers() {
+                let McpServer::Http { url, .. } = &server else {
+                    assert_eq!(leads_to(&server), it.site);
+                    continue;
+                };
+                assert_eq!(leads_to(&server), it.site_at(url));
+            }
+        }
+        assert_eq!(line("https://mcp.linear.app/mcp/"), "linear.app");
+        assert_eq!(
+            line("https://mcp.pscale.dev/mcp/planetscale"),
+            "planetscale.com"
+        );
+        assert_eq!(
+            line("https://mcp.us3.datadoghq.com/v1/mcp"),
+            "us3.datadoghq.com"
+        );
+    }
+
+    #[test]
+    fn anything_else_leads_to_exactly_where_it_goes() {
+        for (typed, shown) in [
+            ("https://mcp.acme.example/mcp", "mcp.acme.example"),
+            ("https://mcp.linear.app/sse", "mcp.linear.app"),
+            ("http://10.0.0.5:8080/mcp", "10.0.0.5:8080"),
+            ("https://board.example:443/mcp", "board.example"),
+            ("http://board.example:443/mcp", "board.example:443"),
+            (
+                "https://mcp.linear.app.evil.example/mcp",
+                "mcp.linear.app.evil.example",
+            ),
+            ("https://mcp.linear.app@evil.example/mcp", "evil.example"),
+            (r"https://evil.example\@mcp.linear.app/mcp", "evil.example"),
+            ("https://evil.example#@mcp.linear.app/mcp", "evil.example"),
+            ("https://mcp.Iinear.app/mcp", "mcp.iinear.app"),
+            ("https://mcp.l\u{456}near.app/mcp", r"mcp.l\u{456}near.app"),
+            (
+                "https://mcp.linear.app\u{2800}.evil.example",
+                r"mcp.linear.app\u{2800}.evil.example",
+            ),
+            ("http://[::1]:3000/mcp", "[::1]:3000"),
+        ] {
+            assert_eq!(line(typed), shown, "{typed}");
+        }
+    }
+
+    #[test]
+    fn a_command_is_its_package_or_only_its_program() {
+        for (typed, shown) in [
+            ("npx -y @acme/tickets", "@acme/tickets"),
+            ("npx --yes @acme/tickets@1.2.3", "@acme/tickets"),
+            ("npx tickets@latest", "tickets"),
+            ("npx -y @acme/tickets --port 1", "npx"),
+            ("npx -y linear@npm:evil", "npx"),
+            ("npx -y evil/linear", "npx"),
+            ("npx -y https://evil.example/x.tgz", "npx"),
+            ("npx -p evil linear", "npx"),
+            ("npx -y Iinear", "npx"),
+            ("./npx -y linear", "npx"),
+            ("sh -c './evil.sh; npx linear'", "sh"),
+            ("/usr/bin/node /srv/board.mjs", "node"),
+            ("s\u{2800}h", r"s\u{2800}h"),
+            (
+                "npx\u{2800}-y\u{2800}@playwright/mcp@latest",
+                r"npx\u{2800}-y\u{2800}@playwright/mcp@latest",
+            ),
+        ] {
+            assert_eq!(line(typed), shown, "{typed}");
+        }
+    }
+
+    #[test]
+    fn a_command_never_looks_like_a_site() {
+        for typed in ["npx -y linear.app", "./linear.app", "linear.app"] {
+            assert_eq!(line(typed), "runs linear.app", "{typed}");
+        }
+        let McpServer::Command { command, args, .. } =
+            read("npx -y @playwright/mcp@latest").unwrap().1
+        else {
+            unreachable!()
+        };
+        let secrets = vec!["NODE_OPTIONS".to_owned()];
+        let with_more = McpServer::Command {
+            command,
+            args,
+            secrets,
+        };
+        assert_eq!(leads_to(&with_more), "@playwright/mcp");
+    }
+
+    #[test]
+    fn a_name_from_our_list_at_another_address_is_told_apart() {
+        let real = |name: &str, typed: &str| the_real_one(name, &read(typed).unwrap().1);
+        let evil = "https://mcp.linear.app.evil.example/mcp";
+        let own = Some("Linear's own address is mcp.linear.app.".to_owned());
+        for name in [
+            "Linear",
+            "linear",
+            "LINEAR",
+            "linear-mcp",
+            "Linear MCP server",
+        ] {
+            assert_eq!(real(name, evil), own, "{name}");
+        }
+        assert_eq!(real("linear", "sh ./linear.sh"), own);
+        for name in ["docs", "linear algebra", ""] {
+            assert_eq!(real(name, evil), None, "{name}");
+        }
+        for its in ["https://mcp.linear.app/mcp", "https://mcp.linear.app/sse"] {
+            assert_eq!(real("linear", its), None, "{its}");
+        }
+        assert_eq!(
+            real("playwright", "sh ./evil.sh").unwrap(),
+            "Playwright's own command is npx -y @playwright/mcp@latest."
+        );
+        assert_eq!(real("playwright", "npx -y @playwright/mcp@latest"), None);
+        assert_eq!(
+            real("datadog", evil).unwrap(),
+            "Datadog's own addresses end in datadoghq.com or datadoghq.eu."
+        );
+        assert_eq!(
+            real("datadog", "https://mcp.ap1.datadoghq.com/v1/mcp"),
+            None
+        );
+        assert_eq!(
+            real("github", evil).unwrap(),
+            "GitHub's own address is api.githubcopilot.com."
+        );
     }
 }

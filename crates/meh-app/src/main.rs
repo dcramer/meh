@@ -7,6 +7,7 @@ mod composer;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod dock;
 mod edge;
+mod emblem;
 mod engraving;
 mod escape;
 mod face;

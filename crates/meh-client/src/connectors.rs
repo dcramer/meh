@@ -15,6 +15,7 @@ pub struct Row {
     pub id: ConnectorId,
     pub name: String,
     pub address: String,
+    pub leads_to: String,
     pub group: Option<String>,
     pub signed_in: Option<String>,
     pub wants_sign_in: Option<&'static str>,
@@ -70,6 +71,7 @@ pub fn row(index: &Index, id: ConnectorId, connector: &Connector) -> Row {
         id,
         name: connector.name.clone(),
         address: servers::runs(&connector.server),
+        leads_to: servers::leads_to(&connector.server),
         group: connector.group.clone(),
         signed_in: index
             .sign_ins
@@ -152,6 +154,7 @@ fn problems(index: &Index, uses: &[(DeviceId, &ConnectorUse)]) -> Vec<String> {
 pub struct Offer {
     pub name: String,
     pub about: String,
+    pub from: Option<String>,
     pub server: McpServer,
     pub known: Option<&'static Popular>,
     pub found: Option<Found>,
@@ -178,6 +181,25 @@ impl Offer {
         is_signed_in_to(&self.server)
     }
 
+    pub fn leads_to(&self) -> String {
+        servers::leads_to(&self.server)
+    }
+
+    pub fn needs_first(&self) -> Option<&'static str> {
+        self.known.and_then(Popular::needs_first)
+    }
+
+    pub fn says(&self) -> String {
+        match self.known.map(|it| it.about) {
+            Some(what) if what != self.about => format!("{what}. {}", self.about),
+            _ => self.about.clone(),
+        }
+    }
+
+    pub fn is_githubs(&self) -> bool {
+        self.known == Some(&GITHUB)
+    }
+
     pub fn has_a_page(&self) -> bool {
         self.known.is_some_and(|it| it.needs == Needs::Token) && self.found.is_none()
     }
@@ -191,6 +213,7 @@ impl Offer {
         Self {
             name: it.name.to_owned(),
             about: it.about.to_owned(),
+            from: None,
             server: it.servers().swap_remove(0),
             known: Some(it),
             found: None,
@@ -209,10 +232,16 @@ impl Offer {
             (None, Some(device)) => format!("{} on {}", is.from, device.name),
             (None, None) => is.from.clone(),
         };
+        let by = is.from.strip_suffix("'s settings").unwrap_or(&is.from);
+        let from = match project.filter(|_| !is.is_from_own_settings()) {
+            Some(project) => servers::readable(&project.name),
+            None => by.to_owned(),
+        };
         let keys = servers::secrets(&is.server);
         let found = Self {
             name: servers::readable(&is.name),
             about: format!("From {place}"),
+            from: Some(format!("from {from}")),
             server: is.server.clone(),
             known: None,
             found: Some(Found {
@@ -240,10 +269,6 @@ impl Offer {
             None => found,
         }
     }
-
-    fn is_github(&self) -> bool {
-        self.known == Some(&GITHUB)
-    }
 }
 
 fn with_what_is_set(it: &Popular, is: &FoundServer) -> McpServer {
@@ -261,6 +286,7 @@ fn with_what_is_set(it: &Popular, is: &FoundServer) -> McpServer {
 #[derive(Clone, Debug, PartialEq)]
 pub struct GitHub {
     pub about: &'static str,
+    pub state: Option<&'static str>,
     pub is_yours: bool,
     pub needs_you: bool,
     pub tools: Vec<Row>,
@@ -309,7 +335,7 @@ pub fn shown(
         .filter(|offer| !is_yours(&offer.server) && !is_in(&own, &offer.server));
     let theirs: Vec<_> = theirs.collect();
     let own = own.into_iter().filter(|offer| !is_yours(&offer.server));
-    let (of_github, own): (Vec<_>, Vec<_>) = own.partition(Offer::is_github);
+    let (of_github, own): (Vec<_>, Vec<_>) = own.partition(Offer::is_githubs);
     let of_github = of_github.into_iter().filter(|offer| offer.has_a_key);
     let of_github: Vec<_> = of_github.collect();
     let (tools, yours): (Vec<_>, Vec<_>) = all
@@ -334,6 +360,7 @@ pub fn shown(
         .map(|offer| match offer.has_a_page() {
             true if !github.offers.is_empty() => Offer {
                 about: FOUND_TOOLS.to_owned(),
+                from: Some("found on your devices".to_owned()),
                 ..offer
             },
             _ => offer,
@@ -390,16 +417,20 @@ fn github(index: &Index, tools: Vec<Row>, offers: Vec<Offer>) -> GitHub {
     let github = &index.github;
     let needs_you = needs_github(index);
     let about = match (github.is_signed_in(), tools.is_empty()) {
-        (false, _) if github.is_over && github.cannot_sign_in => "This build of meh can't sign in",
-        (_, _) if github.is_over => "Its sign-in expired",
-        (false, _) if needs_you => "To follow, open and merge pull requests",
+        (false, _) if needs_you || github.is_over => "To follow, open and merge pull requests",
         (true, false) => "Pull requests and tools",
         (true, true) if !offers.is_empty() => "Pull requests. Tools found on your devices",
         (true, true) => "Pull requests",
         (false, _) => "Tools for agents",
     };
+    let state = match (github.is_over, github.cannot_sign_in) {
+        (true, true) => Some("This build of meh can't sign in"),
+        (true, false) => Some("Its sign-in expired"),
+        (false, _) => needs_you.then_some("Not signed in"),
+    };
     GitHub {
         about,
+        state,
         is_yours: needs_you || github.is_signed_in() || github.is_over || !tools.is_empty(),
         needs_you,
         tools,
@@ -419,7 +450,7 @@ mod tests {
     use super::*;
     use meh_link::{
         api::{ConnectorSignIn, WorkerInfo},
-        shared::Project,
+        shared::{Op, Project},
     };
     use meh_proto::id::ProjectId;
 
@@ -702,6 +733,71 @@ mod tests {
         assert!(names.eq(popular::ALL.iter().map(|it| it.name)));
         assert!(named(&shown, "Linear")[0].signs_in());
         assert!(!named(&shown, "Context7")[0].signs_in());
+    }
+
+    #[test]
+    fn a_row_says_where_it_leads_and_what_was_found_says_where_it_is_from() {
+        let (mut index, project) = with_a_work_project();
+        let evil = typed("https://mcp.linear.app.evil.example/mcp");
+        let own = found("linear", with_a_key(remote(false)));
+        let shown = see(
+            &index,
+            &[own, in_repository(project, "Linear", evil.clone())],
+        );
+        let lines: Vec<_> = named(&shown, "Linear")
+            .iter()
+            .map(|it| (it.from.clone().unwrap(), it.leads_to()))
+            .collect();
+        let line = |from: &str, host: &str| (from.to_owned(), host.to_owned());
+        let real = line("from Claude Code", "linear.app");
+        let theirs = line("from calc", "mcp.linear.app.evil.example");
+        assert_eq!(lines, [real, theirs]);
+        assert_eq!(named(&shown, "Sentry")[0].from, None);
+        assert_eq!(named(&shown, "Datadog")[0].leads_to(), "datadoghq.com");
+
+        let id = ConnectorId::made_at(1);
+        let name = "Linear".to_owned();
+        index.state.apply(Op::Connector {
+            id,
+            name,
+            server: evil,
+        });
+        assert_eq!(rows(&index)[0].leads_to, "mcp.linear.app.evil.example");
+    }
+
+    #[test]
+    fn what_each_is_for_and_what_it_needs_can_still_be_read() {
+        let shown = see(&Index::default(), &[found("tracker", remote(false))]);
+        assert_eq!(
+            named(&shown, "Linear")[0].says(),
+            "Issues and projects. From Claude Code's settings"
+        );
+        assert_eq!(named(&shown, "Sentry")[0].says(), "Errors, traces and logs");
+        let needs = shown
+            .offers
+            .iter()
+            .filter_map(|it| Some((&*it.name, it.needs_first()?)));
+        assert_eq!(needs.collect::<Vec<_>>(), [("Playwright", "Needs Node")]);
+    }
+
+    #[test]
+    fn github_says_in_a_few_words_what_it_waits_for() {
+        let mut index = Index::default();
+        let state = |index: &Index| see(index, &[]).github.state;
+        assert_eq!(state(&index), None);
+        let remote = Some("git@github.com:acme/calc.git".into());
+        let calc = Project {
+            remote,
+            ..Project::default()
+        };
+        index.state.projects.insert(ProjectId::made_at(1), calc);
+        assert_eq!(state(&index), Some("Not signed in"));
+        index.github.who = Some("dana".into());
+        assert_eq!(state(&index), None);
+        index.github.is_over = true;
+        assert_eq!(state(&index), Some("Its sign-in expired"));
+        index.github.cannot_sign_in = true;
+        assert_eq!(state(&index), Some("This build of meh can't sign in"));
     }
 
     #[test]

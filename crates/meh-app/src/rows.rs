@@ -12,7 +12,7 @@ use gpui_kit::*;
 
 const FIELD: Pixels = px(300.);
 const CORNER: Pixels = px(10.);
-const SHORT: Pixels = px(36.);
+pub const TWO_LINES: Pixels = px(48.);
 
 type Open = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -27,7 +27,7 @@ pub struct Row {
     is_a_thing: bool,
     is_refused: bool,
     is_code: bool,
-    is_short: bool,
+    has_two_lines: bool,
     arrives: Option<ElementId>,
     focus: Option<FocusHandle>,
 }
@@ -113,8 +113,8 @@ impl Row {
         self
     }
 
-    pub fn short(mut self) -> Self {
-        self.is_short = true;
+    pub fn two_lines(mut self) -> Self {
+        self.has_two_lines = true;
         self
     }
 
@@ -126,24 +126,6 @@ impl Row {
     pub fn focus(mut self, focus: Option<FocusHandle>) -> Self {
         self.focus = focus;
         self
-    }
-
-    fn short_words(&self, weight: FontWeight, cx: &App) -> Div {
-        let name = div()
-            .min_w_0()
-            .truncate()
-            .font_weight(weight)
-            .child(self.name.clone());
-        let detail = ui::quiet(self.detail.clone(), cx).flex_1().min_w(px(40.));
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .text_size(px(13.))
-            .child(name)
-            .child(detail.truncate())
     }
 
     pub fn refused(mut self, is_refused: bool) -> Self {
@@ -158,8 +140,9 @@ impl Row {
         } else {
             FontWeight::MEDIUM
         };
-        let is_short = self.is_short;
-        let short_words = is_short.then(|| self.short_words(weight, cx));
+        let has_two_lines = self.has_two_lines;
+        let two_lines =
+            has_two_lines.then(|| name_and_host(self.name.clone(), None, self.detail.clone(), cx));
         let words = div()
             .flex_1()
             .min_w(px(200.))
@@ -190,7 +173,7 @@ impl Row {
                         .child(detail.min_w_0()),
                 )
             });
-        let words = short_words.unwrap_or(words);
+        let words = two_lines.unwrap_or(words);
         let lead = self.lead.map(|lead| {
             div()
                 .flex()
@@ -203,11 +186,11 @@ impl Row {
             let together = div()
                 .ml_auto()
                 .flex()
-                .when(is_short, Styled::flex_none)
-                .when(!is_short, |ends| ends.max_w_full().flex_wrap())
+                .when(has_two_lines, Styled::min_w_0)
+                .when(!has_two_lines, |ends| ends.max_w_full().flex_wrap())
                 .items_center()
                 .justify_end()
-                .gap_x(px(if is_short { 8. } else { 16. }))
+                .gap_x(px(if has_two_lines { 8. } else { 16. }))
                 .gap_y(px(8.))
                 .children(self.ends);
             vec![together.into_any_element()]
@@ -219,9 +202,9 @@ impl Row {
             .flex_1()
             .min_w_0()
             .flex()
-            .when(!is_short, Styled::flex_wrap)
+            .when(!has_two_lines, Styled::flex_wrap)
             .items_center()
-            .gap_x(px(if is_short { 12. } else { 16. }))
+            .gap_x(px(if has_two_lines { 12. } else { 16. }))
             .gap_y(px(8.))
             .children(lead)
             .child(words)
@@ -232,8 +215,8 @@ impl Row {
         };
         let row = panel(cx)
             .flex_nowrap()
-            .map(|row| match (is_short, self.is_a_thing) {
-                (true, _) => row.h(SHORT).py(px(0.)),
+            .map(|row| match (has_two_lines, self.is_a_thing) {
+                (true, _) => row.h(TWO_LINES).py(px(0.)),
                 (false, true) => row.min_h(px(60.)),
                 (false, false) => row.min_h(px(52.)),
             })
@@ -255,6 +238,42 @@ impl Row {
                 .on_click(open),
         }
     }
+}
+
+pub fn name_and_host(
+    name: impl Into<SharedString>,
+    from: Option<String>,
+    host: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
+    let line = || div().min_w_0().line_height(px(18.));
+    let name = line()
+        .truncate()
+        .text_size(px(13.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(name.into());
+    let from = from.map(|from| {
+        let from = ui::quiet(from, cx);
+        from.line_height(px(18.))
+            .flex_none()
+            .max_w(relative(0.6))
+            .truncate()
+    });
+    let host = line()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis_start()
+        .text_size(px(12.))
+        .text_color(look(cx).quiet)
+        .child(host.into());
+    let name = div().flex().items_baseline().gap(px(6.)).child(name);
+    div()
+        .flex_1()
+        .min_w(px(110.))
+        .flex()
+        .flex_col()
+        .child(name.children(from))
+        .child(host)
 }
 
 pub fn chevron(cx: &App) -> Svg {
