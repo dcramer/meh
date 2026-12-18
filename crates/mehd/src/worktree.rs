@@ -2,9 +2,11 @@ use crate::{passage::Passage, search_path};
 use meh_link::{api::Commits, pairing::Bytes};
 use meh_proto::{event::FileChange, pr::github_repository};
 use std::{
+    collections::HashMap,
     ffi::OsStr,
     path::{Path, PathBuf},
     process::Command,
+    sync::{Arc, LazyLock, Mutex, PoisonError, Weak},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -49,6 +51,24 @@ fn git<S: AsRef<OsStr>>(dir: &Path, args: impl IntoIterator<Item = S>) -> Result
     Ok(String::from_utf8_lossy(&git_bytes(dir, args)?)
         .trim_end()
         .to_owned())
+}
+
+fn one_at_a_time<T>(repo: &Path, change: impl FnOnce() -> T) -> T {
+    static CHANGING: LazyLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> =
+        LazyLock::new(Mutex::default);
+    let repo = repo.canonicalize().unwrap_or_else(|_| repo.to_owned());
+    let turn = {
+        let mut changing = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
+        changing.retain(|_, turn| turn.strong_count() > 0);
+        let known = changing.get(&repo).and_then(Weak::upgrade);
+        known.unwrap_or_else(|| {
+            let turn = Arc::default();
+            changing.insert(repo, Arc::downgrade(&turn));
+            turn
+        })
+    };
+    let _only_one = turn.lock().unwrap_or_else(PoisonError::into_inner);
+    change()
 }
 
 fn verb<S: AsRef<OsStr>>(args: &[S]) -> String {
@@ -131,6 +151,10 @@ pub fn slug(title: &str) -> String {
 }
 
 pub fn create(repo: &Path, root: &Path, title: &str, from: &str) -> Result<Worktree> {
+    one_at_a_time(repo, || add(repo, root, title, from))
+}
+
+fn add(repo: &Path, root: &Path, title: &str, from: &str) -> Result<Worktree> {
     let base = git(
         repo,
         [
@@ -334,7 +358,8 @@ fn remove_with(repo: &Path, tree: &Worktree, flags: &[&str]) -> Result<()> {
     git(&tree.path, ["update-ref", &kept(tree), "HEAD"])?;
     let args = ["worktree", "remove"].iter().chain(flags);
     let args = args.map(AsRef::<OsStr>::as_ref);
-    git(repo, args.chain([tree.path.as_ref()])).map(drop)
+    let args = args.chain([tree.path.as_ref()]);
+    one_at_a_time(repo, || git(repo, args)).map(drop)
 }
 
 pub fn can_be_saved(tree: &Worktree) -> Result<bool> {
@@ -390,7 +415,8 @@ pub fn drop_branch_merged_at(repo: &Path, tree: &Worktree, commit: &str) -> Resu
     if git(repo, ["rev-parse", &kept(tree)])? != commit {
         return Ok(());
     }
-    git(repo, ["branch", "--quiet", "-D", &tree.branch]).map(drop)
+    let args = ["branch", "--quiet", "-D", &tree.branch];
+    one_at_a_time(repo, || git(repo, args)).map(drop)
 }
 
 pub fn forget(repo: &Path, tree: &Worktree) -> Result<()> {
@@ -408,7 +434,7 @@ pub fn discard(repo: &Path, tree: &Worktree) -> Result<()> {
         path,
     ];
     if tree.path.exists() {
-        git(repo, args).map(drop)
+        one_at_a_time(repo, || git(repo, args)).map(drop)
     } else {
         Ok(())
     }
@@ -426,7 +452,7 @@ fn uncommitted(tree: &Worktree) -> String {
 }
 
 pub fn restore(repo: &Path, tree: &Worktree) -> Result<()> {
-    add_again(repo, tree)?;
+    one_at_a_time(repo, || add_again(repo, tree))?;
     bring_back_uncommitted(repo, tree)
 }
 
@@ -692,6 +718,26 @@ mod tests {
             let full = &reports(true, log)[0]["exception"]["values"][0]["value"];
             assert!(full.as_str().unwrap().contains("secret-plan"), "{full}");
         }
+    }
+
+    #[test]
+    fn threads_that_start_at_once_each_get_a_worktree() {
+        let repo = Repo::new();
+        let (from, root) = (repo.repo(), repo.dir.join("trees"));
+        let trees: Vec<Worktree> = std::thread::scope(|scope| {
+            let start = || create(&from, &root, "Same title", "HEAD");
+            let starting: Vec<_> = (0..12).map(|_| scope.spawn(start)).collect();
+            let made = starting.into_iter().map(|made| made.join().unwrap());
+            made.collect::<Result<_>>().unwrap()
+        });
+        let branches: std::collections::HashSet<_> = trees.iter().map(|t| &t.branch).collect();
+        assert_eq!(branches.len(), 12);
+        std::thread::scope(|scope| {
+            for tree in &trees {
+                scope.spawn(|| discard(&from, tree).unwrap());
+            }
+        });
+        assert!(trees.iter().all(|tree| !tree.path.exists()));
     }
 
     #[test]
