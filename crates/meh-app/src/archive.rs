@@ -22,7 +22,7 @@ use meh_link::api::ThreadCommand;
 use meh_proto::id::ThreadId;
 
 const DRAWN_BEYOND_THE_EDGES: Pixels = px(400.);
-const EMPTY: &str = "Nothing's archived. A thread comes here an hour after its pull request is merged, or when you archive it.";
+const EMPTY: &str = "Nothing archived yet. Threads land here when you archive them, or an hour after their pull request merges.";
 
 #[derive(Clone, Debug, PartialEq)]
 enum Row {
@@ -80,11 +80,7 @@ impl ArchiveList {
         }
         if rows.is_empty() {
             let is_search = !typed.trim().is_empty();
-            rows.push(Row::Nothing(if is_search {
-                "Nothing by that name."
-            } else {
-                EMPTY
-            }));
+            rows.push(Row::Nothing(if is_search { "No matches." } else { EMPTY }));
         }
         if rows != self.rows {
             let before = self.drawn_rows.logical_scroll_top();

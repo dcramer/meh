@@ -337,7 +337,7 @@ fn detail(index: &Index, listed: &Listed) -> String {
         return if summary.auto_resume && summary.cut_off.is_some() {
             "resuming".into()
         } else if summary.auto_resume && summary.tries_again {
-            format!("tries at {}", words::clock(until))
+            format!("tries again at {}", words::clock(until))
         } else if summary.auto_resume {
             format!("until {}", words::clock(until))
         } else {

@@ -65,7 +65,7 @@ impl Shell {
             let row = if self.fields.usage_waiting > 0 {
                 row.child(busy("Asking your devices", cx))
             } else {
-                let words = "Your devices keep these numbers, and none of them is online.";
+                let words = "Your devices keep these numbers, and none of them are online.";
                 row.child(ui::quiet(words, cx))
             };
             return section_with(title, div(), [row]);

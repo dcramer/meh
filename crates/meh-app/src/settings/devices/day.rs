@@ -261,7 +261,7 @@ impl Shell {
                 .render(cx)
         });
         let rows: Vec<_> = rows.collect();
-        (!rows.is_empty()).then(|| section("Threads that use the most", rows))
+        (!rows.is_empty()).then(|| section("Hungriest threads", rows))
     }
 }
 

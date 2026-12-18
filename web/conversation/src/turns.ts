@@ -172,7 +172,7 @@ export class Turns {
         break;
       }
       case "compacted":
-        this.#push(this.#working(), { key, is: "quiet", text: "Shortened what it remembers of the conversation." }, at);
+        this.#push(this.#working(), { key, is: "quiet", text: "Compacted the conversation to make room." }, at);
         this.#endStepGroups();
         break;
       case "waiting":

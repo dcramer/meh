@@ -291,7 +291,7 @@ pub async fn status(out: Out) -> Result<()> {
     let is_automatic = is_automatic(reach::way()?).await;
     if let Some(update) = &info.update {
         let what = updates::say(update, is_automatic.unwrap_or(true), now_ms());
-        out.say(format!("{what}. To start it now, run: meh update"));
+        out.say(format!("{what}. To install it now, run: meh update"));
     }
     for problem in &info.problems {
         out.say(format!("Problem: {problem}"));

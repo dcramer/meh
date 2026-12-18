@@ -58,8 +58,8 @@ pub fn update(
     Update {
         words: match read(&info.release) == Some(version) {
             _ if said.went_wrong => said.words,
-            true => format!("This app has a different {has}."),
-            false => format!("This app has {has}."),
+            true => format!("A different {has} is ready to install."),
+            false => format!("{} is ready to install.", capital(&has)),
         },
         act: Some(act),
         is_behind: true,
@@ -185,15 +185,15 @@ pub fn sign(update: &Update, sending: Option<Sending>, name: &str) -> Option<Sig
         })
     };
     match sending {
-        Some(Sending::Now) => return still(Shows::Updating, "Updating. This app is sending it."),
+        Some(Sending::Now) => return still(Shows::Updating, "Updating"),
         _ if update.is_proving => {
-            return still(Shows::Updating, "Updating. It's making sure it works.");
+            return still(Shows::Updating, "Updating. Making sure it works.");
         }
-        Some(Sending::Asked) => return still(Shows::Updating, "Updating. It restarts by itself."),
+        Some(Sending::Asked) => return still(Shows::Updating, "Updating. It'll restart itself."),
         Some(Sending::InItsTurn) => {
             return still(
                 Shows::Waiting,
-                "It goes after the gateway. Keep this app open.",
+                "Waiting for the gateway to update first. Keep this app open.",
             );
         }
         None => {}
@@ -205,8 +205,8 @@ pub fn sign(update: &Update, sending: Option<Sending>, name: &str) -> Option<Sig
     };
     let words = match act {
         Act::TryAgain => format!("Try again on {name}"),
-        _ if update.starts_itself => format!("{} Click to start it now.", update.words),
-        Act::SendAfterTheGateway => format!("Update {name}, after the gateway. {}", update.words),
+        _ if update.starts_itself => format!("{} Click to update now.", update.words),
+        Act::SendAfterTheGateway => format!("Update {name} after the gateway. {}", update.words),
         _ if update.went_wrong => format!("Update {name}"),
         _ => format!("Update {name}. {}", update.words),
     };
@@ -324,19 +324,19 @@ fn new_version(new: &NewVersion, is_automatic: bool, now: u64) -> String {
         let back = problem.strip_prefix("It went back, because it ");
         return match back {
             Some(why) if is_automatic && !new.was_sent => {
-                format!("{version} {why}, so it went back. Tries again within a day.")
+                format!("{version} {why}, so meh rolled it back. It'll try again within a day.")
             }
-            Some(why) => format!("{version} {why}, so it went back."),
+            Some(why) => format!("{version} {why}, so meh rolled it back."),
             None if new.was_sent => format!("{version} didn't work. {problem}"),
             None => format!("{version} is out. {problem}"),
         };
     }
     match new.by_ms {
         Some(by) => format!(
-            "{version} starts when nothing is running, or by {}.",
+            "{version} installs once nothing's running, or by {} regardless.",
             words::when(by, now)
         ),
-        None if is_automatic || new.was_sent => format!("{version} is on its way."),
+        None if is_automatic || new.was_sent => format!("{version} is downloading."),
         None => format!("{version} is out."),
     }
 }
@@ -562,10 +562,10 @@ pub(crate) mod tests {
         assert_eq!(bench.says_with(first, newer).act, None, "it never said");
         bench.takes(first, "0.5.0-dev.141", true);
         let says = bench.says_with(first, newer);
-        assert_eq!(says.words, "This app has build 142.");
+        assert_eq!(says.words, "Build 142 is ready to install.");
         assert_eq!(says.act, Some(Act::Send));
         let says = bench.says_with(first, "0.5.0-dev.141+abc.changed");
-        assert_eq!(says.words, "This app has a different build 141.");
+        assert_eq!(says.words, "A different build 141 is ready to install.");
         assert_eq!(bench.says_with(first, "0.5.0-dev.141"), Update::default());
         assert_eq!(bench.says_with(first, "0.5.0-dev.140"), Update::default());
         bench.at(first).online = false;
@@ -590,7 +590,7 @@ pub(crate) mod tests {
         bench.offer(first, None, None);
         let (shows, act, words) = shown(&bench, first).unwrap();
         assert_eq!((shows, act), (Shows::Waiting, Some(Act::Update)));
-        assert_eq!(words, "0.4.4 is on its way. Click to start it now.");
+        assert_eq!(words, "0.4.4 is downloading. Click to update now.");
         let (shows, act, words) = shown(&bench, second).unwrap();
         assert_eq!((shows, act), (Shows::Waiting, None));
         assert_eq!(words, "Updates after linux-01");
@@ -635,7 +635,7 @@ pub(crate) mod tests {
         assert_eq!(after(&mut bench, &getting_it), [true, true, true]);
         let again = [(None, None), (None, crashed)];
         assert_eq!(after(&mut bench, &again), [true, false], "it failed again");
-        let otherwise = [(None, Some("Couldn't get it: the disk is full"))];
+        let otherwise = [(None, Some("Update failed: the disk is full"))];
         assert_eq!(after(&mut bench, &otherwise), [false]);
 
         bench.offer(first, None, None);
@@ -661,12 +661,15 @@ pub(crate) mod tests {
             sign(&update, sending, "linux-02").unwrap()
         };
         let ready = shown(first, None);
-        assert_eq!(ready.words, "Update linux-02. This app has build 142.");
+        assert_eq!(
+            ready.words,
+            "Update linux-02. Build 142 is ready to install."
+        );
         assert_eq!((ready.shows, ready.act), (Shows::Ready, Some(Act::Send)));
         let after = shown(second, None);
         assert_eq!(
             after.words,
-            "Update linux-02, after the gateway. This app has build 142."
+            "Update linux-02 after the gateway. Build 142 is ready to install."
         );
         assert_eq!(after.shows, Shows::Ready);
         let queued = shown(second, Some(Sending::InItsTurn));
@@ -695,7 +698,7 @@ pub(crate) mod tests {
 
         bench.at(first).update = Some(sent(None, Some("It went back, because it crashed")));
         let says = bench.says(first);
-        assert_eq!(says.words, "Build 142 crashed, so it went back.");
+        assert_eq!(says.words, "Build 142 crashed, so meh rolled it back.");
         assert_eq!((says.act, says.went_wrong), (None, true));
         assert_eq!(bench.says_with(first, "0.5.0-dev.143").act, Some(Act::Send));
     }
@@ -741,7 +744,7 @@ pub(crate) mod tests {
         let newer = "0.5.0-dev.142";
         let says = bench.says_with(second, newer);
         assert_eq!(says.act, Some(Act::SendAfterTheGateway));
-        assert_eq!(says.words, "This app has build 142.");
+        assert_eq!(says.words, "Build 142 is ready to install.");
         bench.at(first).build = None;
         let says = bench.says_with(second, newer);
         assert_eq!(says.act, None, "its gateway would never have it");
@@ -951,7 +954,7 @@ pub(crate) mod tests {
         let says = bench.says(first);
         assert!(
             says.words
-                .starts_with("0.4.4 starts when nothing is running")
+                .starts_with("0.4.4 installs once nothing's running")
         );
         assert_eq!(says.act, Some(Act::Update));
         assert_eq!(bench.says(second).words, "Updates after linux-01");
@@ -985,7 +988,7 @@ pub(crate) mod tests {
             version: "0.5.0-dev.120".into(),
             ..NewVersion::default()
         });
-        assert_eq!(bench.says(first).words, "Build 120 is on its way.");
+        assert_eq!(bench.says(first).words, "Build 120 is downloading.");
     }
 
     #[test]
@@ -1000,18 +1003,14 @@ pub(crate) mod tests {
         let says = bench.says(first);
         assert_eq!(
             says.words,
-            "0.4.4 stopped 3 times, so it went back. Tries again within a day."
+            "0.4.4 stopped 3 times, so meh rolled it back. It'll try again within a day."
         );
         assert_eq!((says.act, says.went_wrong), (Some(Act::TryAgain), true));
 
-        bench.offer(
-            first,
-            None,
-            Some("Couldn't get it: couldn't reach meh.tools"),
-        );
+        bench.offer(first, None, Some("Update failed: couldn't reach meh.tools"));
         assert_eq!(
             bench.says(first).words,
-            "0.4.4 is out. Couldn't get it: couldn't reach meh.tools"
+            "0.4.4 is out. Update failed: couldn't reach meh.tools"
         );
     }
 }

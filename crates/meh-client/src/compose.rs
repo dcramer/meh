@@ -257,7 +257,7 @@ pub fn places(index: &Index, project: ProjectId, last: Option<&Where>) -> [Vec<P
             .any(|id| index.workers[id].online)
     };
     let place = |on: Where, about: String, refused: Option<String>| {
-        let used_last = (last == Some(&on)).then(|| "Used last here".to_owned());
+        let used_last = (last == Some(&on)).then(|| "Last used here".to_owned());
         let about = [Some(about).filter(|about| !about.is_empty()), used_last];
         let about: Vec<_> = about.into_iter().flatten().collect();
         Place {
@@ -270,7 +270,7 @@ pub fn places(index: &Index, project: ProjectId, last: Option<&Where>) -> [Vec<P
 
     let anywhere = Where::Anywhere;
     let why = refused(&anywhere);
-    let anywhere = place(anywhere, "Picks a free device when you send".into(), why);
+    let anywhere = place(anywhere, "Picks whichever device is free".into(), why);
 
     let mut names: BTreeSet<_> = index
         .workers
@@ -398,18 +398,16 @@ pub fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String
     }
     Some(match on {
         Where::Computer { .. } => {
-            format!(
-                "{project_name} isn't on {computer} yet. Sending clones it there, then starts the thread."
-            )
+            format!("{project_name} isn't on {computer} yet. meh will clone it there first.")
         }
         Where::Tag { tag } => {
             format!(
-                "{project_name} isn't on a free {tag} device yet. Sending clones it to {computer}, then starts the thread."
+                "{project_name} isn't on a free {tag} device yet. meh will clone it to {computer} first."
             )
         }
         Where::Anywhere => {
             format!(
-                "{project_name} isn't on a free device yet. Sending clones it to {computer}, then starts the thread."
+                "{project_name} isn't on a free device yet. meh will clone it to {computer} first."
             )
         }
     })
@@ -846,10 +844,10 @@ mod tests {
         assert_eq!(
             of(&bench, &Where::Computer { id: atlas }),
             [
-                line("Anywhere", "Picks a free device when you send"),
+                line("Anywhere", "Picks whichever device is free"),
                 line("fast", "Every fast device is for another group's projects"),
                 line("gpu", "None online"),
-                line("atlas", "Used last here"),
+                line("atlas", "Last used here"),
                 line("lab-box", "lab-box is only for Work projects"),
                 line("gpu-01", "Offline"),
             ]
@@ -861,7 +859,7 @@ mod tests {
         assert_eq!(
             of(&bench, &fast)[1..],
             [
-                line("fast", "lab-box. Used last here"),
+                line("fast", "lab-box. Last used here"),
                 line("gpu", "None online"),
                 line("atlas", ""),
                 line("lab-box", &format!("Clones {name} there first")),
@@ -882,7 +880,10 @@ mod tests {
             Some(lab)
         );
         let said = notice(&bench.index, project, &start(tag, work)).unwrap();
-        assert!(said.ends_with("isn't on a free fast device yet. Sending clones it to lab-box, then starts the thread."), "{said}");
+        assert!(
+            said.ends_with("isn't on a free fast device yet. meh will clone it to lab-box first."),
+            "{said}"
+        );
         let said = notice(
             &bench.index,
             project,

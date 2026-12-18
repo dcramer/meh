@@ -267,7 +267,7 @@ test("a picture that can't be had says so", async () => {
   const seq = scene.summary.seq + 1;
   const image = { type: "image", mime: "image/png", data: { blob: { id: "gone", bytes: 9 } } };
   await append(tab, { seq, at_ms: Date.now(), kind: "shown", by: "show", content: [image] }, { ...scene.summary, seq });
-  await tab.until("return [...document.querySelectorAll('.tile .still')].some((n) => n.textContent.startsWith(\"It couldn't be loaded\"))");
+  await tab.until("return [...document.querySelectorAll('.tile .still')].some((n) => n.textContent.startsWith(\"Couldn't load this\"))");
 });
 
 test("one block on its own fills the page, and an app knows it", async () => {

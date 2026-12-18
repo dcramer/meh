@@ -49,7 +49,7 @@ fn restarting(index: &Index, now: u64) -> Option<Note> {
     }
     let name = compose::name(index, device);
     let text = format!(
-        "{name} restarts for an update at {}. That stops any turn still running there.",
+        "{name} restarts to update at {}, whether its agents are done or not.",
         words::when(by, now)
     );
     Some(Note::Restarting { text, device })
@@ -99,7 +99,7 @@ fn stale(index: &Index) -> Option<Note> {
         (listed.summary.archived.is_none()).then_some((*id, listed))
     })?;
     let text = format!(
-        "“{}” has changes but no pull request, and nothing new for a week.",
+        "“{}” has changes but no pull request, and hasn't moved in a week.",
         listed.summary.title
     );
     Some(Note::Stale { text, thread })
@@ -207,7 +207,7 @@ mod tests {
         assert_eq!(current(&bench.index, None, NOW), None);
         due(&mut bench, Some(NOW + SOON_MS));
         let note = current(&bench.index, None, NOW).unwrap();
-        assert!(note.text().contains("restarts for an update at"));
+        assert!(note.text().contains("restarts to update at"));
         assert!(matches!(note, Note::Restarting { device, .. } if device == bench.worker));
         bench.index.workers.get_mut(&bench.worker).unwrap().online = false;
         assert_eq!(current(&bench.index, None, NOW), None);

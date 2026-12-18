@@ -12,20 +12,30 @@ impl Moment {
 
     pub fn lines(self, hour: i8) -> &'static [&'static str] {
         match (self, hour) {
-            (Self::NewThread, 5..=11) => &["Good morning.", "Morning."],
-            (Self::NewThread, 12..=16) => &["Good afternoon.", "Afternoon."],
-            (Self::NewThread, 17..=22) => &["Good evening.", "Evening."],
-            (Self::NewThread, _) => &["It's late.", "It's late. This can run while you sleep."],
+            (Self::NewThread, 5..=11) => &["Good morning.", "Morning.", "Morning. Coffee first."],
+            (Self::NewThread, 12..=16) => &[
+                "Good afternoon.",
+                "Afternoon.",
+                "Afternoon. A nap is an option.",
+            ],
+            (Self::NewThread, 17..=22) => &[
+                "Good evening.",
+                "Evening.",
+                "Evening. This can run while you eat.",
+            ],
+            (Self::NewThread, _) => &[
+                "It's late.",
+                "It's late. This can run while you sleep.",
+                "Go to bed. This doesn't need you.",
+            ],
             (Self::AllQuiet, _) => &[
                 "Nothing needs you.",
                 "All quiet. Nothing needs you.",
-                "Nothing needs you. Enjoy it.",
+                "Nothing needs you. Go outside.",
+                "Nothing needs you. Don't take it personally.",
                 "Nothing needs you. Meh.",
             ],
-            (Self::NothingFound, _) => &[
-                "Nothing by that name.",
-                "Nothing by that name. Fewer letters might find it.",
-            ],
+            (Self::NothingFound, _) => &["No matches.", "No matches. Try fewer letters."],
         }
     }
 }

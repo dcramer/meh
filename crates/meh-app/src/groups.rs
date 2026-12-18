@@ -88,7 +88,7 @@ impl Shell {
         let new = Line::new("New group…", move |shell, window, cx| {
             let pick = pick.clone();
             shell.ask_for(
-                "What's the new group called? Such as Work or Personal.",
+                "What's the new group called? Something like Work or Personal.",
                 "",
                 "Add group",
                 move |shell, typed, _, cx| {

@@ -212,7 +212,7 @@ impl Shell {
                 if !summary.goes_on_when_told()
                     && let Some(until) = summary.paused_until_ms =>
             {
-                format!("Reply, sent at {}", words::clock(until))
+                format!("Reply. It'll go out at {}", words::clock(until))
             }
             (Some(_), _) if has_choices => "Or answer in your own words".to_owned(),
             (Some(summary), Some(agent)) if summary.question.is_some() => format!("Answer {agent}"),
@@ -370,11 +370,12 @@ impl Shell {
         }
         if !sidebar::is_online(&hub.index, listed) {
             let name = hub.device_name(listed.worker);
-            let words = format!("{name} is offline. Your message stays here until you send it.");
+            let words =
+                format!("{name} is offline. Your message is still here, so try again later.");
             return self.cant(words, cx);
         }
         if is_starting(listed) {
-            let words = "Still getting this thread's worktree ready. Send it in a moment.";
+            let words = "Still setting up this thread's worktree. Give it a second.";
             return self.cant(words, cx);
         }
         let project = listed.project;
@@ -399,7 +400,7 @@ impl Shell {
             };
             return self.confirm(
                 format!("Sign in to {}?", shared.name),
-                format!("{place} isn't signed in to it any more. Your message stays here."),
+                format!("{place} got signed out. Your message is still here."),
                 "Sign in",
                 then(move |shell, window, cx| shell.sign_in_to(profile, window, cx)),
                 window,
@@ -510,7 +511,7 @@ impl Shell {
         }
         let Some(profile) = self.composer.start.profile else {
             if self.is_getting_agents_ready(cx) {
-                let words = "Still getting your agents ready. Send it in a moment.";
+                let words = "Still getting your agents ready. Give it a second.";
                 return self.cant(words, cx);
             }
             return self.add_profile(window, cx);
@@ -612,7 +613,7 @@ impl Shell {
         if let Some(start) = self.composer.unconfirmed.started(index) {
             let at = At::New(Some(start.project));
             self.take_back(at, &start.content, window, cx);
-            self.done_unseen("That thread did start after all", cx);
+            self.done_unseen("Never mind, that thread did start", cx);
         }
     }
 
@@ -1203,7 +1204,7 @@ fn read_file(path: &std::path::Path) -> Result<Attached, String> {
     }
     if size.len() > MOST_BYTES {
         return Err(failed(format!(
-            "it's {}, and the most is 20 MB",
+            "it's {}, and the limit is 20 MB",
             words::bytes(size.len())
         )));
     }

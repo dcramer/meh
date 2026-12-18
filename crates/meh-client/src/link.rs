@@ -626,7 +626,7 @@ impl Link {
             let bytes = bytes.map_err(ClientError::NoBuild)?;
             let build = carried.build;
             if bytes.len() as u64 != build.size {
-                let why = "it changed since this app opened. Open the app again first";
+                let why = "it changed since this app opened. Restart the app first";
                 return Err(ClientError::NoBuild(std::io::Error::other(why)));
             }
             let whole = build.size;

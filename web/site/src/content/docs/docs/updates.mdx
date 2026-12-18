@@ -47,7 +47,7 @@ holds up the update like a turn does. Stop it, or choose **Update now**.
 After a day it stops whatever is still running. The app warns you an hour before, and the threads
 [pick up by themselves](/docs/threads/#when-a-turn-is-cut-off) once mehd is back.
 
-**One that doesn't work goes back by itself.** If the new version can't start, can't reach its gateway or
+**One that doesn't work gets rolled back.** If the new version can't start, can't reach its gateway or
 keeps stopping, the old one takes over again and **Settings > Devices** says why. If the new one had changed how meh
 stores things, what happened since is lost: a few minutes of messages and settings. Files stay.
 
@@ -80,7 +80,7 @@ In **Settings > Devices**, a device shows an icon when there's something to say.
 | | |
 | --- | --- |
 | **An arrow** | There's an update. Click to start it |
-| **A clock** | It starts by itself, once nothing is running. Click to start it now |
+| **A clock** | It installs itself once nothing's running. Click to update now |
 | **Turning arrows** | It's updating |
 
 The versions are at the end of each device's own page, and a client's is in its menu. Turn off **Update
@@ -92,4 +92,4 @@ automatically** to decide each time, or use [`meh update`](/docs/command/#runnin
   Linux with `systemctl --user edit mehd`. Agents still come from their makers.
 - **A build of your own** doesn't look for updates, but takes any newer one from an app you built, or
   from a file with `meh update --from mehd`. An app with another
-  build of the same number sends it once, when it first sees the device. One that went back isn't sent again.
+  build of the same number sends it once, when it first sees the device. One that was rolled back isn't sent again.

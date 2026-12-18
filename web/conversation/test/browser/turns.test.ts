@@ -433,7 +433,7 @@ test("what you were writing isn't lost when the agent takes the message first", 
   const { tab, scene } = await host.open("queue");
   await tab.run(`${button("Edit")}.click(); document.activeElement.value = "Half a thought"`);
   await teller(tab, scene)({ kind: "delivered", messages: ["q1", "q2", "q3"] });
-  assert.match(await tab.run("return document.querySelector('.tray').innerText"), /The agent took this before you saved it\./);
+  assert.match(await tab.run("return document.querySelector('.tray').innerText"), /Too late, the agent already took this one\./);
   assert.equal(await tab.run("return document.querySelector('.tray [title^=Stop]')"), null);
   await tab.run("meh.dismiss(); document.querySelector('.tray textarea').focus()");
   await tab.key("Escape");

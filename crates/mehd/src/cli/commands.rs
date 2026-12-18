@@ -74,33 +74,33 @@ pub enum Command {
         what: Option<Device>,
     },
 
-    #[command(about = "Say how mehd is doing on this device")]
+    #[command(about = "See how mehd is doing on this device")]
     Status,
-    #[command(about = "Check that everything works, and say what to do if it doesn't")]
+    #[command(about = "Check that everything works, and what to do if it doesn't")]
     Doctor {
         #[arg(help = "Another device of yours. Defaults to this one", add = ArgValueCompleter::new(completions::devices))]
         device: Option<String>,
         #[arg(help = "Print a report to share, without secrets in it", long)]
         report: bool,
     },
-    #[command(about = "Show what mehd wrote down on this device")]
+    #[command(about = "Show mehd's log on this device")]
     Logs {
-        #[arg(help = "Go on with what it writes from now on", long, short)]
+        #[arg(help = "Keep following the log", long, short)]
         follow: bool,
         #[arg(help = "How many lines", long, short = 'n', default_value_t = 50)]
         lines: usize,
     },
-    #[command(about = "Start a newer version of meh now, if there is one")]
+    #[command(about = "Update meh now, if there's anything newer")]
     Update {
         #[arg(help = "Another device of yours. Defaults to this one", add = ArgValueCompleter::new(completions::devices), conflicts_with = "all")]
         device: Option<String>,
-        #[arg(help = "Every device that has one waiting", long)]
+        #[arg(help = "Every device with an update waiting", long)]
         all: bool,
-        #[arg(help = "Only say whether there is one", long)]
+        #[arg(help = "Just check, don't install", long)]
         check: bool,
         #[arg(help = "Don't ask first, even if threads are running there", long)]
         yes: bool,
-        #[arg(help = "Give it this mehd, which starts there once nothing is running. Only a mehd you built takes one", long, value_name = "FILE", conflicts_with_all = ["all", "check", "yes"], value_hint = clap::ValueHint::FilePath)]
+        #[arg(help = "Install this mehd there, once nothing's running. Only works on a device whose mehd you built", long, value_name = "FILE", conflicts_with_all = ["all", "check", "yes"], value_hint = clap::ValueHint::FilePath)]
         from: Option<std::path::PathBuf>,
     },
     #[command(about = "Start mehd in the background, or restart it")]
@@ -121,7 +121,7 @@ pub enum Command {
         what: Option<Setup>,
     },
 
-    #[command(about = "Print what makes a shell complete `meh` commands")]
+    #[command(about = "Print shell completions for `meh`")]
     Completions { shell: String },
     #[command(about = "Say more about a command")]
     Help { topic: Vec<String> },
@@ -187,7 +187,7 @@ pub enum Thread {
         #[arg(add = ArgValueCompleter::new(completions::threads))]
         thread: String,
     },
-    #[command(about = "Put a thread away. A message brings it back")]
+    #[command(about = "Archive a thread. A message brings it back")]
     Archive {
         #[arg(add = ArgValueCompleter::new(completions::threads))]
         thread: String,
@@ -221,7 +221,7 @@ pub enum Device {
         #[arg(help = "Only ones with this tag", long)]
         tag: Option<String>,
     },
-    #[command(about = "Call one something else")]
+    #[command(about = "Rename one")]
     Rename {
         #[arg(add = ArgValueCompleter::new(completions::devices))]
         device: String,

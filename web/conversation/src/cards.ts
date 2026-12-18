@@ -53,7 +53,7 @@ export function drawWhole(block: Block, ref: BlockRef, context: CardContext): HT
   return el(
     "div",
     { class: "whole", label: nameOf(block) },
-    drawn ?? el("p", { class: "still" }, "This kind of file can't be shown here. Save it to open it in something else."),
+    drawn ?? el("p", { class: "still" }, "meh can't show this kind of file. Save it and open it in something else."),
   );
 }
 
@@ -117,7 +117,7 @@ function drawPreview(block: Block, ref: BlockRef, context: CardContext): Node | 
   }
 }
 
-export const NOT_LOADED = "It couldn't be loaded. The device it's on may be offline.";
+export const NOT_LOADED = "Couldn't load this. The device it's on may be offline.";
 
 function later(data: Data, draw: (text: string) => Node): HTMLElement {
   const box = el("div", { class: "preview" });

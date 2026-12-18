@@ -116,7 +116,7 @@ impl Shell {
         for candidate in candidates {
             let (id, harness) = (candidate.profile, candidate.harness);
             let on = now_on == Some(id);
-            let used_last = candidate.used_last.then(|| "used last here".to_owned());
+            let used_last = candidate.used_last.then(|| "last used here".to_owned());
             let also = candidate.account.clone();
             let detail = [candidate.account, used_last.unwrap_or_default()]
                 .into_iter()
@@ -195,7 +195,7 @@ impl Shell {
         };
         let all = self.models_of(profile);
         if all.is_empty() {
-            let words = "The agent hasn't said which models it has yet.";
+            let words = "The agent hasn't listed its models yet.";
             return vec![Line::note(words)];
         }
         let quotas = &self.hub.read(cx).index.quotas;

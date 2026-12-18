@@ -14,7 +14,7 @@ impl Shell {
         let github = &index.github;
         let row = Row::new("GitHub").detail(match (github.cannot_sign_in, github.is_over) {
             (true, _) => "This build of meh can't sign in",
-            (false, true) => "Its sign-in ran out",
+            (false, true) => "Its sign-in expired",
             (false, false) => "To follow, open and merge pull requests",
         });
         let row = match connectors::needs_github(index) {

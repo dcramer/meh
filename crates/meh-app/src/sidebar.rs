@@ -725,9 +725,9 @@ impl Shell {
             ),
         };
         let when = if online {
-            "right away".into()
+            String::new()
         } else {
-            format!("once {worker} is back online")
+            format!(", once {worker} is back online")
         };
         lines.push(Line::default());
         let kept = folders::kept(&hub.index, thread);
@@ -748,7 +748,7 @@ impl Shell {
             ..Line::new("Delete…", move |shell, window, cx| {
                 shell.confirm_removal(
                     format!("Delete “{title}”?"),
-                    format!("{what} and anything not committed go for good, {when}. {branch} in the repository."),
+                    format!("{what} and anything not committed are gone for good{when}. {branch} in the repository."),
                     vec![],
                     "Delete thread",
                     then(move |shell, window, cx| {

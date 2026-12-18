@@ -157,7 +157,7 @@ impl Hub {
     pub fn cut_off(&self) -> Option<String> {
         let name = self.gateway_name();
         (self.status != Status::Online)
-            .then(|| format!("Can't reach {name}. Your message stays here until you send it."))
+            .then(|| format!("Can't reach {name}. Your message is still here, so try again later."))
     }
 
     pub fn remember(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Prefs)) {

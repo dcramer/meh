@@ -252,12 +252,12 @@ impl Updates {
 
     pub fn now(&self) -> Result<(), String> {
         if self.wanted.borrow().is_none() {
-            return Err("There's no newer version to start".to_owned());
+            return Err("There's nothing newer to install".to_owned());
         }
         if !*self.proven.borrow() {
             let own = Version::own();
             return Err(format!(
-                "It just updated to {own}, and is making sure that works. Try again in a moment"
+                "It just updated to {own} and is still checking that it works. Give it a minute"
             ));
         }
         self.now.send_replace(true);
@@ -380,7 +380,7 @@ impl Updates {
                 Err(error) => {
                     meh_telemetry::report!(error, %version, "couldn't update");
                     hold = None;
-                    say(None, Some(format!("Couldn't get it: {error}")), None);
+                    say(None, Some(format!("Update failed: {error}")), None);
                     self.now.send_replace(false);
                     self.asked_within(LOOK, &mut wanted).await;
                 }

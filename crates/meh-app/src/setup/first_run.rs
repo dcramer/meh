@@ -530,7 +530,7 @@ impl Shell {
                     format!("No git repos in {whose} home folder.")
                 }
             } else {
-                "None by that name.".to_owned()
+                "No matches.".to_owned()
             };
             content.push(text(words, cx).into_any_element());
             return content;

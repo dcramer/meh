@@ -92,7 +92,10 @@ async fn overview(context: &Context<'_>) -> Result<View, String> {
     let Context { desk, thread, .. } = *context;
     let local = desk.worker().local(thread).map_err(say)?;
     if local.removed {
-        let (title, text) = ("No folder", "It was cleaned up. A message brings it back.");
+        let (title, text) = (
+            "No folder",
+            "It's been cleaned up. Send a message to bring it back.",
+        );
         return Ok(View::Nothing {
             title: title.into(),
             text: text.into(),

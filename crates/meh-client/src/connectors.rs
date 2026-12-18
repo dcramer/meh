@@ -87,10 +87,10 @@ fn wants_sign_in(
     match &connector.server {
         McpServer::Http { sign_in: true, .. } => match index.sign_ins.get(&id) {
             None => Some("Not signed in"),
-            Some(its) => its.is_over.then_some("Its sign-in ran out"),
+            Some(its) => its.is_over.then_some("Its sign-in expired"),
         },
         McpServer::Http { secrets, .. } if secrets.is_empty() && is_refused => {
-            Some("It asks for a sign-in")
+            Some("It wants you to sign in")
         }
         _ => None,
     }
@@ -274,7 +274,7 @@ mod tests {
 
         index.sign_ins.get_mut(&id).unwrap().is_over = true;
         let row = &rows(&index)[0];
-        assert_eq!(row.wants_sign_in, Some("Its sign-in ran out"));
+        assert_eq!(row.wants_sign_in, Some("Its sign-in expired"));
         assert_eq!(row.signed_in, None);
     }
 
@@ -288,7 +288,7 @@ mod tests {
         let refused = Some(ConnectorUse::NOT_LET_IN);
         on_a_computer(&mut index, id, uses(&[], 0, refused));
         let row = &rows(&index)[0];
-        assert_eq!(row.wants_sign_in, Some("It asks for a sign-in"));
+        assert_eq!(row.wants_sign_in, Some("It wants you to sign in"));
         assert!(row.problems.is_empty() && row.weight.is_empty());
 
         let (mut index, id) = with(McpServer::Http {

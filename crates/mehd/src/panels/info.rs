@@ -51,7 +51,7 @@ impl Panel for Info {
             let model = format!("{model}{}", effort.unwrap_or_default());
             let sandbox = format!("Off. The agent can do what your user can on {computer}.");
             let folder = if local.removed {
-                "Cleaned up. A message brings it back.".to_owned()
+                "Cleaned up. Send a message to bring it back.".to_owned()
             } else {
                 local.worktree.path.display().to_string()
             };

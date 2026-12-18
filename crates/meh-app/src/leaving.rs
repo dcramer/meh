@@ -19,8 +19,8 @@ pub enum Leaving {
 impl Leaving {
     fn then(self) -> &'static str {
         match self {
-            Self::Quit => "meh closes when that's done.",
-            Self::RestartToUpdate => "meh restarts when that's done.",
+            Self::Quit => "meh will close once that's done.",
+            Self::RestartToUpdate => "meh will restart once that's done.",
         }
     }
 

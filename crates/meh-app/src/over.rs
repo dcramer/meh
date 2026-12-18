@@ -940,7 +940,7 @@ impl Shell {
             .when(nothing_found, |popup| {
                 let words = match &list.search {
                     Some(search) if !search.is_done() => "Searching…",
-                    Some(_) => "Nothing found.",
+                    Some(_) => "No matches.",
                     None => say(Moment::NothingFound, meh_client::now_ms()),
                 };
                 popup.child(ui::quiet(words, cx).p(px(9.)))
@@ -1371,7 +1371,7 @@ fn scrolling(
 impl Kind {
     fn search(&self, lines: &[Line]) -> Option<String> {
         let what = match self {
-            Self::Jump => return Some("Jump to anything, or find what was said".into()),
+            Self::Jump => return Some("Jump to anything, or search your threads".into()),
             Self::Projects => "projects",
             Self::Computers => "devices",
             Self::Profiles => "profiles",

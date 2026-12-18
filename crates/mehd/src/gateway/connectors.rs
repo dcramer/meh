@@ -199,7 +199,7 @@ impl Gateway {
                 })
             };
             let worker = own.or_else(other).ok_or_else(|| {
-                GatewayError::Worker("none of your devices is online to try it".into())
+                GatewayError::Worker("none of your devices are online to try it".into())
             })?;
             (worker, lent)
         };

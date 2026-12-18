@@ -685,7 +685,7 @@ async fn everybody_shares_one_copy_of_a_pull_request() {
     github.set(|how| how.left = Some(0));
     ask(0).await.unwrap();
     let limited = ask(0).await.unwrap().trouble.unwrap();
-    assert!(limited.contains("allows no more questions"), "{limited}");
+    assert!(limited.contains("is rate limiting meh"), "{limited}");
     let after = github.asked();
     assert_eq!(after.0, before.0 + 1, "it doesn't ask once it knows");
 }

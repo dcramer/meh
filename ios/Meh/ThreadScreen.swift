@@ -65,7 +65,7 @@ struct ThreadScreen: View {
         let agent = info.agent ?? "the agent"
         if let until = info.pausedUntilMs {
             let at = Date(timeIntervalSince1970: Double(until) / 1000).formatted(date: .omitted, time: .shortened)
-            return "Reply, sent at \(at)"
+            return "Reply. It'll go out at \(at)"
         }
         if info.question { return "Answer \(agent)" }
         return "Reply to \(agent)"

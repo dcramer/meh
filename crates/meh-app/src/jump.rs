@@ -142,7 +142,7 @@ impl Shell {
             })
             .collect();
         if !lines.is_empty() {
-            lines.insert(0, Line::heading("Said and done"));
+            lines.insert(0, Line::heading("In your threads"));
         }
         let note = search.trouble.clone();
         let note = note.or_else(|| search.looking.not_searched(index));

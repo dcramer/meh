@@ -146,9 +146,7 @@ impl LicenseList {
                 let chosen = self.chosen_row == Some(row);
                 self.render_package(row, &LICENSES.packages[package], open, chosen, cx)
             }
-            Some(Row::Nothing) => ui::quiet("Nothing by that name.", cx)
-                .py(px(8.))
-                .into_any_element(),
+            Some(Row::Nothing) => ui::quiet("No matches.", cx).py(px(8.)).into_any_element(),
             None => return Empty.into_any_element(),
         };
         div()

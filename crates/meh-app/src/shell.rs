@@ -1467,7 +1467,7 @@ impl Shell {
             (Some(why), _) => format!("The conversation can't be shown: {why}."),
             (_, Some(Waiting::Offline)) => {
                 format!(
-                    "{name} is offline, and its threads' conversations stay there. This one opens when it's back."
+                    "{name} is offline, and this conversation lives there. It'll open once {name} is back."
                 )
             }
             (_, Some(Waiting::Gone)) => "This thread was deleted.".into(),
@@ -1510,9 +1510,12 @@ impl Shell {
                 )
             }
             None if hub.hosted_here => {
-                format!("It's on this {own}, and may have stopped.")
+                format!("It runs on this {own}, and it may have stopped.")
             }
-            None => format!("{} This app connects as soon as it's back.", sentence(why)),
+            None => format!(
+                "{} This app reconnects as soon as it's back.",
+                sentence(why)
+            ),
         };
         let start =
             hub.hosted_here.then(|| {

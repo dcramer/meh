@@ -207,7 +207,7 @@ impl Shell {
                     row.child(ui::quiet(words, cx)).child(see)
                 }
                 Account::Subscription { .. } if profile.harness == Harness::Antigravity => {
-                    let words = "Antigravity only says when a limit is reached.";
+                    let words = "Antigravity only tells you once you've hit a limit.";
                     row.child(ui::quiet(words, cx))
                 }
                 _ => row.child(ui::quiet("Shown after its first reply.", cx)),
@@ -303,7 +303,7 @@ impl Shell {
             ..Line::new("Remove…", move |shell, window, cx| {
                 shell.confirm_removal(
                     format!("Remove {remove}?"),
-                    format!("Threads that use it can't take new turns.{agent} {kept}"),
+                    format!("Threads that use it can't go any further.{agent} {kept}"),
                     sign_outs.clone(),
                     "Remove profile",
                     then(move |shell, window, cx| {

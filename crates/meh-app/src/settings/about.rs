@@ -43,7 +43,7 @@ impl Shell {
         content.push(section("Type", cx));
         content.extend(TYPE.iter().map(|it| credit_row(it, cx)));
         content.push(section(
-            "Installed by meh where they're missing, under their own terms",
+            "Installed by meh if you don't have them, on their own terms",
             cx,
         ));
         content.extend(INSTALLED.iter().map(|it| credit_row(it, cx)));

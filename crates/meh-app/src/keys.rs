@@ -98,7 +98,7 @@ shortcuts! {
     main "shift-n" => NextWaiting, "Next thread that needs you, or is unread";
     ctrl "tab" => NextThread, "Next thread";
     ctrl "shift-tab" => PreviousThread, "Previous thread";
-    alone "escape" => Dismiss, "Close what's open. Twice stops the agent";
+    alone "escape" => Dismiss, "Close whatever's open. Press twice to stop the agent";
     ctrl "`" => ToggleTerminal, "Show or hide the terminal";
     main "b" => ToggleSidebar, "Show or hide the sidebar";
     main "[" => Back, "Back";

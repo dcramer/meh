@@ -114,8 +114,7 @@ impl Shell {
                 let open = ui::button("open-page", "Open the page again", Weight::Quiet, cx)
                     .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&page)))
                     .into_any_element();
-                let words = "Sign in on the page that just opened in your browser. meh carries on by \
-                             itself when you're done.";
+                let words = "Sign in on the page that just opened in your browser. meh takes it from there.";
                 let mut content = vec![text(words, cx).into_any_element()];
                 let mut next = vec![];
                 if let Some(typed) = setup.map(|setup| &setup.field) {

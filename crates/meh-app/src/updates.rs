@@ -353,12 +353,12 @@ fn is_still_right(ready: Version, found: &Result<Option<Version>, UpdateError>) 
 impl Standing {
     fn words(&self) -> String {
         match self {
-            Self::BuiltFromSource => "You built this one, so it doesn't update itself.".into(),
-            Self::Looking => "Looking for a newer version.".into(),
+            Self::BuiltFromSource => "You built this one, so updating it is on you.".into(),
+            Self::Looking => "Checking for updates.".into(),
             Self::Newest => "This is the newest version.".into(),
             Self::Out(version) => format!("{} is out.", version.title()),
             Self::ByHand(version, why) => format!("{} is out. {why}.", version.title()),
-            Self::Getting(version) => format!("Getting {}.", version.name()),
+            Self::Getting(version) => format!("Downloading {}.", version.name()),
             Self::Ready(version) => format!("{} is ready.", version.title()),
             Self::Failed(why) => sentence(&format!("couldn't update: {why}")),
         }

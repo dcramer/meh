@@ -97,7 +97,7 @@ impl Shell {
         let rows = [
             Row::new("Theme").control(segments(looks, cx)),
             Row::new(when)
-                .detail("You always hear when one needs you.")
+                .detail("You'll always hear when one needs you.")
                 .control(notify),
         ];
         let rows = rows.into_iter().chain(self.tray_row(cx));
@@ -178,7 +178,7 @@ impl Shell {
     fn dsn_row(&mut self, now: &Diagnostics, window: &mut Window, cx: &mut Context<Self>) -> Row {
         let refused = self.fields.diagnostics.dsn_before_a_bad_one.as_ref() == Some(&now.dsn);
         let detail = match (refused, &now.dsn) {
-            (true, Some(_)) => "That isn't a DSN, so the last one is still used.",
+            (true, Some(_)) => "That isn't a DSN, so meh is still using the last one.",
             (true, None) => "That isn't a DSN. Yours is in Sentry, under Client Keys.",
             (false, None) if now.is_on() && meh_telemetry::is_built_in() => {
                 "Reports go to meh until you add it."
@@ -240,7 +240,7 @@ impl Shell {
             .children(names::off(asking))
             .on_click(cx.listener(Self::copy_debug_report));
         Row::new("Debug report")
-            .detail("What each device finds, and the end of its log. Secrets are taken out.")
+            .detail("A checkup of each device and the end of its log, minus the secrets.")
             .control(copy)
     }
 
@@ -333,7 +333,7 @@ impl Shell {
                 .map(|(_, name, _)| format!("== {name}\nOffline")),
         );
         if online.is_empty() {
-            return self.cant("None of your devices is online.", cx);
+            return self.cant("None of your devices are online.", cx);
         }
         self.fields.report = Some((parts, online.len()));
         for (worker, name, _) in online {

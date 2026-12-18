@@ -136,7 +136,7 @@ impl Shell {
         let remove = Line::new("Remove…", move |shell, window, cx| {
             shell.confirm_removal(
                 format!("Remove {remove}?"),
-                "It leaves meh on every device. Its folders stay where they are, and so do its threads' branches.",
+                "It's gone from meh on every device. Its folders and its threads' branches stay put.",
                 vec![],
                 "Remove project",
                 then(move |shell, window, cx| {
@@ -197,7 +197,7 @@ impl Shell {
             window,
             cx,
         );
-        let copied = "Files git doesn't carry, with commas in between";
+        let copied = "Files that aren't in git, separated by commas";
         let rows = [
             ("Copy from your checkout", copied, "copy", copy),
             ("Setup script", "Before the agent starts", "script", script),
@@ -279,8 +279,10 @@ impl Shell {
         lines.push(Line::new("Add a secret…", move |shell, window, cx| {
             let (name, server) = (own.clone(), server.clone());
             let title = match &server {
-                McpServer::Command { .. } => "Which environment variable? Such as LINEAR_API_KEY.",
-                McpServer::Http { .. } => "Which header? Such as Authorization.",
+                McpServer::Command { .. } => {
+                    "Which environment variable? Something like LINEAR_API_KEY."
+                }
+                McpServer::Http { .. } => "Which header? Something like Authorization.",
             };
             shell.ask_for(
                 title,
@@ -343,7 +345,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let title = format!(
-            "What's {name}? Your gateway keeps it, for every device that runs this project."
+            "What's {name}? Your gateway keeps it for every device that runs this project."
         );
         self.ask_for_secret(
             title,

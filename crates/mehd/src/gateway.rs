@@ -80,7 +80,7 @@ pub enum GatewayError {
     SetUpAlready(String),
     #[error("no such thread")]
     NoThread,
-    #[error("{0} is becoming your gateway. Try again in a moment")]
+    #[error("{0} is taking over as your gateway. Give it a minute")]
     Moving(String),
     #[error("{} is your gateway now", .0.name)]
     Moved(Box<Moved>),

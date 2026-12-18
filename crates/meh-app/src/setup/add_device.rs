@@ -566,7 +566,7 @@ impl Shell {
         };
         let is_back = self.device_there(&what, cx).is_some();
         let detail = match (&what, gateway, is_running) {
-            _ if is_back => "Added already, but offline",
+            _ if is_back => "Already added, but offline",
             (_, true, _) => "A gateway of its own",
             (Pick::Here, ..) => "Threads stop when it sleeps",
             (_, _, false) => "Stopped. Adding it starts it",
@@ -740,12 +740,11 @@ impl Shell {
             let fresh = ui::button("fresh", "Get a new one", Weight::Plain, cx)
                 .on_click(cx.listener(|shell, _, window, cx| shell.fresh_code(window, cx)));
             let line = div().flex().items_center().gap(px(10.));
-            let line = line.child(text("That code ran out.", cx)).child(fresh);
+            let line = line.child(text("That code expired.", cx)).child(fresh);
             return vec![line.into_any_element(), self.foot(None, vec![back], cx)];
         }
         let link = client::phone_invitation(&code.addresses, &code.code);
-        let words =
-            "Point the phone's camera at this, or open meh on it. Pairing starts by itself.";
+        let words = "Point the phone's camera at this, or open meh on it. meh takes it from there.";
         let waits = div()
             .flex()
             .flex_wrap()
@@ -773,7 +772,7 @@ impl Shell {
             let fresh = ui::button("fresh", "Get a new one", Weight::Plain, cx)
                 .on_click(cx.listener(|shell, _, window, cx| shell.fresh_code(window, cx)));
             let line = div().flex().items_center().gap(px(10.));
-            let line = line.child(text("That command ran out.", cx)).child(fresh);
+            let line = line.child(text("That command expired.", cx)).child(fresh);
             return vec![line.into_any_element()];
         }
         let join = |installer: &Installer| installer.join_command(&code.addresses, &code.code);
@@ -945,7 +944,7 @@ impl Shell {
         }
         let mut content = vec![names::field("Find a system", find).into_any_element()];
         content.push(match rows.is_empty() {
-            true => text("None by that name.", cx).into_any_element(),
+            true => text("No matches.", cx).into_any_element(),
             false => div()
                 .id("systems")
                 .max_h(px(300.))
@@ -1036,7 +1035,7 @@ impl Shell {
         });
         let mut content = vec![group(rows.collect::<Vec<_>>())];
         if is_going {
-            let words = "You can close this. It carries on while the app is open.";
+            let words = "You can close this. It'll keep going while the app is open.";
             content.push(text(words, cx).into_any_element());
         } else if self.is_late() {
             content.push(text(LATE_WORDS, cx).into_any_element());
@@ -1118,7 +1117,7 @@ impl Shell {
         ));
         let rows = [
             Row::new(format!("Yes, it's {name}"))
-                .detail("It was set up again. It takes the old one's place, with its name, group and tags. Threads that aren't on it any more leave your list.")
+                .detail("It was set up again. It takes the old one's place, with its name, group and tags. Threads it no longer has disappear from your list.")
                 .control(replace),
             Row::new("No, it's a copy")
                 .detail(format!("A cloned disk, for example. Both stay, and this one is {its}."))

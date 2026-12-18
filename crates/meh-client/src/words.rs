@@ -250,7 +250,7 @@ impl Room {
                     format!("{left}, {}", ago(*as_of_ms, now))
                 }
             }
-            Self::Out { until_ms } => format!("No room until {}", when(*until_ms, now)),
+            Self::Out { until_ms } => format!("Out until {}", when(*until_ms, now)),
             Self::PerUse => "Billed per use".into(),
             Self::Unknown => String::new(),
         }

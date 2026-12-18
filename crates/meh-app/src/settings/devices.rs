@@ -71,7 +71,7 @@ impl Shell {
             let rows: Vec<_> = rows
                 .map(|(at, host)| self.tunnel_row(at, host, cx))
                 .collect();
-            content.push(section("Connected through SSH", rows));
+            content.push(section("Connected over SSH", rows));
         }
         content.push(self.render_clients(cx));
         content.push(self.render_updates(cx));
@@ -185,7 +185,7 @@ impl Shell {
         let hub = self.hub.read(cx);
         let to = hub.moves_to?;
         let words = if to == id {
-            "Becoming your gateway".to_owned()
+            "Taking over as your gateway".to_owned()
         } else if self.gateway(cx) == Some(id) {
             format!("Moving the gateway to {}", hub.device_name(to))
         } else {
@@ -268,7 +268,7 @@ impl Shell {
         let on = !self.hub.read(cx).index.state.no_updates;
         let is_looking = matches!(self.fields.check, Some(Check::Looking));
         let said = match &self.fields.check {
-            None => "meh looks by itself every 6 hours.".to_owned(),
+            None => "meh checks every 6 hours anyway.".to_owned(),
             Some(Check::Looking) => "Looking".to_owned(),
             Some(Check::Done(words)) => words.clone(),
         };
@@ -290,7 +290,7 @@ impl Shell {
         let rows = [
             Row::new("Check for updates").detail(said).control(look),
             Row::new("Update automatically")
-                .detail("This app, and every device once no turn is running.")
+                .detail("This app, and each device once nothing's running on it.")
                 .control(switch),
         ];
         section(
@@ -312,7 +312,7 @@ impl Shell {
         self.ask_either(asked, window, cx, |shell, found, _, cx| {
             let at = words::clock(meh_client::now_ms());
             shell.fields.check = Some(Check::Done(match found {
-                Ok(None) => format!("No newer version. Checked at {at}."),
+                Ok(None) => format!("Nothing new. Checked at {at}."),
                 Ok(Some(version)) => format!("{version} is out. Checked at {at}."),
                 Err(why) => sentence(&why),
             }));
@@ -389,10 +389,8 @@ impl Shell {
         let mut rows = vec![];
         if !info.online {
             let row = match self.hub.read(cx).place_here(id) {
-                Some(_) => {
-                    Row::new("It's on this computer").detail("This puts mehd back if it's gone.")
-                }
-                None => Row::new("Check that it's on")
+                Some(_) => Row::new("It's on this computer").detail("Puts mehd back if it's gone."),
+                None => Row::new("Is it turned on?")
                     .detail("Setting it up again keeps the threads that are still on it."),
             };
             rows.push(row.control(self.way_back(id, cx)).render(cx));
@@ -425,8 +423,8 @@ impl Shell {
         let on = !device.no_threads;
         let words = match (on, self.running_on(id, cx)) {
             (true, _) => "",
-            (false, 0) => "Takes no threads",
-            (false, _) => "Takes no more threads. The ones running there finish first.",
+            (false, 0) => "Doesn't run threads",
+            (false, _) => "No new threads. The ones already running get to finish.",
         };
         let switch = ui::switch("runs", "Run threads", on, cx).on_click(
             cx.listener(move |shell, _, _, cx| shell.change(Op::DeviceThreads { id, on: !on }, cx)),
@@ -481,7 +479,7 @@ impl Shell {
             rows.insert(0, Row::new("Other computers can't connect").detail(words));
         }
         section(
-            "Where others reach it",
+            "How others reach it",
             rows.into_iter()
                 .map(|row| row.render(cx))
                 .collect::<Vec<_>>(),
@@ -652,7 +650,7 @@ impl Shell {
                     move |shell, typed, _, cx| {
                         let tag = place::tag(&typed).map_err(|why| sentence(&why))?;
                         if automatic.contains(&tag) {
-                            return Err(format!("It's tagged {tag} already."));
+                            return Err(format!("It's already tagged {tag}."));
                         }
                         shell.change(Op::DeviceTag { id, tag, on: true }, cx);
                         Ok(())

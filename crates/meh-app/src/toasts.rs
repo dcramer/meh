@@ -395,7 +395,7 @@ mod tests {
 
     #[test]
     fn what_takes_longer_to_read_stays_longer_and_a_failure_longest() {
-        let long = Words::of("studio is offline. Your message stays here until you send it.");
+        let long = Words::of("studio is offline. Your message is still here, so try again later.");
         let short = Kind::Done.time_to_read(&Words::of("Copied the link"));
         assert_eq!(short, 3 * SECOND);
         assert!(Kind::Done.time_to_read(&long) > short);

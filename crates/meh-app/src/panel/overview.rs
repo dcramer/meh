@@ -199,7 +199,7 @@ impl Shell {
         let profiles = &self.hub.read(cx).index.state.profiles;
         let profile = self.profile(cx).and_then(|id| profiles.get(&id));
         let agent = profile.map_or("The agent", |profile| profile.harness.short_name());
-        format!("{agent} showed you")
+        format!("From {agent}")
     }
 
     fn render_thing(

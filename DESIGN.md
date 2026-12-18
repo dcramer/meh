@@ -165,15 +165,33 @@ is on us. It's an app for ignoring your computer, and it's called meh. We know.
   no “powerful”, “seamless” or “supercharge”.
 - **True.** A joke that isn't also a fact gets cut.
 
+**Read it out loud.** If you wouldn't say it to someone at the next desk, rewrite it. What goes wrong is rarely
+corporate. It's stiff, or it explains the plumbing:
+
+- **Say what it means for them, not how meh does it.** Nobody asked which program sends what to which. Mention a part of
+  meh only if they have to do something about it, such as keep the app open.
+- **Use the word everyone uses.** Updating, checking, expired, no matches, rolled back. A fresh way to say an old thing
+  reads like a bad translation.
+- **Name it before you call it “it”.** A tooltip or a toast has nothing above it to point back to.
+- **Say it once.** A spinner beside “Updating” is the whole story. Add a second sentence only for what they'd ask next.
+- **Two short sentences beat a clever one.** Don't leave out so many words that it turns into a riddle.
+
 | We'd say | Not |
 | --- | --- |
 | Go to bed. | Ship faster while you sleep! |
 | A meta-harness that runs on your devices and works with any client. We named it accordingly. | The next-generation agent platform |
 | Nothing needs you. Meh. | You're all caught up! 🎉 |
 | It's late. This can run while you sleep. | Unlock 24/7 productivity |
+| Updating | Updating. This app is sending it. |
+| Waiting for the gateway to update first. Keep this app open. | It goes after the gateway. |
+| 0.4.4 crashed, so meh rolled it back. | 0.4.4 crashed, so it went back. |
+| Its sign-in expired | Its sign-in ran out |
+| No matches. | None by that name. |
+| atlas is offline, and this conversation lives there. | atlas is offline, and its threads' conversations stay there. |
 
-**One joke at a time, where there's nothing else to do:** the splash page, an empty screen, a release, a drawing. In the
-docs, at most in a description or a first line.
+**One joke at a time, where nobody's in a hurry:** the splash page, a greeting, an empty screen, a tip, a heading they
+could guess anyway (“Hungriest threads”), a release, a drawing. In the docs, at most in a description or a first line.
+What they see fifty times a day stays plain, as the joke won't survive it.
 
 **No jokes when something's wrong or at stake:** errors, questions from an agent, security, money, or deleting things.
 Those are still casual, just plain:

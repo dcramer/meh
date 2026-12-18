@@ -285,7 +285,7 @@ impl Actor {
         self.hold(queued.as_ref());
         let name = self.shared.name.lock().unwrap().clone();
         let error = format!(
-            "The disk on {name} is full. Make some room there, then send a message to go on."
+            "The disk on {name} is full. Make some room there, then send a message to carry on."
         );
         self.stop(TurnEnd::Failed {
             error: error.clone(),

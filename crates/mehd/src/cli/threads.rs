@@ -117,7 +117,7 @@ pub fn state(summary: &Summary, now: u64) -> String {
         Mark::Running => "running".to_owned(),
         Mark::Failed => "failed".to_owned(),
         Mark::Paused if summary.cut_off.is_some() && summary.auto_resume => {
-            "cut off, picks up by itself".to_owned()
+            "cut off, will pick up on its own".to_owned()
         }
         Mark::Paused if summary.cut_off.is_some() => "cut off".to_owned(),
         Mark::Paused => match summary.paused_until_ms {

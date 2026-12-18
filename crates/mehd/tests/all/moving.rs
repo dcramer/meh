@@ -584,7 +584,7 @@ async fn a_move_the_old_gateway_gave_up_on_is_undone() {
         }
     };
     let refused = timeout(Duration::from_secs(20), refused).await.unwrap();
-    assert!(refused.contains("becoming your gateway"), "{refused}");
+    assert!(refused.contains("taking over as your gateway"), "{refused}");
     assert!(net.gpu.keeps("hush"));
 
     net.atlas.run(&[]);

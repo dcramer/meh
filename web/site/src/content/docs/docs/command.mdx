@@ -43,7 +43,7 @@ win-01 has been offline since 11:40.  meh doctor win-01
 | `meh thread send fix-the-race "…"` | Send it a message |
 | `meh thread answer fix-the-race 1` | Answer with a choice's number or your own words. Without either, see the question |
 | `meh thread stop fix-the-race` | Interrupt it, or stop what it left in the background |
-| `meh thread archive fix-the-race` | Put it away |
+| `meh thread archive fix-the-race` | Archive it |
 | `meh project` | Your projects, and where they are |
 | `meh profile` | Your [profiles](/docs/profiles/), and where they're signed in |
 | `meh connector` | Your connectors. You add those in the app, because they decide what leaves your devices |
@@ -62,14 +62,14 @@ A thread goes by its branch, with or without `meh/` in front: `fix-the-race`. It
 | --- | --- |
 | `meh status` | How mehd is doing on this device |
 | `meh doctor [device]` | Check that everything works. `--report` makes a report to share, without secrets |
-| `meh logs` | What mehd wrote down here. `-f` goes on, `-n 200` shows more |
-| `meh update [device]` | Start a newer version now, instead of once nothing is running. `--all` is every device, `--check` only looks. `--from mehd` gives it [one you built](/docs/updates/#by-hand) |
+| `meh logs` | mehd's log. `-f` keeps following it, `-n 200` shows more |
+| `meh update [device]` | Start a newer version now, instead of once nothing is running. `--all` is every device, `--check` just looks. `--from mehd` gives it [one you built](/docs/updates/#by-hand) |
 | `meh start` | Start mehd |
 | `meh stop` | Stop mehd until you start it |
 | `meh restart` | Stop it and start it again |
 | `meh audit` | What each device did, newest last |
 | `meh device` | List your devices, and [how busy](/docs/worker/#how-busy-it-is) each is. `--tag gpu` only has some |
-| `meh device rename gpu-01 trainer` | Call one something else |
+| `meh device rename gpu-01 trainer` | Rename one |
 | `meh device tag gpu-01 big` | Add a [tag](/docs/placement/). `--remove` takes it off |
 | `meh device remove gpu-01` | Cut one off. Its threads stay on it |
 

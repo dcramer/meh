@@ -268,7 +268,7 @@ class TrayRow {
       this.#send({ call: "copy", text: field.value });
       this.#gone();
     });
-    field.before(el("p", { class: "tray-note" }, "The agent took this before you saved it."));
+    field.before(el("p", { class: "tray-note" }, "Too late, the agent already took this one."));
     this.#actions.replaceChildren(copy, iconButton("remove", "Close", this.#gone));
     return true;
   }

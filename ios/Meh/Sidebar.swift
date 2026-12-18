@@ -53,7 +53,7 @@ struct Sidebar: View {
                             }
                         }
                         if found.isEmpty {
-                            Text("Nothing called that.")
+                            Text("No matches.")
                                 .font(.control)
                                 .foregroundStyle(look.quiet)
                                 .padding(12)

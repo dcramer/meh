@@ -1129,7 +1129,7 @@ fn render_diff(path: &str, text: &str, key: &str, look: &Look) -> AnyElement {
                 div()
                     .px(px(12.))
                     .text_color(look.quiet)
-                    .child("Nothing to show: it may be a binary file."),
+                    .child("Can't show this one. It may be a binary file."),
             )
         })
         .child(line_list(key, lines))

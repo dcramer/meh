@@ -9,7 +9,7 @@ import type { Queued } from "./turns.ts";
 const SLOW_MS = 1000;
 
 export class SendingView {
-  readonly el = el("section", { class: "turn sending", label: "On its way", hidden: true });
+  readonly el = el("section", { class: "turn sending", label: "Sending", hidden: true });
   #context: ViewContext;
   #views = new Map<number, MessageView>();
   #said = el("div");
@@ -40,7 +40,7 @@ export class SendingView {
       this.#line.before(view.el);
       view.placed();
     }
-    this.#said.textContent = isStarting ? "Getting its worktree ready." : "Sending.";
+    this.#said.textContent = isStarting ? "Setting up its worktree." : "Sending.";
     this.#tellWhenSlow(messages);
   }
 

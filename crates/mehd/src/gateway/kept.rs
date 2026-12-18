@@ -13,7 +13,7 @@ pub enum Trouble {
     SignedOut(&'static str),
     #[error("couldn't reach {0}")]
     Unreachable(&'static str),
-    #[error("{0} allows no more questions for now, so this may be old")]
+    #[error("{0} is rate limiting meh, so this may be out of date")]
     Limited(&'static str),
     #[error("{0}")]
     Refused(String),

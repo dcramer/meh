@@ -483,9 +483,16 @@ impl Reaching {
     fn now_does(&mut self, doing: Doing) {
         let (past, now) = match doing {
             Doing::Connecting => (None, "Signing in"),
-            Doing::Sending(_) => (Some("Signed in".to_owned()), "Sending meh"),
+            Doing::Sending(_) => (Some("Signed in".to_owned()), "Copying meh over"),
             Doing::SettingUp { was_sent } => (
-                Some(if was_sent { "Sent meh" } else { "Signed in" }.to_owned()),
+                Some(
+                    if was_sent {
+                        "Copied meh over"
+                    } else {
+                        "Signed in"
+                    }
+                    .to_owned(),
+                ),
                 "Setting it up",
             ),
         };
@@ -494,7 +501,7 @@ impl Reaching {
         }
         self.past
             .extend(past.map(|past| match (&self.sent, past.as_str()) {
-                (Some(what), "Sent meh") => format!("Sent meh, for {what}"),
+                (Some(what), "Copied meh over") => format!("Copied meh over, for {what}"),
                 _ => past,
             }));
         self.words = now;

@@ -28,7 +28,7 @@ use meh_proto::{
 };
 
 const EVERYWHERE: &str = "global";
-const NOWHERE: &str = "None of your devices is online, so there's nowhere to sign in.";
+const NOWHERE: &str = "None of your devices are online, so there's nowhere to sign in.";
 
 pub struct Adding {
     worker: DeviceId,
@@ -768,7 +768,7 @@ impl Shell {
                 let open = ui::button("open-chatgpt", "Open the page again", Weight::Quiet, cx)
                     .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
                     .into_any_element();
-                let words = "Sign in on the page that just opened in your browser. meh carries on by itself when you're done.";
+                let words = "Sign in on the page that just opened in your browser. meh takes it from there.";
                 let next = self.next_button("Continue", ready, cx);
                 let content = vec![
                     text(words, cx).into_any_element(),

@@ -38,7 +38,10 @@ impl Panel for Files {
         Box::pin(async move {
             let local = context.desk.worker().local(context.thread).map_err(say)?;
             if local.removed {
-                let (title, text) = ("No folder", "It was cleaned up. A message brings it back.");
+                let (title, text) = (
+                    "No folder",
+                    "It's been cleaned up. Send a message to bring it back.",
+                );
                 return Ok(show(View::Nothing {
                     title: title.into(),
                     text: text.into(),

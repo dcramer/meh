@@ -229,7 +229,7 @@ test("a question it stopped asking says so", () => {
 
 test("a pause says whose limit, and whether it picks up by itself", () => {
   const pause = { window: "5-hour", until: at(14, 30), auto: true, resumed: null, over: false, at: at(13, 38) };
-  assert.equal(paused(pause, "Work Claude", today), "Work Claude hit its 5-hour limit, so the thread paused at 13:38. It picks up by itself at 14:30.");
+  assert.equal(paused(pause, "Work Claude", today), "Work Claude hit its 5-hour limit, so the thread paused at 13:38. It'll pick up on its own at 14:30.");
   const tries = { ...pause, window: "", tries: true };
   assert.equal(paused(tries, "Codex", today), "Codex hit its limit, so the thread paused at 13:38. OpenAI doesn't say when it resets, so meh tries again at 14:30, or when you send something.");
   assert.equal(paused({ ...tries, auto: false }, "Codex", today), "Codex hit its limit, so the thread paused at 13:38. It won't pick up until you send something.");
@@ -238,7 +238,7 @@ test("a pause says whose limit, and whether it picks up by itself", () => {
 
 test("a turn that was cut off says by what, and that it picks up", () => {
   const pause = { window: "", until: 0, auto: true, cutOff: "meh", resumed: null, over: false, at: at(13, 38) } as const;
-  assert.equal(paused(pause, "Work Claude", today), "meh restarted while this was running, at 13:38. It picks up by itself.");
+  assert.equal(paused(pause, "Work Claude", today), "meh restarted while this was running, at 13:38. It'll pick up on its own.");
   assert.equal(paused({ ...pause, auto: false }, "Work Claude", today), "meh restarted while this was running, at 13:38. It won't pick up until you send something.");
   assert.equal(paused({ ...pause, cutOff: "agent", resumed: at(13, 39), over: true }, "Work Claude", today), "The agent stopped unexpectedly at 13:38. It picked up again at 13:39.");
 });
@@ -266,7 +266,7 @@ test("the line under the title follows meh-proto's order of states", () => {
   assert.equal(stateLine({ ...base, running: true, question: "q", waiting_since_ms: at(13, 54) }, times, now), "Waiting for you since 13:54.");
   assert.equal(stateLine({ ...base, paused_until_ms: at(14, 30) }, times, now), "Paused until 14:30.");
   assert.equal(stateLine({ ...base, paused_until_ms: at(14, 30), tries_again: true }, times, now), "Paused. It tries again at 14:30.");
-  assert.equal(stateLine({ ...base, paused_until_ms: at(14, 0), cut_off: "meh" }, times, now), "Cut off. It picks up by itself.");
+  assert.equal(stateLine({ ...base, paused_until_ms: at(14, 0), cut_off: "meh" }, times, now), "Cut off. It'll pick up on its own.");
   assert.equal(stateLine({ ...base, sign_in: "Sign in to Claude again", waiting_since_ms: at(13, 54) }, times, now), "Waiting for you to sign in.");
   assert.equal(stateLine({ ...base, failed: true }, times, now), "The last turn failed. Started at 13:46.");
   const tests = { id: "b1", subject: "Run the tests" };

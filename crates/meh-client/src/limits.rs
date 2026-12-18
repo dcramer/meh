@@ -73,7 +73,7 @@ pub fn limits(index: &Index, id: ProfileId, past: &[UsageReport], now: u64) -> L
             "Billed for what you use, with no limit of its own.".to_owned()
         }
         Account::Subscription { .. } if profile.harness == Harness::Antigravity => {
-            "Antigravity only says when a limit is reached, and when it resets. Google has said that \
+            "Antigravity only tells you once you've hit a limit, and when it resets. Google has said that \
              using an account outside its own apps risks a suspension. An API key or Agent \
              Platform doesn't."
                 .to_owned()
@@ -222,9 +222,11 @@ pub fn notice(name: &str, room: &Room, others: bool, now: u64) -> Option<String>
     };
     let until = when(*until_ms, now);
     Some(if others {
-        format!("{name} is out until {until}. Send and it waits, or pick a profile with room.")
+        format!(
+            "{name} is out of usage until {until}. Send it anyway and it'll wait, or pick another profile."
+        )
     } else {
-        format!("{name} is out until {until}. Send and it waits.")
+        format!("{name} is out of usage until {until}. Send it anyway and it'll wait.")
     })
 }
 
@@ -383,11 +385,13 @@ mod tests {
         let until = when(NOW + HOUR, NOW);
         assert_eq!(
             notice("Work", &out, true, NOW).unwrap(),
-            format!("Work is out until {until}. Send and it waits, or pick a profile with room.")
+            format!(
+                "Work is out of usage until {until}. Send it anyway and it'll wait, or pick another profile."
+            )
         );
         assert_eq!(
             notice("Work", &out, false, NOW).unwrap(),
-            format!("Work is out until {until}. Send and it waits.")
+            format!("Work is out of usage until {until}. Send it anyway and it'll wait.")
         );
         assert_eq!(notice("Work", &left(3.0, NOW), true, NOW), None);
     }

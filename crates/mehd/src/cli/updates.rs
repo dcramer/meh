@@ -26,15 +26,17 @@ pub enum Whose {
 
 pub fn say(update: &NewVersion, is_automatic: bool, now: u64) -> String {
     let version = version_name(&update.version);
-    match (&update.problem, update.by_ms) {
+    let problem = update.problem.as_ref();
+    let problem = problem.map(|it| it.replace("It went back,", "meh rolled it back,"));
+    match (problem, update.by_ms) {
         (Some(problem), _) if update.was_sent => format!("{version} didn't work. {problem}"),
-        (Some(problem), _) => format!("{version} is out, but: {problem}"),
+        (Some(problem), _) => format!("{version} is out. {problem}"),
         (None, Some(by)) => format!(
-            "{version} starts once nothing is running, or by {} at the latest",
+            "{version} installs once nothing's running, or by {} regardless",
             words::when(by, now)
         ),
-        (None, None) if is_automatic || update.was_sent => format!("{version} is on its way"),
-        (None, None) => format!("{version} is out, and waits for you to say so"),
+        (None, None) if is_automatic || update.was_sent => format!("{version} is downloading"),
+        (None, None) => format!("{version} is out, waiting for your go-ahead"),
     }
 }
 
@@ -84,7 +86,7 @@ pub async fn send(device: Option<&str>, from: &Path, out: Out) -> Result<()> {
             reach.worker::<bool>(id, &take).await?;
         }
         out.say(format!(
-            "{name} has {shown}, and starts it once nothing is running."
+            "{name} has {shown}, and installs it once nothing's running."
         ));
     }
     out.data(&json!({"device": id, "name": name, "version": version, "sent": !is_running}));
@@ -146,10 +148,7 @@ pub async fn run(whose: Whose, check: bool, yes: bool, out: Out) -> Result<()> {
         match reach.worker::<Value>(*id, &WorkerCommand::Update).await {
             Ok(_) => {
                 let version = version.unwrap_or_default();
-                out.say(format!(
-                    "{name} is getting {}, and starts it right after.",
-                    version_name(&version)
-                ));
+                out.say(format!("{name} is updating to {}.", version_name(&version)));
                 data.push(json!({"device": id, "name": name, "version": version}));
             }
             Err(problem) => failed.push((name, problem)),
@@ -198,7 +197,7 @@ fn list(reach: &Reach, known: &[(DeviceId, WorkerInfo)], out: Out) -> Result<()>
         let name = reach.device_name(*id);
         let next = match &info.update {
             Some(update) => say(update, is_automatic, now_ms()),
-            None => "no newer version that it knows of".to_owned(),
+            None => "nothing newer that it knows of".to_owned(),
         };
         rows.push(vec![name.clone(), version_name(&info.release), next]);
         data.push(json!({
@@ -211,11 +210,10 @@ fn list(reach: &Reach, known: &[(DeviceId, WorkerInfo)], out: Out) -> Result<()>
     let is_none = known.iter().all(|(_, info)| info.update.is_none());
     if is_none && KEYS.is_none() {
         out.say(
-            "This is a build of your own, and those don't look for updates. An app that \
-             comes with a newer mehd sends it.",
+            "You built this one, so it doesn't look for updates. An app you built with a newer mehd can update it.",
         );
     } else if is_none {
-        out.say("Your gateway looks for one every few hours, and just did.");
+        out.say("Your gateway checks every few hours, and it just did.");
     }
     Ok(())
 }
@@ -236,16 +234,17 @@ mod tests {
         };
         assert_eq!(
             say(&update(None, None), false, now),
-            "0.4.3 is out, and waits for you to say so"
+            "0.4.3 is out, waiting for your go-ahead"
         );
-        assert_eq!(say(&update(None, None), true, now), "0.4.3 is on its way");
+        assert_eq!(say(&update(None, None), true, now), "0.4.3 is downloading");
         let waiting = say(&update(Some(now), None), true, now);
-        assert!(waiting.starts_with("0.4.3 starts once nothing is running, or by "));
-        let failed = say(
-            &update(None, Some("Couldn't get it: no network")),
-            true,
-            now,
+        assert!(waiting.starts_with("0.4.3 installs once nothing's running, or by "));
+        let failed = say(&update(None, Some("Update failed: no network")), true, now);
+        assert_eq!(failed, "0.4.3 is out. Update failed: no network");
+        let crashed = Some("It went back, because it crashed");
+        assert_eq!(
+            say(&update(None, crashed), true, now),
+            "0.4.3 is out. meh rolled it back, because it crashed"
         );
-        assert_eq!(failed, "0.4.3 is out, but: Couldn't get it: no network");
     }
 }

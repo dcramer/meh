@@ -146,7 +146,7 @@ impl Shell {
             (None, None) => row.icon("plug", cx),
         };
         let row = row
-            .show_some(is_trying.then(|| ui::busy("Trying it", cx)))
+            .show_some(is_trying.then(|| ui::busy("Checking", cx)))
             .show_some(group.map(|group| ui::tag(group, true, cx)));
         let row = match it.wants_sign_in {
             Some(_) => row.control(self.connector_sign_in(id, cx)),
@@ -222,13 +222,13 @@ impl Shell {
         if it.tools.is_empty() && (is_trying || rows.len() == 1) {
             let row = Row::new("Tools");
             let row = if is_trying {
-                row.show(ui::busy("Trying it", cx))
+                row.show(ui::busy("Checking", cx))
             } else {
-                row.control(self.try_button("Look for them", id, cx))
+                row.control(self.try_button("Check for tools", id, cx))
             };
             rows.push(row.render(cx));
         } else if !it.tools.is_empty() {
-            let words = if is_open { "Hide them" } else { "See them" };
+            let words = if is_open { "Hide" } else { "Show" };
             let see = ui::button("tools", words, Weight::Plain, cx).on_click(cx.listener(
                 move |shell, _, _, cx| {
                     shell.fields.connectors.open = !is_open;
@@ -477,7 +477,7 @@ impl Shell {
             ..Line::new("Remove…", move |shell, window, cx| {
                 shell.confirm_removal(
                     format!("Remove {name}?"),
-                    "Agents lose its tools in every project. Your gateway forgets its key or ends its sign-in.",
+                    "Agents lose its tools in every project, and your gateway forgets its key or sign-in.",
                     vec![],
                     "Remove connector",
                     then(move |shell, window, cx| {
@@ -501,9 +501,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let (title, usual) = match &server {
-            McpServer::Command { .. } => {
-                ("Which environment variable? Such as LINEAR_API_KEY.", "")
-            }
+            McpServer::Command { .. } => (
+                "Which environment variable? Something like LINEAR_API_KEY.",
+                "",
+            ),
             McpServer::Http { .. } => ("Which header does the key go in?", "Authorization"),
         };
         self.ask_for(
@@ -529,7 +530,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.ask_for_secret(
-            format!("What's {name}? Your gateway keeps it, for every device that needs it."),
+            format!("What's {name}? Your gateway keeps it for every device that needs it."),
             move |shell, value, _, cx| {
                 let Some(link) = shell.link(cx) else {
                     return Answer::Done;

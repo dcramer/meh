@@ -64,7 +64,7 @@ impl Shell {
         let turns = format!("{} of {} turns running", turns.count(), load.most_turns);
         let folders = match info.disk_bytes {
             0 => format!("Of {}", load.disk_in_all()),
-            taken => format!("Threads' folders take {}", disk_size(taken)),
+            taken => format!("Thread folders take up {}", disk_size(taken)),
         };
         let meters = [
             (Short::Cpu, "CPU", "", wanted(load)),

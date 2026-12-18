@@ -339,7 +339,7 @@ fn ended(reason: Option<&str>) -> TurnEnd {
         Some("cancelled") => TurnEnd::Interrupted,
         Some("refusal") => failed("The model refused to go on"),
         Some("max_tokens") => failed("The model wrote as much as it can in one go"),
-        Some("max_turn_requests") => failed("Antigravity stopped after its most steps in one turn"),
+        Some("max_turn_requests") => failed("Antigravity hit its step limit for one turn"),
         _ => TurnEnd::Finished,
     }
 }

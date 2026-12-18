@@ -40,7 +40,7 @@ const TIPS: &[&str] = &[
     "A terminal is the same on every device. Start something at your desk, watch it on the couch.",
     "Got two Claude accounts? Make each a profile, and start with whichever has room left.",
     "Want a device left alone? Turn off Run threads on its page, and no agent starts there.",
-    "Ask for a chart, a table or a mock-up. Agents can show you things, not only tell you.",
+    "Ask for a chart, a table or a mock-up. Agents can show you things, not just tell you.",
     "Merged threads put themselves away. Pin the ones you want to keep around.",
     "Agents here don't ask for permission. If you want a say in something, tell them first.",
     "{jump} finds what was said, too. Add `in:` a project or `file:` a path to narrow it down.",
