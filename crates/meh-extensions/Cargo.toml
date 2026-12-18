@@ -22,7 +22,7 @@ wasmtime = { version = "51", default-features = false, features = ["runtime", "s
 wasmtime = { version = "51", default-features = false, features = ["runtime", "std", "pulley"] }
 
 [build-dependencies]
-wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "std", "pulley"] }
+wasmtime = { version = "51", default-features = false, features = ["cranelift", "parallel-compilation", "runtime", "std", "pulley"] }
 
 [dev-dependencies]
 tokio.workspace = true
