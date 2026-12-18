@@ -489,7 +489,6 @@ fn titles(columns: Columns, cx: &App) -> Div {
         .pr(px(14.))
         .gap_x(columns.gap)
         .child(div().flex_1())
-        .child(title("Running", columns.running))
         .child(title("CPU", columns.cpu))
         .child(title("Memory", columns.memory))
         .child(title("Disk", columns.disk))
