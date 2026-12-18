@@ -75,7 +75,7 @@ pub fn build(index: &Index, own: DeviceId, open: Option<ThreadId>) -> Value {
                         "title": row.title,
                         "state": state(row.state),
                         "says": row.says,
-                        "subthread": row.subthread,
+                        "depth": row.depth(),
                         "project": row.project,
                         "detail": row.detail,
                         "lasted": row.background.and_then(|it| it.lasted(meh_client::now_ms())),

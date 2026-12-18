@@ -271,7 +271,7 @@ private struct RowView: View {
                     }
                 }
             }
-            .padding(.leading, row.subthread ? 25 : 6)
+            .padding(.leading, 6 + 19 * CGFloat(row.depth))
             .padding(.trailing, 6)
             .padding(.vertical, row.project == nil ? 0 : 6)
             .frame(minHeight: Size.row)

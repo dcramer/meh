@@ -161,6 +161,12 @@ async function turn(thread, words) {
       await say('Three subthreads are on it.');
       return end();
     }
+    if (what === 'nest') {
+      await tool('thread_start', { title: 'Fix who calls add', prompt: 'Split the callers of add' });
+      await tool('thread_start', { title: 'Look for other bugs', prompt: 'A slow look at the rest' });
+      await say('Two subthreads are on it.');
+      return end();
+    }
     if (what === 'long') {
       for (const text of long) {
         await step('Read', { file_path: 'calc.py' }, 'def add(a, b):\n    return a - b\n', 100);

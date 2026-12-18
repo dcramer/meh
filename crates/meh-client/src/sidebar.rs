@@ -81,14 +81,18 @@ pub struct Row {
     pub title: String,
     pub state: State,
     pub says: &'static str,
-    pub subthread: bool,
     pub project: Option<String>,
     pub detail: String,
     pub background: Option<InBackground>,
-    pub branch_goes_on: bool,
+    pub branches_go_on: Vec<bool>,
+    pub has_subthreads: bool,
 }
 
 impl Row {
+    pub fn depth(&self) -> usize {
+        self.branches_go_on.len()
+    }
+
     pub fn project_beside_title(&self) -> Option<&str> {
         let has_time = self.background.is_some_and(|it| it.since_ms.is_some());
         let has_room = self.detail.is_empty() && !has_time;
@@ -148,7 +152,7 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
     if !pinned.is_empty() {
         let mut rows = rows(pinned);
         if index.state.projects.len() > 1 {
-            for row in rows.iter_mut().filter(|row| !row.subthread) {
+            for row in rows.iter_mut().filter(|row| row.depth() == 0) {
                 let project = index.threads[&row.thread].project;
                 row.project = Some(project_name(index, project));
             }
@@ -231,17 +235,39 @@ fn family_rows(index: &Index, showing: &Showing, top: ThreadId, below: &[ThreadI
         let finished = State::of(summary) == State::Quiet && summary.mark() != Mark::Failed;
         !finished || showing.open == Some(*id)
     };
-    let mut rows = vec![row(index, top, false)];
-    let shown = below.iter().filter(|id| is_going(id));
-    rows.extend(shown.map(|id| row(index, *id, true)));
-    let last = rows.len() - 1;
-    for row in &mut rows[..last] {
-        row.branch_goes_on = true;
+    let parent = |id: &ThreadId| index.threads[id].summary.parent;
+    let mut shown = BTreeSet::new();
+    for &going in below.iter().filter(|id| is_going(id)) {
+        let mut next = Some(going);
+        while let Some(id) = next.filter(|id| *id != top && shown.insert(*id)) {
+            next = parent(&id);
+        }
+    }
+    let mut under: BTreeMap<ThreadId, Vec<ThreadId>> = BTreeMap::new();
+    for id in shown {
+        under
+            .entry(parent(&id).unwrap_or(top))
+            .or_default()
+            .push(id);
+    }
+    let mut rows = vec![];
+    let mut next = vec![(top, vec![])];
+    while let Some((thread, branches_go_on)) = next.pop() {
+        let children = under.remove(&thread).unwrap_or_default();
+        for (from_last, &child) in children.iter().rev().enumerate() {
+            let its = [branches_go_on.as_slice(), &[from_last > 0]].concat();
+            next.push((child, its));
+        }
+        rows.push(Row {
+            branches_go_on,
+            has_subthreads: !children.is_empty(),
+            ..row(index, thread)
+        });
     }
     rows
 }
 
-fn row(index: &Index, thread: ThreadId, subthread: bool) -> Row {
+fn row(index: &Index, thread: ThreadId) -> Row {
     let listed = &index.threads[&thread];
     let summary = &listed.summary;
     Row {
@@ -249,11 +275,11 @@ fn row(index: &Index, thread: ThreadId, subthread: bool) -> Row {
         title: summary.title.clone(),
         state: State::of(summary),
         says: says(summary),
-        subthread,
         project: None,
         detail: detail(index, listed),
         background: in_background(index, listed),
-        branch_goes_on: false,
+        branches_go_on: vec![],
+        has_subthreads: false,
     }
 }
 
@@ -682,7 +708,7 @@ pub(crate) mod tests {
             let folded = if section.is_folded { " (folded)" } else { "" };
             lines.push(format!("{}{folded}", section.name));
             for row in &section.rows {
-                let indent = if row.subthread { "    " } else { "  " };
+                let indent = "  ".repeat(row.depth() + 1);
                 lines.push(
                     format!("{indent}{} {}", row.title, row.detail)
                         .trim_end()
@@ -770,22 +796,62 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_branch_goes_on_until_the_last_subthread_shown() {
+    fn a_subthread_is_under_the_thread_that_started_it() {
         let mut bench = Bench::new();
         let top = bench.thread("Top", |_| {});
-        let child = bench.thread("Child", |s| (s.parent, s.running) = (Some(top), true));
-        bench.thread("Grandchild", |s| {
-            (s.parent, s.running) = (Some(child), true)
-        });
+        let under = |parent| move |s: &mut Summary| (s.parent, s.running) = (Some(parent), true);
+        let first = bench.thread("First", under(top));
+        let last = bench.thread("Last", under(top));
+        bench.thread("Under last", under(last));
+        bench.thread("Under first", under(first));
+        bench.thread("Also under first", under(first));
         bench.thread("Finished", |s| s.parent = Some(top));
         let sections = sections(&bench.index, &Showing::default());
         assert_eq!(
             lines(&sections),
-            ["api-server", "  Top", "    Child", "    Grandchild"],
-            "deeper ones indent no further"
+            [
+                "api-server",
+                "  Top",
+                "    First",
+                "      Under first",
+                "      Also under first",
+                "    Last",
+                "      Under last",
+            ],
         );
-        let goes_on: Vec<_> = sections[0].rows.iter().map(|r| r.branch_goes_on).collect();
-        assert_eq!(goes_on, [true, true, false]);
+        let rows = sections[0].rows.iter();
+        let branches: Vec<_> = rows
+            .map(|row| (row.branches_go_on.as_slice(), row.has_subthreads))
+            .collect();
+        assert_eq!(
+            branches,
+            [
+                (&[][..], true),
+                (&[true], true),
+                (&[true, true], false),
+                (&[true, false], false),
+                (&[false], true),
+                (&[false, false], false),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_finished_subthread_stays_while_one_it_started_goes_on() {
+        let mut bench = Bench::new();
+        let top = bench.thread("Top", |_| {});
+        let child = bench.thread("Child", |s| s.parent = Some(top));
+        let below = bench.thread("Grandchild", |s| {
+            (s.parent, s.running) = (Some(child), true)
+        });
+        let titles = |bench: &Bench| lines(&sections(&bench.index, &Showing::default()));
+        assert_eq!(
+            titles(&bench),
+            ["api-server", "  Top", "    Child", "      Grandchild"]
+        );
+        let summary = &mut bench.index.threads.get_mut(&below).unwrap().summary;
+        summary.running = false;
+        assert_eq!(titles(&bench), ["api-server", "  Top"]);
     }
 
     #[test]
@@ -1023,7 +1089,7 @@ pub(crate) mod tests {
             s.question = Some(QuestionId::made_at(1));
             s.background = vec![tests.clone()];
         });
-        let behind = |index: &Index, id| row(index, id, false).background;
+        let behind = |index: &Index, id| row(index, id).background;
         let left_running = behind(&bench.index, left).unwrap();
         assert_eq!(left_running.lasted(17 * 60_000).unwrap(), "16m");
         assert_eq!(left_running.lasted(0).unwrap(), "<1m", "clocks can differ");

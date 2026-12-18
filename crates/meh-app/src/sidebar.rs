@@ -26,7 +26,8 @@ const LINE: Pixels = px(28.);
 const ROW: Pixels = px(26.);
 const SUBTHREAD: Pixels = px(24.);
 const BRANCH: Pixels = px(14.);
-const UNDER_MARK: Pixels = px(20.);
+const INDENT: Pixels = px(19.);
+const MARK_BELOW_MIDDLE: Pixels = px(7.);
 const TITLE: Pixels = px(18.);
 const PROJECT_BESIDE: Pixels = px(96.);
 const MORE: Pixels = px(22.);
@@ -317,7 +318,7 @@ impl Shell {
             })
             .children(name)
             .children(section.rows.into_iter().map(|row| {
-                let is_pin = shown_in == Group::Pinned && !row.subthread;
+                let is_pin = shown_in == Group::Pinned && row.depth() == 0;
                 self.render_row(row, is_pin, cx)
             }))
             .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
@@ -516,8 +517,8 @@ impl Shell {
             .flex()
             .gap(px(8.))
             .items_center()
-            .h(if row.subthread { SUBTHREAD } else { ROW })
-            .pl(if row.subthread { px(26.) } else { px(7.) })
+            .h(height(&row))
+            .pl(px(7.) + INDENT * row.depth() as f32)
             .pr(px(7.))
             .rounded(px(6.))
             .cursor_pointer()
@@ -585,7 +586,7 @@ impl Shell {
                     shell.show_thread_menu(thread, event.position, window, cx);
                 }),
             )
-            .when(!row.subthread, |line| {
+            .when(row.depth() == 0, |line| {
                 line.on_drag(Dragged { thread, title }, |dragged, _, _, cx| {
                     cx.new(|_| dragged.clone())
                 })
@@ -772,27 +773,42 @@ impl Shell {
     }
 }
 
+fn height(row: &Row) -> Pixels {
+    if row.depth() == 0 { ROW } else { SUBTHREAD }
+}
+
 fn branches(row: &Row, look: &Look) -> Vec<Div> {
-    let line = || div().absolute().left(BRANCH).border_color(look.bar);
+    let line = |level: usize| {
+        div()
+            .absolute()
+            .left(BRANCH + INDENT * level as f32)
+            .border_color(look.bar)
+    };
     let above = px(-1.) - BETWEEN;
     let below = px(-1.);
+    let middle = height(row) / 2.;
     let has_mark = row.state != State::Quiet;
-    let turn = row.subthread.then(|| {
-        line()
+    let depth = row.depth();
+    let turn = depth.checked_sub(1).map(|level| {
+        line(level)
             .top(above)
-            .h(SUBTHREAD / 2. - above)
+            .h(middle - above)
             .w(px(if has_mark { 10. } else { 28. }))
             .border_l_1()
             .border_b_1()
             .rounded_bl(px(5.))
     });
-    let from = match row.subthread {
-        true => Some(above),
-        false => has_mark.then_some(UNDER_MARK),
+    let past = row.branches_go_on.iter().enumerate();
+    let past = past.filter(|(_, goes_on)| **goes_on);
+    let past = past.map(|(level, _)| line(level).top(above).bottom(below).border_l_1());
+    let from = match (has_mark, depth) {
+        (true, _) => Some(middle + MARK_BELOW_MIDDLE),
+        (false, 0) => None,
+        (false, _) => Some(middle),
     };
-    let on = from.filter(|_| row.branch_goes_on);
-    let on = on.map(|from| line().top(from).bottom(below).border_l_1());
-    turn.into_iter().chain(on).collect()
+    let own = from.filter(|_| row.has_subthreads);
+    let own = own.map(|from| line(depth).top(from).bottom(below).border_l_1());
+    turn.into_iter().chain(past).chain(own).collect()
 }
 
 fn line(

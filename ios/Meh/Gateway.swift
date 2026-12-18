@@ -40,7 +40,7 @@ struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
     let title: String
     let state: RowState
     let says: String
-    let subthread: Bool
+    let depth: Int
     let project: String?
     let detail: String
     let lasted: String?

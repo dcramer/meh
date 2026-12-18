@@ -1532,6 +1532,8 @@ with numbers of their own.
   they differ.
 - **There are no back and forward buttons,** only their keys (NV1). They took room beside the title
   that a thread's state needs more.
+- **Subthreads of subthreads indent too** (this changes H3), so you see which one started them. They go at
+  most two deep. A finished one stays while one it started goes on.
 - **Your messages are on the right,** so you can find them while you scroll.
 - **The type is Geist and Geist Mono** (this replaces Atkinson Hyperlegible, not the sizes), and
   titles are semibold, not bold. It's still one family with a matching mono. In Geist a capital I and
