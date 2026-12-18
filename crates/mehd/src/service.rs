@@ -319,6 +319,12 @@ pub fn not_as_root() -> io::Result<()> {
     Ok(())
 }
 
+fn is_running(pid: &str) -> bool {
+    let asked = Command::new("ps").args(["-o", "stat=", "-p", pid]).output();
+    let state = asked.map(|asked| String::from_utf8_lossy(&asked.stdout).trim().to_owned());
+    state.is_ok_and(|state| !state.is_empty() && !state.starts_with('Z'))
+}
+
 fn stop_loose(home: &Home) {
     let Ok(pid) = fs::read_to_string(home.0.join("run/mehd.pid")) else {
         return;
@@ -331,7 +337,7 @@ fn stop_loose(home: &Home) {
     }
     let _ = run(Command::new("kill").arg(pid));
     for _ in 0..200 {
-        if !answers() {
+        if !answers() && !is_running(pid) {
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));

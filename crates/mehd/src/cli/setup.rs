@@ -17,6 +17,7 @@ use meh_link::{
     keys::{DeviceKey, replace_private},
     listen,
     pairing::{Code, DeviceKind, Introduction},
+    release::VERSION,
 };
 use meh_proto::id::DeviceId;
 use serde_json::{Value, json};
@@ -37,8 +38,11 @@ pub async fn run(what: Setup, out: Out) -> Result<()> {
             service::not_as_root()?;
             let mut config = Config::load(&home)?;
             leave_if_lost(&home, &mut config, leave).await?;
+            let was = config.role.clone();
             config.become_gateway(&home, listen).map_err(taken)?;
-            start_service(&home, out)?;
+            if config.role != was || !is_already_up(&home).await {
+                start_service(&home, out)?;
+            }
             show_gateway(&home, &config, code, out).await
         }
         Setup::Join {
@@ -474,6 +478,18 @@ fn start_service(home: &Home, out: Out) -> Result<()> {
     Ok(())
 }
 
+async fn is_already_up(home: &Home) -> bool {
+    let status = owner(home, "status", Value::Null).await;
+    status.is_ok_and(|status| status["gateway"].is_array() && is_worth_keeping(&status))
+}
+
+fn is_worth_keeping(status: &Value) -> bool {
+    let is_busy = status["running"]
+        .as_u64()
+        .is_some_and(|running| running > 0);
+    is_up(status) && (is_busy || status["release"] == VERSION)
+}
+
 async fn wait_for(home: &Home) -> Result<Value> {
     for _ in 0..100 {
         let status = owner(home, "status", Value::Null).await;
@@ -535,6 +551,16 @@ mod tests {
             None
         );
         assert_eq!(last_words(""), None);
+    }
+
+    #[test]
+    fn a_gateway_that_works_is_only_restarted_when_its_old_and_idle() {
+        let status = |release: &str, running: u64| json!({"gateway": ["127.0.0.1:7433"], "release": release, "running": running});
+        assert!(is_worth_keeping(&status(VERSION, 0)));
+        assert!(is_worth_keeping(&status("0.0.1", 2)));
+        assert!(!is_worth_keeping(&status("0.0.1", 0)));
+        let deaf = json!({"gateway": [], "release": VERSION, "running": 0});
+        assert!(!is_worth_keeping(&deaf));
     }
 
     #[test]

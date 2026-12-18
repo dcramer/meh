@@ -239,11 +239,10 @@ impl Config {
         self.role = Role::Joining {
             address: address.clone(),
         };
-        self.device = DeviceId::made_at(crate::now_ms());
         self.save(home)?;
-        let key = DeviceKey::renew(&home.0.join("device.key"))?;
+        let (device, key) = (DeviceId::made_at(crate::now_ms()), DeviceKey::generate());
         let introduction = Introduction {
-            id: self.device,
+            id: device,
             key: key.public(),
             name: self.name.clone(),
             kind: DeviceKind::Computer,
@@ -273,6 +272,8 @@ impl Config {
                 }
             }
         };
+        key.replace(&home.0.join("device.key"))?;
+        self.device = device;
         self.role = Role::Worker {
             paired: Box::new(paired),
             hosted: None,

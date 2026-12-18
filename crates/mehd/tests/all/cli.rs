@@ -538,6 +538,38 @@ async fn joining_again_brings_a_device_back_unless_it_was_removed() {
     assert_eq!(place.run_with("meh stop", &on_worker).code, 0);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_can_be_let_in_without_interrupting_a_gateway() {
+    let place = Place::with_a_gateway().await;
+    let running = || std::fs::read_to_string(place.folder.join("home/.meh/run/mehd.pid")).unwrap();
+    let before = running();
+    let said = place.done("meh setup gateway --code K7Q4M2");
+    assert!(said.out.contains("#K7Q4M2"), "{}", said.out);
+    assert_eq!(running(), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gateway_that_couldnt_join_another_one_is_still_itself() {
+    let mut place = Place::with_a_gateway().await;
+    let identity = || {
+        let home = place.folder.join("home/.meh");
+        let settings = std::fs::read(home.join("meh.json")).unwrap();
+        let settings: Value = serde_json::from_slice(&settings).unwrap();
+        let key = std::fs::read(home.join("device.key")).unwrap();
+        (settings["device"].clone(), key)
+    };
+    let before = identity();
+    place.done("meh setup reset --yes");
+    let nowhere = crate::Port::reserve();
+    let line = format!("meh setup join 127.0.0.1:{} --code K7Q4M2", nowhere.number);
+    assert_eq!(place.run(&line).code, 4);
+    assert_eq!(identity(), before);
+    let said = place.done("meh setup gateway --listen 127.0.0.1");
+    assert!(said.out.contains("is a gateway now"), "{}", said.out);
+    place.done("meh stop");
+    place.running = None;
+}
+
 #[test]
 fn mehd_takes_only_flags() {
     let place = Place::new();
