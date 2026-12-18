@@ -208,6 +208,11 @@ final class Gateway {
         }
     }
 
+    var unreachable: String? {
+        guard case .offline = standing else { return nil }
+        return "Can't reach \(gatewayName ?? "your gateway")"
+    }
+
     func tell(_ what: [String: Any]) {
         send(what)
     }

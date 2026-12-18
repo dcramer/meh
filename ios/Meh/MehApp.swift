@@ -17,7 +17,13 @@ struct MehApp: App {
                     Drive.start()
                 }
                 .onOpenURL { url in gateway.heard(link: url) }
-                .onChange(of: phase) { if phase != .active { gateway.keepDrafts() } }
+                .onChange(of: phase) {
+                    if phase == .active {
+                        gateway.tell(["ask": "in_front"])
+                    } else {
+                        gateway.keepDrafts()
+                    }
+                }
         }
     }
 }
