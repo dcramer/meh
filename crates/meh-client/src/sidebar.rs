@@ -64,14 +64,8 @@ impl State {
         matches!(self, Self::NeedsYou | Self::Failed | Self::Unread)
     }
 
-    fn urgency(self) -> Option<u8> {
-        match self {
-            Self::NeedsYou => Some(0),
-            Self::Failed => Some(1),
-            Self::Unread => Some(2),
-            Self::Working => Some(3),
-            Self::Later | Self::Quiet => None,
-        }
+    fn shows_when_folded(self) -> bool {
+        self.is_for_you() || self == Self::Working
     }
 }
 
@@ -127,7 +121,6 @@ pub struct Showing {
     pub open: Option<ThreadId>,
     pub folded: BTreeSet<ProjectId>,
     pub folded_threads: BTreeSet<ThreadId>,
-    pub held: Option<(ThreadId, State)>,
     pub unsent: BTreeSet<ThreadId>,
 }
 
@@ -144,9 +137,9 @@ impl Showing {
 pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
     let families = families(index);
     let mut pinned = vec![];
-    let mut by_project: BTreeMap<ProjectId, Vec<(Option<Urgency>, ThreadId)>> = BTreeMap::new();
+    let mut by_project: BTreeMap<ProjectId, Vec<ThreadId>> = BTreeMap::new();
     let mut with_threads = BTreeSet::new();
-    for (&top, below) in families.iter().rev() {
+    for &top in families.keys().rev() {
         let listed = &index.threads[&top];
         with_threads.insert(listed.project);
         if listed.summary.archived.is_some() && !showing.unsent.contains(&top) {
@@ -156,17 +149,7 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
             pinned.push(top);
             continue;
         }
-        let family = below.iter().chain([&top]);
-        let family = family.map(|id| (*id, &index.threads[id].summary));
-        let open = family
-            .filter(|(id, summary)| summary.archived.is_none() || showing.unsent.contains(id));
-        let most = open.filter_map(|(id, summary)| urgency(showing, id, summary));
-        let most = most.min();
-        let held = showing.held.filter(|(thread, _)| *thread == top);
-        let held = held.and_then(|(_, state)| Some((state.urgency()?, 0)));
-        let most = most.into_iter().chain(held).min();
-        let threads = by_project.entry(listed.project).or_default();
-        threads.push((most, top));
+        by_project.entry(listed.project).or_default().push(top);
     }
 
     let rows = |tops: Vec<ThreadId>| -> Vec<Row> {
@@ -189,9 +172,13 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
             is_folded: false,
         });
     }
-    let is_open = |top: &ThreadId| {
-        let is_it = |id: &ThreadId| showing.open == Some(*id);
-        is_it(top) || families[top].iter().any(is_it)
+    let shows_when_folded = |top: &ThreadId| {
+        families[top].iter().chain([top]).any(|id| {
+            let summary = &index.threads[id].summary;
+            let is_listed = summary.archived.is_none() || showing.unsent.contains(id);
+            let shows = is_listed && showing.state(*id, summary).shows_when_folded();
+            shows || showing.open == Some(*id)
+        })
     };
     let only_with_threads = is_many(index.state.projects.len());
     for (&project, shared) in &index.state.projects {
@@ -199,30 +186,18 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
         if threads.is_empty() && (only_with_threads || with_threads.contains(&project)) {
             continue;
         }
-        threads.sort_by_key(|(urgency, _)| (urgency.is_none(), *urgency));
         let is_folded = showing.folded.contains(&project);
         if is_folded {
-            threads.retain(|(urgency, top)| urgency.is_some() || is_open(top));
+            threads.retain(shows_when_folded);
         }
         sections.push(Section {
             group: Group::Project(project),
             name: shared.name.clone(),
             is_folded,
-            rows: rows(threads.into_iter().map(|(_, top)| top).collect()),
+            rows: rows(threads),
         });
     }
     sections
-}
-
-type Urgency = (u8, u64);
-
-fn urgency(showing: &Showing, thread: ThreadId, summary: &Summary) -> Option<Urgency> {
-    let state = showing.state(thread, summary);
-    let since = match state {
-        State::NeedsYou => summary.waiting_since_ms.unwrap_or_default(),
-        _ => 0,
-    };
-    Some((state.urgency()?, since))
 }
 
 fn in_background(index: &Index, listed: &Listed) -> Option<InBackground> {
@@ -852,9 +827,9 @@ pub(crate) mod tests {
             lines(&sections),
             [
                 "api-server",
-                "  Bump sqlx",
                 "  Fix race #482",
                 "    Write test",
+                "  Bump sqlx",
                 "  Retry on 502s #479",
             ],
         );
@@ -1041,13 +1016,7 @@ pub(crate) mod tests {
         summary.question = Some(QuestionId::made_at(1));
         assert_eq!(
             shown(&bench, other, &[top]),
-            [
-                "Top (folded)",
-                "  Child",
-                "    Grandchild",
-                "Other",
-                "  Under other"
-            ],
+            with_others(&["Top (folded)", "  Child", "    Grandchild"]),
             "nor what needs you"
         );
         for listed in bench.index.threads.values_mut() {
@@ -1228,7 +1197,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn in_a_project_whats_for_you_is_first_and_then_what_runs() {
+    fn in_a_project_the_newest_is_first_whatever_it_does() {
         let mut bench = Bench::new();
         let other = bench.another_project("web-app");
         let ask = |at| {
@@ -1265,14 +1234,14 @@ pub(crate) mod tests {
             lines(&sections(&bench.index, &Showing::default())),
             [
                 "api-server",
-                "  Early",
-                "  Late",
+                "  Quiet",
+                "  Seen",
                 "  Red #91",
                 "  Answered",
                 "  Talking",
                 "  Testing",
-                "  Quiet",
-                "  Seen",
+                "  Late",
+                "  Early",
                 "web-app",
                 "  Elsewhere",
             ]
@@ -1307,7 +1276,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_subthread_that_needs_you_brings_its_family() {
+    fn a_subthread_that_needs_you_leaves_its_family_in_place() {
         let mut bench = Bench::new();
         let top = bench.thread("Top", |_| {});
         bench.thread("Other", |_| {});
@@ -1316,24 +1285,30 @@ pub(crate) mod tests {
         });
         assert_eq!(
             lines(&sections(&bench.index, &Showing::default())),
-            ["api-server", "  Top", "    Child", "  Other"]
+            ["api-server", "  Other", "  Top", "    Child"]
         );
     }
 
     #[test]
-    fn what_you_read_keeps_its_place_until_you_leave() {
+    fn a_thread_stays_put_through_a_turn() {
         let mut bench = Bench::new();
-        bench.thread("Working", |s| s.running = true);
-        let read = bench.thread("Read", |_| {});
-        let mut showing = Showing {
-            open: Some(read),
-            held: Some((read, State::Unread)),
-            ..Showing::default()
-        };
-        let titles = |showing: &Showing| lines(&sections(&bench.index, showing));
-        assert_eq!(titles(&showing), ["api-server", "  Read", "  Working"]);
-        showing.held = None;
-        assert_eq!(titles(&showing), ["api-server", "  Working", "  Read"]);
+        bench.thread("Older", |_| {});
+        let turn = bench.thread("Turn", |_| {});
+        bench.thread("Newer", |_| {});
+        let changes: [fn(&mut Summary); 5] = [
+            |s| s.running = true,
+            |s| s.question = Some(QuestionId::made_at(1)),
+            |s| (s.running, s.question, s.unread) = (false, None, Some(1)),
+            |s| s.failed = true,
+            |s| s.unread = None,
+        ];
+        for change in changes {
+            change(&mut bench.index.threads.get_mut(&turn).unwrap().summary);
+            assert_eq!(
+                lines(&sections(&bench.index, &Showing::default())),
+                ["api-server", "  Newer", "  Turn", "  Older"]
+            );
+        }
     }
 
     #[test]

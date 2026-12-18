@@ -3,7 +3,6 @@ use crate::{
     speech::Speech, tunnel::Tunnels, updates::AppUpdates,
 };
 use gpui_kit::*;
-use meh_client::sidebar::State;
 use meh_client::{
     cache::{Cache, Shelf, pack, unpack},
     changes::{Change, Shown},
@@ -835,14 +834,14 @@ impl Hub {
         self.show_early(link.change(ops.clone()), Change::Settings(ops), cx);
     }
 
-    pub fn read(&mut self, thread: ThreadId, cx: &mut Context<Self>) -> Option<State> {
-        self.link.as_ref()?;
-        let unread = read_with(&self.index, thread);
-        unread.first()?;
-        let summary = &self.index.threads.get(&thread)?.summary;
-        let (was, upto) = (State::of(summary), summary.unread.unwrap_or(summary.seq));
-        self.tell(thread, ThreadCommand::Read { upto }, cx);
-        Some(was)
+    pub fn read(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
+        if self.link.is_none() || read_with(&self.index, thread).is_empty() {
+            return;
+        }
+        if let Some(listed) = self.index.threads.get(&thread) {
+            let upto = listed.summary.unread.unwrap_or(listed.summary.seq);
+            self.tell(thread, ThreadCommand::Read { upto }, cx);
+        }
     }
 
     #[expect(clippy::disallowed_methods, reason = "this is what shows it")]

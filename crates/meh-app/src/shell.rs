@@ -588,9 +588,8 @@ impl Shell {
     }
 
     fn read_open(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let held = self.showing.held;
-        if window.is_window_active() && self.read_shown(cx) {
-            self.showing.held = held.or(self.at.thread().map(|thread| (thread, State::Working)));
+        if window.is_window_active() {
+            self.read_shown(cx);
         }
     }
 
@@ -599,18 +598,15 @@ impl Shell {
         self.at.thread().filter(|_| !is_hidden)
     }
 
-    fn read_shown(&mut self, cx: &mut Context<Self>) -> bool {
+    fn read_shown(&mut self, cx: &mut Context<Self>) {
         let shown = self.thread_on_screen();
-        shown.is_some_and(|thread| self.left_unread != Some(thread) && self.read(thread, cx))
+        if let Some(thread) = shown.filter(|thread| self.left_unread != Some(*thread)) {
+            self.read(thread, cx);
+        }
     }
 
-    pub fn read(&mut self, thread: ThreadId, cx: &mut Context<Self>) -> bool {
-        let was = self.hub.update(cx, |hub, cx| hub.read(thread, cx));
-        if let Some(was) = was.filter(|_| self.at == At::Thread(thread)) {
-            self.showing.held = Some((thread, was));
-            cx.notify();
-        }
-        was.is_some()
+    pub fn read(&self, thread: ThreadId, cx: &mut Context<Self>) {
+        self.hub.update(cx, |hub, cx| hub.read(thread, cx));
     }
 
     fn is_used(&self, cx: &mut Context<Self>) {
@@ -810,7 +806,7 @@ impl Shell {
         self.stop_talking(cx);
         self.at = at;
         self.was_there = self.is_there(at, cx);
-        (self.showing.held, self.left_unread) = (None, None);
+        self.left_unread = None;
         let is_new = matches!(at, At::New(_));
         self.peek = is_new.then(|| cx.new(Peek::new));
         self.tips.update(cx, |tips, cx| match is_new {
