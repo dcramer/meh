@@ -425,6 +425,15 @@ impl Shell {
         self.keep(cx, |kept| kept.folded = folded);
     }
 
+    fn fold_thread(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
+        let folded = &mut self.showing.folded_threads;
+        if !folded.remove(&thread) {
+            folded.insert(thread);
+        }
+        let folded = folded.clone();
+        self.keep(cx, |kept| kept.folded_threads = folded);
+    }
+
     fn render_row(&self, row: Row, is_pin: bool, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let branches = branches(&row, &look);
@@ -517,6 +526,21 @@ impl Shell {
                     .group_hover(group.clone(), |style| style.visible())
             }
         };
+        let can_fold = row.can_fold;
+        let name = |arrow: Option<&'static str>| {
+            let arrow = arrow.map(|name| {
+                let arrow = ui::icon(name).size(px(12.));
+                arrow.flex_none().text_color(look.faint)
+            });
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .child(div().min_w_0().truncate().child(title.clone()))
+                .children(arrow)
+        };
+        let folded = row.is_folded.then_some("chevron-right");
+        let folds = (selected && can_fold).then_some("chevron-down");
         let line = div()
             .id(SharedString::from(format!("thread-{key}")))
             .role(Role::Link)
@@ -551,20 +575,13 @@ impl Shell {
                         .items_center()
                         .gap(px(6.))
                         .h(TITLE)
-                        .child(at_rest(
-                            div().flex_1().min_w_0().truncate().child(title.clone()),
-                        ))
+                        .child(at_rest(name(folded).flex_1().min_w_0()))
                         .children(project.map(at_rest))
                         .children(detail.map(at_rest))
                         .children(lasted.map(at_rest))
                         .children(mark.map(at_rest))
                         .child(pointed_at(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right(MORE)
-                                .truncate()
-                                .child(title.clone()),
+                            name(folded.or(folds)).absolute().left_0().right(MORE),
                         ))
                         .child(pointed_at(
                             div()
@@ -576,9 +593,14 @@ impl Shell {
                 ),
             )
             .when_some(tip, |line, tip| line.tooltip(tip))
-            .on_click(
-                cx.listener(move |shell, _, window, cx| shell.go(At::Thread(thread), window, cx)),
-            )
+            .when(can_fold, |line| line.aria_expanded(!row.is_folded))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                let is_shown = shell.at == At::Thread(thread) && !shell.shows_trouble;
+                shell.go(At::Thread(thread), window, cx);
+                if is_shown && can_fold {
+                    shell.fold_thread(thread, cx);
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |shell, event: &MouseDownEvent, window, cx| {

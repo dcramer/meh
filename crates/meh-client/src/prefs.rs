@@ -42,6 +42,7 @@ pub struct Window {
     pub panel_open: bool,
     pub panel_width: Option<f32>,
     pub folded: BTreeSet<ProjectId>,
+    pub folded_threads: BTreeSet<ThreadId>,
     pub bounds: Option<[f32; 4]>,
 }
 

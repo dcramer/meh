@@ -92,6 +92,8 @@ pub struct Row {
     pub detail: String,
     pub background: Option<InBackground>,
     pub branches_go_on: Vec<bool>,
+    pub can_fold: bool,
+    pub is_folded: bool,
 }
 
 impl Row {
@@ -122,6 +124,7 @@ impl InBackground {
 pub struct Showing {
     pub open: Option<ThreadId>,
     pub folded: BTreeSet<ProjectId>,
+    pub folded_threads: BTreeSet<ThreadId>,
     pub held: Option<(ThreadId, State)>,
 }
 
@@ -241,10 +244,21 @@ fn family_rows(index: &Index, showing: &Showing, top: ThreadId, below: &[ThreadI
         let finished = State::of(summary) == State::Quiet && summary.mark() != Mark::Failed;
         !finished || showing.open == Some(*id)
     };
-    let parent = |id: &ThreadId| index.threads[id].summary.parent;
+    let parent = |id: &ThreadId| index.threads.get(id)?.summary.parent;
+    let folds_above = |id: ThreadId| {
+        let above = std::iter::successors(parent(&id), parent).take(below.len());
+        above.filter(|id| showing.folded_threads.contains(id))
+    };
+    let stays = |id: &ThreadId| {
+        showing.open == Some(*id) || State::of(&index.threads[id].summary).is_for_you()
+    };
     let mut shown = BTreeSet::new();
+    let mut folded = BTreeSet::new();
     for &going in below.iter().filter(|id| is_going(id)) {
-        let mut next = Some(going);
+        let folds: Vec<_> = folds_above(going).collect();
+        let is_hidden = !folds.is_empty() && !stays(&going);
+        folded.extend(folds);
+        let mut next = (!is_hidden).then_some(going);
         while let Some(id) = next.filter(|id| *id != top && shown.insert(*id)) {
             next = parent(&id);
         }
@@ -264,8 +278,11 @@ fn family_rows(index: &Index, showing: &Showing, top: ThreadId, below: &[ThreadI
             let its = [branches_go_on.as_slice(), &[from_last > 0]].concat();
             next.push((child, its));
         }
+        let is_folded = folded.contains(&thread);
         rows.push(Row {
             branches_go_on,
+            can_fold: !children.is_empty() || is_folded,
+            is_folded,
             ..row(index, thread)
         });
     }
@@ -285,6 +302,8 @@ fn row(index: &Index, thread: ThreadId) -> Row {
         detail: detail(index, listed),
         background: in_background(index, listed),
         branches_go_on: vec![],
+        can_fold: false,
+        is_folded: false,
     }
 }
 
@@ -893,6 +912,70 @@ pub(crate) mod tests {
         let summary = &mut bench.index.threads.get_mut(&below).unwrap().summary;
         summary.running = false;
         assert_eq!(titles(&bench), ["api-server", "  Top"]);
+    }
+
+    #[test]
+    fn folding_a_thread_hides_its_subthreads_but_not_what_needs_you_or_is_open() {
+        let mut bench = Bench::new();
+        let top = bench.thread("Top", |_| {});
+        let under = |parent| move |s: &mut Summary| (s.parent, s.running) = (Some(parent), true);
+        let child = bench.thread("Child", under(top));
+        let below = bench.thread("Grandchild", under(child));
+        bench.thread("Beside", under(top));
+        let other = bench.thread("Other", |_| {});
+        bench.thread("Under other", under(other));
+        let shown = |bench: &Bench, open, folded: &[ThreadId]| {
+            let showing = Showing {
+                open: Some(open),
+                folded_threads: folded.iter().copied().collect(),
+                ..Showing::default()
+            };
+            let rows = sections(&bench.index, &showing).remove(0).rows;
+            let row = |row: Row| {
+                assert!(row.can_fold || !row.is_folded);
+                let folded = if row.is_folded { " (folded)" } else { "" };
+                format!("{}{}{folded}", "  ".repeat(row.depth()), row.title)
+            };
+            rows.into_iter().map(row).collect::<Vec<_>>()
+        };
+        let others = ["Other", "  Under other"];
+        let with_others = |rows: &[&'static str]| [&others, rows].concat();
+        assert_eq!(
+            shown(&bench, top, &[top]),
+            with_others(&["Top (folded)"]),
+            "all below it goes"
+        );
+        assert_eq!(
+            shown(&bench, child, &[child]),
+            with_others(&["Top", "  Child (folded)", "  Beside"]),
+            "a subthread folds too"
+        );
+        assert_eq!(
+            shown(&bench, below, &[top]),
+            with_others(&["Top (folded)", "  Child", "    Grandchild"]),
+            "not what you're reading"
+        );
+        let summary = &mut bench.index.threads.get_mut(&below).unwrap().summary;
+        summary.question = Some(QuestionId::made_at(1));
+        assert_eq!(
+            shown(&bench, other, &[top]),
+            [
+                "Top (folded)",
+                "  Child",
+                "    Grandchild",
+                "Other",
+                "  Under other"
+            ],
+            "nor what needs you"
+        );
+        for listed in bench.index.threads.values_mut() {
+            (listed.summary.running, listed.summary.question) = (false, None);
+        }
+        assert_eq!(
+            shown(&bench, top, &[top]),
+            ["Other", "Top"],
+            "with nothing under it, there's nothing to unfold"
+        );
     }
 
     #[test]

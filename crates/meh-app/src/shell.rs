@@ -354,6 +354,7 @@ impl Shell {
             fields: Fields::default(),
             showing: Showing {
                 folded: kept.folded.clone(),
+                folded_threads: kept.folded_threads.clone(),
                 ..Showing::default()
             },
             models,
