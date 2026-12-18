@@ -19,8 +19,8 @@ people are told is on [the extensions page](../web/site/src/content/docs/docs/ex
 - **It draws with meh's own parts.** It returns a `View`, as our panels do today.
 - **People write their own, or add one from Git.** There's no catalog and nobody reviews them, so the wall and what a
   person agreed to are all there is.
-- **It asks for [scopes](#scopes),** such as "read this project's GitHub issues", and a person agrees to them before it's
-  installed. Nobody pastes a key, and an extension never gets one.
+- **It asks for [scopes](#scopes),** such as GitHub, and a person agrees to them before it's installed. Nobody pastes a
+  key, and an extension never gets one.
 - **The gateway owns everything shared:** what's installed, what each may do, the sign-ins and the requests.
 - **Settings > Extensions lists them,** ours and yours.
 
@@ -223,15 +223,14 @@ The first two were run on 40 commits of this repository and on a real report, wh
 
 ### Scopes
 
-**A scope is one thing an extension may do, in one place,** such as reading the issues of this project's repository. An
-extension lists what it wants in `may`. Agreeing to that is what installs it, and it gets nothing else.
+**A scope is one thing an extension may do,** such as reading from GitHub. An extension lists what it wants in `may`.
+Agreeing to that is what installs it, and it gets nothing else.
 
 ```json
 "may": {
   "changes": true,
   "read": ["coverage/"],
-  "github": ["issues"],
-  "tools": { "https://mcp.sentry.dev/mcp": ["search_issues"] },
+  "ask": ["api.github.com", "mcp.sentry.dev"],
   "say": true
 }
 ```
@@ -240,21 +239,21 @@ extension lists what it wants in `may`. Agreeing to that is what installs it, an
 | --- | --- | --- | --- | --- |
 | `changes` | See what a thread changed | The changed files and their diffs | The app | Here |
 | `read` | Read `coverage/` in a thread's folder. For `true`: read any file there, also ones with passwords | Those files, never through a link that leaves the folder | The app | `true` is here, paths are next |
-| `github` | Read this project's GitHub issues | A `GET` under `/repos/<its own>/issues` | The gateway | Next. Today it's `ask`, which opens everything under that repository |
-| `tools` | Use Sentry as you: Search Issues | Those tools of a [connector](#connectors-instead-of-keys), if they only read | The gateway | Next |
+| `ask` | Read what you can see on GitHub. Read what you can see in Sentry | Requests to that service with your sign-in, if they only read | The gateway | GitHub is here, for the thread's own repository. The rest is next |
 | `say` | Write messages for you to send | The composer | The app | Next. Today a click sends |
 | `threads` | See your threads | Their names, state, tokens and pull requests | The app | With the first board |
 | `change_pull_request` | Comment on, approve and merge pull requests | The same, done by the gateway. meh asks before each, in its own words | The gateway | If Pull request moves |
 
-`github` starts with `issues` alone. `pulls`, `checks` and `code` each come with the first extension that needs one.
+**A service is one scope: which extension gets your sign-in for which address.** The gateway holds the sign-ins, so it's
+the only way there, and it adds yours only for the extensions that were agreed to. Inside one, an extension asks for
+what it needs. Finer scopes, such as issues but not code, would be more to read before agreeing, and to keep up with.
 
-**An action, never a site.** "Needs github.com" could be reading one repository or deleting them all.
+**What it knows about the thread needs no scope.** A panel is told the thread's title, its repository, its pull request
+and what it kept there, and uses them however it likes. The branch and the project's name are next: people put an issue's
+number in a branch, and a Sentry project is often named after a repository.
 
-**The place comes from the thread, not from the extension.** It says `issues`, and the gateway fills in which
-repository. So it's the same extension in every project, and it can't name another one.
-
-**meh writes the words,** from this list, so an author can't make one sound milder. Only a tool's title comes from its
-service. A scope that this meh doesn't know stops the extension from loading, so nobody agrees to half of what it wants.
+**meh writes the words,** from this list, so an author can't make one sound milder. A scope that this meh doesn't know
+stops the extension from loading, so nobody agrees to half of what it wants.
 
 **All or nothing.** A switch for each scope would mostly make panels that half work.
 
@@ -274,8 +273,8 @@ meh looks at the whole list, not only at each line:
 
 | With | It could | So |
 | --- | --- | --- |
-| `read` or `changes`, and `github` or `tools` | Put your code in a search | Its page says "It could send your files to Sentry", as a line of its own |
-| `github` or `tools`, and `say` | Pass on [what a stranger wrote](#what-strangers-write) | You see the text in the composer first |
+| `read` or `changes`, and `ask` | Put your code in a search | Its page says "It could send your files to Sentry", as a line of its own |
+| `ask` and `say` | Pass on [what a stranger wrote](#what-strangers-write) | You see the text in the composer first |
 | `read` or `changes`, and a link | Put your code in the address of a page that you open | A link to anywhere but a service it may use shows its whole address, and asks |
 
 #### Every request is checked again
@@ -286,7 +285,7 @@ it says so: the extension's id and a hash of the code. The gateway then asks, ea
 1. **Is that the code somebody agreed to?** It has the package in the shared settings, so it compares. One that's off,
    removed or replaced stops at once, on every device.
 2. **Is this in its `may`?** It reads that from its own copy, never from the request.
-3. **May this project have it?** The repository is the project's, and a connector has to be in its group.
+3. **May this project have it?** A connector has to be in its group.
 4. **Does it only read?** `GET` for GitHub. For a tool, the service has to label it `readOnlyHint`, now and not only
    when it was installed.
 5. **Is it too much?** 2 MB for an answer and 8 MB held, as today, and a limit on how often.
@@ -309,16 +308,16 @@ in, meh needs no arrangement with the service, and the gateway already does it f
 and Atlassian each say that they let in apps they've never met. That sign-in is for their MCP server, not for their
 usual API, so an extension uses the server's tools.
 
-- **It names an address and the tools it uses.** The same sign-in serves agents and extensions.
+- **It names the service, and no tools.** The same sign-in serves agents and extensions, and a tool with a new name needs
+  no new yes.
 - **The gateway calls it,** not the thread's worker. One answer serves every device, and it works while the worker is
   off. mehd already has what it takes to talk to one. Connectors that run as a command stay with agents, since they run
   on the worker.
 - **It can't bring a service along.** The panel offers **Sign in** only for one that's under Connectors or that meh
   knows. Otherwise an extension could get you to connect its author's server, and send your code there.
-- **It sees what you can see there.** meh can hold it to a repository on GitHub, but not to one project in Sentry. "As
-  you" says so. Keep work and personal apart with groups.
-- **Which project in Sentry goes with this one** is something you choose once, in the panel. It's kept like [a
-  note](#notes), on the project. That's for your comfort and isn't a wall.
+- **It sees what you can see there,** as with GitHub, and the words say so. Keep work and personal apart with groups.
+- **Which project in Sentry goes with this one** it works out from the repository or the project's name. Only when it
+  can't, it asks in the panel, once. That's kept like [a note](#notes), on the project.
 - **Tools change.** In the six months before 18 December 2026, Sentry renamed two and split another, and its search for
   issues went from text to data. When a tool is gone, or the panel fails on its answer, the panel says "Sentry changed"
   and has **Fix it**: a thread with the extension's code, the error and the tools as they are now. A field that quietly
@@ -330,9 +329,9 @@ usual API, so an extension uses the server's tools.
 | | What happens |
 | --- | --- |
 | **You keep or add one** | You see its scopes, and agree to all of them |
-| **You're trying one in a thread** | `read` and `changes` work, since the agent that wrote it had those files anyway. For `github` and `tools` the panel asks "Let it use GitHub?", once for that thread. It asks again if the agent adds a scope, and forgets when you stop |
+| **You're trying one in a thread** | `read` and `changes` work, since the agent that wrote it had those files anyway. For `ask` the panel asks "Let it use GitHub?", once for that thread. It asks again if the agent adds a scope, and forgets when you stop |
 | **An update wants more** | It waits, and you see only what's new |
-| **An update wants nothing more,** but has `say`, `github` or `tools` | It waits too |
+| **An update wants nothing more,** but has `say` or `ask` | It waits too |
 | **An update of one that only looks at the thread** | It installs itself |
 
 **Settings > Extensions** has the same words under each, with its switch and **Remove**.
@@ -353,9 +352,9 @@ with it. Each is a package of its own, and tests something the others don't:
 
 | | `may` | What it tests |
 | --- | --- | --- |
-| **GitHub** | `github: ["issues"]`, `say` | The checks, on what's here: Issues. The place comes from the project, so there's nothing to choose |
-| **Sentry** | `tools: { "https://mcp.sentry.dev/mcp": ["find_organizations", "find_projects", "search_issues", "get_issue_details"] }`, `say` | A connector's sign-in, and choosing a project in the panel. All four are labelled as only reading, and answer with data |
-| **Linear** | `tools: { "https://mcp.linear.app/mcp": […] }`, `say` | Whether a second service is only a package, with nothing new in meh. Its tools have to be read after signing in. It also has an address that only reads, `/mcp/readonly` |
+| **GitHub** | `ask: ["api.github.com"]`, `say` | The checks, on what's here: Issues |
+| **Sentry** | `ask: ["mcp.sentry.dev"]`, `say` | A connector's sign-in, and finding the project. The four tools it needs only read, and answer with data |
+| **Linear** | `ask: ["mcp.linear.app"]`, `say` | Whether a second service is only a package, with nothing new in meh. Its tools have to be read after signing in. It also has an address that only reads, `/mcp/readonly` |
 
 #### Notes
 
@@ -511,8 +510,8 @@ Turning one off also turns off what opens it. A change clicked in a conversation
 | --- | --- | --- |
 | **1. The engine** | Done: what's [built](#whats-built) | Turning off Changes on one computer takes it out of the panel on another |
 | **2. Your own** | Done: `extension_try`, hot reload and **Keep it**. Next: commands, text in the composer, and its own settings | An agent writes the one above in a thread, and it redraws on save. Once kept, it's in every app |
-| **3. Scopes** | The gateway checks which extension asks, trying one asks before GitHub, `say` writes in the composer, `github` instead of `ask`, and paths for `read` | A test for each [check](#every-request-is-checked-again) tries to get past it, and can't |
-| **4. Other services** | `tools`, with Sentry first and then Linear | Linear needs only a package. If it needs more of meh, we stop, and build the few services we use into meh |
+| **3. Scopes** | The gateway checks which extension asks, trying one asks before GitHub, all of GitHub instead of one repository, `say` writes in the composer, paths for `read`, and the branch and project's name | A test for each [check](#every-request-is-checked-again) tries to get past it, and can't |
+| **4. Other services** | `ask` for connectors, with Sentry first and then Linear | Linear needs only a package. If it needs more of meh, we stop, and build the few services we use into meh |
 | **5. From Git** | Adding by address, and updates | Somebody else's extension is in every app, and a push to its repository updates it |
 | **6. A page over all threads** | `threads`, and a place in the sidebar for a board or a list. [People make those](#what-people-build-for-bb), and ours can't. Not decided | A board of every thread, by what each waits for |
 | **7. When something needs it** | Marks, shortcuts, another hook, and HTML pages after #11 | |
@@ -574,7 +573,7 @@ there is to what people would want from ours.
 | They made | How many | With ours |
 | --- | --- | --- |
 | **Something in or on the composer:** next steps, presets, a better prompt | 35 or so | Text in the composer is next. Changing the composer isn't planned |
-| **A window on another service:** Linear, Jira, GitHub, Sentry, Jenkins | 28 | GitHub issues are here. The rest needs `tools`. Theirs mostly have you paste a key into each plugin, and the plugin reads it |
+| **A window on another service:** Linear, Jira, GitHub, Sentry, Jenkins | 28 | GitHub issues are here. The rest needs `ask` for connectors. Theirs mostly have you paste a key into each plugin, and the plugin reads it |
 | **Another agent** | 24 | No. That's an adapter, in mehd |
 | **A panel beside a thread:** Git history, reviews, training curves | 21 or so | Here |
 | **Something when a thread finishes:** a sound, a recap, the next message | 14 or so | No. meh notifies already, and the rest acts without a click |
@@ -590,7 +589,7 @@ Most of that is part of meh already.
 
 **What to take from it:**
 
-- **Other services come first,** with `tools`. It's what most people made that ours can't do, and an issue tracker is also
+- **Other services come first,** with `ask`. It's what most people made that ours can't do, and an issue tracker is also
   [on the roadmap](../web/site/src/content/docs/docs/roadmap.mdx).
 - **Then `threads`, for boards.** They only watch, and a click opens a thread.
 - **No hook for "a thread finished".** What people do with it is ring, which meh does, or act without a click.
