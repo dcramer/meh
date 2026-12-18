@@ -783,7 +783,7 @@ impl Worker {
 
     pub async fn unsaved_folder(&self, thread: ThreadId) -> Result<Option<UnsavedFolder>> {
         let (summary, local) = (self.summary(thread)?, self.local(thread)?);
-        if local.removed || summary.archived.is_none() || local.is_dropped(&summary) {
+        if local.removed || local.is_dropped(&summary) {
             return Ok(None);
         }
         let merged = summary.pr.is_some_and(|pr| pr.state == PrState::Merged);

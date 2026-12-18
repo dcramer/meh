@@ -7,7 +7,7 @@ use crate::{
     names::{self, Named as _},
     setup::Setup,
     shell::Shell,
-    ui::{self, Weight, sentence},
+    ui::{self, Ring as _, Weight, sentence},
 };
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -20,7 +20,7 @@ use meh_client::link::Asked;
 use meh_client::pleasantries::{Moment, say};
 use meh_client::sidebar::State;
 use meh_proto::{id::ThreadId, profile::Harness};
-use std::{cmp::Reverse, ops::Range, rc::Rc, time::Duration};
+use std::{cell::Cell, cmp::Reverse, ops::Range, rc::Rc, time::Duration};
 
 pub type Then = Rc<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
 pub type Submit = Rc<dyn Fn(&mut Shell, String, &mut Window, &mut Context<Shell>) -> Answer>;
@@ -234,10 +234,17 @@ pub struct Dialog {
     pub field: Option<Entity<InputState>>,
     other: Other,
     removes: bool,
+    also: Option<Also>,
     pub button: String,
     pub then: Submit,
     trouble: Option<String>,
     waits: bool,
+}
+
+pub struct Also {
+    pub label: String,
+    pub text: String,
+    pub on: Rc<Cell<bool>>,
 }
 
 #[derive(Clone, Copy)]
@@ -548,6 +555,7 @@ impl Shell {
             field: None,
             other: Other::Cancel,
             removes: false,
+            also: None,
             button: button.into(),
             then: Rc::new(move |shell, _, window, cx| {
                 run(shell, window, cx);
@@ -573,6 +581,12 @@ impl Shell {
         self.confirm_with(title, text, commands, button, run, window, cx);
         if let Some(Over::Dialog(dialog)) = &mut self.over {
             dialog.removes = true;
+        }
+    }
+
+    pub fn also_offer(&mut self, also: Also) {
+        if let Some(Over::Dialog(dialog)) = &mut self.over {
+            dialog.also = Some(also);
         }
     }
 
@@ -643,6 +657,7 @@ impl Shell {
             field: Some(field),
             other: Other::Cancel,
             removes: false,
+            also: None,
             button: button.into(),
             then: Rc::new(move |shell, typed, window, cx| run(shell, typed, window, cx).into()),
             trouble: None,
@@ -739,7 +754,8 @@ impl Shell {
                     .as_ref()
                     .is_some_and(|field| field.focus_handle(cx).is_focused(window));
                 let on_a_button = !typing && !self.list_focus.is_focused(window);
-                if on_a_button || dialog.removes {
+                let also_removes = dialog.also.as_ref().is_some_and(|also| also.on.get());
+                if on_a_button || dialog.removes || also_removes {
                     cx.propagate();
                 } else {
                     self.agree(window, cx);
@@ -1298,6 +1314,35 @@ impl Shell {
                 let input = Input::new(field).disabled(dialog.waits);
                 popup.child(names::field(dialog.title.clone(), input).py(px(4.)))
             })
+            .children(dialog.also.as_ref().map(|also| {
+                let on = also.on.clone();
+                div()
+                    .id("also")
+                    .role(Role::CheckBox)
+                    .named(also.label.clone())
+                    .tab_index(0)
+                    .flex()
+                    .gap(px(10.))
+                    .mx(px(-8.))
+                    .p(px(7.))
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(look.raise_2))
+                    .ring(look.focus)
+                    .child(ui::tick_box("also-tick", on.get(), cx).mt(px(2.)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .line_height(relative(1.5))
+                            .child(also.label.clone())
+                            .child(ui::quiet(also.text.clone(), cx)),
+                    )
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        on.set(!on.get());
+                        cx.notify();
+                    }))
+            }))
             .children(dialog.trouble.as_ref().map(|why| ui::trouble_line(why, cx)))
             .child(
                 div()

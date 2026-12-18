@@ -74,10 +74,13 @@ pub async fn run(what: Option<Thread>, out: Out) -> Result<()> {
             if thread.summary().is_busy() && !confirm(&question, yes)? {
                 return Ok(());
             }
-            let put_away = reach.tell(thread.id, ThreadCommand::Archive).await?;
+            let archive = ThreadCommand::Archive {
+                drop_folders: vec![],
+            };
+            let put_away = reach.tell(thread.id, archive).await?;
             out.say(format!("Archived {name}. A message brings it back."));
             if !put_away.unwrap_or_default().unsaved.is_empty() {
-                out.say("Its folder stays: work in it isn't committed or pushed.");
+                out.say("Its worktree stays: work in it isn't committed or pushed.");
             }
             out.data(&json!({"thread": thread.id, "name": name, "archived": true}));
             Ok(())

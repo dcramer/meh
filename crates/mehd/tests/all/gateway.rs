@@ -1,8 +1,8 @@
 use meh_link::{
     answer::FailureKind,
     api::{
-        FoundAccount, FoundServer, Index, Moved, NewCode, News, StartThread, ThreadCommand,
-        ThreadNews, TurnPage, Why, WorkerCommand, for_worker,
+        FoundAccount, FoundServer, Index, Moved, NewCode, News, PutAway, StartThread,
+        ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, Why, WorkerCommand, for_worker,
     },
     client::{self, Client, ClientError, Paired, Stream},
     keys::DeviceKey,
@@ -1097,6 +1097,54 @@ async fn a_pinned_thread_stays_while_its_finished_subthreads_go() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn archiving_deletes_the_folders_you_agreed_to_and_loses_nothing_else() {
+    let remote = remote().await;
+    let (mut news, mut index) = remote.ready().await;
+    let thread = remote.start("Fix the race").await;
+    let below = remote.start_below(Some(thread), "Write tests").await;
+    let finished = |index: &Index| {
+        [thread, below].iter().all(|id| {
+            let listed = index.threads.get(id);
+            listed.is_some_and(|it| it.summary.seq > 1 && !it.summary.due && !it.summary.is_busy())
+        })
+    };
+    until(&mut news, &mut index, finished).await;
+    let path = format!("/v1/threads/{thread}");
+    let look = async || -> Vec<UnsavedFolder> {
+        let unsaved = json!({"do": "unsaved_folders"});
+        remote.app.post(&path, &unsaved).await.unwrap()
+    };
+    assert_eq!(look().await, []);
+
+    let worker = remote.desk.worker();
+    for id in [thread, below] {
+        let folder = worker.local(id).unwrap().worktree.path;
+        std::fs::write(folder.join("work.txt"), "unsaved").unwrap();
+    }
+    let changed = |thread| UnsavedFolder {
+        thread,
+        uncommitted: true,
+        unpushed: 0,
+    };
+    assert_eq!(look().await, [changed(thread), changed(below)]);
+    assert_eq!(worker.summary(thread).unwrap().archived, None);
+
+    let before_it_changed = UnsavedFolder {
+        uncommitted: false,
+        unpushed: 1,
+        ..changed(below)
+    };
+    let archive = ThreadCommand::Archive {
+        drop_folders: vec![changed(thread), before_it_changed],
+    };
+    let put_away: PutAway = remote.app.post(&path, &archive).await.unwrap();
+    assert_eq!(put_away.unsaved, [changed(below)]);
+    assert_eq!(look().await, [changed(below)]);
+    let kept = |index: &Index| index.workers[&remote.worker].unsaved == [changed(below)];
+    until(&mut news, &mut index, kept).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_thread_is_only_open_while_an_app_shows_it() {
     let remote = remote().await;
     let (mut news, mut index) = remote.ready().await;
@@ -1748,7 +1796,12 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     .await;
     remote
         .app
-        .post::<Value>(&format!("/v1/threads/{parent}"), &ThreadCommand::Archive)
+        .post::<Value>(
+            &format!("/v1/threads/{parent}"),
+            &ThreadCommand::Archive {
+                drop_folders: vec![],
+            },
+        )
         .await
         .unwrap();
     let refused = use_tool("thread_send", json!({"thread": child, "message": "x"}))

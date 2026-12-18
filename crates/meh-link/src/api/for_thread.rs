@@ -1,4 +1,4 @@
-use super::{Fetched, PutAway, SuggestionAct};
+use super::{Fetched, PutAway, SuggestionAct, UnsavedFolder};
 use crate::answer::{Request, requests};
 use meh_proto::{
     content::Block,
@@ -63,7 +63,10 @@ pub enum ThreadCommand {
         upto: u64,
     },
     Unread,
-    Archive,
+    Archive {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drop_folders: Vec<UnsavedFolder>,
+    },
     DropFolder,
     Restore,
     Keep,
@@ -92,8 +95,8 @@ impl ThreadCommand {
             Self::DontResume => "told not to resume",
             Self::Pin { pinned: true } => "pinned",
             Self::Pin { pinned: false } => "unpinned",
-            Self::Archive => "archived",
-            Self::DropFolder => "let go of the folder of",
+            Self::Archive { .. } => "archived",
+            Self::DropFolder => "let go of the worktree of",
             Self::Restore => "restored",
             Self::Keep => "kept",
             Self::Delete => "deleted",
@@ -115,6 +118,7 @@ requests! {
         Fetch { fetch: super::Fetch } => Fetched;
         LookInFolder { look: Look } => Seen;
         WatchFolder { watched: Vec<Watched> } => bool;
+        UnsavedFolders {} => Vec<UnsavedFolder>;
         #[serde(untagged)]
         ThreadCommand;
     }
@@ -143,7 +147,8 @@ impl ForThread {
             | Self::Panel(_)
             | Self::Fetch(_)
             | Self::LookInFolder(_)
-            | Self::WatchFolder(_) => None,
+            | Self::WatchFolder(_)
+            | Self::UnsavedFolders(_) => None,
         }
     }
 

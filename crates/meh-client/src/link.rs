@@ -11,7 +11,7 @@ use meh_link::{
         BecomeWorker, ChatGptStarted, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread,
         Index, MoveGateway, Moved, NewCode, News, PutAway, SetSecret, SignInStarted, StartChatGpt,
         StartSignIn, StartThread, TakeSecrets, TerminalChunk, ThreadCommand, ThreadNews, TurnPage,
-        WantCode, WorkerCommand, for_thread, for_worker, order,
+        UnsavedFolder, WantCode, WorkerCommand, for_thread, for_worker, order,
     },
     build::{PART, pack},
     client::{Client, ClientError, Paired, can_reach},
@@ -677,6 +677,10 @@ impl Link {
 
     pub fn watch(&self, thread: ThreadId, watched: Vec<Watched>) -> Asked<bool> {
         self.ask_thread(thread, for_thread::WatchFolder { watched })
+    }
+
+    pub fn unsaved_folders(&self, thread: ThreadId) -> Asked<Vec<UnsavedFolder>> {
+        self.ask_thread(thread, for_thread::UnsavedFolders {})
     }
 
     pub fn fetch(

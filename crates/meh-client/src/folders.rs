@@ -1,4 +1,4 @@
-use crate::words;
+use crate::{sidebar::archiving_stops, words};
 use meh_link::api::{Index, UnsavedFolder, family};
 use meh_proto::id::ThreadId;
 
@@ -7,6 +7,54 @@ pub struct Question {
     pub title: String,
     pub text: String,
     pub button: &'static str,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct BeforeArchiving {
+    pub title: String,
+    pub text: String,
+    pub button: &'static str,
+    pub folders: Option<FoldersToo>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct FoldersToo {
+    pub label: String,
+    pub text: String,
+}
+
+pub fn before_archiving(
+    index: &Index,
+    thread: ThreadId,
+    unsaved: &[UnsavedFolder],
+) -> Option<BeforeArchiving> {
+    let stops = archiving_stops(index, thread);
+    let label = match unsaved {
+        [] => None,
+        [one] if one.thread == thread => Some("Delete its worktree too".to_owned()),
+        [_] => Some("Delete its subthread's worktree too".to_owned()),
+        several => {
+            let worktrees = words::count(several.len() as u64, "worktree");
+            Some(format!("Delete {worktrees} too"))
+        }
+    };
+    if stops.is_none() && label.is_none() {
+        return None;
+    }
+    let listed = index.threads.get(&thread)?;
+    Some(BeforeArchiving {
+        title: format!("Archive “{}”?", listed.summary.title),
+        button: if stops.is_some() {
+            "Stop and archive"
+        } else {
+            "Archive"
+        },
+        text: stops.unwrap_or_default(),
+        folders: label.map(|label| FoldersToo {
+            label,
+            text: what_goes(unsaved),
+        }),
+    })
 }
 
 pub fn kept(index: &Index, thread: ThreadId) -> Vec<UnsavedFolder> {
@@ -41,14 +89,22 @@ pub fn ask_about(index: &Index, unsaved: &[UnsavedFolder]) -> Option<Question> {
         [] => return None,
         [one] => {
             let listed = index.threads.get(&one.thread)?;
-            let title = format!("Delete the folder of “{}”?", listed.summary.title);
-            (title, "Delete folder")
+            let title = format!("Delete the worktree of “{}”?", listed.summary.title);
+            (title, "Delete worktree")
         }
         several => {
-            let folders = words::count(several.len() as u64, "folder");
-            (format!("Delete {folders}?"), "Delete folders")
+            let worktrees = words::count(several.len() as u64, "worktree");
+            (format!("Delete {worktrees}?"), "Delete worktrees")
         }
     };
+    Some(Question {
+        title,
+        text: what_goes(unsaved),
+        button,
+    })
+}
+
+fn what_goes(unsaved: &[UnsavedFolder]) -> String {
     let uncommitted = unsaved.iter().any(|it| it.uncommitted);
     let lost = uncommitted.then(|| "Changes that aren't committed would be lost.".to_owned());
     let unpushed = match unsaved.iter().map(|it| u64::from(it.unpushed)).sum() {
@@ -59,11 +115,7 @@ pub fn ask_about(index: &Index, unsaved: &[UnsavedFolder]) -> Option<Question> {
         )),
     };
     let text: Vec<_> = lost.into_iter().chain(unpushed).collect();
-    Some(Question {
-        title,
-        text: text.join(" "),
-        button,
-    })
+    text.join(" ")
 }
 
 #[cfg(test)]
@@ -96,6 +148,50 @@ mod tests {
     }
 
     #[test]
+    fn everything_archiving_needs_to_ask_is_asked_at_once() {
+        let mut bench = Bench::new();
+        let race = bench.thread("Fix the race", |_| {});
+        let tests = bench.thread("Write tests", |s| s.parent = Some(race));
+        let folder = |thread, uncommitted, unpushed| UnsavedFolder {
+            thread,
+            uncommitted,
+            unpushed,
+        };
+        let (changes, commit) = (folder(race, true, 0), folder(tests, false, 1));
+        let ask = |bench: &Bench, unsaved: &[UnsavedFolder]| {
+            before_archiving(&bench.index, race, unsaved)
+        };
+        assert_eq!(ask(&bench, &[]), None, "nothing stops and nothing is lost");
+
+        let asks = ask(&bench, std::slice::from_ref(&changes)).unwrap();
+        assert_eq!(asks.title, "Archive “Fix the race”?");
+        assert_eq!((asks.text.as_str(), asks.button), ("", "Archive"));
+        let folders = asks.folders.unwrap();
+        assert_eq!(folders.label, "Delete its worktree too");
+        assert_eq!(folders.text, "Changes that aren't committed would be lost.");
+        let asks = ask(&bench, std::slice::from_ref(&commit)).unwrap();
+        let label = asks.folders.unwrap().label;
+        assert_eq!(label, "Delete its subthread's worktree too");
+
+        bench.index.threads.get_mut(&race).unwrap().summary.running = true;
+        let asks = ask(&bench, &[]).unwrap();
+        assert_eq!(asks.button, "Stop and archive");
+        assert_eq!(asks.folders, None);
+        let asks = ask(&bench, &[changes, commit]).unwrap();
+        assert_eq!(asks.text, "It's running.");
+        assert_eq!(asks.button, "Stop and archive");
+        assert_eq!(
+            asks.folders.unwrap(),
+            FoldersToo {
+                label: "Delete 2 worktrees too".into(),
+                text: "Changes that aren't committed would be lost. \
+                       1 commit isn't pushed. It stays on its branch."
+                    .into(),
+            }
+        );
+    }
+
+    #[test]
     fn it_says_what_would_be_lost_and_what_stays() {
         let mut bench = Bench::new();
         let (race, tests) = (
@@ -111,9 +207,9 @@ mod tests {
         assert_eq!(ask(&[]), None);
 
         let changes = ask(&[folder(race, true, 0)]).unwrap();
-        assert_eq!(changes.title, "Delete the folder of “Fix the race”?");
+        assert_eq!(changes.title, "Delete the worktree of “Fix the race”?");
         assert_eq!(changes.text, "Changes that aren't committed would be lost.");
-        assert_eq!(changes.button, "Delete folder");
+        assert_eq!(changes.button, "Delete worktree");
 
         let commit = ask(&[folder(race, false, 1)]).unwrap();
         assert_eq!(
@@ -122,7 +218,7 @@ mod tests {
         );
 
         let both = ask(&[folder(race, true, 1), folder(tests, false, 2)]).unwrap();
-        assert_eq!(both.title, "Delete 2 folders?");
+        assert_eq!(both.title, "Delete 2 worktrees?");
         assert_eq!(
             both.text,
             "Changes that aren't committed would be lost. \

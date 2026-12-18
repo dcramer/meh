@@ -476,7 +476,10 @@ impl Shell {
             .project
             .clone()
             .map(|project| ui::tip_in_list(project, &self.holes));
-        let mark = if is_pin && row.state == State::Quiet {
+        let is_archiving = self.archiving.is_wanted(thread);
+        let mark = if is_archiving {
+            ui::spinner(format!("archiving-{key}"), &look)
+        } else if is_pin && row.state == State::Quiet {
             ui::icon("pin")
                 .size(px(12.))
                 .text_color(look.faint)
@@ -485,7 +488,7 @@ impl Shell {
             let id = format!("mark-{key}");
             ui::live_mark(row.state, row.is_working, id, &self.news, &look, cx)
         };
-        let has_mark = is_pin || row.state != State::Quiet;
+        let has_mark = is_archiving || is_pin || row.state != State::Quiet;
         let mark = has_mark.then(|| {
             div()
                 .w(px(16.))
@@ -733,14 +736,14 @@ impl Shell {
         let kept = folders::kept(&hub.index, thread);
         if !kept.is_empty() {
             let name = if kept.len() == 1 {
-                "Delete folder…"
+                "Delete worktree…"
             } else {
-                "Delete folders…"
+                "Delete worktrees…"
             };
             let ask = Line::new(name, move |shell: &mut Self, window, cx| {
                 shell.ask_about_folders(&kept, window, cx);
             });
-            lines.push(ask.by_key('f'));
+            lines.push(ask.by_key('w'));
         }
         lines.push(Line {
             danger: true,
@@ -761,19 +764,9 @@ impl Shell {
         });
         self.show_menu(at, lines, window, cx);
         self.menu_is_of(thread);
-    }
-
-    fn archive_or_ask(&mut self, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
-        let index = &self.hub.read(cx).index;
-        let Some(stops) = sidebar::archiving_stops(index, thread) else {
-            return self.put_away(thread, ThreadCommand::Archive, window, cx);
-        };
-        let title = index.threads.get(&thread).map(|it| &it.summary.title);
-        let title = format!("Archive “{}”?", title.map_or("", String::as_str));
-        let archive = then(move |shell, window, cx| {
-            shell.put_away(thread, ThreadCommand::Archive, window, cx)
-        });
-        self.confirm(title, stops, "Stop and archive", archive, window, cx);
+        if !archived {
+            self.look_before_archiving(thread, window, cx);
+        }
     }
 
     pub fn ask_about_folders(

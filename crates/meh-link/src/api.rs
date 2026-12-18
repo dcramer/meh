@@ -238,6 +238,12 @@ pub struct UnsavedFolder {
     pub unpushed: u32,
 }
 
+impl UnsavedFolder {
+    pub fn loses_no_more_than(&self, agreed: &Self) -> bool {
+        self.thread == agreed.thread && (agreed.uncommitted || !self.uncommitted)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WorkerInfo {

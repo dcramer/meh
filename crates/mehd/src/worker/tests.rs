@@ -3152,19 +3152,17 @@ async fn a_folder_with_unsaved_work_goes_once_you_say_so() {
     let tree = worker.local(thread).unwrap().worktree;
     let work = tree.path.join("work.txt");
     std::fs::write(&work, "unsaved").unwrap();
-    assert_eq!(worker.unsaved_folder(thread).await.unwrap(), None);
+    let unsaved = Some(UnsavedFolder {
+        thread,
+        uncommitted: true,
+        unpushed: 0,
+    });
+    let before = worker.unsaved_folder(thread).await.unwrap();
+    assert_eq!(before, unsaved, "so an app can ask before it archives");
     worker.drop_folder(thread).await.unwrap();
 
     worker.archive(thread, Archived::ByHand).await.unwrap();
-    let unsaved = worker.unsaved_folder(thread).await.unwrap();
-    assert_eq!(
-        unsaved,
-        Some(UnsavedFolder {
-            thread,
-            uncommitted: true,
-            unpushed: 0
-        })
-    );
+    assert_eq!(worker.unsaved_folder(thread).await.unwrap(), unsaved);
     let clean = || worker.clean(thread, None, None, OnUnsaved::Keep);
     assert_eq!(clean().await.unwrap(), Cleanup::Kept, "it wasn't archived");
 

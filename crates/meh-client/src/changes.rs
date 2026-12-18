@@ -174,7 +174,7 @@ impl Real {
                 }
                 was_unsaved
             }
-            ThreadCommand::Archive => {
+            ThreadCommand::Archive { .. } => {
                 let mut changed = self.happens(index, thread, at_ms, |summary| {
                     archive(summary, Archived::ByHand)
                 });
@@ -278,7 +278,7 @@ fn means(command: &ThreadCommand, summary: &Summary) -> Option<EventKind> {
         ThreadCommand::Unread => {
             (summary.unread.is_none()).then_some(EventKind::Unread { unread: true })
         }
-        ThreadCommand::Archive
+        ThreadCommand::Archive { .. }
         | ThreadCommand::DropFolder
         | ThreadCommand::Restore
         | ThreadCommand::Keep
@@ -308,8 +308,8 @@ impl Change {
             |listed| format!("“{}”", listed.summary.title),
         );
         let did = match command {
-            ThreadCommand::Archive => format!("archive {it}"),
-            ThreadCommand::DropFolder => format!("delete the folder of {it}"),
+            ThreadCommand::Archive { .. } => format!("archive {it}"),
+            ThreadCommand::DropFolder => format!("delete the worktree of {it}"),
             ThreadCommand::Restore => format!("restore {it}"),
             ThreadCommand::Delete => format!("delete {it}"),
             ThreadCommand::Rename { .. } => format!("rename {it}"),
@@ -344,6 +344,10 @@ mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
     use meh_proto::event::ModelChoice;
+
+    const ARCHIVE: ThreadCommand = ThreadCommand::Archive {
+        drop_folders: vec![],
+    };
 
     const NOW: u64 = 5;
 
@@ -387,7 +391,7 @@ mod tests {
         let thread = bench.thread("a", |summary| summary.running = true);
         let mut app = App::new(bench);
         let seq = app.sees(thread).seq;
-        app.tell(thread, ThreadCommand::Archive).unwrap();
+        app.tell(thread, ARCHIVE).unwrap();
         assert!(app.sees(thread).archived.is_some());
         assert!(!app.sees(thread).running);
         assert_eq!(app.sees(thread).seq, seq, "the log has nothing new yet");
@@ -407,7 +411,7 @@ mod tests {
         let mut bench = Bench::new();
         let thread = bench.thread("a", |_| {});
         let mut app = App::new(bench);
-        let number = app.tell(thread, ThreadCommand::Archive).unwrap();
+        let number = app.tell(thread, ARCHIVE).unwrap();
         app.hears(thread, |summary| summary.title = "b".into());
         assert!(app.shown.forget(number));
         let summary = app.sees(thread);
@@ -466,7 +470,7 @@ mod tests {
             summary.archived = Some(Archived::ByHand);
         });
         let mut app = App::new(bench);
-        app.tell(parent, ThreadCommand::Archive).unwrap();
+        app.tell(parent, ARCHIVE).unwrap();
         assert_eq!(app.sees(child).archived, Some(Archived::WithParent));
         app.tell(parent, ThreadCommand::Restore).unwrap();
         assert_eq!(app.sees(child).archived, None);
@@ -572,7 +576,7 @@ mod tests {
         let mut bench = Bench::new();
         let thread = bench.thread("Fix the race", |_| {});
         let says = |command| Change::Thread { thread, command }.didnt_happen(&bench.index);
-        let archive = says(ThreadCommand::Archive);
+        let archive = says(ARCHIVE);
         assert_eq!(archive, "Couldn't archive “Fix the race”");
         let stopped = says(ThreadCommand::DontResume);
         assert_eq!(stopped, "Couldn't leave “Fix the race” stopped");

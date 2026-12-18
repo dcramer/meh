@@ -65,6 +65,7 @@ fn thread_commands() -> Vec<Value> {
         json!({"do": "read", "upto": 3}),
         json!({"do": "unread"}),
         json!({"do": "archive"}),
+        json!({"do": "archive", "drop_folders": [{"thread": T, "uncommitted": true, "unpushed": 1}]}),
         json!({"do": "drop_folder"}),
         json!({"do": "restore"}),
         json!({"do": "keep"}),
@@ -76,6 +77,7 @@ fn thread_commands() -> Vec<Value> {
         json!({"do": "look_in_folder", "look": {"look": "changes"}}),
         json!({"do": "look_in_folder", "look": {"look": "diff", "path": "a"}}),
         json!({"do": "watch_folder", "watched": [{"look": {"look": "read", "path": "a"}, "stamp": "0f"}]}),
+        json!({"do": "unsaved_folders"}),
     ]
 }
 

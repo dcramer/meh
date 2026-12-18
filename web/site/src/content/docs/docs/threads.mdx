@@ -104,7 +104,7 @@ mehd is back and has reached its gateway. The same goes for an agent that stops 
   steps={[
     ["Merged", "Or closed, or nothing in it"],
     ["Archived", "Gone from the sidebar, kept under Archived"],
-    ["Folder deleted", "5 minutes later, <a href='/docs/worktrees/'>if nothing would be lost</a>"],
+    ["Worktree deleted", "5 minutes later, <a href='/docs/worktrees/'>if nothing would be lost</a>"],
   ]}
 />
 
@@ -120,19 +120,19 @@ Never while it's busy, pinned, open, unread or waiting for you.
 A subthread is archived with the thread at the top. If you pinned that one, it stays, and its subthreads go by the times
 above. meh doesn't ask about those with changes and no pull request.
 
-Archive one yourself and it stops, with its subthreads. If any of them is running, the app asks first. If work in its
-folder isn't committed or pushed, the app asks whether to delete the folder too. Messages still in the queue wait there
-until you send another.
+Archive one yourself and it stops, with its subthreads. The app asks first if any of them is running, or if work in a
+worktree isn't committed or pushed. It asks once, and you can have it delete the worktree too. Messages still in the queue
+wait there until you send another.
 
 Archive the one you have open and you're at a new thread in the same project.
 
 The box beside **Settings** opens **Archived**, with every archived thread of every project. Search them, read one, or
-press **Restore**. Send one a message and it's back too, folder and all. A project whose threads are all archived isn't in
+press **Restore**. Send one a message and it's back too, worktree and all. A project whose threads are all archived isn't in
 the sidebar until one is back or you start another. With more than eight projects, neither is one that never had a
 thread. They're all in a new thread's menu.
 
 ## What stays in the log
 
 Everything, including a password that a command happened to print. It's on the worker's disk, not encrypted.
-**Delete** removes the log and the folder. The branch stays, and so can a copy of the log from before an update, for a
+**Delete** removes the log and the worktree. The branch stays, and so can a copy of the log from before an update, for a
 week or more. If a password was printed, change it.

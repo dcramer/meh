@@ -85,6 +85,7 @@ fn git_with<S: AsRef<OsStr>>(
         .arg(dir)
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .env("LC_ALL", "C")
         .output()?;
     let code = out.status.code();

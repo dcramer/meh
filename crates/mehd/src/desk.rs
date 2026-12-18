@@ -828,6 +828,12 @@ impl Desk {
             ForThread::WatchFolder(watch) => {
                 answer(watch, |its| self.watch_folder(thread, its.watched)).await
             }
+            ForThread::UnsavedFolders(unsaved) => {
+                answer(unsaved, async |_| {
+                    fine(self.unsaved_among(self.with_family(thread)).await)
+                })
+                .await
+            }
         }
     }
 
@@ -879,9 +885,9 @@ impl Desk {
             ThreadCommand::Pin { pinned } => worker.pin(thread, pinned).await,
             ThreadCommand::Read { upto } => worker.read(thread, upto).await,
             ThreadCommand::Unread => worker.unread(thread).await,
-            ThreadCommand::Archive => {
+            ThreadCommand::Archive { drop_folders } => {
                 self.archive(thread, Archived::ByHand).await?;
-                return Ok(Some(self.put_away(thread).await));
+                return Ok(Some(self.put_away(thread, &drop_folders).await));
             }
             ThreadCommand::DropFolder => worker.drop_folder(thread).await.map(|()| {
                 self.set_info(|info| info.unsaved.retain(|it| it.thread != thread));
@@ -912,10 +918,20 @@ impl Desk {
         Ok(())
     }
 
-    async fn put_away(&self, thread: ThreadId) -> PutAway {
-        let family = self.family(thread).unwrap_or_default();
-        let threads: Vec<_> = [thread].into_iter().chain(family).collect();
-        let unsaved = self.unsaved_among(threads.iter().copied()).await;
+    async fn put_away(&self, thread: ThreadId, drop_folders: &[UnsavedFolder]) -> PutAway {
+        let threads = self.with_family(thread);
+        let mut unsaved = vec![];
+        for folder in self.unsaved_among(threads.iter().copied()).await {
+            let can_go = drop_folders
+                .iter()
+                .any(|agreed| folder.loses_no_more_than(agreed));
+            if !can_go {
+                unsaved.push(folder);
+            } else if let Err(error) = self.0.worker.drop_folder(folder.thread).await {
+                tracing::warn!("exception.message" = %error, "gen_ai.conversation.id" = %folder.thread, "couldn't let go of an archived thread's folder");
+                unsaved.push(folder);
+            }
+        }
         self.set_info(|info| {
             info.unsaved.retain(|it| !threads.contains(&it.thread));
             info.unsaved.extend(unsaved.iter().cloned());
@@ -932,11 +948,16 @@ impl Desk {
             match self.0.worker.unsaved_folder(thread).await {
                 Ok(folder) => unsaved.extend(folder),
                 Err(error) => {
-                    tracing::warn!("exception.message" = %error, "gen_ai.conversation.id" = %thread, "couldn't tell if an archived thread's work is saved");
+                    tracing::warn!("exception.message" = %error, "gen_ai.conversation.id" = %thread, "couldn't tell if a thread's work is saved");
                 }
             }
         }
         unsaved
+    }
+
+    fn with_family(&self, thread: ThreadId) -> Vec<ThreadId> {
+        let family = self.family(thread).unwrap_or_default();
+        [thread].into_iter().chain(family).collect()
     }
 
     pub fn family(&self, thread: ThreadId) -> Result<Vec<ThreadId>, WorkerError> {

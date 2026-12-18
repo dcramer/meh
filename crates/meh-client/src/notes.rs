@@ -120,7 +120,15 @@ impl Note {
             }
             Self::Stale { thread, .. } => vec![
                 ("Keep it", vec![(*thread, ThreadCommand::Keep)]),
-                ("Archive it", vec![(*thread, ThreadCommand::Archive)]),
+                (
+                    "Archive it",
+                    vec![(
+                        *thread,
+                        ThreadCommand::Archive {
+                            drop_folders: vec![],
+                        },
+                    )],
+                ),
             ],
         }
     }

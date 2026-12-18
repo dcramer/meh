@@ -2,6 +2,7 @@ use crate::{
     Back, CloseWindow, Confirm, Dismiss, Down, Forward, GoIn, GoOut, Jump, NewThread, NextThread,
     NextWaiting, OpenSettings, Pick, PreviousThread, ShowKeys, Talk as TalkAction, ToggleSidebar,
     ToggleTerminal, Up,
+    archiving::Archiving,
     composer::Composer,
     decode,
     edge::Held,
@@ -117,6 +118,7 @@ pub struct Shell {
     pub peek: Option<Entity<Peek>>,
     pub tips: Entity<Tips>,
     pub over: Option<Over>,
+    pub archiving: Archiving,
     pub opened: usize,
     pub news: News,
     pub places: Places,
@@ -256,11 +258,6 @@ impl Shell {
                             shell.done_unseen(format!("{name} is your gateway now"), cx);
                         }
                     }
-                    HubEvent::Unsaved(unsaved) => {
-                        if shell.is_the_last_used(window, cx) && shell.over.is_none() {
-                            shell.ask_about_folders(unsaved, window, cx);
-                        }
-                    }
                     HubEvent::Open(thread) => {
                         window.activate_window();
                         shell.go(At::Thread(*thread), window, cx);
@@ -351,6 +348,7 @@ impl Shell {
             peek: None,
             tips: cx.new(|_| Tips::new()),
             over: None,
+            archiving: Archiving::default(),
             opened: 0,
             news: News::default(),
             places: Places::default(),
@@ -1450,7 +1448,9 @@ impl Shell {
                 cx.listener(move |shell, _, window, cx| {
                     for (thread, command) in commands.clone() {
                         match command {
-                            ThreadCommand::Archive => shell.put_away(thread, command, window, cx),
+                            ThreadCommand::Archive { .. } => {
+                                shell.archive_or_ask(thread, window, cx);
+                            }
                             _ => shell.tell(thread, command, cx),
                         }
                     }

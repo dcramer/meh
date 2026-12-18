@@ -17,7 +17,7 @@ use meh_client::{
     wsl,
 };
 use meh_link::{
-    api::{Listed, News, PutAway, StartThread, ThreadCommand, UnsavedFolder, Why},
+    api::{Listed, News, StartThread, ThreadCommand, Why},
     client::{ClientError, Paired, is_on_a_tailnet},
     keys::DeviceKey,
     pairing::DeviceKind,
@@ -48,7 +48,6 @@ pub enum HubEvent {
     Problem(Problem),
     Open(ThreadId),
     Moved(String),
-    Unsaved(Vec<UnsavedFolder>),
 }
 
 pub struct Problem {
@@ -552,12 +551,7 @@ impl Hub {
         let Some(link) = self.link.clone() else {
             return;
         };
-        self.show_early(
-            link.change(ops.clone()),
-            Change::Settings(ops),
-            |_, _| {},
-            cx,
-        );
+        self.show_early(link.change(ops.clone()), Change::Settings(ops), cx);
     }
 
     pub fn read(&mut self, thread: ThreadId, cx: &mut Context<Self>) -> Option<State> {
@@ -574,13 +568,7 @@ impl Hub {
             return;
         };
         let asked = link.tell_thread(thread, command.clone());
-        let answered = move |put_away: &Option<PutAway>, cx: &mut Context<Self>| {
-            let unsaved = put_away.clone().unwrap_or_default().unsaved;
-            if !unsaved.is_empty() {
-                cx.emit(HubEvent::Unsaved(unsaved));
-            }
-        };
-        self.show_early(asked, Change::Thread { thread, command }, answered, cx);
+        self.show_early(asked, Change::Thread { thread, command }, cx);
     }
 
     pub fn try_again(&mut self, change: Change, cx: &mut Context<Self>) {
@@ -594,7 +582,6 @@ impl Hub {
         &mut self,
         asked: Asked<T>,
         change: Change,
-        answered: impl FnOnce(&T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
         let failed = change.didnt_happen(&self.index);
@@ -613,9 +600,6 @@ impl Hub {
             let answer = asked.await;
             if is_reading && answer.is_err() {
                 return;
-            }
-            if let Ok(answer) = &answer {
-                let _ = hub.update(cx, |_, cx| answered(answer, cx));
             }
             if answer.is_ok() && shown.is_some() {
                 cx.background_executor().timer(NEWS_FOLLOWS_WITHIN).await;

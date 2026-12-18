@@ -791,7 +791,7 @@ async fn only_a_person_at_a_terminal_is_asked() {
     std::fs::write(work, "unsaved").unwrap();
     let said = place.type_in_a_terminal("meh thread archive race", "y\n");
     assert!(said.contains("Archived race."), "{said}");
-    assert!(said.contains("Its folder stays: work in it"), "{said}");
+    assert!(said.contains("Its worktree stays: work in it"), "{said}");
     place
         .until("meh thread --json", |said| said.json() == json!([]))
         .await;

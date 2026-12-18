@@ -127,7 +127,7 @@ impl Actor {
         let before = self.local.cleanup_failed.take();
         if before.is_none_or(|(_, script)| script != cleaning.script) {
             self.record(EventKind::note(format!(
-                "The project's cleanup script failed, so this thread's folder is still here. \
+                "The project's cleanup script failed, so this thread's worktree is still here. \
                      meh tries again once a day.\n{error}"
             )));
         }
