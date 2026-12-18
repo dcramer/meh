@@ -1,5 +1,35 @@
 export const extension = (it) => it;
 
+const code = /(```[\s\S]*?(?:```|$)|`[^`\n]*`)/;
+const unseen = /[\u{E0000}-\u{E007F}\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/gu;
+
+const attribute = (tag, name) => new RegExp(`\\s${name}\\s*=\\s*["']([^"'<>]*)["']`, "i").exec(tag)?.[1].trim();
+
+const picture = (tag) => {
+  const from = attribute(tag, "src") ?? "";
+  return /^https?:\/\/[^\s()]+$/.test(from) ? `[${attribute(tag, "alt")?.replace(/[[\]]/g, "") || "image"}](${from})` : "";
+};
+
+const bare = (text) =>
+  text
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
+    .replace(/<img\s[^<>]*>/gi, picture)
+    .replace(/<\/?[a-z][\w-]*(?:\s[^<>]*)?\/?>/gi, "")
+    .replace(/<!--/g, "")
+    .replace(/!\[([^\]]*)\]/g, (_, about) => `[${about.trim() || "image"}]`)
+    .replace(/(\]\(\s*[^\s)]+)\s+(?:"[^"]*"|'[^']*'|\([^)]*\))\s*\)/g, "$1)")
+    .replace(/^( {0,3})(\[[^\]]+\]:)/gm, "$1\\$2");
+
+export const visible = (text) =>
+  String(text ?? "")
+    .replace(/\r\n?/g, "\n")
+    .replace(unseen, "")
+    .split(code)
+    .map((part, at) => (at % 2 ? part.replaceAll("<!--", "<! --") : bare(part)))
+    .join("")
+    .replaceAll("<!--", "<! --")
+    .trim();
+
 const view = (kind) => (about) => ({ view: kind, ...about });
 
 export const ui = {
@@ -8,8 +38,9 @@ export const ui = {
   heading: (text) => view("heading")({ text }),
   text: (text) => view("text")({ text }),
   quiet: (text) => view("quiet")({ text }),
+  markdown: (text) => view("markdown")({ text: visible(text) }),
   facts: (facts) => view("facts")({ rows: Object.entries(facts) }),
-  rows: (rows) => view("rows")({ rows }),
+  rows: (rows, { find } = {}) => view("rows")({ rows, find }),
   diff: (path, text) => view("diff")({ path, text }),
   code: (path, text) => view("code")({ path, text }),
   meter: (label, percent) => view("meter")({ label, percent }),

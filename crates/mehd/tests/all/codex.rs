@@ -217,6 +217,7 @@ async fn try_with(plan: bool) {
         sender: None,
         content: vec![Block::text("Go")],
         device: None,
+        notes: Default::default(),
     };
     let first = if plan { "gpt-5.5" } else { "fake-model" };
     let thread = worker.create(new(first)).await.unwrap();

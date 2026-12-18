@@ -2,6 +2,26 @@ import { createServer } from 'node:http';
 
 export const repository = 'acme/calc';
 
+const broken = `\`add(2, 3)\` gives **-1**.
+
+## How to see it
+
+1. Open a Python prompt
+2. Run this:
+
+\`\`\`python
+from calc import add
+add(2, 3)
+\`\`\`
+
+<!-- This can't be seen, so it isn't sent either -->
+
+| Call | Is | Should be |
+| --- | --- | --- |
+| \`add(2, 3)\` | -1 | 5 |
+
+![A screenshot](https://example.com/broken.png) See [the docs](https://example.com/docs).`;
+
 export async function serve() {
   const prs = new Map();
   let denied = false;
@@ -50,7 +70,27 @@ export async function serve() {
     return { data: Object.fromEntries(each), errors };
   }
 
+  const issue = ([title, body, comments = [], assignees = []], at) => ({
+    number: 40 + at, title, body, state: 'open', comments: comments.length, labels: at % 3 ? [] : [{ name: 'bug' }],
+    html_url: `https://github.com/${repository}/issues/${40 + at}`, user: { login: 'sam' }, assignees: assignees.map((login) => ({ login })), said: comments,
+  });
+  const issues = [
+    ['Adding takes away', broken, ['It happens to me too, with `add(1, 1)`.', 'Only since **2.1**.']],
+    ['Totals are off by one when a list is empty', 'An empty list should add up to 0.', [], ['dana']],
+    ['Say what went wrong when a number is missing', null],
+    ...['Round money to cents', 'Add a way to undo', 'Support very long numbers, such as those of a bank that has been counting since 1602', 'Dark mode', 'Print the steps', 'Slow with 10,000 rows', 'Parentheses'].map((title) => [title, `${title}, please.`]),
+  ].map(issue);
+
+  function page(path) {
+    const { pathname } = new URL(path, 'http://github');
+    const [, number, comments] = /^\/issues(?:\/(\d+)(\/comments)?)?$/.exec(pathname.slice(`/repos/${repository}`.length)) ?? [];
+    if (!number) return issues;
+    const it = issues.find((one) => one.number === Number(number));
+    return comments ? it.said.map((body) => ({ body, user: { login: 'lee' } })) : it;
+  }
+
   function answer(path, body) {
+    if (path.startsWith(`/repos/${repository}/issues`)) return page(path);
     if (path === '/graphql') return graphql(JSON.parse(body));
     if (path === '/user') return { login: 'dana' };
     if (path.startsWith('/applications/')) return {};

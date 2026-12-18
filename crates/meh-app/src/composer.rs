@@ -25,10 +25,12 @@ use meh_client::{
 use meh_link::{
     api::{StartThread, ThreadCommand, for_worker},
     place,
+    shared::Where,
 };
 use meh_proto::{
     content::{Block, Data},
     event::ModelChoice,
+    extension::Notes,
     id::{DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
     profile::Model,
 };
@@ -547,7 +549,7 @@ impl Shell {
             }
             return self.add_profile(window, cx);
         };
-        let (Some(link), Some(choice)) = (self.link(cx), self.choice(cx)) else {
+        let Some(choice) = self.choice(cx) else {
             return;
         };
         let Some(on) = self.composer.start.on.clone() else {
@@ -569,16 +571,91 @@ impl Shell {
             parent: None,
             sender: None,
             title: None,
+            notes: Notes::new(),
         });
-        let id = start.id;
         let before = (self.composer.start.clone(), self.composer.choice.clone());
-        let listed = sending::listed(&start, worker, meh_client::now_ms());
         self.hub.update(cx, |hub, cx| {
             hub.remember(cx, |prefs| {
                 prefs.last_place.insert(project, last);
             });
         });
         self.clear_composer(window, cx);
+        self.launch(
+            start,
+            worker,
+            window,
+            cx,
+            move |shell, start, window, cx| {
+                shell.didnt_start(start.id, project, before, window, cx);
+                shell.put_back(At::New(Some(project)), text, attached, window, cx);
+                shell.composer.unconfirmed.start_failed(start);
+            },
+        );
+    }
+
+    pub fn start_like(
+        &mut self,
+        thread: ThreadId,
+        title: String,
+        text: String,
+        notes: Notes,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(words) = self.hub.read(cx).cut_off() {
+            return self.cant(words, cx);
+        }
+        let index = &self.hub.read(cx).index;
+        let Some(listed) = index.threads.get(&thread) else {
+            return;
+        };
+        let on = Where::Computer { id: listed.worker };
+        let (project, profile) = (listed.project, listed.summary.profile);
+        let worker = match place::pick(index, project, profile, &on) {
+            Ok(worker) => worker,
+            Err(why) => return self.cant(sentence(&why), cx),
+        };
+        let start = StartThread {
+            id: ThreadId::made_at(meh_client::now_ms()),
+            on,
+            project,
+            profile,
+            choice: listed.summary.choice.clone(),
+            content: vec![Block::text(text)],
+            parent: None,
+            sender: None,
+            title: Some(title),
+            notes,
+        };
+        self.launch(
+            start,
+            worker,
+            window,
+            cx,
+            move |shell, start, window, cx| {
+                if let Some(page) = &shell.page {
+                    page.update(cx, |page, _| page.didnt_start(start.id));
+                }
+                if shell.at == At::Thread(start.id) {
+                    shell.go_back_to(At::Thread(thread), window, cx);
+                }
+            },
+        );
+    }
+
+    fn launch(
+        &mut self,
+        start: StartThread,
+        worker: DeviceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        didnt: impl FnOnce(&mut Self, StartThread, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let Some(link) = self.link(cx) else {
+            return;
+        };
+        let id = start.id;
+        let listed = sending::listed(&start, worker, meh_client::now_ms());
         if let Some(listed) = listed {
             if let Some(page) = &self.page {
                 page.update(cx, |page, _| {
@@ -597,10 +674,8 @@ impl Shell {
         self.ask_either(asked, window, cx, move |shell, answer, window, cx| {
             let failed = answer.is_err() && shell.hub.update(cx, |hub, _| hub.thread_failed(id));
             if let (Err(error), true) = (answer, failed) {
-                shell.didnt_start(id, project, before, window, cx);
                 shell.failed("Couldn't start that", &error, cx);
-                shell.put_back(At::New(Some(project)), text, attached, window, cx);
-                return shell.composer.unconfirmed.start_failed(start);
+                return didnt(shell, start, window, cx);
             }
             if let Some(page) = &shell.page {
                 page.update(cx, |page, cx| page.started(id, cx));

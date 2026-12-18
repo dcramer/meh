@@ -3,6 +3,7 @@ use crate::{
         Archived, BackgroundTask, Checks, CutOff, Event, EventKind, ModelChoice, PrState,
         PullRequest, StepStatus, TurnEnd, Usage, Wait,
     },
+    extension::Notes,
     gist,
     id::{ProfileId, QuestionId, ThreadId},
 };
@@ -67,6 +68,9 @@ pub struct Summary {
     pub unread: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trying: Option<Trying>,
+    #[serde(default, skip_serializing_if = "Notes::is_empty")]
+    #[cfg_attr(feature = "typescript", ts(skip))]
+    pub notes: Notes,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,6 +134,7 @@ impl Summary {
             step: None,
             background: vec![],
             trying: None,
+            notes: Notes::new(),
             unread: None,
         })
     }
@@ -239,6 +244,8 @@ impl Summary {
                     since: event.seq,
                 });
             }
+            EventKind::Noted { by, note } if note.is_null() => drop(self.notes.remove(by)),
+            EventKind::Noted { by, note } => drop(self.notes.insert(by.clone(), note.clone())),
             EventKind::Archived { why } => {
                 self.archived = Some(*why);
                 self.archived_at_ms = Some(event.at_ms);
@@ -276,7 +283,8 @@ impl Summary {
             EventKind::Pinned { .. }
             | EventKind::Unread { .. }
             | EventKind::Archived { .. }
-            | EventKind::Trying { .. } => true,
+            | EventKind::Trying { .. }
+            | EventKind::Noted { .. } => true,
             EventKind::PrChanged { note, .. } => note.is_empty(),
             _ => false,
         };

@@ -280,9 +280,7 @@ fn pull_request(pr: &PrDetail, merge: Option<&str>, rules: Option<&Archiving>) -
                 .collect(),
             ..Row::default()
         });
-        views.push(View::Rows {
-            rows: rows.collect(),
-        });
+        views.push(View::rows(rows.collect()));
         if open && pr.checks_state() == Checks::Failing {
             let fix = Button::new("Ask the agent to fix", json!({"do": "fix_checks"}));
             views.push(View::Buttons { buttons: vec![fix] });
@@ -333,7 +331,7 @@ fn pull_request(pr: &PrDetail, merge: Option<&str>, rules: Option<&Archiving>) -
         views.push(View::Heading {
             text: "Reviews".to_owned(),
         });
-        views.push(View::Rows { rows });
+        views.push(View::rows(rows));
     }
     if open {
         views.push(View::Input {

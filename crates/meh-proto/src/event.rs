@@ -449,6 +449,12 @@ pub enum EventKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         folder: Option<String>,
     },
+    Noted {
+        by: String,
+        #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+        #[cfg_attr(feature = "typescript", ts(type = "unknown", optional))]
+        note: serde_json::Value,
+    },
     Restored,
     Skipped(Skipped),
     #[serde(other)]

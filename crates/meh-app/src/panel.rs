@@ -13,7 +13,7 @@ use crate::{
     large::Large,
     look::{Look, look},
     motion,
-    names::Named as _,
+    names::{self, Named as _},
     opening::Opening,
     over::then,
     page::{BlockRef, Page, Waiting},
@@ -27,7 +27,10 @@ use crate::{
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    component::input::{Input, InputEvent, InputState},
+    component::{
+        input::{Input, InputEvent, InputState},
+        text::{TextView, TextViewStyle},
+    },
     *,
 };
 use meh_client::{
@@ -35,7 +38,8 @@ use meh_client::{
     tabs::{Key, Tab, Tabs, Things, local_port},
     words,
 };
-use meh_extensions::{Call, Extension, ours};
+use meh_extensions::{Call, Extension, Say, ours};
+use meh_link::api::ThreadCommand;
 use meh_proto::{
     content::Block,
     extension::is_own,
@@ -51,6 +55,8 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+
+const ASKS_AGAIN_AFTER: Duration = Duration::from_secs(60);
 
 pub type Region = Rc<Cell<Option<Bounds<Pixels>>>>;
 
@@ -81,6 +87,7 @@ pub struct Side {
     quiet: bool,
     asking: Option<Task<()>>,
     waiting: bool,
+    asking_again: Option<Task<()>>,
     fields: BTreeMap<String, Entity<InputState>>,
     address: Option<Entity<InputState>>,
     terminal: Option<Entity<Terminal>>,
@@ -145,6 +152,7 @@ impl Side {
         }
         self.trouble = None;
         self.waiting = false;
+        self.asking_again = None;
         self.quiet = false;
         self.is_brief = false;
         self.scroll = ScrollHandle::new();
@@ -752,12 +760,16 @@ impl Shell {
             shell.side.waiting = false;
             let view = drawn.and_then(|drawn| {
                 (shell.side.up, shell.side.watched) = (drawn.up, drawn.watched);
+                shell.side.asking_again = drawn.asked.then(|| ask_again(window, cx));
                 let said = drawn.said.into_iter().filter(|_| drawn.view.is_ok());
-                for words in said {
-                    shell.say_to(thread, vec![Block::text(words)], window, cx, |_, _, _| {});
+                for say in said {
+                    shell.said_by(&id, thread, say, window, cx);
                 }
                 drawn.view
             });
+            if shell.side.thread != Some(thread) {
+                return;
+            }
             shell.watch_folder(window, cx);
             match view {
                 Ok(view) => {
@@ -772,6 +784,28 @@ impl Shell {
             }
         });
         cx.notify();
+    }
+
+    fn said_by(
+        &mut self,
+        extension: &str,
+        thread: ThreadId,
+        say: Say,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let by = extension.to_owned();
+        match say {
+            Say::Send { text } => {
+                self.say_to(thread, vec![Block::text(text)], window, cx, |_, _, _| {});
+            }
+            Say::Keep { keep } => self.tell(thread, ThreadCommand::Note { by, note: keep }, cx),
+            Say::Start { title, text, keep } => {
+                let notes = (!keep.is_null()).then_some((by, keep));
+                let notes = notes.into_iter().collect();
+                self.start_like(thread, title, text, notes, window, cx);
+            }
+        }
     }
 
     fn set_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
@@ -1034,6 +1068,7 @@ impl Shell {
                 .line_height(relative(1.5))
                 .child(text.clone())
                 .into_any_element(),
+            View::Markdown { text } => render_markdown(text, &key, &look, cx),
             View::Quiet { text } => ui::quiet(text.clone(), cx)
                 .line_height(relative(1.5))
                 .into_any_element(),
@@ -1062,13 +1097,28 @@ impl Shell {
                         .child(value.flex_1().min_w_0())
                 }))
                 .into_any_element(),
-            View::Rows { rows } => {
-                let rows: Vec<_> = rows
-                    .iter()
-                    .enumerate()
+            View::Rows { rows, find } => {
+                let field = find
+                    .as_ref()
+                    .map(|find| self.find_field(&key, find, window, cx));
+                let words = field.as_ref().map(|field| field.read(cx).value());
+                let words = words.unwrap_or_default();
+                let found = rows.iter().enumerate();
+                let found: Vec<_> = found
+                    .filter(|(_, row)| has_words(row, &words))
                     .map(|(at, row)| self.render_view_row(row, format!("{key}.{at}"), cx))
                     .collect();
-                div().flex().flex_col().children(rows).into_any_element()
+                let none = found.is_empty() && !words.is_empty();
+                div()
+                    .flex()
+                    .flex_col()
+                    .children(field.zip(find.clone()).map(|(field, name)| {
+                        let input = Input::new(&field).cleanable(true).aria_label(name.clone());
+                        div().pb(px(8.)).child(names::field(name, input))
+                    }))
+                    .children(found)
+                    .when(none, |rows| rows.child(ui::quiet("Nothing matches.", cx)))
+                    .into_any_element()
             }
             View::Diff { path, text } => render_diff(path, text, &key, &look),
             View::Code { path, text } => render_code(path, text, &key, &look),
@@ -1134,6 +1184,29 @@ impl Shell {
             View::Terminal { .. } => div().into_any_element(),
             View::Unknown => ui::quiet("Update meh to see this.", cx).into_any_element(),
         }
+    }
+
+    fn find_field(
+        &mut self,
+        key: &str,
+        placeholder: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        let key = format!("find-{key}");
+        if let Some(field) = self.side.fields.get(&key) {
+            return field.clone();
+        }
+        let placeholder = placeholder.to_owned();
+        let field = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        cx.subscribe_in(&field, window, |_, _, event, _, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
+        self.side.fields.insert(key, field.clone());
+        field
     }
 
     fn view_field(
@@ -1315,6 +1388,41 @@ impl Shell {
             None => line.into_any_element(),
         }
     }
+}
+
+fn ask_again(window: &mut Window, cx: &mut Context<Shell>) -> Task<()> {
+    cx.spawn_in(window, async move |shell, cx| {
+        cx.background_executor().timer(ASKS_AGAIN_AFTER).await;
+        let _ = shell.update_in(cx, |shell, window, cx| {
+            shell.show_tool(shell.side.looking.clone(), window, cx);
+        });
+    })
+}
+
+fn has_words(row: &Row, words: &str) -> bool {
+    let text = format!("{} {}", row.title, row.detail).to_lowercase();
+    words
+        .to_lowercase()
+        .split_whitespace()
+        .all(|word| text.contains(word))
+}
+
+fn render_markdown(text: &str, key: &str, look: &Look, cx: &mut Context<Shell>) -> AnyElement {
+    let shell = cx.weak_entity();
+    let style = TextViewStyle::default()
+        .heading_font_size(|_, _| px(13.))
+        .table_head(StyleRefinement::default().text_color(look.quiet));
+    TextView::markdown(SharedString::from(format!("text-{key}")), text.to_owned())
+        .image_source(|_| ImageSource::Custom(Arc::new(|_, _| None)))
+        .style(style)
+        .on_link_click(move |url, _, window, cx| {
+            let _ = shell.update(cx, |shell, cx| shell.open_link(url, window, cx));
+        })
+        .selectable(true)
+        .text_size(px(13.))
+        .line_height(relative(1.5))
+        .text_color(look.text)
+        .into_any_element()
 }
 
 fn render_diff(path: &str, text: &str, key: &str, look: &Look) -> AnyElement {

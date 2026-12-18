@@ -23,6 +23,7 @@ use meh_proto::{
         Archived, CutOff, Event, EventKind, Live, ModelChoice, Offer, PrState, Sender,
         SubthreadEnd, SuggestionEnd, Usage, Wait, WaitEnd,
     },
+    extension::Notes,
     gist,
     id::{
         BlobId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, SuggestionId, ThreadId,
@@ -131,6 +132,7 @@ pub struct NewThread {
     pub content: Vec<Block>,
     pub device: Option<DeviceId>,
     pub setup: Setup,
+    pub notes: Notes,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -512,6 +514,7 @@ impl Worker {
                 .store
                 .with(|store| store.was_told_anything(thread))?;
             if !was_told {
+                self.note_first(thread, new.notes).await?;
                 self.say_first(thread, new.content, new.device, new.sender)
                     .await?;
             }
@@ -555,9 +558,17 @@ impl Worker {
             summary,
         });
         self.run(thread, self.shared.actor(thread)?);
+        self.note_first(thread, new.notes).await?;
         self.say_first(thread, new.content, new.device, new.sender)
             .await?;
         Ok(thread)
+    }
+
+    async fn note_first(&self, thread: ThreadId, notes: Notes) -> Result<()> {
+        for (by, note) in notes {
+            self.record(thread, EventKind::Noted { by, note }).await?;
+        }
+        Ok(())
     }
 
     async fn say_first(

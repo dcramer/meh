@@ -72,6 +72,11 @@ pub enum ThreadCommand {
     Restore,
     Keep,
     StopTrying,
+    Note {
+        by: String,
+        #[serde(default)]
+        note: Value,
+    },
     Delete,
 }
 
@@ -102,6 +107,7 @@ impl ThreadCommand {
             Self::Restore => "restored",
             Self::Keep => "kept",
             Self::StopTrying => "stopped trying an extension in",
+            Self::Note { .. } => "let an extension keep something in",
             Self::Delete => "deleted",
             Self::Read { .. } | Self::Unread => return None,
         })

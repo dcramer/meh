@@ -310,6 +310,10 @@ pub fn every_kind() -> Vec<EventKind> {
         EventKind::Trying {
             folder: Some(text()),
         },
+        EventKind::Noted {
+            by: text(),
+            note: serde_json::json!({"number": 12}),
+        },
         EventKind::Skipped(Skipped {
             last: 1,
             steps: 1,
@@ -366,8 +370,9 @@ pub fn every_kind() -> Vec<EventKind> {
             EventKind::ThreadSplitOff { .. } => 38,
             EventKind::Skipped(_) => 39,
             EventKind::Trying { .. } => 40,
+            EventKind::Noted { .. } => 41,
         });
     }
-    assert_eq!(seen.len(), 41, "a kind is missing from the list");
+    assert_eq!(seen.len(), 42, "a kind is missing from the list");
     kinds
 }

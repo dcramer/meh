@@ -9,7 +9,7 @@ use std::{
 
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum Trouble {
-    #[error("{0} isn't signed in. Sign in on your gateway's page, under Settings > Devices")]
+    #[error("{0} isn't signed in. Sign in under Settings > Connectors")]
     SignedOut(&'static str),
     #[error("couldn't reach {0}")]
     Unreachable(&'static str),

@@ -9,6 +9,7 @@ pub mod github;
 mod handing;
 pub mod http;
 pub mod kept;
+mod outside;
 mod prs;
 mod receipts;
 mod search;
@@ -158,6 +159,7 @@ struct Inner {
     openai: chatgpt::OpenAi,
     github: github::GitHub,
     prs: prs::Prs,
+    asked: outside::Asked,
     sign_ins: sign_in::SignIns,
     renewing: tokio::sync::Mutex<()>,
     news: broadcast::Sender<(Option<DeviceId>, News)>,
@@ -490,6 +492,7 @@ impl Gateway {
                     }
                 }
             }),
+            asked: outside::Asked::new(github.clone()),
             github,
             sign_ins: sign_in::SignIns::default(),
             renewing: Default::default(),
@@ -499,7 +502,10 @@ impl Gateway {
     }
 
     pub fn is_broken(&self) -> bool {
-        self.0.core.is_poisoned() || self.0.prs.is_broken() || self.0.github.is_broken()
+        self.0.core.is_poisoned()
+            || self.0.prs.is_broken()
+            || self.0.github.is_broken()
+            || self.0.asked.is_broken()
     }
 
     fn core(&self) -> MutexGuard<'_, Core> {

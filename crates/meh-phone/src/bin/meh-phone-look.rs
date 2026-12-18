@@ -13,6 +13,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
+    extension::Notes,
     id::{ConnectorId, DeviceId, ProjectId, ThreadId},
 };
 use std::{error::Error, time::Duration};
@@ -118,6 +119,7 @@ async fn start(link: &Link, project: ProjectId, title: &str, words: &str) -> Res
         parent: None,
         sender: None,
         title: Some(title.into()),
+        notes: Notes::new(),
     };
     link.start_thread(start).await?;
     Ok(())

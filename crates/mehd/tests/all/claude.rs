@@ -186,6 +186,7 @@ async fn run(way: Way, given: Given, network: &Network) -> Vec<Asked> {
         sender: None,
         content: vec![Block::text("Fix the token refresh race")],
         device: None,
+        notes: Default::default(),
     };
     let thread = worker.create(new).await.unwrap();
     finished(&mut updates).await;

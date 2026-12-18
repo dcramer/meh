@@ -596,6 +596,7 @@ impl Remote {
             parent,
             sender: None,
             title: None,
+            notes: Default::default(),
         };
         let id: ThreadId = self.app.post("/v1/threads", &start).await.unwrap();
         assert_eq!(id, start.id);
@@ -853,6 +854,7 @@ async fn a_project_is_cloned_once_into_the_folder_you_chose() {
         parent: None,
         sender: None,
         title: None,
+        notes: Default::default(),
     };
     let gone = r.app.post::<ThreadId>("/v1/threads", &start).await;
     let why = gone.unwrap_err().to_string();
@@ -1594,6 +1596,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         parent: None,
         sender: None,
         title: Some("Parent".into()),
+        notes: Default::default(),
     };
     let parent: ThreadId = remote.app.post("/v1/threads", &start).await.unwrap();
     let folder = here.worker().local(parent).unwrap().worktree.path;
@@ -1876,6 +1879,7 @@ async fn a_computer_refuses_what_is_for_another_groups_projects() {
         parent: None,
         sender: None,
         title: None,
+        notes: Default::default(),
     };
     let refused = async |on: Where| {
         let result = remote.app.post::<ThreadId>("/v1/threads", &start(on)).await;

@@ -231,7 +231,7 @@ impl Drafts {
 mod tests {
     use super::*;
     use meh_link::shared::Where;
-    use meh_proto::{event::ModelChoice, id::ProfileId};
+    use meh_proto::{event::ModelChoice, extension::Notes, id::ProfileId};
 
     fn home() -> PathBuf {
         let name = format!("meh-drafts-{}", MessageId::made_at(meh_client::now_ms()));
@@ -254,6 +254,7 @@ mod tests {
             parent: None,
             sender: None,
             title: None,
+            notes: Notes::new(),
         }
     }
 

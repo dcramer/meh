@@ -100,6 +100,7 @@ impl Bench {
             sender: None,
             content: vec![Block::text(say)],
             device: None,
+            notes: Default::default(),
         }
     }
 }

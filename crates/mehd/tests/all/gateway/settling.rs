@@ -23,6 +23,7 @@ async fn once_a_worker_is_settled_nothing_is_left_to_happen() {
         sender: None,
         content: vec![Block::text("one")],
         device: None,
+        notes: Default::default(),
         setup: Setup {
             script: script.map(str::to_owned),
             ..Setup::default()

@@ -33,7 +33,10 @@ people are told is on [the extensions page](../web/site/src/content/docs/docs/ex
 | **On and off,** shared by every device | `Op::Extension { id, on }`, and Settings > Extensions |
 | **Trying one in a thread:** the `extension_try` tool, `EventKind::Trying`, and what the app says back | `mehd/src/desk/trying.rs`, `meh-app/src/panel/trial.rs`. A new one starts as `crates/meh-extensions/starter` |
 | **Keeping one,** for every app | `Op::ExtensionKept`, with its manifest and code in the shared settings: 64 KB at most, signed, and never from an agent |
-| **Two examples:** Coverage and Leftovers | `crates/meh-extensions/examples`, tested in the engine. Nobody gets them by themselves. [What they taught us](#the-examples) |
+| **Asking GitHub:** `thread.ask`, only about the thread's own repository | `mehd/src/gateway/outside.rs`, over `POST /v1/threads/{thread}/ask` |
+| **Starting a thread and keeping a note on one,** after a click | `StartThread.notes`, `ThreadCommand::Note` and `EventKind::Noted` |
+| **Markdown, and rows you can search** | `View::Markdown` and `find` on `View::Rows` |
+| **Three examples:** Coverage, Leftovers and Issues | `crates/meh-extensions/examples`, each a package of its own, tested in the engine. Nobody gets them by themselves. [What they taught us](#the-examples) |
 | **`View` that survives a kind it doesn't know** | It says "Update meh to see this." |
 
 App and mehd both have to be new enough. An older app finds no Changes or Files on a newer mehd, and a newer app says that
@@ -203,8 +206,14 @@ Each uses only what's here, and is something we'd want beside a thread.
 | --- | --- | --- |
 | **Coverage** | How much of what the thread changed is tested, from `lcov.info` or `coverage-summary.json`. It asks the agent to test the rest | `read`, `changes`, `say` |
 | **Leftovers** | To-dos, debugging, skipped tests and conflicts in lines the thread added. It asks the agent to clean them up | `changes`, `say` |
+| **Issues** | The project's open GitHub issues, yours first, and one in full. A click starts a thread with it, or sends it to this one. A thread that came from an issue shows that one | `ask`, `say`, and a note |
 
-Both were run on 40 commits of this repository and on a real report, which made-up data hadn't prepared them for:
+Issues was the test of whether a service can be one small package. For GitHub it can: nothing in meh knows what an issue
+is. **Linear or Sentry aren't there yet.** The gateway asks only `api.github.com`, with the sign-in it has. Another
+service first needs keys that people can set, an address check for hosts we don't know, and for Linear a request that
+isn't a `GET`. That's to be built once, for all of them.
+
+The first two were run on 40 commits of this repository and on a real report, which made-up data hadn't prepared them for:
 
 - **One look for each changed file** is a lot when 300 changed. So everything that's watched shares one limit now: mehd
   spends at most a twentieth of its time looking, however much is watched.
@@ -223,7 +232,7 @@ kept in the shared settings. The app checks that copy and never the manifest, so
 | `read: [globs]`, today only `true` | Read `coverage/` in a thread's folder | Those files and what's in those folders, never through a link that leaves the thread's |
 | `changes` | See what a thread changed | The changed files and their diffs |
 | `change_pull_request` | Comment on, approve and merge pull requests | The same, done by the gateway. meh asks before each, in its own words |
-| `ask: [hosts]` | Connect to api.codecov.io | A request, made by the gateway |
+| `ask: [hosts]`, today only `api.github.com` | Read a thread's repository on GitHub | A `GET` under `/repos/` of the thread's own project, made by the gateway |
 
 `read` or `changes` together with `ask` means it can send those there, so its page puts them in one sentence. Reading
 conversations, and pinning or archiving threads, wait for something that needs them, like any hook.
@@ -233,6 +242,13 @@ threads ask once. It adds the key itself and the extension never sees it. It ref
 network and Tailscale, also after a redirect or a DNS answer. Without that, an extension could knock on every door the
 gateway can reach. Requests only read at first.
 
+Today it's only GitHub, so there's no address to check: the gateway makes it from the path. A sign-in can see every
+repository its owner can, so the path has to be under the thread's own. An answer is at most 2 MB, and the gateway holds
+8 MB of them. A panel that asked is drawn again each minute, and asks whether anything changed before it reads again.
+
+**A note** is JSON of at most 1 KB, one for each extension on a thread, 16 at most. It's in the thread's log and its
+summary, so every app has it without asking. An extension sees only its own, and needs no permission for it.
+
 ### What WebAssembly doesn't hold back
 
 An extension's code can't open a file, start a program or reach the network. But these go around it:
@@ -240,7 +256,21 @@ An extension's code can't open a file, start a program or reach the network. But
 | | Why | So |
 | --- | --- | --- |
 | **`say`** | An agent does what it reads, as your user, and has no [sandbox](../web/site/src/content/docs/docs/sandbox.mdx) yet | Its page says "Agents follow what it says". A new version waits for a yes |
+| **What strangers write** | Anybody can open an issue on a public repository, and an agent would follow it | It goes to an agent only after a click, and only what was shown: [see below](#what-strangers-write) |
 | **A panel that lies** | It can write "Signed out. Paste your key" | A panel always has the extension's name on it, and only settings take keys |
+
+### What strangers write
+
+Markdown hides things: a comment, the title of a link, a character that isn't drawn. You'd read an issue, find nothing
+wrong, and send the agent something else. So:
+
+- **`visible()` takes out what isn't shown,** and `ui.markdown` draws only that. Issues sends the same words, from the
+  button that was drawn with them, so an edit between looking and clicking changes nothing.
+- **Where a link goes is still in it.** You see its words, and the agent also gets the address.
+- **Pictures are never loaded.** They become links, so opening an issue tells nobody that you did.
+- **An agent that tries an extension** hears that it drew something, and not what GitHub said.
+
+An extension that forgets `visible()` can still send more than it showed. The app can't tell.
 
 ### Would ours work as extensions?
 
@@ -280,8 +310,8 @@ WebAssembly are two things:** what's ours can be native, and what isn't can't.
 
 - **One instance for each extension,** used again for the next call, and another when that one is still waiting for a
   thread. So a slow device holds up only its own panel. It starts when asked, and the app never freezes for it.
-- **It can't count on remembering anything,** since the next call may get a new one. `thread.keep` and `thread.kept` will
-  store JSON on the thread's worker, up to 1 MB, so every app sees the same.
+- **It can't count on remembering anything,** since the next call may get a new one. `thread.keep` and `thread.kept` hold
+  [a small note](#what-it-may-do) about the thread.
 - **Limits:** 32 MB, a billion steps for each call and 4 MB for what it says. Steps are counted and not time, so a busy
   computer stops nothing that a quiet one wouldn't. A billion took 103 ms here. Waiting for a file doesn't count.
 - **When it fails,** its panel says so, with **Try again**, and a command says so in a toast.
@@ -289,7 +319,7 @@ WebAssembly are two things:** what's ours can be native, and what isn't can't.
 
 ### Drawing
 
-**`View` gets** a table, Markdown, a switch and a choice, with the first that needs them. Colour stays meh's: a part can be
+**`View` gets** a table, a switch and a choice, with the first that needs them. Colour stays meh's: a part can be
 good, failed or quiet, and never `#ff0000`.
 
 ### Hot reload
@@ -357,7 +387,7 @@ Turning one off also turns off what opens it. A change clicked in a conversation
 | --- | --- | --- |
 | **1. The engine** | Done: what's [built](#whats-built) | Turning off Changes on one computer takes it out of the panel on another |
 | **2. Your own** | Done: `extension_try`, hot reload and **Keep it**. Next: commands, text in the composer, and its own settings | An agent writes the one above in a thread, and it redraws on save. Once kept, it's in every app |
-| **3. From Git** | Adding by address, updates, requests through the gateway, and keys | Somebody else's extension is in every app, and a push to its repository updates it |
+| **3. From Git** | Adding by address, updates, and other services: keys, and requests to more than GitHub | Somebody else's extension is in every app, and a push to its repository updates it |
 | **4. A page over all threads** | `threads`, and a place in the sidebar for a board or a list. [People make those](#what-people-build-for-bb), and ours can't. Not decided | A board of every thread, by what each waits for |
 | **5. When something needs it** | Marks, shortcuts, another hook, and HTML pages after #11 | |
 

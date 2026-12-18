@@ -105,7 +105,7 @@ async fn view(context: &Context<'_>) -> Result<View, Failure> {
             let child = &all[&child].summary;
             rows.push(row(child.title.clone(), &child.usage));
         }
-        children.push(View::Rows { rows });
+        children.push(View::rows(rows));
     }
     if let (Some(micros), Some(profile)) = (used.cost_micros, profile) {
         let dollars = micros as f64 / 1e6;

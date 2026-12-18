@@ -15,7 +15,7 @@ use meh_proto::{
         Review, Size, Verdict,
     },
 };
-use reqwest::{RequestBuilder, StatusCode, header::HeaderMap};
+use reqwest::{Method, RequestBuilder, Response, StatusCode, header::HeaderMap};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -183,6 +183,7 @@ struct Inner {
     places: Places,
     token: Mutex<Option<Hidden>>,
     points: Mutex<Option<Points>>,
+    page_points: Mutex<Option<Points>>,
 }
 
 fn refused(why: impl Into<String>) -> Trouble {
@@ -214,11 +215,15 @@ impl GitHub {
             places,
             token: Mutex::default(),
             points: Mutex::default(),
+            page_points: Mutex::default(),
         }))
     }
 
     pub fn is_broken(&self) -> bool {
-        self.0.token.is_poisoned() || self.0.points.is_poisoned() || self.0.renamed.is_poisoned()
+        self.0.token.is_poisoned()
+            || self.0.points.is_poisoned()
+            || self.0.page_points.is_poisoned()
+            || self.0.renamed.is_poisoned()
     }
 
     pub fn git_client(&self) -> &reqwest::Client {
@@ -385,6 +390,41 @@ impl GitHub {
         match reply.status().is_success() {
             true => Ok(()),
             false => Err(refused("GitHub didn't end the sign-in")),
+        }
+    }
+
+    pub(super) async fn page(&self, method: Method, path: &str) -> Result<Response> {
+        let token = self.token().ok_or(Trouble::SignedOut(NAME))?;
+        let is_stopped = || {
+            let points = *self.0.page_points.lock().unwrap();
+            pace(points, now_ms()) == Pace::Stopped
+        };
+        if is_stopped() {
+            return Err(Trouble::Limited(NAME));
+        }
+        let ask = self
+            .0
+            .http
+            .request(method, format!("{}{path}", self.0.places.api));
+        let ask = ask
+            .bearer_auth(&token.0)
+            .header("accept", "application/vnd.github+json");
+        let reply = ask.send().await.map_err(unreachable)?;
+        let status = reply.status();
+        if let Some(points) = points(reply.headers(), status, now_ms()) {
+            *self.0.page_points.lock().unwrap() = Some(points);
+        }
+        match status.as_u16() {
+            200 => Ok(reply),
+            401 => {
+                self.use_token(None);
+                Err(Trouble::SignedOut(NAME))
+            }
+            403 | 429 if is_stopped() => Err(Trouble::Limited(NAME)),
+            400..500 => Err(refused(
+                "GitHub can't find that, or your account can't see it",
+            )),
+            _ => Err(Trouble::Unreachable(NAME)),
         }
     }
 

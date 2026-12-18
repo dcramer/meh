@@ -1,13 +1,14 @@
-use crate::shell::Shell;
+use crate::{shell::Shell, ui::sentence};
 use gpui_kit::App;
 use meh_client::link::Link;
 pub use meh_extensions::Thread as Known;
-use meh_extensions::{Ask, Call, Extension, May, Say, ours};
-use meh_link::shared::Package;
+use meh_extensions::{Ask, Call, Extension, GITHUB, GitHub, May, Outside, Say, ours};
+use meh_link::{api::AskOutside, shared::Package};
 use meh_proto::{
     extension::{is_own, name_of},
     folder::{Found, Watched},
     id::ThreadId,
+    pr::github_repository,
     ui::{Glance, Tab as Plugin, View},
 };
 use serde_json::{Value, json};
@@ -19,11 +20,18 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+const UNSAID: &str = "something with what others wrote on GitHub, which isn't repeated here. Ask \
+                      them how it looks.";
+
+const ASKED_WITHIN_S: u64 = 60;
+
 #[derive(Default)]
 struct Trail {
     watched: Vec<Watched>,
-    said: Vec<String>,
+    said: Vec<Say>,
     gone: bool,
+    asked: bool,
+    trouble: Option<String>,
 }
 
 #[derive(Clone)]
@@ -66,8 +74,21 @@ impl Host {
                         }
                     }
                 }
-                Ask::Say(Say::Send { text }) => {
-                    host.trail.lock().unwrap().said.push(text);
+                Ask::Outside(Outside::Ask { url }) => {
+                    host.trail.lock().unwrap().asked = true;
+                    let ask = AskOutside {
+                        url,
+                        at_most_s: ASKED_WITHIN_S,
+                    };
+                    let known = host.link.ask_outside(host.thread, ask).await;
+                    let known = known.map_err(|error| error.to_string())?;
+                    if known.trouble.is_some() {
+                        host.trail.lock().unwrap().trouble = known.trouble;
+                    }
+                    Ok(known.is)
+                }
+                Ask::Say(say) => {
+                    host.trail.lock().unwrap().said.push(say);
                     Ok(Value::Null)
                 }
             }
@@ -83,7 +104,8 @@ pub struct Drawn {
     pub view: Result<View, String>,
     pub up: Value,
     pub watched: Vec<Watched>,
-    pub said: Vec<String>,
+    pub said: Vec<Say>,
+    pub asked: bool,
 }
 
 pub async fn draw(link: Link, it: &Extension, thread: Known, call: Call) -> Drawn {
@@ -97,10 +119,12 @@ fn settle(drawn: Result<meh_extensions::Drawn, String>, trail: Trail) -> Drawn {
         watched,
         said,
         gone,
+        asked,
+        trouble,
     } = trail;
     let (view, up) = match drawn {
         _ if gone => (Ok(no_folder()), Value::Null),
-        Ok(drawn) => (Ok(drawn.view), drawn.up),
+        Ok(drawn) => (Ok(with_trouble(drawn.view, trouble)), drawn.up),
         Err(why) => (Err(why), Value::Null),
     };
     Drawn {
@@ -108,6 +132,21 @@ fn settle(drawn: Result<meh_extensions::Drawn, String>, trail: Trail) -> Drawn {
         up,
         watched,
         said,
+        asked,
+    }
+}
+
+fn with_trouble(view: View, trouble: Option<String>) -> View {
+    match trouble {
+        None => view,
+        Some(trouble) => View::Column {
+            children: vec![
+                View::Quiet {
+                    text: sentence(&trouble),
+                },
+                view,
+            ],
+        },
     }
 }
 
@@ -158,9 +197,11 @@ pub async fn rehearse(link: Link, it: &Extension, thread: Known) -> Rehearsed {
     let glance = it.glance(&thread, |ask| host.answer(ask)).await;
     let call = Call::Panel { at: Value::Null };
     let drawn = draw(link, it, thread, call).await;
+    let has_asked = drawn.asked || host.trail.lock().unwrap().asked;
     let drew = glance
         .map_err(|why| format!("glance: {why}"))
         .and_then(|glance| Ok(json!({"overview": glance, "panel": drawn.view?}).to_string()));
+    let drew = drew.map(|drew| if has_asked { UNSAID.to_owned() } else { drew });
     let mut watched = host.left().watched;
     let more = drawn.watched.into_iter();
     watched.extend(
@@ -178,7 +219,11 @@ pub fn what_it_may(may: &May) -> String {
     let all = [
         (may.read, "read files in a thread's folder"),
         (may.changes, "see what a thread changed"),
-        (may.say, "send a thread a message when you click"),
+        (
+            may.ask.iter().any(|host| host == GITHUB),
+            "read a thread's repository on GitHub",
+        ),
+        (may.say, "message a thread or start one when you click"),
     ];
     let all: Vec<_> = all.into_iter().filter(|(may, _)| *may).collect();
     let words = |all: &[(bool, &str)]| {
@@ -253,11 +298,24 @@ impl Shell {
     }
 
     pub fn known(&self, thread: ThreadId, cx: &App) -> Option<Known> {
-        let listed = self.hub.read(cx).index.threads.get(&thread)?;
+        let index = &self.hub.read(cx).index;
+        let listed = index.threads.get(&thread)?;
+        let project = index.state.projects.get(&listed.project);
+        let remote = project.and_then(|project| project.remote.as_deref());
+        let repository = remote.and_then(github_repository);
         Some(Known {
             id: thread,
             title: listed.summary.title.clone(),
             pull_request: listed.summary.pr.clone(),
+            github: repository.map(|repository| GitHub {
+                repository,
+                me: index
+                    .github
+                    .who
+                    .clone()
+                    .filter(|_| index.github.is_signed_in()),
+            }),
+            notes: listed.summary.notes.clone(),
         })
     }
 }
@@ -268,7 +326,14 @@ mod tests {
 
     #[test]
     fn what_one_may_do_reads_as_a_sentence() {
-        let may = |read, changes, say| what_it_may(&May { read, changes, say });
+        let may = |read, changes, say| {
+            what_it_may(&May {
+                read,
+                changes,
+                say,
+                ..May::default()
+            })
+        };
         assert_eq!(
             may(false, false, false),
             "It can't read or change anything."
@@ -276,8 +341,18 @@ mod tests {
         assert_eq!(may(false, true, false), "It can see what a thread changed.");
         assert_eq!(
             may(true, true, true),
-            "It can read files in a thread's folder, see what a thread changed and send a thread a \
-             message when you click."
+            "It can read files in a thread's folder, see what a thread changed and message a thread or \
+             start one when you click."
+        );
+        let asks = May {
+            ask: vec![GITHUB.to_owned()],
+            say: true,
+            ..May::default()
+        };
+        assert_eq!(
+            what_it_may(&asks),
+            "It can read a thread's repository on GitHub and message a thread or start one when you \
+             click."
         );
     }
 

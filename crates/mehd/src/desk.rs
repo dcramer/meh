@@ -55,6 +55,7 @@ use meh_link::{
 use meh_proto::{
     brief::in_brief,
     event::{Archived, EventKind, TurnEnd},
+    extension::{Notes, fits, has_room},
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     profile::Harness,
     quota::Reading,
@@ -645,6 +646,9 @@ impl Desk {
             .projects
             .get(&start.project)
             .ok_or("no such project")?;
+        for (by, note) in &start.notes {
+            may_note(&Notes::new(), by, note)?;
+        }
         let profile = state.profiles.get(&start.profile);
         let profile = profile.ok_or("no such profile")?;
         if let Some(group) = &profile.group
@@ -698,6 +702,7 @@ impl Desk {
             content: start.content,
             device,
             setup: project.setup.clone(),
+            notes: start.notes,
         };
         let thread = self.0.worker.create(new).await.map_err(say)?;
         self.show_branches();
@@ -904,6 +909,10 @@ impl Desk {
             ThreadCommand::Restore => worker.restore(thread).await,
             ThreadCommand::Keep => self.keep(thread),
             ThreadCommand::StopTrying => self.stop_trying(thread).await,
+            ThreadCommand::Note { by, note } => {
+                may_note(&worker.summary(thread)?.notes, &by, &note)?;
+                worker.record(thread, EventKind::Noted { by, note }).await
+            }
             ThreadCommand::Delete => match worker.delete(thread).await {
                 Err(_) if worker.summary(thread).is_err() => {
                     self.report(Report::ThreadGone { thread });
@@ -1541,4 +1550,14 @@ fn asked(order: &Order) -> Span {
         rpc.method = method,
         meh.panel = panel,
     )
+}
+
+fn may_note(notes: &Notes, by: &str, note: &Value) -> Result<(), String> {
+    if !fits(note) {
+        return Err("that's more than an extension can keep about a thread".to_owned());
+    }
+    if !has_room(notes, by) {
+        return Err("too many extensions keep something about this thread".to_owned());
+    }
+    Ok(())
 }

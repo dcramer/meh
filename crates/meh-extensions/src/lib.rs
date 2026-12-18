@@ -2,7 +2,13 @@ mod config;
 mod strip;
 mod wall;
 
-use meh_proto::{event::PullRequest, extension, folder::Look, id::ThreadId, ui::View};
+use meh_proto::{
+    event::PullRequest,
+    extension::{self, Notes},
+    folder::Look,
+    id::ThreadId,
+    ui::View,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
@@ -12,6 +18,7 @@ use std::{
 use wall::{Now, Wall};
 
 pub const API: u32 = 1;
+pub const GITHUB: &str = "api.github.com";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
@@ -19,6 +26,7 @@ pub struct May {
     pub read: bool,
     pub changes: bool,
     pub say: bool,
+    pub ask: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -54,13 +62,42 @@ struct Manifest {
 #[serde(untagged)]
 pub enum Ask {
     Look(Look),
+    Outside(Outside),
     Say(Say),
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(tag = "look", rename_all = "snake_case")]
+pub enum Outside {
+    Ask { url: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "look", rename_all = "snake_case")]
 pub enum Say {
-    Send { text: String },
+    Send {
+        text: String,
+    },
+    Start {
+        title: String,
+        text: String,
+        #[serde(default)]
+        keep: Value,
+    },
+    Keep {
+        #[serde(default)]
+        keep: Value,
+    },
+}
+
+fn host(url: &str) -> Option<&str> {
+    url.strip_prefix("https://")?.split(['/', '?', '#']).next()
+}
+
+impl May {
+    fn asks(&self, host: &str) -> bool {
+        self.ask.iter().any(|may| may == host)
+    }
 }
 
 impl Ask {
@@ -68,7 +105,9 @@ impl Ask {
         match self {
             Self::Look(Look::Changes | Look::Diff { .. }) => may.changes,
             Self::Look(Look::List { .. } | Look::Read { .. }) => may.read,
-            Self::Say(Say::Send { .. }) => may.say,
+            Self::Outside(Outside::Ask { url }) => host(url).is_some_and(|host| may.asks(host)),
+            Self::Say(Say::Send { .. } | Say::Start { .. }) => may.say,
+            Self::Say(Say::Keep { .. }) => true,
         }
     }
 }
@@ -78,6 +117,16 @@ pub struct Thread {
     pub id: ThreadId,
     pub title: String,
     pub pull_request: Option<PullRequest>,
+    #[serde(skip)]
+    pub github: Option<GitHub>,
+    #[serde(skip)]
+    pub notes: Notes,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct GitHub {
+    pub repository: String,
+    pub me: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -120,7 +169,15 @@ pub struct Drawn {
 struct Asked<'a> {
     #[serde(flatten)]
     call: &'a Call,
+    thread: Its<'a>,
+}
+
+#[derive(Serialize)]
+struct Its<'a> {
+    #[serde(flatten)]
     thread: &'a Thread,
+    github: Option<&'a GitHub>,
+    kept: Option<&'a Value>,
 }
 
 pub struct Extension {
@@ -156,6 +213,11 @@ impl Extension {
         }
         if it.is.panel.name.trim().is_empty() {
             return Err("plugin.json: the panel needs a name".to_owned());
+        }
+        if let Some(host) = it.is.may.ask.iter().find(|host| *host != GITHUB) {
+            return Err(format!(
+                "plugin.json: meh can't ask {host} yet, only {GITHUB}"
+            ));
         }
         Ok(Self {
             id: extension::own_id(&it.id),
@@ -199,6 +261,12 @@ impl Extension {
         let mut wall = match ready {
             Some(wall) => wall,
             None => Wall::around(&self.code)?,
+        };
+        let github = thread.github.as_ref();
+        let thread = Its {
+            thread,
+            github: github.filter(|_| self.is.may.asks(GITHUB)),
+            kept: thread.notes.get(&self.id),
         };
         let asked = Asked { call, thread };
         let mut now = wall.call(&asked)?;

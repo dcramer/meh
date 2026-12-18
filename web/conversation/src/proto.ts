@@ -67,6 +67,7 @@ export type EventKind =
   | { "kind": "unread", unread: boolean }
   | { "kind": "archived", why: Archived }
   | { "kind": "trying", folder?: string }
+  | { "kind": "noted", by: string, note?: unknown }
   | { "kind": "restored" }
   | { "kind": "skipped" } & Skipped
   | { "kind": "unknown" };

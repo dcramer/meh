@@ -19,6 +19,7 @@ Ask an agent for what you'd like to see beside the conversation, such as:
 
 - "Make me a panel that shows how much of what you changed is tested, from the coverage report."
 - "Make me a panel with the to-dos, debugging and skipped tests you left in your changes, and a button to clean them up."
+- "Make me a panel with this project's open GitHub issues, and a button that starts a thread for one."
 
 1. It writes the panel in the thread's folder, and it shows up beside that thread.
 2. It's drawn again with each save. When something breaks, the last one that worked stays up, with what's wrong and the
@@ -38,11 +39,21 @@ To change one you kept, ask in any thread. The agent gets a copy, and keeping th
   network. It asks the app, and gets only what it's allowed.
 - **It draws with meh's own parts,** such as rows, a diff and buttons. So it looks like the rest and works by keyboard.
 - **It's drawn again when what it read changes.** Edit a file in your own editor, and Changes shows it a second or so later.
-- **It only does something when you click.** Then it can send a message to that thread, if it's allowed to.
+- **It only does something when you click.** Then it can send a message to that thread or start another, if it's allowed
+  to.
+- **It can read the project's repository on GitHub,** if you allow that and [sign in](/docs/pull-requests/). Your gateway
+  asks, so the panel never sees your sign-in. It can't ask about other repositories, or change anything there.
+- **It can keep a small note about a thread,** such as which issue it's for, and you have it on every computer.
 - **It's TypeScript,** in one file of at most 64 KB.
 - **An agent can write one, but not install it.** Only you can keep it.
 
 It never changes how an agent runs. For tools that agents can use, add a [connector](/docs/mcp/).
+
+## When a panel shows what strangers wrote
+
+Anybody can open an issue on a public repository, and an agent may do what it says. Read one before you click **Start a
+thread**. In our own example the agent gets what you saw, since hidden comments are taken out. Where a link goes is still
+in there. A panel that somebody else wrote may send more than it shows.
 
 ## What's next
 
@@ -50,5 +61,6 @@ It never changes how an agent runs. For tools that agents can use, add a [connec
 | --- | --- |
 | **Add one from Git** | Yours or somebody else's, by its address. You see what it may do before you say yes |
 | **Commands** | In search and in a thread's menu |
+| **Other services** | Such as Linear or Sentry, with a key you give your gateway |
 
 There won't be a store, and we won't review what other people write.

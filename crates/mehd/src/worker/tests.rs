@@ -22,6 +22,7 @@ use meh_proto::{
         Awaited, BackgroundTask, Checks, PlanItem, PlanStatus, PrState, PullRequest, Sender, Step,
         StepKind, StepStatus, SubthreadEnd, TurnEnd,
     },
+    extension::Notes,
     profile::Harness,
     thread::Mark,
 };
@@ -246,6 +247,7 @@ impl Bench {
             sender: None,
             content: vec![Block::text(text)],
             device: None,
+            notes: Notes::new(),
         }
     }
 
@@ -3310,4 +3312,23 @@ async fn deleting_stops_the_agent_and_leaves_the_branch() {
     git.args(["-c", &branch])
         .current_dir(bench.dir.join("repo"));
     assert!(git.output().unwrap().status.success());
+}
+
+#[tokio::test]
+async fn a_thread_starts_with_what_an_extension_knows_of_it() {
+    let bench = Bench::new();
+    let note = serde_json::json!({"number": 12});
+    let new = NewThread {
+        notes: [("own:issues".to_owned(), note.clone())].into(),
+        ..bench.new_thread("one")
+    };
+    let thread = bench.worker.create(new).await.unwrap();
+    let notes = || bench.worker.summary(thread).unwrap().notes;
+    assert_eq!(notes(), [("own:issues".to_owned(), note)].into());
+    let forget = EventKind::Noted {
+        by: "own:issues".into(),
+        note: serde_json::Value::Null,
+    };
+    bench.worker.record(thread, forget).await.unwrap();
+    assert!(notes().is_empty());
 }

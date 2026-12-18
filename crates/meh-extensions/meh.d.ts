@@ -10,11 +10,16 @@ declare module "meh" {
     readonly id: string;
     readonly title: string;
     readonly pull_request?: PullRequest;
+    readonly github?: { readonly repository: string; readonly me?: string };
+    readonly kept?: Json;
     changes(): Promise<Change[]>;
     diff(path: string): Promise<string>;
     list(path?: string): Promise<Entry[] | null>;
     read(path: string): Promise<File>;
+    ask<T = Json>(url: string): Promise<T>;
     send(text: string): Promise<void>;
+    start(it: { title: string; text: string; keep?: Json }): Promise<void>;
+    keep(what: Json | undefined): Promise<void>;
   }
 
   export type View = { readonly view: string };
@@ -41,6 +46,8 @@ declare module "meh" {
 
   export function extension<At = Json>(it: Extension<At>): Extension<At>;
 
+  export function visible(markdown: string | null | undefined): string;
+
   type Some<T> = T | false | null | undefined;
   export const ui: {
     under(up: Json, view: View): View;
@@ -48,8 +55,9 @@ declare module "meh" {
     heading(text: string): View;
     text(text: string): View;
     quiet(text: string): View;
+    markdown(text: string | null | undefined): View;
     facts(facts: Record<string, string>): View;
-    rows<At>(rows: Row<At>[]): View;
+    rows<At>(rows: Row<At>[], more?: { find?: string }): View;
     diff(path: string, text: string): View;
     code(path: string, text: string): View;
     meter(label: string, percent: number): View;

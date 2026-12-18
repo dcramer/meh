@@ -16,11 +16,16 @@ pub enum View {
     Quiet {
         text: String,
     },
+    Markdown {
+        text: String,
+    },
     Facts {
         rows: Vec<(String, String)>,
     },
     Rows {
         rows: Vec<Row>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        find: Option<String>,
     },
     Diff {
         path: String,
@@ -106,6 +111,12 @@ pub struct Button {
 pub enum Does {
     Action(Value),
     Link(String),
+}
+
+impl View {
+    pub fn rows(rows: Vec<Row>) -> Self {
+        Self::Rows { rows, find: None }
+    }
 }
 
 impl Button {
@@ -200,7 +211,7 @@ mod tests {
             icon: Some(Icon::Unknown),
             ..Row::default()
         };
-        let children = vec![View::Unknown, View::Rows { rows: vec![row] }];
+        let children = vec![View::Unknown, View::rows(vec![row])];
         assert_eq!(
             serde_json::from_value::<View>(view).unwrap(),
             View::Column { children }
@@ -230,7 +241,7 @@ mod tests {
                 View::Buttons {
                     buttons: vec![button, Button::link("Open", "https://x")],
                 },
-                View::Rows { rows: vec![row] },
+                View::rows(vec![row]),
                 View::Facts {
                     rows: vec![("Branch".into(), "main".into())],
                 },

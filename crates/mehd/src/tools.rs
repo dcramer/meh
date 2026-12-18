@@ -29,6 +29,7 @@ use meh_link::{
 use meh_proto::{
     content::{Block, Data},
     event::{EventKind, ModelChoice, Sender},
+    extension::Notes,
     gist,
     id::{MessageId, ThreadId},
     thread::{Mark, Summary},
@@ -674,6 +675,7 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
             title: own.title,
         }),
         title: start.title,
+        notes: Notes::new(),
     };
     let thread = new.id;
     let title = new

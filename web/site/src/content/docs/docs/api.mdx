@@ -231,6 +231,11 @@ A blob never changes. Agents make them, so never trust one as a page of your own
 | `watch_folder` | `watched`: each a `look` and its `stamp` | Waits up to 25 seconds. `true` once one of them is different |
 | `say_tried` | `tried`: what the extension `read`, and what it `drew` or the `problem` | Tell the agent how [the panel it's making](/docs/extensions/#making-one) went. The app does this |
 | `stop_trying` | | Take that panel away. Its files stay |
+| `note` | `by`, `note` | What [an extension](/docs/extensions/) keeps about the thread: JSON of at most 1 KB. Without `note`, forget it |
+
+`POST /v1/threads/{thread}/ask` is how the app asks something of GitHub for an extension: `{"url", "at_most_s"}`, where
+`url` is under `https://api.github.com/repos/` and the thread's own repository. The answer is like that of
+[a pull request](#pull-requests). Only the desktop app can ask.
 
 ## Search
 

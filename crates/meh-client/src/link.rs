@@ -2,12 +2,12 @@ use crate::{copies::TURNS_AT_FIRST, now_ms};
 use meh_link::{
     answer::Request,
     api::{
-        AddProfiles, AddProject, AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ChatGptStarted,
-        Expect, Expected, FinishChatGpt, FinishSignIn, ForThread, FoundAccount, Index, MoveGateway,
-        Moved, NewAccount, NewCode, News, OfferBuilds, Offered, ProjectSource, PutAway, SetSecret,
-        SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeSecrets, TerminalChunk,
-        ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, WantCode, WorkerCommand,
-        for_thread, for_worker, order,
+        AddProfiles, AddProject, AskOutside, AskedUpdate, BecomeWorker, BuildPart, BuildTaken,
+        ChatGptStarted, Expect, Expected, FinishChatGpt, FinishSignIn, ForThread, FoundAccount,
+        Index, MoveGateway, Moved, NewAccount, NewCode, News, OfferBuilds, Offered, ProjectSource,
+        PutAway, SetSecret, SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeSecrets,
+        TerminalChunk, ThreadCommand, ThreadNews, TurnPage, UnsavedFolder, UpdateDevices, WantCode,
+        WorkerCommand, for_thread, for_worker, order,
     },
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
@@ -21,10 +21,12 @@ use meh_proto::{
     folder::{Look, Seen, Watched},
     hlc::{Clock, Stamp},
     id::{BlobId, ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
+    known::Known,
     outline::Turn,
     ui::{Shown, Tab},
 };
 use serde::{Serialize, de::DeserializeOwned};
+use serde_json::Value;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -602,6 +604,10 @@ impl Link {
 
     pub fn look(&self, thread: ThreadId, look: Look) -> Asked<Seen> {
         self.ask_thread(thread, for_thread::LookInFolder { look })
+    }
+
+    pub fn ask_outside(&self, thread: ThreadId, ask: AskOutside) -> Asked<Known<Value>> {
+        self.post(format!("/v1/threads/{thread}/ask"), ask)
     }
 
     pub fn watch(&self, thread: ThreadId, watched: Vec<Watched>) -> Asked<bool> {

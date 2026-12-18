@@ -27,6 +27,7 @@ use meh_link::{
 use meh_proto::{
     content::{Block, Data},
     event::Step,
+    extension::Notes,
     id::{BlobId, DeviceId, MessageId, ProjectId, QuestionId, ThreadId},
     outline::Turn,
     thread::Summary,
@@ -1183,6 +1184,7 @@ impl Actor {
                 parent: None,
                 sender: None,
                 title: None,
+                notes: Notes::new(),
             })
         };
         let Some(start) = self.drafts.starts(project, &text, new) else {

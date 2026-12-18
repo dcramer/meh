@@ -683,6 +683,7 @@ pub(crate) mod tests {
             background: vec![],
             unread: None,
             trying: None,
+            notes: Default::default(),
         }
     }
 

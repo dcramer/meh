@@ -243,6 +243,7 @@ impl Gateway {
 
     fn use_github(&self, core: &mut Core, session: Option<&Session>) {
         self.0.github.use_token(session.and_then(Session::access));
+        self.0.asked.forget();
         let account = self.0.github.account(session);
         self.show_github(core, account);
     }

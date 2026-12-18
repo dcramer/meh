@@ -329,6 +329,7 @@ export class Turns {
       case "pinned":
       case "unread":
       case "trying":
+      case "noted":
       case "unknown":
         break;
       default:

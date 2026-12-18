@@ -24,10 +24,14 @@ const ALL_TYPES: &str = include_str!("../../../meh-extensions/meh.d.ts");
 const HOW: &str = "\
 - `tools.meh/meh.d.ts` has everything it can use. Read that first, and leave it as it is.
 - `tools.meh/main.ts` is the panel. `plugin.json` has its name, a Lucide icon, and what it may do: \
-read files, see changes, and say something to this thread.
+read files (`read`), see changes (`changes`), ask `[\"api.github.com\"]` about this project's own \
+repository (`ask`), and message this thread or start another (`say`).
 - It's drawn again when you save, and when something it read is different.
-- It can send a message only from an action, which somebody has to click. It has no network, \
-programs, timers, Node or npm.
+- It can send, start or keep something only from an action, which somebody has to click. thread.ask \
+only reads, and is asked again each minute. There's no other network, and no programs, timers, Node \
+or npm.
+- What others wrote, such as an issue, goes to an agent only after a click, and only as it was shown: \
+draw it with ui.markdown, and send visible() of it from the button's `about`.
 - Once kept it's in every thread, also of other projects. Reading a file that isn't there throws: \
 catch that, and say what's missing with ui.nothing.
 - Call extension_try again after each change, to see what it drew or what's wrong.

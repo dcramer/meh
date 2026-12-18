@@ -165,6 +165,7 @@ async fn goes_on_without_its_session(harness: Harness, as_it_is: bool) {
         sender: None,
         content: vec![Block::text("What colour is the shed?")],
         device: None,
+        notes: Default::default(),
     };
     let thread = worker.create(new).await.unwrap();
     assert_eq!(ends(&mut updates).await, TurnEnd::Finished);

@@ -189,7 +189,7 @@ pub fn listed(start: &StartThread, worker: DeviceId, now_ms: u64) -> Option<List
         seq: 1,
         at_ms: now_ms,
         kind: EventKind::Created {
-            title: gist::title(&start.content),
+            title: (start.title.clone()).unwrap_or_else(|| gist::title(&start.content)),
             profile: start.profile,
             choice: start.choice.clone(),
             parent: start.parent,
@@ -202,6 +202,7 @@ pub fn listed(start: &StartThread, worker: DeviceId, now_ms: u64) -> Option<List
         summary: Summary {
             seq: 0,
             due: true,
+            notes: start.notes.clone(),
             ..summary
         },
     })
@@ -214,6 +215,7 @@ mod tests {
     use meh_link::shared::Where;
     use meh_proto::{
         event::ModelChoice,
+        extension::Notes,
         id::{MessageId, ProfileId, ProjectId},
     };
 
@@ -237,6 +239,7 @@ mod tests {
             parent: None,
             sender: None,
             title: None,
+            notes: Notes::new(),
         }
     }
 

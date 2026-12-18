@@ -11,7 +11,7 @@ use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
-use meh_link::api::SignInStarted;
+use meh_link::api::{AskOutside, SignInStarted};
 use meh_proto::{
     known::Known,
     pr::{PrCard, PrChange, PrId},
@@ -38,6 +38,8 @@ struct How {
     reads: u32,
     told: Vec<(String, Value)>,
     git: Vec<String>,
+    pages: BTreeMap<String, String>,
+    page_asks: Vec<String>,
 }
 
 impl GitHub {
@@ -54,6 +56,7 @@ impl GitHub {
             .route("/user", get(user))
             .route("/applications/{client}/grant", delete(end))
             .route("/graphql", post(graphql))
+            .route("/repos/{*rest}", get(page))
             .route("/{owner}/{repository}/{*rest}", any(serve_git))
             .with_state(github.clone());
         tokio::spawn(async move { axum::serve(listener, router).await });
@@ -216,6 +219,31 @@ async fn serve_git(
         }
     }
     (status, answer, body.to_vec()).into_response()
+}
+
+async fn page(
+    Shared(github): Shared<GitHub>,
+    method: Method,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
+    assert!(github.is_right(&headers));
+    let mut how = github.how.lock().unwrap();
+    if how.is_down {
+        return StatusCode::BAD_GATEWAY.into_response();
+    }
+    how.page_asks.push(format!("{method} {uri}"));
+    let left = how.left.unwrap_or(60).to_string();
+    let limits = [
+        ("x-ratelimit-limit", "60".to_owned()),
+        ("x-ratelimit-remaining", left),
+        ("x-ratelimit-reset", "99999999999".to_owned()),
+    ];
+    let Some(body) = how.pages.get(&uri.to_string()).cloned() else {
+        return (StatusCode::NOT_FOUND, limits).into_response();
+    };
+    let etag = [("etag", format!("{:?}", Sha256::digest(&body)))];
+    (limits, etag, body).into_response()
 }
 
 async fn user(Shared(github): Shared<GitHub>, headers: HeaderMap) -> Json<Value> {
@@ -756,4 +784,73 @@ async fn waiting_for_a_review_again_misses_none_that_came_before() {
     let heard = remote.desk.worker().last_message(thread).unwrap().unwrap();
     assert!(heard.contains("maria approved #482."), "{heard}");
     assert_eq!(remote.desk.worker().summary(thread).unwrap().waits, []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_asks_about_its_own_repository_through_the_gateway() {
+    let github = GitHub::start().await;
+    let remote = remote_in(Net::with_github(&github.at).await).await;
+    let (mut news, mut index) = remote.ready().await;
+    let app = &remote.app;
+    let id = remote.project;
+    let to = "git@github.com:acme/api.git".to_owned();
+    let ops = [Op::ProjectRemote {
+        id,
+        remote: Some(to),
+    }];
+    change(app, ops).await;
+    let thread = remote.start("one").await;
+    let page = |body: &str| {
+        let at = "/repos/acme/api/issues?state=open".to_owned();
+        github.set(|how| drop(how.pages.insert(at, body.to_owned())));
+    };
+    let asks = || github.how.lock().unwrap().page_asks.len();
+    let ask = async |client: &Client, path: &str, at_most_s: u64| {
+        let url = format!("https://api.github.com{path}");
+        let ask = AskOutside { url, at_most_s };
+        let path = format!("/v1/threads/{thread}/ask");
+        client.post::<Known<Value>>(&path, &ask).await
+    };
+    let issues = "/repos/acme/api/issues?state=open";
+    page("[1]");
+    let signed_out = ask(app, issues, 60).await;
+    assert!(refusal(signed_out.map(|it| it.is)).contains("GitHub isn't signed in"));
+    sign_in(&github, app, &mut news, &mut index).await;
+
+    assert_eq!(ask(app, issues, 60).await.unwrap().is, json!([1]));
+    ask(app, issues, 60).await.unwrap();
+    assert_eq!(asks(), 2, "one look and one read for both");
+    ask(app, issues, 0).await.unwrap();
+    assert_eq!(asks(), 3, "nothing changed, so it only looked");
+    page("[1, 2]");
+    assert_eq!(ask(app, issues, 0).await.unwrap().is, json!([1, 2]));
+
+    let before = asks();
+    let other = ask(app, "/repos/acme/web/issues", 60).await;
+    assert!(refusal(other.map(|it| it.is)).contains("it can only ask about acme/api"));
+    assert!(ask(app, "/user", 60).await.is_err());
+    let worker = ask(&remote.client, issues, 60).await;
+    assert!(worker.is_err(), "only an app runs extensions");
+    assert_eq!(asks(), before);
+
+    let missing = ask(app, "/repos/acme/api/issues/9", 60).await;
+    assert!(refusal(missing.map(|it| it.is)).contains("GitHub can't find that"));
+    page("<html>");
+    let odd = ask(app, issues, 0).await.unwrap();
+    assert_eq!(odd.is, json!([1, 2]));
+    assert!(odd.trouble.unwrap().contains("didn't answer with JSON"));
+    page(&json!("x".repeat(3 * 1024 * 1024)).to_string());
+    let big = ask(app, issues, 0).await.unwrap().trouble.unwrap();
+    assert!(big.contains("too big"), "{big}");
+
+    github.set(|how| how.left = Some(0));
+    ask(app, issues, 0).await.unwrap();
+    let before = asks();
+    let limited = ask(app, issues, 0).await.unwrap().trouble.unwrap();
+    assert!(limited.contains("is rate limiting meh"), "{limited}");
+    assert_eq!(asks(), before, "it doesn't ask once it knows");
+
+    app.post::<()>("/v1/github/leave", &()).await.unwrap();
+    let left = ask(app, issues, 60).await;
+    assert!(refusal(left.map(|it| it.is)).contains("GitHub isn't signed in"));
 }

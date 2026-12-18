@@ -12,6 +12,7 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     event::ModelChoice,
+    extension::Notes,
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     profile::Model,
 };
@@ -50,6 +51,7 @@ pub async fn run(reach: &Reach, asked: StartThread, out: Out) -> Result<()> {
         parent: None,
         sender: None,
         title: asked.title,
+        notes: Notes::new(),
     };
     let _: ThreadId = reach.post("/v1/threads", &start).await?;
     let (name, title) = name_of(reach, id).await;

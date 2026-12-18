@@ -7,6 +7,7 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     event::{EventKind, Offer, SuggestionEnd},
+    extension::Notes,
     id::{DeviceId, QuestionId, SuggestionId, ThreadId},
 };
 
@@ -91,6 +92,7 @@ impl Desk {
             parent: None,
             sender: None,
             title: Some(title.to_owned()),
+            notes: Notes::new(),
         };
         self.start(new, None, Some(person)).await.map(drop)
     }
