@@ -1,4 +1,5 @@
 import type { Capabilities, Motion, Posted, Theme } from "../../src/bridge.ts";
+import type { Event, EventKind, Summary } from "../../src/proto.ts";
 import { type Scene, names, scenes } from "../../dev/scenes.ts";
 import { serve } from "../../dev/server.ts";
 import { type Tab, launch } from "./chrome.ts";
@@ -46,4 +47,12 @@ export async function calls(tab: Tab): Promise<Extract<Posted, { token: string }
     `return posted.filter((m) => m.token === ${JSON.stringify(TOKEN)})`,
   );
   return all.filter((said) => !["system", "entered", "state", "place"].includes(said.call));
+}
+
+export const frame = "await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame);";
+
+export function teller(tab: Tab, scene: { events: Event[]; summary: Summary }) {
+  let seq = scene.events.length;
+  return (kind: EventKind, change: Partial<Summary> = {}) =>
+    tab.run(`meh.append(${JSON.stringify({ seq: ++seq, at_ms: Date.now(), ...kind })}, ${JSON.stringify({ ...scene.summary, ...change, seq })}); ${frame}`);
 }
