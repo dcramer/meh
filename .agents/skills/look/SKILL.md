@@ -62,7 +62,7 @@ What you type decides what the pretend agents do:
 | `escape` | A page that tries every way out of its frame and says which worked. `escape 8000 9000` sends to those TCP and UDP ports. From Claude only |
 | `offer` | A question if the task gets its own thread. From Claude only |
 | `suggest` | A plan, and a card with two suggested threads. From Claude only |
-| `panel` | An extension that shows coverage, tried beside the thread, and what trying it said. From Claude only |
+| `panel` | The example extension that shows coverage, tried beside the thread, and what trying it said. `panel leftovers` tries the other one. From Claude only |
 | `fail` | A turn that fails |
 | `low` | An account with 9% of a limit left. From Claude only |
 | `out` | One with nothing left, and a thread that waits for more. From Claude and Antigravity |

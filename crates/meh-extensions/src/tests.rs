@@ -316,3 +316,125 @@ async fn how_fast() {
         eprintln!("{:?}", start.elapsed());
     }
 }
+
+macro_rules! example {
+    ($name:literal) => {
+        Extension::own(
+            include_str!(concat!("../examples/", $name, "/plugin.json")),
+            include_str!(concat!("../examples/", $name, "/tools.meh/main.ts")),
+        )
+        .unwrap()
+    };
+}
+
+async fn clicks<F: Future<Output = Result<Value, String>>>(
+    it: &Extension,
+    does: &str,
+    host: impl Fn(Ask) -> F,
+) {
+    let act = Call::Act {
+        does: does.into(),
+        about: Value::Null,
+        at: Value::Null,
+    };
+    it.panel(&thread(), &act, host).await.unwrap();
+}
+
+#[tokio::test]
+async fn leftovers_finds_what_was_added_and_on_which_line() {
+    const DIFF: &str = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -8,3 +8,4 @@ fn\n \
+                        const a = 1;\n-// TODO: old\n+console.log(a);\n+const b = 2;\n const c = 3; // \
+                        TODO: was here\n@@ -40,0 +42,1 @@\n+  // FIXME: later\n";
+    let it = example!("leftovers");
+    let said = RefCell::new(String::new());
+    let host = |ask: Ask| {
+        if let Ask::Say(Say::Send { text }) = &ask {
+            said.replace(text.clone());
+        }
+        async move {
+            Ok(match ask {
+                Ask::Look(Look::Changes) => json!([
+                    {"path": "a.ts", "added": 3, "removed": 1},
+                    {"path": "gone.ts", "added": 0, "removed": 9},
+                ]),
+                Ask::Look(Look::Diff { path }) if path == "a.ts" => json!(DIFF),
+                Ask::Say(_) => Value::Null,
+                other => return Err(format!("{other:?}")),
+            })
+        }
+    };
+    let glance = it.glance(&thread(), host).await.unwrap().unwrap();
+    assert_eq!(
+        (glance.badge, glance.more.as_str()),
+        (Some(2), "2 to look at")
+    );
+    clicks(&it, "clean", host).await;
+    let said = said.into_inner();
+    assert!(
+        said.contains("- a.ts:9 (Debugging): console.log(a);"),
+        "{said}"
+    );
+    assert!(
+        said.contains("- a.ts:42 (To do): // FIXME: later"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("old") && !said.contains("was here"),
+        "{said}"
+    );
+}
+
+#[tokio::test]
+async fn coverage_shows_what_changed_from_any_report() {
+    let lcov = "TN:\nSF:/home/me/calc/src/a.ts\nLF:10\nLH:4\nend_of_record\nSF:src/b.ts\nLF:4\nLH:4\nend_of_record\n";
+    let summary = r#"{"total": {"lines": {"pct": 70}}, "/home/me/calc/src/a.ts": {"lines": {"pct": 40}}, "/home/me/calc/src/b.ts": {"lines": {"pct": 100}}}"#;
+    for (at, report) in [
+        ("lcov.info", lcov),
+        (
+            "coverage/lcov.info",
+            "SF:a.ts\nLH:4\nLF:10\nend_of_record\n",
+        ),
+        ("coverage/coverage-summary.json", summary),
+    ] {
+        let host = async |ask| {
+            Ok(match ask {
+                Ask::Look(Look::Changes) => json!([{"path": "src/a.ts", "added": 3, "removed": 1}]),
+                Ask::Look(Look::Read { path }) if path == at => json!({"text": report}),
+                other => return Err(format!("{other:?}")),
+            })
+        };
+        let it = example!("coverage");
+        let glance = it.glance(&thread(), host).await.unwrap().unwrap();
+        assert_eq!(glance.more, "1 below 60%", "{at}");
+        let at = Value::Null;
+        let drawn = it.panel(&thread(), &Call::Panel { at }, host).await;
+        let View::Column { children } = drawn.unwrap().view else {
+            panic!("a column")
+        };
+        let meter = View::Meter {
+            label: "src/a.ts".into(),
+            percent: 40.0,
+        };
+        assert_eq!(children[0], meter);
+        assert_eq!(children.len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn coverage_never_calls_what_nobody_measured_covered() {
+    let it = example!("coverage");
+    let report = |text: &'static str| {
+        move |ask| async move {
+            Ok(match ask {
+                Ask::Look(Look::Changes) => json!([{"path": "a.ts", "added": 1, "removed": 0}]),
+                Ask::Look(Look::Read { .. }) if !text.is_empty() => json!({"text": text}),
+                _ => return Err("gone".to_owned()),
+            })
+        }
+    };
+    let other = report("SF:b.ts\nLF:1\nLH:1\nend_of_record\n");
+    let glance = it.glance(&thread(), other).await.unwrap().unwrap();
+    assert_eq!(glance.more, "Nothing measured");
+    let glance = it.glance(&thread(), report("")).await.unwrap().unwrap();
+    assert_eq!(glance.more, "No report yet");
+}

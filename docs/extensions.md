@@ -33,6 +33,7 @@ people are told is on [the extensions page](../web/site/src/content/docs/docs/ex
 | **On and off,** shared by every device | `Op::Extension { id, on }`, and Settings > Extensions |
 | **Trying one in a thread:** the `extension_try` tool, `EventKind::Trying`, and what the app says back | `mehd/src/desk/trying.rs`, `meh-app/src/panel/trial.rs`. A new one starts as `crates/meh-extensions/starter` |
 | **Keeping one,** for every app | `Op::ExtensionKept`, with its manifest and code in the shared settings: 64 KB at most, signed, and never from an agent |
+| **Two examples:** Coverage and Leftovers | `crates/meh-extensions/examples`, tested in the engine. Nobody gets them by themselves. [What they taught us](#the-examples) |
 | **`View` that survives a kind it doesn't know** | It says "Update meh to see this." |
 
 App and mehd both have to be new enough. An older app finds no Changes or Files on a newer mehd, and a newer app says that
@@ -173,8 +174,8 @@ redrawn 2 seconds after the thread's log grows, which is a guess, and sometimes 
 the files change. Nobody has to list events, or forget one.
 
 mehd looks again at what was read, every second, or less often when looking takes long: it rests 20 times as long as it
-looked. It compares, and says so when something is different. So an edit from a terminal or an editor shows too, and
-nothing has to watch a whole folder. Only the thread that's open is looked at.
+looked, and longer the more it watches. It compares, and says so when something is different. So an edit from a terminal
+or an editor shows too, and nothing has to watch a whole folder. Only the thread that's open is looked at.
 
 "Open this" is a line in the manifest, `"opens": "file"`. The panel is then drawn with `{ file: "src/a.ts" }`.
 
@@ -193,6 +194,22 @@ Left out, since we know of no use:
 
 People's own hooks still run: Claude Code reads its user, project and local settings in meh too, for the sign-in it also
 has outside meh.
+
+### The examples
+
+Each uses only what's here, and is something we'd want beside a thread.
+
+| | Shows | Uses |
+| --- | --- | --- |
+| **Coverage** | How much of what the thread changed is tested, from `lcov.info` or `coverage-summary.json`. It asks the agent to test the rest | `read`, `changes`, `say` |
+| **Leftovers** | To-dos, debugging, skipped tests and conflicts in lines the thread added. It asks the agent to clean them up | `changes`, `say` |
+
+Both were run on 40 commits of this repository and on a real report, which made-up data hadn't prepared them for:
+
+- **One look for each changed file** is a lot when 300 changed. So everything that's watched shares one limit now: mehd
+  spends at most a twentieth of its time looking, however much is watched.
+- **At most 256 looks at once.** Leftovers stops at 200 files and says so.
+- **"Not measured" isn't "covered".** An extension has to say which it is, and ours didn't at first.
 
 ### What it may do
 
@@ -341,7 +358,7 @@ Turning one off also turns off what opens it. A change clicked in a conversation
 | **1. The engine** | Done: what's [built](#whats-built) | Turning off Changes on one computer takes it out of the panel on another |
 | **2. Your own** | Done: `extension_try`, hot reload and **Keep it**. Next: commands, text in the composer, and its own settings | An agent writes the one above in a thread, and it redraws on save. Once kept, it's in every app |
 | **3. From Git** | Adding by address, updates, requests through the gateway, and keys | Somebody else's extension is in every app, and a push to its repository updates it |
-| **4. A page over all threads** | `threads`, and a place in the sidebar for a board or a list. It's [what people make most](#what-people-build-for-bb) that ours can't do. Not decided | A board of every thread, by what each waits for |
+| **4. A page over all threads** | `threads`, and a place in the sidebar for a board or a list. [People make those](#what-people-build-for-bb), and ours can't. Not decided | A board of every thread, by what each waits for |
 | **5. When something needs it** | Marks, shortcuts, another hook, and HTML pages after #11 | |
 
 ## Try first
@@ -398,17 +415,27 @@ there is to what people would want from ours.
 | They made | How many | With ours |
 | --- | --- | --- |
 | **Something in or on the composer:** next steps, presets, a better prompt | 35 or so | Text in the composer is next. Changing the composer isn't planned |
-| **A panel beside a thread:** Git history, coverage, plans, reviews | 21 or so | Here |
-| **A new sidebar list** | 12 | No. It should be right for everyone |
-| **A board** of threads or issues | 11 | Not yet. It needs `threads` and a page of its own |
-| **Something when a thread finishes:** a sound, a recap, the next message | 14 or so | No. meh notifies already, and the rest acts without a click |
+| **A window on another service:** Linear, Jira, GitHub, Sentry, Jenkins | 28 | Not yet. It needs `ask`, so requests through the gateway |
 | **Another agent** | 24 | No. That's an adapter, in mehd |
+| **A panel beside a thread:** Git history, reviews, training curves | 21 or so | Here |
+| **Something when a thread finishes:** a sound, a recap, the next message | 14 or so | No. meh notifies already, and the rest acts without a click |
+| **A new sidebar list** | 12 | No. It should be right for everyone |
+| **What an account has left,** and what was spent | 10 or so | No. meh has it |
+| **A board** of threads or issues | 11 | Not yet. It needs `threads` and a page of its own |
 
-These are counts of words in their descriptions, so they're rough, and one can be in two rows.
+Most rows count words in descriptions, so they're rough, and one plugin can be in two.
+
+**Few of them are used much.** Of the 47 on npm, the most downloaded had 1,731 in a month, and the 20th had 113. Those
+near the top show what an account has left, warn before an expired cache, keep a goal, and list the threads that need you.
+Most of that is part of meh already.
 
 **What to take from it:**
 
-- **Boards are the plausible use we didn't have.** They only watch, and a click opens a thread.
+- **Other services come first,** with `ask`. It's what most people made that ours can't do, and an issue tracker is also
+  [on the roadmap](../web/site/src/content/docs/docs/roadmap.mdx). It comes with installing from Git, since both need the
+  gateway to fetch.
+- **Then `threads`, for boards.** They only watch, and a click opens a thread.
+- **No hook for "a thread finished".** What people do with it is ring, which meh does, or act without a click.
 - **One way to do each thing.** bb took out its sidebar API in 0.46, brought it back in 0.47, and has two ways to write a
   plugin now. Each place we open is hard to close, so few, and each with a use.
 - **The wall stays.** bb's guide calls plugins "full-trust code". Any of the 262 can do what you can.

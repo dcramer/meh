@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createConnection } from 'node:net';
 import { homedir } from 'node:os';
@@ -21,35 +21,12 @@ const request = (method, params) =>
     send({ id: next, method, params });
   });
 
-const coverage = `import { extension, ui, type Thread } from "meh";
-
-const covered = async (thread: Thread): Promise<[string, number][] | undefined> => {
-  const file = await thread.read("covered.json").catch(() => undefined);
-  return file && "text" in file ? Object.entries(JSON.parse(file.text)) : undefined;
-};
-
-export default extension({
-  async glance(thread) {
-    const all = await covered(thread);
-    if (!all) return { more: "Not measured yet" };
-    const low = all.filter(([, percent]) => percent < 50).length;
-    return { says: \`\${low} low\`, more: \`\${all.length} files\` };
-  },
-
-  async panel(thread) {
-    const all = await covered(thread);
-    if (!all) return ui.nothing("Not measured yet", "Run the tests with coverage to see it here.");
-    return ui.column(
-      ...all.map(([path, percent]) => ui.meter(path, percent)),
-      ui.buttons(ui.button("Test what isn't covered", "test", { primary: true })),
-    );
-  },
-
-  actions: {
-    test: (thread) => thread.send("A quick look at what isn't covered."),
-  },
-});
-`;
+const examples = new URL('../../crates/meh-extensions/examples/', import.meta.url);
+const covered = [
+  ['calc.py', 40],
+  ['totals.py', 92],
+  ['report.py', 0],
+];
 let served;
 const site = () => {
   served ??= new Promise((resolve) => {
@@ -251,18 +228,19 @@ async function turn(thread, words) {
       return end();
     }
     if (what === 'panel') {
+      const here = folders.get(thread);
+      const which = /leftovers/i.test(words) ? 'leftovers' : 'coverage';
       const told = async () => {
-        const { content, isError } = await tool('extension_try', { folder: 'coverage' });
+        const { content, isError } = await tool('extension_try', { folder: `panels/${which}` });
         return `${isError ? 'It said this is wrong' : 'It said'}:\n\n\`\`\`\n${content.map(({ text }) => text).join('\n')}\n\`\`\``;
       };
-      const at = join(folders.get(thread), 'coverage');
       await say(await told());
-      const manifest = JSON.parse(readFileSync(join(at, 'plugin.json'), 'utf8'));
-      manifest.description = "What this thread's tests cover";
-      Object.assign(manifest.extensions['tools.meh'], { panel: { name: 'Coverage', icon: 'gauge' }, may: { read: true, say: true } });
-      writeFileSync(join(folders.get(thread), 'covered.json'), JSON.stringify({ 'calc.py': 92, 'totals.py': 41, 'report.py': 0 }));
-      writeFileSync(join(at, 'plugin.json'), JSON.stringify(manifest, null, 2));
-      writeFileSync(join(at, 'tools.meh/main.ts'), coverage);
+      fix(here);
+      writeFileSync(join(here, 'totals.py'), 'def total(all):\n    print(all)  # TODO: remove\n    return sum(all)\n');
+      writeFileSync(join(here, 'report.py'), 'def report():\n    breakpoint()\n    return "42"\n');
+      mkdirSync(join(here, 'coverage'), { recursive: true });
+      writeFileSync(join(here, 'coverage/lcov.info'), covered.map(([path, hit]) => `SF:${path}\nLF:100\nLH:${hit}\nend_of_record\n`).join(''));
+      cpSync(new URL(which, examples), join(here, 'panels', which), { recursive: true });
       await say(await told());
       return end();
     }

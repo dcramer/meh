@@ -47,6 +47,7 @@ impl Desk {
     ) -> Result<bool, String> {
         let start = Instant::now();
         let mut all: Vec<_> = watched.into_iter().map(|it| (start, it)).collect();
+        let among = u32::try_from(all.len()).unwrap_or(u32::MAX);
         while let Some((due, it)) = all.iter_mut().min_by_key(|(due, _)| *due) {
             if due.duration_since(start) > ANSWERS_WITHIN {
                 break;
@@ -56,10 +57,14 @@ impl Desk {
             if self.look_in_folder(thread, it.look.clone()).await?.stamp != it.stamp {
                 return Ok(true);
             }
-            *due = Instant::now() + EVERY.max(looked.elapsed() * REST_FOR_WORK);
+            *due = Instant::now() + rest(looked.elapsed(), among);
         }
         Ok(false)
     }
+}
+
+fn rest(took: Duration, among: u32) -> Duration {
+    EVERY.max(took.saturating_mul(REST_FOR_WORK.saturating_mul(among)))
 }
 
 fn stamp(found: &Found) -> String {
@@ -138,6 +143,16 @@ mod tests {
 
     fn read(path: &str) -> Look {
         Look::Read { path: path.into() }
+    }
+
+    #[test]
+    fn watching_much_takes_no_more_of_the_computer_than_watching_one() {
+        let took = Duration::from_millis(100);
+        for among in [1, 10, 200] {
+            let busy = (took * among).as_secs_f64() / rest(took, among).as_secs_f64();
+            assert!(busy <= 0.051, "{among}: {busy}");
+        }
+        assert_eq!(rest(Duration::from_micros(50), 200), EVERY);
     }
 
     #[test]
