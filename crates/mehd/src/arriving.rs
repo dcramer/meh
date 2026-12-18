@@ -61,6 +61,14 @@ impl Arriving {
         })
     }
 
+    pub fn sum(&self) -> &str {
+        self.sent.sum()
+    }
+
+    pub fn at(&self) -> u64 {
+        self.at
+    }
+
     pub fn is_next(&self, at: u64, bytes: &[u8]) -> bool {
         let end = at.checked_add(bytes.len() as u64);
         at == self.at && !bytes.is_empty() && end.is_some_and(|end| end <= self.build.size)

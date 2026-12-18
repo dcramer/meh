@@ -1,9 +1,12 @@
-mod arriving;
 pub mod hold;
 pub mod trial;
 
-use crate::{desk::Desk, home::Home, now_ms, ports};
-use arriving::{Arriving, SentFile};
+use crate::{
+    arriving::{self, Arriving, SentFile},
+    desk::Desk,
+    home::Home,
+    now_ms, ports,
+};
 use hold::Hold;
 use meh_link::{
     api::NewVersion,
@@ -23,6 +26,8 @@ use trial::Trial;
 
 const QUIET: Duration = Duration::from_secs(5);
 const PATIENCE: Duration = Duration::from_secs(24 * 60 * 60);
+
+pub const CANT_REPLACE: &str = "this meh can't replace its own file, so update it there";
 
 #[derive(Debug, thiserror::Error)]
 pub enum UpdateError {
@@ -115,6 +120,14 @@ impl Updates {
         updates
     }
 
+    pub fn checked_with(keys: &'static str, home: &Home) -> Self {
+        Self {
+            keys: Some(keys),
+            notices: Some(Notices::checked_with(keys, &home.0)),
+            ..Self::default()
+        }
+    }
+
     pub fn look_at_itself(&self) -> Option<Running> {
         let own = std::env::current_exe().ok()?.canonicalize().ok()?;
         if !can_replace(&own) {
@@ -132,25 +145,38 @@ impl Updates {
 
     pub fn take_build(&self, home: &Home, build: Build) -> Result<(), String> {
         let running = self.running.borrow().clone();
-        let running = running.ok_or("this meh can't replace its own file, so update it there")?;
+        let running = running.ok_or(CANT_REPLACE)?;
         let say = |error: Unfit| error.to_string();
         build.fits(&running, Version::own()).map_err(say)?;
-        if let (Some(keys), Some(notices)) = (self.keys, &self.notices) {
-            let proof = build.proof.as_ref().ok_or(Unfit::Unsigned).map_err(say)?;
-            let notice = notices.take(&proof.notice).map_err(|e| e.to_string())?;
-            let offered = notice.version;
-            let is_withdrawn = self.version().is_some_and(|wanted| wanted != offered);
-            self.heed(notice);
-            if is_withdrawn && *self.decides.borrow() {
-                self.offer(offered);
-            }
-            build.is_released(offered, keys).map_err(say)?;
-        } else if !running.takes_any {
-            return Err(say(Unfit::Unsigned));
-        }
+        self.learn_from(&build).map_err(say)?;
+        self.allows(&build).map_err(say)?;
         let arriving = Arriving::start(&home.0.join("updates"), build);
         *self.arriving.lock().unwrap() = Some(arriving.map_err(|error| error.to_string())?);
         Ok(())
+    }
+
+    pub fn learn_from(&self, build: &Build) -> Result<(), Unfit> {
+        let (Some(_), Some(notices)) = (self.keys, &self.notices) else {
+            return Ok(());
+        };
+        let proof = build.proof.as_ref().ok_or(Unfit::Unsigned)?;
+        let notice = notices.take(&proof.notice)?;
+        let offered = notice.version;
+        let is_withdrawn = self.version().is_some_and(|wanted| wanted != offered);
+        self.heed(notice);
+        if is_withdrawn && *self.decides.borrow() {
+            self.offer(offered);
+        }
+        Ok(())
+    }
+
+    pub fn allows(&self, build: &Build) -> Result<(), Unfit> {
+        let Some(keys) = self.keys else {
+            return Ok(());
+        };
+        let notice = self.notice.borrow();
+        let offered = notice.as_ref().ok_or(Unfit::Unsigned)?.version;
+        build.is_released(offered, keys)
     }
 
     pub async fn take_part(&self, at: u64, bytes: &[u8]) -> Result<bool, String> {
@@ -736,11 +762,7 @@ mod tests {
     async fn a_release_takes_the_one_thats_on_offer_from_anyone() {
         let (home, ours, other) = (new_home(), Signer::new(), Signer::new());
         let keys: &str = STANDARD.encode(ours.0.public_key().as_ref()).leak();
-        let updates = Updates {
-            keys: Some(keys),
-            notices: Some(Notices::checked_with(keys, &home.0)),
-            ..Updates::default()
-        };
+        let updates = Updates::checked_with(keys, &home);
         updates.running.send_replace(Some(Running {
             file: file_name(),
             sum: "own".into(),
@@ -777,11 +799,7 @@ mod tests {
         let replayed = updates.take_build(&home, good).unwrap_err();
         assert!(replayed.contains("98.0.0 is on offer"), "{replayed}");
 
-        let worker = Updates {
-            notices: Some(Notices::checked_with(keys, &home.0)),
-            keys: Some(keys),
-            ..Updates::default()
-        };
+        let worker = Updates::checked_with(keys, &home);
         worker
             .running
             .send_replace(updates.running.borrow().clone());

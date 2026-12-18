@@ -1,0 +1,475 @@
+use super::*;
+use meh_link::{
+    build::{Proof, Running, hex},
+    pairing::Bytes,
+};
+use sha2::{Digest, Sha256};
+
+const MINUTE: u64 = 60 * 1000;
+const HOUR: u64 = 60 * MINUTE;
+const START: u64 = 1_000 * HOUR;
+
+struct Group {
+    index: Index,
+    gateway: DeviceId,
+    is_proven: bool,
+    kept: Vec<Build>,
+    handed: BTreeMap<DeviceId, Handed>,
+    sending: Option<(DeviceId, Percent)>,
+    arriving: Vec<(String, String, Percent)>,
+    now: u64,
+}
+
+fn build(kind: &str, version: &str) -> Build {
+    let sum = hex(Sha256::new_with_prefix(format!("{kind} {version}")));
+    Build {
+        file: format!("mehd-{kind}"),
+        version: version.into(),
+        sum,
+        size: 10,
+        proof: None,
+    }
+}
+
+fn signed(build: Build) -> Build {
+    let proof = Proof {
+        release: String::new(),
+        signature: Bytes(vec![]),
+        notice: String::new(),
+    };
+    Build {
+        proof: Some(proof),
+        ..build
+    }
+}
+
+fn told(version: &str) -> NewVersion {
+    NewVersion {
+        version: version.into(),
+        ..NewVersion::default()
+    }
+}
+
+impl Group {
+    fn new(kind: &str, version: &str) -> Self {
+        let mut group = Self {
+            index: Index::default(),
+            gateway: DeviceId::made_at(1),
+            is_proven: true,
+            kept: vec![],
+            handed: BTreeMap::new(),
+            sending: None,
+            arriving: vec![],
+            now: START,
+        };
+        group.add(group.gateway, kind, version);
+        group
+    }
+
+    fn add(&mut self, id: DeviceId, kind: &str, version: &str) -> DeviceId {
+        let its = build(kind, version);
+        let running = Running {
+            file: its.file,
+            sum: its.sum,
+            takes_any: true,
+            unpacks: true,
+        };
+        let info = WorkerInfo {
+            online: true,
+            release: version.into(),
+            build: Some(running),
+            ..WorkerInfo::default()
+        };
+        self.index.workers.insert(id, info);
+        self.hears(id);
+        id
+    }
+
+    fn worker(&mut self, kind: &str, version: &str) -> DeviceId {
+        let id = DeviceId::made_at(1 + self.index.workers.len() as u64);
+        self.add(id, kind, version)
+    }
+
+    fn info(&mut self, id: DeviceId) -> &mut WorkerInfo {
+        self.index.workers.get_mut(&id).unwrap()
+    }
+
+    fn hears(&mut self, id: DeviceId) {
+        let info = self.info(id).clone();
+        self.handed.entry(id).or_default().heard(&info);
+    }
+
+    fn tells(&mut self, id: DeviceId, update: Option<NewVersion>) {
+        self.info(id).update = update;
+        self.hears(id);
+    }
+
+    fn now_runs(&mut self, id: DeviceId, version: &str) {
+        let info = self.info(id);
+        let kind = info.build.as_ref().unwrap().file.clone();
+        let its = build(kind.strip_prefix("mehd-").unwrap(), version);
+        info.release = version.into();
+        info.build.as_mut().unwrap().sum = its.sum;
+        info.update = None;
+        self.hears(id);
+    }
+
+    fn is_released(&mut self) {
+        for info in self.index.workers.values_mut() {
+            info.build.as_mut().unwrap().takes_any = false;
+        }
+    }
+
+    fn fleet(&self) -> Fleet<'_> {
+        let kept = self.kept.iter();
+        let arriving = self.arriving.iter();
+        Fleet {
+            index: &self.index,
+            gateway: self.gateway,
+            is_proven: self.is_proven,
+            kept: kept.map(|it| (it.file.as_str(), it)).collect(),
+            handed: &self.handed,
+            sending: self.sending,
+            arriving: arriving
+                .map(|(kind, version, percent)| (kind.as_str(), (version.as_str(), *percent)))
+                .collect(),
+            now: self.now,
+        }
+    }
+
+    fn next(&self) -> Option<(DeviceId, String)> {
+        match self.fleet().next() {
+            Next::Hand(id, build) => Some((id, build.version.clone())),
+            Next::Later(_) => None,
+        }
+    }
+
+    fn hands(&mut self, id: DeviceId, how: Ended) {
+        let (to, version) = self.next().expect("nothing goes out");
+        assert_eq!(to, id, "it went to another one");
+        let kind = &self.index.workers[&id].build.as_ref().unwrap().file;
+        let its = self.kept.iter().find(|it| it.file == *kind);
+        let its = its.unwrap().clone();
+        let handed = self.handed.entry(id).or_default();
+        handed.starts(&its, self.now);
+        let took = how == Ended::Took;
+        handed.ended(&its, how, self.now);
+        if took {
+            let sent = NewVersion {
+                was_sent: true,
+                sum: its.sum,
+                ..told(&version)
+            };
+            self.tells(id, Some(sent));
+        }
+    }
+
+    fn step(&self, id: DeviceId) -> Option<Step> {
+        self.fleet().handouts().get(&id).map(|it| it.step)
+    }
+}
+
+#[test]
+fn the_gateway_goes_first_and_the_others_once_it_runs_it() {
+    let mut group = Group::new("linux-x64", "1.0.0");
+    let same = group.worker("linux-x64", "1.0.0");
+    let mac = group.worker("darwin-arm64", "0.9.0");
+    group.kept = vec![build("linux-x64", "1.1.0"), build("darwin-arm64", "1.1.0")];
+    let gateway = group.gateway;
+    let shown = group.fleet().handouts();
+    assert_eq!(shown[&same].after, Some(gateway));
+    assert_eq!(shown[&mac].after, Some(gateway));
+
+    group.hands(gateway, Ended::Took);
+    assert_eq!(group.next(), None, "the gateway still runs the old one");
+    assert_eq!(group.fleet().handouts()[&mac].after, Some(gateway));
+
+    group.now_runs(gateway, "1.1.0");
+    group.is_proven = false;
+    assert_eq!(group.next(), None, "it's still checking that it works");
+    group.is_proven = true;
+    group.hands(same, Ended::Took);
+    group.hands(mac, Ended::Took);
+    assert_eq!(group.next(), None);
+    assert!(group.fleet().handouts().is_empty());
+    for id in [same, mac] {
+        group.now_runs(id, "1.1.0");
+    }
+    assert_eq!(group.next(), None);
+}
+
+#[test]
+fn nothing_newer_than_the_gateway_goes_to_a_worker() {
+    let mut group = Group::new("linux-x64", "1.0.0");
+    let mac = group.worker("darwin-arm64", "0.9.0");
+    let new = build("darwin-arm64", "1.1.0");
+    let offered = [new.clone()];
+    assert_eq!(group.fleet().wants(&offered, |_| false).len(), 0);
+    group.kept = vec![new.clone()];
+    assert_eq!(group.next(), None);
+    assert_eq!(group.step(mac), None);
+    let said = group.fleet().why_not_asked(mac, &new).unwrap_err();
+    assert!(said.contains("gateway has to have"), "{said}");
+
+    group.kept = vec![build("darwin-arm64", "1.0.0")];
+    assert_eq!(group.next(), Some((mac, "1.0.0".into())));
+}
+
+#[test]
+fn it_asks_for_what_someone_needs_with_its_own_last() {
+    let mut group = Group::new("linux-x64", "1.0.0");
+    group.worker("darwin-arm64", "1.0.0");
+    let offered = ["linux-x64", "linux-arm64", "darwin-arm64"].map(|kind| build(kind, "1.1.0"));
+    let wants = |group: &Group| -> Vec<String> {
+        let wants = group.fleet();
+        let wants = wants.wants(&offered, |_| false);
+        wants.into_iter().map(|it| it.file.clone()).collect()
+    };
+    assert_eq!(wants(&group), ["mehd-darwin-arm64", "mehd-linux-x64"]);
+    group.kept = vec![build("linux-x64", "1.2.0")];
+    assert_eq!(wants(&group), ["mehd-darwin-arm64"], "it has a newer one");
+    assert!(
+        group.fleet().wants(&offered, |_| true).is_empty(),
+        "it was given each of them before"
+    );
+
+    let mut old = Group::new("linux-x64", "1.2.0");
+    old.worker("darwin-arm64", "1.2.0");
+    assert!(wants(&old).is_empty(), "an older one never comes back");
+}
+
+#[test]
+fn a_version_that_went_back_on_the_gateway_goes_nowhere() {
+    let mut group = Group::new("linux-x64", "1.0.0");
+    let same = group.worker("linux-x64", "1.0.0");
+    let mac = group.worker("darwin-arm64", "1.0.0");
+    let gateway = group.gateway;
+    group.kept = vec![build("linux-x64", "1.1.0"), build("darwin-arm64", "1.1.0")];
+    group.hands(gateway, Ended::Took);
+    let failed = NewVersion {
+        was_sent: true,
+        sum: build("linux-x64", "1.1.0").sum,
+        rolled_back: Some("couldn't reach its gateway".into()),
+        ..told("1.1.0")
+    };
+    group.tells(gateway, Some(failed));
+    group.now += 48 * HOUR;
+    assert_eq!(group.next(), None);
+    group.tells(gateway, None);
+    assert_eq!(group.next(), None, "it remembers");
+    for id in [same, mac] {
+        assert_eq!(group.step(id), None);
+    }
+
+    group.kept[0] = build("linux-x64", "1.2.0");
+    assert_eq!(group.next(), Some((gateway, "1.2.0".into())));
+}
+
+#[test]
+fn a_build_that_went_back_on_a_worker_isnt_sent_there_again() {
+    let mut group = Group::new("linux-x64", "1.1.0");
+    let bad = group.worker("linux-x64", "1.0.0");
+    let good = group.worker("linux-x64", "1.0.0");
+    let new = build("linux-x64", "1.1.0");
+    group.kept = vec![new.clone()];
+    group.handed.entry(bad).or_default().asked("1.1.0");
+    group.hands(bad, Ended::Took);
+    let failed = NewVersion {
+        was_sent: true,
+        sum: new.sum.clone(),
+        rolled_back: Some("didn't start".into()),
+        ..told("1.1.0")
+    };
+    group.tells(bad, Some(failed));
+    group.now += 48 * HOUR;
+    assert_eq!(group.next(), Some((good, "1.1.0".into())));
+    group.hands(good, Ended::Took);
+    group.now += 48 * HOUR;
+    assert_eq!(group.next(), None);
+    let said = group.fleet().why_not_asked(bad, &new).unwrap_err();
+    assert!(said.contains("went back"), "{said}");
+    assert!(group.fleet().ask(bad).is_err());
+}
+
+#[test]
+fn an_older_worker_says_only_which_version_went_back() {
+    let mut group = Group::new("linux-x64", "1.1.0");
+    let worker = group.worker("linux-x64", "1.0.0");
+    group.kept = vec![build("linux-x64", "1.1.0")];
+    let failed = NewVersion {
+        rolled_back: Some("didn't start".into()),
+        ..told("1.1.0")
+    };
+    group.tells(worker, Some(failed));
+    group.tells(worker, None);
+    assert_eq!(group.next(), None);
+}
+
+#[test]
+fn with_updates_off_only_what_someone_asked_for_goes_out() {
+    let mut group = Group::new("linux-x64", "1.0.0");
+    let worker = group.worker("linux-x64", "1.0.0");
+    let gateway = group.gateway;
+    group.index.state.no_updates = true;
+    group.kept = vec![build("linux-x64", "1.1.0")];
+    assert_eq!(group.next(), None);
+    assert_eq!(group.step(gateway), Some(Step::Ready));
+
+    let asking = group.fleet().ask(worker);
+    let after = Some(gateway);
+    let version = "1.1.0".to_owned();
+    assert_eq!(asking, Ok(Asking::Hand { version, after }));
+    group.handed.entry(worker).or_default().asked("1.1.0");
+    assert_eq!(group.next(), None, "its gateway wasn't asked for");
+    group.handed.entry(gateway).or_default().asked("1.1.0");
+    group.hands(gateway, Ended::Took);
+    group.now_runs(gateway, "1.1.0");
+    group.hands(worker, Ended::Took);
+    group.now_runs(worker, "1.1.0");
+
+    group.kept = vec![build("linux-x64", "1.2.0")];
+    assert_eq!(group.next(), None, "it was asked for once");
+}
+
+#[test]
+fn a_device_thats_off_gets_it_once_its_back() {
+    let mut group = Group::new("linux-x64", "1.1.0");
+    let away = group.worker("linux-x64", "1.0.0");
+    let here = group.worker("linux-x64", "1.0.0");
+    group.kept = vec![build("linux-x64", "1.1.0")];
+    group.info(away).online = false;
+    group.hands(here, Ended::Took);
+    assert_eq!(group.next(), None);
+    assert_eq!(group.step(away), Some(Step::Waiting));
+    group.now += 1000 * HOUR;
+    group.info(away).online = true;
+    assert_eq!(group.next(), Some((away, "1.1.0".into())));
+}
+
+#[test]
+fn one_that_fails_rests_longer_each_time_and_doesnt_hold_up_others() {
+    let mut group = Group::new("linux-x64", "1.1.0");
+    let first = group.worker("linux-x64", "1.0.0");
+    let second = group.worker("linux-x64", "1.0.0");
+    group.kept = vec![build("linux-x64", "1.1.0")];
+    group.hands(first, Ended::Refused("the disk is full".into()));
+    group.hands(second, Ended::Took);
+    group.now_runs(second, "1.1.0");
+    let mut rests = vec![];
+    for _ in 0..10 {
+        let shown = group.fleet().handouts()[&first].clone();
+        assert_eq!(shown.problem.as_deref(), Some("the disk is full"));
+        let again = shown.again_ms.unwrap();
+        assert_eq!(group.fleet().next(), Next::Later(Some(again)));
+        rests.push((again - group.now) / MINUTE);
+        group.now = again;
+        group.hands(first, Ended::Refused("the disk is full".into()));
+    }
+    assert_eq!(rests[..4], [10, 20, 40, 80]);
+    assert_eq!(rests[9], 24 * 60);
+
+    group.handed.entry(first).or_default().asked("1.1.0");
+    assert_eq!(group.next(), Some((first, "1.1.0".into())));
+}
+
+#[test]
+fn a_try_that_was_cut_off_starts_again_after_a_rest() {
+    let mut group = Group::new("linux-x64", "1.1.0");
+    let worker = group.worker("linux-x64", "1.0.0");
+    let new = build("linux-x64", "1.1.0");
+    group.kept = vec![new.clone()];
+    let started = group.now;
+    group.handed.get_mut(&worker).unwrap().starts(&new, started);
+    let written = serde_json::to_string(&group.handed).unwrap();
+    group.handed = serde_json::from_str(&written).unwrap();
+    assert_eq!(group.next(), None);
+    for _ in 0..5 {
+        group.now += 10 * MINUTE;
+        group.hands(worker, Ended::CutOff);
+    }
+
+    group.now -= 5 * HOUR;
+    assert!(
+        group.next().is_some(),
+        "a clock that was set back isn't waited for"
+    );
+}
+
+#[test]
+fn another_build_of_the_same_number_is_taken_once() {
+    let mut group = Group::new("linux-x64", "1.0.0");
+    let gateway = group.gateway;
+    let mine = build("linux-x64", "1.0.0");
+    let theirs = Build {
+        sum: "b".repeat(64),
+        ..mine.clone()
+    };
+    group.kept = vec![theirs.clone()];
+    group.hands(gateway, Ended::Took);
+    let info = group.info(gateway);
+    info.build.as_mut().unwrap().sum = theirs.sum.clone();
+    info.update = None;
+    group.hears(gateway);
+    group.now += 48 * HOUR;
+    group.kept = vec![mine.clone()];
+    assert_eq!(group.next(), None, "it ran that one before");
+    assert!(group.fleet().wants(&[mine], |_| false).is_empty());
+}
+
+#[test]
+fn a_release_comes_from_meh_tools_unless_that_fails() {
+    let mut group = Group::new("linux-x64", "1.1.0");
+    let worker = group.worker("linux-x64", "1.0.0");
+    group.is_released();
+    group.kept = vec![signed(build("linux-x64", "1.1.0"))];
+    assert_eq!(group.next(), None, "it downloads that itself");
+    group.tells(worker, Some(told("1.1.0")));
+    assert_eq!(group.next(), None);
+
+    let couldnt = NewVersion {
+        problem: Some("meh.tools can't be reached".into()),
+        failed_ms: Some(START),
+        ..told("1.1.0")
+    };
+    group.tells(worker, Some(couldnt));
+    assert_eq!(group.next(), Some((worker, "1.1.0".into())));
+
+    group.kept = vec![build("linux-x64", "1.1.0")];
+    assert_eq!(group.next(), None, "it isn't signed");
+}
+
+#[test]
+fn whats_arriving_shows_on_the_devices_its_for() {
+    let mut group = Group::new("linux-x64", "1.0.0");
+    let mac = group.worker("darwin-arm64", "1.0.0");
+    group.arriving = vec![("mehd-linux-x64".into(), "1.1.0".into(), 40)];
+    let shown = group.fleet().handouts();
+    assert_eq!(shown[&group.gateway].step, Step::Arriving);
+    assert_eq!(shown[&group.gateway].percent, 40);
+    assert!(!shown.contains_key(&mac));
+}
+
+#[test]
+fn only_what_can_be_a_mehd_is_whole() {
+    let good = build("linux-x64", "1.0.0");
+    assert!(is_whole(&good));
+    let bad = [
+        Build {
+            file: "../mehd-linux-x64".into(),
+            ..good.clone()
+        },
+        Build {
+            sum: "short".into(),
+            ..good.clone()
+        },
+        Build {
+            size: 0,
+            ..good.clone()
+        },
+        Build {
+            version: "new".into(),
+            ..good
+        },
+    ];
+    assert!(bad.iter().all(|build| !is_whole(build)));
+}

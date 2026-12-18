@@ -1,9 +1,11 @@
 mod adding;
+mod builds;
 mod challenges;
 mod chatgpt;
 mod connectors;
 mod git;
 pub mod github;
+mod handing;
 pub mod http;
 pub mod kept;
 mod prs;
@@ -11,17 +13,21 @@ mod search;
 mod sign_in;
 mod store;
 
+pub use builds::folder as builds_folder;
 pub use store::{Audited, StoreError};
 
 use crate::{
+    arriving::Arriving,
     aside::Aside,
     now_ms,
     secrets::{
         GITHUB, Secrets, chatgpt_name, is_chatgpt, key_name, key_of, project_secrets, secret_name,
         used,
     },
+    update::Updates,
     worker::Worker,
 };
+use builds::Builds;
 use challenges::{Challenges, Used};
 use chatgpt::Session;
 use kept::{Held, Kept};
@@ -58,11 +64,11 @@ pub(crate) use sign_in::random;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
-    sync::{Arc, MutexGuard, OnceLock, Weak},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, Weak},
     time::{Duration, Instant},
 };
 use store::{Gone, Store};
-use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tracing::{Instrument, Span, field::Empty};
 
 const TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
@@ -138,6 +144,9 @@ struct Inner {
     challenges: Challenges,
     core: Aside<Core>,
     worker: OnceLock<Worker>,
+    updates: OnceLock<Updates>,
+    arriving: Mutex<BTreeMap<String, Arriving>>,
+    builds_changed: Notify,
     openai: chatgpt::OpenAi,
     github: github::GitHub,
     prs: prs::Prs,
@@ -170,6 +179,8 @@ struct Core {
     moving: Moving,
     expecting: Option<Expecting>,
     is_proven: bool,
+    offers_release: bool,
+    builds: Builds,
     notice: Option<String>,
     next: u64,
 }
@@ -417,7 +428,9 @@ impl Gateway {
             loads: BTreeMap::new(),
             prs,
             github: github.account(session.as_ref()),
+            handouts: Some(BTreeMap::new()),
         };
+        let builds = Builds::open(dir, &store)?;
         let core = Core {
             shared,
             store,
@@ -442,6 +455,8 @@ impl Gateway {
             moving: Moving::No,
             expecting: None,
             is_proven: false,
+            offers_release: false,
+            builds,
             notice: None,
             next: 0,
         };
@@ -457,6 +472,9 @@ impl Gateway {
             challenges,
             core: Aside::new(core),
             worker: OnceLock::new(),
+            updates: OnceLock::new(),
+            arriving: Mutex::default(),
+            builds_changed: Notify::new(),
             openai: chatgpt::OpenAi::new(openai),
             prs: Kept::new(github.clone(), held, {
                 let gateway = gateway.clone();
@@ -475,7 +493,8 @@ impl Gateway {
     }
 
     pub fn is_broken(&self) -> bool {
-        self.0.core.is_poisoned() || self.0.prs.is_broken() || self.0.github.is_broken()
+        let is_poisoned = self.0.core.is_poisoned() || self.0.arriving.is_poisoned();
+        is_poisoned || self.0.prs.is_broken() || self.0.github.is_broken()
     }
 
     fn core(&self) -> MutexGuard<'_, Core> {
@@ -1078,6 +1097,7 @@ impl Gateway {
             );
         }
         self.tell(News::State { state, newest });
+        self.0.builds_changed.notify_one();
         self.tidy(core);
         Ok(did)
     }
@@ -1251,6 +1271,8 @@ impl Gateway {
             }
         }
         core.index.apps.remove(&device);
+        core.forget_handed(device);
+        self.0.builds_changed.notify_one();
     }
 
     fn audit(&self, core: &mut Core, device: DeviceId, what: &str, ongoing: bool) {
@@ -1283,7 +1305,7 @@ impl Gateway {
         let state = Box::new(core.index.state.clone());
         let _ = core.send(worker, None, order::State { state });
         core.pass_on(worker);
-        if core.is_proven {
+        if core.offers_release {
             core.offer_release(worker);
         }
         core.lend();
@@ -1293,6 +1315,7 @@ impl Gateway {
     pub fn pass_on(&self, notice: String) {
         let mut core = self.core();
         core.notice = Some(notice);
+        self.0.builds_changed.notify_one();
         for worker in core.links.keys().copied().collect::<Vec<_>>() {
             core.pass_on(worker);
         }
@@ -1300,7 +1323,7 @@ impl Gateway {
 
     pub fn offer_release(&self) {
         let mut core = self.core();
-        core.is_proven = true;
+        core.offers_release = true;
         for worker in core.links.keys().copied().collect::<Vec<_>>() {
             core.offer_release(worker);
         }
@@ -1327,6 +1350,7 @@ impl Gateway {
                 worker,
                 info: Box::new(info),
             });
+            self.0.builds_changed.notify_one();
         }
         self.wake(&core, worker, &Wake::News(ThreadNews::Offline));
     }
@@ -1503,6 +1527,8 @@ impl Gateway {
         (info.online, info.gone_ms) = (true, None);
         core.store.put_worker(worker, &info)?;
         core.index.workers.insert(worker, info.clone());
+        core.heard_of_builds(worker, &info);
+        self.0.builds_changed.notify_one();
         core.lend();
         let unknown = |id: &_| {
             core.shared

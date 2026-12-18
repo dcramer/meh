@@ -10,6 +10,12 @@ use std::{
     path::Path,
 };
 
+pub const KINDS: [&str; 4] = [
+    "mehd-linux-x64",
+    "mehd-linux-arm64",
+    "mehd-darwin-x64",
+    "mehd-darwin-arm64",
+];
 pub const PART: usize = 512 * 1024;
 pub const MOST: u64 = 256 * 1024 * 1024;
 

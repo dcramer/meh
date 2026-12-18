@@ -424,6 +424,7 @@ pub fn forget(home: &Home, points: bool) {
             remove(&home.0.join(name));
         }
         trial::forget_store(home, "gateway.db");
+        let _ = std::fs::remove_dir_all(crate::gateway::builds_folder(&home.0));
     }
 }
 

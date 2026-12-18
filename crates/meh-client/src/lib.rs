@@ -114,6 +114,7 @@ pub fn apply(index: &mut Index, news: News) {
             None => drop(index.prs.remove(&pr)),
         },
         News::GitHub { github } => index.github = github,
+        News::Handouts { handouts } => index.handouts = Some(handouts),
         News::Alert { .. } | News::Moved { .. } => {}
     }
 }

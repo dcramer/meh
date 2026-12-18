@@ -1,0 +1,459 @@
+use crate::update::CANT_REPLACE;
+use meh_link::{
+    api::{Handout, Handouts, Index, NewVersion, Step, WorkerInfo},
+    build::{Build, KINDS},
+    release::{Version, name},
+};
+use meh_proto::id::DeviceId;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
+
+const REST: Duration = Duration::from_secs(10 * 60);
+const LONGEST_REST: Duration = Duration::from_secs(24 * 60 * 60);
+
+pub type Percent = u8;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KeptBuild {
+    pub build: Build,
+    pub name: String,
+    #[serde(default)]
+    pub had: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Handed {
+    runs: String,
+    ran: BTreeSet<String>,
+    asked: Option<String>,
+    tries: BTreeMap<String, Try>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Try {
+    version: String,
+    count: u32,
+    at_ms: u64,
+    went_back: bool,
+    problem: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ended {
+    Took,
+    CutOff,
+    Stopped,
+    Refused(String),
+}
+
+fn read(version: &str) -> Option<Version> {
+    version.parse().ok()
+}
+
+impl Try {
+    fn again_ms(&self) -> u64 {
+        let doubled = self.count.saturating_sub(1).min(16);
+        let rest = LONGEST_REST.min(REST * 2_u32.pow(doubled));
+        self.at_ms + rest.as_millis() as u64
+    }
+
+    fn rests_until(&self, now: u64) -> Option<u64> {
+        let again = self.again_ms();
+        (self.at_ms > 0 && self.at_ms <= now && now < again).then_some(again)
+    }
+}
+
+impl Handed {
+    pub fn heard(&mut self, info: &WorkerInfo) {
+        let Some(running) = &info.build else { return };
+        let own = read(&info.release);
+        if self.runs != info.release {
+            self.runs.clone_from(&info.release);
+            self.ran.clear();
+            self.tries.retain(|_, it| read(&it.version) >= own);
+        }
+        let is_another = self.ran.insert(running.sum.clone());
+        let has_it = self.asked.as_ref().is_some_and(|it| read(it) <= own);
+        if is_another && has_it {
+            self.asked = None;
+        }
+        if let Some(new) = info.update.as_ref().filter(|new| new.went_back()) {
+            let which = match new.sum.is_empty() {
+                true => new.version.clone(),
+                false => new.sum.clone(),
+            };
+            let its = self.tries.entry(which).or_default();
+            (its.version, its.went_back) = (new.version.clone(), true);
+        }
+    }
+
+    pub fn asked(&mut self, version: &str) {
+        self.asked = Some(version.to_owned());
+        for its in self.tries.values_mut() {
+            (its.at_ms, its.count, its.problem) = (0, 0, None);
+        }
+    }
+
+    pub fn starts(&mut self, build: &Build, now: u64) {
+        let its = self.tries.entry(build.sum.clone()).or_default();
+        its.version.clone_from(&build.version);
+        (its.at_ms, its.problem) = (now, None);
+    }
+
+    pub fn ended(&mut self, build: &Build, how: Ended, now: u64) {
+        let Some(its) = self.tries.get_mut(&build.sum) else {
+            return;
+        };
+        its.at_ms = now;
+        match how {
+            Ended::Took => its.count += 1,
+            Ended::CutOff => {}
+            Ended::Stopped => its.at_ms = 0,
+            Ended::Refused(why) => (its.count, its.problem) = (its.count + 1, Some(why)),
+        }
+    }
+
+    fn went_back_from(&self, build: &Build) -> bool {
+        self.tries.iter().any(|(which, its)| {
+            let is_it = *which == build.sum
+                || (*which == its.version && read(&its.version) == build.version());
+            its.went_back && is_it
+        })
+    }
+
+    fn went_back_from_number(&self, version: Option<Version>) -> bool {
+        let mut tries = self.tries.values();
+        tries.any(|its| its.went_back && read(&its.version) == version)
+    }
+
+    fn is_asked(&self, version: Option<Version>) -> bool {
+        self.asked.as_deref().and_then(read) == version && version.is_some()
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Next<'a> {
+    Hand(DeviceId, &'a Build),
+    Later(Option<u64>),
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Asking {
+    Hand {
+        version: String,
+        after: Option<DeviceId>,
+    },
+    Start {
+        version: String,
+    },
+}
+
+pub struct Fleet<'a> {
+    pub index: &'a Index,
+    pub gateway: DeviceId,
+    pub is_proven: bool,
+    pub kept: BTreeMap<&'a str, &'a Build>,
+    pub handed: &'a BTreeMap<DeviceId, Handed>,
+    pub sending: Option<(DeviceId, Percent)>,
+    pub arriving: BTreeMap<&'a str, (&'a str, Percent)>,
+    pub now: u64,
+}
+
+impl<'a> Fleet<'a> {
+    fn info(&self, id: DeviceId) -> Option<&'a WorkerInfo> {
+        self.index.workers.get(&id)
+    }
+
+    fn is_online(&self, id: DeviceId) -> bool {
+        self.info(id).is_some_and(|info| info.online)
+    }
+
+    fn runs(&self, id: DeviceId) -> Option<Version> {
+        read(&self.info(id)?.release)
+    }
+
+    fn its_kind(&self, id: DeviceId) -> Option<&'a str> {
+        Some(self.info(id)?.build.as_ref()?.file.as_str())
+    }
+
+    fn takes(&self, id: DeviceId, build: &Build) -> bool {
+        let handed = self.handed.get(&id);
+        let is_asked = handed.is_some_and(|it| it.is_asked(build.version()));
+        let ran = handed.is_some_and(|it| it.ran.contains(&build.sum));
+        self.why_not(id, build).is_ok()
+            && (is_asked || !ran)
+            && self.info(id).is_some_and(|info| {
+                let new = info.update.as_ref();
+                !new.is_some_and(|new| new.brings(build))
+            })
+    }
+
+    fn why_not(&self, id: DeviceId, build: &Build) -> Result<(), String> {
+        let info = self.info(id).ok_or("that device is gone")?;
+        let running = info.build.as_ref().ok_or(CANT_REPLACE)?;
+        let own = read(&info.release).ok_or("it doesn't say which version it runs")?;
+        build
+            .fits(running, own)
+            .map_err(|error| error.to_string())?;
+        let is_told = info.update.as_ref();
+        let went_back = is_told.is_some_and(|new| new.went_back_from(build))
+            || self
+                .handed
+                .get(&id)
+                .is_some_and(|it| it.went_back_from(build));
+        match went_back {
+            true => Err(format!("it went back from {} before", name(&build.version))),
+            false => Ok(()),
+        }
+    }
+
+    fn for_device(&self, id: DeviceId) -> Option<&'a Build> {
+        let build = self.kept.get(self.its_kind(id)?)?;
+        self.takes(id, build).then_some(*build)
+    }
+
+    fn goes(&self, id: DeviceId, build: &Build) -> bool {
+        let handed = self.handed.get(&id);
+        let is_asked = handed.is_some_and(|it| it.is_asked(build.version()));
+        !self.index.state.no_updates || is_asked
+    }
+
+    fn rests_until(&self, id: DeviceId, build: &Build) -> Option<u64> {
+        let its = self.handed.get(&id)?.tries.get(&build.sum)?;
+        its.rests_until(self.now)
+    }
+
+    fn is_on_its_way(&self, id: DeviceId) -> Option<&'a NewVersion> {
+        let new = self.info(id)?.update.as_ref();
+        new.filter(|new| !new.went_wrong())
+    }
+
+    fn gateway_gets(&self) -> [Option<Version>; 2] {
+        let given = self.for_device(self.gateway).and_then(Build::version);
+        let coming = self.is_on_its_way(self.gateway);
+        [given, coming.and_then(|new| read(&new.version))]
+    }
+
+    fn newest_on_the_gateway(&self) -> Option<Version> {
+        let gets = self.gateway_gets().into_iter().max().flatten();
+        gets.max(self.runs(self.gateway))
+    }
+
+    fn is_proven_here(&self, build: &Build) -> bool {
+        let (its, own) = (build.version(), self.runs(self.gateway));
+        let went_back = |it: &Handed| it.went_back_from_number(its);
+        let went_back = self.handed.get(&self.gateway).is_some_and(went_back);
+        its < own || (its == own && !self.gateway_gets().contains(&own) && !went_back)
+    }
+
+    fn is_after_the_gateway(&self, build: &Build) -> bool {
+        !self.is_proven_here(build)
+            && build.version() <= self.gateway_gets().into_iter().max().flatten()
+    }
+
+    fn downloads(&self, id: DeviceId) -> bool {
+        let info = self.info(id);
+        let running = info.and_then(|info| info.build.as_ref());
+        running.is_some_and(|running| !running.takes_any)
+    }
+
+    fn waits_for_a_download(&self, id: DeviceId, build: &Build) -> bool {
+        let new = self.info(id).and_then(|info| info.update.as_ref());
+        let couldnt = new.is_some_and(|new| {
+            new.went_wrong() && !new.was_sent && read(&new.version) == build.version()
+        });
+        id != self.gateway && self.downloads(id) && self.downloads(self.gateway) && !couldnt
+    }
+
+    pub fn still_goes(&self, id: DeviceId, build: &Build) -> bool {
+        let is_its_turn = id == self.gateway || self.is_proven_here(build);
+        let is_kept = self.kept.values().any(|kept| kept.sum == build.sum);
+        self.is_proven && is_kept && is_its_turn && self.takes(id, build) && self.goes(id, build)
+    }
+
+    pub fn next(&self) -> Next<'a> {
+        if !self.is_proven || !self.is_online(self.gateway) {
+            return Next::Later(None);
+        }
+        let workers = self.index.workers.keys().copied();
+        let workers = workers.filter(|id| *id != self.gateway);
+        let mut later: Option<u64> = None;
+        for id in [self.gateway].into_iter().chain(workers) {
+            let Some(build) = self.for_device(id).filter(|_| self.is_online(id)) else {
+                continue;
+            };
+            if !self.still_goes(id, build) || self.waits_for_a_download(id, build) {
+                continue;
+            }
+            match self.rests_until(id, build) {
+                None => return Next::Hand(id, build),
+                Some(again) => later = Some(later.map_or(again, |later| later.min(again))),
+            }
+        }
+        Next::Later(later)
+    }
+
+    pub fn handouts(&self) -> Handouts {
+        let workers = self.index.workers.keys().copied();
+        let all = workers.filter_map(|id| Some((id, self.handout(id)?)));
+        all.collect()
+    }
+
+    fn handout(&self, id: DeviceId) -> Option<Handout> {
+        if self.info(id)?.is_proving {
+            return None;
+        }
+        let of = |version: &str, step| Handout {
+            version: version.to_owned(),
+            step,
+            ..Handout::default()
+        };
+        let Some(build) = self.for_device(id) else {
+            return self.arriving_for(id).or_else(|| self.downloads_after(id));
+        };
+        if let Some((_, percent)) = self.sending.filter(|(to, _)| *to == id) {
+            let step = Step::Sending;
+            return Some(Handout {
+                percent,
+                ..of(&build.version, step)
+            });
+        }
+        if self.waits_for_a_download(id, build) {
+            return self.downloads_after(id);
+        }
+        let is_after = id != self.gateway && self.is_after_the_gateway(build);
+        if id != self.gateway && !is_after && !self.is_proven_here(build) {
+            return None;
+        }
+        let its = self.handed.get(&id).and_then(|it| it.tries.get(&build.sum));
+        let problem = its.and_then(|its| its.problem.clone());
+        if !self.goes(id, build) {
+            return Some(Handout {
+                problem,
+                ..of(&build.version, Step::Ready)
+            });
+        }
+        let again_ms = self.rests_until(id, build);
+        let in_line = self.sending.map(|(to, _)| to);
+        let after = match is_after {
+            true => Some(self.gateway),
+            false if again_ms.is_none() => in_line,
+            false => None,
+        };
+        Some(Handout {
+            problem,
+            again_ms,
+            after,
+            ..of(&build.version, Step::Waiting)
+        })
+    }
+
+    fn arriving_for(&self, id: DeviceId) -> Option<Handout> {
+        let (version, percent) = *self.arriving.get(self.its_kind(id)?)?;
+        let is_newer = read(version) > self.runs(id);
+        let new = self.info(id)?.update.as_ref();
+        let has_it = new.is_some_and(|new| read(&new.version) >= read(version));
+        (is_newer && !has_it).then(|| Handout {
+            version: version.to_owned(),
+            step: Step::Arriving,
+            percent,
+            ..Handout::default()
+        })
+    }
+
+    fn downloads_after(&self, id: DeviceId) -> Option<Handout> {
+        let info = self.info(id)?;
+        let is_told = info.update.is_some() || !info.online || id == self.gateway;
+        if is_told || !self.downloads(id) || self.index.state.no_updates {
+            return None;
+        }
+        let (own, its) = (self.runs(id), self.runs(self.gateway));
+        let coming = self.is_on_its_way(self.gateway);
+        let coming = coming.and_then(|new| read(&new.version));
+        let newest = its.max(coming).filter(|newest| Some(*newest) > own)?;
+        let has_to_wait = !self.is_proven || own >= its;
+        has_to_wait.then(|| Handout {
+            version: newest.to_string(),
+            step: Step::Waiting,
+            after: Some(self.gateway),
+            ..Handout::default()
+        })
+    }
+
+    pub fn wants<'b>(
+        &self,
+        offered: &'b [Build],
+        is_known: impl Fn(&Build) -> bool,
+    ) -> Vec<&'b Build> {
+        let own_kind = self.its_kind(self.gateway);
+        let offered = offered.iter().filter(|build| is_whole(build));
+        let (own, others): (Vec<_>, Vec<_>) =
+            offered.partition(|build| Some(build.file.as_str()) == own_kind);
+        let for_itself = own.iter().filter(|it| self.takes(self.gateway, it));
+        let reach = for_itself.filter_map(|it| it.version()).max();
+        let reach = reach.max(self.newest_on_the_gateway());
+        let is_needed = |build: &&Build| {
+            let mut all = self.index.workers.keys().copied();
+            build.version() <= reach && all.any(|id| self.takes(id, build))
+        };
+        let is_new = |build: &&Build| {
+            let kept = self.kept.get(build.file.as_str());
+            kept.is_none_or(|kept| kept.version() <= build.version()) && !is_known(build)
+        };
+        let wanted = others.into_iter().chain(own);
+        wanted.filter(is_needed).filter(is_new).collect()
+    }
+
+    pub fn why_not_asked(&self, id: DeviceId, build: &Build) -> Result<(), String> {
+        self.why_not(id, build)?;
+        let kept = self.kept.get(build.file.as_str());
+        if let Some(newer) = kept.filter(|kept| kept.version() > build.version()) {
+            let has = name(&newer.version);
+            return Err(format!("your gateway has a newer one for it, {has}"));
+        }
+        let gateway = self.gateway;
+        let comes_first = id != gateway && !self.is_proven_here(build);
+        let is_for_both = self.its_kind(gateway) == Some(build.file.as_str())
+            && self.why_not(gateway, build).is_ok();
+        match comes_first && !is_for_both && !self.is_after_the_gateway(build) {
+            true => Err("your gateway has to have this version first".to_owned()),
+            false => Ok(()),
+        }
+    }
+
+    pub fn needs_the_gateway_first(&self, id: DeviceId, build: &Build) -> bool {
+        id != self.gateway && !self.is_proven_here(build)
+    }
+
+    pub fn ask(&self, id: DeviceId) -> Result<Asking, String> {
+        let info = self.info(id).ok_or("that device is gone")?;
+        if let Some(build) = self.for_device(id) {
+            let after = self.is_after_the_gateway(build);
+            if id == self.gateway || after || self.is_proven_here(build) {
+                return Ok(Asking::Hand {
+                    version: build.version.clone(),
+                    after: (after && id != self.gateway).then_some(self.gateway),
+                });
+            }
+        }
+        let new = info.update.as_ref();
+        let new = new.filter(|new| !(new.was_sent && new.went_wrong()));
+        let new = new.ok_or("There's nothing newer to install")?;
+        Ok(Asking::Start {
+            version: new.version.clone(),
+        })
+    }
+}
+
+pub fn is_whole(build: &Build) -> bool {
+    let is_sum = build.sum.len() == 64 && build.sum.bytes().all(|it| it.is_ascii_hexdigit());
+    KINDS.contains(&build.file.as_str()) && is_sum && build.size > 0 && build.version().is_some()
+}
+
+#[cfg(test)]
+mod tests;

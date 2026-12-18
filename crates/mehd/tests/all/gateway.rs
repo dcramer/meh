@@ -54,6 +54,7 @@ use std::{
 use tokio::{sync::mpsc, task::JoinHandle, time::timeout};
 
 mod adding;
+mod builds;
 mod github;
 mod guarded;
 mod search;
@@ -451,6 +452,7 @@ fn until(
                 News::App { app, info } => drop(index.apps.insert(app, info)),
                 News::SignIns { sign_ins } => index.sign_ins = sign_ins,
                 News::GitHub { github } => index.github = github,
+                News::Handouts { handouts } => index.handouts = Some(handouts),
                 News::Pr { pr, card } => {
                     index.prs.remove(&pr);
                     index.prs.extend(card.map(|card| (pr, *card)));

@@ -121,6 +121,7 @@ nothing for 40. After it:
 | `sign_ins` | `sign_ins`: how each connector's sign-in is doing |
 | `pr` | `pr`, `card`: a pull request changed. `pr` is like `acme/api#482`, in lower case. `card` has `number`, `url`, `title`, `state`, `size` and `trouble`, which says why it may be old. Without a `card`, forget it |
 | `github` | `github`: `who` is signed in, `is_over` if they have to sign in again, and `cannot_sign_in` if the gateway was built without a GitHub app |
+| `handouts` | `handouts`: how far each device is with [a newer mehd](#updating-mehd) |
 | `alert` | `thread`, `why`, `text`: worth a notification. `why` is `needs_you`, `failed` or `finished`. Only one client gets it |
 | `moved` | `to`: another device is the gateway now. It's the last news from this one |
 
@@ -285,14 +286,36 @@ repositories and accounts it has, usage, a debug report, adding or removing an a
 `WorkerCommand` in [`for_worker.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-link/src/api/for_worker.rs), each with what it
 answers.
 
-To update mehd on one, look at its `build` in the index: which file it needs, the SHA-256 of what it runs,
-and `takes_any` if it doesn't need [our signature](/docs/updates/#by-hand). Without a `build` it can't be
-updated this way.
+### Updating mehd
 
-1. Send `take_build` with `{"build": {"file", "version", "sum", "size", "proof"}}`. It says no here if it
-   won't take that one.
-2. Send the file with `take_part` `{"at", "bytes"}`, in order, at most 512 KB at a time. The last one
-   answers `true`. If one is refused, start again.
+Give the gateway a newer `mehd` once. It [checks it, takes it first itself](/docs/updates/#mehd),
+and then gives it to whoever needs it.
+
+| Request | Answers |
+| --- | --- |
+| `POST /v1/builds` `{"builds": [{"file", "version", "sum", "size", "proof"}]}` | `{"wants": [sum]}`: the ones to send, in that order. Often none |
+| `POST /v1/builds/{sum}` `{"at", "bytes", "packed"}` | `{"at"}`: where to go on from. It has all of it once that's the size |
+| `POST /v1/updates` `{"devices": [id]}` | For each device its `version`, and whether that starts `now`, comes `after` another device, or the `problem` |
+
+- `sum` is the file's SHA-256, and `proof` is [our signature](/docs/updates/#by-hand). Without release keys, a gateway
+  takes one without it.
+- Send at most 512 KB at a time. A part the gateway has already changes nothing, so if you miss an answer, send it
+  again. `packed` says that you compressed it, with raw Deflate.
+- To give one to a device that should have it even with automatic updates off, add `"asked_for": id` to
+  `/v1/builds`. If it can't have that one, you get a 409 that says why.
+
+`handouts` in the index says how far each device is, until it has the file. From there on, see `update`, `is_restarting`
+and `is_proving` in its `info`.
+
+| `step` | |
+| --- | --- |
+| `arriving` | The gateway is being given it. `percent` is how much it has |
+| `ready` | The gateway has it, but automatic updates are off. Ask with `/v1/updates` |
+| `waiting` | For the device in `after`, until `again_ms`, or to be online |
+| `sending` | On its way. `percent` is how much the device has |
+
+A `problem` says why the last try failed. A gateway without `handouts` is older than this. Update that one with
+`take_build` and `take_part` in `POST /v1/workers/{worker}`, which take the same fields.
 
 ## Pull requests
 

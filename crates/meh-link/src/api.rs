@@ -10,11 +10,11 @@ pub use order::{Order, What};
 
 use crate::{
     answer::{Answer, sent},
-    build::Running,
+    build::{Build, Running},
     keys::PublicKey,
     load::Load,
     pairing::{Bytes, Introduction, Welcome},
-    release::name as version_name,
+    release::{Version, name as version_name},
     shared::{McpServer, Profile, State, Where},
 };
 use meh_proto::{
@@ -167,6 +167,72 @@ pub struct Index {
     pub prs: BTreeMap<PrId, PrCard>,
     #[serde(default)]
     pub github: GitHub,
+    #[serde(default)]
+    pub handouts: Option<Handouts>,
+}
+
+pub type Handouts = BTreeMap<DeviceId, Handout>;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Handout {
+    pub version: String,
+    pub step: Step,
+    pub percent: u8,
+    pub after: Option<DeviceId>,
+    pub problem: Option<String>,
+    pub again_ms: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Step {
+    Arriving,
+    Ready,
+    Waiting,
+    Sending,
+    #[default]
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OfferBuilds {
+    pub builds: Vec<Build>,
+    #[serde(default)]
+    pub asked_for: Option<DeviceId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Offered {
+    pub wants: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildPart {
+    pub at: u64,
+    pub bytes: Bytes,
+    #[serde(default)]
+    pub packed: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildTaken {
+    pub at: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateDevices {
+    pub devices: Vec<DeviceId>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AskedUpdate {
+    pub version: String,
+    pub now: bool,
+    pub after: Option<DeviceId>,
+    pub problem: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -397,6 +463,27 @@ impl NewVersion {
         self.rolled_back.is_some() || self.problem.is_some()
     }
 
+    pub fn went_back(&self) -> bool {
+        self.rolled_back.is_some() || (self.was_sent && self.problem.is_some())
+    }
+
+    pub fn went_back_from(&self, build: &Build) -> bool {
+        self.went_back() && self.is(build)
+    }
+
+    pub fn brings(&self, build: &Build) -> bool {
+        let couldnt_download = !self.was_sent && self.problem.is_some() && self.failed_ms.is_some();
+        let is_newer = self.version.parse::<Version>().ok() > build.version();
+        !self.went_back() && !couldnt_download && (is_newer || self.is(build))
+    }
+
+    fn is(&self, build: &Build) -> bool {
+        match self.sum.is_empty() {
+            true => self.version.parse::<Version>().ok() == build.version(),
+            false => self.sum == build.sum,
+        }
+    }
+
     pub fn failed_at(&self) -> Option<u64> {
         self.went_wrong()
             .then(|| self.failed_ms.unwrap_or_default())
@@ -468,6 +555,9 @@ pub enum News {
     #[serde(rename = "github")]
     GitHub {
         github: GitHub,
+    },
+    Handouts {
+        handouts: Handouts,
     },
     Alert {
         thread: ThreadId,
@@ -863,6 +953,65 @@ mod tests {
         assert_eq!(new.failure(false).as_deref(), Some(why));
         new.was_sent = true;
         assert_eq!(new.failure(true).as_deref(), Some(why));
+    }
+
+    #[test]
+    fn a_device_says_what_its_getting_and_what_didnt_work_there() {
+        let build = |version: &str, sum: &str| Build {
+            file: "mehd-linux-x64".into(),
+            version: version.into(),
+            sum: sum.into(),
+            size: 7,
+            proof: None,
+        };
+        let new = |sum: &str| NewVersion {
+            version: "0.4.4".into(),
+            was_sent: !sum.is_empty(),
+            sum: sum.into(),
+            ..NewVersion::default()
+        };
+        assert!(new("").brings(&build("0.4.4+abc", "a")));
+        assert!(new("").brings(&build("0.4.3", "a")));
+        assert!(!new("").brings(&build("0.4.5", "a")));
+        assert!(new("a").brings(&build("0.4.4", "a")));
+        assert!(!new("a").brings(&build("0.4.4", "another of that number")));
+
+        let failed = |failed_ms, new: NewVersion| NewVersion {
+            problem: Some("no network".into()),
+            failed_ms,
+            ..new
+        };
+        let offline = failed(Some(1), new(""));
+        assert!(!offline.brings(&build("0.4.4", "a")), "an app's works too");
+        assert!(!offline.went_back());
+        let by_an_older_mehd = failed(None, new(""));
+        assert!(
+            by_an_older_mehd.brings(&build("0.4.4", "a")),
+            "or it went back"
+        );
+
+        let crashed = |new: NewVersion| NewVersion {
+            rolled_back: Some("crashed".into()),
+            ..new
+        };
+        for new in [crashed(new("a")), failed(None, new("a"))] {
+            assert!(!new.brings(&build("0.4.3", "b")));
+            assert!(new.went_back_from(&build("0.4.4", "a")));
+            assert!(!new.went_back_from(&build("0.4.4", "fixed")));
+        }
+        assert!(crashed(new("")).went_back_from(&build("0.4.4", "a")));
+    }
+
+    #[test]
+    fn a_step_from_a_newer_gateway_is_still_a_handout() {
+        let sent = r#"{"version": "0.4.4", "step": "resting", "later": 1}"#;
+        let read: Handout = serde_json::from_str(sent).unwrap();
+        assert_eq!((read.step, read.version.as_str()), (Step::Other, "0.4.4"));
+        let older: Index = serde_json::from_value(serde_json::json!({
+            "state": State::default(), "newest": null, "threads": {}, "workers": {}, "quotas": {},
+        }))
+        .unwrap();
+        assert_eq!(older.handouts, None);
     }
 
     #[test]

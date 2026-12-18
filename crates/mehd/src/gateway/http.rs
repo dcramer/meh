@@ -21,10 +21,11 @@ use axum::{
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        AddProfiles, AddProject, BecomeWorker, ChatGptStarted, Expect, Expected, FinishChatGpt,
-        FinishSignIn, ForThread, Linked, MoveGateway, Moved, News, OLDEST_API, PairFinish,
-        PairStart, Problem, Report, SetSecret, Settle, SignIn, SignInStarted, StartChatGpt,
-        StartSignIn, StartThread, TakeIn, TakeSecrets, TurnPage, WantCode, WorkerCommand,
+        AddProfiles, AddProject, AskedUpdate, BecomeWorker, BuildPart, BuildTaken, ChatGptStarted,
+        Expect, Expected, FinishChatGpt, FinishSignIn, ForThread, Linked, MoveGateway, Moved, News,
+        OLDEST_API, OfferBuilds, Offered, PairFinish, PairStart, Problem, Report, SetSecret,
+        Settle, SignIn, SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets,
+        TurnPage, UpdateDevices, WantCode, WorkerCommand,
     },
     client::{SYSTEM, USER_AGENT},
     listen::{Guest, Limits, Strangers, encrypt},
@@ -43,6 +44,7 @@ use meh_proto::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
+    collections::BTreeMap,
     convert::Infallible,
     io,
     net::SocketAddr,
@@ -194,6 +196,9 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/threads/{thread}/blobs/{blob}", get(blob))
         .route("/v1/search", get(search))
         .route("/v1/workers/{worker}", post(worker))
+        .route("/v1/builds", post(offer_builds))
+        .route("/v1/builds/{sum}", post(take_build_part))
+        .route("/v1/updates", post(update_devices))
         .route("/v1/projects", post(add_project))
         .route("/v1/profiles", post(add_profiles))
         .route("/v1/projects/{project}/secrets", post(set_secret))
@@ -382,6 +387,33 @@ async fn worker(
         .command_worker(device, worker, command)
         .await
         .map(Json)
+}
+
+async fn offer_builds(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Json(offer): Json<OfferBuilds>,
+) -> Result<Json<Offered>> {
+    gateway.offer_builds(device, offer).map(Json)
+}
+
+async fn take_build_part(
+    State(gateway): State<Gateway>,
+    _: Caller,
+    Path(sum): Path<String>,
+    Json(part): Json<BuildPart>,
+) -> Result<Json<BuildTaken>> {
+    gateway.take_build_part(&sum, &part).map(Json)
+}
+
+async fn update_devices(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Json(UpdateDevices { devices }): Json<UpdateDevices>,
+) -> Result<Json<BTreeMap<DeviceId, AskedUpdate>>> {
+    let updating = async move { gateway.update_devices(device, devices).await };
+    let updated = tokio::spawn(updating.in_current_span()).await;
+    updated.map_err(io::Error::other)?.map(Json)
 }
 
 async fn add_project(

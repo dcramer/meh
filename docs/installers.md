@@ -86,7 +86,7 @@ The app's part is in [`updater.rs`](../crates/meh-client/src/updater.rs), and me
 ## Changing a file's name, or adding one
 
 These have to agree: `mehd.sh`, `package.sh`, the names [`release.sh`](../scripts/release.sh) accepts, `package()`
-in `updater.rs`, `NAMES` in `carried.rs`, `file_name()` in `update.rs`, `install.sh`, and the redirects in
+in `updater.rs`, `KINDS` in `build.rs`, `file_name()` in `update.rs`, `install.sh`, and the redirects in
 [`vercel.json`](../web/site/vercel.json). Versions that are already out look for the old name, so
 renaming a file stops them from updating.
 

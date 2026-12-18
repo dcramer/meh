@@ -1,21 +1,14 @@
 use meh_link::{
-    build::{Build, Proof, sum_of},
+    build::{Build, KINDS, Proof, sum_of},
     release::VERSION,
 };
 use std::path::{Path, PathBuf};
 
-const NAMES: [&str; 4] = [
-    "mehd-linux-x64",
-    "mehd-linux-arm64",
-    "mehd-darwin-x64",
-    "mehd-darwin-arm64",
-];
-
 pub const BUILT_HERE: &str = match (cfg!(target_os = "macos"), cfg!(target_arch = "aarch64")) {
-    (false, false) => NAMES[0],
-    (false, true) => NAMES[1],
-    (true, false) => NAMES[2],
-    (true, true) => NAMES[3],
+    (false, false) => KINDS[0],
+    (false, true) => KINDS[1],
+    (true, false) => KINDS[2],
+    (true, true) => KINDS[3],
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -26,7 +19,7 @@ pub struct Carried {
 
 pub fn all() -> Vec<Carried> {
     let version = version();
-    let paths = NAMES.iter().filter_map(|name| find(name));
+    let paths = KINDS.iter().filter_map(|name| find(name));
     paths.filter_map(|path| read(&path, &version)).collect()
 }
 

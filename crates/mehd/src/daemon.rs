@@ -81,6 +81,7 @@ impl Daemon {
         let gateway = hosts.then(open).transpose()?;
         if let Some(gateway) = &gateway {
             gateway.has_worker(desk.worker().clone());
+            gateway.has_updates(desk.updates().clone());
             if gateway.is_known_to_nobody() {
                 config.leave_a_taken_port(&home)?;
             }
@@ -187,12 +188,17 @@ impl Daemon {
                 let looking = updates.clone();
                 keep("looking for updates", move || looking.clone().look());
                 let (offering, proven) = (gateway.clone(), updates.clone());
-                if KEYS.is_some() {
-                    tokio::spawn(async move {
-                        proven.proven().await;
+                tokio::spawn(async move {
+                    proven.proven().await;
+                    if KEYS.is_some() {
                         offering.offer_release();
-                    });
-                }
+                    }
+                    offering.is_proven();
+                });
+                let handing = gateway.clone();
+                keep("handing out new versions", move || {
+                    handing.clone().hand_out()
+                });
                 keep("listening on new networks", move || {
                     let (gateway, listen) = (gateway.clone(), listen.clone());
                     let (listening, say) = (listening.clone(), say_who_can_reach_it.clone());
