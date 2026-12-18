@@ -24,7 +24,7 @@ Each is made for one job, and leaves out what that job doesn't need.
 | --- | --- | --- |
 | **Desktop app** | Everything, setup included | Adding devices, installing `mehd`, the panel |
 | **iPhone app** | Reading, answering and starting threads | The camera for pairing |
-| **`meh`** | Scripts and terminals | Names to type, JSON, exit codes |
+| **`meh`** | Setting a device up, and finding out what's wrong when the apps don't work | A terminal, JSON, exit codes |
 | **Conversation page** | Showing one thread, inside the two apps | How events become turns on the screen |
 
 Both apps are built on [`meh-client`](../crates/meh-client): the connection, copies, and what they show.

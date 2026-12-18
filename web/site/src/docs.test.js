@@ -25,7 +25,7 @@ function commands(name) {
   return found;
 }
 
-const nouns = { thread: "Thread", project: "List", profile: "List", connector: "List", device: "Device", setup: "Setup" };
+const nouns = { device: "Device", setup: "Setup" };
 const alone = commands("Command").filter((name) => !(name in nouns));
 const all = [
   ...alone,
@@ -34,7 +34,7 @@ const all = [
 const defined = [...tools.matchAll(/^        name: "(\w+)",$/gm)].map(([, name]) => name);
 
 test("every command is on its page", () => {
-  assert.ok(all.length > 25, `only found ${all}`);
+  assert.ok(all.length > 15, `only found ${all}`);
   const text = page("command");
   const isNamed = (name) => {
     const [noun, verb] = name.split(" ");

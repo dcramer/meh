@@ -560,22 +560,6 @@ fn owner(
                     Ok(Value::Null)
                 }
                 "code" => Ok(json!(hosting()?.new_code())),
-                "audit" => {
-                    let gateway = hosting()?;
-                    let limit = params["limit"]
-                        .as_u64()
-                        .and_then(|limit| limit.try_into().ok())
-                        .unwrap_or(50);
-                    let audited = gateway.audited(limit).map_err(|error| error.to_string())?;
-                    let devices = gateway.index().state.devices;
-                    let name = |id: &str| {
-                        id.parse()
-                            .ok()
-                            .and_then(|id| devices.get(&id))
-                            .map(|it| it.name.clone())
-                    };
-                    Ok(audited.iter().map(|it| json!({"at_ms": it.at_ms, "device": name(&it.device), "id": it.device, "what": it.what})).collect())
-                }
                 "status" => Ok(json!({
                     "name": config.name,
                     "device": config.device,
@@ -588,7 +572,6 @@ fn owner(
                     "running": desk.worker().all().map_err(|error| error.to_string())?
                         .values().filter(|(_, summary)| summary.now().is_running()).count(),
                 })),
-                "accounts" => Ok(json!(desk.look_for_accounts().await)),
                 "token" => {
                     let name = params["name"].as_str().unwrap_or_default();
                     let token = desk.chatgpt_token(name);

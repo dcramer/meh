@@ -4,6 +4,7 @@ use crate::{
     door,
     home::Home,
     install, log,
+    problem::Exit,
     search_path::{self, Answer},
     service,
 };
@@ -208,6 +209,9 @@ pub async fn check(home: &Home) -> Vec<Check> {
                     format!("listening on {}", list.join(", ")),
                 ));
             }
+        }
+        Ok(Err(problem)) if problem.exit == Exit::TimedOut => {
+            checks.push((false, format!("{}. Run: meh restart", problem.text)));
         }
         _ if config.belongs_to().is_some() => {
             let file = log::file(home);

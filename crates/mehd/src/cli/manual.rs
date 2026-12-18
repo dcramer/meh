@@ -1,23 +1,17 @@
 pub const HELP: &str = "\
-meh runs coding agents, each in its own git worktree.
-Alone, it says what needs you, what's running and what's waiting.
+meh runs coding agents, each in its own git worktree. You use it in the apps. This
+command is for setting a device up, and for when something is wrong.
+Alone, it says how this device is doing, and what's wrong with any of them.
 
-Using meh
-  meh thread          List threads
-                      start, follow, read, send, answer, stop, archive
-  meh project         List your projects
-  meh profile         List your profiles
-  meh connector       List your connectors
-
-Running a device
-  meh status          How mehd is doing here
+When something is wrong
+  meh status          The same as meh alone
   meh doctor          Find out what's wrong, here or on another device
   meh logs            What mehd wrote down. -f goes on
-  meh update          Start a newer version now
   meh start           Start mehd. Also: stop, restart
-  meh audit           What your devices did
+  meh update          Start a newer version now
   meh device          List your devices
-                      rename, tag, suspend, resume, remove
+                      suspend, resume, remove
+  meh audit           What your devices did
 
 Setting up, once
   meh setup gateway   Make this device your gateway
@@ -25,7 +19,6 @@ Setting up, once
   meh setup code      Connect a client or another device
                       reset, uninstall
 
-  meh completions     For bash, zsh or fish
   meh help            More about a command
 
 Every command takes --json, and --help.";
@@ -54,6 +47,9 @@ mod tests {
         }
         let help = all.clone().try_get_matches_from(["meh", "--help"]);
         let help = help.unwrap_err().to_string();
-        assert!(help.contains("Alone, it says what needs you"), "{help}");
+        assert!(
+            help.contains("Alone, it says how this device is doing"),
+            "{help}"
+        );
     }
 }

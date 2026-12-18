@@ -1,254 +1,104 @@
 use super::{
     out::Out,
-    reach::{self, Reach, Way},
+    reach::{self, Reach},
     setup::owner,
-    threads::{self, question, waits},
     updates,
 };
 use crate::{
-    config,
-    names::{self, Named},
+    config::{self, Config, Role},
+    home::Home,
     now_ms,
-    problem::{Problem, Result},
+    problem::{Exit, Problem, Result},
     words,
 };
 use meh_link::{
     api::{NewVersion, WorkerInfo},
     release::{VERSION, name},
 };
-use meh_proto::{
-    event::EventKind,
-    thread::{Mark, Need, Summary},
-};
+use meh_proto::id::DeviceId;
+use serde::Serialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use std::time::Duration;
 
 const PATIENCE: Duration = Duration::from_secs(4);
-const MOST_LISTED: usize = 12;
 
 pub async fn show(out: Out) -> Result<()> {
-    let Some(way) = reach::way()? else {
-        out.say(format!(
-            "meh {}. This device isn't set up yet.\n",
-            name(VERSION)
-        ));
-        out.say("  Make it your gateway       meh setup gateway");
-        out.say("  Or join the one you have   meh setup join <address>\n");
-        out.say("Everything else: meh --help");
-        out.data(&json!({"version": VERSION, "set_up": false}));
-        return Ok(());
-    };
-    if way.only_runs_threads {
-        out.say("To see your threads here: meh setup join <link> --script <name>\n");
+    if what_its_set_up_as(&config::home())?.is_some() {
         return status(out).await;
     }
-    let reach = Arc::new(way.reach().await?);
-    let now = now_ms();
-    let all = reach.threads();
-    let open: Vec<_> = all
-        .iter()
-        .filter(|it| it.summary().archived.is_none())
-        .collect();
-    let with = |fits: &dyn Fn(&Summary) -> bool| {
-        let its = open.iter().filter(|it| fits(it.summary()));
-        let mut its: Vec<&Named> = its.copied().collect();
-        its.sort_by_key(|it| it.summary().waiting_since_ms.unwrap_or_default());
-        its
-    };
-    let needs_you = with(&|it| it.mark() == Mark::NeedsYou);
-    let unread = with(&Summary::is_unread);
-    let running = with(&|it| it.mark() == Mark::Running);
-    let waiting = with(&|it| matches!(it.mark(), Mark::Waiting | Mark::Paused));
-
-    let choices = all_at_once(&reach, &needs_you, has_choices).await;
-    let turns = all_at_once(&reach, &running, turn).await;
-
-    out.say(headline(&reach));
-    let name = |it: &Named| names::name(&all, it);
-    if !needs_you.is_empty() {
-        out.say("\nNeeds you");
-        let rows = needs_you.iter().map(|it| need(it, name(it), now));
-        let rows = out.aligned(&rows.collect::<Vec<_>>());
-        for (at, (row, it)) in rows.iter().zip(&needs_you).enumerate() {
-            out.say(row);
-            let has_choices = choices.get(at).copied().unwrap_or_default();
-            out.say(format!(
-                "    {}",
-                next_step(it.summary(), &name(it), has_choices)
-            ));
-        }
-    }
-    if !unread.is_empty() {
-        out.say("\nUnread");
-        let rows = unread.iter().map(|it| {
-            let summary = it.summary();
-            let age = words::span(now.saturating_sub(summary.last_active_ms));
-            let how = match summary.mark() {
-                Mark::Failed => "failed",
-                _ => "finished",
-            };
-            vec![name(it), it.project.clone(), format!("{how} {age} ago")]
-        });
-        out.list(&rows.collect::<Vec<_>>());
-    }
-    if !running.is_empty() {
-        out.say("\nRunning");
-        let rows = running.iter().enumerate().map(|(at, it)| {
-            let turn = turns.get(at).copied().flatten();
-            let time = turn.map(|(since, _)| words::span(now.saturating_sub(since)));
-            let steps = turn.filter(|(_, steps)| *steps > 0);
-            vec![
-                name(it),
-                it.project.clone(),
-                it.computer.clone(),
-                time.unwrap_or_default(),
-                steps.map_or_else(String::new, |(_, steps)| words::count(steps, "step")),
-            ]
-        });
-        out.list(&rows.collect::<Vec<_>>());
-    }
-    if !waiting.is_empty() {
-        out.say("\nWaiting");
-        let rows = waiting.iter().map(|it| {
-            let summary = it.summary();
-            vec![name(it), it.project.clone(), waits_for(summary, now)]
-        });
-        out.list(&rows.collect::<Vec<_>>());
-    }
-    if [&needs_you, &unread, &running, &waiting]
-        .iter()
-        .all(|its| its.is_empty())
-    {
-        out.say("\nNothing needs you, and nothing is running.");
-    }
-    let wrong = wrong(&reach, now);
-    if !wrong.is_empty() {
-        out.say(format!("\n{}", wrong.join("\n")));
-    }
-
-    let json = |its: &[&Named]| its.iter().map(|it| it.as_json(&all)).collect::<Vec<_>>();
-    out.data(&json!({
-        "version": VERSION, "set_up": true,
-        "gateway": reach.device_name(reach.gateway()),
-        "needs_you": json(&needs_you), "unread": json(&unread), "running": json(&running), "waiting": json(&waiting),
-        "problems": wrong,
-    }));
+    out.say(format!(
+        "meh {}. This device isn't set up yet.\n",
+        name(VERSION)
+    ));
+    out.say("  Make it your gateway       meh setup gateway");
+    out.say("  Or join the one you have   meh setup join <address>\n");
+    out.say("Everything else: meh --help");
+    out.data(&json!({"version": VERSION, "set_up": false}));
     Ok(())
-}
-
-fn headline(reach: &Reach) -> String {
-    let gateway = reach.device_name(reach.gateway());
-    let all = reach.index.workers.len();
-    let online = reach.index.workers.values().filter(|info| info.online);
-    let own = reach.own().map(|id| reach.device_name(id));
-    let place = match own {
-        Some(own) if reach.gateway_is_here() => format!("on {own}, your gateway"),
-        Some(own) => format!("on {own}. Your gateway is {gateway}"),
-        None => format!("connected to {gateway}, your gateway"),
-    };
-    let computers = words::count(all, "device");
-    format!(
-        "meh {} {place}. {computers}, {} online.",
-        name(VERSION),
-        online.count()
-    )
-}
-
-fn need(thread: &Named, name: String, now: u64) -> Vec<String> {
-    let summary = thread.summary();
-    let since = summary.waiting_since_ms.unwrap_or(summary.last_active_ms);
-    let age = words::span(now.saturating_sub(since));
-    let what = if let Some(sign_in) = &summary.sign_in {
-        sign_in.clone()
-    } else {
-        format!("asked {age} ago")
-    };
-    vec![format!("● {name}"), thread.project.clone(), what]
-}
-
-fn next_step(summary: &Summary, name: &str, has_choices: bool) -> String {
-    if summary.now().needs != Some(Need::Answer) {
-        return format!("meh thread read {name}");
-    }
-    let answer = if has_choices { "1" } else { "\"...\"" };
-    format!("meh thread answer {name} {answer}")
-}
-
-async fn all_at_once<T, F>(
-    reach: &Arc<Reach>,
-    threads: &[&Named],
-    ask: impl Fn(Arc<Reach>, Named) -> F,
-) -> Vec<T>
-where
-    T: Default + Send + 'static,
-    F: Future<Output = T> + Send + 'static,
-{
-    let asked = threads.iter().take(MOST_LISTED);
-    let asked = asked.map(|thread| tokio::spawn(ask(reach.clone(), (*thread).clone())));
-    let mut answers = vec![];
-    for answer in asked.collect::<Vec<_>>() {
-        answers.push(answer.await.unwrap_or_default());
-    }
-    answers
-}
-
-async fn has_choices(reach: Arc<Reach>, thread: Named) -> bool {
-    let Some(id) = thread.summary().question else {
-        return false;
-    };
-    let is_there = |events: &[_]| question(events, id).is_some();
-    let finding = threads::newest_until(&reach, &thread, is_there);
-    let events = tokio::time::timeout(PATIENCE, finding).await;
-    let events = events.ok().and_then(Result::ok).unwrap_or_default();
-    question(&events, id).is_some_and(|question| !question.choices.is_empty())
-}
-
-async fn turn(reach: Arc<Reach>, thread: Named) -> Option<(u64, usize)> {
-    let starts = |event: &meh_proto::event::Event| matches!(event.kind, EventKind::TurnStarted);
-    let is_there = |events: &[_]| events.iter().any(starts);
-    let finding = threads::newest_until(&reach, &thread, is_there);
-    let events = tokio::time::timeout(PATIENCE, finding).await.ok()?.ok()?;
-    let at = events.iter().rposition(starts)?;
-    let steps = events[at..].iter().filter_map(|event| match &event.kind {
-        EventKind::Step(step) => Some(step.id.as_str()),
-        _ => None,
-    });
-    Some((events[at].at_ms, steps.collect::<BTreeSet<_>>().len()))
-}
-
-fn wrong(reach: &Reach, now: u64) -> Vec<String> {
-    let mut lines = vec![];
-    let is_automatic = !reach.index.state.no_updates;
-    for (&id, info) in &reach.index.workers {
-        let name = reach.device_name(id);
-        if !info.online {
-            let since = words::offline(&name, None, info.gone_ms, now);
-            lines.push(format!("{since}  meh doctor {name}"));
-            continue;
-        }
-        for problem in info.all_problems() {
-            lines.push(format!("{name}: {problem}"));
-        }
-        if let Some(update) = &info.update
-            && needs_a_word(update, is_automatic)
-        {
-            let what = updates::say(update, is_automatic, now);
-            lines.push(format!("{name}: {what}.  meh update {name}"));
-        }
-    }
-    lines
-}
-
-fn needs_a_word(update: &NewVersion, is_automatic: bool) -> bool {
-    update.went_wrong() || (update.by_ms.is_none() && !is_automatic)
 }
 
 pub async fn status(out: Out) -> Result<()> {
     let home = config::home();
-    if !home.0.join("meh.json").exists() {
-        return Err(reach::not_set_up());
+    let config = what_its_set_up_as(&home)?.ok_or_else(reach::not_set_up)?;
+    let (mut data, info, ended) = match owner(&home, "status", Value::Null).await {
+        Ok(mut status) => {
+            say_what_runs(&status, out);
+            let info = serde_json::from_value(status["agents"].take());
+            let info: WorkerInfo = info.map_err(|error| error.to_string())?;
+            let ended = is_connected(&status, &config);
+            (status, info, ended)
+        }
+        Err(problem) => {
+            out.say(format!("meh {} on {}.", name(VERSION), who_it_is(&config)));
+            let known = json!({
+                "name": config.name, "device": config.device, "release": null,
+                "belongs_to": config.belongs_to(),
+            });
+            let ended = Err(what_that_means(problem, &home, &config));
+            (known, WorkerInfo::default(), ended)
+        }
+    };
+    let reach = ask_the_gateway(ended.is_ok(), out).await;
+    let is_automatic = reach.as_ref().map(|reach| !reach.index.state.no_updates);
+    say_what_it_needs(&info, is_automatic, out);
+    let others = reach.filter(Reach::knows_every_device);
+    let others = others.map(|reach| wrong_elsewhere(&reach, config.device, now_ms()));
+    if let Some(others) = others.as_ref().filter(|others| !others.is_empty()) {
+        let lines: Vec<_> = others.iter().map(Wrong::line).collect();
+        out.say(format!("\n{}", lines.join("\n")));
     }
-    let mut status = owner(&home, "status", Value::Null).await?;
+    data["set_up"] = json!(true);
+    data["update"] = json!(info.update);
+    data["automatic_updates"] = json!(is_automatic);
+    data["problems"] = info.all_problems().collect();
+    data["others"] = json!(others);
+    if let Some(data) = data.as_object_mut() {
+        data.remove("agents");
+    }
+    out.data(&data);
+    ended
+}
+
+fn what_its_set_up_as(home: &Home) -> Result<Option<Config>> {
+    let reading_would_create_it = !home.0.join("meh.json").exists();
+    if reading_would_create_it {
+        return Ok(None);
+    }
+    let config = Config::load(home).map_err(|error| {
+        Problem::from(format!("can't read meh's settings: {error}")).hint("meh doctor")
+    })?;
+    Ok(config.belongs_to().is_some().then_some(config))
+}
+
+fn who_it_is(config: &Config) -> String {
+    let own = &config.name;
+    match &config.role {
+        Role::Worker { paired, .. } => format!("{own}, which belongs to {}", paired.gateway_name),
+        _ => format!("{own}, your gateway"),
+    }
+}
+
+fn say_what_runs(status: &Value, out: Out) {
     let text = |key: &str| status[key].as_str().unwrap_or("?").to_owned();
     let gateway = status["gateway"].as_array();
     let place = match gateway {
@@ -276,9 +126,56 @@ pub async fn status(out: Out) -> Result<()> {
     } else {
         format!("{} running here.", words::count(running, "thread"))
     });
-    let info: WorkerInfo =
-        serde_json::from_value(status["agents"].take()).map_err(|error| error.to_string())?;
-    let is_automatic = is_automatic(reach::way()?).await;
+}
+
+fn is_connected(status: &Value, config: &Config) -> Result<()> {
+    let is_cut_off = status["gateway"].is_null() && status["linked"] != true;
+    if !is_cut_off {
+        return Ok(());
+    }
+    let gateway = config.belongs_to().unwrap_or("its gateway");
+    Err(Problem::unreachable(format!("not connected to {gateway}"))
+        .detail("Check that it's on, and on the same network or tailnet as this device.")
+        .hint("meh doctor"))
+}
+
+fn what_that_means(problem: Problem, home: &Home, config: &Config) -> Problem {
+    let isnt_running = problem.exit == Exit::Unreachable;
+    if !isnt_running {
+        return problem;
+    }
+    let why = home.last_failure().map(|why| format!("Last time: {why}"));
+    let until_then = match &config.role {
+        Role::Worker { .. } => "Until it runs, threads here stand still.",
+        _ => "Until it runs, your apps and other devices can't connect.",
+    };
+    let details = why.into_iter().chain([until_then.to_owned()]);
+    problem.details(details)
+}
+
+async fn ask_the_gateway(is_connected: bool, out: Out) -> Option<Reach> {
+    let way = reach::way().ok()??;
+    let knows_the_rest = !way.only_runs_threads;
+    if !is_connected && !knows_the_rest {
+        return None;
+    }
+    let late = |_| Err(Problem::unreachable("it doesn't answer"));
+    let asked = tokio::time::timeout(PATIENCE, way.reach()).await;
+    match asked.unwrap_or_else(late) {
+        Ok(reach) => Some(reach),
+        Err(why) => {
+            if is_connected && knows_the_rest {
+                out.say(format!(
+                    "Couldn't ask your gateway about your other devices: {}",
+                    why.text
+                ));
+            }
+            None
+        }
+    }
+}
+
+fn say_what_it_needs(info: &WorkerInfo, is_automatic: Option<bool>, out: Out) {
     if let Some(update) = &info.update {
         let is_automatic = is_automatic.unwrap_or(!update.went_wrong());
         let what = updates::say(update, is_automatic, now_ms());
@@ -287,74 +184,120 @@ pub async fn status(out: Out) -> Result<()> {
     for problem in info.all_problems() {
         out.say(format!("Problem: {problem}"));
     }
-    status["update"] = json!(info.update);
-    status["automatic_updates"] = json!(is_automatic);
-    status["problems"] = info.all_problems().collect();
-    if let Some(status) = status.as_object_mut() {
-        status.remove("agents");
-    }
-    out.data(&status);
-    let is_cut_off = status["gateway"].is_null() && status["linked"] != true;
-    if is_cut_off {
-        let why = format!(
-            "not connected to {}",
-            status["belongs_to"].as_str().unwrap_or("?")
-        );
-        return Err(Problem::unreachable(why).hint("meh doctor"));
-    }
-    Ok(())
 }
 
-async fn is_automatic(way: Option<Way>) -> Option<bool> {
-    let reach = tokio::time::timeout(PATIENCE, way?.reach())
-        .await
-        .ok()?
-        .ok()?;
-    Some(!reach.index.state.no_updates)
+#[derive(Debug, PartialEq, Serialize)]
+struct Wrong {
+    device: DeviceId,
+    name: String,
+    problem: String,
+    hint: Option<String>,
 }
 
-fn waits_for(summary: &Summary, now: u64) -> String {
-    match summary.mark() {
-        Mark::Paused => threads::state(summary, now),
-        _ => waits(summary, now),
+impl Wrong {
+    fn line(&self) -> String {
+        let hint = self.hint.as_ref();
+        let hint = hint.map_or_else(String::new, |hint| format!("  {hint}"));
+        format!("{}{hint}", self.problem)
     }
+}
+
+fn wrong_elsewhere(reach: &Reach, own: DeviceId, now: u64) -> Vec<Wrong> {
+    let is_automatic = !reach.index.state.no_updates;
+    let devices = &reach.index.state.devices;
+    let is_let_in = |id| devices.get(id).is_none_or(|it| it.suspended.is_none());
+    let others = reach.index.workers.iter();
+    let others = others.filter(|(id, _)| **id != own && is_let_in(id));
+    others
+        .flat_map(|(&id, info)| wrong_with(id, &reach.device_name(id), info, is_automatic, now))
+        .collect()
+}
+
+fn wrong_with(
+    device: DeviceId,
+    name: &str,
+    info: &WorkerInfo,
+    is_automatic: bool,
+    now: u64,
+) -> Vec<Wrong> {
+    let typed = shlex::try_quote(name).map_or_else(|_| device.to_string(), Into::into);
+    let wrong = |problem, hint| Wrong {
+        device,
+        name: name.to_owned(),
+        problem,
+        hint,
+    };
+    if !info.online {
+        let since = words::offline(name, None, info.gone_ms, now);
+        return vec![wrong(since, Some(format!("meh doctor {typed}")))];
+    }
+    let problems = info.all_problems();
+    let problems = problems.map(|problem| wrong(format!("{name}: {problem}"), None));
+    let update = info.update.as_ref();
+    let update = update.filter(|update| needs_a_word(update, is_automatic));
+    let update = update.map(|update| {
+        let what = updates::say(update, is_automatic, now);
+        wrong(
+            format!("{name}: {what}."),
+            Some(format!("meh update {typed}")),
+        )
+    });
+    problems.chain(update).collect()
+}
+
+fn needs_a_word(update: &NewVersion, is_automatic: bool) -> bool {
+    update.went_wrong() || (update.by_ms.is_none() && !is_automatic)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_paused_thread_that_also_waits_says_its_paused() {
-        let mut summary = json!({
-            "seq": 1, "title": "t", "profile": meh_proto::id::ProfileId::made_at(1),
-            "choice": {"model": "m", "effort": null}, "parent": null, "running": false,
-            "question": null, "waiting_since_ms": null, "paused_until_ms": null,
-            "auto_resume": false, "failed": false, "pr": null, "last_active_ms": 1,
-            "usage": meh_proto::event::Usage::default(),
-            "waits": [{"id": meh_proto::id::WaitId::made_at(1), "for": {"what": "checks"}, "text": "checks", "until_ms": 9}],
-        });
-        let said = |summary: &serde_json::Value| {
-            waits_for(&serde_json::from_value(summary.clone()).unwrap(), 0)
-        };
-        assert!(said(&summary).starts_with("checks, until "));
-        summary["paused_until_ms"] = json!(9);
-        assert_eq!(said(&summary), "out of usage");
-    }
-
-    #[test]
-    fn an_update_is_only_mentioned_when_somebody_has_to_do_something() {
-        let update = |by_ms, problem: Option<&str>| NewVersion {
+    fn update(by_ms: Option<u64>, problem: Option<&str>) -> NewVersion {
+        NewVersion {
             version: "0.4.3".into(),
             by_ms,
             problem: problem.map(str::to_owned),
             was_sent: false,
             sum: String::new(),
             ..NewVersion::default()
-        };
+        }
+    }
+
+    #[test]
+    fn an_update_is_only_mentioned_when_somebody_has_to_do_something() {
         assert!(!needs_a_word(&update(Some(5), None), true));
         assert!(!needs_a_word(&update(None, None), true));
         assert!(needs_a_word(&update(None, None), false));
         assert!(needs_a_word(&update(None, Some("no network")), true));
+    }
+
+    #[test]
+    fn whats_wrong_elsewhere_says_what_to_type_about_it() {
+        let lines = |name: &str, info: &WorkerInfo, is_automatic| {
+            let wrong = wrong_with(DeviceId::made_at(1), name, info, is_automatic, 0);
+            wrong.iter().map(Wrong::line).collect::<Vec<_>>()
+        };
+        let away = WorkerInfo::default();
+        assert_eq!(
+            lines("Ubuntu on desk", &away, true),
+            ["Ubuntu on desk is offline.  meh doctor 'Ubuntu on desk'"]
+        );
+        let mut there = WorkerInfo {
+            online: true,
+            problems: vec!["git isn't installed".into()],
+            ..WorkerInfo::default()
+        };
+        assert_eq!(
+            lines("gpu-01", &there, true),
+            ["gpu-01: git isn't installed"]
+        );
+        there.problems.clear();
+        assert!(lines("gpu-01", &there, true).is_empty());
+        there.update = Some(update(None, None));
+        assert_eq!(
+            lines("gpu-01", &there, false),
+            ["gpu-01: 0.4.3 is out, waiting for your go-ahead.  meh update gpu-01"]
+        );
     }
 }

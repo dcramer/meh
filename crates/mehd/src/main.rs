@@ -95,6 +95,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if let (Some(gateway), Some(code)) = (&daemon.gateway, run.code) {
         gateway.offer(code);
     }
+    let _ = home.forget_failure();
     tracing::info!("ready");
     meh_telemetry::happened("start mehd").tell();
     let updates = update::can_replace(&own);

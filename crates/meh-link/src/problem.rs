@@ -10,7 +10,6 @@ pub enum Exit {
     Refused = 3,
     Unreachable = 4,
     TimedOut = 5,
-    Unfinished = 6,
     NotStarted = 7,
     NotSetUp = 8,
 }

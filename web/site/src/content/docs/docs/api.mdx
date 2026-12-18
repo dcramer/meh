@@ -104,6 +104,19 @@ for the gateway's. It covers these parts, each after its length as 8 big-endian 
 
 If somebody sits in between, the two sides see different certificates and this fails.
 
+### From a script
+
+On a device with mehd, `meh setup join <link> --script <name>` does all of this for you. With `MEH_APP_HOME` you
+[choose the folder](/docs/command/#a-script-as-a-device-of-its-own) for what it leaves:
+
+| File | |
+| --- | --- |
+| `device.key` | The private Ed25519 key, as its 32 bytes |
+| `app.json` | `paired` has your ID in `device`, the ID in `gateway`, its `addresses` and the SHA-256 of its `certificate` |
+
+Sign in with those. If `meh` uses that folder too, share the receipt with it, in `device.receipt`: `{"key", "receipt"}`,
+where `key` is your public key.
+
 ## Signing in
 
 `POST /v1/challenge` gives `{"challenge"}`, good for a minute. Sign these bytes with your
@@ -184,6 +197,14 @@ nothing for 40. After it:
 }
 ```
 
+It answers with the thread's ID. What goes in comes from the [index](#everything-at-a-glance):
+
+| | |
+| --- | --- |
+| `project` | An ID from `state.projects`. Each has a `name` |
+| `profile` | An ID from `state.profiles`. `profiles` of a device in `workers` are the ones that are signed in there |
+| `choice` | `POST /v1/workers/{worker}` `{"do": "models", "profile"}` lists them. `model` is one's `id`, and `effort` one of its `efforts`, or left out. Start with the one that `is_default` |
+
 If you don't hear back, send it again with the same `id` and a device in `on`: you get the thread that's there, not a
 second one. If it was deleted since, it isn't started again.
 
@@ -203,6 +224,10 @@ from 1 with no gaps, so ask again with `after` set to the last `seq` you have. Y
 | `offline` | The device is offline. The stream stays open, and still has no gaps after |
 | `gone` | The thread was deleted |
 
+A turn begins with an event of the kind `turn_started` and ends with `turn_finished`. Its `outcome` is `finished`,
+`interrupted` or `failed`, and then `error` says why. What the agent says comes as `agent_message`. What it asks comes as
+`asked`, with `choices` if it has any.
+
 With `brief=true`, a step comes without what it printed, and with only the start of a long command. Its `brief`
 then has the `exit_code` and how many `tests` passed and failed, if it says. Most of a long thread is what
 commands printed, so it arrives much sooner. For all of a step, ask the log with `after` one before its `seq` and
@@ -211,6 +236,23 @@ commands printed, so it arrives much sooner. For all of a step, ask the log with
 An event has `seq`, `at_ms`, `kind`, and that kind's fields. The kinds are in
 [`event.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-proto/src/event.rs), and what messages are made of is in
 [`content.rs`](https://github.com/dcramer/meh/blob/main/crates/meh-proto/src/content.rs).
+
+### Is it done?
+
+The end of a turn needn't be the end: a thread can wait for checks and carry on by itself. Its `summary` knows. It comes
+with every `thread` in the news, and `seq` is the last event it counts. The first of these that fits is how it is:
+
+| In `summary` | |
+| --- | --- |
+| `archived` | It's over |
+| `sign_in` | Someone has to sign in, in the app |
+| `question` | It asked you something. Send an `answer` |
+| `running` | It's in a turn |
+| `paused_until_ms` | It's out of usage, or was cut off. With `auto_resume` it carries on by itself, and otherwise with your next message |
+| `due`, `waits` | It carries on by itself |
+| `failed` | The last turn failed, and nothing more comes |
+| `background`, `wake_ups` | It carries on by itself |
+| None of them | It's finished |
 
 ### A page of turns at a time
 

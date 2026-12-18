@@ -24,57 +24,6 @@ pub async fn run(what: Option<Device>, out: Out) -> Result<()> {
     match what {
         None => list(&reach, None, out),
         Some(Device::List { tag }) => list(&reach, tag.as_deref(), out),
-        Some(Device::Rename { device, name }) => {
-            let id = reach.device(&device)?;
-            let (old, name) = (reach.device_name(id), name.trim().to_owned());
-            let is_taken = reach.index.state.devices.iter();
-            let is_taken = is_taken
-                .filter(|(other, _)| **other != id)
-                .any(|(_, device)| device.name.eq_ignore_ascii_case(&name));
-            if name.is_empty() {
-                return Err(Problem::usage("a device needs a name"));
-            }
-            if is_taken {
-                return Err(format!("another device is called {name} already").into());
-            }
-            reach
-                .change(Op::DeviceName {
-                    id,
-                    name: name.clone(),
-                })
-                .await?;
-            out.say(format!("{old} is called {name} now."));
-            out.data(&json!({"device": id, "name": name}));
-        }
-        Some(Device::Tag {
-            device,
-            tag,
-            remove,
-        }) => {
-            let id = reach.device(&device)?;
-            let name = reach.device_name(id);
-            let tag = place::tag(&tag).map_err(|why| Problem::usage(words::sentence(&why)))?;
-            let info = reach.index.workers.get(&id);
-            if remove && info.is_some_and(|info| info.tags.contains(&tag)) {
-                let why =
-                    format!("{name} is tagged {tag} because of what it is, so that one stays");
-                return Err(Problem::refused(why));
-            }
-            let on = !remove;
-            reach
-                .change(Op::DeviceTag {
-                    id,
-                    tag: tag.clone(),
-                    on,
-                })
-                .await?;
-            out.say(if on {
-                format!("{name} is tagged {tag}. Threads can ask for it with --on {tag}.")
-            } else {
-                format!("{name} isn't tagged {tag} any more.")
-            });
-            out.data(&json!({"device": id, "tag": tag, "on": on}));
-        }
         Some(Device::Suspend { device: wanted }) => {
             let (id, device) = reach.any_device(&wanted)?;
             let name = &device.name;

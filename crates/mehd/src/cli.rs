@@ -1,8 +1,5 @@
 mod commands;
-mod completions;
 mod devices;
-mod follow;
-mod lists;
 mod logs;
 mod manual;
 mod out;
@@ -10,8 +7,6 @@ mod plumbing;
 mod reach;
 mod setup;
 mod standing;
-mod start;
-mod threads;
 mod updates;
 
 pub use commands::{Cli, Command, Run, Service};
@@ -34,9 +29,6 @@ pub enum Begin {
 pub fn begin(args: Vec<OsString>) -> Begin {
     let program = args.first().map(Path::new).and_then(Path::file_stem);
     let is_meh = program.is_some_and(|name| name == "meh");
-    if let Some(code) = completions::answer(&args) {
-        return Begin::Done(code);
-    }
     if args.len() < 2 && (!is_meh || is_started_by_launchd_under_its_old_name()) {
         return Begin::Service(Run::default());
     }
@@ -86,10 +78,6 @@ fn dispatch(command: Option<Command>, out: Out) -> Result<()> {
 async fn perform(command: Option<Command>, out: Out) -> Result<()> {
     match command {
         None => standing::show(out).await,
-        Some(Command::Thread { what }) => threads::run(what, out).await,
-        Some(Command::Project { .. }) => lists::projects(out).await,
-        Some(Command::Profile { .. }) => lists::profiles(out).await,
-        Some(Command::Connector { .. }) => lists::connectors(out).await,
         Some(Command::Device { what }) => devices::run(what, out).await,
         Some(Command::Status) => standing::status(out).await,
         Some(Command::Doctor { device, report }) => {
@@ -118,7 +106,6 @@ async fn perform(command: Option<Command>, out: Out) -> Result<()> {
         Some(Command::Audit { limit }) => logs::audit(limit, out).await,
         Some(Command::Setup { what: None }) => help(&["setup".to_owned()], out),
         Some(Command::Setup { what: Some(what) }) => setup::run(what, out).await,
-        Some(Command::Completions { shell }) => completions::print(&shell),
         Some(Command::Help { topic }) => help(&topic, out),
     }
 }
@@ -155,11 +142,4 @@ fn confirm(question: &str, yes: bool) -> Result<bool> {
         eprintln!("Nothing changed.");
     }
     Ok(is_yes)
-}
-
-fn text_or_input(text: String) -> Result<String> {
-    if text != "-" {
-        return Ok(text);
-    }
-    Ok(std::io::read_to_string(std::io::stdin())?)
 }

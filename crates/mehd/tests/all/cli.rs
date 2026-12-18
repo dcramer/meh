@@ -470,12 +470,15 @@ fn meh_alone_never_starts_or_makes_anything() {
     assert!(said.out.contains("isn't set up yet"), "{}", said.out);
     assert!(said.out.contains("meh setup gateway"), "{}", said.out);
     assert!(!place.folder.join("home/.meh").exists());
-    let said = place.run("meh thread");
-    assert_eq!((said.code, said.out.as_str()), (8, ""));
-    assert_eq!(
-        said.problem,
-        "error: this device isn't set up\n  Try: meh setup gateway, or meh setup join <address>\n"
-    );
+    for line in ["meh status", "meh device"] {
+        let said = place.run(line);
+        assert_eq!((said.code, said.out.as_str()), (8, ""), "{line}");
+        assert_eq!(
+            said.problem,
+            "error: this device isn't set up\n  Try: meh setup gateway, or meh setup join <address>\n"
+        );
+    }
+    assert_eq!(place.done("meh --json").json()["set_up"], false);
     assert!(!place.folder.join("home/.meh").exists());
 }
 
@@ -569,10 +572,6 @@ fn both_programs_say_their_version_and_what_they_are_for() {
             .out
             .contains("Everything you type is meh")
     );
-    for shell in ["bash", "zsh", "fish"] {
-        let script = place.done(&format!("meh completions {shell}")).out;
-        assert!(script.contains("MEH_COMPLETE"), "{script}");
-    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -663,8 +662,14 @@ async fn a_script_joins_as_a_device_of_its_own() {
 
     let home = folder.display().to_string();
     let as_script = [("MEH_APP_HOME", home.as_str())];
-    let said = place.run_with("meh device tag atlas big", &as_script);
-    assert_eq!(said.code, 0, "{}", said.problem);
+    let said = place.run_with("meh device --json", &as_script);
+    assert_eq!(said.json()[0]["name"], "atlas", "{}", said.problem);
+    let tag = Op::DeviceTag {
+        id: *index.workers.keys().next().unwrap(),
+        tag: "big".into(),
+        on: true,
+    };
+    place.change(&client, [tag]).await;
     let audited = place.done("meh audit").out;
     assert!(
         audited.contains("\tdeploy-bot\ttagged atlas with big"),
@@ -748,7 +753,7 @@ async fn joining_again_brings_a_device_back_unless_it_was_removed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn on_a_worker_meh_shows_threads_once_you_joined_there() {
+async fn on_a_worker_only_its_gateway_or_a_client_looks_after_your_devices() {
     let place = Place::with_a_gateway().await;
     let home = place.folder.join("worker").display().to_string();
     let on_worker = [("MEH_HOME", home.as_str())];
@@ -762,31 +767,26 @@ async fn on_a_worker_meh_shows_threads_once_you_joined_there() {
     let asks = async || run("meh status");
     meh_testing::until(asks, |said| said.code == 0).await;
 
-    for line in ["meh thread", "meh device", "meh project", "meh audit"] {
+    for line in ["meh device", "meh audit", "meh update --all"] {
         let refused = run(line);
-        assert_ne!(refused.code, 0, "{line}: {}", refused.out);
-        let why = refused.problem;
-        assert!(why.contains("only runs threads"), "{line}: {why}");
-        assert!(why.contains("meh setup join <link> --script"), "{why}");
+        assert_eq!(refused.code, 3, "{line}: {}", refused.out);
+        assert_eq!(
+            refused.problem,
+            "error: this device only runs threads, so it can't look after your devices\n  \
+             Try: the same command on atlas, your gateway\n"
+        );
     }
     let said = run("meh");
     assert_eq!(said.code, 0, "{}", said.problem);
-    assert!(
-        said.out.contains("To see your threads here"),
-        "{}",
-        said.out
-    );
     assert!(said.out.contains("connected to atlas"), "{}", said.out);
+    assert!(run("meh --json").json()["others"].is_null());
     let update = run("meh update --check");
     assert_eq!(update.code, 0, "{}", update.problem);
 
     let said = run(&format!("meh setup join '{}' --script here", link()));
     assert_eq!(said.code, 0, "{}", said.problem);
     assert!(said.out.contains("meh uses it here"), "{}", said.out);
-    for line in ["meh thread", "meh device", "meh"] {
-        let said = run(line);
-        assert_eq!(said.code, 0, "{line}: {}", said.problem);
-    }
+    assert_eq!(run("meh --json").json()["others"], json!([]));
     let all = run("meh device --json").json();
     let this = all
         .as_array()
@@ -804,7 +804,7 @@ async fn a_suspended_script_is_refused_until_its_resumed() {
     assert_eq!(joined.code, 0, "{}", joined.problem);
     let robot = robot.display().to_string();
     let as_robot = [("MEH_APP_HOME", robot.as_str())];
-    let asks = || place.run_with("meh thread", &as_robot);
+    let asks = || place.run_with("meh device", &as_robot);
     assert_eq!(asks().code, 0);
 
     let early = place.done("meh device resume robot").out;
@@ -829,7 +829,7 @@ async fn at_the_gateway_you_can_cut_off_a_client_thats_called_the_same() {
     assert_eq!(joined.code, 0, "{}", joined.problem);
     let robot = robot.display().to_string();
     let as_robot = [("MEH_APP_HOME", robot.as_str())];
-    let asks = || place.run_with("meh thread", &as_robot).code;
+    let asks = || place.run_with("meh device", &as_robot).code;
     assert_eq!(asks(), 0);
     place.done("meh device suspend atlas");
     assert_eq!(asks(), 3);
@@ -943,7 +943,7 @@ async fn a_device_says_which_gateway_it_has_and_if_that_answers() {
 #[test]
 fn mehd_takes_only_flags() {
     let place = Place::new();
-    for line in ["mehd code", "mehd reset", "mehd thread list"] {
+    for line in ["mehd code", "mehd reset", "mehd device list"] {
         let said = place.run(line);
         assert_eq!(
             (said.code, said.problem.as_str()),
@@ -962,20 +962,14 @@ fn mehd_takes_only_flags() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn each_exit_code_means_one_thing() {
-    let mut place = Place::with_a_gateway().await.with_a_project().await;
-    place.done("meh thread start 'Fix the race' --title Race");
-
+    let mut place = Place::with_a_gateway().await;
     let refused = place.run("meh device remove atlas --yes");
-    let waited = place.run("meh thread follow race --until-done --deadline 1s");
-    place.done("meh thread start 'Fix the docs' --title Docs");
-    place.done("meh thread archive docs --yes");
-    place.done("meh thread follow docs --until-done --deadline 1m");
-    let failed = place.run("meh thread read nobody");
-    let wrong = place.run("meh thread start");
+    let failed = place.run("meh doctor nobody");
+    let wrong = place.run("meh device remove");
     place.stop();
-    let away = place.run("meh thread");
-    let as_json = place.run("meh thread --json");
-    let nobody = place.run_with("meh thread", &[("MEH_APP_HOME", "/nowhere")]);
+    let away = place.run("meh device");
+    let as_json = place.run("meh device --json");
+    let nobody = place.run_with("meh device", &[("MEH_APP_HOME", "/nowhere")]);
 
     assert!(
         nobody.problem.contains("nothing has joined"),
@@ -986,8 +980,7 @@ async fn each_exit_code_means_one_thing() {
     assert_eq!(wrong.code, 2, "{}", wrong.problem);
     assert_eq!(refused.code, 3, "{}", refused.problem);
     assert_eq!(away.code, 4, "{}", away.problem);
-    assert_eq!(waited.code, 5, "{}", waited.problem);
-    for said in [&failed, &refused, &away, &waited] {
+    for said in [&failed, &refused, &away] {
         assert!(said.problem.starts_with("error: "), "{}", said.problem);
         assert!(said.problem.contains("\n  Try: "), "{}", said.problem);
     }
@@ -997,18 +990,69 @@ async fn each_exit_code_means_one_thing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn agents_reach_meh_through_mcp_and_people_through_the_command() {
+async fn meh_alone_says_what_it_knows_although_something_is_off() {
+    let mut place = Place::with_a_gateway().await;
+    let home = place.folder.join("worker").display().to_string();
+    let on_worker = [("MEH_HOME", home.as_str()), ("MEH_PRETEND", "gpu-01")];
+    let link = place.done("meh setup code --json").json()["link"].clone();
+    let join = format!("meh setup join '{}' --json", link.as_str().unwrap());
+    let joined = place.run_with(&join, &on_worker);
+    assert_eq!(joined.code, 0, "{}", joined.problem);
+    let on_the_worker = async || place.run_with("meh", &on_worker);
+    let said = meh_testing::until(on_the_worker, |said| said.code == 0).await;
+    assert!(said.out.contains("gpu-01, connected to atlas."), "{said:?}");
+    let all_is_well = place.done("meh");
+    assert!(!all_is_well.out.contains("gpu-01"), "{all_is_well:?}");
+
+    assert_eq!(place.run_with("meh stop", &on_worker).code, 0);
+    let stopped = place.run_with("meh", &on_worker);
+    assert_eq!(stopped.code, 4);
+    assert!(
+        stopped.out.contains(" on gpu-01, which belongs to atlas."),
+        "{stopped:?}"
+    );
+    assert_eq!(
+        stopped.problem,
+        "error: mehd isn't running on this device\n  Until it runs, threads here stand still.\n  \
+         Try: meh start, or meh doctor to find out why\n"
+    );
+    let is_away = |said: &Said| said.out.contains("\ngpu-01 has been offline since ");
+    for line in ["meh", "meh status"] {
+        let said = place.until(line, is_away).await;
+        assert!(said.out.ends_with("  meh doctor gpu-01\n"), "{said:?}");
+        assert_eq!(said.code, 0, "it's fine itself: {said:?}");
+    }
+    let others = place.done("meh --json").json()["others"].clone();
+    assert_eq!(others[0]["name"], "gpu-01", "{others}");
+    let suspended = place.done("meh device suspend gpu-01 --json").json();
+    assert_eq!(suspended["suspended"], true);
+    assert_eq!(place.done("meh --json").json()["others"], json!([]));
+    place.done("meh device resume gpu-01");
+
+    place.stop();
+    assert_eq!(place.run_with("meh start", &on_worker).code, 0);
+    let alone = place.run_with("meh", &on_worker);
+    assert_eq!(alone.code, 4);
+    assert!(
+        alone.out.contains("gpu-01, not connected to atlas."),
+        "{alone:?}"
+    );
+    assert!(alone.problem.contains("Check that it's on"), "{alone:?}");
+    let gateway = place.run("meh --json");
+    assert_eq!(gateway.code, 4);
+    assert_eq!(gateway.json()["name"], "atlas");
+    assert!(gateway.json()["release"].is_null());
+    let why = &gateway.problem;
+    assert!(why.contains("your apps and other devices can't"), "{why}");
+    assert_eq!(place.run_with("meh stop", &on_worker).code, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agents_reach_meh_through_mcp() {
     let place = Place::with_a_gateway().await.with_a_project().await;
     let race = place.start_a_thread("Fix the race", "Race").await;
     place.until_in_a_turn(race).await;
     let own = place.key_of_the_last_thread();
-
-    let typed_in_its_shell = {
-        let own = own.each_ref().map(|(name, value)| (*name, value.as_str()));
-        place.run_with("meh thread --json", &own)
-    };
-    assert_eq!(typed_in_its_shell.json()[0]["name"], "race");
-    assert_eq!(typed_in_its_shell.json()[0]["device"], "atlas");
 
     assert_eq!(place.use_tool(&own, "thread_list", json!({})), "None.");
     let started = place.use_tool(
@@ -1032,16 +1076,8 @@ async fn agents_reach_meh_through_mcp_and_people_through_the_command() {
 
     let question = json!({"question": "Keep the old API?", "choices": ["Yes", "No"], "pick": 2});
     place.use_tool(&own, "ask_user", question);
-    let needs_you = |said: &Said| said.out.contains("meh thread answer race 1");
-    let standing = place.until("meh", needs_you).await;
-    assert!(
-        standing.out.contains("\nNeeds you\n  ● race  api  asked "),
-        "{}",
-        standing.out
-    );
     let (question, choices, pick) = place.until_it_asks(race).await;
     assert_eq!((choices, pick), (vec!["Yes".into(), "No".into()], Some(1)));
-    assert_eq!(place.run("meh thread answer race 3").code, 2);
     place.answer(race, question, "No").await;
     let answered = place.index().await.threads[&race].summary.mark();
     assert_ne!(answered, Mark::NeedsYou);
@@ -1130,44 +1166,30 @@ async fn an_agent_suggests_a_few_things_and_may_take_them_back() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn only_a_person_at_a_terminal_is_asked() {
-    let place = Place::with_a_gateway().await.with_a_project().await;
-    let race = place.start_a_thread("Fix the race", "Race").await;
-    place.until_in_a_turn(race).await;
-    let is_open = || {
-        !place
-            .done("meh thread --json")
-            .json()
-            .as_array()
-            .unwrap()
-            .is_empty()
-    };
+    let place = Place::with_a_gateway().await;
+    let (robot, joined) = place.join_as_script("robot");
+    assert_eq!(joined.code, 0, "{}", joined.problem);
+    let robot = robot.display().to_string();
+    let as_robot = [("MEH_APP_HOME", robot.as_str())];
+    let is_let_in = || place.run_with("meh device", &as_robot).code == 0;
 
-    let said = place.run("meh thread archive race");
+    let said = place.run("meh device remove robot");
     assert_eq!(said.code, 2);
     assert!(said.problem.contains("--yes"), "{}", said.problem);
-    let said = place.type_in_a_terminal("meh thread archive race", "n\n");
+    let said = place.type_in_a_terminal("meh device remove robot", "n\n");
     assert!(
-        said.contains("race is running. Archiving it stops that. Continue? [y/N]"),
+        said.contains("Remove robot? It's cut off right away. Continue? [y/N]"),
         "{said}"
     );
     assert!(said.contains("Nothing changed."), "{said}");
-    assert!(is_open());
-    let said = place.type_in_a_terminal("meh thread", "");
-    assert!(said.contains("race  api  running  atlas"), "{said}");
-    assert!(
-        place
-            .done("meh thread")
-            .out
-            .contains("race\tapi\trunning\tatlas")
-    );
-    let work = place.folder.join("home/.meh/worktrees/api/race/work.txt");
-    std::fs::write(work, "unsaved").unwrap();
-    let said = place.type_in_a_terminal("meh thread archive race", "y\n");
-    assert!(said.contains("Archived race."), "{said}");
-    assert!(said.contains("Its worktree stays: work in it"), "{said}");
-    place
-        .until("meh thread --json", |said| said.json() == json!([]))
-        .await;
+    assert!(is_let_in());
+    let said = place.type_in_a_terminal("meh device", "");
+    assert!(said.contains("atlas  online  0 running"), "{said}");
+    let said = place.done("meh device").out;
+    assert!(said.contains("atlas\tonline\t0 running"), "{said}");
+    let said = place.type_in_a_terminal("meh device remove robot", "y\n");
+    assert!(said.contains("Removed robot."), "{said}");
+    assert!(!is_let_in());
 }
 
 fn found_by_the_last_agent(place: &Place, program: &str) -> bool {

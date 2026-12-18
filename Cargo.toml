@@ -79,7 +79,6 @@ futures-core = "0.3"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
-clap_complete = { version = "4", features = ["unstable-dynamic"] }
 portable-pty = "0.9"
 shlex = "2"
 jiff = "1"

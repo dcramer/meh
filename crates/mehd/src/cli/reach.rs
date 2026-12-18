@@ -1,23 +1,18 @@
 use crate::{
     config::{self, Config, Role},
-    door,
-    names::{self, Named},
-    now_ms,
+    door, now_ms,
     problem::{Exit, Problem, Result},
 };
 use meh_link::{
     answer::Request,
-    api::{ErrorCode, ForThread, Index, WorkerCommand},
+    api::{ErrorCode, Index, WorkerCommand},
     client::{Client, ClientError, Paired, Stream},
     keys::DeviceKey,
     pairing::{Bytes, DeviceKind},
     shared::{Change, Device, Op, Signed},
     tls::GatewayCertificate,
 };
-use meh_proto::{
-    hlc::Clock,
-    id::{DeviceId, ProfileId, ProjectId, ThreadId},
-};
+use meh_proto::{hlc::Clock, id::DeviceId};
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
     path::{Path, PathBuf},
@@ -199,14 +194,8 @@ impl Way {
 }
 
 fn only_runs_threads(gateway: &str) -> Problem {
-    Problem::refused(
-        "this device only runs threads, so meh can't show or change anything else here",
-    )
-    .detail(format!(
-        "To use meh here too, get a link with \"meh setup code\" on {gateway}."
-    ))
-    .detail("Agents on this device can then do whatever you can.")
-    .hint("meh setup join <link> --script <name>")
+    Problem::refused("this device only runs threads, so it can't look after your devices")
+        .hint(format!("the same command on {gateway}, your gateway"))
 }
 
 pub async fn connect() -> Result<Reach> {
@@ -226,8 +215,8 @@ impl Reach {
         self.way.own
     }
 
-    pub fn gateway_is_here(&self) -> bool {
-        self.way.gateway_is_here
+    pub fn knows_every_device(&self) -> bool {
+        !self.way.only_runs_threads
     }
 
     pub fn gateway(&self) -> DeviceId {
@@ -254,14 +243,6 @@ impl Reach {
         self.told(self.client.stream(path).await)
     }
 
-    pub async fn tell<R: Request + Into<ForThread>>(
-        &self,
-        thread: ThreadId,
-        request: R,
-    ) -> Result<R::Reply> {
-        self.told(self.client.tell_thread(thread, &request.into()).await)
-    }
-
     pub async fn worker<R: Request + Into<WorkerCommand>>(
         &self,
         worker: DeviceId,
@@ -277,30 +258,6 @@ impl Reach {
         self.post("/v1/changes", &[signed]).await
     }
 
-    pub fn threads(&self) -> Vec<Named> {
-        self.threads_in(&self.index)
-    }
-
-    pub fn threads_in(&self, index: &Index) -> Vec<Named> {
-        let all = index.threads.iter().map(|(&id, listed)| {
-            let worker = index.workers.get(&listed.worker);
-            let branch = worker.and_then(|info| info.branches.get(&id));
-            Named {
-                id,
-                branch: branch.map(|branch| names::without_prefix(branch).to_owned()),
-                project: self.project_name(listed.project),
-                computer: self.device_name(listed.worker),
-                listed: listed.clone(),
-            }
-        });
-        all.collect()
-    }
-
-    pub fn project_name(&self, id: ProjectId) -> String {
-        let project = self.index.state.projects.get(&id);
-        project.map_or_else(|| "?".to_owned(), |project| project.name.clone())
-    }
-
     pub fn device_name(&self, id: DeviceId) -> String {
         let device = self.index.state.devices.get(&id);
         device.map_or_else(|| "?".to_owned(), |device| device.name.clone())
@@ -309,7 +266,7 @@ impl Reach {
     pub fn device(&self, wanted: &str) -> Result<DeviceId> {
         let all = self.index.workers.keys();
         let all = all.map(|&id| (id, self.device_name(id)));
-        one(all, wanted, "device")
+        one(all, wanted)
     }
 
     pub fn any_device(&self, wanted: &str) -> Result<(DeviceId, &Device)> {
@@ -323,7 +280,7 @@ impl Reach {
             [(id, device)] => Ok((*id, device)),
             [] => {
                 let all = devices.iter().map(|(&id, it)| (id, it.name.clone()));
-                one(all, wanted, "device").map(|id| (id, &devices[&id]))
+                one(all, wanted).map(|id| (id, &devices[&id]))
             }
             _ => {
                 let several = format!("more than one device is called {wanted}. Use its ID");
@@ -333,24 +290,6 @@ impl Reach {
                 Err(Problem::usage(several).details(fits.iter().map(which)))
             }
         }
-    }
-
-    pub fn project(&self, wanted: &str) -> Result<ProjectId> {
-        let all = self.index.state.projects.iter();
-        one(
-            all.map(|(&id, it)| (id, it.name.clone())),
-            wanted,
-            "project",
-        )
-    }
-
-    pub fn profile(&self, wanted: &str) -> Result<ProfileId> {
-        let all = self.index.state.profiles.iter();
-        one(
-            all.map(|(&id, it)| (id, it.name.clone())),
-            wanted,
-            "profile",
-        )
     }
 }
 
@@ -367,11 +306,7 @@ fn kind(kind: DeviceKind) -> &'static str {
     }
 }
 
-fn one<K: Copy + ToString>(
-    all: impl Iterator<Item = (K, String)>,
-    wanted: &str,
-    what: &str,
-) -> Result<K> {
+fn one<K: Copy + ToString>(all: impl Iterator<Item = (K, String)>, wanted: &str) -> Result<K> {
     let all: Vec<_> = all.collect();
     let is_it = |(id, name): &&(K, String)| is_called(wanted, id, name);
     let mut fits = all.iter().filter(is_it);
@@ -379,18 +314,18 @@ fn one<K: Copy + ToString>(
         (Some((id, _)), None) => Ok(*id),
         (Some((first, name)), Some((second, _))) => {
             let ids = [first, second].map(|id| format!("{}  {name}", id.to_string()));
-            let several = format!("more than one {what} is called {wanted}. Use its ID");
+            let several = format!("more than one device is called {wanted}. Use its ID");
             Err(Problem::usage(several).details(ids))
         }
         (None, _) => {
-            let none = Problem::from(format!("no {what} is called {wanted}"));
+            let none = Problem::from(format!("no device is called {wanted}"));
             let known: Vec<_> = all.into_iter().map(|(_, name)| name).collect();
             let none = if known.is_empty() {
                 none
             } else {
                 none.detail(format!("There's {}.", crate::words::all(&known)))
             };
-            Err(none.hint(format!("meh {what}")))
+            Err(none.hint("meh device"))
         }
     }
 }
@@ -443,13 +378,13 @@ mod tests {
     #[test]
     fn a_name_nobody_has_says_which_there_are() {
         let all = || [(1, "atlas".to_owned()), (2, "gpu-01".to_owned())].into_iter();
-        assert_eq!(one(all(), "GPU-01", "device"), Ok(2));
-        let problem = one(all(), "gpu", "device").unwrap_err();
+        assert_eq!(one(all(), "GPU-01"), Ok(2));
+        let problem = one(all(), "gpu").unwrap_err();
         assert_eq!(
             problem.to_string(),
             "no device is called gpu\n  There's atlas and gpu-01.\n  Try: meh device"
         );
         let twice = [(1, "api".to_owned()), (2, "api".to_owned())].into_iter();
-        assert_eq!(one(twice, "api", "project").unwrap_err().exit, Exit::Usage);
+        assert_eq!(one(twice, "api").unwrap_err().exit, Exit::Usage);
     }
 }

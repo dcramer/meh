@@ -3,25 +3,12 @@ use meh_link::shared::Where;
 use meh_proto::words::local;
 pub use meh_proto::words::{all, when};
 
-const MINUTE: u64 = 60_000;
-const HOUR: u64 = 60 * MINUTE;
-const DAY: u64 = 24 * HOUR;
-
 pub fn say(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
 pub fn stamp(ms: u64) -> String {
     local(ms).strftime("%Y-%m-%d %H:%M:%S").to_string()
-}
-
-pub fn span(ms: u64) -> String {
-    match ms {
-        _ if ms < MINUTE => format!("{}s", ms / 1000),
-        _ if ms < HOUR => format!("{}m", ms / MINUTE),
-        _ if ms < DAY => format!("{}h", ms / HOUR),
-        _ => format!("{}d", ms / DAY),
-    }
 }
 
 pub fn count(n: usize, thing: &str) -> String {
@@ -123,6 +110,8 @@ mod tests {
             assert!(minutes(wrong).is_err(), "{wrong}");
         }
     }
+
+    const DAY: u64 = 24 * 60 * 60_000;
 
     #[test]
     fn a_computer_that_left_says_since_when() {

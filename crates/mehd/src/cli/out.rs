@@ -34,10 +34,6 @@ impl Out {
         }
     }
 
-    pub fn is_for_a_person(&self) -> bool {
-        self.is_terminal && !self.json
-    }
-
     pub fn say(&self, text: impl Display) {
         if !self.json {
             put(text);
@@ -58,19 +54,8 @@ impl Out {
 
     pub fn table(&self, rows: &[Vec<String>]) {
         if !rows.is_empty() {
-            self.say(table(rows, "", self.is_terminal));
+            self.say(table(rows, self.is_terminal));
         }
-    }
-
-    pub fn list(&self, rows: &[Vec<String>]) {
-        if !rows.is_empty() {
-            self.say(table(rows, "  ", true));
-        }
-    }
-
-    pub fn aligned(&self, rows: &[Vec<String>]) -> Vec<String> {
-        let text = table(rows, "  ", true);
-        text.lines().map(str::to_owned).collect()
     }
 
     pub fn problem(&self, problem: &Problem) -> ExitCode {
@@ -94,7 +79,7 @@ impl Out {
     }
 }
 
-fn table(rows: &[Vec<String>], before: &str, is_terminal: bool) -> String {
+fn table(rows: &[Vec<String>], is_terminal: bool) -> String {
     if !is_terminal {
         let rows = rows.iter().map(|row| row.join("\t"));
         return rows.collect::<Vec<_>>().join("\n");
@@ -104,7 +89,7 @@ fn table(rows: &[Vec<String>], before: &str, is_terminal: bool) -> String {
     let widths = (0..columns).map(|at| cells(at).map(|cell| cell.chars().count()).max());
     let widths: Vec<_> = widths.map(Option::unwrap_or_default).collect();
     let line = |row: &Vec<String>| {
-        let mut line = before.to_owned();
+        let mut line = String::new();
         for (cell, width) in row.iter().zip(&widths) {
             if *width > 0 {
                 line.push_str(&format!("{cell:<width$}  "));
@@ -122,17 +107,8 @@ mod tests {
     #[test]
     fn columns_line_up_for_people_and_split_at_tabs_for_programs() {
         let row = |cells: [&str; 3]| cells.map(str::to_owned).to_vec();
-        let rows = [
-            row(["bump-sqlx", "", "needs you"]),
-            row(["fix-é", "", "running"]),
-        ];
-        assert_eq!(
-            table(&rows, "  ", true),
-            "  bump-sqlx  needs you\n  fix-é      running"
-        );
-        assert_eq!(
-            table(&rows, "", false),
-            "bump-sqlx\t\tneeds you\nfix-é\t\trunning"
-        );
+        let rows = [row(["gpu-01", "", "offline"]), row(["fix-é", "", "online"])];
+        assert_eq!(table(&rows, true), "gpu-01  offline\nfix-é   online");
+        assert_eq!(table(&rows, false), "gpu-01\t\toffline\nfix-é\t\tonline");
     }
 }

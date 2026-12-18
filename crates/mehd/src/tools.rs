@@ -446,7 +446,7 @@ async fn name_threads(desk: &Desk, own: ThreadId, arguments: &mut Value) -> prob
     let all = everyone(desk, own).await?;
     for value in names {
         let wanted = value.as_str().unwrap_or_default();
-        let found = names::find(&all, wanted, "thread_list")
+        let found = names::find(&all, wanted)
             .map_err(|problem| without_saying_if_another_project_has_it(problem, wanted));
         *value = json!(found?.id);
     }
@@ -905,7 +905,16 @@ fn preview_address(text: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::id::{DeviceId, ProfileId, ProjectId};
+    use meh_client::sidebar;
+    use meh_link::{api::Index, shared::Project};
+    use meh_proto::{
+        event::{
+            Archived, Awaited, BackgroundTask, Checks, Event, EventKind, ModelChoice, PrState,
+            PullRequest, Wait,
+        },
+        id::{DeviceId, ProfileId, ProjectId, QuestionId, WaitId},
+    };
+    use meh_testing::Pretend as _;
 
     #[test]
     fn only_subthreads_that_run_or_are_about_to_count_against_the_most() {
@@ -976,5 +985,128 @@ mod tests {
         assert_eq!(waits(json!({"for": "time", "deadline": 5}))["minutes"], 5.0);
         let wrong = with_minutes(json!({"deadline": "soon"})).unwrap_err();
         assert_eq!(wrong.exit, Exit::Usage);
+    }
+
+    fn idle() -> Summary {
+        let created = Event {
+            seq: 1,
+            at_ms: 0,
+            kind: EventKind::Created {
+                title: "t".into(),
+                profile: ProfileId::made_at(1),
+                choice: ModelChoice {
+                    model: "m".into(),
+                    effort: None,
+                },
+                parent: None,
+            },
+        };
+        Summary::start(&created).unwrap()
+    }
+
+    fn waits(it: &mut Summary) {
+        it.waits = vec![Wait {
+            id: WaitId::made_at(1),
+            what: Awaited::Checks,
+            text: "checks".into(),
+            until_ms: 1,
+        }];
+    }
+
+    fn merged(it: &mut Summary) {
+        it.pr = Some(PullRequest {
+            number: 482,
+            url: String::new(),
+            state: PrState::Merged,
+            checks: Checks::Passing,
+            changes_requested: false,
+        });
+    }
+
+    fn runs_behind(it: &mut Summary) {
+        it.background = vec![BackgroundTask {
+            id: "b".into(),
+            subject: "Run the tests".into(),
+            since_ms: None,
+        }];
+    }
+
+    fn in_the_app(summary: &Summary) -> String {
+        let (thread, project) = (ThreadId::made_at(1), ProjectId::made_at(1));
+        let mut index = Index::default();
+        index.state.projects.insert(project, Project::default());
+        let listed = Listed {
+            worker: DeviceId::made_at(1),
+            project,
+            summary: summary.clone(),
+        };
+        index.threads.insert(thread, listed);
+        let sections = sidebar::sections(&index, &sidebar::Showing::default());
+        let row = &sections[0].rows[0];
+        format!("{:?} \"{}\"", row.state, row.says)
+    }
+
+    #[test]
+    fn the_app_and_the_tools_say_the_same_of_a_thread() {
+        let says = |changes: &[fn(&mut Summary)]| {
+            let mut summary = idle();
+            changes.iter().for_each(|change| change(&mut summary));
+            format!("{} / {}", in_the_app(&summary), state(&summary))
+        };
+        let unread = |it: &mut Summary| it.unread = Some(1);
+        let failed = |it: &mut Summary| it.pretend("failed", true);
+        let due = |it: &mut Summary| it.pretend("due", true);
+        let paused = |it: &mut Summary| it.pretend("paused_until_ms", 1);
+        let asks = |it: &mut Summary| it.question = Some(QuestionId::made_at(1));
+        let signed_out = |it: &mut Summary| it.sign_in = Some("Sign in".into());
+        let quiet = "Quiet \"\" / finished";
+        assert_eq!(says(&[]), quiet);
+        let new = "Unread \"unread\" / finished";
+        assert_eq!(says(&[unread]), new);
+        assert_eq!(says(&[merged]), "Quiet \"merged\" / merged");
+        assert_eq!(says(&[failed]), "Quiet \"failed\" / failed");
+        let runs = "Working \"running\" / running";
+        assert_eq!(says(&[|it| it.pretend("running", true), merged]), runs);
+        assert_eq!(
+            says(&[runs_behind]),
+            "Working \"running in the background\" / running something in the background"
+        );
+
+        let starts = "Working \"about to start\" / about to start";
+        let befores: [fn(&mut Summary); 4] = [unread, failed, merged, waits];
+        for before in befores {
+            assert_eq!(says(&[before, due]), starts);
+        }
+        let updates = |it: &mut Summary| it.pretend("held", HeldBy::Update);
+        let in_line = |it: &mut Summary| it.pretend("held", HeldBy::Limit);
+        let held = "Later \"waiting for an update\" / waiting for its device to update";
+        assert_eq!(says(&[due, updates]), held);
+        assert_eq!(says(&[failed, due, updates]), held);
+        let held = "Later \"in line\" / waiting for another thread to finish";
+        assert_eq!(says(&[due, in_line]), held);
+        let later = "Later \"waiting\" / waiting for something, and then it carries on";
+        assert_eq!(says(&[waits]), later);
+        assert_eq!(says(&[waits, merged]), later);
+        assert_eq!(says(&[waits, merged, unread]), later, "more comes");
+        assert_eq!(says(&[waits, failed]), "Quiet \"failed\" / failed");
+        let stays = "Later \"paused\" / out of usage, until someone sends a message";
+        assert_eq!(says(&[paused, waits, due]), stays);
+
+        let asked = "NeedsYou \"needs you\" / waiting for the person";
+        assert_eq!(says(&[asks]), asked);
+        assert_eq!(says(&[asks, due]), asked);
+        let out = "NeedsYou \"needs you\" / held until the person signs in again";
+        assert_eq!(says(&[signed_out]), out);
+        assert_eq!(says(&[signed_out, asks]), out, "it can't hear an answer");
+    }
+
+    #[test]
+    fn an_archived_thread_is_that_and_nothing_else() {
+        let mut summary = idle();
+        summary.archived = Some(Archived::Merged);
+        summary.pretend("due", true);
+        assert_eq!(state(&summary), "archived");
+        merged(&mut summary);
+        assert_eq!(state(&summary), "merged and archived");
     }
 }

@@ -1,13 +1,8 @@
 use crate::problem::Problem;
 use meh_link::api::Listed;
-use meh_proto::{
-    event::Wait,
-    id::ThreadId,
-    thread::{Mark, Summary},
-};
-use serde::Serialize;
-use serde_json::{Value, json};
+use meh_proto::{id::ThreadId, thread::Summary};
 
+const LIST: &str = "thread_list";
 const SHORT: usize = 10;
 const MOST_LISTED: usize = 10;
 
@@ -35,39 +30,6 @@ impl Named {
 
     fn is_archived(&self) -> bool {
         self.listed.summary.archived.is_some()
-    }
-
-    pub fn as_json(&self, all: &[Self]) -> Value {
-        #[derive(Serialize)]
-        struct Shown<'a> {
-            thread: ThreadId,
-            name: String,
-            title: &'a str,
-            project: &'a str,
-            device: &'a str,
-            state: Mark,
-            unread: bool,
-            parent: Option<ThreadId>,
-            pull_request: Option<u64>,
-            waits: &'a [Wait],
-            last_active_ms: u64,
-            archived: bool,
-        }
-        let summary = self.summary();
-        json!(Shown {
-            thread: self.id,
-            name: name(all, self),
-            title: &summary.title,
-            project: &self.project,
-            device: &self.computer,
-            state: summary.mark(),
-            unread: summary.is_unread(),
-            parent: summary.parent,
-            pull_request: self.pr(),
-            waits: &summary.waits,
-            last_active_ms: summary.last_active_ms,
-            archived: self.is_archived(),
-        })
     }
 }
 
@@ -114,7 +76,7 @@ fn matches<'a>(all: &'a [Named], wanted: &str) -> Vec<&'a Named> {
     pick(&|thread| !start.is_empty() && thread.id.to_string().starts_with(&start))
 }
 
-pub fn find<'a>(all: &'a [Named], wanted: &str, list: &str) -> Result<&'a Named, Problem> {
+pub fn find<'a>(all: &'a [Named], wanted: &str) -> Result<&'a Named, Problem> {
     let wanted = wanted.trim();
     let mut found = matches(all, wanted);
     if found.iter().any(|thread| !thread.is_archived()) {
@@ -122,7 +84,7 @@ pub fn find<'a>(all: &'a [Named], wanted: &str, list: &str) -> Result<&'a Named,
     }
     match found.as_slice() {
         [one] => Ok(one),
-        [] => Err(nothing(all, wanted, list)),
+        [] => Err(nothing(all, wanted)),
         many => Err(several(all, wanted, many)),
     }
 }
@@ -142,7 +104,7 @@ fn several(all: &[Named], wanted: &str, many: &[&Named]) -> Problem {
         .hint("the start of the ID of the one you mean")
 }
 
-fn nothing(all: &[Named], wanted: &str, list: &str) -> Problem {
+fn nothing(all: &[Named], wanted: &str) -> Problem {
     let close = |thread: &&Named| {
         let branch = thread.branch.as_deref().unwrap_or_default();
         let wanted = without_prefix(wanted).to_lowercase();
@@ -153,9 +115,9 @@ fn nothing(all: &[Named], wanted: &str, list: &str) -> Problem {
     let close: Vec<_> = close.map(|thread| name(all, thread)).collect();
     let problem = Problem::from(format!("there's no thread called {wanted}"));
     if close.is_empty() {
-        problem.hint(list)
+        problem.hint(LIST)
     } else {
-        problem.hint(format!("{}, or {list}", close.join(", ")))
+        problem.hint(format!("{}, or {LIST}", close.join(", ")))
     }
 }
 
@@ -163,7 +125,6 @@ fn nothing(all: &[Named], wanted: &str, list: &str) -> Problem {
 pub mod tests {
     use super::*;
 
-    const LIST: &str = "meh thread list";
     use crate::problem::Exit;
     use meh_proto::{
         event::{Archived, Checks, Event, EventKind, ModelChoice, PrState, PullRequest},
@@ -227,11 +188,7 @@ pub mod tests {
             (&id(1)[..12], 1),
             (&id(2)[..10].to_lowercase(), 2),
         ] {
-            assert_eq!(
-                find(&all, wanted, LIST).unwrap().id,
-                all[index].id,
-                "{wanted}"
-            );
+            assert_eq!(find(&all, wanted).unwrap().id, all[index].id, "{wanted}");
         }
         assert_eq!(name(&all, &all[0]), "fix-login");
         assert_eq!(name(&all, &all[2]), id(2)[..10]);
@@ -243,15 +200,15 @@ pub mod tests {
             thread(1_000_000, Some("fix-login"), "On atlas"),
             thread(2_000_000, Some("fix-login"), "On gpu-01"),
         ];
-        let problem = find(&all, "fix-login", LIST).unwrap_err();
+        let problem = find(&all, "fix-login").unwrap_err();
         assert_eq!(problem.exit, Exit::Usage);
         assert_eq!(problem.text, "fix-login could be 2 threads");
         assert!(problem.details[0].contains("On atlas"), "{problem}");
         let shown = name(&all, &all[1]);
-        assert_eq!(find(&all, &shown, LIST).unwrap().id, all[1].id);
+        assert_eq!(find(&all, &shown).unwrap().id, all[1].id);
 
         all[0].listed.summary.archived = Some(Archived::Merged);
-        assert_eq!(find(&all, "fix-login", LIST).unwrap().id, all[1].id);
+        assert_eq!(find(&all, "fix-login").unwrap().id, all[1].id);
         assert_eq!(name(&all, &all[1]), "fix-login");
     }
 
@@ -261,16 +218,16 @@ pub mod tests {
             thread(1_000_000, Some("fix-login-race"), "One"),
             thread(2_000_000, Some("docs"), "Two"),
         ];
-        let problem = find(&all, "fix-login", LIST).unwrap_err();
+        let problem = find(&all, "fix-login").unwrap_err();
         assert_eq!(problem.exit, Exit::Failed);
         assert_eq!(problem.text, "there's no thread called fix-login");
         assert_eq!(
             problem.hint.as_deref(),
-            Some("fix-login-race, or meh thread list")
+            Some("fix-login-race, or thread_list")
         );
         for wanted in ["", "#9", "zz"] {
-            let problem = find(&all, wanted, LIST).unwrap_err();
-            assert_eq!(problem.hint.as_deref(), Some("meh thread list"), "{wanted}");
+            let problem = find(&all, wanted).unwrap_err();
+            assert_eq!(problem.hint.as_deref(), Some("thread_list"), "{wanted}");
         }
     }
 }

@@ -1,90 +1,58 @@
 ---
 title: The meh command
-description: See what needs you, run threads and look after your devices from a terminal, and use it in scripts.
+description: Set a device up, and find out what's wrong when your apps can't say.
 ---
 
 import Plate from "../../../drawings/Plate.astro";
 
 <Plate name="bell" alt="A desk bell. The knob on top has a face, and has just been hit." />
 
-`meh` says where things stand: what needs you, what you haven't read, what's running and what's waiting. It comes with
-[mehd](/docs/mehd/), so it's on every device that runs it. It's a client, like the app, and it's for
-people and their scripts. Agents have [tools](/docs/agent-tools/) instead. A device that [only runs
-threads](#on-a-device-that-only-runs-threads) needs one more step.
+You use meh in [the app](/docs/desktop/). `meh` is for what comes before that, setting a device up, and for when
+something is wrong and your apps don't work. It comes with [mehd](/docs/mehd/), so it's on every device that runs it.
+Agents have [tools](/docs/agent-tools/) instead, and to start threads from a script there's [the API](/docs/api/).
+
+Alone, it says how this device is doing, and what's wrong with any of them:
 
 ```
 $ meh
-meh 0.4.2 on linux-01, your gateway. 3 devices, 2 online.
-
-Needs you
-  ● bump-sqlx  api-server  asked 6m ago
-    meh thread answer bump-sqlx 1
-
-Unread
-  dark-mode  web-app  finished 20m ago
-
-Running
-  fix-token-refresh  api-server  linux-01  4m  12 steps
-  settings-tabs      web-app     linux-02  1m
-
-Waiting
-  rate-limiter  api-server  checks on #482, until 18:00
+mehd 0.4.2 is running on linux-01, your gateway.
+Listening on 192.168.1.24:7433, 100.101.2.3:7433.
+2 threads running here.
 
 win-01 has been offline since 11:40.  meh doctor win-01
 ```
 
-## Using meh
+If mehd doesn't run, it says so, and why if it knows:
+
+```
+$ meh
+meh 0.4.2 on linux-01, your gateway.
+error: mehd isn't running on this device
+  Last time: another program already uses port 7433
+  Until it runs, your apps and other devices can't connect.
+  Try: meh start, or meh doctor to find out why
+```
+
+## When something is wrong
 
 | | |
 | --- | --- |
-| `meh thread` | List open threads, the ones that need you first |
-| `meh thread start "Fix the race"` | Start one, in the project of the folder you're in |
-| `meh thread follow fix-the-race` | Watch what it does. `--until-done` stops when it's finished or needs you |
-| `meh thread read fix-the-race` | Its state, latest messages and changed files. In a terminal, that marks it as read |
-| `meh thread send fix-the-race "…"` | Send it a message |
-| `meh thread answer fix-the-race 1` | Answer with a choice's number or your own words. Without either, see the question |
-| `meh thread stop fix-the-race` | Interrupt it, or stop what it left in the background |
-| `meh thread archive fix-the-race` | Archive it |
-| `meh project` | Your projects, and where they are |
-| `meh profile` | Your [profiles](/docs/profiles/), and where they're signed in |
-| `meh connector` | Your connectors. You add those in the app, because they decide what leaves your devices |
-
-`meh thread start` takes `--project`, `--profile`, `--model`, `--effort`, `--title` and `--on`: a
-device, a tag such as `gpu`, or `anywhere`. Without `--on`, it's this device if it can, and otherwise anywhere. For a long prompt, use `-` and standard input.
-
-### Names
-
-A thread goes by its branch, with or without `meh/` in front: `fix-the-race`. Its pull request's number,
-`482`, and the start of its ID work too. If a name could mean several, meh lists them.
-
-## Running a device
-
-| | |
-| --- | --- |
-| `meh status` | How mehd is doing on this device |
+| `meh status` | The same as `meh` alone. On a device that isn't set up, it fails |
 | `meh doctor [device]` | Check that everything works. `--report` makes a report to share, without secrets |
 | `meh logs` | mehd's log. `-f` keeps following it, `-n 200` shows more |
-| `meh update [device]` | Start a newer version now, instead of once nothing is running. `--all` is every device, `--check` just looks. `--from mehd` gives it [one you built](/docs/updates/#by-hand) |
 | `meh start` | Start mehd |
 | `meh stop` | Stop mehd until you start it |
 | `meh restart` | Stop it and start it again |
-| `meh audit` | What each device did, newest last |
+| `meh update [device]` | Start a newer version now, instead of once nothing is running. `--all` is every device, `--check` just looks. `--from mehd` gives it [one you built](/docs/updates/#by-hand) |
 | `meh device` | List your devices, and [how busy](/docs/worker/#how-busy-it-is) each is. `--tag gpu` only has some |
-| `meh device rename gpu-01 trainer` | Rename one |
-| `meh device tag gpu-01 big` | Add a [tag](/docs/placement/). `--remove` takes it off |
-| `meh device suspend gpu-01` | [Cut one off](/docs/pairing/#suspending-a-device) until `meh device resume gpu-01`. Also an app, phone or script. Only on the gateway |
-| `meh device remove gpu-01` | Cut one off for good. Its threads stay on it. Also an app, phone or script. Only on the gateway |
+| `meh device suspend gpu-01` | [Cut one off](/docs/pairing/#suspending-a-device) until `meh device resume gpu-01`. Also an app, phone or script |
+| `meh device remove gpu-01` | Cut one off for good. Its threads stay on it. Also an app, phone or script |
+| `meh audit` | What each device did, newest last |
 
-### On a device that only runs threads
+Commands about your other devices work on the gateway, and wherever you have the app. A device that only runs threads
+can say how it's doing itself, check itself and update itself. For the rest, it sends you to the gateway.
 
-`meh` works right away on the gateway, and wherever you have the app. On any other worker it only says how that device is
-doing, checks it and updates it. To see and start threads there too, let `meh` in as a client:
-
-1. On the gateway, run `meh setup code`.
-2. On the worker, run `meh setup join <link> --script <name>` with the link it shows.
-
-From then on, agents on that device can [do whatever you can](/docs/security/#if-an-agent-is-tricked), because the key is
-in their reach. So do it only where you need it.
+`meh help` says more about any command, such as `meh help setup join`.
 
 ## Setting up
 
@@ -92,7 +60,7 @@ in their reach. So do it only where you need it.
 | --- | --- |
 | `meh setup gateway` | Make this device the [gateway](/docs/gateway/). `--listen 10.8.0.2` is for another address than the usual ones |
 | `meh setup join <link>` | Join a gateway, as a [worker](/docs/worker/). Its address works too, and then this shows a code to enter in the app |
-| `meh setup join <link> --script <name>` | Let a script in as a client of its own, or `meh` itself on a worker |
+| `meh setup join <link> --script <name>` | Let [a script](#a-script-as-a-device-of-its-own) in as a client of its own |
 | `meh setup code` | A link for one more client or device. Only on the gateway |
 | `meh setup reset` | Leave the gateway. On the gateway itself, stop being one: its settings stay until this device joins another |
 | `meh setup uninstall` | Remove meh from this device. Your threads stay unless you say otherwise. [Take it off your list](/docs/pairing/#removing-a-device) too |
@@ -101,22 +69,9 @@ in their reach. So do it only where you need it.
 belongs to a gateway that doesn't answer any more, they ask whether to leave it. `--leave` says yes. With
 `meh setup join`, `--leave` also leaves one that still answers. Otherwise, run `meh setup reset` first.
 
-## Completions
-
-`meh completions` prints what your shell needs to complete commands, and the names of your threads,
-projects and devices:
-
-| Shell | Where | What |
-| --- | --- | --- |
-| zsh | `~/.zshrc` | `source <(meh completions zsh)` |
-| bash | `~/.bashrc` | `source <(meh completions bash)` |
-| fish | `~/.config/fish/config.fish` | `meh completions fish \| source` |
-
-`meh help` says more about any command, such as `meh help thread start`.
-
 ## In a script
 
-- `--json` gives you JSON, and errors as JSON on stderr, as below. `meh thread follow` and `meh logs` print one object per line.
+- `--json` gives you JSON, and errors as JSON on stderr, as below. `meh logs` prints one object per line.
 - Without `--json`, columns are split by tabs when they don't go to a terminal.
 - Nothing asks a question without a terminal. What can't be undone needs `--yes` there.
 
@@ -127,8 +82,7 @@ projects and devices:
 | 2 | Typed wrong, or a `--yes` is missing |
 | 3 | Refused |
 | 4 | A device or the gateway can't be reached |
-| 5 | Out of time |
-| 6 | With `--until-done`: it needs you, or stopped before it was finished |
+| 5 | It took too long to answer |
 | 7 | `mehd` couldn't be started |
 | 8 | This device isn't set up |
 
@@ -150,21 +104,23 @@ An error's `text` is for people and can change. What went wrong is in `exit`, an
 | `has_another_gateway` | This device belongs to `gateway`. `answers` says if that gateway still does |
 | `didnt_start` | `mehd` didn't start. `why` says more, if it's known |
 
+Such as to hear when something is wrong with this device, or with any of them:
+
 ```sh
-thread=$(meh thread start "Update the changelog" --json | jq -r .thread)
-meh thread follow "$thread" --until-done --deadline 30m || meh thread read "$thread"
+meh doctor --json | jq -r '.[] | select(.ok | not) | .text'
+meh --json | jq -r '.problems[], (.others // [])[].problem'
 ```
 
 ### A script as a device of its own
 
-On a device that runs mehd, `meh` uses that device's key. Anywhere else, or to tell a script
-apart, let it join by itself. Run `meh setup code` on the gateway, then:
+To start and follow threads, a script uses [the API](/docs/api/), with a key of its own. Run `meh setup code` on the
+gateway, then where the script runs:
 
 ```sh
 export MEH_APP_HOME=~/.config/deploy-bot
 meh setup join 'https://atlas:7433/#K7Q4M2' --script deploy-bot
-meh thread
 ```
 
-Its key stays in that folder. It's listed with your clients, it can do nearly all that the app can, and you
-[remove it](/docs/pairing/) like any other. [The API](/docs/api/) has the rest.
+Its key stays in that folder, and [the API's page](/docs/api/#from-a-script) says what else is there. It's listed with
+your clients, it can do nearly all that the app can, and you [remove it](/docs/pairing/) like any other. Agents on that
+device can [then do all that too](/docs/security/#if-an-agent-is-tricked), because the key is in their reach.

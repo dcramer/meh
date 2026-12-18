@@ -13,6 +13,7 @@ use std::{
     os::unix::{fs::PermissionsExt, net::UnixStream as BlockingStream},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::Duration,
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -22,6 +23,7 @@ use tokio::{
 pub const SOCKET: &str = "MEH_SOCKET";
 pub const KEY: &str = "MEH_KEY";
 const LARGEST: u64 = 64 * 1024 * 1024;
+const PATIENCE: Duration = Duration::from_secs(20);
 
 #[derive(Serialize, Deserialize)]
 struct Ask {
@@ -107,7 +109,7 @@ impl Door {
                         let (door, host, owner) = (self.clone(), host.clone(), owner.clone());
                         tokio::spawn(async move { door.serve(stream, host, owner).await });
                     }
-                    Err(_) => tokio::time::sleep(std::time::Duration::from_millis(200)).await,
+                    Err(_) => tokio::time::sleep(Duration::from_millis(200)).await,
                 }
             }
         });
@@ -181,7 +183,11 @@ pub fn ask(
     method: &str,
     params: Value,
 ) -> problem::Result<Value> {
-    ask_over(connect(socket)?, key, method, params)
+    let a_tool_may_take_long = key.is_some();
+    let patience = (!a_tool_may_take_long).then_some(PATIENCE);
+    let stream = connect(socket)?;
+    stream.set_read_timeout(patience)?;
+    ask_over(stream, key, method, params)
 }
 
 pub fn connect(socket: &Path) -> problem::Result<BlockingStream> {
@@ -201,7 +207,12 @@ pub fn ask_over(
     };
     let mut line = json!(ask).to_string();
     line.push('\n');
-    let lost = |error| Problem::unreachable(format!("lost the connection to mehd: {error}"));
+    let lost = |error: io::Error| match error.kind() {
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => {
+            Problem::timed_out("mehd runs, but it doesn't answer").hint("meh restart")
+        }
+        _ => Problem::unreachable(format!("lost the connection to mehd: {error}")),
+    };
     stream.write_all(line.as_bytes()).map_err(lost)?;
     let mut reply = String::new();
     io::BufReader::new(stream)
@@ -274,5 +285,15 @@ mod tests {
             .await;
         assert!(second.is_err(), "two can't run at once");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_mehd_that_hangs_isnt_waited_for() {
+        let (asks, _never_answers) = BlockingStream::pair().unwrap();
+        asks.set_read_timeout(Some(Duration::from_millis(1)))
+            .unwrap();
+        let problem = ask_over(asks, None, "status", Value::Null).unwrap_err();
+        assert_eq!(problem.exit, problem::Exit::TimedOut);
+        assert_eq!(problem.hint.as_deref(), Some("meh restart"));
     }
 }
