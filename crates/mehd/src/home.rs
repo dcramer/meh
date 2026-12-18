@@ -79,6 +79,10 @@ impl Home {
             }
         }
     }
+    pub fn is_claimed(&self) -> bool {
+        let lock = File::open(self.0.join("mehd.lock"));
+        lock.is_ok_and(|lock| matches!(lock.try_lock(), Err(TryLockError::WouldBlock)))
+    }
     pub fn spare(&self) -> Spare {
         Spare::beside(&self.0.join("threads.db"))
     }

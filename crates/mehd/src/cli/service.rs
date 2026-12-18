@@ -81,7 +81,9 @@ pub async fn wait_for(home: &Home) -> Result<Value> {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    let runs = || "one runs here already, but it doesn't answer".to_owned();
     let why = home.last_failure();
+    let why = why.or_else(|| home.is_claimed().then(runs));
     let why = why.map(|why| why.trim_end_matches('.').to_owned());
     let text = why.as_ref().map_or_else(
         || "mehd didn't start".to_owned(),
@@ -137,6 +139,21 @@ mod tests {
         fn tool_done(&self, _: ThreadId) -> Work<()> {
             Box::pin(async {})
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_that_runs_already_and_doesnt_answer_is_why_another_cant_start() {
+        let home = Home(std::env::temp_dir().join(format!("meh-cli-{:x}", rand::random::<u64>())));
+        let claimed = home.claim().await.unwrap();
+        let problem = wait_for(&home).await.unwrap_err();
+        assert_eq!(
+            problem.text,
+            "mehd didn't start: one runs here already, but it doesn't answer"
+        );
+        drop(claimed);
+        let problem = wait_for(&home).await.unwrap_err();
+        assert_eq!(problem.text, "mehd didn't start");
+        std::fs::remove_dir_all(home.0).unwrap();
     }
 
     #[tokio::test]

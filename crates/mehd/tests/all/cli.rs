@@ -8,7 +8,7 @@ use meh_link::{
     shared::Op,
 };
 use serde_json::{Value, json};
-use std::{os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
+use std::{os::unix::fs::PermissionsExt, path::PathBuf};
 
 #[test]
 fn meh_alone_never_starts_or_makes_anything() {
@@ -527,7 +527,7 @@ async fn a_mehd_you_built_takes_the_next_one_from_a_file() {
     let mehd = place.folder.join("bin/mehd");
     let built = place.folder.join("built");
     std::fs::remove_file(&mehd).unwrap();
-    let stripped = Command::new("strip")
+    let stripped = std::process::Command::new("strip")
         .arg("-o")
         .args([&mehd, &PathBuf::from(env!("CARGO_BIN_EXE_mehd"))])
         .status();

@@ -1,10 +1,6 @@
 use crate::place::{Place, Said, until_heard};
 use serde_json::{Value, json};
-use std::{
-    os::unix::fs::PermissionsExt,
-    process::{Command, Stdio},
-    time::Duration,
-};
+use std::{os::unix::fs::PermissionsExt, process::Command};
 
 fn found_by_the_last_agent(place: &Place, program: &str) -> bool {
     let heard = std::fs::read_to_string(place.folder.join("home/heard")).unwrap();
@@ -145,7 +141,7 @@ async fn a_shell_is_stopped_although_nobody_waits_for_its_answer_anymore() {
     let hangs = "echo $$ > ~/left\nsleep 600\n";
     std::fs::write(place.folder.join("home/.profile"), hangs).unwrap();
     let mut asking = place.command("mehd path", &[]);
-    let mut asking = asking.stdout(Stdio::piped()).spawn().unwrap();
+    let mut asking = asking.stdout(std::process::Stdio::piped()).spawn().unwrap();
     drop(asking.stdout.take());
     asking.wait().unwrap();
     let left = std::fs::read_to_string(place.folder.join("home/left")).unwrap();
@@ -200,7 +196,7 @@ fn a_service_in_wsl_has_the_windows_folders_of_a_new_session() {
         let started = std::time::Instant::now();
         let answer = place.run_with("mehd path", &wsl).json();
         assert_eq!(answer["problem"], Value::Null);
-        assert!(started.elapsed() < Duration::from_secs(8));
+        assert!(started.elapsed() < std::time::Duration::from_secs(8));
         answer["path"].as_str().unwrap().to_owned()
     };
     program("systemctl", &format!("echo 'PATH={services}'"));
