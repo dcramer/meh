@@ -176,7 +176,8 @@ fi
 
 if [ "$command" = run ]; then
   MEH_VERSION=$number scripts/mehd.sh $release target/carried
-  export MEH_CARRIES="$PWD/target/carried" MEH_CARRIES_VERSION="$number"
+  MEH_CARRIES=$(cd target/carried && pwd -P)
+  export MEH_CARRIES MEH_CARRIES_VERSION="$number"
 fi
 
 [ "$command" != run ] || [ -n "$release" ] || node scripts/traces.mjs --receive

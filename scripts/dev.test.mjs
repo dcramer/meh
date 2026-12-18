@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
@@ -98,6 +98,29 @@ test("a build takes the DSN and the GitHub app from this clone's git settings, u
     assert.equal(builtWith(kept), "https://kept@example.com/1, kept it's $HOME");
     assert.equal(builtWith(kept, { MEH_SENTRY_DSN: '' }), ", kept it's $HOME");
     assert.equal(builtWith(kept, { MEH_GITHUB_APP: 'own app' }), 'https://kept@example.com/1, own app');
+  } finally {
+    await rm(folder, { recursive: true });
+  }
+});
+
+test("the app that opens gets the real folder of what it carries, since Windows can't follow mbx's link to it", async () => {
+  const folder = await realpath(await mkdtemp(join(tmpdir(), 'meh dev-')));
+  try {
+    for (const at of ['programs', 'scripts', 'cache']) await mkdir(join(folder, at));
+    await symlink(join(folder, 'cache'), join(folder, 'target'));
+    await copyFile(DEV, join(folder, 'dev'));
+    await copyFile(resolve(import.meta.dirname, 'built-in.sh'), join(folder, 'scripts/built-in.sh'));
+    for (const [path, does] of Object.entries({
+      'scripts/version.sh': 'echo 0.1.0-dev.1',
+      'scripts/mehd.sh': 'mkdir -p target/carried',
+      'scripts/windows.sh': 'echo "$MEH_CARRIES, $MEH_CARRIES_VERSION"',
+      'programs/mbx': 'exit 127',
+      'programs/node': 'exit 0',
+      'programs/uname': 'echo Linux',
+    })) await writeFile(join(folder, path), `#!/bin/sh\n${does}\n`, { mode: 0o755 });
+    const env = { PATH: `${join(folder, 'programs')}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: '/dev/null' };
+    const said = execFileSync('sh', [join(folder, 'dev'), 'run', 'windows'], { env, encoding: 'utf8' });
+    assert.equal(said.trim(), `${join(folder, 'cache/carried')}, 0.1.0-dev.1`);
   } finally {
     await rm(folder, { recursive: true });
   }
