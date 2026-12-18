@@ -38,6 +38,7 @@ done
 const NO_SERVICE_MANAGER: &str = "#!/bin/sh\nexit 1\n";
 const CLAUDE_VERSION: &str = "#!/bin/sh\necho '2.1.0 (Claude Code)'\n";
 
+#[derive(Debug)]
 struct Said {
     code: i32,
     out: String,
@@ -174,18 +175,16 @@ impl Place {
         said
     }
 
-    async fn until(&self, line: &str, is_there: impl Fn(&Said) -> bool) -> Said {
-        let mut last = String::new();
-        for _ in 0..300 {
-            let said = self.run(line);
-            if is_there(&said) {
-                return said;
-            }
-            last = said.out + &said.problem;
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        let log = std::fs::read_to_string(self.folder.join("mehd.log")).unwrap_or_default();
-        panic!("{line} never got there: {last}\n{log}");
+    #[track_caller]
+    fn until(&self, line: &str, is_there: impl Fn(&Said) -> bool) -> impl Future<Output = Said> {
+        meh_testing::until(async || self.run(line), is_there)
+    }
+
+    #[track_caller]
+    fn until_in_a_turn(&self, thread: &str) -> impl Future<Output = Said> {
+        let its = format!("{thread}\tapi\trunning\t");
+        let is_in_a_turn = move |said: &Said| said.out.lines().any(|line| line.starts_with(&its));
+        self.until("meh thread", is_in_a_turn)
     }
 
     fn type_in_a_terminal(&self, line: &str, answer: &str) -> String {
@@ -509,13 +508,8 @@ async fn joining_again_brings_a_device_back_unless_it_was_removed() {
         said.out
     };
     let is_linked = async || {
-        for _ in 0..300 {
-            if place.run_with("meh status", &on_worker).code == 0 {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        panic!("it never linked");
+        let asks = async || place.run_with("meh status", &on_worker);
+        meh_testing::until(asks, |said| said.code == 0).await;
     };
     let pid = || std::fs::read_to_string(home.join("run/mehd.pid")).unwrap();
 
@@ -707,8 +701,7 @@ async fn agents_reach_meh_through_mcp_and_people_through_the_command() {
         started.starts_with("Started \"Race\" on atlas as race."),
         "{started}"
     );
-    let is_running = |said: &Said| said.out.contains("\nRunning\n  race");
-    place.until("meh", is_running).await;
+    place.until_in_a_turn("race").await;
     let own = place.key_of_the_last_thread();
 
     let typed_in_its_shell = {
@@ -775,8 +768,7 @@ async fn agents_reach_meh_through_mcp_and_people_through_the_command() {
 async fn a_new_task_gets_its_own_thread_when_the_person_says_so() {
     let place = Place::with_a_gateway().await.with_a_project().await;
     place.done("meh thread start 'Fix the race' --title Race");
-    let is_running = |said: &Said| said.out.contains("\nRunning\n  race");
-    place.until("meh", is_running).await;
+    place.until_in_a_turn("race").await;
     let own = place.key_of_the_last_thread();
 
     let step = |status: &str| json!([{"content": "Fix the footer", "status": status}]);
@@ -811,8 +803,7 @@ async fn a_new_task_gets_its_own_thread_when_the_person_says_so() {
 async fn an_agent_suggests_a_few_things_and_may_take_them_back() {
     let place = Place::with_a_gateway().await.with_a_project().await;
     place.done("meh thread start 'Fix the race' --title Race");
-    let is_running = |said: &Said| said.out.contains("\nRunning\n  race");
-    place.until("meh", is_running).await;
+    place.until_in_a_turn("race").await;
     let own = place.key_of_the_last_thread();
     let suggest = |title: &str| {
         let what = json!({"title": title, "why": "It's broken.", "prompt": "Fix it"});
@@ -832,8 +823,7 @@ async fn an_agent_suggests_a_few_things_and_may_take_them_back() {
 async fn only_a_person_at_a_terminal_is_asked() {
     let place = Place::with_a_gateway().await.with_a_project().await;
     place.done("meh thread start 'Fix the race' --title Race");
-    let is_running = |said: &Said| said.out.contains("\nRunning\n  race");
-    place.until("meh", is_running).await;
+    place.until_in_a_turn("race").await;
     let is_open = || {
         !place
             .done("meh thread --json")
@@ -979,17 +969,15 @@ async fn git_finds_what_a_new_worktree_needs() {
 }
 
 #[cfg(target_os = "linux")]
-fn is_gone_soon(pid: &str) -> bool {
+async fn until_gone(pid: &str) {
     let process = std::path::Path::new("/proc").join(pid.trim());
-    (0..50).any(|_| {
-        std::thread::sleep(Duration::from_millis(20));
-        !process.exists()
-    })
+    let is_there = async || process.exists();
+    meh_testing::until(is_there, |is_there| !is_there).await;
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn a_program_that_hides_from_others_is_stopped_with_its_shell() {
+#[tokio::test]
+async fn a_program_that_hides_from_others_is_stopped_with_its_shell() {
     let place = Place::new();
     let path = std::env::var_os("PATH").unwrap_or_default();
     let has_an_agent = std::env::split_paths(&path).any(|it| it.join("ssh-agent").is_file());
@@ -1001,12 +989,12 @@ fn a_program_that_hides_from_others_is_stopped_with_its_shell() {
     std::fs::write(place.folder.join("home/.profile"), hides).unwrap();
     assert_eq!(place.done("mehd path").json()["problem"], Value::Null);
     let left = std::fs::read_to_string(place.folder.join("home/left")).unwrap();
-    assert!(is_gone_soon(&left));
+    until_gone(&left).await;
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn a_shell_is_stopped_although_nobody_waits_for_its_answer_anymore() {
+#[tokio::test]
+async fn a_shell_is_stopped_although_nobody_waits_for_its_answer_anymore() {
     let place = Place::new();
     let hangs = "echo $$ > ~/left\nsleep 600\n";
     std::fs::write(place.folder.join("home/.profile"), hangs).unwrap();
@@ -1015,7 +1003,7 @@ fn a_shell_is_stopped_although_nobody_waits_for_its_answer_anymore() {
     drop(asking.stdout.take());
     asking.wait().unwrap();
     let left = std::fs::read_to_string(place.folder.join("home/left")).unwrap();
-    assert!(is_gone_soon(&left));
+    until_gone(&left).await;
 }
 
 #[cfg(target_os = "linux")]
@@ -1142,14 +1130,8 @@ fn times_heard(place: &Place, text: &str) -> usize {
 }
 
 async fn until_heard(place: &Place, text: &str, times: usize) {
-    for _ in 0..300 {
-        if times_heard(place, text) >= times {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    let heard = std::fs::read_to_string(place.folder.join("home/heard")).unwrap_or_default();
-    panic!("{text} wasn't heard {times} times: {heard}");
+    let heard = async || times_heard(place, text);
+    meh_testing::until(heard, |heard| *heard >= times).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1182,8 +1164,7 @@ async fn a_turn_carries_on_after_mehd_was_killed_and_what_it_left_is_gone() {
     assert!(status.is_some(), "what the last mehd left still runs");
     let read = place.done("meh thread read login").out;
     assert!(!read.contains("Failed"), "{read}");
-    let is_running = |said: &Said| said.out.contains("\nRunning\n  login");
-    place.until("meh", is_running).await;
+    place.until_in_a_turn("login").await;
 }
 
 #[cfg(target_os = "linux")]

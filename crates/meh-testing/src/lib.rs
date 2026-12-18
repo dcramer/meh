@@ -1,8 +1,8 @@
 use std::{fmt::Debug, panic::Location, time::Duration};
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout};
 
 const IS_STUCK: Duration = Duration::from_secs(60);
-const BETWEEN_LOOKS: Duration = Duration::from_millis(10);
+const LEAST_BETWEEN_LOOKS: Duration = Duration::from_millis(10);
 
 #[track_caller]
 pub fn soon<T>(what: impl Future<Output = T>) -> impl Future<Output = T> {
@@ -23,12 +23,14 @@ pub fn until<T: Debug>(
         let mut last = None;
         let looks = async {
             loop {
+                let began = Instant::now();
                 let seen = look().await;
+                let as_long_as_it_took = began.elapsed();
                 if is_wanted(&seen) {
                     return seen;
                 }
                 last = Some(seen);
-                sleep(BETWEEN_LOOKS).await;
+                sleep(as_long_as_it_took.max(LEAST_BETWEEN_LOOKS)).await;
             }
         };
         let found = timeout(IS_STUCK, looks).await;
@@ -88,7 +90,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn news_that_keeps_coming_is_waited_for() {
         let next = async |minutes: &mut u32| {
-            sleep(IS_STUCK - BETWEEN_LOOKS).await;
+            sleep(IS_STUCK - LEAST_BETWEEN_LOOKS).await;
             *minutes += 1;
         };
         hears(&mut 0, next, |minutes| *minutes == 10).await;
