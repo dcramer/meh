@@ -184,7 +184,10 @@ fn start(
     cx.on_action(|_: &Quit, cx| leaving::quit(cx));
     cx.set_menus(menus());
     cx.on_system_notification_response(|response, cx| {
-        shell::come_back(response.tag.parse().ok(), cx);
+        shell::come_back(
+            notifications::Tag::read(&response.tag).map(notifications::Tag::opens),
+            cx,
+        );
     });
     follow_openings(openings, cx);
     #[cfg(not(target_os = "macos"))]

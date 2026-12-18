@@ -1,6 +1,6 @@
 use crate::{
-    asking::Asking, leaving::Leaving, look, setup::Pick, speech::Speech, tunnel::Tunnels,
-    updates::AppUpdates,
+    asking::Asking, leaving::Leaving, look, notifications::Tag, setup::Pick, shell::At,
+    speech::Speech, tunnel::Tunnels, updates::AppUpdates,
 };
 use gpui_kit::*;
 use meh_client::sidebar::State;
@@ -37,7 +37,7 @@ use meh_proto::{
     id::{DeviceId, MessageId, ThreadId},
 };
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
 use tracing::Instrument as _;
@@ -58,7 +58,7 @@ pub enum Status {
 
 pub enum HubEvent {
     Problem(Problem),
-    Open(ThreadId),
+    Open(At),
     Moved(String),
     Unsent(ThreadId, NotSent),
 }
@@ -107,11 +107,12 @@ pub struct Hub {
     answered: bool,
     following: Option<Task<()>>,
     saving: Option<Task<()>>,
-    notified: BTreeSet<ThreadId>,
+    notified: BTreeMap<Tag, Vec<ThreadId>>,
     used: Option<Instant>,
     added_here: BTreeSet<DeviceId>,
     announced: BTreeSet<(DeviceId, Concern)>,
     pub last_used: Option<WindowId>,
+    pub on_screen: Option<ThreadId>,
     pub moves_to: Option<DeviceId>,
 }
 
@@ -126,6 +127,16 @@ impl Global for Shared {}
 
 pub fn hub(cx: &App) -> Entity<Hub> {
     cx.global::<Shared>().0.clone()
+}
+
+fn ring(tag: Tag, title: String, text: &str, cx: &App) {
+    tracing::info!(%tag, "showed a notification");
+    cx.show_system_notification(SystemNotification {
+        tag: tag.to_string().into(),
+        title: title.into(),
+        body: text.to_owned().into(),
+        actions: vec![],
+    });
 }
 
 impl Hub {
@@ -174,11 +185,12 @@ impl Hub {
             answered: false,
             following: None,
             saving: None,
-            notified: BTreeSet::new(),
+            notified: BTreeMap::new(),
             used: None,
             added_here: BTreeSet::new(),
             announced: BTreeSet::new(),
             last_used: None,
+            on_screen: None,
             moves_to: None,
         });
         cx.set_global(Shared(hub.clone()));
@@ -410,7 +422,7 @@ impl Hub {
                 threads,
             }) => match threads.len() {
                 0 | 1 => self.alert(thread, why, &text, cx),
-                many => self.alert_of_many(many, &text, cx),
+                _ => self.alert_of_many(threads, &text, cx),
             },
             Told::News(news) => {
                 let settings = matches!(news, News::All { .. } | News::State { .. });
@@ -718,35 +730,29 @@ impl Hub {
     fn alert(&mut self, thread: ThreadId, why: Why, text: &str, cx: &mut Context<Self>) {
         let wanted = match why {
             Why::NeedsYou | Why::Failed => true,
-            Why::Finished => self.prefs.notify.finished,
+            Why::Finished => !self.prefs.finishes_quietly,
         };
-        let looking = cx.active_window().is_some() && self.prefs.thread == Some(thread);
+        let looking = cx.active_window().is_some() && self.on_screen == Some(thread);
         if !wanted || looking {
             return;
         }
         let Some((project, title)) = meh_client::path(&self.index, thread) else {
             return;
         };
-        cx.show_system_notification(SystemNotification {
-            tag: thread.to_string().into(),
-            title: format!("{title} ({project})").into(),
-            body: text.to_owned().into(),
-            actions: vec![],
-        });
+        let title = format!("{title} ({project})");
+        ring(Tag::Thread(thread), title, text, cx);
         if why == Why::NeedsYou || self.index.notifications.unread.contains_key(&thread) {
-            self.notified.insert(thread);
+            self.notified.insert(Tag::Thread(thread), vec![thread]);
         }
     }
 
-    fn alert_of_many(&mut self, many: usize, titles: &str, cx: &mut Context<Self>) {
-        if self.prefs.notify.finished {
-            cx.show_system_notification(SystemNotification {
-                tag: "finished".into(),
-                title: format!("{many} threads finished").into(),
-                body: titles.to_owned().into(),
-                actions: vec![],
-            });
-        }
+    fn alert_of_many(&mut self, threads: Vec<ThreadId>, titles: &str, cx: &mut Context<Self>) {
+        let Some(first) = threads.first().filter(|_| !self.prefs.finishes_quietly) else {
+            return;
+        };
+        let tag = Tag::Several(*first);
+        ring(tag, notifications::many_finished(threads.len()), titles, cx);
+        self.notified.insert(tag, threads);
     }
 
     pub fn is_used(&mut self) {
@@ -813,11 +819,11 @@ impl Hub {
             let needs_you = listed.is_some_and(|it| it.summary.now().needs.is_some());
             needs_you || self.index.notifications.unread.contains_key(thread)
         };
-        let (still, answered) = self.notified.iter().copied().partition(waits);
-        self.notified = still;
-        let answered: BTreeSet<ThreadId> = answered;
-        for thread in answered {
-            cx.dismiss_system_notification(&thread.to_string()).detach();
+        let answered = self
+            .notified
+            .extract_if(.., |_, threads| !threads.iter().any(waits));
+        for (tag, _) in answered {
+            cx.dismiss_system_notification(&tag.to_string()).detach();
         }
     }
 

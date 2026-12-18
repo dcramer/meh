@@ -187,6 +187,29 @@ fn next(
     }))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hearing {
+    WasSeen,
+    MayBeSeen,
+    Rings,
+}
+
+impl Hearing {
+    fn of(came_ms: u64, last_used_ms: u64, now_ms: u64) -> Self {
+        if last_used_ms >= came_ms {
+            Self::WasSeen
+        } else if is_away(last_used_ms, now_ms) {
+            Self::Rings
+        } else {
+            Self::MayBeSeen
+        }
+    }
+}
+
+fn is_away(last_used_ms: u64, now_ms: u64) -> bool {
+    now_ms.saturating_sub(last_used_ms) >= AWAY_AFTER_MS
+}
+
 fn is_put_away_by_you(all: &Threads, thread: ThreadId) -> bool {
     let above = |id: &ThreadId| all.get(id)?.summary.parent;
     let mut line = std::iter::successors(Some(thread), above).take(all.len());
@@ -209,7 +232,7 @@ impl Core {
     }
 
     fn is_away(&self, now_ms: u64) -> bool {
-        now_ms.saturating_sub(self.last_used_ms()) >= AWAY_AFTER_MS
+        is_away(self.last_used_ms(), now_ms)
     }
 
     fn who_rings(&self, now_ms: u64) -> Option<DeviceId> {
@@ -471,8 +494,14 @@ impl Gateway {
         let due = rows.filter(|row| !row.rang && row.is.came_ms <= now_ms);
         let (finished, others): (Vec<_>, Vec<_>) =
             due.partition(|row| row.is.what == Happened::Finished);
-        let gathered = finished.iter().map(|row| row.is.came_ms).min();
-        let finished: Vec<_> = finished.iter().map(|row| row.is.thread).collect();
+        let last_used_ms = core.last_used_ms();
+        let due = |hearing| {
+            let rows = finished.iter();
+            rows.filter(move |row| Hearing::of(row.is.came_ms, last_used_ms, now_ms) == hearing)
+        };
+        let threads = |hearing| due(hearing).map(|row| row.is.thread).collect::<Vec<_>>();
+        let gathered = due(Hearing::Rings).map(|row| row.is.came_ms).min();
+        let (seen, finished) = (threads(Hearing::WasSeen), threads(Hearing::Rings));
         let others: Vec<_> = others.iter().map(|row| row.is.clone()).collect();
         let app = core.who_rings(now_ms);
         for is in others {
@@ -488,11 +517,8 @@ impl Gateway {
             }
             self.rang(core, is.thread);
         }
-        if !core.is_away(now_ms) {
-            for thread in finished {
-                self.rang(core, thread);
-            }
-            return;
+        for thread in seen {
+            self.rang(core, thread);
         }
         let has_gathered = gathered.is_some_and(|since| now_ms.saturating_sub(since) >= GATHER_MS);
         if let Some(app) = app.filter(|_| has_gathered) {
@@ -518,6 +544,7 @@ impl Gateway {
         let Some(&thread) = threads.first() else {
             return;
         };
+        tracing::info!(%app, ?why, threads = threads.len(), "told an app to ring");
         let threads = match threads.len() {
             1 => vec![],
             _ => threads,

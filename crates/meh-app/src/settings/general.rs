@@ -77,7 +77,7 @@ impl Shell {
 
     fn render_this_app(&self, cx: &mut Context<Self>) -> AnyElement {
         let prefs = &self.hub.read(cx).prefs;
-        let (now, finished) = (prefs.look, prefs.notify.finished);
+        let (now, finished) = (prefs.look, !prefs.finishes_quietly);
         let looks = [
             (Look::System, "System"),
             (Look::Light, "Light"),
@@ -92,7 +92,7 @@ impl Shell {
         let notify =
             ui::switch("finished", when, finished, cx).on_click(cx.listener(|shell, _, _, cx| {
                 shell.hub.update(cx, |hub, cx| {
-                    hub.remember(cx, |prefs| prefs.notify.finished = !prefs.notify.finished)
+                    hub.remember(cx, |prefs| prefs.finishes_quietly = !prefs.finishes_quietly)
                 });
             }));
         let rows = [

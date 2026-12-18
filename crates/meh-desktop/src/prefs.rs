@@ -29,12 +29,6 @@ pub enum Look {
     Light,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Notify {
-    pub finished: bool,
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Window {
@@ -71,7 +65,7 @@ pub struct Prefs {
     pub look: Look,
     pub zoom: Option<u16>,
     pub system_less_motion: bool,
-    pub notify: Notify,
+    pub finishes_quietly: bool,
     pub window: Window,
     pub thread: Option<ThreadId>,
     pub places: BTreeMap<ThreadId, Place>,
@@ -277,6 +271,15 @@ mod tests {
         assert!(prefs.other_tunnels.is_empty(), "it only goes to one");
         prefs.stop_carrying("cloud-01");
         assert_eq!(prefs.tunnels, ["cloud-02"]);
+    }
+
+    #[test]
+    fn what_finishes_is_heard_even_where_that_was_off_by_default() {
+        let folder = folder();
+        std::fs::create_dir_all(&folder.0).unwrap();
+        std::fs::write(folder.file(), r#"{"notify":{"finished":false}}"#).unwrap();
+        assert!(!folder.load().unwrap().finishes_quietly);
+        std::fs::remove_dir_all(folder.0).unwrap();
     }
 
     #[test]

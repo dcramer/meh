@@ -270,6 +270,23 @@ async fn threads_that_finished_while_you_were_away_ring_together_and_once() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn leaving_just_before_a_finished_thread_is_listed_still_rings() {
+    let remote = remote().await;
+    let (mut news, _) = remote.ready().await;
+    let thread = remote.finished("one").await;
+    let finished_ms = remote.net.gateway.index().threads[&thread]
+        .summary
+        .last_active_ms;
+    meh_testing::until(async || now_ms(), |now| *now > finished_ms + 1).await;
+    remote.app.post::<()>("/v1/here", &json!({})).await.unwrap();
+    let gateway = &remote.net.gateway;
+    gateway.look_at_notifications(finished_ms + 5 * MINUTE + 1);
+    remote.after_minutes(6);
+    let (text, _) = finished_rings(&mut news).await;
+    assert_eq!(text, "Finished");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_question_nobody_could_hear_rings_once_an_app_connects() {
     let remote = remote().await;
     let (news, _) = remote.ready().await;

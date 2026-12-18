@@ -731,7 +731,7 @@ impl Shell {
             })
             .by_key('c'),
             Line::new("Open in new window", move |_, _, cx| {
-                Self::open(Some(At::Thread(thread)), cx)
+                Self::open_beside(At::Thread(thread), cx)
             })
             .by_key('o'),
             Line::default(),

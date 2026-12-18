@@ -52,6 +52,10 @@ pub fn unread(index: &Index, now: u64) -> Vec<Line> {
         .collect()
 }
 
+pub fn many_finished(many: usize) -> String {
+    format!("{many} threads finished")
+}
+
 pub fn can_be_read(lines: &[Line]) -> Vec<String> {
     let can = lines.iter().filter(|line| line.can_read);
     can.map(|line| line.id.clone()).collect()

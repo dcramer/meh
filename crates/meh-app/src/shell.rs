@@ -160,20 +160,21 @@ impl Global for Opening {}
 pub struct Launch(pub Option<Launching>);
 impl Global for Launch {}
 
-pub fn come_back(to: Option<ThreadId>, cx: &mut App) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Main,
+    Beside,
+}
+
+pub fn come_back(to: Option<At>, cx: &mut App) {
     if cx.windows().is_empty() {
-        if let Some(thread) = to {
-            hub(cx).update(cx, |hub, cx| {
-                hub.remember(cx, |prefs| prefs.thread = Some(thread));
-            });
-        }
         if !cx.has_global::<Opening>() {
-            Shell::open(None, cx);
+            Shell::open(to, cx);
         }
         return cx.activate(true);
     }
-    if let Some(thread) = to {
-        return hub(cx).update(cx, |_, cx| cx.emit(HubEvent::Open(thread)));
+    if let Some(at) = to {
+        return hub(cx).update(cx, |_, cx| cx.emit(HubEvent::Open(at)));
     }
     let in_front = cx.window_stack().and_then(|all| all.first().copied());
     let window = in_front.or_else(|| cx.windows().first().copied());
@@ -190,9 +191,18 @@ impl Focusable for Shell {
 
 impl Shell {
     pub fn open(at: Option<At>, cx: &mut App) {
+        Self::open_as(Role::Main, at, cx);
+    }
+
+    pub fn open_beside(at: At, cx: &mut App) {
+        Self::open_as(Role::Beside, Some(at), cx);
+    }
+
+    fn open_as(role: Role, at: Option<At>, cx: &mut App) {
+        let is_main = role == Role::Main;
         let kept = hub(cx).read(cx).prefs.window.clone();
         let bounds = match kept.bounds {
-            Some([x, y, width, height]) if at.is_none() => Bounds {
+            Some([x, y, width, height]) if is_main => Bounds {
                 origin: point(px(x), px(y)),
                 size: size(px(width), px(height)),
             },
@@ -211,9 +221,9 @@ impl Shell {
             window_decorations: Some(WindowDecorations::Server),
             ..Default::default()
         };
-        let build =
-            move |window: &mut Window, cx: &mut App| cx.new(|cx| Self::new(at, kept, window, cx));
-        let is_main = at.is_none();
+        let build = move |window: &mut Window, cx: &mut App| {
+            cx.new(|cx| Self::new(role, at, kept, window, cx))
+        };
         let opened = gpui_kit::open_window(options, cx, build);
         if is_main {
             cx.set_global(Opening);
@@ -229,6 +239,7 @@ impl Shell {
     }
 
     fn new(
+        role: Role,
         at: Option<At>,
         kept: prefs::Window,
         window: &mut Window,
@@ -266,9 +277,9 @@ impl Shell {
                             shell.say_it_wasnt_sent(*thread, why, cx);
                         }
                     }
-                    HubEvent::Open(thread) => {
+                    HubEvent::Open(at) => {
                         window.activate_window();
-                        shell.go(At::Thread(*thread), window, cx);
+                        shell.go(*at, window, cx);
                     }
                 },
             ),
@@ -294,7 +305,7 @@ impl Shell {
                 }
             }),
         ];
-        if at.is_none() {
+        if role == Role::Main {
             watching.push(cx.observe_window_bounds(window, |shell, window, cx| {
                 let WindowBounds::Windowed(at) = window.window_bounds() else {
                     return;
@@ -391,7 +402,7 @@ impl Shell {
             talk_key: TalkKey::default(),
             launching: None,
         };
-        if at.is_none() {
+        if role == Role::Main {
             shell.launches(paired, window, cx);
         }
         if !paired {
@@ -442,7 +453,10 @@ impl Shell {
         self.toasts.is_front = window.is_window_active();
         if self.toasts.is_front {
             let id = window.window_handle().window_id();
-            self.hub.update(cx, |hub, _| hub.last_used = Some(id));
+            let on_screen = self.thread_on_screen();
+            self.hub.update(cx, |hub, _| {
+                (hub.last_used, hub.on_screen) = (Some(id), on_screen);
+            });
         }
     }
 
@@ -562,6 +576,7 @@ impl Shell {
             let step = setup.hub_changed(&self.hub, cx);
             self.setup_moved(step, window, cx);
         }
+        self.see_if_its_front(window, cx);
         self.read_open(window, cx);
         self.learn_notifications(cx);
         self.settle(window, cx);
@@ -579,12 +594,14 @@ impl Shell {
         }
     }
 
-    fn read_shown(&mut self, cx: &mut Context<Self>) -> bool {
-        let At::Thread(thread) = self.at else {
-            return false;
-        };
+    fn thread_on_screen(&self) -> Option<ThreadId> {
         let is_hidden = self.shows_trouble || self.is_covered();
-        !is_hidden && self.left_unread != Some(thread) && self.read(thread, cx)
+        self.at.thread().filter(|_| !is_hidden)
+    }
+
+    fn read_shown(&mut self, cx: &mut Context<Self>) -> bool {
+        let shown = self.thread_on_screen();
+        shown.is_some_and(|thread| self.left_unread != Some(thread) && self.read(thread, cx))
     }
 
     pub fn read(&mut self, thread: ThreadId, cx: &mut Context<Self>) -> bool {
@@ -802,6 +819,7 @@ impl Shell {
         });
         self.shows_trouble = false;
         self.over = None;
+        self.see_if_its_front(window, cx);
         self.hub.update(cx, |hub, cx| {
             hub.remember(cx, |prefs| match at {
                 At::Thread(thread) => prefs.thread = Some(thread),

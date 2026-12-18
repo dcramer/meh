@@ -13,14 +13,47 @@ use meh_client::{
 };
 use meh_link::{api::ThreadCommand, notification::ForNotifications};
 use meh_proto::id::ThreadId;
+use std::fmt;
 
 const WIDTH: Pixels = px(380.);
 const TALLEST: Pixels = px(480.);
 const ROW: Pixels = px(48.);
 const BEYOND_THE_EDGES: Pixels = px(400.);
 const LOADS_BEFORE_THE_END: usize = 12;
+const SEVERAL: &str = "several ";
 const NOTHING: &str = "Nothing new.";
 const NOTHING_AT_ALL: &str = "Nothing in the last 30 days.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Tag {
+    Thread(ThreadId),
+    Several(ThreadId),
+}
+
+impl Tag {
+    pub fn read(tag: &str) -> Option<Self> {
+        match tag.strip_prefix(SEVERAL) {
+            Some(first) => first.parse().ok().map(Self::Several),
+            None => tag.parse().ok().map(Self::Thread),
+        }
+    }
+
+    pub fn opens(self) -> At {
+        match self {
+            Self::Thread(thread) => At::Thread(thread),
+            Self::Several(_) => At::Notifications,
+        }
+    }
+}
+
+impl fmt::Display for Tag {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Thread(thread) => write!(out, "{thread}"),
+            Self::Several(first) => write!(out, "{SEVERAL}{first}"),
+        }
+    }
+}
 
 pub struct Popover {
     opened: usize,
@@ -502,4 +535,19 @@ impl Shell {
 fn centred(content: Div) -> Div {
     let column = content.w_full().max_w(px(748.)).px(px(24.));
     div().w_full().flex().justify_center().child(column)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{At, Tag};
+    use meh_proto::id::ThreadId;
+
+    #[test]
+    fn a_click_opens_the_thread_or_the_list_of_several() {
+        let thread = ThreadId::made_at(1);
+        let opens = |tag: Tag| Tag::read(&tag.to_string()).map(Tag::opens);
+        assert_eq!(opens(Tag::Thread(thread)), Some(At::Thread(thread)));
+        assert_eq!(opens(Tag::Several(thread)), Some(At::Notifications));
+        assert_eq!(Tag::read("tray"), None);
+    }
 }
