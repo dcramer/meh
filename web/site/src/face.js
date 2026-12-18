@@ -6,6 +6,7 @@ const CRATERS = [
 const LINES = 84;
 const RELIEF = 0.16;
 const AHEAD = [0, 0.01];
+const RAYS = { count: 28, straight: 1.5, wavy: 1.4 };
 
 const sq = (n) => n * n;
 const fade = (n) => (n > 9 ? 0 : Math.exp(-n));
@@ -87,7 +88,8 @@ banded.hasFace = true;
 export const weigh = (bright, isLit) =>
   Math.min(0.94, isLit ? Math.max(0, bright * 1.16 - 0.1) ** 1.25 : Math.max(0, (1 - bright) * 1.5 - 0.06) ** 0.85);
 
-export function engraver(c, { kind, ground, ink, light = LIGHTS[kind], isLit = kind === "moon", surface = SURFACES[kind], fine = 3.6, step = 2.5 }) {
+export function engraver(c, { kind, ground, ink, light = LIGHTS[kind], isLit = kind === "moon", surface = SURFACES[kind], fine = 3.6, step = 2.5, bold }) {
+  const rays = bold?.rays ?? RAYS;
   const [dark, bright] = isLit ? [ground, ink] : [ink, ground];
   let r, lines;
   let gaze = AHEAD;
@@ -144,18 +146,21 @@ export function engraver(c, { kind, ground, ink, light = LIGHTS[kind], isLit = k
   function face(x, y) {
     c.save();
     c.translate(x, y);
-    if (kind === "sun") for (let i = 0; i < 28; i++) ray(i / 28, i % 2 === 1);
+    if (kind === "sun") for (let i = 0; i < rays.count; i++) ray(i / rays.count, i % 2 === 1);
     circle(0, 0, r);
     c.fillStyle = ground;
     c.fill();
+    c.save();
+    if (bold) c.clip();
     for (const line of lines) engrave(line);
+    c.restore();
     if (surface.hasFace) {
       for (const side of [-1, 1]) if (isSeen(side * EYE.x, EYE.y)) eye(side);
       if (isSeen(0, mouth(0))) lips();
     }
     circle(0, 0, r);
     c.strokeStyle = ink;
-    c.lineWidth = Math.max(1.4, r / 210);
+    c.lineWidth = bold ? r * bold.rim : Math.max(1.4, r / 210);
     c.stroke();
     c.restore();
   }
@@ -233,15 +238,16 @@ export function engraver(c, { kind, ground, ink, light = LIGHTS[kind], isLit = k
   }
 
   function ray(turn, wavy) {
-    const [from, to] = [r * 1.035, r * (wavy ? 1.4 : 1.5)];
+    const [from, to] = [r * 1.035, r * (wavy ? rays.wavy : rays.straight)];
     const on = (across, along) => {
       const sway = wavy ? Math.sin(along * Math.PI * 2.1) * 0.05 * (0.35 + along) : 0;
-      const angle = (turn - 0.25) * 2 * Math.PI + across * (Math.PI / 28) * 0.93 * (1 - along) + sway;
+      const angle = (turn - 0.25) * 2 * Math.PI + across * (Math.PI / rays.count) * 0.93 * (1 - along) + sway;
       const far = from + (to - from) * along;
       return [Math.cos(angle) * far, Math.sin(angle) * far];
     };
     const side = (across, end) => Array.from({ length: 21 }, (_, i) => on(across, (i / 20) * end));
     const edge = [...side(-1, 1), ...side(1, 1).reverse(), on(-1, 0)];
+    if (bold) return fill(edge, ink);
     fill(edge, ground);
     const isSmall = r < 80;
     const [hatches, apart, outline, hatch] = isSmall ? [3, 2, 1, 0.6] : [6, 1, 1.3, 1];

@@ -9,6 +9,7 @@ const root = new URL("..", import.meta.url);
 const NIGHT = { kind: "moon", ground: "#161719", ink: "#eceae6" };
 const DAY = { kind: "sun", ground: "#f0b341", ink: "#1b1c1e" };
 const { ground: INK, ink: TEXT } = NIGHT;
+const BOLD = { rays: { count: 16, straight: 1.34, wavy: 1.26 }, rim: 0.012 };
 const DESKTOP = [16, 24, 32, 48, 64, 128, 256, 512, 1024];
 const STARS = [[0.055, 0.14, 7], [0.2, 0.09, 4], [0.36, 0.2, 9], [0.09, 0.86, 9], [0.29, 0.92, 5], [0.47, 0.84, 6], [0.5, 0.1, 5], [0.965, 0.12, 8], [0.955, 0.9, 5]];
 
@@ -119,6 +120,15 @@ window.tile = async (size, inset, simple) => {
   s.drawImage(canvas, 0, 0, size, size);
   return read(small);
 };
+window.bold = async (look) => {
+  const canvas = blank(1024);
+  const c = canvas.getContext("2d");
+  c.lineCap = c.lineJoin = "round";
+  const engraved = engraver(c, { ...look, fine: 10.5, bold: ${JSON.stringify(BOLD)} });
+  engraved.measure(370);
+  engraved.face(512, 512);
+  return read(canvas);
+};
 window.layer = async (size, r) => read(await moon(size, r));
 window.banner = async (width, height) => {
   const canvas = blank(width, height);
@@ -143,7 +153,7 @@ try {
   const png = async (call: string) => Buffer.from(await tab.run<string>(`return ${call}`), "base64");
   const tile = (size: number, inset = 0) =>
     png(`tile(${size}, ${inset}, ${size < 128 ? JSON.stringify(simpleFace(0.5, size < 32 ? 0.41 : 0.39, size < 32)) : null})`);
-  const solid = (image: Buffer) => sharp(image).flatten({ background: INK }).removeAlpha().png({ compressionLevel: 9 }).toBuffer();
+  const solid = (image: Buffer, background = INK) => sharp(image).flatten({ background }).removeAlpha().png({ compressionLevel: 9 }).toBuffer();
 
   const drawn = new Map<number, Buffer>();
   for (const size of DESKTOP) drawn.set(size, await tile(size));
@@ -164,9 +174,10 @@ try {
   await save(`${site}/icon-maskable.png`, await solid(await png("layer(512)")));
   await save(`${site}/share.png`, await solid(await png("banner(1200, 630)")));
 
-  const moon = await png("layer(1024)");
+  const sun = await png(`bold(${JSON.stringify(DAY)})`);
+  const moon = await png(`bold(${JSON.stringify(NIGHT)})`);
   await save("brand/banner.png", await solid(await png("banner(1500, 500)")));
-  await save("brand/ios/icon.png", await solid(moon));
+  await save("brand/ios/icon.png", await solid(sun, DAY.ground));
   await save("brand/ios/icon-dark.png", moon);
   await save("brand/ios/icon-tinted.png", await sharp(moon).greyscale().toColourspace("srgb").png().toBuffer());
   const appIcon = "ios/Meh/Assets.xcassets/AppIcon.appiconset";
