@@ -1,10 +1,17 @@
-use super::Actor;
+use super::{
+    Actor,
+    writing::{cut_off_by, failed, stopped},
+};
 use crate::{
-    now_ms, processes,
-    store::{Unheard, inbox::ItemChange},
+    now_ms,
+    store::{
+        Change, Local,
+        inbox::{Body, GO_ON, GoesOn, Id, ItemChange, NewItem},
+    },
 };
 use meh_proto::{
-    event::{CutOff, EventKind, StepStatus, TurnEnd, Usage},
+    event::{CutOff, EventKind, StepStatus},
+    thread::WaitsForYou,
     words,
 };
 use std::{collections::BTreeSet, sync::atomic::Ordering, time::Duration};
@@ -27,50 +34,13 @@ const MOST_STEPS: usize = 5;
 pub(super) fn shows_it_heard(kind: &EventKind) -> bool {
     match kind {
         EventKind::AgentMessage { .. } | EventKind::Plan { .. } | EventKind::Asked { .. } => true,
+        EventKind::Paused { .. } => true,
         EventKind::Step(step) => step.status == StepStatus::Running,
         _ => false,
     }
 }
 
-fn what_ran(by: CutOff) -> &'static str {
-    match by {
-        CutOff::Agent => "What you were running may have stopped too.",
-        CutOff::Meh | CutOff::Unknown => "What you were running has stopped too.",
-    }
-}
-
-fn what_happened(by: CutOff) -> &'static str {
-    match by {
-        CutOff::Agent => "You stopped unexpectedly while you were working.",
-        CutOff::Meh | CutOff::Unknown => "meh restarted while you were working, which cut you off.",
-    }
-}
-
 impl Actor {
-    pub(super) fn is_being_told(&mut self, notes: impl IntoIterator<Item = String>) {
-        let unheard = self.local.unheard.get_or_insert_with(|| Unheard {
-            delivered: self.local.delivered,
-            notes: vec![],
-            in_a_new_session: self.local.session.is_none(),
-        });
-        unheard.notes.extend(notes);
-    }
-
-    pub(super) fn take_back(&mut self) {
-        let unheard = self.local.unheard.take();
-        self.items_come_back(false);
-        let notes = unheard.map_or_else(Vec::new, |unheard| unheard.notes);
-        self.local.notes.splice(0..0, notes);
-        self.save_with_the_next_event();
-    }
-
-    pub(super) fn items_come_back(&mut self, is_doubtful: bool) {
-        if self.handover.take().is_some() {
-            self.unsaved_items
-                .push(ItemChange::ComeBack { is_doubtful });
-        }
-    }
-
     pub(super) fn account_is_ready(&self) -> bool {
         let shared = &self.shared;
         shared.without_account.lock().unwrap().insert(self.thread);
@@ -83,30 +53,24 @@ impl Actor {
     }
 
     fn was_working(&self) -> bool {
-        let is_held = self.summary.pause().is_some() || self.summary.sign_in.is_some();
-        let is_on_its_way = self.local.unheard.is_some() && !is_held;
-        self.summary.archived.is_none() && (self.summary.as_stored().running || is_on_its_way)
+        let is_on_its_way = self.has_handed && !self.is_put_off();
+        let is_open = self.summary.archived.is_none() && !self.has_ended();
+        is_open && (self.summary.as_stored().running || is_on_its_way)
     }
 
     pub(super) async fn stop_for_now(&mut self) {
         self.is_quitting = true;
         self.catch_up().await;
-        if !self.was_working() {
-            return;
+        if self.was_working() {
+            let mut local = self.next_local();
+            let mut change = self.pause_or_stop(&mut local, CutOff::Meh, Duration::ZERO);
+            change.local = Some(local);
+            self.happened(change);
+            self.halt().await;
         }
-        let was_running = self.summary.as_stored().running;
-        self.pause_or_stop(CutOff::Meh, Duration::ZERO);
-        self.let_go(was_running).await;
-        processes::stop_soon(self.thread).await;
-    }
-
-    pub(super) async fn agent_died(&mut self, error: Option<String>) {
-        self.agent_was_cut_off(error);
-        self.deliver().await;
     }
 
     pub(super) fn agent_was_cut_off(&mut self, error: Option<String>) {
-        self.forget_agent();
         if self.was_working() {
             self.traced.span().in_scope(|| {
                 tracing::error!(
@@ -128,26 +92,30 @@ impl Actor {
         self.agent_is_gone() && outputs.is_some_and(|outputs| !outputs.is_empty())
     }
 
-    fn forget_agent(&mut self) {
+    fn forget_agent(&mut self, local: &mut Local) {
         (self.agent, self.native) = (None, None);
-        if let Some(saved) = self.counted_at_its_start.take() {
-            self.local.counted = saved;
-            self.save();
+        if let Some(counted) = self.counted_at_its_start.take() {
+            local.counted = counted;
         }
     }
 
-    pub(super) fn leave_agent(&mut self) {
-        self.forget_agent();
-        self.lose_what_it_left(CutOff::Agent, false);
+    pub(super) fn leave_agent(&mut self, mut change: Change) {
+        let mut local = self.next_local();
+        self.forget_agent(&mut local);
+        change.and(self.lose(CutOff::Agent, false));
+        change.local = Some(local);
+        self.happened(change);
     }
 
     pub(in crate::worker) fn was_cut_off(&mut self, by: CutOff, error: Option<String>) {
+        let mut local = self.next_local();
+        self.forget_agent(&mut local);
         let was_working = self.was_working();
         let has_left = !self.summary.background.is_empty() || !self.summary.wake_ups.is_empty();
         if !was_working && !has_left {
-            return;
+            return self.keep(local);
         }
-        let Some(wait) = self.wait_after_another() else {
+        let Some(wait) = wait_after_another(&mut local) else {
             let error = error.unwrap_or_else(|| {
                 let what = match by {
                     CutOff::Agent => "The agent stopped unexpectedly",
@@ -155,202 +123,151 @@ impl Actor {
                 };
                 what.to_owned()
             });
-            return self.give_up(by, &error);
+            return self.give_up(local, by, &error);
         };
-        self.lose_what_it_left(by, true);
+        let goes_on = !local.is_stopping && self.summary.archived.is_none();
+        let mut change = self.lose(by, goes_on);
+        let is_held = local.waits_for_you.is_some();
+        local.next_turn_is_free |= goes_on && !is_held && !change.items.is_empty();
         if was_working {
-            self.pause_or_stop(by, wait);
+            change.and(self.pause_or_stop(&mut local, by, wait));
+        }
+        change.local = Some(local);
+        self.happened(change);
+    }
+
+    fn pause_or_stop(&self, local: &mut Local, by: CutOff, wait: Duration) -> Change {
+        if local.is_stopping {
+            self.has_stopped(local);
+            return Change {
+                events: vec![stopped()],
+                items: vec![ItemChange::ComeBack { is_doubtful: true }],
+                ..Change::default()
+            };
+        }
+        local.next_turn_is_free |= self.summary.as_stored().running;
+        let wait = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
+        Change {
+            events: vec![cut_off_by(by, now_ms() + wait)],
+            items: self.what_to_say_again(local, by),
+            ..Change::default()
         }
     }
 
-    fn wait_after_another(&mut self) -> Option<Duration> {
-        let now = now_ms();
-        let cut_offs = &mut self.local.cut_offs;
-        cut_offs.retain(|at_ms| now.saturating_sub(*at_ms) < WITHIN_MS);
-        let wait = WAITS.get(cut_offs.len()).copied();
-        if wait.is_some() {
-            cut_offs.push(now);
-            self.save();
+    fn what_to_say_again(&self, local: &mut Local, by: CutOff) -> Vec<ItemChange> {
+        let mut items = vec![ItemChange::ComeBack { is_doubtful: true }];
+        if local.is_new_session {
+            local.leave_session();
+        } else if local.session.is_some() {
+            items.push(self.go_on(match by {
+                CutOff::Agent => GoesOn::AgentStopped,
+                CutOff::Meh | CutOff::Unknown => GoesOn::MehRestarted,
+            }));
         }
-        wait
+        items
     }
 
-    fn pause_or_stop(&mut self, by: CutOff, wait: Duration) {
-        self.native = None;
-        if self.local.is_stopping {
-            return self.record(EventKind::TurnFinished {
-                end: TurnEnd::Interrupted,
-                usage: Usage::default().into(),
+    pub(super) fn go_on(&self, why: GoesOn) -> ItemChange {
+        let steps = match why {
+            GoesOn::MehRestarted | GoesOn::AgentStopped => self.unfinished_steps(),
+            GoesOn::LimitIsOver | GoesOn::LimitMayBeOver | GoesOn::SignedIn => vec![],
+        };
+        ItemChange::Put {
+            item: NewItem {
+                id: Id::NextOf(GO_ON.to_owned()),
+                body: Body::GoOn { why, steps },
+                starts: true,
+            },
+            shown_by: None,
+        }
+    }
+
+    fn unfinished_steps(&self) -> Vec<String> {
+        let store = &self.shared.store;
+        let steps = store.with(|store| store.unfinished_steps(self.thread).unwrap_or_default());
+        let steps: BTreeSet<_> = steps.iter().map(|step| shortened(step)).collect();
+        steps.into_iter().take(MOST_STEPS).collect()
+    }
+
+    pub(super) fn give_up(&mut self, mut local: Local, by: CutOff, error: &str) {
+        let was_working = self.was_working();
+        let mut change = self.lose(by, false);
+        if was_working && local.is_stopping {
+            change.and(self.pause_or_stop(&mut local, by, Duration::ZERO));
+        } else if was_working {
+            let error = error.trim_end_matches('.');
+            let error = format!("{error}. It keeps being cut off, so now it waits for you.");
+            change.items.extend(self.what_to_say_again(&mut local, by));
+            change.events.push(failed(&error));
+            local.hold(WaitsForYou::CutOff);
+        }
+        change.local = Some(local);
+        self.happened(change);
+    }
+
+    fn lose(&self, by: CutOff, starts: bool) -> Change {
+        let says = match by {
+            CutOff::Agent => "The agent stopped while this ran in the background",
+            CutOff::Meh | CutOff::Unknown => "meh restarted while this ran in the background",
+        };
+        self.leave_behind(by, Some(says), true, starts)
+    }
+
+    pub(super) fn what_it_leaves(&self, says: Option<&str>) -> Change {
+        self.leave_behind(CutOff::Unknown, says, false, false)
+    }
+
+    fn leave_behind(
+        &self,
+        by: CutOff,
+        says: Option<&str>,
+        tells_what_ran: bool,
+        starts: bool,
+    ) -> Change {
+        let mut change = Change::default();
+        let ran = self.summary.background.iter();
+        let ran: Vec<_> = ran.map(|task| task.subject.clone()).collect();
+        let wake_ups = &self.summary.wake_ups;
+        let plans = (!wake_ups.is_empty()).then(|| {
+            let texts = wake_ups.iter().map(|wake_up| wake_up.text.clone());
+            texts.filter(|text| !text.is_empty()).collect::<Vec<_>>()
+        });
+        if !ran.is_empty() {
+            change.events.push(EventKind::Background { tasks: vec![] });
+        }
+        if plans.is_some() {
+            change.events.push(EventKind::WakeUps { wake_ups: vec![] });
+        }
+        if let Some(says) = says.filter(|_| !ran.is_empty()) {
+            let text = format!("{says}: {}.", words::all(&ran));
+            change.events.push(EventKind::note(text));
+        }
+        let background = if tells_what_ran { ran } else { vec![] };
+        if !background.is_empty() || plans.is_some() {
+            let body = Body::Lost {
+                by,
+                background,
+                plans,
+            };
+            let id = Id::OfItsLine("lost");
+            change.items.push(ItemChange::Put {
+                item: NewItem { id, body, starts },
+                shown_by: Some(0),
             });
         }
-        self.outlived = self.summary.question.is_some();
-        self.record(EventKind::Paused {
-            window: String::new(),
-            until_ms: now_ms() + u64::try_from(wait.as_millis()).unwrap_or(u64::MAX),
-            auto_resume: true,
-            tries_again: false,
-            cut_off: Some(by),
-        });
+        change
     }
+}
 
-    pub(super) fn give_up(&mut self, by: CutOff, error: &str) {
-        let was_working = self.was_working();
-        self.lose_what_it_left(by, false);
-        if !was_working {
-            return;
-        }
-        if self.local.is_stopping {
-            return self.pause_or_stop(by, Duration::ZERO);
-        }
-        self.put_back(by);
-        let queued = self.queued().ok().flatten();
-        self.hold(queued.as_ref());
-        let error = error.trim_end_matches('.');
-        self.fail(format!(
-            "{error}. It keeps being cut off, so now it waits for you."
-        ));
+fn wait_after_another(local: &mut Local) -> Option<Duration> {
+    let now = now_ms();
+    let cut_offs = &mut local.cut_offs;
+    cut_offs.retain(|at_ms| now.saturating_sub(*at_ms) < WITHIN_MS);
+    let wait = WAITS.get(cut_offs.len()).copied();
+    if wait.is_some() {
+        cut_offs.push(now);
     }
-
-    fn lose_what_it_left(&mut self, by: CutOff, goes_on: bool) {
-        let (note, when) = match by {
-            CutOff::Agent => (
-                "The agent stopped while this ran in the background",
-                "you stopped unexpectedly",
-            ),
-            CutOff::Meh | CutOff::Unknown => (
-                "meh restarted while this ran in the background",
-                "meh restarted",
-            ),
-        };
-        let tasks = self.summary.background.iter();
-        let what: Vec<_> = tasks.map(|task| task.subject.clone()).collect();
-        let ran = (!what.is_empty()).then(|| {
-            format!(
-                "This ran in the background and stopped when {when}: {}. Start it again if you \
-                 still need it.",
-                words::all(&what)
-            )
-        });
-        let news: Vec<_> = ran.into_iter().chain(self.no_longer_planned()).collect();
-        if news.is_empty() {
-            return;
-        }
-        let news = news.join("\n\n");
-        if goes_on && !self.local.is_stopping && self.summary.archived.is_none() {
-            self.nudge_once(&news.clone(), news);
-            self.local.next_turn_is_free = true;
-        } else if !self.local.notes.contains(&news) {
-            self.local.notes.push(news);
-        }
-        self.save();
-        self.cut_off_background(note);
-    }
-
-    fn no_longer_planned(&self) -> Option<String> {
-        let wake_ups = &self.summary.wake_ups;
-        let texts = wake_ups.iter().map(|wake_up| wake_up.text.as_str());
-        let texts = texts.filter(|text| !text.is_empty());
-        let texts: Vec<_> = texts.map(|text| format!("\"{text}\"")).collect();
-        let what = if texts.is_empty() {
-            String::new()
-        } else {
-            format!(": {}", words::all(&texts))
-        };
-        (!wake_ups.is_empty()).then(|| {
-            format!(
-                "You had planned to go on by yourself later{what}. You were stopped since, so \
-                 that may be gone. Look with CronList what's still planned, and plan again what \
-                 you still need."
-            )
-        })
-    }
-
-    pub(super) fn forget_what_it_left(&mut self) {
-        if !self.summary.background.is_empty() {
-            self.record(EventKind::Background { tasks: vec![] });
-        }
-        if let Some(news) = self.no_longer_planned() {
-            self.record(EventKind::WakeUps { wake_ups: vec![] });
-            let nudge = self.local.nudge.as_deref().unwrap_or_default();
-            if !nudge.contains(&news) && !self.local.notes.iter().any(|note| note.contains(&news)) {
-                self.local.notes.push(news);
-                self.save();
-            }
-        }
-    }
-
-    pub(super) fn pick_up(&mut self) -> bool {
-        let is_paused = self.summary.pause().is_some();
-        let Some(by) = self.summary.as_stored().cut_off.filter(|_| is_paused) else {
-            return false;
-        };
-        self.put_back(by);
-        self.save();
-        true
-    }
-
-    pub(super) fn put_back(&mut self, by: CutOff) {
-        self.items_come_back(true);
-        let unheard = self.local.unheard.take();
-        let may_be_known = unheard.is_some();
-        if let Some(unheard) = unheard {
-            self.local.delivered = self.local.delivered.min(unheard.delivered);
-            if unheard.in_a_new_session {
-                self.local.leave_session();
-                let told = unheard.notes.into_iter().chain(self.local.nudge.take());
-                let told = told.collect::<Vec<_>>().join("\n\n");
-                self.local.nudge = (!told.is_empty()).then_some(told);
-                return;
-            }
-            self.local.notes.splice(0..0, unheard.notes);
-        }
-        if self.local.session.is_none() {
-            return;
-        }
-        let words = self.how_to_go_on(by, may_be_known);
-        self.nudge_once(what_happened(by), words);
-    }
-
-    fn how_to_go_on(&self, by: CutOff, may_be_known: bool) -> String {
-        let mut words = vec![format!(
-            "{} Nobody stopped you, even if it looks that way. Carry on where you left off. {} \
-             Look how far it got before you do it again, above all if others can see it, such as \
-             a push, a pull request or a deploy.",
-            what_happened(by),
-            what_ran(by)
-        )];
-        let steps = self
-            .shared
-            .store
-            .with(|store| store.unfinished_steps(self.thread).unwrap_or_default());
-        let steps: BTreeSet<_> = steps.iter().map(|step| shortened(step)).collect();
-        let steps: Vec<_> = steps.into_iter().take(MOST_STEPS).collect();
-        if !steps.is_empty() {
-            words.push(format!("You were in the middle of: {}.", steps.join("; ")));
-        }
-        if may_be_known {
-            words.push("You may already have had what comes with this.".to_owned());
-        }
-        let (asked, _) = self.shared.asked(self.thread).unwrap_or_default();
-        words.extend(self.what_is_open(Some(&asked)));
-        words.join(" ")
-    }
-
-    pub(super) fn what_is_open(&self, asked: Option<&str>) -> Option<String> {
-        self.summary.question?;
-        Some(format!(
-            "Your question \"{}\" is still open. The answer comes as a message, so don't ask it \
-             again.",
-            asked.unwrap_or_default()
-        ))
-    }
-
-    fn nudge_once(&mut self, key: &str, text: String) {
-        let known = self.local.nudge.as_deref().unwrap_or_default();
-        if !known.contains(key) {
-            self.nudge(text);
-        }
-    }
+    wait
 }
 
 fn shortened(step: &str) -> String {

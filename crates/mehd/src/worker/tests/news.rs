@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::inbox::Body;
+use crate::store::inbox::{Body, Seen};
 use meh_link::api::Finished;
 use rusqlite::{Connection, params};
 
@@ -289,16 +289,82 @@ fn wont_let(bench: &Bench, what: &str) -> Connection {
 }
 
 #[tokio::test]
-async fn news_that_couldnt_be_shown_is_shown_later() {
+async fn news_that_couldnt_be_shown_is_shown_and_told_later() {
     let mut bench = Bench::new();
     let thread = bench.idle_thread().await;
-    let db = wont_let(&bench, "NEW.event IS NOT NULL");
+    let db = wont_let(&bench, "NEW.event IS NOT NULL AND NEW.id LIKE 'over:%'");
     bench.worker.put_news(far_news(thread), None).unwrap();
-    bench.worker.settled().await;
+    bench.say_as_a_person(thread, "two").await;
+    bench.started().await;
     assert_eq!(bench.times(thread, is_news), 0);
+    assert_eq!(bench.fake.heard()[1], "send two", "nobody can see it yet");
+    bench.finish().await;
     db.execute_batch("DROP TRIGGER wont_let").unwrap();
     bench.writes_again().await;
     assert_eq!(bench.times(thread, is_news), 1);
+    bench.say_as_a_person(thread, "three").await;
+    bench.started().await;
+    tells_far_once(&bench.fake.heard()[2], false);
+}
+
+#[tokio::test]
+async fn news_doesnt_overtake_what_couldnt_be_written_before_it() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let store = &bench.worker.shared.store;
+    let news = far_news(thread);
+    store.with(|store| store.put_news(news, None)).unwrap();
+    bench.write_finds(is_locked(), || true);
+    bench.fake.say(finished(TurnEnd::Finished));
+    bench.writes_again().await;
+    let log = bench.worker.after(thread, 0, 1000).unwrap();
+    let at = |what: &dyn Fn(&EventKind) -> bool| log.iter().position(|event| what(&event.kind));
+    let ended = at(&|kind| *kind == finished(TurnEnd::Finished)).unwrap();
+    assert!(at(&is_news).unwrap() > ended, "{log:#?}");
+}
+
+#[tokio::test]
+async fn news_that_comes_just_as_a_wait_ends_is_shown_too() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let news = far_news(thread);
+    let far = news.thread;
+    let wait = Wait {
+        id: WaitId::made_at(1),
+        what: Awaited::Threads { threads: vec![far] },
+        text: "Far".into(),
+        until_ms: u64::MAX,
+    };
+    bench.worker.wait(thread, wait.clone()).await.unwrap();
+    bench.worker.settled().await;
+    let store = &bench.worker.shared.store;
+    store.with(|store| store.put_news(news, None)).unwrap();
+    let db = Connection::open(bench.dir.join("threads.db")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER more_comes AFTER INSERT ON events
+         WHEN NEW.body ->> '$.kind' = 'subthread_finished' BEGIN
+             INSERT OR IGNORE INTO inbox (thread, id, place, body, state, starts, doubtful)
+             SELECT thread, 'over:later', place + 1,
+                 json_set(body, '$.finished.line', 6, '$.finished.summary', 'It works better.'),
+                 'waiting', starts, 0
+             FROM inbox WHERE thread = NEW.thread AND id GLOB 'over:*:5';
+         END",
+    )
+    .unwrap();
+    let seen = Seen {
+        line: 6,
+        needs_you: false,
+    };
+    let ended = Over {
+        covers: [(far, seen)].into(),
+        ..over(&wait)
+    };
+    bench.worker.waits_over(thread, vec![ended]).await.unwrap();
+    bench.worker.shared.look_again(thread);
+    bench.worker.settled().await;
+    assert_eq!(bench.times(thread, is_news), 2);
 }
 
 #[tokio::test]

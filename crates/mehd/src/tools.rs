@@ -33,7 +33,7 @@ use meh_proto::{
     extension::Notes,
     gist,
     id::{DeviceId, MessageId, ThreadId},
-    thread::{Doing, HeldBy, Later, Mark, Need, PausedBy, Summary},
+    thread::{Doing, HeldBy, Later, Mark, Need, PausedBy, Summary, WaitsForYou},
 };
 use search::search;
 use serde::Deserialize;
@@ -115,6 +115,13 @@ pub fn state(summary: &Summary) -> &'static str {
         Some(Need::Answer) => return "waiting for the person",
         None => {}
     }
+    let is_at_rest = !matches!(now.doing, Doing::Archived | Doing::Working(_));
+    match summary.waits_for_you.filter(|_| is_at_rest) {
+        Some(WaitsForYou::YouStoppedIt) => return "stopped by the person, and waits for them",
+        Some(WaitsForYou::OutOfTurns) => return "used up its turns, and waits for the person",
+        Some(_) => return "held until someone writes to it",
+        None => {}
+    }
     match (now.doing, summary.mark()) {
         (Doing::Archived, Mark::Done) => "merged and archived",
         (Doing::Archived, _) => "archived",
@@ -171,20 +178,25 @@ impl Tools {
                 };
                 let content = vec![Block::text(introduced(&from, &message))];
                 let from = Some(from);
-                if listed.worker == desk.own() {
+                let why = if listed.worker == desk.own() {
                     worker.pass_on(to, content, from).await.map_err(say)?;
+                    worker.summary(to).map_err(say)?.waits_for_you
                 } else {
                     let id = None;
                     let command = ThreadCommand::Send { id, content, from };
-                    tell(desk, to, command).await?;
-                }
+                    let left = desk.ask(ask::Thread {
+                        thread: to,
+                        command,
+                    });
+                    left.await?.and_then(|left| left.waits_for_you)
+                };
                 let told = EventKind::ThreadTold {
                     thread: to,
                     title: listed.summary.title,
                     message,
                 };
                 worker.record(thread, told).await.map_err(say)?;
-                Ok("Sent.".to_owned())
+                Ok(sent(why))
             }
             "wait" => {
                 let arguments = with_minutes(arguments)?;
@@ -231,7 +243,7 @@ impl Tools {
                     return Err(problem.hint("thread_list, to see them"));
                 }
                 if all[&which].worker == desk.own() {
-                    worker.interrupt(which).await.map_err(say)?;
+                    worker.interrupt_for_a_thread(which).await.map_err(say)?;
                 } else {
                     tell(desk, which, ThreadCommand::Interrupt).await?;
                 }
@@ -516,6 +528,18 @@ fn with_minutes(mut arguments: Value) -> problem::Result<Value> {
     };
     arguments["minutes"] = json!(deadline);
     Ok(arguments)
+}
+
+fn sent(waits_for_you: Option<WaitsForYou>) -> String {
+    let why = match waits_for_you.filter(|why| why.needs_a_person()) {
+        None => return "Sent.".to_owned(),
+        Some(WaitsForYou::OutOfTurns) => "The thread used up its turns without them",
+        Some(_) => "They stopped the thread",
+    };
+    format!(
+        "Sent, but your message waits for the person. {why}, and it goes on once they say so. Don't \
+         wait for an answer."
+    )
 }
 
 fn introduced(from: &Sender, message: &str) -> String {

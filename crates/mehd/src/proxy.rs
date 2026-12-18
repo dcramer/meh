@@ -549,9 +549,9 @@ impl Proxy {
                 {
                     text = format!("{text}\n{value}").trim().to_owned();
                 }
-                let text = format!("From {name}'s app, and not from the person:\n{text}");
+                let from = format!("{name}/{seq}/{index}");
                 worker
-                    .set_context(thread, format!("{name}/{seq}/{index}"), text)
+                    .set_context(thread, from, name, text)
                     .await
                     .map_err(say)?;
                 Ok(json!({}))

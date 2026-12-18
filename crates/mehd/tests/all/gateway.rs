@@ -1915,6 +1915,45 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         message
     }));
 
+    there.worker().put_off_turns(true);
+    let once_more = json!({"thread": child, "message": "Once more"});
+    let sent = use_tool("thread_send", once_more).await.unwrap();
+    assert_eq!(sent, "Sent.");
+    let wait = json!({"for": "threads", "threads": [child]});
+    let waits = use_tool("wait", wait.clone()).await.unwrap();
+    assert!(waits.contains("End your turn now"), "{waits}");
+    let of_child = format!("/v1/threads/{child}");
+    let tell = async |command: ThreadCommand| {
+        remote.app.post::<Value>(&of_child, &command).await.unwrap();
+    };
+    tell(ThreadCommand::Interrupt).await;
+    let its_note = |told: &String| told.contains("needs you.");
+    meh_testing::until(async || told(&here, parent), its_note).await;
+    let and_this = json!({"thread": child, "message": "And this"});
+    let sent = use_tool("thread_send", and_this).await.unwrap();
+    assert_eq!(
+        sent,
+        "Sent, but your message waits for the person. They stopped the thread, and it goes on \
+         once they say so. Don't wait for an answer."
+    );
+    let state = use_tool("wait", wait).await.unwrap();
+    assert!(
+        state.contains("stopped by the person, and waits for them"),
+        "{state}"
+    );
+    there.worker().put_off_turns(false);
+    tell(ThreadCommand::Send {
+        id: None,
+        content: vec![Block::text("Go on")],
+        from: None,
+    })
+    .await;
+    let said = async || there.worker().last_message(child).unwrap().unwrap();
+    meh_testing::until(said, |said| {
+        said.contains("And this") && said.contains("Go on")
+    })
+    .await;
+
     *remote.net.echoes.way.lock().unwrap() = Some("bedrock");
     there.look_for_accounts().await;
     let only_there = ProfileId::made_at(9);

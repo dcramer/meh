@@ -1,0 +1,140 @@
+use super::{Body, GoesOn, Item};
+use crate::worker::offers;
+use meh_link::api::Finished;
+use meh_proto::{
+    event::{CutOff, SubthreadEnd},
+    words,
+};
+
+const EMPTIED: &str = "This chat was archived more than 30 days ago, so meh deleted what was in \
+its folder. The folder is there again, but it's empty.";
+pub const MAY_BE_KNOWN: &str = "(You may already have heard this. Look before you do it again.)";
+
+impl Item {
+    pub fn words(&self) -> String {
+        match &self.body {
+            Body::Over { finished, work } => {
+                let work = work.iter().map(|work| format!("\n{work}"));
+                format!("{}{}", news_of(finished), work.collect::<String>())
+            }
+            Body::WaitOver { detail, .. } => detail.clone(),
+            Body::WaitCancelled { text } => {
+                format!("The person doesn't want you to wait for {text} anymore.")
+            }
+            Body::Message { .. } => String::new(),
+            Body::Answer {
+                asked,
+                offer,
+                answer,
+                ..
+            } => match offer {
+                Some(offer) => offers::answered(offer, answer),
+                None => format!("The person answered your question \"{asked}\": {answer}"),
+            },
+            Body::PullRequest { news, fails: false } => news.clone(),
+            Body::PullRequest { news, fails: true } => format!(
+                "{news} Fix only the failures this pull request caused, and never skip a check."
+            ),
+            Body::GoOn { why, steps } => how_to_go_on(*why, steps),
+            Body::Lost {
+                by,
+                background,
+                plans,
+            } => {
+                let ran = (!background.is_empty()).then(|| what_ran(*by, background));
+                let planned = plans.as_deref().map(no_longer_planned);
+                let all: Vec<_> = ran.into_iter().chain(planned).collect();
+                all.join("\n\n")
+            }
+            Body::Setup { error } => format!("The project's setup script failed:\n{error}"),
+            Body::Emptied => EMPTIED.to_owned(),
+            Body::App { name, text } => {
+                format!("From {name}'s app, and not from the person:\n{text}")
+            }
+            Body::Note { text, .. } => text.clone(),
+        }
+    }
+
+    pub fn for_the_person(&self) -> Option<&str> {
+        match &self.body {
+            Body::WaitOver { note, .. } => Some(note),
+            Body::PullRequest { news, .. } => Some(news),
+            _ => None,
+        }
+    }
+}
+
+fn how_to_go_on(why: GoesOn, steps: &[String]) -> String {
+    let (what_happened, what_ran) = match why {
+        GoesOn::LimitIsOver => return go_on_after("Your usage limit has reset."),
+        GoesOn::LimitMayBeOver => return go_on_after("Your usage limit may have reset."),
+        GoesOn::SignedIn => return go_on_after("You're signed in again."),
+        GoesOn::AgentStopped => (
+            "You stopped unexpectedly while you were working.",
+            "What you were running may have stopped too.",
+        ),
+        GoesOn::MehRestarted => (
+            "meh restarted while you were working, which cut you off.",
+            "What you were running has stopped too.",
+        ),
+    };
+    let mut words = format!(
+        "{what_happened} Nobody stopped you, even if it looks that way. Carry on where you left \
+         off. {what_ran} Look how far it got before you do it again, above all if others can see \
+         it, such as a push, a pull request or a deploy."
+    );
+    if !steps.is_empty() {
+        words.push_str(&format!(
+            " You were in the middle of: {}.",
+            steps.join("; ")
+        ));
+    }
+    words
+}
+
+fn go_on_after(what: &str) -> String {
+    format!("{what} Carry on where you left off.")
+}
+
+fn what_ran(by: CutOff, tasks: &[String]) -> String {
+    let when = match by {
+        CutOff::Agent => "you stopped unexpectedly",
+        CutOff::Meh | CutOff::Unknown => "meh restarted",
+    };
+    format!(
+        "This ran in the background and stopped when {when}: {}. Start it again if you still need \
+         it.",
+        words::all(tasks)
+    )
+}
+
+fn no_longer_planned(plans: &[String]) -> String {
+    let texts: Vec<_> = plans.iter().map(|text| format!("\"{text}\"")).collect();
+    let what = if texts.is_empty() {
+        String::new()
+    } else {
+        format!(": {}", words::all(&texts))
+    };
+    format!(
+        "You had planned to go on by yourself later{what}. You were stopped since, so that may be \
+         gone. Look with CronList what's still planned, and plan again what you still need."
+    )
+}
+
+pub fn news_of(finished: &Finished) -> String {
+    let Finished {
+        title,
+        summary,
+        end,
+        waits_for_you,
+        ..
+    } = finished;
+    match end {
+        _ if *waits_for_you => format!("Your subthread \"{title}\" needs the person. {summary}"),
+        SubthreadEnd::Finished => format!("Your subthread \"{title}\" finished: {summary}"),
+        SubthreadEnd::Stopped => format!("Your subthread \"{title}\" was stopped."),
+        SubthreadEnd::Failed => {
+            format!("Your subthread \"{title}\" didn't finish. {summary}")
+        }
+    }
+}

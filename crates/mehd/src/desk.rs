@@ -1029,9 +1029,14 @@ impl Desk {
                     )
                     .into());
                 }
-                match device {
-                    Some(_) => worker.send_once(thread, id, content, device).await,
-                    None => worker.pass_on(thread, content, from).await,
+                if device.is_some() {
+                    worker.send_once(thread, id, content, device).await
+                } else {
+                    worker.pass_on(thread, content, from).await?;
+                    return Ok(Some(PutAway {
+                        waits_for_you: worker.summary(thread)?.waits_for_you,
+                        ..PutAway::default()
+                    }));
                 }
             }
             ThreadCommand::Edit { message, content } => worker.edit(thread, message, content).await,
@@ -1041,6 +1046,9 @@ impl Desk {
             }
             ThreadCommand::CancelWait { wait } => worker.cancel_wait(thread, wait).await,
             ThreadCommand::StopTask { task } => worker.stop_task(thread, task).await,
+            ThreadCommand::Interrupt if device.is_none() => {
+                worker.interrupt_for_a_thread(thread).await
+            }
             ThreadCommand::Interrupt => worker.interrupt(thread).await,
             ThreadCommand::Answer { question, answer } => {
                 self.answer_question(thread, question, answer, device)
@@ -1119,7 +1127,10 @@ impl Desk {
             info.unsaved.retain(|it| !threads.contains(&it.thread));
             info.unsaved.extend(unsaved.iter().cloned());
         });
-        PutAway { unsaved }
+        PutAway {
+            unsaved,
+            ..PutAway::default()
+        }
     }
 
     async fn unsaved_among(

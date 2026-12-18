@@ -163,37 +163,43 @@ impl Desk {
         }
         let news = pr.news(old.as_ref());
         let silently = (news.is_empty() && !is_logged).then(String::new);
-        for note in news.iter().cloned().chain(silently) {
+        let changed = news.iter().cloned().chain(silently).map(|note| {
             let pr = pr.short();
-            let kind = EventKind::PrChanged { pr, note };
-            self.worker().record(thread, kind).await?;
-        }
+            EventKind::PrChanged { pr, note }
+        });
+        let changed: Vec<_> = changed.collect();
         let (Some(old), false) = (old, news.is_empty()) else {
+            for changed in changed {
+                self.worker().record(thread, changed).await?;
+            }
             return Ok(());
         };
         let news = news.join(" ");
         let waits = before.waits;
         let hears_reviews = waits.iter().any(|wait| wait.what == Awaited::Review);
-        if pr.is_open()
+        let asks_you = pr.is_open()
             && pr.asks_for_changes_since(&old)
             && !hears_reviews
-            && before.archived.is_none()
-        {
-            self.tell_you(thread, news.clone()).await?;
-        }
+            && before.archived.is_none();
         let checks = pr.has_new_results_since(&old);
-        if waits.iter().any(|wait| match wait.what {
+        let is_awaited = waits.iter().any(|wait| match wait.what {
             Awaited::Checks => checks,
             Awaited::Review => !checks,
             _ => false,
-        }) {
-            return Ok(());
-        }
-        if failing(pr) && (checks || !failing(&old)) {
-            let how = "Fix only the failures this pull request caused, and never skip a check.";
-            self.worker().wake(thread, format!("{news} {how}")).await?;
+        });
+        if is_awaited {
+            for changed in changed {
+                self.worker().record(thread, changed).await?;
+            }
         } else {
-            self.worker().note(thread, news).await?;
+            let fails = failing(pr) && (checks || !failing(&old));
+            let worker = self.worker();
+            worker
+                .pull_request_changed(thread, changed, news.clone(), fails)
+                .await?;
+        }
+        if asks_you {
+            self.tell_you(thread, news).await?;
         }
         Ok(())
     }

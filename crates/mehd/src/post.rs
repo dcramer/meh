@@ -81,7 +81,7 @@ impl Desk {
                 }
                 sent
             }
-            Body::WaitOver { .. } => Ok(()),
+            _ => Ok(()),
         };
         let noted = match sent {
             Ok(()) => self.worker().letter_arrived(&letter),

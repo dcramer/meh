@@ -91,7 +91,7 @@ mod tests {
             )
             .unwrap();
         }
-        migrate(&mut db, None, &STEPS).unwrap();
+        migrate(&mut db, None, &STEPS[..7]).unwrap();
         let local = |thread: &str| -> serde_json::Value {
             let query = "SELECT local FROM threads WHERE id = ?1";
             let local: String = db.query_row(query, [thread], |row| row.get(0)).unwrap();

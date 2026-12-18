@@ -1,0 +1,741 @@
+use super::histories::History;
+use super::*;
+use crate::store::StoreError;
+use rand::{RngExt, SeedableRng, rngs::StdRng, seq::IndexedRandom};
+use std::collections::BTreeSet;
+
+const AT_COMMIT: u64 = 12;
+const LENGTH: usize = 14;
+const STEPS: &str = "send, send, send, hear, hear, edit, edit, remove, move, move, ask, \
+                     ask natively, answer, answer, check, note, wait, wait, end, end, app, app, \
+                     finish, finish, finish, step, step, stop, stop, refuse, recover, die, crash, \
+                     quit, archive, queue, lose, leave, begin, begin, limit, linger stop, linger stop, \
+                     finish vanish send, \
+                     finish doubt send";
+const ENDING: [&str; 6] = ["recover", "answer", "end", "send", "finish", "finish"];
+const AGAIN: &str = "cargo nextest run --locked -p mehd -E 'test(no_story_)'";
+const ONCE_WENT_WRONG: [&str; 14] = [
+    "send, hear, hear, crash, die, hear, finish, lose with locked 14 0",
+    "send, ask natively, quit, refuse, answer, ask",
+    "send, stop, quit with locked 2 5",
+    "archive, send, finish, doubt, send, edit, send, crash, send, stop with locked 17 2",
+    "send, stop, archive, hear",
+    "send, stop, hear with full 5 3",
+    "check, wait, send, step, app, ask, answer, finish, lose with locked 4 3",
+    "app, send, refuse with locked 4 1",
+    "app, hear, lose, finish, ask with locked 11 5",
+    "hear, crash, check, crash with full 8 2",
+    "send, linger, stop, limit",
+    "send, hear, limit, stop with locked 7 1",
+    "send, edit, send, edit, app, limit, stop with locked 11 5",
+    "send, send, linger, stop, check, ask natively, quit with full 9 5",
+];
+const MOST_TURNS_IT_TAKES: usize = 10;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Holds {
+    ForAPerson { is_saved: bool },
+    ForAnyone,
+}
+
+impl Holds {
+    fn outlasts_mehd(self) -> bool {
+        self != Self::ForAPerson { is_saved: false }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Message {
+    word: String,
+    id: MessageId,
+    is_from_a_person: bool,
+}
+
+#[derive(Clone, Default, Debug)]
+struct Told {
+    messages: Vec<Message>,
+    others: Vec<String>,
+    answers: Vec<String>,
+    app: Option<String>,
+    apps_before: BTreeSet<String>,
+    only_an_old_session_heard: BTreeSet<String>,
+    waits: Vec<Wait>,
+    holds: Option<Holds>,
+    began_by_itself: bool,
+}
+
+struct Taken {
+    began: usize,
+    done: usize,
+    after: Told,
+    what: String,
+}
+
+struct Stop {
+    folder: PathBuf,
+    heard: Vec<String>,
+    session_began_at: usize,
+    gone: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fault {
+    Full,
+    Locked,
+}
+
+#[derive(Default)]
+struct Faults {
+    writes: usize,
+    refused: usize,
+    first: usize,
+    last: usize,
+    kind: Option<Fault>,
+}
+
+impl Faults {
+    fn next(&mut self) -> Option<StoreError> {
+        self.writes += 1;
+        let kind = self.kind?;
+        let is_on = (self.first..=self.last).contains(&self.writes);
+        self.refused += usize::from(is_on);
+        is_on.then(|| match kind {
+            Fault::Full => StoreError::Full,
+            Fault::Locked => is_locked(),
+        })
+    }
+}
+
+struct Story {
+    dir: PathBuf,
+    history: History,
+    told: Told,
+    taken: Vec<Taken>,
+    stops: Arc<Mutex<Vec<Stop>>>,
+    faults: Arc<Mutex<Faults>>,
+    dice: StdRng,
+    words: usize,
+    heard_when_held: usize,
+    showed_it_heard: bool,
+}
+
+type Checked = std::result::Result<(), String>;
+
+fn is_a_word(token: &str) -> bool {
+    let digits = token.strip_suffix('z').and_then(|token| token.get(1..));
+    digits.is_some_and(|digits| !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()))
+}
+
+fn words(told: &str) -> impl Iterator<Item = &str> {
+    told.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|token| is_a_word(token))
+}
+
+fn heard_in_its_session(fake: &Fake) -> Vec<String> {
+    let script = fake.0.lock().unwrap();
+    script.heard[script.session_began_at..].to_vec()
+}
+
+fn carries_on(told: &str) -> bool {
+    let is_a_new_session = told.contains("You worked on this thread before");
+    let past = told.split_once("</meh-note>").filter(|_| is_a_new_session);
+    let new = past.map_or(told, |(_, new)| new);
+    new.contains("arry on") && words(new).next().is_none()
+}
+
+fn may_repeat(told: &str) -> bool {
+    told.contains("You may already have")
+}
+
+impl Told {
+    fn lets_start<'a>(&self, mut turns: impl Iterator<Item = &'a String>) -> bool {
+        self.holds.is_none() || turns.all(|told| self.began_by_itself && carries_on(told))
+    }
+
+    fn knows(&self, word: &str) -> bool {
+        let mut messages = self.messages.iter().map(|message| &message.word);
+        messages.any(|it| it == word)
+            || self.others.iter().any(|it| it == word)
+            || self.answers.iter().any(|it| it == word)
+            || self.app.as_deref() == Some(word)
+            || self.apps_before.contains(word)
+    }
+
+    fn forget_what_isnt_in_the_past(&mut self, heard: &[String]) {
+        let is_heard = |word: &str| heard.iter().any(|told| words(told).any(|it| it == word));
+        let told = self.others.iter().chain(&self.app);
+        let told: Vec<_> = told.filter(|word| is_heard(word)).cloned().collect();
+        self.only_an_old_session_heard.extend(told);
+    }
+
+    fn check(&self, heard: &[String], is_over: bool) -> Checked {
+        let mut read: Vec<&str> = vec![];
+        let at_once = heard.iter().filter(|told| told.starts_with("answer "));
+        let at_once: Vec<_> = at_once.flat_map(|told| words(told)).collect();
+        for told in heard {
+            let mut its: Vec<_> = words(told).collect();
+            its.dedup();
+            its.sort_by_key(|word| self.others.iter().position(|it| it == word));
+            for word in its {
+                if !self.knows(word) {
+                    return Err(format!("{word} was taken back, or never said"));
+                }
+                if !read.contains(&word) {
+                    read.push(word);
+                } else if !may_repeat(told) {
+                    return Err(format!("{word} came again without a word"));
+                }
+            }
+        }
+        let messages = self.messages.iter().map(|message| message.word.as_str());
+        let lists: [(&str, Vec<&str>); 3] = [
+            ("messages", messages.collect()),
+            ("others", self.others.iter().map(String::as_str).collect()),
+            ("answers", self.answers.iter().map(String::as_str).collect()),
+        ];
+        for (what, said) in lists {
+            let may_lack = |word: &&str| self.only_an_old_session_heard.contains(*word);
+            let is_at_once = |word: &str| what == "answers" && at_once.contains(&word);
+            let its = read.iter().filter(|word| said.contains(word)).copied();
+            let its: Vec<_> = its.filter(|word| !may_lack(word)).collect();
+            let said: Vec<_> = said.into_iter().filter(|word| !may_lack(word)).collect();
+            let in_line = |word: &&&str| !is_at_once(word);
+            let said_in_line: Vec<_> = said.iter().filter(in_line).collect();
+            let read_in_line: Vec<_> = its.iter().filter(in_line).collect();
+            if !said_in_line.starts_with(&read_in_line) {
+                return Err(format!("of the {what} {said:?} it read {its:?}"));
+            }
+            if is_over && its.len() < said.len() {
+                return Err(format!("of the {what} {said:?} only {its:?} came"));
+            }
+        }
+        let app = self
+            .app
+            .as_deref()
+            .filter(|app| !read.contains(app) && !self.only_an_old_session_heard.contains(*app));
+        match app {
+            Some(app) if is_over => Err(format!("{app} never came")),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl Story {
+    fn new(seed: u64, fault: Option<(Fault, usize, usize)>) -> Self {
+        let thread = ThreadId::made_at(1);
+        let dir = std::env::temp_dir().join(format!("meh-story-{thread}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let database = dir.join("threads.db");
+        let (kind, first, length) = match fault {
+            Some((kind, first, length)) => (Some(kind), first, length),
+            None => (None, 0, 0),
+        };
+        let faults = Arc::new(Mutex::new(Faults {
+            writes: 0,
+            refused: 0,
+            first,
+            last: first + length,
+            kind,
+        }));
+        let stops: Arc<Mutex<Vec<Stop>>> = Arc::default();
+        let fake: Arc<Mutex<Option<Fake>>> = Arc::default();
+        let prepare = {
+            let (dir, stops, faults, fake) =
+                (dir.clone(), stops.clone(), faults.clone(), fake.clone());
+            move |store: &mut Store| {
+                let (dir, stops, fake) = (dir.clone(), stops.clone(), fake.clone());
+                store.after_each_commit(move || {
+                    let fake = fake.lock().unwrap();
+                    let script = fake.as_ref().map(|fake| fake.0.lock().unwrap());
+                    let heard = script
+                        .map(|its| (its.heard.clone(), its.session_began_at, its.gone.clone()));
+                    let mut stops = stops.lock().unwrap();
+                    let folder = dir.join(stops.len().to_string());
+                    std::fs::create_dir_all(&folder).unwrap();
+                    for file in ["threads.db", "threads.db-wal"] {
+                        let _ = std::fs::copy(dir.join(file), folder.join(file));
+                    }
+                    let (heard, session_began_at, gone) = heard.unwrap_or_default();
+                    stops.push(Stop {
+                        folder,
+                        heard,
+                        session_began_at,
+                        gone,
+                    });
+                });
+                let faults = faults.clone();
+                store.breaks_when(Box::new(move || faults.lock().unwrap().next()));
+            }
+        };
+        let history = History::kept_in(thread, database, Arc::new(prepare));
+        *fake.lock().unwrap() = Some(history.fake.clone());
+        Self {
+            dir,
+            history,
+            told: Told::default(),
+            taken: vec![],
+            stops,
+            faults,
+            dice: StdRng::seed_from_u64(seed),
+            words: 0,
+            heard_when_held: 0,
+            showed_it_heard: false,
+        }
+    }
+
+    fn word(&mut self, of: char) -> String {
+        self.words += 1;
+        format!("{of}{}z", self.words)
+    }
+
+    fn commits(&self) -> usize {
+        self.stops.lock().unwrap().len()
+    }
+
+    fn may_run(&self) -> bool {
+        self.history.runs() || self.told.began_by_itself
+    }
+
+    fn has_heard(&self, word: &str) -> bool {
+        let heard = self.history.fake.heard();
+        heard.iter().any(|told| words(told).any(|it| it == word))
+    }
+
+    async fn say(&mut self, is_from_a_person: bool) {
+        let word = self.word(if is_from_a_person { 'm' } else { 'h' });
+        let device = is_from_a_person.then(|| DeviceId::made_at(1));
+        let (id, content) = (MessageId::made_at(now_ms()), vec![Block::text(&word)]);
+        let (worker, thread) = (&self.history.worker, self.history.thread);
+        let sent = worker.send_once(thread, Some(id), content, device).await;
+        if sent.is_ok() {
+            self.told.messages.push(Message {
+                word,
+                id,
+                is_from_a_person,
+            });
+            if is_from_a_person || self.told.holds == Some(Holds::ForAnyone) {
+                self.told.holds = None;
+            }
+        }
+    }
+
+    async fn ask(&mut self, blocks: bool) {
+        let summary = self.history.worker.summary(self.history.thread).unwrap();
+        if summary.question.is_none() && self.history.runs() && self.history.has_agent() {
+            self.showed_it_heard = true;
+            self.history.fake.say(EventKind::Asked {
+                id: QuestionId::made_at(now_ms()),
+                question: "Which?".into(),
+                choices: vec![],
+                pick: None,
+                blocks,
+                offer: None,
+            });
+        }
+    }
+
+    async fn take(&mut self, step: &str) {
+        let (worker, thread) = (self.history.worker.clone(), self.history.thread);
+        let mut ends_it = match step {
+            "finish" => self.history.runs() && self.history.has_agent(),
+            "stop" => self.may_run() && self.history.has_agent(),
+            _ => false,
+        };
+        match step {
+            "send" => self.say(true).await,
+            "hear" => self.say(false).await,
+            "edit" => {
+                let word = self.word('e');
+                let Some(old) = self.told.messages.choose(&mut self.dice).cloned() else {
+                    return;
+                };
+                let content = vec![Block::text(&word)];
+                if worker.edit(thread, old.id, content).await.is_ok() {
+                    let mut its = self.told.messages.iter_mut();
+                    its.find(|it| it.id == old.id).unwrap().word = word;
+                }
+            }
+            "remove" => {
+                let Some(old) = self.told.messages.choose(&mut self.dice).cloned() else {
+                    return;
+                };
+                if worker.remove(thread, old.id).await.is_ok() {
+                    self.told.messages.retain(|it| it.id != old.id);
+                }
+            }
+            "move" => {
+                let of = |dice: &mut StdRng| self.told.messages.choose(dice).cloned();
+                let (Some(old), Some(before)) = (of(&mut self.dice), of(&mut self.dice)) else {
+                    return;
+                };
+                let before = self.dice.random_bool(0.7).then_some(before.id);
+                let moved = worker.move_before(thread, old.id, before).await;
+                if moved.is_ok() && before != Some(old.id) {
+                    let messages = &mut self.told.messages;
+                    messages.retain(|it| it.id != old.id);
+                    let at = before.and_then(|id| messages.iter().position(|it| it.id == id));
+                    messages.insert(at.unwrap_or(messages.len()), old);
+                }
+            }
+            "ask" => self.ask(false).await,
+            "ask natively" => self.ask(true).await,
+            "answer" => {
+                let word = self.word('a');
+                let question = worker.summary(thread).unwrap().question;
+                let Some(question) = question else { return };
+                let device = DeviceId::made_at(1);
+                let answered = worker.answer(thread, question, word.clone(), device);
+                if answered.await.is_ok() {
+                    self.told.answers.push(word);
+                    self.told.holds = None;
+                }
+            }
+            "check" | "note" => {
+                let word = self.word('c');
+                let told = match step {
+                    "check" => worker.wake(thread, word.clone()).await,
+                    _ => worker.note(thread, word.clone()).await,
+                };
+                if told.is_ok() {
+                    self.told.others.push(word);
+                }
+            }
+            "wait" => {
+                let word = self.word('w');
+                let mut wait = wait(word.trim_end_matches('z'));
+                wait.what = threads(&[ThreadId::made_at(self.words as u64)]);
+                if worker.wait(thread, wait.clone()).await.is_ok() {
+                    self.told.waits.push(wait);
+                }
+            }
+            "end" => {
+                let Some(wait) = self.told.waits.first().cloned() else {
+                    return;
+                };
+                let word = format!("{}z", wait.text);
+                let over = Over {
+                    detail: format!("{word} came"),
+                    ..over(&wait)
+                };
+                let ended = worker.waits_over(thread, vec![over]).await;
+                if ended.is_ok() {
+                    self.told.waits.remove(0);
+                    self.told.others.push(word);
+                }
+            }
+            "app" => {
+                let word = self.word('p');
+                let set = worker.set_context(thread, "app".into(), "App".into(), word.clone());
+                if set.await.is_ok() {
+                    let before = self.told.app.replace(word);
+                    self.told.apps_before.extend(before);
+                }
+            }
+            "stop" => {
+                let starts_the_rest = self.may_run() && {
+                    let messages = self.told.messages.iter();
+                    let from_a_person = messages.filter(|it| it.is_from_a_person);
+                    let mut said = from_a_person.map(|it| &it.word).chain(&self.told.answers);
+                    said.any(|word| !self.has_heard(word))
+                };
+                let refused = self.faults.lock().unwrap().refused;
+                let stopped = worker.interrupt(thread).await;
+                ends_it &= stopped.is_ok();
+                worker.settled().await;
+                if stopped.is_ok() && !starts_the_rest {
+                    let is_saved = self.faults.lock().unwrap().refused == refused;
+                    self.told.holds = Some(Holds::ForAPerson { is_saved });
+                }
+            }
+            "archive" => {
+                ends_it = worker.archive(thread, Archived::ByHand).await.is_ok();
+                if ends_it {
+                    self.told.waits.clear();
+                    self.told.holds.get_or_insert(Holds::ForAnyone);
+                }
+            }
+            "lose" => {
+                self.told
+                    .forget_what_isnt_in_the_past(&self.history.fake.heard());
+                let session = self.history.fake.session();
+                self.history.fake.0.lock().unwrap().gone.push(session);
+                self.history.take("die").await;
+            }
+            "linger" => self.history.fake.0.lock().unwrap().wont_stop = true,
+            "leave" => {
+                if self.history.has_agent() && self.history.runs() {
+                    let tests = BackgroundTask {
+                        id: "b1".into(),
+                        subject: "Run the tests".into(),
+                        since_ms: None,
+                    };
+                    self.history
+                        .fake
+                        .say(EventKind::Background { tasks: vec![tests] });
+                }
+            }
+            "begin" => {
+                if self.history.has_agent() && !self.history.runs() {
+                    let fake = &self.history.fake;
+                    fake.say(EventKind::TurnStarted);
+                    fake.say(EventKind::AgentMessage {
+                        id: MessageId::made_at(now_ms()),
+                        content: vec![Block::text("The tests ended")],
+                    });
+                    self.history.worker.settled().await;
+                    self.told.began_by_itself = true;
+                    self.showed_it_heard = true;
+                }
+            }
+            "limit" => {
+                if self.history.has_agent() && self.history.runs() {
+                    self.history.fake.say(EventKind::Paused {
+                        window: "w".into(),
+                        until_ms: now_ms(),
+                        auto_resume: true,
+                        tries_again: false,
+                        cut_off: None,
+                    });
+                    self.history.fake.say(finished(TurnEnd::Finished));
+                    self.showed_it_heard = true;
+                }
+            }
+            "quit" => {
+                self.history.take("quit").await;
+                self.told.holds = self.told.holds.filter(|holds| holds.outlasts_mehd());
+            }
+            "crash" if self.showed_it_heard => self.history.take("die").await,
+            _ => self.history.take(step).await,
+        }
+        self.history.worker.settled().await;
+        self.told.began_by_itself &= !ends_it || self.history.runs();
+        self.showed_it_heard |= matches!(step, "finish" | "stop");
+        self.showed_it_heard &= self.may_run();
+    }
+
+    async fn takes(&mut self, step: &str) -> Checked {
+        let (began, held_before) = (self.commits(), self.told.holds);
+        self.take(step).await;
+        self.history.worker.settled().await;
+        self.taken.push(Taken {
+            began,
+            done: self.commits(),
+            after: self.told.clone(),
+            what: step.to_owned(),
+        });
+        let heard = heard_in_its_session(&self.history.fake);
+        let starts = |told: &&String| told.starts_with("send");
+        let turns = heard.iter().filter(starts).count();
+        let is_still_held = self.told.holds.is_some() && held_before == self.told.holds;
+        let new = heard.iter().filter(starts).skip(self.heard_when_held);
+        if is_still_held && !self.told.lets_start(new) {
+            return Err(format!("it started by itself: {heard:#?}"));
+        }
+        self.heard_when_held = turns;
+        self.told
+            .check(&heard, false)
+            .map_err(|why| format!("{why}: {heard:#?}"))
+    }
+
+    async fn play(&mut self, steps: &[&str]) -> Checked {
+        for step in steps {
+            let taken = self.takes(step).await;
+            taken.map_err(|why| format!("after {step}, {why}"))?;
+        }
+        self.faults.lock().unwrap().kind = None;
+        tokio::time::advance(WRITE_AGAIN).await;
+        self.history.worker.settled().await;
+        for step in ENDING {
+            let taken = self.takes(step).await;
+            taken.map_err(|why| format!("at the end, after {step}, {why}"))?;
+        }
+        ends_well(
+            &self.history.fake,
+            &self.history.worker,
+            self.history.thread,
+        )
+        .await?;
+        let heard = heard_in_its_session(&self.history.fake);
+        let all = self.told.check(&heard, true);
+        all.map_err(|why| format!("{why}: {heard:#?}"))
+    }
+
+    async fn survives_every_stop(&self) -> Checked {
+        let stops = std::mem::take(&mut *self.stops.lock().unwrap());
+        for (at, stop) in stops.iter().enumerate().skip(1) {
+            let commits = at + 1;
+            let next = self.taken.iter().position(|taken| commits < taken.done);
+            let next = next.unwrap_or(self.taken.len());
+            let before = next.checked_sub(1).map(|at| &self.taken[at]);
+            let during = self.taken.get(next).filter(|taken| taken.began < commits);
+            let before = before.map_or_else(Told::default, |taken| taken.after.clone());
+            let during = during.map(|taken| (&taken.after, &taken.what));
+            let went = after_a_stop(self.history.thread, stop, &before, during).await;
+            let what = during.map(|(_, what)| what);
+            went.map_err(|why| {
+                let kept = stop.folder.display();
+                format!("stopped at commit {commits}, during {what:?}, in {kept}: {why}")
+            })?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Story {
+    fn drop(&mut self) {
+        if std::env::var("KEEP").is_ok() {
+            return;
+        }
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+async fn ends_well(fake: &Fake, worker: &Worker, thread: ThreadId) -> Checked {
+    for _ in 0..MOST_TURNS_IT_TAKES {
+        worker.settled().await;
+        let summary = worker.summary(thread).unwrap();
+        let has_agent = {
+            let script = fake.0.lock().unwrap();
+            script.say.as_ref().is_some_and(|say| !say.is_closed())
+        };
+        if summary.as_stored().running && !has_agent {
+            return Err(format!("it runs without an agent: {summary:?}"));
+        } else if summary.as_stored().running {
+            fake.say(finished(TurnEnd::Finished));
+        } else if summary.as_stored().due || summary.waits_for_you.is_some() {
+            return Err(format!("it doesn't settle: {summary:?}"));
+        } else {
+            return Ok(());
+        }
+    }
+    Err("it never settles".into())
+}
+
+async fn after_a_stop(
+    thread: ThreadId,
+    stop: &Stop,
+    before: &Told,
+    during: Option<(&Told, &String)>,
+) -> Checked {
+    let fake = Fake::default();
+    {
+        let mut script = fake.0.lock().unwrap();
+        script.heard = stop.heard.clone();
+        script.session_began_at = stop.session_began_at;
+        script.gone.clone_from(&stop.gone);
+        (script.steerable, script.steers_at_once) = (true, true);
+    }
+    let store = Store::open(&stop.folder.join("threads.db")).unwrap();
+    let worker = Worker::start(store, Arc::new(fake.clone())).unwrap();
+    worker.settled().await;
+    let holds = during.is_none() && before.holds.is_some_and(Holds::outlasts_mehd);
+    let heard = fake.heard();
+    if holds && !before.lets_start(heard.iter().skip(stop.heard.len())) {
+        return Err(format!("it started by itself: {heard:#?}"));
+    }
+    let (last, person) = ("m0z", Some(DeviceId::made_at(1)));
+    let sent = worker.send(thread, vec![Block::text(last)], person);
+    sent.await.map_err(|error| error.to_string())?;
+    ends_well(&fake, &worker, thread).await?;
+    let heard = heard_in_its_session(&fake);
+    let check = |told: &Told| {
+        let mut told = told.clone();
+        told.messages.push(Message {
+            word: last.to_owned(),
+            id: MessageId::made_at(1),
+            is_from_a_person: true,
+        });
+        told.check(&heard, true)
+    };
+    let first = check(before);
+    let went = match during {
+        Some((after, _)) if first.is_err() => check(after),
+        _ => first,
+    };
+    went.map_err(|why| format!("{why}: {heard:#?}"))
+}
+
+async fn plays(steps: &[&str], seed: u64, fault: Option<(Fault, usize, usize)>) -> Checked {
+    let mut story = Story::new(seed, fault);
+    story.play(steps).await?;
+    story.survives_every_stop().await
+}
+
+async fn shortest(
+    mut steps: Vec<&str>,
+    seed: u64,
+    fault: Option<(Fault, usize, usize)>,
+    mut why: String,
+) -> (Vec<&str>, String) {
+    let mut at = 0;
+    while at < steps.len() {
+        let mut fewer = steps.clone();
+        fewer.remove(at);
+        match plays(&fewer, seed, fault).await {
+            Err(still) => (steps, why, at) = (fewer, still, 0),
+            Ok(()) => at += 1,
+        }
+    }
+    (steps, why)
+}
+
+fn steps_of(seed: u64) -> Vec<&'static str> {
+    let mut dice = StdRng::seed_from_u64(seed);
+    let known: Vec<_> = STEPS.split(", ").collect();
+    let steps = (0..LENGTH).map(|_| *known.choose(&mut dice).unwrap());
+    let split = |step: &'static str| match step {
+        "ask natively" => vec![step],
+        _ => step.split(' ').collect(),
+    };
+    steps.flat_map(split).collect()
+}
+
+fn fault_of(seed: u64) -> Option<(Fault, usize, usize)> {
+    let mut dice = StdRng::seed_from_u64(seed.wrapping_mul(7919));
+    let kind = *[None, Some(Fault::Full), Some(Fault::Locked)]
+        .choose(&mut dice)
+        .unwrap();
+    kind.map(|kind| (kind, dice.random_range(1..40), dice.random_range(0..6)))
+}
+
+async fn plays_as_written(story: &str) -> Checked {
+    let (steps, fault) = story.split_once(" with ").unwrap_or((story, ""));
+    let steps: Vec<_> = steps.split(", ").collect();
+    let fault: Vec<_> = fault.split(' ').collect();
+    let number = |text: &str| text.parse::<usize>().unwrap();
+    let fault = match fault[..] {
+        ["full", first, more] => Some((Fault::Full, number(first), number(more))),
+        ["locked", first, more] => Some((Fault::Locked, number(first), number(more))),
+        _ => None,
+    };
+    plays(&steps, 1, fault).await
+}
+
+#[tokio::test(start_paused = true)]
+async fn stories_that_once_went_wrong_go_well() {
+    for story in ONCE_WENT_WRONG {
+        let played = plays_as_written(story).await;
+        played.unwrap_or_else(|why| panic!("{story}: {why}"));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_story_loses_repeats_or_reorders_what_an_agent_is_told_wherever_mehd_stops() {
+    let asked = std::env::var("STORIES").unwrap_or_else(|_| format!("1-{AT_COMMIT}"));
+    if asked.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        let played = plays_as_written(&asked).await;
+        return played.unwrap_or_else(|why| panic!("{why}"));
+    }
+    let (first, last) = asked.split_once('-').unwrap_or((&asked, &asked));
+    let (first, last): (u64, u64) = (first.parse().unwrap(), last.parse().unwrap());
+    for seed in first..=last {
+        let (steps, fault) = (steps_of(seed), fault_of(seed));
+        if let Err(why) = plays(&steps, seed, fault).await {
+            let (few, why) = shortest(steps.clone(), seed, fault, why).await;
+            panic!(
+                "seed {seed}, {steps:?} with {fault:?}\n{why}\nThe shortest: {few:?}\nAgain: \
+                 STORIES={seed} {AGAIN}"
+            );
+        }
+    }
+}

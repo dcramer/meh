@@ -275,7 +275,11 @@ mod tests {
     fn turns_from_before_are_written_and_what_cant_be_read_is_left_out() {
         let mut db = Connection::open_in_memory().unwrap();
         migrate(&mut db, None, &STEPS[..8]).unwrap();
-        let mut store = Store { db, spare: None };
+        let mut store = Store {
+            db,
+            spare: None,
+            breaks: None,
+        };
         let (thread, _) = with_thread(&mut store);
         for (seq, (at_ms, kind)) in (2..).zip(said()) {
             insert_event(&store.db, thread, &Event { seq, at_ms, kind }).unwrap();
@@ -331,7 +335,11 @@ mod tests {
         let old = "INSERT INTO settings VALUES ('readings/p', '[]'), ('places', '[]')";
         db.execute(old, []).unwrap();
         migrate(&mut db, None, &STEPS).unwrap();
-        let store = Store { db, spare: None };
+        let store = Store {
+            db,
+            spare: None,
+            breaks: None,
+        };
         let parents = store.used_after(0, 10).unwrap();
         let parents: Vec<_> = parents.iter().map(|turn| turn.parent).collect();
         assert_eq!(parents, [None, Some(parent), None]);

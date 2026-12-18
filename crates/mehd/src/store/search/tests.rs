@@ -36,7 +36,7 @@ impl Bench {
         };
         let local = Local::default();
         self.store
-            .create(thread, project, 1, created, &local)
+            .create(thread, project, 1, vec![created], &local)
             .unwrap();
         thread
     }
@@ -302,7 +302,11 @@ fn what_was_said_before_there_was_a_search_is_found_too() {
     log(1, 2, 20, EventKind::MessageEdited { id, content });
     migrate(&mut db, None, &STEPS).unwrap();
 
-    let store = Store { db, spare: None };
+    let store = Store {
+        db,
+        spare: None,
+        breaks: None,
+    };
     let bench = Bench { store, at_ms: 40 };
     let expected = [
         (threads[0], 1, "Bump sqlx last".into()),

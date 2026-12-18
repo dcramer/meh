@@ -63,10 +63,10 @@ ends its turn, and the worker wakes it.
 - Claude can also plan to carry on by itself, with its own tools. The thread says when, and what with. It's Claude
   that keeps the time then, not the worker: if Claude or the worker stops in between, Claude hears that its plan may be
   gone, and makes it again if it still needs it.
-- After eight turns in a row without you, a thread waits for you. What happens meanwhile, and what other threads tell it,
-  is still in the conversation, and **Resume** at the end lets it go on with all of that. Turns that another
-  thread's message starts count too. So a loop can't use up your limit overnight. Turns that Claude
-  plans itself don't count yet.
+- After eight turns in a row without you, a thread waits for you. What happens meanwhile, and what other threads tell
+  it, is still in the conversation, and **Resume** at the end lets it go on with all of that. An agent that writes to a
+  thread that waits for you, or that you stopped, hears that its message waits too. Turns that another thread's message
+  starts count too. So a loop can't use up your limit overnight. Turns that Claude plans itself don't count yet.
 
 ## A new task
 
@@ -121,8 +121,8 @@ The thread that started it hears once, each time the subthread is done:
 - **It finished, failed or was stopped.** It isn't finished while something still runs in the background, or while it
   waits or plans to carry on by itself. A failure is told at once, whatever still runs. Deleting it before it's done
   counts as stopping it.
-- **It needs you.** It asked something, was signed out, used up its turns without you, or is paused until you resume
-  it. That's told at once too, even if something still runs in the background.
+- **It needs you.** It asked something, was signed out, used up its turns without you, got something to do after you
+  stopped it, or is paused until you resume it. That's told at once too, even if something still runs in the background.
 
 An agent that's working hears it at its next step. Otherwise it hears it with its next message, because news alone
 doesn't start a turn. To be started by it, an agent [waits](#waiting) for the subthread. It isn't told again then.

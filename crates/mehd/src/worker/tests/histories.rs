@@ -19,12 +19,15 @@ const STILL_OPEN: [(&str, &str, &str, &str); 2] = [
 const AGAIN: &str = "cargo nextest run --locked -p mehd -E 'test(no_history_)'";
 const ONCE_NOTHING_ELSE_HAPPENS: Duration = Duration::from_secs(1);
 
-struct History {
+type Prepare = Arc<dyn Fn(&mut Store) + Send + Sync>;
+
+pub(super) struct History {
     database: PathBuf,
+    prepare: Prepare,
     _keeps_it: Store,
-    fake: Fake,
-    worker: Worker,
-    thread: ThreadId,
+    pub(super) fake: Fake,
+    pub(super) worker: Worker,
+    pub(super) thread: ThreadId,
     said: Vec<String>,
 }
 
@@ -32,6 +35,10 @@ impl History {
     fn new() -> Self {
         let thread = ThreadId::made_at(1);
         let database = PathBuf::from(format!("file:{thread}?mode=memory&cache=shared"));
+        Self::kept_in(thread, database, Arc::new(|_| {}))
+    }
+
+    pub(super) fn kept_in(thread: ThreadId, database: PathBuf, prepare: Prepare) -> Self {
         let mut store = Store::open(&database).unwrap();
         let created = EventKind::Created {
             title: "t".into(),
@@ -42,19 +49,19 @@ impl History {
             },
             parent: None,
         };
-        let local = Local {
-            delivered: 1,
-            ..Local::default()
-        };
+        let local = Local { ..Local::default() };
         let project = ProjectId::made_at(1);
-        store.create(thread, project, 1, created, &local).unwrap();
+        store
+            .create(thread, project, 1, vec![created], &local)
+            .unwrap();
         let fake = Fake::default();
         let mut script = fake.0.lock().unwrap();
         (script.steerable, script.steers_at_once) = (true, true);
         drop(script);
         Self {
-            worker: Self::start(&database, &fake),
+            worker: Self::start(&database, &fake, &prepare),
             database,
+            prepare,
             _keeps_it: store,
             fake,
             thread,
@@ -62,11 +69,13 @@ impl History {
         }
     }
 
-    fn start(database: &Path, fake: &Fake) -> Worker {
-        Worker::start(Store::open(database).unwrap(), Arc::new(fake.clone())).unwrap()
+    fn start(database: &Path, fake: &Fake, prepare: &Prepare) -> Worker {
+        let mut store = Store::open(database).unwrap();
+        prepare(&mut store);
+        Worker::start(store, Arc::new(fake.clone())).unwrap()
     }
 
-    fn runs(&self) -> bool {
+    pub(super) fn runs(&self) -> bool {
         self.worker
             .summary(self.thread)
             .unwrap()
@@ -74,7 +83,7 @@ impl History {
             .running
     }
 
-    fn has_agent(&self) -> bool {
+    pub(super) fn has_agent(&self) -> bool {
         let script = self.fake.0.lock().unwrap();
         script.say.as_ref().is_some_and(|say| !say.is_closed())
     }
@@ -102,7 +111,7 @@ impl History {
         self.fake.0.lock().unwrap().heard.truncate(from);
     }
 
-    async fn take(&mut self, step: &str) {
+    pub(super) async fn take(&mut self, step: &str) {
         let script = || self.fake.0.lock().unwrap();
         match step {
             "send" => {
@@ -149,7 +158,7 @@ impl History {
             "quit" => {
                 self.worker.stop().await;
                 self.agent_is_gone();
-                self.worker = Self::start(&self.database, &self.fake);
+                self.worker = Self::start(&self.database, &self.fake, &self.prepare);
             }
             "queue" => script().steers_at_once = false,
             _ => panic!("there's no step called {step}"),

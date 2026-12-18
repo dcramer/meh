@@ -290,7 +290,12 @@ async fn run(way: Way, given: Given, network: &Network) -> Vec<Asked> {
     let its_own = worker.skills(thread).await.unwrap().await.unwrap();
     assert!(its_own.iter().any(|its| its.name == SKILL), "{its_own:?}");
     worker
-        .note(thread, "#482 failed /ship".into())
+        .set_context(
+            thread,
+            "a".into(),
+            "Board".into(),
+            "#482 failed /ship".into(),
+        )
         .await
         .unwrap();
     let again = vec![picture, Block::text("$ship on")];

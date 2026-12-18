@@ -3,7 +3,7 @@ use meh_link::api::Finished;
 use meh_proto::{
     event::{EventKind, SubthreadEnd, TurnEnd},
     id::ThreadId,
-    thread::Summary,
+    thread::{Summary, WaitsForYou},
 };
 use rusqlite::{Connection, params};
 
@@ -51,13 +51,13 @@ pub fn of_deleted(thread: ThreadId, parent: ThreadId, summary: &Summary) -> Fini
     }
 }
 
-pub fn has_used_up_its_turns(
+pub fn waits_for_someone_now(
     db: &Connection,
     thread: ThreadId,
     summary: &Summary,
     why: &[EventKind],
 ) -> Result<bool> {
-    if !why.iter().any(has_no_turns_left) {
+    if !why.iter().any(says_it_waits) {
         return Ok(false);
     }
     let first = (summary.seq + 1).saturating_sub(why.len() as u64);
@@ -75,7 +75,7 @@ pub fn has_used_up_its_turns(
     Ok(!was_told)
 }
 
-fn has_no_turns_left(kind: &EventKind) -> bool {
+fn says_it_waits(kind: &EventKind) -> bool {
     matches!(
         kind,
         EventKind::Note {
@@ -111,9 +111,24 @@ fn what_it_needs(
             "It was interrupted, and goes on once someone writes to it.".to_owned(),
         ));
     }
-    Ok(why.iter().any(has_no_turns_left).then(|| {
-        "It used up its turns without the person, and goes on once they write to it.".to_owned()
-    }))
+    let waits = why.iter().any(says_it_waits);
+    Ok(waits.then(|| what_holds(summary.waits_for_you)))
+}
+
+fn what_holds(why: Option<WaitsForYou>) -> String {
+    let what = match why {
+        None | Some(WaitsForYou::OutOfTurns) => "It used up its turns without the person",
+        Some(WaitsForYou::YouStoppedIt) => "The person stopped it",
+        Some(WaitsForYou::AThreadStoppedIt) => "It was stopped",
+        Some(WaitsForYou::CutOff) => "It kept being cut off",
+        Some(WaitsForYou::NoRoom) => "The disk was full",
+        Some(_) => "It couldn't go on",
+    };
+    let who = match why.is_none_or(WaitsForYou::needs_a_person) {
+        true => "they write",
+        false => "someone writes",
+    };
+    format!("{what}, and it goes on once {who} to it.")
 }
 
 fn how_it_ended(

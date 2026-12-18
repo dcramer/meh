@@ -1,10 +1,17 @@
 pub mod begin;
+pub mod everything;
+mod queue;
+mod words;
 
-use super::{Local, Result, Store, StoreError, news, read_local, read_summary};
+pub use queue::follow;
+pub use words::{MAY_BE_KNOWN, news_of};
+
+use super::{Result, Store, StoreError, news, read_local, read_summary};
 use meh_link::api::Finished;
 use meh_proto::{
-    event::{EventKind, SubthreadEnd},
-    id::ThreadId,
+    content::Block,
+    event::{CutOff, EventKind, Offer, Sender},
+    id::{MessageId, QuestionId, ThreadId},
     thread::Summary,
 };
 use rusqlite::{Connection, Row, TransactionBehavior, params};
@@ -38,6 +45,66 @@ pub enum Body {
         #[serde(default)]
         covers: BTreeMap<ThreadId, Seen>,
     },
+    WaitCancelled {
+        text: String,
+    },
+    Message {
+        message: MessageId,
+        content: Vec<Block>,
+        from_a_person: bool,
+        #[serde(default)]
+        from: Option<Sender>,
+        #[serde(default)]
+        queued: bool,
+    },
+    Answer {
+        question: QuestionId,
+        asked: String,
+        #[serde(default)]
+        offer: Option<Offer>,
+        answer: String,
+        #[serde(default)]
+        queued: bool,
+    },
+    PullRequest {
+        news: String,
+        fails: bool,
+    },
+    GoOn {
+        why: GoesOn,
+        #[serde(default)]
+        steps: Vec<String>,
+    },
+    Lost {
+        by: CutOff,
+        #[serde(default)]
+        background: Vec<String>,
+        #[serde(default)]
+        plans: Option<Vec<String>>,
+    },
+    Setup {
+        error: String,
+    },
+    Emptied,
+    App {
+        name: String,
+        text: String,
+    },
+    Note {
+        text: String,
+        #[serde(default)]
+        answers: Vec<QuestionId>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GoesOn {
+    MehRestarted,
+    AgentStopped,
+    LimitIsOver,
+    LimitMayBeOver,
+    SignedIn,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,24 +117,48 @@ pub struct Item {
     pub event: Option<u64>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Id {
+    Is(String),
+    OfItsLine(&'static str),
+    NextOf(String),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewItem {
-    pub id: String,
+    pub id: Id,
     pub body: Body,
     pub starts: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ItemChange {
-    Put { item: NewItem, shown_by: usize },
-    Show { id: String, by: usize },
+    Put {
+        item: NewItem,
+        shown_by: Option<usize>,
+    },
+    Show {
+        id: String,
+        by: usize,
+    },
     Withdraw(Vec<String>),
-    Hand { ids: Vec<String>, handover: String },
+    WithdrawAll(&'static str),
+    Hand {
+        ids: Vec<String>,
+        handover: String,
+    },
     Heard,
-    ComeBack { is_doubtful: bool },
-    TheseComeBack { ids: Vec<String>, is_doubtful: bool },
-    Refuse,
+    ComeBack {
+        is_doubtful: bool,
+    },
+    TheseComeBack {
+        ids: Vec<String>,
+        is_doubtful: bool,
+    },
+    Refuse(String),
 }
+
+pub const GO_ON: &str = "go-on";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Letter {
@@ -93,48 +184,43 @@ pub fn over(thread: ThreadId, line: u64) -> String {
     format!("over:{thread}:{line}")
 }
 
+pub fn answer(question: QuestionId) -> String {
+    format!("answer:{question}")
+}
+
 pub fn note_whats_coming(db: &Connection, thread: ThreadId, summary: &mut Summary) -> Result<()> {
-    let is_held = summary.pause().is_some() || summary.sign_in.is_some();
-    if is_held || summary.archived.is_some() {
+    summary.waits_for_you = None;
+    let is_put_off = summary.pause().is_some() || summary.sign_in.is_some();
+    if is_put_off || summary.archived.is_some() {
         summary.store_due(false);
         return Ok(());
     }
     if summary.as_stored().running {
         return Ok(());
     }
-    let local = read_local(db, thread)?;
-    let is_told_something = local.nudge.is_some() || local.unheard.is_some();
-    let is_due = is_told_something || has_a_message(db, thread, &local)? || {
-        let mut query = db.prepare_cached(
-            "SELECT EXISTS (
-                 SELECT 1 FROM inbox
-                 WHERE thread = ?1 AND state IN ('waiting', 'handed') AND starts AND place > ?2
-             )",
-        )?;
-        query.query_row(
-            params![thread.to_string(), local.held_items as i64],
-            |row| row.get(0),
-        )?
-    };
-    summary.store_due(is_due);
+    let mut query = db.prepare_cached(
+        "SELECT count(*) > 0, coalesce(max(id GLOB 'go-on:*'), 0) FROM inbox
+         WHERE thread = ?1 AND state IN ('waiting', 'handed') AND starts",
+    )?;
+    let coming = query.query_row([thread.to_string()], |row| Ok((row.get(0)?, row.get(1)?)));
+    let (would_start, goes_on): (bool, bool) = coming?;
+    if would_start {
+        let local = read_local(db, thread)?;
+        let is_held = !(goes_on && local.next_turn_is_free);
+        summary.waits_for_you = local.waits_for_you.filter(|_| is_held);
+    }
+    summary.store_due(would_start && summary.waits_for_you.is_none());
     Ok(())
 }
 
-fn has_a_message(db: &Connection, thread: ThreadId, local: &Local) -> Result<bool> {
+pub fn has_handed(db: &Connection, thread: ThreadId) -> Result<bool> {
     let mut query = db.prepare_cached(
         "SELECT EXISTS (
-             SELECT 1 FROM events AS said
-             WHERE thread = ?1 AND seq > ?2 AND body ->> '$.kind' = 'user_message'
-             AND NOT EXISTS (
-                 SELECT 1 FROM events
-                 WHERE thread = ?1 AND seq > said.seq
-                 AND body ->> '$.kind' = 'message_removed'
-                 AND body ->> '$.id' = said.body ->> '$.id'
-             )
+             SELECT 1 FROM inbox
+             WHERE thread = ?1 AND state IN ('waiting', 'handed') AND state = 'handed'
          )",
     )?;
-    let after = local.delivered.max(local.held_at) as i64;
-    Ok(query.query_row(params![thread.to_string(), after], |row| row.get(0))?)
+    Ok(query.query_row([thread.to_string()], |row| row.get(0))?)
 }
 
 pub fn tell_the_parent(
@@ -155,7 +241,7 @@ pub fn tell_the_parent(
         db.prepare_cached("UPDATE threads SET owes_news = ?2 WHERE id = ?1")?
             .execute(params![id, goes_on])?;
     }
-    if goes_on || !(owed || news::has_used_up_its_turns(db, thread, summary, why)?) {
+    if goes_on || !(owed || news::waits_for_someone_now(db, thread, summary, why)?) {
         return Ok(None);
     }
     tell(db, parent, news::of(db, thread, parent, summary, why)?)
@@ -205,18 +291,48 @@ fn put_news(db: &Connection, finished: Finished, work: Option<String>) -> Result
         Some(line) => over(finished.thread, line),
         None => format!("over:{}:at:{}", finished.thread, crate::now_ms()),
     };
-    let (body, starts) = (Body::Over { finished, work }, false);
+    let (id, body, starts) = (Id::Is(id), Body::Over { finished, work }, false);
     put(db, parent, &NewItem { id, body, starts }, None)
 }
 
+fn id_of(db: &Connection, thread: &str, id: &Id, event: Option<u64>) -> Result<String> {
+    let series = match id {
+        Id::Is(id) => return Ok(id.clone()),
+        Id::OfItsLine(what) => {
+            let last = "SELECT coalesce(max(seq), 0) FROM events WHERE thread = ?1";
+            let line = match event {
+                Some(line) => line as i64,
+                None => db.query_row(last, [thread], |row| row.get(0))?,
+            };
+            return Ok(format!("{what}:{line}"));
+        }
+        Id::NextOf(series) => series,
+    };
+    withdraw_all(db, thread, series)?;
+    let known = "SELECT count(*) + 1 FROM inbox WHERE thread = ?1 AND id >= ?2 AND id < ?3";
+    let its = [thread, &format!("{series}:"), &format!("{series};")];
+    let n: i64 = db.query_row(known, its, |row| row.get(0))?;
+    Ok(format!("{series}:{n}"))
+}
+
+fn withdraw_all(db: &Connection, thread: &str, series: &str) -> Result<()> {
+    db.execute(
+        "UPDATE inbox SET state = 'withdrawn', body = NULL
+         WHERE thread = ?1 AND id >= ?2 AND id < ?3 AND state = 'waiting'",
+        [thread, &format!("{series}:"), &format!("{series};")],
+    )?;
+    Ok(())
+}
+
 fn put(db: &Connection, thread: ThreadId, item: &NewItem, event: Option<u64>) -> Result<bool> {
+    let id = id_of(db, &thread.to_string(), &item.id, event)?;
     let added = db.execute(
         "INSERT OR IGNORE INTO inbox (thread, id, place, body, state, starts, doubtful, event)
          VALUES (?1, ?2, (SELECT coalesce(max(place), 0) + 1 FROM inbox WHERE thread = ?1),
                  ?3, 'waiting', ?4, 0, ?5)",
         params![
             thread.to_string(),
-            item.id,
+            id,
             serde_json::to_string(&item.body)?,
             item.starts,
             event.map(|event| event as i64)
@@ -236,7 +352,8 @@ pub fn change(db: &Connection, thread: ThreadId, change: &ItemChange, lines: &[u
     };
     match change {
         ItemChange::Put { item, shown_by } => {
-            put(db, thread, item, lines.get(*shown_by).copied())?;
+            let line = shown_by.and_then(|by| lines.get(by).copied());
+            put(db, thread, item, line)?;
         }
         ItemChange::Show { id, by } => {
             let line = lines.get(*by).map(|line| *line as i64);
@@ -247,9 +364,10 @@ pub fn change(db: &Connection, thread: ThreadId, change: &ItemChange, lines: &[u
         }
         ItemChange::Withdraw(ids) => each(
             ids,
-            "UPDATE inbox SET state = 'withdrawn'
+            "UPDATE inbox SET state = 'withdrawn', body = NULL
              WHERE thread = ?1 AND id = ?2 AND state = 'waiting'",
         )?,
+        ItemChange::WithdrawAll(series) => withdraw_all(db, &own, series)?,
         ItemChange::Hand { ids, handover } => {
             for id in ids {
                 db.execute(
@@ -276,10 +394,11 @@ pub fn change(db: &Connection, thread: ThreadId, change: &ItemChange, lines: &[u
                 )?;
             }
         }
-        ItemChange::Refuse => {
+        ItemChange::Refuse(id) => {
             db.execute(
-                "UPDATE inbox SET state = 'refused' WHERE thread = ?1 AND state = 'handed'",
-                [&own],
+                "UPDATE inbox SET state = 'refused', body = NULL
+                 WHERE thread = ?1 AND id = ?2 AND state = 'handed'",
+                [&own, id],
             )?;
         }
     }
@@ -298,8 +417,7 @@ pub fn hear(db: &Connection, thread: &str) -> Result<()> {
         db.execute(
             "UPDATE inbox SET state = 'heard',
                  heard_as = (SELECT coalesce(max(heard_as), 0) + 1 FROM inbox WHERE thread = ?1),
-                 body = CASE WHEN event IS NOT NULL AND body ->> '$.is' = 'over' THEN NULL
-                             ELSE body END
+                 body = CASE WHEN body ->> '$.is' = 'wait_over' THEN body END
              WHERE thread = ?1 AND id = ?2",
             [thread, &id],
         )?;
@@ -354,21 +472,43 @@ impl Store {
         Ok(())
     }
 
-    pub fn last_place(&self, thread: ThreadId) -> Result<u64> {
-        let last = "SELECT coalesce(max(place), 0) FROM inbox WHERE thread = ?1";
-        let last: i64 = self
-            .db
-            .query_row(last, [thread.to_string()], |row| row.get(0))?;
-        Ok(last as u64)
-    }
-
     pub fn lines_not_heard(&self, thread: ThreadId) -> Result<Vec<u64>> {
         let mut query = self.db.prepare_cached(
-            "SELECT event FROM inbox
-             WHERE thread = ?1 AND state IN ('waiting', 'handed') AND event IS NOT NULL",
+            "SELECT event FROM inbox AS its
+             WHERE thread = ?1 AND event IS NOT NULL AND (
+                 state IN ('waiting', 'handed', 'refused') OR state = 'withdrawn' AND EXISTS (
+                     SELECT 1 FROM inbox AS wait, json_each(
+                         iif(json_valid(wait.body), wait.body, '{}'), '$.covers'
+                     ) AS seen
+                     WHERE wait.thread = ?1 AND wait.state IN ('waiting', 'handed')
+                     AND wait.id GLOB 'wait:*' AND its.id GLOB 'over:' || seen.key || ':*'
+                 )
+             )",
         )?;
         let rows = query.query_map([thread.to_string()], |row| row.get::<_, i64>(0))?;
         rows.map(|line| Ok(line? as u64)).collect()
+    }
+
+    pub fn has_message(&self, thread: ThreadId, id: MessageId) -> Result<bool> {
+        let its = [thread.to_string(), queue::message(id)];
+        let known = "SELECT EXISTS (SELECT 1 FROM inbox WHERE thread = ?1 AND id = ?2)";
+        Ok(self.db.query_row(known, its, |row| row.get(0))?)
+    }
+
+    pub fn was_told_anything(&self, thread: ThreadId) -> Result<bool> {
+        let known = "SELECT EXISTS (SELECT 1 FROM inbox WHERE thread = ?1)";
+        let its = [thread.to_string()];
+        Ok(self.db.query_row(known, its, |row| row.get(0))?)
+    }
+
+    pub fn owes_news(&self, thread: ThreadId) -> Result<bool> {
+        let owes = "SELECT owes_news FROM threads WHERE id = ?1";
+        let row = |row: &Row<'_>| row.get(0);
+        Ok(self.db.query_row(owes, [thread.to_string()], row)?)
+    }
+
+    pub fn has_handed(&self, thread: ThreadId) -> Result<bool> {
+        has_handed(&self.db, thread)
     }
 
     pub fn is_covered(&self, thread: ThreadId, item: &Item) -> Result<bool> {
@@ -430,20 +570,6 @@ impl Store {
         let is_new = put_news(&tx, finished, work)?;
         tx.commit()?;
         Ok(is_new)
-    }
-
-    pub fn doubt_whats_handed(&self) -> Result<()> {
-        self.db.execute(
-            "UPDATE inbox SET state = 'waiting', handover = NULL, doubtful = 1
-             WHERE state = 'handed'",
-            [],
-        )?;
-        Ok(())
-    }
-
-    pub fn doubt_whats_handed_to(&self, thread: ThreadId) -> Result<()> {
-        let is_doubtful = true;
-        change(&self.db, thread, &ItemChange::ComeBack { is_doubtful }, &[])
     }
 
     pub fn letters(&self) -> Result<Letters> {
@@ -512,43 +638,28 @@ impl Item {
             .any(|wait| wait.is_for(finished.thread))
     }
 
-    pub fn note(&self) -> Option<&str> {
-        match &self.body {
-            Body::WaitOver { note, .. } => Some(note),
-            Body::Over { .. } => None,
-        }
+    pub fn is_shown(&self) -> bool {
+        self.event.is_some() || !self.is_news_of_a_subthread()
     }
 
-    pub fn words(&self) -> String {
-        let words = match &self.body {
-            Body::Over { finished, work } => {
-                let work = work.iter().map(|work| format!("\n{work}"));
-                format!("{}{}", news_of(finished), work.collect::<String>())
-            }
-            Body::WaitOver { detail, .. } => detail.clone(),
-        };
-        if self.is_doubtful {
-            format!("{words}\n(You may already have heard this. Look before you do it again.)")
-        } else {
-            words
-        }
+    pub fn is_news_of_a_subthread(&self) -> bool {
+        matches!(self.body, Body::Over { .. })
     }
-}
 
-pub fn news_of(finished: &Finished) -> String {
-    let Finished {
-        title,
-        summary,
-        end,
-        waits_for_you,
-        ..
-    } = finished;
-    match end {
-        _ if *waits_for_you => format!("Your subthread \"{title}\" needs the person. {summary}"),
-        SubthreadEnd::Finished => format!("Your subthread \"{title}\" finished: {summary}"),
-        SubthreadEnd::Stopped => format!("Your subthread \"{title}\" was stopped."),
-        SubthreadEnd::Failed => {
-            format!("Your subthread \"{title}\" didn't finish. {summary}")
+    pub fn is_message(&self) -> bool {
+        matches!(self.body, Body::Message { .. })
+    }
+
+    pub fn goes_on(&self) -> bool {
+        matches!(self.body, Body::GoOn { .. })
+    }
+
+    pub fn is_from_a_person(&self) -> bool {
+        match self.body {
+            Body::Message { from_a_person, .. } => from_a_person,
+            Body::Note { ref answers, .. } => !answers.is_empty(),
+            Body::Answer { .. } => true,
+            _ => false,
         }
     }
 }

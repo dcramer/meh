@@ -1,11 +1,12 @@
 use super::offers::MayOffer;
 use super::{
     actor::{
-        MOST_NOTED, MOST_WAKES, NOBODY_ASKED, WRITE_AGAIN,
+        WRITE_AGAIN,
         cut_off::MOST_CUT_OFFS,
         folder::{CLEANUP_LIMIT, SETUP_LIMIT},
+        handing::{MOST_NOTED, NOBODY_ASKED},
+        inbox::MOST_WAKES,
         starting_over::{MOST_DONE, MOST_SAID},
-        waits_for_you,
     },
     *,
 };
@@ -33,8 +34,15 @@ use std::{path::Path, process::Command as Process, time::Duration};
 
 mod cleaning;
 mod histories;
+mod holds;
 mod news;
+mod older;
 mod resting;
+mod stories;
+
+fn waits_for_you() -> String {
+    super::actor::inbox::waits_for_you(WaitsForYou::OutOfTurns)
+}
 
 const TURNS_ALONE: usize = MOST_WAKES as usize;
 
@@ -163,6 +171,9 @@ impl Agent for Fake {
     }
     fn interrupt(&self) -> Reply<'_, ()> {
         self.panic_if_told_to();
+        if self.0.lock().unwrap().say.is_none() {
+            return Box::pin(async { Err("it's gone".into()) });
+        }
         if !self.0.lock().unwrap().wont_stop {
             self.say(finished(TurnEnd::Interrupted));
         }
@@ -265,6 +276,32 @@ fn one_turn() -> Limits {
     }
 }
 
+impl Worker {
+    pub async fn wake(&self, thread: ThreadId, news: String) -> Result<()> {
+        self.hears_of_a_pull_request(thread, news, true).await
+    }
+
+    pub async fn note(&self, thread: ThreadId, news: String) -> Result<()> {
+        self.hears_of_a_pull_request(thread, news, false).await
+    }
+
+    async fn hears_of_a_pull_request(
+        &self,
+        thread: ThreadId,
+        news: String,
+        starts: bool,
+    ) -> Result<()> {
+        let body = Body::PullRequest {
+            news: news.clone(),
+            fails: false,
+        };
+        let id = Id::Is(format!("pr:{}", MessageId::made_at(now_ms())));
+        let item = NewItem { id, body, starts };
+        let events = vec![];
+        self.ask(thread, Command::Tell { events, item, news }).await
+    }
+}
+
 struct Bench {
     dir: PathBuf,
     fake: Fake,
@@ -275,6 +312,11 @@ struct Bench {
 }
 
 impl Bench {
+    fn waiting(&self, thread: ThreadId) -> usize {
+        let store = &self.worker.shared.store;
+        store.with(|store| store.waiting(thread)).unwrap().len()
+    }
+
     fn new() -> Self {
         let dir = std::env::temp_dir().join(format!("meh-worker-{}", ThreadId::made_at(1)));
         std::fs::create_dir_all(dir.join("repo")).unwrap();
@@ -566,7 +608,7 @@ async fn stopping_a_thread_also_stops_what_it_left_in_the_background() {
     );
     assert!(bench.worker.interrupt(thread).await.is_err());
 
-    bench.tell(thread, "two").await;
+    bench.say_as_a_person(thread, "two").await;
     bench.started().await;
     let launches = bench.fake.0.lock().unwrap().launches.clone();
     assert_eq!(launches, [None, Some("session-1".to_owned())]);
@@ -828,12 +870,11 @@ async fn a_thread_that_never_got_its_message_gets_it_when_started_again() {
     };
     let local = Local {
         repo: new.repo.clone(),
-        delivered: 1,
         ..Local::default()
     };
     let mut store = Store::open(&bench.dir.join("threads.db")).unwrap();
     store
-        .create(thread, new.project, 1, created, &local)
+        .create(thread, new.project, 1, vec![created], &local)
         .unwrap();
     drop(store);
     bench.restart();
@@ -868,6 +909,24 @@ async fn a_big_picture_reaches_the_agent() {
 }
 
 #[tokio::test]
+async fn a_message_sent_before_a_turn_began_goes_into_it() {
+    let mut bench = Bench::new();
+    {
+        let mut script = bench.fake.0.lock().unwrap();
+        (script.is_slow, script.steerable, script.steers_at_once) = (true, true, true);
+    }
+    let thread = bench.thread("one").await;
+    bench.is_settled().await;
+    bench.say_as_a_person(thread, "two").await;
+    bench.is_settled().await;
+    assert_eq!(bench.fake.heard(), ["send one"]);
+    bench.fake.say(EventKind::TurnStarted);
+    bench.started().await;
+    bench.is_settled().await;
+    assert_eq!(bench.fake.heard(), ["send one", "steer two"]);
+}
+
+#[tokio::test]
 async fn messages_sent_during_a_turn_wait_and_go_together() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
@@ -893,9 +952,11 @@ async fn a_thread_goes_on_after_a_panic() {
     bench.fake.0.lock().unwrap().panics = 1;
     let interrupted = bench.worker.interrupt(thread).await;
     assert!(matches!(interrupted, Err(WorkerError::Gone)));
-    bench.tell(thread, "two").await;
+    bench.say_as_a_person(thread, "two").await;
     bench.started().await;
-    assert_eq!(bench.fake.heard(), ["send one", "send two"]);
+    let heard = bench.fake.heard().pop().unwrap();
+    assert!(heard.starts_with("send one+two"), "{heard}");
+    assert!(heard.contains("may already have had this"), "{heard}");
     let stopped = finished(TurnEnd::Interrupted);
     assert_eq!(bench.times(thread, |kind| *kind == stopped), 1);
     let launches = bench.fake.0.lock().unwrap().launches.clone();
@@ -1085,8 +1146,10 @@ async fn threads_start_a_few_turns_in_a_row_at_most() {
 
     bench.say_as_a_person(thread, "go on").await;
     bench.started().await;
-    let expected = "send go on+<meh-note>\none too many\n</meh-note>";
-    assert_eq!(bench.fake.heard()[TURNS_ALONE + 1], expected);
+    assert_eq!(
+        bench.fake.heard()[TURNS_ALONE + 1],
+        "send one too many+go on"
+    );
     bench.use_up_turns_without_a_person(thread).await;
     assert_eq!(
         bench.fake.heard().len(),
@@ -1115,8 +1178,10 @@ async fn messages_between_busy_threads_count_too() {
 
     bench.say_as_a_person(thread, "go on").await;
     bench.started().await;
-    let expected = "send go on+<meh-note>\none too many\n</meh-note>";
-    assert_eq!(bench.fake.heard()[TURNS_ALONE + 1], expected);
+    assert_eq!(
+        bench.fake.heard()[TURNS_ALONE + 1],
+        "send one too many+go on"
+    );
 }
 
 #[tokio::test]
@@ -1265,11 +1330,13 @@ async fn a_name_is_only_asked_for_when_the_agent_gives_none() {
         asked
     };
     let thread = bench.thread("one").await;
+    bench.started().await;
     assert!(asks(&mut bench, thread).await);
     bench.worker.rename(thread, "Mine".into()).await.unwrap();
     assert!(!asks(&mut bench, thread).await, "it has a name");
     bench.fake.0.lock().unwrap().names_threads = true;
     let thread = bench.thread("two").await;
+    bench.started().await;
     assert!(!asks(&mut bench, thread).await, "the agent gives it one");
 }
 
@@ -1281,11 +1348,13 @@ async fn an_agent_names_a_thread_unless_it_has_a_name() {
         say.send(Output::Title(title.into())).unwrap();
     };
     bench.thread("one").await;
+    bench.started().await;
     named(&bench, "Theirs");
     assert_eq!(bench.finish().await.title, "Theirs");
     let mut new = bench.new_thread("two");
     new.title = Some("Mine".into());
     bench.worker.create(new).await.unwrap();
+    bench.started().await;
     named(&bench, "Theirs");
     assert_eq!(bench.finish().await.title, "Mine");
     let told = bench.fake.0.lock().unwrap().titles.clone();
@@ -1546,7 +1615,7 @@ async fn a_wait_that_ends_during_a_turn_is_heard_in_it() {
     bench.worker.tool_done(thread).await.unwrap();
     let expected = "steer <meh-note>\na came\n</meh-note>";
     assert_eq!(bench.fake.heard()[1..], [expected]);
-    assert_eq!(bench.worker.local(thread).unwrap().nudge, None);
+    assert_eq!(bench.waiting(thread), 0);
 }
 
 #[tokio::test]
@@ -1940,7 +2009,8 @@ async fn news_an_agent_may_not_have_heard_is_said_again() {
     bench.restart();
     bench.started().await;
     let again = bench.fake.heard().pop().unwrap();
-    assert!(again.starts_with("send <meh-note>\nnews\n</meh-note>+meh"));
+    assert!(again.starts_with("send news\n\nmeh restarted"), "{again}");
+    assert!(again.contains("You may already have had"), "{again}");
 }
 
 #[tokio::test]
@@ -1958,7 +2028,7 @@ async fn a_turn_you_stopped_stays_stopped_after_a_restart() {
     assert_eq!(bench.times(thread, is_cut_off), 0);
     assert_eq!(bench.fake.heard(), ["send one"]);
 
-    bench.tell(thread, "two").await;
+    bench.say_as_a_person(thread, "two").await;
     bench.started().await;
     bench.runs("ls").await;
     bench.restart();
@@ -2093,9 +2163,13 @@ async fn what_an_agent_refuses_waits_and_goes_with_the_next_message() {
     let failed = bench.until(is_over).await;
     assert_eq!(failed.said.as_deref(), Some("It won't listen."));
     bench.worker.wake(thread, "news".into()).await.unwrap();
-    bench.until(is_over).await;
     bench.is_settled().await;
     assert_eq!(bench.fake.heard(), ["send one"], "it isn't tried forever");
+    assert_eq!(
+        bench.times(thread, is_over),
+        2,
+        "news doesn't start it either"
+    );
 
     bench.wont_listen(None);
     bench.say_as_a_person(thread, "three").await;
@@ -2135,13 +2209,20 @@ async fn only_what_is_too_long_for_an_agent_is_left_out_and_you_hear_which() {
     let thread = bench.thread("one").await;
     bench.started().await;
     bench.fake.0.lock().unwrap().longest = Some(200);
-    bench.say_as_a_person(thread, "short").await;
-    let long = format!("A long log\n{}", "x".repeat(300));
-    bench.say_as_a_person(thread, &long).await;
-    bench.finish().await;
-    let note = "The agent didn't get \"A long log\". Too long.";
-    bench.until(|kind| says(kind, note)).await;
-    assert_eq!(bench.fake.heard(), ["send one", "send short"]);
+    let half = |of: &str| of.repeat(150);
+    for text in [half("a"), half("b")] {
+        bench.say_as_a_person(thread, &text).await;
+    }
+    for expected in [half("a"), half("b")] {
+        bench.finish().await;
+        bench.started().await;
+        let heard = bench.fake.heard().pop().unwrap();
+        assert_eq!(
+            heard,
+            format!("send {expected}"),
+            "both, one after the other"
+        );
+    }
     bench.finish().await;
 
     let log = Block::Resource {
@@ -2243,7 +2324,7 @@ async fn news_that_came_with_a_message_it_only_fits_without_gets_its_own_turn() 
     let heard = bench.fake.heard().pop().unwrap();
     assert!(heard.starts_with(&format!("send {news}")), "{heard}");
     bench.finish().await;
-    assert_eq!(bench.worker.local(thread).unwrap().nudge, None);
+    assert_eq!(bench.waiting(thread), 0);
 }
 
 #[tokio::test]
@@ -2271,8 +2352,6 @@ async fn an_answer_counts_as_delivered_once_the_agent_has_it() {
             bench.finish().await;
         } else {
             bench.until(is_over).await;
-            assert_eq!(bench.times(thread, is_told), 0);
-            bench.say_as_a_person(thread, "short").await;
         }
         bench.started().await;
         assert!(bench.fake.heard().pop().unwrap().contains("The left one"));
@@ -2337,7 +2416,10 @@ async fn a_message_an_agent_doesnt_take_between_two_steps_goes_with_the_next_tur
         assert_eq!(bench.times(thread, is_delivered), 0);
         bench.finish().await;
         bench.started().await;
-        assert_eq!(bench.fake.heard().pop().unwrap(), "send two");
+        let again = "+<meh-note>\nYou may already have had this message. Look before you do it \
+                     again.\n</meh-note>";
+        let expected = format!("send two{}", if unsure { again } else { "" });
+        assert_eq!(bench.fake.heard().pop().unwrap(), expected);
         assert_eq!(bench.times(thread, is_delivered), 1);
     }
 }
@@ -2859,23 +2941,33 @@ async fn a_new_session_knows_the_others_and_what_is_still_open() {
             offer: None,
         },
         EventKind::Waiting(wait("checks on #7")),
-        finished_as("Kid", "All green."),
-        ended("Slow", "Stopped.", SubthreadEnd::Stopped),
     ] {
         bench.records(thread, kind).await;
     }
     bench.finish().await;
+    for (title, summary, end) in [
+        ("Kid", "All green.", SubthreadEnd::Finished),
+        ("Slow", "Stopped.", SubthreadEnd::Stopped),
+    ] {
+        let news = Finished {
+            thread: kid,
+            parent: thread,
+            title: title.into(),
+            summary: summary.into(),
+            end,
+            waits_for_you: false,
+            line: Some(title.len() as u64),
+        };
+        let commits = (title == "Kid").then(|| "Its commits are here as kid.".to_owned());
+        bench.worker.put_news(news, commits).unwrap();
+    }
     bench
         .worker
         .note(thread, "Look at the book.".into())
         .await
         .unwrap();
     bench.lose_the_session();
-    let stopped = "Your subthread \"Slow\" was stopped.".to_owned();
-    bench.worker.note(thread, stopped).await.unwrap();
-    let news = "Your subthread \"Kid\" finished: All green.";
-    let news = format!("{news}\nIts commits are here as kid.");
-    bench.worker.wake(thread, news).await.unwrap();
+    bench.worker.wake(thread, "news".into()).await.unwrap();
     bench.started().await;
     let heard = bench.fake.heard().pop().unwrap();
     let (_, past) = so_far(&heard).split_once("\n\n").expect(&heard);
@@ -2896,7 +2988,10 @@ async fn a_new_session_knows_the_others_and_what_is_still_open() {
         "You're still waiting for checks on #7. meh tells you, so don't wait again.".into(),
     ];
     assert_eq!(past, expected.join("\n\n"));
-    assert_eq!(heard.matches("All green.").count(), 2, "{heard}");
+    let news = "Your subthread \"Kid\" finished: All green.\nIts commits are here as kid.";
+    for once in [news, "Your subthread \"Slow\" was stopped."] {
+        assert_eq!(heard.matches(once).count(), 1, "{heard}");
+    }
 }
 
 #[tokio::test]
@@ -3146,7 +3241,7 @@ async fn a_setup_script_can_be_stopped() {
 
     let folder = bench.worker.local(thread).unwrap().worktree.path;
     std::fs::write(folder.join("go"), "").unwrap();
-    bench.tell(thread, "two").await;
+    bench.say_as_a_person(thread, "two").await;
     bench
         .until(|kind| matches!(kind, EventKind::Step(step) if step.status == StepStatus::Done))
         .await;
@@ -3270,11 +3365,23 @@ async fn make_room(bench: &Bench) {
 }
 
 impl Bench {
+    fn write_finds(&self, error: StoreError, when: impl Fn() -> bool + Send + 'static) {
+        let mut error = Some(error);
+        let breaks = move || error.take_if(|_| when());
+        let store = &self.worker.shared.store;
+        store.with(|store| store.breaks_when(Box::new(breaks)));
+    }
+
     async fn writes_again(&self) {
         self.is_settled().await;
         passes(WRITE_AGAIN).await;
         self.is_settled().await;
     }
+}
+
+fn is_locked() -> StoreError {
+    let busy = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY);
+    StoreError::Sqlite(rusqlite::Error::SqliteFailure(busy, None))
 }
 
 fn says_the_disk_is_full(kind: &EventKind) -> bool {
@@ -3287,6 +3394,24 @@ fn long_words() -> EventKind {
         id: MessageId::made_at(1),
         content: vec![Block::text("words ".repeat(2000))],
     }
+}
+
+#[tokio::test]
+async fn what_was_on_its_way_when_the_disk_filled_comes_again_with_a_warning() {
+    let bench = Bench::new();
+    bench.fake.0.lock().unwrap().is_slow = true;
+    let fake = bench.fake.clone();
+    bench.write_finds(StoreError::Full, move || !fake.heard().is_empty());
+    let thread = bench.thread("one").await;
+    bench.is_settled().await;
+    let summary = bench.worker.summary(thread).unwrap();
+    assert_eq!(summary.mark(), Mark::Failed);
+    assert_eq!(bench.fake.heard()[0], "send one");
+    bench.say_as_a_person(thread, "two").await;
+    bench.is_settled().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    assert!(heard.contains("one") && heard.contains("two"), "{heard}");
+    assert!(heard.contains("You may already have had this"), "{heard}");
 }
 
 #[tokio::test]

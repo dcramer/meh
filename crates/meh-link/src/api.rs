@@ -34,7 +34,7 @@ use meh_proto::{
     pr::{PrCard, PrId},
     profile::{Account, Harness, Model},
     quota::Reading,
-    thread::{HeldBy, Summary},
+    thread::{HeldBy, Summary, WaitsForYou},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -363,6 +363,8 @@ pub struct Listed {
 #[serde(default)]
 pub struct PutAway {
     pub unsaved: Vec<UnsavedFolder>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waits_for_you: Option<WaitsForYou>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1199,6 +1201,17 @@ mod wire;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_command_leaves_goes_to_and_from_older_devices() {
+        let read = |text: &str| serde_json::from_str::<Option<PutAway>>(text).unwrap();
+        assert_eq!(read("null"), None);
+        assert_eq!(read(r#"{"unsaved":[]}"#), Some(PutAway::default()));
+        let newer = read(r#"{"unsaved":[],"waits_for_you":"a_reason_from_later"}"#);
+        assert_eq!(newer.unwrap().waits_for_you, Some(WaitsForYou::Unknown));
+        let archived = serde_json::to_string(&PutAway::default()).unwrap();
+        assert_eq!(archived, r#"{"unsaved":[]}"#, "as it was");
+    }
 
     #[test]
     fn news_goes_to_and_from_older_devices() {

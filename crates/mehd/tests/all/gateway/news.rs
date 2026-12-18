@@ -103,7 +103,7 @@ async fn letters(desk: &Desk, are: impl Fn(&[(Finished, u32)]) -> bool) {
         let letters = desk.worker().letters().unwrap().next.into_iter();
         let letters = letters.filter_map(|(letter, _)| match letter.body {
             Body::Over { finished, .. } => Some((finished, letter.tries)),
-            Body::WaitOver { .. } => None,
+            _ => None,
         });
         letters.collect::<Vec<_>>()
     };
@@ -276,7 +276,7 @@ async fn a_thread_woken_in_line_is_about_to_start_for_other_devices_too() {
     meh_testing::until(known, |its| its.as_ref().is_some_and(is_over)).await;
     assert!(worker.hold_turns());
     worker
-        .wake(thread, "The checks failed.".into())
+        .pull_request_changed(thread, vec![], "The checks failed.".into(), true)
         .await
         .unwrap();
     worker.settled().await;

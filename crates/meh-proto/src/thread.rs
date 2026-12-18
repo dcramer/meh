@@ -27,6 +27,26 @@ pub enum Mark {
     Idle,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitsForYou {
+    YouStoppedIt,
+    AThreadStoppedIt,
+    Failed,
+    CutOff,
+    NoRoom,
+    Archived,
+    OutOfTurns,
+    #[serde(other)]
+    Unknown,
+}
+
+impl WaitsForYou {
+    pub fn needs_a_person(self) -> bool {
+        matches!(self, Self::YouStoppedIt | Self::OutOfTurns)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Summary {
     pub seq: u64,
@@ -61,6 +81,8 @@ pub struct Summary {
     due: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     held: Option<HeldBy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_for_you: Option<WaitsForYou>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waits: Vec<Wait>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -146,6 +168,7 @@ impl Summary {
             restored: false,
             due: false,
             held: None,
+            waits_for_you: None,
             waits: vec![],
             wake_ups: vec![],
             sign_in: None,
@@ -237,7 +260,7 @@ impl Summary {
             EventKind::TurnFinished { end, usage } => {
                 self.running = false;
                 self.failed = matches!(end, TurnEnd::Failed { .. });
-                self.due &= !self.failed;
+                self.due &= *end == TurnEnd::Finished;
                 if *end != TurnEnd::Finished {
                     self.stop_waiting();
                 }
@@ -289,7 +312,12 @@ impl Summary {
                 self.background.clear();
                 self.trying = None;
             }
-            EventKind::Delivered { .. } | EventKind::MessageRemoved { .. } => self.due = false,
+            EventKind::Delivered { .. }
+            | EventKind::MessageRemoved { .. }
+            | EventKind::Note {
+                waits_for_you: true,
+                ..
+            } => self.due = false,
             EventKind::Waiting(wait) => self.waits.push(wait.clone()),
             EventKind::WaitOver { id, .. } => self.waits.retain(|wait| wait.id != *id),
             EventKind::WakeUps { wake_ups } => self.wake_ups.clone_from(wake_ups),
@@ -478,6 +506,43 @@ mod tests {
         log.push(EventKind::Archived { why });
         log.push(trying(Some("b"), Some("0f")));
         assert_eq!(log.0.trying, None);
+    }
+
+    #[test]
+    fn an_open_conversation_knows_what_wont_start() {
+        let from_a_thread = || EventKind::UserMessage {
+            id: MessageId::made_at(1),
+            content: vec![Block::text("hi")],
+            device: None,
+            queued: false,
+            from: None,
+        };
+        let waits = EventKind::Note {
+            text: "It waits for you.".into(),
+            waits_for_you: true,
+        };
+        for ends in [waits, finished(TurnEnd::Interrupted)] {
+            let mut log = Log::new();
+            log.push(from_a_thread());
+            assert_eq!(log.0.now().doing, Doing::Starting);
+            log.push(ends);
+            assert_eq!(log.0.now().doing, Doing::Over);
+        }
+    }
+
+    #[test]
+    fn why_a_thread_waits_for_you_goes_to_and_from_other_versions() {
+        let mut summary = Log::new().0;
+        let older = serde_json::to_value(&summary).unwrap();
+        assert!(older.get("waits_for_you").is_none());
+        summary.waits_for_you = Some(WaitsForYou::YouStoppedIt);
+        let mut ours = serde_json::to_value(&summary).unwrap();
+        assert_eq!(ours["waits_for_you"], "you_stopped_it");
+        ours["waits_for_you"] = "a_reason_from_later".into();
+        let read: Summary = serde_json::from_value(ours).unwrap();
+        assert_eq!(read.waits_for_you, Some(WaitsForYou::Unknown));
+        let read: Summary = serde_json::from_value(older).unwrap();
+        assert_eq!(read.waits_for_you, None);
     }
 
     #[test]

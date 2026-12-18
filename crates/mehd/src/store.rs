@@ -17,9 +17,9 @@ use meh_link::shared::Setup;
 use meh_proto::{
     content::{Block, Data, INLINE_LIMIT, Size},
     event::{self, Event, EventKind, StepStatus, Suggestion, Usage},
-    id::{BlobId, MessageId, ProjectId, QuestionId, ThreadId},
+    id::{BlobId, ProjectId, ThreadId},
     tally::Tally,
-    thread::{ApplyError, Summary},
+    thread::{ApplyError, Summary, WaitsForYou},
 };
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -47,6 +47,8 @@ pub enum StoreError {
     Sqlite(rusqlite::Error),
     #[error("stored event can't be read: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("the agent has it already")]
+    Taken,
 }
 
 impl From<rusqlite::Error> for StoreError {
@@ -79,7 +81,7 @@ impl StoreError {
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 11] = [
+const STEPS: [Step; 12] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -114,6 +116,7 @@ const STEPS: [Step; 11] = [
     Step::Code(repaired::count_each_turn_once),
     Step::Code(ledger::begin),
     Step::Sql(ledger::PARENTS),
+    Step::Sql(inbox::everything::STEP),
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -123,15 +126,14 @@ pub struct Local {
     pub is_chat: bool,
     pub worktree: Worktree,
     pub session: Option<String>,
-    pub delivered: u64,
+    #[serde(default)]
+    pub is_new_session: bool,
     #[serde(default)]
     pub setup: Option<Setup>,
     #[serde(default)]
     pub made_with: Option<Setup>,
     #[serde(default)]
-    pub held_at: u64,
-    #[serde(default)]
-    pub held_items: u64,
+    pub waits_for_you: Option<WaitsForYou>,
     #[serde(default)]
     pub port: Option<u16>,
     #[serde(default)]
@@ -143,23 +145,13 @@ pub struct Local {
     #[serde(default)]
     pub dropped_when_archived_at: Option<u64>,
     #[serde(default)]
-    pub notes: Vec<String>,
-    #[serde(default)]
-    pub contexts: BTreeMap<String, String>,
-    #[serde(default)]
     pub titled: bool,
-    #[serde(default)]
-    pub nudge: Option<String>,
-    #[serde(default)]
-    pub answers: Vec<QuestionId>,
     #[serde(default)]
     pub wakes: u32,
     #[serde(default)]
     pub next_turn_is_free: bool,
     #[serde(default)]
     pub new_task_is_settled: bool,
-    #[serde(default)]
-    pub unheard: Option<Unheard>,
     #[serde(default)]
     pub is_stopping: bool,
     #[serde(default)]
@@ -173,8 +165,16 @@ pub struct Local {
 }
 
 impl Local {
+    pub fn hold(&mut self, why: WaitsForYou) {
+        self.next_turn_is_free = false;
+        let is_firm = self.waits_for_you.is_some_and(WaitsForYou::needs_a_person);
+        if !is_firm {
+            self.waits_for_you = Some(why);
+        }
+    }
+
     pub fn leave_session(&mut self) {
-        self.session = None;
+        (self.session, self.is_new_session) = (None, false);
         self.counted = Tally::default();
     }
 
@@ -184,27 +184,42 @@ impl Local {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Unheard {
-    pub delivered: u64,
-    #[serde(default)]
-    pub notes: Vec<String>,
-    #[serde(default)]
-    pub in_a_new_session: bool,
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct Change {
     pub events: Vec<EventKind>,
     pub local: Option<Local>,
     pub items: Vec<ItemChange>,
-    pub settles: bool,
+}
+
+impl Change {
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty() && self.items.is_empty() && self.local.is_none()
+    }
+
+    pub fn and(&mut self, next: Self) {
+        let before = self.events.len();
+        self.events.extend(next.events);
+        self.items
+            .extend(next.items.into_iter().map(|item| match item {
+                ItemChange::Put { item, shown_by } => ItemChange::Put {
+                    item,
+                    shown_by: shown_by.map(|by| by + before),
+                },
+                ItemChange::Show { id, by } => ItemChange::Show {
+                    id,
+                    by: by + before,
+                },
+                other => other,
+            }));
+        self.local = next.local.or(self.local.take());
+    }
 }
 
 pub struct Written {
     pub events: Vec<Event>,
     pub summary: Summary,
     pub told: Option<Told>,
+    pub has_handed: bool,
 }
 
 pub fn ends_a_turn(kind: &EventKind) -> bool {
@@ -217,7 +232,12 @@ pub fn ends_a_turn(kind: &EventKind) -> bool {
 pub struct Store {
     db: Connection,
     spare: Option<Spare>,
+    #[cfg(test)]
+    breaks: Option<Breaks>,
 }
+
+#[cfg(test)]
+pub type Breaks = Box<dyn FnMut() -> Option<StoreError> + Send>;
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
@@ -236,7 +256,12 @@ impl Store {
         migrate(&mut db, path, &STEPS)?;
         ledger::renew_after_a_change(&db)?;
         let spare = path.map(Spare::beside);
-        Ok(Self { db, spare })
+        Ok(Self {
+            db,
+            spare,
+            #[cfg(test)]
+            breaks: None,
+        })
     }
 
     pub fn at_all_costs<T>(&mut self, write: impl Fn(&mut Self) -> Result<T>) -> Result<T> {
@@ -253,6 +278,11 @@ impl Store {
             Ok(())
         };
         self.db.wal_hook(Some(hook)).unwrap();
+    }
+
+    #[cfg(test)]
+    pub fn breaks_when(&mut self, breaks: Breaks) {
+        self.breaks = Some(breaks);
     }
 
     #[cfg(test)]
@@ -285,15 +315,17 @@ impl Store {
         thread: ThreadId,
         project: ProjectId,
         at_ms: u64,
-        kind: EventKind,
+        first: Vec<EventKind>,
         local: &Local,
-    ) -> Result<(Event, Summary)> {
-        let event = Event {
+    ) -> Result<Written> {
+        let mut kinds = first.into_iter();
+        let kind = kinds.next().ok_or(ApplyError::NotCreated)?;
+        let created = Event {
             seq: 1,
             at_ms,
             kind,
         };
-        let summary = Summary::start(&event)?;
+        let summary = Summary::start(&created)?;
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -306,10 +338,16 @@ impl Store {
                 serde_json::to_string(local)?
             ],
         )?;
-        insert_event(&tx, thread, &event)?;
-        search::note(&tx, thread, &event)?;
+        insert_event(&tx, thread, &created)?;
+        search::note(&tx, thread, &created)?;
+        let rest = Change {
+            events: kinds.collect(),
+            ..Change::default()
+        };
+        let mut written = write(&tx, thread, at_ms, &rest)?;
         tx.commit()?;
-        Ok((event, summary))
+        written.events.insert(0, created);
+        Ok(written)
     }
 
     #[cfg(test)]
@@ -328,60 +366,16 @@ impl Store {
     }
 
     pub fn commit(&mut self, thread: ThreadId, at_ms: u64, change: &Change) -> Result<Written> {
+        #[cfg(test)]
+        if let Some(error) = self.breaks.as_mut().and_then(|breaks| breaks()) {
+            return Err(error);
+        }
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let id = thread.to_string();
-        let mut summary = read_summary(&tx, thread)?.ok_or(StoreError::NoThread)?;
-        let mut events = vec![];
-        for kind in &change.events {
-            let mut event = Event {
-                seq: summary.seq + 1,
-                at_ms,
-                kind: kind.clone(),
-            };
-            summary.apply(&event)?;
-            measure(&mut event);
-            lift(&tx, thread, &mut event)?;
-            insert_event(&tx, thread, &event)?;
-            search::note(&tx, thread, &event)?;
-            turns::note(&tx, thread, &event)?;
-            if matches!(event.kind, EventKind::TurnFinished { .. }) {
-                ledger::note(&tx, thread, &summary, &event)?;
-            }
-            events.push(event);
-        }
-        if let Some(local) = &change.local {
-            write_local(&tx, thread, local)?;
-        }
-        let lines: Vec<_> = events.iter().map(|event| event.seq).collect();
-        for item in &change.items {
-            inbox::change(&tx, thread, item, &lines)?;
-        }
-        if change.events.iter().any(ends_a_turn) {
-            inbox::hear(&tx, &id)?;
-        }
-        let mut told = None;
-        let (was_due, mut now) = (summary.as_stored().due, summary);
-        inbox::note_whats_coming(&tx, thread, &mut now)?;
-        if events.is_empty() && !change.settles {
-            now.store_due(now.as_stored().due || was_due);
-            if now.goes_on_by_itself() {
-                inbox::tell_the_parent(&tx, thread, &now, &[])?;
-            }
-        } else {
-            told = inbox::tell_the_parent(&tx, thread, &now, &change.events)?;
-        }
-        let summary = now;
-        if !events.is_empty() || summary.as_stored().due != was_due {
-            write_summary(&tx, thread, &summary)?;
-        }
+        let written = write(&tx, thread, at_ms, change)?;
         tx.commit()?;
-        Ok(Written {
-            events,
-            summary,
-            told,
-        })
+        Ok(written)
     }
 
     pub fn after(&self, thread: ThreadId, after: u64, limit: usize) -> Result<Vec<Event>> {
@@ -413,26 +407,6 @@ impl Store {
              ORDER BY body ->> '$.kind' = 'replied' DESC, seq DESC LIMIT 1",
         )?;
         said(&mut query, thread)
-    }
-
-    pub fn has_message(&self, thread: ThreadId, id: MessageId) -> Result<bool> {
-        let mut query = self.db.prepare_cached(
-            "SELECT EXISTS (
-                 SELECT 1 FROM events
-                 WHERE thread = ?1 AND body ->> '$.kind' = 'user_message' AND body ->> '$.id' = ?2
-             )",
-        )?;
-        let its = [thread.to_string(), id.to_string()];
-        Ok(query.query_row(its, |row| row.get(0))?)
-    }
-
-    pub fn was_told_anything(&self, thread: ThreadId) -> Result<bool> {
-        let mut query = self.db.prepare_cached(
-            "SELECT EXISTS (
-                 SELECT 1 FROM events WHERE thread = ?1 AND body ->> '$.kind' = 'user_message'
-             )",
-        )?;
-        Ok(query.query_row([thread.to_string()], |row| row.get(0))?)
     }
 
     pub fn last_of(&self, thread: ThreadId, kind: &str) -> Result<Option<Event>> {
@@ -631,6 +605,68 @@ impl Store {
     }
 }
 
+fn write(db: &Connection, thread: ThreadId, at_ms: u64, change: &Change) -> Result<Written> {
+    let mut summary = read_summary(db, thread)?.ok_or(StoreError::NoThread)?;
+    let before = summary.clone();
+    let mut events = vec![];
+    for kind in &change.events {
+        events.push(add(db, thread, &mut summary, at_ms, kind.clone())?);
+    }
+    if let Some(local) = &change.local {
+        write_local(db, thread, local)?;
+    }
+    let lines: Vec<_> = events.iter().map(|event| event.seq).collect();
+    for item in &change.items {
+        inbox::change(db, thread, item, &lines)?;
+    }
+    if change.events.iter().any(ends_a_turn) {
+        inbox::hear(db, &thread.to_string())?;
+    }
+    inbox::note_whats_coming(db, thread, &mut summary)?;
+    let told = inbox::tell_the_parent(db, thread, &summary, &change.events)?;
+    if matches!(told, Some(Told::Here { is_for_you, .. }) if is_for_you) {
+        let unread = EventKind::Unread {
+            unread: true,
+            because: None,
+        };
+        events.push(add(db, thread, &mut summary, at_ms, unread)?);
+    }
+    if summary != before {
+        write_summary(db, thread, &summary)?;
+    }
+    Ok(Written {
+        events,
+        summary,
+        told,
+        has_handed: inbox::has_handed(db, thread)?,
+    })
+}
+
+fn add(
+    db: &Connection,
+    thread: ThreadId,
+    summary: &mut Summary,
+    at_ms: u64,
+    kind: EventKind,
+) -> Result<Event> {
+    let mut event = Event {
+        seq: summary.seq + 1,
+        at_ms,
+        kind,
+    };
+    summary.apply(&event)?;
+    measure(&mut event);
+    lift(db, thread, &mut event)?;
+    insert_event(db, thread, &event)?;
+    search::note(db, thread, &event)?;
+    turns::note(db, thread, &event)?;
+    if matches!(event.kind, EventKind::TurnFinished { .. }) {
+        ledger::note(db, thread, summary, &event)?;
+    }
+    inbox::follow(db, thread, &event)?;
+    Ok(event)
+}
+
 fn data(block: &mut Block) -> Option<(&str, &mut Data)> {
     match block {
         Block::Image { mime, data, .. }
@@ -814,7 +850,7 @@ pub mod tests {
     use super::*;
     use meh_proto::{
         event::{ModelChoice, TurnEnd},
-        id::ProfileId,
+        id::{MessageId, ProfileId},
         thread::Mark,
     };
 
@@ -840,13 +876,29 @@ pub mod tests {
         let local = Local {
             repo: "/r".into(),
             worktree,
-            session: None,
-            delivered: 0,
             ..Local::default()
         };
-        store.create(thread, project, 1, created(), &local).unwrap();
+        store
+            .create(thread, project, 1, vec![created()], &local)
+            .unwrap();
         assert_eq!(store.local(thread).unwrap(), local);
         (thread, project)
+    }
+
+    pub fn with_old_thread(store: &Store) -> ThreadId {
+        let thread = ThreadId::made_at(1);
+        let created = Event {
+            seq: 1,
+            at_ms: 1,
+            kind: created(),
+        };
+        let summary = serde_json::to_string(&Summary::start(&created).unwrap()).unwrap();
+        let add = "INSERT INTO threads (id, project, summary, local) VALUES (?1, ?2, ?3, '{}')";
+        let project = ProjectId::made_at(1).to_string();
+        let its = [thread.to_string(), project, summary];
+        store.db.execute(add, its).unwrap();
+        insert_event(&store.db, thread, &created).unwrap();
+        thread
     }
 
     fn seqs(events: &[Event]) -> Vec<u64> {
@@ -859,7 +911,7 @@ pub mod tests {
             crate::migrate::tests::shapes(&STEPS),
             [
                 "3d826390", "3d826390", "d9e10c28", "d9e10c28", "3a166ab7", "3a166ab7", "3a166ab7",
-                "1d2cacb0", "1d2cacb0", "51b5b416", "a74232b4"
+                "1d2cacb0", "1d2cacb0", "51b5b416", "a74232b4", "a74232b4"
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -1094,8 +1146,12 @@ pub mod tests {
         let path = std::env::temp_dir().join(format!("meh-store-{:x}.db", rand::random::<u64>()));
         let mut db = Connection::open(&path).unwrap();
         migrate(&mut db, None, &STEPS[..1]).unwrap();
-        let mut store = Store { db, spare: None };
-        let (thread, _) = with_thread(&mut store);
+        let store = Store {
+            db,
+            spare: None,
+            breaks: None,
+        };
+        let thread = with_old_thread(&store);
         let old = Event {
             seq: 2,
             at_ms: 2,

@@ -146,7 +146,10 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{STEPS, insert_event, tests::with_thread};
+    use super::super::{
+        STEPS, insert_event,
+        tests::{with_old_thread, with_thread},
+    };
     use super::*;
     use crate::migrate::migrate;
     use meh_proto::{
@@ -271,8 +274,12 @@ mod tests {
     fn threads_from_before_get_their_outlines_and_a_deleted_one_takes_them_along() {
         let mut db = Connection::open_in_memory().unwrap();
         migrate(&mut db, None, &STEPS[..4]).unwrap();
-        let mut store = Store { db, spare: None };
-        let (thread, _) = with_thread(&mut store);
+        let mut store = Store {
+            db,
+            spare: None,
+            breaks: None,
+        };
+        let thread = with_old_thread(&store);
         for (seq, kind) in (2..).zip([turn("one"), turn("two")].concat()) {
             let event = Event {
                 seq,

@@ -9,8 +9,7 @@ impl Actor {
             || summary.question.is_some()
             || !summary.background.is_empty()
             || !summary.wake_ups.is_empty();
-        let has_more_coming =
-            self.local.unheard.is_some() || self.waiting.is_some() || !self.unwritten.is_empty();
+        let has_more_coming = self.has_handed || self.waiting.is_some() || self.unsaved.is_some();
         self.agent.is_some() && !is_at_work && !has_more_coming
     }
 
@@ -35,7 +34,7 @@ impl Actor {
         self.close_agent().await;
         self.catch_up().await;
         if self.agent.is_some() {
-            self.agent_died(None).await;
+            self.agent_was_cut_off(None);
         }
         tracing::info!("gen_ai.conversation.id" = %self.thread, "stopped an idle agent");
     }

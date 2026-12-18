@@ -1,0 +1,102 @@
+use super::{Body, Id, NewItem, Result, StoreError, put};
+use meh_proto::{
+    content::Block,
+    event::{Event, EventKind},
+    id::{MessageId, ThreadId},
+};
+use rusqlite::{Connection, OptionalExtension, params};
+
+pub fn message(id: MessageId) -> String {
+    format!("message:{id}")
+}
+
+pub fn follow(db: &Connection, thread: ThreadId, event: &Event) -> Result<()> {
+    match &event.kind {
+        EventKind::UserMessage {
+            id,
+            content,
+            device,
+            queued,
+            from,
+        } => {
+            let body = Body::Message {
+                message: *id,
+                content: content.clone(),
+                from_a_person: device.is_some(),
+                from: from.clone(),
+                queued: *queued,
+            };
+            let (id, starts) = (Id::Is(message(*id)), true);
+            put(db, thread, &NewItem { id, body, starts }, Some(event.seq))?;
+        }
+        EventKind::MessageEdited { id, content } => edit(db, thread, *id, content)?,
+        EventKind::MessageRemoved { id } => {
+            place_of(db, thread, *id)?;
+            db.execute(
+                "UPDATE inbox SET state = 'withdrawn', body = NULL WHERE thread = ?1 AND id = ?2",
+                [thread.to_string(), message(*id)],
+            )?;
+        }
+        EventKind::MessageMoved { id, before } if *before != Some(*id) => {
+            move_before(db, thread, *id, *before)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn place_of(db: &Connection, thread: ThreadId, id: MessageId) -> Result<i64> {
+    let place = db
+        .query_row(
+            "SELECT place FROM inbox
+             WHERE thread = ?1 AND id = ?2 AND state = 'waiting' AND NOT doubtful",
+            [thread.to_string(), message(id)],
+            |row| row.get(0),
+        )
+        .optional()?;
+    place.ok_or(StoreError::Taken)
+}
+
+fn edit(db: &Connection, thread: ThreadId, id: MessageId, content: &[Block]) -> Result<()> {
+    place_of(db, thread, id)?;
+    db.execute(
+        "UPDATE inbox SET body = json_set(body, '$.content', json(?3))
+         WHERE thread = ?1 AND id = ?2",
+        params![
+            thread.to_string(),
+            message(id),
+            serde_json::to_string(content)?
+        ],
+    )?;
+    Ok(())
+}
+
+fn move_before(
+    db: &Connection,
+    thread: ThreadId,
+    id: MessageId,
+    before: Option<MessageId>,
+) -> Result<()> {
+    let own = thread.to_string();
+    place_of(db, thread, id)?;
+    let place = match before {
+        Some(before) => {
+            let place = place_of(db, thread, before)?;
+            db.execute(
+                "UPDATE inbox SET place = place + 1 WHERE thread = ?1 AND place >= ?2",
+                params![own, place],
+            )?;
+            place
+        }
+        None => db.query_row(
+            "SELECT max(place) + 1 FROM inbox WHERE thread = ?1",
+            [&own],
+            |row| row.get(0),
+        )?,
+    };
+    db.execute(
+        "UPDATE inbox SET place = ?3 WHERE thread = ?1 AND id = ?2",
+        params![own, message(id), place],
+    )?;
+    Ok(())
+}

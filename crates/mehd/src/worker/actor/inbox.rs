@@ -1,51 +1,56 @@
-use super::{Actor, MOST_NOTED, MOST_WAKES, cut, most_of_each, note, now_waits_for_you};
+use super::Actor;
 use crate::{
-    now_ms,
     store::{
-        Change,
-        inbox::{Body, Item, ItemChange, NewItem, Seen, news_of},
+        Change, Local,
+        inbox::{Body, Id, Item, ItemChange, NewItem, Seen, news_of},
     },
-    worker::{Over, Result, WorkerError},
+    worker::{MOST_WAITS, Over, Result, WorkerError},
 };
 use meh_proto::{
-    content::Block,
-    event::{Awaited, EventKind, SubthreadEnd},
-    id::MessageId,
+    event::{Awaited, EventKind, SubthreadEnd, Wait, WaitEnd},
+    id::WaitId,
+    thread::WaitsForYou,
+    words,
 };
 
-pub(super) fn words_of(items: &[Item]) -> Option<String> {
-    let words: Vec<_> = items.iter().map(Item::words).collect();
-    let most = most_of_each(&words, MOST_NOTED);
-    let words: Vec<_> = words.iter().map(|words| cut(words, most)).collect();
-    (!words.is_empty()).then(|| words.join("\n\n"))
+pub(in crate::worker) const MOST_WAKES: u32 = 8;
+
+pub(in crate::worker) fn waits_for_you(why: WaitsForYou) -> String {
+    let what = match why {
+        WaitsForYou::OutOfTurns => format!("It had {MOST_WAKES} turns without you"),
+        WaitsForYou::YouStoppedIt => "You stopped it".to_owned(),
+        WaitsForYou::AThreadStoppedIt => "Another thread stopped it".to_owned(),
+        WaitsForYou::Failed => "It couldn't go on before".to_owned(),
+        WaitsForYou::CutOff => "It kept being cut off".to_owned(),
+        WaitsForYou::NoRoom => "The disk was full".to_owned(),
+        WaitsForYou::Archived => "It was archived".to_owned(),
+        WaitsForYou::Unknown => "It was held".to_owned(),
+    };
+    format!("{what}, so now it waits for you.")
 }
 
-pub(super) struct Along {
-    block: Option<Block>,
-    pub(super) ids: Vec<String>,
+pub(super) fn now_waits_for_you(why: WaitsForYou, news: &str) -> [EventKind; 2] {
+    let waits = waits_for_you(why);
+    let unread = EventKind::Unread {
+        unread: true,
+        because: Some(format!("{news} {waits}").trim().to_owned()),
+    };
+    let note = EventKind::Note {
+        text: waits,
+        waits_for_you: true,
+    };
+    [unread, note]
 }
 
-impl Along {
-    pub(super) fn new(items: &[Item]) -> Self {
-        Self {
-            block: words_of(items).as_deref().map(note),
-            ids: items.iter().map(|item| item.id.clone()).collect(),
-        }
+pub(super) fn wrote(senders: &[String]) -> String {
+    if senders.is_empty() {
+        return String::new();
     }
+    format!("{} wrote to it.", words::all(senders))
+}
 
-    pub(super) fn join(&self, content: &mut Vec<Block>, first: bool) {
-        if let Some(block) = &self.block {
-            content.insert(if first { 0 } else { content.len() }, block.clone());
-        }
-    }
-
-    pub(super) fn leave(&mut self, content: &mut Vec<Block>) -> bool {
-        let Some(block) = self.block.take() else {
-            return false;
-        };
-        content.retain(|its| *its != block);
-        true
-    }
+pub(super) fn lets_in(why: WaitsForYou, is_from_a_person: bool, is_from_a_thread: bool) -> bool {
+    is_from_a_person || (is_from_a_thread && !why.needs_a_person())
 }
 
 impl Actor {
@@ -60,84 +65,36 @@ impl Actor {
         }
     }
 
-    pub(super) fn starts(&self, item: &Item) -> bool {
-        item.starts && item.place > self.local.held_items
-    }
-
-    pub(super) fn hold_items(&mut self) {
-        let thread = self.thread;
-        if let Ok(last) = self.shared.store.with(|store| store.last_place(thread)) {
-            self.local.held_items = last;
-        }
-    }
-
-    pub(super) fn hand(&mut self, ids: Vec<String>) -> bool {
-        if ids.is_empty() {
-            return true;
-        }
-        let handover = MessageId::made_at(now_ms()).to_string();
-        let handed = self.commit(Change {
-            items: vec![ItemChange::Hand {
-                ids,
-                handover: handover.clone(),
-            }],
-            ..Change::default()
-        });
-        if let Err(error) = handed {
-            meh_telemetry::report!(error, "gen_ai.conversation.id" = %self.thread, "couldn't note what an agent is told");
-            self.has_missed_news = true;
-            return false;
-        }
-        self.handover = Some(handover);
-        true
-    }
-
-    pub(super) fn come_back(&mut self, ids: Vec<String>, is_doubtful: bool) {
-        self.unsaved_items
-            .push(ItemChange::TheseComeBack { ids, is_doubtful });
-        self.save();
-    }
-
-    pub(super) fn has_heard(&mut self) {
-        let was_handed = self.handover.take().is_some();
-        if was_handed {
-            self.unsaved_items.push(ItemChange::Heard);
-        }
-        if self.local.unheard.take().is_some() || was_handed {
-            self.save();
-        }
-    }
-
-    pub(super) fn tell_if_its_over(&mut self) {
-        let settled = self.commit(Change {
-            settles: true,
-            ..Change::default()
-        });
-        self.may_owe_news = settled.is_err();
-        if let Err(error) = settled {
-            meh_telemetry::report!(error, "gen_ai.conversation.id" = %self.thread, "couldn't tell a thread its subthread finished");
-        }
-    }
-
     pub(super) fn take_in(&mut self) {
-        self.has_missed_news = false;
-        if let Err(error) = self.show_whats_new() {
+        let taken = self.show_whats_new();
+        self.has_missed_news = taken.is_err();
+        if let Err(error) = taken {
             meh_telemetry::report!(error, "gen_ai.conversation.id" = %self.thread, "couldn't take in what happened elsewhere");
-            self.has_missed_news = true;
         }
     }
 
     fn show_whats_new(&mut self) -> Result<()> {
-        let (thread, mut change) = (self.thread, Change::default());
-        let store = &self.shared.store;
+        let (change, _) = self.whats_new()?;
+        if change.is_empty() {
+            return Ok(());
+        }
+        self.commit(change)
+    }
+
+    fn whats_new(&self) -> Result<(Change, Vec<Item>)> {
+        let (thread, store) = (self.thread, &self.shared.store);
+        let (mut change, mut still_waiting) = (Change::default(), vec![]);
         for item in store.with(|store| store.waiting(thread))? {
             let Body::Over { finished, .. } = &item.body else {
+                still_waiting.push(item);
                 continue;
             };
             if item.event.is_some() {
+                still_waiting.push(item);
                 continue;
             }
-            if store.with(|store| store.is_covered(thread, &item))? {
+            let is_covered = store.with(|store| store.is_covered(thread, &item))?;
+            if is_covered {
                 change
                     .items
                     .push(ItemChange::Withdraw(vec![item.id.clone()]));
@@ -153,66 +110,100 @@ impl Actor {
                 end: finished.end,
                 waits_for_you: finished.waits_for_you,
             });
+            if !is_covered {
+                still_waiting.push(item);
+            }
         }
-        if change.events.is_empty() {
-            return Ok(());
+        Ok((change, still_waiting))
+    }
+
+    pub(super) fn wait_behind(&self, local: &Local, change: &mut Change, news: &str) {
+        let brings_back = |kind: &EventKind| matches!(kind, EventKind::UserMessage { .. });
+        let is_open = self.summary.archived.is_none() || change.events.iter().any(brings_back);
+        if let Some(why) = local.waits_for_you.filter(|_| is_open) {
+            change.events.extend(now_waits_for_you(why, news));
+        }
+    }
+
+    pub(super) fn tell(&mut self, events: Vec<EventKind>, item: NewItem, news: &str) -> Result<()> {
+        let starts = item.starts;
+        let shown_by = (!events.is_empty()).then_some(0);
+        let mut change = Change {
+            events,
+            items: vec![ItemChange::Put { item, shown_by }],
+            ..Change::default()
+        };
+        if starts {
+            self.wait_behind(&self.local, &mut change, news);
         }
         self.commit(change)
     }
 
+    pub(super) fn wait_for(&mut self, wait: Wait) -> Result<()> {
+        let waits = self.summary.waits.iter();
+        let replaced = waits.filter(|old| old.what.is_same_as(&wait.what));
+        let replaced: Vec<_> = replaced.map(|old| old.id).collect();
+        if self.summary.waits.len() - replaced.len() >= MOST_WAITS {
+            return Err(WorkerError::TooManyWaits);
+        }
+        let over = replaced.into_iter().map(|id| {
+            let (end, note) = (WaitEnd::Cancelled, String::new());
+            EventKind::WaitOver { id, end, note }
+        });
+        self.commit(Change {
+            events: [EventKind::Waiting(wait)].into_iter().chain(over).collect(),
+            ..Change::default()
+        })
+    }
+
+    pub(super) fn cancel_wait(&mut self, id: WaitId) -> Result<()> {
+        let found = self.summary.waits.iter().find(|wait| wait.id == id);
+        let text = found.ok_or(WorkerError::NoWait)?.text.clone();
+        let (end, note) = (WaitEnd::Cancelled, format!("Stopped waiting for {text}."));
+        let item = NewItem {
+            id: Id::Is(format!("wait:{id}")),
+            body: Body::WaitCancelled { text },
+            starts: false,
+        };
+        let over = EventKind::WaitOver { id, end, note };
+        self.tell(vec![over], item, "")
+    }
+
     pub(super) fn waits_are_over(&mut self, over: Vec<Over>) -> Result<()> {
-        self.show_whats_new()?;
-        let mut known = self.shared.store.with(|store| store.waiting(self.thread))?;
-        let (mut change, mut notes, mut details) = (Change::default(), vec![], vec![]);
+        let ((mut change, mut known), mut notes) = (self.whats_new()?, vec![]);
         for mut over in over {
             let wait = self.summary.waits.iter().find(|wait| wait.id == over.id);
             let Some(wait) = wait else { continue };
             if matches!(wait.what, Awaited::Threads { .. }) {
                 let taken = take_in_news(&mut over, &mut known);
                 change.items.push(ItemChange::Withdraw(taken));
-                change.items.push(ItemChange::Put {
-                    item: NewItem {
-                        id: format!("wait:{}", over.id),
-                        body: Body::WaitOver {
-                            note: over.note.clone(),
-                            detail: over.detail,
-                            covers: over.covers,
-                        },
-                        starts: true,
-                    },
-                    shown_by: change.events.len(),
-                });
-            } else {
-                notes.push(over.note.clone());
-                details.push(over.detail);
             }
+            notes.push(over.note.clone());
+            change.items.push(ItemChange::Put {
+                item: NewItem {
+                    id: Id::Is(format!("wait:{}", over.id)),
+                    body: Body::WaitOver {
+                        note: over.note.clone(),
+                        detail: over.detail,
+                        covers: over.covers,
+                    },
+                    starts: true,
+                },
+                shown_by: Some(change.events.len()),
+            });
             change.events.push(EventKind::WaitOver {
                 id: over.id,
                 end: over.end,
                 note: over.note,
             });
         }
-        if change.events.is_empty() {
+        if change.is_empty() {
             return Ok(());
         }
-        let before = self.local.clone();
-        let has_no_turns_left = !self.summary.as_stored().running && self.local.wakes >= MOST_WAKES;
-        let waits_for_you = !details.is_empty() && has_no_turns_left;
-        if waits_for_you {
-            self.local.notes.push(details.join("\n\n"));
-            change.events.extend(now_waits_for_you(&notes.join(" ")));
-        } else if !details.is_empty() {
-            self.nudge(details.join("\n\n"));
+        if !notes.is_empty() {
+            self.wait_behind(&self.local, &mut change, &notes.join(" "));
         }
-        change.local = Some(self.local.clone());
-        if let Err(error) = self.commit(change) {
-            self.local = before;
-            return Err::<(), WorkerError>(error);
-        }
-        if waits_for_you {
-            self.alert_that_it_waits(&notes.join(" "));
-        }
-        Ok(())
+        self.commit(change)
     }
 }
 

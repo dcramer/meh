@@ -4,11 +4,15 @@ use super::{
 };
 use crate::{
     now_ms, processes, search_path,
+    store::{
+        Change,
+        inbox::{Body, Id, ItemChange, NewItem},
+    },
     worktree::{self, Unsaved},
 };
 use meh_proto::{
     content::Block,
-    event::{EventKind, PrState, SETUP_STEP, Step, StepKind, StepStatus, TurnEnd},
+    event::{EventKind, PrState, SETUP_STEP, Step, StepKind, StepStatus},
     id::ThreadId,
 };
 use std::{
@@ -27,8 +31,6 @@ pub(in crate::worker) const SETUP_LIMIT: Duration = Duration::from_secs(30 * 60)
 pub(in crate::worker) const CLEANUP_LIMIT: Duration = Duration::from_secs(5 * 60);
 const CLEAN_AGAIN_MS: u64 = 24 * 60 * 60 * 1000;
 const LAST_WORDS: Duration = Duration::from_secs(1);
-const EMPTIED: &str = "This chat was archived more than 30 days ago, so meh deleted what was in \
-its folder. The folder is there again, but it's empty.";
 const MOST_SAID: usize = 64 * 1024;
 
 pub(super) type SettingUp = Pin<Box<dyn Future<Output = std::result::Result<(), String>> + Send>>;
@@ -46,8 +48,12 @@ impl Actor {
         if self.local.removed && !self.local.forgotten {
             let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
             meh_telemetry::blocking(move || worktree::forget(&repo, &tree)).await??;
-            self.local.forgotten = true;
-            self.save();
+            let mut local = self.next_local();
+            local.forgotten = true;
+            self.commit(Change {
+                local: Some(local),
+                ..Change::default()
+            })?;
         }
         Ok(())
     }
@@ -64,7 +70,8 @@ impl Actor {
             Ok(Some(cleanup)) => return drop(done.send(Ok(cleanup))),
             Err(error) => return drop(done.send(Err(error))),
         }
-        self.stop(TurnEnd::Interrupted).await;
+        self.halt().await;
+        self.happened(self.what_it_leaves(None));
         let Some(script) = cleanup else {
             return drop(done.send(self.remove_folder(merged_at, on_unsaved).await));
         };
@@ -120,21 +127,26 @@ impl Actor {
         };
         processes::stop_soon(self.thread).await;
         let Err(error) = result else {
-            self.local.cleanup_failed = None;
+            let mut local = self.next_local();
+            local.cleanup_failed = None;
+            self.keep(local);
             let removed = self
                 .remove_folder(cleaning.merged_at, cleaning.on_unsaved)
                 .await;
             return drop(cleaning.done.send(removed));
         };
-        let before = self.local.cleanup_failed.take();
+        let mut local = self.next_local();
+        let before = local.cleanup_failed.take();
+        let mut change = Change::default();
         if before.is_none_or(|(_, script)| script != cleaning.script) {
-            self.record(EventKind::note(format!(
+            change.events.push(EventKind::note(format!(
                 "The project's cleanup script failed, so this thread's worktree is still here. \
                      meh tries again once a day.\n{error}"
             )));
         }
-        self.local.cleanup_failed = Some((now_ms(), cleaning.script));
-        self.save();
+        local.cleanup_failed = Some((now_ms(), cleaning.script));
+        change.local = Some(local);
+        self.happened(change);
         let _ = cleaning.done.send(Ok(Cleanup::Kept));
     }
 
@@ -148,8 +160,9 @@ impl Actor {
 
     pub(super) fn drop_folder(&mut self) {
         if let Some(at_ms) = self.summary.archived_at_ms {
-            self.local.dropped_when_archived_at = Some(at_ms);
-            self.save();
+            let mut local = self.next_local();
+            local.dropped_when_archived_at = Some(at_ms);
+            self.keep(local);
         }
     }
 
@@ -189,8 +202,9 @@ impl Actor {
         .await?
         .inspect(|cleanup| {
             if *cleanup == Cleanup::Removed {
-                self.local.removed = true;
-                self.save();
+                let mut local = self.next_local();
+                local.removed = true;
+                self.keep(local);
             }
         })
         .map_err(Into::into)
@@ -200,16 +214,28 @@ impl Actor {
         if self.local.removed {
             let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
             search_path::to_start(self.thread).await;
-            if self.local.is_chat && !repo.exists() {
+            let mut local = self.next_local();
+            let mut items = vec![];
+            if local.is_chat && !repo.exists() {
                 let over = move || worktree::start_chat_over(&repo, &tree);
-                self.local.worktree = meh_telemetry::blocking(over).await??;
-                self.local.notes.push(EMPTIED.to_owned());
+                local.worktree = meh_telemetry::blocking(over).await??;
+                let item = NewItem {
+                    id: Id::NextOf("emptied".to_owned()),
+                    body: Body::Emptied,
+                    starts: false,
+                };
+                let shown_by = None;
+                items.push(ItemChange::Put { item, shown_by });
             } else {
                 meh_telemetry::blocking(move || worktree::restore(&repo, &tree)).await??;
             }
-            (self.local.removed, self.local.forgotten) = (false, false);
-            self.local.setup = self.local.made_with.clone();
-            self.save();
+            (local.removed, local.forgotten) = (false, false);
+            local.setup.clone_from(&local.made_with);
+            self.happened(Change {
+                items,
+                local: Some(local),
+                ..Change::default()
+            });
         }
         Ok(())
     }
@@ -221,9 +247,17 @@ impl Actor {
         let Some(setup) = self.local.setup.clone() else {
             return false;
         };
-        self.record(EventKind::TurnStarted);
-        if let Some(script) = &setup.script {
-            self.record(setup_step(script, StepStatus::Running, None));
+        if !self.summary.as_stored().running {
+            let script = setup.script.as_ref();
+            let runs = script.map(|script| setup_step(script, StepStatus::Running, None));
+            let events = [EventKind::TurnStarted].into_iter().chain(runs).collect();
+            self.happened(Change {
+                events,
+                ..Change::default()
+            });
+            if self.unsaved.is_some() {
+                return true;
+            }
         }
         let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
         let (thread, port) = (self.thread, self.local.port);
@@ -247,8 +281,9 @@ impl Actor {
 
     pub(super) fn set_up(&mut self, result: std::result::Result<(), String>) {
         self.setup = None;
-        self.local.made_with = self.local.setup.take();
-        let made_with = self.local.made_with.as_ref();
+        let mut local = self.next_local();
+        local.made_with = local.setup.take();
+        let made_with = local.made_with.as_ref();
         let script = made_with.and_then(|setup| setup.script.clone());
         let status = if result.is_ok() {
             StepStatus::Done
@@ -256,15 +291,20 @@ impl Actor {
             StepStatus::Failed
         };
         let error = result.err();
-        if let Some(script) = script {
-            self.record(setup_step(&script, status, error.clone()));
-        }
-        if let Some(error) = error {
-            self.local
-                .notes
-                .push(format!("The project's setup script failed:\n{error}"));
-        }
-        self.save();
+        let ran = script.map(|script| setup_step(&script, status, error.clone()));
+        let said = error.map(|error| ItemChange::Put {
+            item: NewItem {
+                id: Id::OfItsLine("setup"),
+                body: Body::Setup { error },
+                starts: false,
+            },
+            shown_by: Some(0),
+        });
+        self.happened(Change {
+            events: ran.into_iter().collect(),
+            items: said.into_iter().collect(),
+            local: Some(local),
+        });
     }
 }
 

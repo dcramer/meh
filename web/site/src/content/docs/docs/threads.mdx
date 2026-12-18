@@ -94,7 +94,8 @@ mehd is back and has reached its gateway. The same goes for an agent that stops 
 - **Nothing you sent is lost.** What the agent may not have heard yet, it gets again.
 - **What it was running has stopped.** The agent hears what that was, and that it should look how far it got
   before it does it again. It can still repeat its last step.
-- **What you stopped stays stopped.**
+- **What you stopped stays stopped,** until you write to it or choose **Resume**. A failed check, a wait that ends or
+  another thread's message waits for you until then.
 - **It doesn't go round in circles.** After three crashes in an hour, the thread waits for you. Updates and restarts on
   purpose don't count.
 

@@ -530,7 +530,10 @@ fn database(desk: &Desk) -> Connection {
 fn rows(desk: &Desk, thread: ThreadId) -> Vec<Row> {
     let db = database(desk);
     let mut query = db
-        .prepare("SELECT id, state, heard_as FROM inbox WHERE thread = ?1 ORDER BY place")
+        .prepare(
+            "SELECT id, state, heard_as FROM inbox
+             WHERE thread = ?1 AND id NOT GLOB 'message:*' ORDER BY place",
+        )
         .unwrap();
     let rows = query.query_map([thread.to_string()], |row| {
         Ok(Row {

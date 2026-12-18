@@ -14,7 +14,7 @@ use meh_proto::{
     event::{Awaited, Checks, EventKind, PrState, Wait, WaitEnd},
     id::{ThreadId, WaitId},
     pr::PrDetail,
-    thread::{Mark, Summary},
+    thread::{Mark, Summary, WaitsForYou},
 };
 use serde::Deserialize;
 use std::{
@@ -77,7 +77,10 @@ fn settled(found: &Found, asked: &BTreeSet<ThreadId>) -> bool {
 
 fn needs_you(summary: &Summary) -> bool {
     let needs_someone_to_resume_it = summary.pause().is_some() && !summary.goes_on_by_itself();
-    summary.mark() == Mark::NeedsYou || needs_someone_to_resume_it
+    let needs_a_person = summary
+        .waits_for_you
+        .is_some_and(WaitsForYou::needs_a_person);
+    summary.mark() == Mark::NeedsYou || needs_someone_to_resume_it || needs_a_person
 }
 
 fn covered(found: &Found) -> BTreeMap<ThreadId, Seen> {
@@ -372,6 +375,7 @@ async fn changed(updates: &mut Receiver<Update>) -> bool {
                 | EventKind::WakeUps { .. }
                 | EventKind::Paused { .. }
                 | EventKind::SignInNeeded { .. }
+                | EventKind::Note { .. }
                 | EventKind::Waiting(_) => return true,
                 _ => {}
             },

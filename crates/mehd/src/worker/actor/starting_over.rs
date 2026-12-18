@@ -1,12 +1,11 @@
-use super::{Actor, Result, answered};
+use super::{Actor, Result, handing::Going};
 use crate::{
-    adapter::{NotStarted, Running},
-    store::inbox::news_of,
+    adapter::{Launch, NotStarted, Running},
+    store::Local,
 };
-use meh_link::api::Finished;
 use meh_proto::{
     content::Block,
-    event::{EventKind, Offer, PlanStatus, SETUP_STEP, Step, StepKind, StepStatus, TurnEnd},
+    event::{EventKind, PlanStatus, SETUP_STEP, Step, StepKind, StepStatus, TurnEnd},
     id::{MessageId, QuestionId},
 };
 
@@ -46,10 +45,7 @@ impl Entry {
 
 #[derive(Default)]
 struct Record {
-    has_begun: bool,
     entries: Vec<Entry>,
-    question: String,
-    offer: Option<Offer>,
     plan: Option<String>,
     not_heard: Vec<u64>,
 }
@@ -61,6 +57,10 @@ struct LeftOut {
 }
 
 impl Record {
+    fn has_begun(&self) -> bool {
+        self.entries.iter().any(|entry| entry.part == Part::Said)
+    }
+
     fn said(&mut self, seq: u64, who: impl Into<String>, content: &[Block]) -> &mut Entry {
         self.entries.push(Entry {
             part: Part::Said,
@@ -157,52 +157,48 @@ fn doing(step: &Step) -> Option<String> {
 impl Actor {
     pub(super) async fn start_agent(
         &mut self,
-        content: &[Block],
-        is_news: bool,
+        local: &mut Local,
+        going: &Going,
     ) -> std::result::Result<(Running, Option<String>), String> {
         let launcher = self.shared.launcher.clone();
-        let mut started = launcher.launch(self.how_to_launch()).await;
-        if matches!(started, Err(NotStarted::SessionGone)) && self.local.session.is_some() {
-            self.session_is_gone();
-            started = launcher.launch(self.how_to_launch()).await;
+        let mut started = launcher.launch(self.how_to_launch(local)).await;
+        if matches!(started, Err(NotStarted::SessionGone)) && local.session.is_some() {
+            local.leave_session();
+            (local.starts_over, local.titled) = (true, true);
+            started = launcher.launch(self.how_to_launch(local)).await;
         }
         let running = started.map_err(|error| error.to_string())?;
-        let so_far = match self.local.session {
+        let so_far = match local.session {
             Some(_) => None,
-            None => self
-                .so_far(if is_news { content } else { &[] })
-                .map_err(|error| error.to_string())?,
+            None => self.so_far(going).map_err(|error| error.to_string())?,
         };
         Ok((running, so_far))
     }
 
-    fn session_is_gone(&mut self) {
-        self.local.leave_session();
-        self.local.starts_over = true;
-        self.local.titled = true;
-        if let Some(unheard) = &mut self.local.unheard {
-            unheard.in_a_new_session = true;
+    fn how_to_launch(&self, local: &Local) -> Launch {
+        let title = self.summary.title.clone();
+        Launch {
+            thread: self.thread,
+            title: local.titled.then_some(title),
+            profile: self.summary.profile,
+            folder: local.worktree.path.clone(),
+            resume: local.session.clone(),
+            counted: local.counted.clone(),
+            has_no_plans: local.has_no_plans,
+            choice: self.summary.choice.clone(),
+            port: local.port,
         }
-        self.save();
     }
 
-    pub(super) fn say_it_started_over(&mut self) {
-        if !std::mem::take(&mut self.local.starts_over) {
-            return;
-        }
-        self.save();
+    pub(super) fn why_it_started_over(&self) -> EventKind {
         let harness = self.shared.launcher.harness(self.summary.profile);
         let agent = harness.map_or("The agent", |harness| harness.name());
-        let text =
-            format!("{agent}'s own record of this thread is gone, so it started over from meh's.");
-        self.record(EventKind::note(text));
+        EventKind::note(format!(
+            "{agent}'s own record of this thread is gone, so it started over from meh's."
+        ))
     }
 
-    fn so_far(&self, news: &[Block]) -> Result<Option<String>> {
-        let news: Vec<_> = super::texts(news)
-            .chain(self.local.notes.iter().cloned())
-            .collect();
-        let news = format!("\n\n{}\n\n", news.join("\n\n"));
+    fn so_far(&self, going: &Going) -> Result<Option<String>> {
         let store = &self.shared.store;
         let mut record = Record {
             not_heard: store.with(|store| store.lines_not_heard(self.thread))?,
@@ -210,21 +206,20 @@ impl Actor {
         };
         let mut after = 0;
         loop {
-            let page = self
-                .shared
-                .store
-                .with(|store| store.after(self.thread, after, 500))?;
+            let page = store.with(|store| store.after(self.thread, after, 500))?;
             let Some(last) = page.last() else { break };
             after = last.seq;
             for event in page {
-                self.recall(&mut record, event.seq, event.kind, &news);
+                if !record.not_heard.contains(&event.seq) {
+                    self.recall(&mut record, event.seq, event.kind);
+                }
             }
         }
-        Ok(record.has_begun.then(|| self.tell(record, &news)))
+        let asks = !going.carries_on();
+        Ok(record.has_begun().then(|| self.tell_so_far(record, asks)))
     }
 
-    fn recall(&self, record: &mut Record, seq: u64, kind: EventKind, news: &str) {
-        let is_told_now = |text: &str| news.contains(&format!("\n\n{text}\n\n"));
+    fn recall(&self, record: &mut Record, seq: u64, kind: EventKind) {
         match kind {
             EventKind::UserMessage {
                 id,
@@ -234,13 +229,6 @@ impl Actor {
                 ..
             } => {
                 let is_from_a_thread = device.is_none();
-                if seq > self.local.delivered {
-                    return;
-                }
-                record.has_begun = true;
-                if is_from_a_thread && is_told_now(&words(&content)) {
-                    return;
-                }
                 let who = match from {
                     Some(from) => format!("The thread \"{}\" ({})", from.title, from.thread),
                     None if is_from_a_thread && self.summary.parent.is_some() => {
@@ -274,20 +262,13 @@ impl Actor {
             EventKind::AgentMessage { content, .. } | EventKind::Replied { content, .. } => {
                 record.said(seq, "You", &content);
             }
-            EventKind::Asked {
-                question, offer, ..
-            } => {
+            EventKind::Asked { question, .. } => {
                 record.said(seq, "You asked", &[Block::text(&question)]);
-                record.question = question;
-                record.offer = offer;
             }
             EventKind::Answered { id, answer, .. } => {
-                let answered = answered(&record.question, record.offer.as_ref(), &answer);
-                if !is_told_now(&answered) {
-                    let answer = [Block::text(answer)];
-                    let entry = record.said(seq, "The person answered", &answer);
-                    entry.heard = Some(Heard::Answer(id));
-                }
+                let answer = [Block::text(answer)];
+                let entry = record.said(seq, "The person answered", &answer);
+                entry.heard = Some(Heard::Answer(id));
             }
             EventKind::Step(step) if step.id != SETUP_STEP => {
                 if let Some(doing) = doing(&step) {
@@ -304,33 +285,19 @@ impl Actor {
             EventKind::SubthreadStarted { thread, title } => {
                 record.done(seq, format!("You started the thread {thread}"), &title);
             }
-            EventKind::SubthreadFinished { .. } if record.not_heard.contains(&seq) => {}
             EventKind::SubthreadFinished {
                 thread,
-                title,
                 summary,
-                end,
                 waits_for_you,
+                ..
             } => {
-                let finished = Finished {
-                    thread,
-                    parent: self.thread,
-                    title,
-                    summary,
-                    end,
-                    waits_for_you,
-                    line: None,
+                let did = if waits_for_you {
+                    "needs the person"
+                } else {
+                    "ended"
                 };
-                let is_news = format!("\n\n{}\n", news_of(&finished));
-                if !news.contains(&is_news) {
-                    let did = if waits_for_you {
-                        "needs the person"
-                    } else {
-                        "ended"
-                    };
-                    let who = format!("The thread {thread} {did}");
-                    record.said(seq, who, &[Block::text(finished.summary)]);
-                }
+                let who = format!("The thread {thread} {did}");
+                record.said(seq, who, &[Block::text(summary)]);
             }
             EventKind::ThreadTold {
                 thread,
@@ -361,7 +328,7 @@ impl Actor {
         }
     }
 
-    fn tell(&self, mut record: Record, news: &str) -> String {
+    fn tell_so_far(&self, mut record: Record, asks: bool) -> String {
         let left_out = record.leave_out_the_oldest();
         let mut about = "You worked on this thread before, but your own record of it is gone, so \
                          this is a new session. Here is what meh wrote down, oldest first. What \
@@ -384,8 +351,7 @@ impl Actor {
         let plan = record.plan.map(|plan| format!("Your plan:\n{plan}"));
         let pr = self.summary.pr.as_ref();
         let pr = pr.map(|pr| format!("Your pull request: {}", pr.url));
-        let open = self.what_is_open(Some(&record.question));
-        let open = open.filter(|open| !news.contains(open));
+        let open = self.what_is_open().filter(|_| asks);
         let waits = self.summary.waits.iter().map(|wait| {
             let what = &wait.text;
             format!("You're still waiting for {what}. meh tells you, so don't wait again.")

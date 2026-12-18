@@ -1,0 +1,61 @@
+it quit during a turn, whose message was heard
+  message:c heard starts as 1 at 2
+  go-on:1 waiting starts {"is":"go_on","why":"meh_restarted","steps":["cargo test…"]}
+  {"session":"s"}
+  {"paused_until_ms":5,"auto_resume":true,"cut_off":"meh"}
+it quit before anything showed that the message and the news were heard
+  wait:w waiting starts in doubt {"is":"wait_over"}
+  message:c waiting starts in doubt at 2 {"is":"message","message":"c","content":[{"type":"text","text":"C"}],"from_a_person":true,"from":null,"queued":false}
+  go-on:1 waiting starts {"is":"go_on","why":"agent_stopped","steps":[]}
+  {"session":"s"}
+  {"paused_until_ms":5,"auto_resume":true,"cut_off":"agent"}
+it quit in a new session, which goes
+  message:c waiting starts in doubt at 2 {"is":"message","message":"c","content":[{"type":"text","text":"C"}],"from_a_person":true,"from":null,"queued":false}
+  {"session":null}
+  {"paused_until_ms":5,"auto_resume":true,"cut_off":"meh"}
+it had written down what it says when it goes on
+  message:c heard starts as 1 at 2
+  old:nudge waiting starts {"is":"note","text":"meh restarted while you were working, which cut you off."}
+  {"session":"s"}
+  {"paused_until_ms":5,"auto_resume":true,"cut_off":"meh"}
+killed as it told the agent, before it wrote down how far
+  message:c handed starts at 2 {"is":"message","message":"c","content":[{"type":"text","text":"C"}],"from_a_person":true,"from":null,"queued":false}
+  {"session":"s"}
+  {"due":true}
+killed as it told a new session some news
+  wait:w handed starts {"is":"wait_over"}
+  {"session":"s","is_new_session":true}
+  {"running":true}
+killed as it handed over some news
+  wait:w handed starts {"is":"wait_over"}
+  {}
+  {"due":true}
+killed as the person stopped it
+  wait:w handed starts {"is":"wait_over"}
+  message:c handed starts at 2 {"is":"message","message":"c","content":[{"type":"text","text":"C"}],"from_a_person":true,"from":null,"queued":false}
+  {"is_stopping":true,"waits_for_you":"you_stopped_it"}
+  {"running":true}
+killed as the person stopped a turn nobody asked for, and wrote
+  message:c heard starts as 1 at 2
+  old:unheard:0 handed starts {"is":"note","text":"It failed."}
+  message:a waiting starts at 4 {"is":"message","message":"a","content":[{"type":"text","text":"A"}],"from_a_person":true,"from":null,"queued":true}
+  {"is_stopping":true,"waits_for_you":"you_stopped_it"}
+  {"running":true}
+killed as the person stopped it, when a check had failed
+  old:nudge waiting starts {"is":"note","text":"It failed."}
+  message:c handed starts at 2 {"is":"message","message":"c","content":[{"type":"text","text":"C"}],"from_a_person":true,"from":null,"queued":false}
+  {"is_stopping":true,"waits_for_you":"you_stopped_it"}
+  {"running":true}
+killed as it reached a limit, which ended the stop
+  message:c heard starts as 1 at 2
+  {"session":"s"}
+  {"paused_until_ms":5,"auto_resume":true}
+killed as the person archived it, with a message in line
+  message:c heard starts as 1 at 2
+  message:a waiting starts at 4 {"is":"message","message":"a","content":[{"type":"text","text":"A"}],"from_a_person":true,"from":null,"queued":true}
+  {"is_stopping":true,"waits_for_you":"archived"}
+  {"running":true,"due":true}
+killed after an agent wouldn't start, which holds what it was told
+  message:c handed starts at 2 {"is":"message","message":"c","content":[{"type":"text","text":"C"}],"from_a_person":true,"from":null,"queued":false}
+  {"session":"s","waits_for_you":"failed"}
+  {"failed":true,"waits_for_you":"failed"}

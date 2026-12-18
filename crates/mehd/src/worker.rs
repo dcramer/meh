@@ -9,7 +9,7 @@ use crate::{
     log_error, now_ms,
     store::{
         Local, Store, StoreError,
-        inbox::{Body, Letter, Letters, Seen, Told},
+        inbox::{Body, Id, Letter, Letters, NewItem, Seen, Told},
     },
     worktree::{self, GitError},
 };
@@ -34,7 +34,7 @@ use meh_proto::{
     },
     outline::Turn,
     quota::Reading,
-    thread::Summary,
+    thread::{Summary, WaitsForYou},
 };
 use slots::{Room, Slots};
 use std::{
@@ -51,7 +51,7 @@ use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 #[derive(Debug, thiserror::Error)]
 pub enum WorkerError {
     #[error(transparent)]
-    Store(#[from] StoreError),
+    Store(StoreError),
     #[error(transparent)]
     Git(#[from] GitError),
     #[error("{0}")]
@@ -78,6 +78,15 @@ pub enum WorkerError {
     NoWait,
     #[error("{0}")]
     Io(#[from] std::io::Error),
+}
+
+impl From<StoreError> for WorkerError {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::Taken => Self::Taken,
+            error => Self::Store(error),
+        }
+    }
 }
 
 impl From<tokio::task::JoinError> for WorkerError {
@@ -177,7 +186,7 @@ enum Command {
         before: Option<MessageId>,
     },
     ToolDone,
-    Interrupt,
+    Interrupt(WaitsForYou),
     Answer {
         question: QuestionId,
         answer: String,
@@ -186,7 +195,11 @@ enum Command {
     Choose(ModelChoice),
     Rename(String),
     Suggest(String),
-    Wake(String),
+    Tell {
+        events: Vec<EventKind>,
+        item: NewItem,
+        news: String,
+    },
     Wait(Wait),
     WaitsOver(Vec<Over>),
     CancelWait(WaitId),
@@ -207,12 +220,7 @@ enum Command {
         end: SuggestionEnd,
     },
     Record(EventKind),
-    Note(String),
     Skills(oneshot::Sender<Option<ItsSkills>>),
-    Context {
-        from: String,
-        text: String,
-    },
     Pin(bool),
     Read(u64),
     Unread(Option<String>),
@@ -342,7 +350,6 @@ impl Worker {
 
     pub fn start_with(store: Store, launcher: Arc<dyn Launcher>, limits: Limits) -> Result<Self> {
         let (updates, _) = broadcast::channel(1024);
-        store.doubt_whats_handed()?;
         let threads = store.all()?;
         let running = Arc::<Threads>::default();
         let shared = Arc::new(Shared {
@@ -579,9 +586,17 @@ impl Worker {
                 .store
                 .with(|store| store.was_told_anything(thread))?;
             if !was_told {
-                self.note_first(thread, new.notes).await?;
-                self.say_first(thread, new.content, new.device, new.sender)
-                    .await?;
+                for note in noted(new.notes) {
+                    self.record(thread, note).await?;
+                }
+                let first = Command::Send {
+                    id: None,
+                    content: new.content,
+                    device: new.device,
+                    from: new.sender,
+                    traceparent: meh_telemetry::here(),
+                };
+                self.ask(thread, first).await?;
             }
             return Ok(thread);
         }
@@ -609,49 +624,34 @@ impl Worker {
             repo,
             is_chat: new.is_chat,
             worktree: tree,
-            delivered: 1,
             setup,
             port,
             titled,
             ..Local::default()
         };
-        let (event, summary) = self
-            .shared
-            .store
-            .with(|store| store.create(thread, new.project, now_ms(), kind, &local))?;
-        let summary = Box::new(summary);
-        let project = new.project;
-        let _ = self.shared.updates.send(Update::Event {
-            thread,
-            project,
-            event,
-            summary,
-        });
-        self.run(thread, self.shared.actor(thread)?);
-        self.note_first(thread, new.notes).await?;
-        self.say_first(thread, new.content, new.device, new.sender)
-            .await?;
+        let said = EventKind::UserMessage {
+            id: MessageId::made_at(now_ms()),
+            content: new.content,
+            device: new.device,
+            queued: false,
+            from: new.sender.filter(|_| new.device.is_none()),
+        };
+        let first = [kind].into_iter().chain(noted(new.notes)).chain([said]);
+        let (project, first) = (new.project, first.collect());
+        let store = &self.shared.store;
+        let written = store.with(|store| store.create(thread, project, now_ms(), first, &local))?;
+        for event in written.events {
+            let summary = Box::new(written.summary.clone());
+            let _ = self.shared.updates.send(Update::Event {
+                thread,
+                project,
+                event,
+                summary,
+            });
+        }
+        let actor = self.shared.actor(thread)?;
+        self.run(thread, actor.asked_by(meh_telemetry::here()));
         Ok(thread)
-    }
-
-    async fn note_first(&self, thread: ThreadId, notes: Notes) -> Result<()> {
-        for (by, note) in notes {
-            self.record(thread, EventKind::Noted { by, note }).await?;
-        }
-        Ok(())
-    }
-
-    async fn say_first(
-        &self,
-        thread: ThreadId,
-        content: Vec<Block>,
-        device: Option<DeviceId>,
-        sender: Option<Sender>,
-    ) -> Result<()> {
-        match device {
-            Some(_) => self.send(thread, content, device).await,
-            None => self.pass_on(thread, content, sender).await,
-        }
     }
 
     pub async fn send(
@@ -723,7 +723,13 @@ impl Worker {
     }
 
     pub async fn interrupt(&self, thread: ThreadId) -> Result<()> {
-        self.ask(thread, Command::Interrupt).await
+        self.ask(thread, Command::Interrupt(WaitsForYou::YouStoppedIt))
+            .await
+    }
+
+    pub async fn interrupt_for_a_thread(&self, thread: ThreadId) -> Result<()> {
+        self.ask(thread, Command::Interrupt(WaitsForYou::AThreadStoppedIt))
+            .await
     }
 
     pub async fn answer(
@@ -756,8 +762,22 @@ impl Worker {
         self.ask(thread, Command::Suggest(title)).await
     }
 
-    pub async fn wake(&self, thread: ThreadId, why: String) -> Result<()> {
-        self.ask(thread, Command::Wake(why)).await
+    pub async fn pull_request_changed(
+        &self,
+        thread: ThreadId,
+        events: Vec<EventKind>,
+        news: String,
+        fails: bool,
+    ) -> Result<()> {
+        let item = NewItem {
+            id: Id::OfItsLine("pr"),
+            body: Body::PullRequest {
+                news: news.clone(),
+                fails,
+            },
+            starts: fails,
+        };
+        self.ask(thread, Command::Tell { events, item, news }).await
     }
 
     pub fn put_news(&self, finished: Finished, work: Option<String>) -> Result<()> {
@@ -772,7 +792,7 @@ impl Worker {
         let items = self.shared.store.with(|store| store.waiting(parent))?;
         let news = items.into_iter().filter_map(|item| match item.body {
             Body::Over { finished, .. } => Some((finished.thread, finished.waits_for_you)),
-            Body::WaitOver { .. } => None,
+            _ => None,
         });
         let newest: BTreeMap<_, _> = news.collect();
         let asked = newest
@@ -907,12 +927,20 @@ impl Worker {
         Ok(())
     }
 
-    pub async fn note(&self, thread: ThreadId, text: String) -> Result<()> {
-        self.ask(thread, Command::Note(text)).await
-    }
-
-    pub async fn set_context(&self, thread: ThreadId, from: String, text: String) -> Result<()> {
-        self.ask(thread, Command::Context { from, text }).await
+    pub async fn set_context(
+        &self,
+        thread: ThreadId,
+        from: String,
+        name: String,
+        text: String,
+    ) -> Result<()> {
+        let item = NewItem {
+            id: Id::NextOf(format!("app:{from}")),
+            body: Body::App { name, text },
+            starts: false,
+        };
+        let (events, news) = (vec![], String::new());
+        self.ask(thread, Command::Tell { events, item, news }).await
     }
 
     pub async fn pin(&self, thread: ThreadId, pinned: bool) -> Result<()> {
@@ -1013,6 +1041,11 @@ impl Worker {
         self.threads.lock().unwrap().insert(thread, sender);
         tokio::spawn(self.shared.clone().run(actor, commands));
     }
+}
+
+fn noted(notes: Notes) -> impl Iterator<Item = EventKind> {
+    let notes = notes.into_iter();
+    notes.map(|(by, note)| EventKind::Noted { by, note })
 }
 
 fn free_port() -> Option<u16> {

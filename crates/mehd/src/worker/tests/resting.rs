@@ -315,6 +315,35 @@ async fn the_next_turn_runs_on_a_newer_agent_unless_the_old_one_has_more_to_do()
 }
 
 #[tokio::test]
+async fn what_an_old_agent_says_as_its_replaced_is_kept() {
+    let mut bench = Bench::new();
+    let thread = bench.idle_thread().await;
+    let closes = Arc::new(Notify::new());
+    {
+        let mut script = bench.fake.0.lock().unwrap();
+        (script.is_outdated, script.closes_after) = (true, Some(closes.clone()));
+    }
+    bench.say_as_a_person(thread, "two").await;
+    let heard = async || bench.fake.heard();
+    let closes_now = |heard: &Vec<String>| heard.last().is_some_and(|last| last == "close ");
+    meh_testing::until(heard, closes_now).await;
+    bench.fake.say(EventKind::TurnStarted);
+    bench.fake.say(EventKind::AgentMessage {
+        id: MessageId::made_at(1),
+        content: vec![Block::text("I PUSHED IT")],
+    });
+    bench.fake.say(finished(TurnEnd::Finished));
+    closes.notify_one();
+    bench.is_settled().await;
+    let log = bench.worker.after(thread, 0, 1000).unwrap();
+    let is_said = |event: &Event| format!("{event:?}").contains("I PUSHED IT");
+    assert!(log.iter().any(is_said), "{log:#?}");
+    let heard = bench.fake.heard();
+    let told = heard.iter().filter(|heard| heard.contains("two"));
+    assert_eq!(told.collect::<Vec<_>>(), ["send two"], "{heard:?}");
+}
+
+#[tokio::test]
 async fn an_agent_whose_tools_changed_is_replaced_once_it_is_done() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
