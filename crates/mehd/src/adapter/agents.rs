@@ -297,6 +297,7 @@ impl Agents {
                     resume: launch.resume,
                     choice: launch.choice,
                     config: meh.config(),
+                    skills: self.host.skills(launch.thread).await,
                     on_plan: sign_in.plan.is_some(),
                     api_key: sign_in.api_key,
                 };
@@ -322,6 +323,7 @@ impl Agents {
                     resume: launch.resume,
                     choice: launch.choice,
                     servers: meh.mcp_servers(),
+                    skills: self.host.skills(launch.thread).await,
                     sign_in,
                 };
                 match acp_session::Session::start(stdout, stdin, options).await {

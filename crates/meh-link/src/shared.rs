@@ -8,6 +8,7 @@ use meh_proto::{
     hlc::{Clock, Stamp, TooFarAhead},
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::{Account, Harness},
+    skills::Picked,
 };
 use meh_telemetry::Uuid;
 use serde::{Deserialize, Serialize};
@@ -74,6 +75,14 @@ pub enum Op {
     ExtensionKept {
         id: String,
         package: Option<Package>,
+    },
+    Skills {
+        repository: String,
+        picked: Option<Picked>,
+    },
+    SkillsGroup {
+        repository: String,
+        group: Option<String>,
     },
 
     Connector {
@@ -166,6 +175,16 @@ impl State {
             .min_by_key(|(_, it)| it.group.is_none())
     }
 
+    pub fn skills_for(&self, project: ProjectId) -> impl Iterator<Item = (&str, &Picked)> {
+        let project = self.projects.get(&project);
+        let all = project.into_iter().flat_map(|project| {
+            let its = self.skills.iter();
+            its.filter(|(_, skills)| shares(&project.group, &skills.group))
+        });
+        all.filter(|(_, skills)| !skills.picked.is_empty())
+            .map(|(repository, skills)| (repository.as_str(), &skills.picked))
+    }
+
     pub fn apply(&mut self, op: Op) {
         apply(self, op);
         self.share_connectors();
@@ -186,7 +205,9 @@ impl State {
             Op::Diagnostics { .. }
             | Op::AutomaticUpdates { .. }
             | Op::Extension { .. }
-            | Op::ExtensionKept { .. } => true,
+            | Op::ExtensionKept { .. }
+            | Op::Skills { .. } => true,
+            Op::SkillsGroup { repository, .. } => self.skills.contains_key(repository),
             Op::Connector { id, .. } | Op::ConnectorGone { id } | Op::ConnectorGroup { id, .. } => {
                 self.connectors.contains_key(id)
             }
@@ -342,6 +363,8 @@ impl Op {
             Self::Diagnostics { .. }
                 | Self::Extension { .. }
                 | Self::ExtensionKept { .. }
+                | Self::Skills { .. }
+                | Self::SkillsGroup { .. }
                 | Self::Connector { .. }
                 | Self::ConnectorGroup { .. }
                 | Self::DeviceGroup { .. }
@@ -370,6 +393,8 @@ impl Op {
             Self::AutomaticUpdates { .. } => "automatic-updates".to_owned(),
             Self::Extension { id, .. } => format!("extension/{id}"),
             Self::ExtensionKept { id, .. } => format!("extension/{id}/kept"),
+            Self::Skills { repository, .. } => format!("skills/{repository}"),
+            Self::SkillsGroup { repository, .. } => format!("skills/{repository}/group"),
             Self::Connector { id, .. } => format!("connector/{id}"),
             Self::ConnectorGone { id } => format!("connector/{id}/gone"),
             Self::ConnectorGroup { id, .. } => format!("connector/{id}/group"),
@@ -487,6 +512,16 @@ impl Op {
                     None => "removed",
                 };
                 format!("{did} the extension {}", extension::name_of(id))
+            }
+            Self::Skills { repository, picked } => match picked {
+                Some(_) if state.skills.contains_key(repository) => {
+                    format!("chose skills from {repository}")
+                }
+                Some(_) => format!("added the skills of {repository}"),
+                None => format!("removed the skills of {repository}"),
+            },
+            Self::SkillsGroup { repository, group } => {
+                grouped(format!("the skills of {repository}"), group)
             }
             Self::AutomaticUpdates { on } => {
                 let did = if *on { "on" } else { "off" };
@@ -655,6 +690,13 @@ pub struct Profile {
     pub group: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Skills {
+    pub picked: Picked,
+    #[serde(default)]
+    pub group: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct State {
     pub devices: BTreeMap<DeviceId, Device>,
@@ -670,6 +712,8 @@ pub struct State {
     pub extensions_off: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extensions: BTreeMap<String, Package>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub skills: BTreeMap<String, Skills>,
     #[serde(default)]
     pub install: Option<Uuid>,
 }
@@ -922,6 +966,17 @@ fn apply(state: &mut State, op: Op) {
                 project.choices.remove(&id);
             }
         }
+        Op::Skills {
+            repository,
+            picked: Some(picked),
+        } => state.skills.entry(repository).or_default().picked = picked,
+        Op::Skills {
+            repository,
+            picked: None,
+        } => drop(state.skills.remove(&repository)),
+        Op::SkillsGroup { repository, group } => {
+            with!(skills, repository, |it| it.group = group);
+        }
         Op::Connector { id, name, server } => {
             let group = state.connectors.remove(&id).and_then(|it| it.group);
             let connector = Connector {
@@ -1066,6 +1121,45 @@ mod tests {
             package: None,
         });
         assert!(state.projects[&id].choices.is_empty());
+    }
+
+    #[test]
+    fn a_repositorys_skills_are_in_every_project_until_its_in_a_group() {
+        let mut state = State::default();
+        let project = ProjectId::made_at(1);
+        let name = "calc".to_owned();
+        state.apply(Op::Project { id: project, name });
+        let skills = |repository: &str, picked: Option<Picked>| Op::Skills {
+            repository: repository.to_owned(),
+            picked,
+        };
+        let ship = || Picked::Only(["ship".to_owned()].into());
+        state.apply(skills("acme/skills", Some(Picked::All)));
+        state.apply(skills("acme/more", Some(ship())));
+        state.apply(skills("acme/none", Some(Picked::default())));
+        let has = |state: &State| {
+            let its = state.skills_for(project);
+            let its = its.map(|(repository, _)| repository.to_owned());
+            its.collect::<Vec<_>>()
+        };
+        assert_eq!(has(&state), ["acme/more", "acme/skills"]);
+        let group = |repository: &str| Op::SkillsGroup {
+            repository: repository.to_owned(),
+            group: Some("work".to_owned()),
+        };
+        assert!(state.has(&group("acme/more")) && !state.has(&group("acme/gone")));
+        state.apply(group("acme/more"));
+        assert_eq!(has(&state), ["acme/skills"]);
+        state.apply(skills("acme/more", Some(Picked::All)));
+        assert_eq!(state.skills["acme/more"].group.as_deref(), Some("work"));
+        state.apply(Op::ProjectGroup {
+            id: project,
+            group: Some("work".to_owned()),
+        });
+        assert_eq!(has(&state), ["acme/more", "acme/skills"]);
+        state.apply(skills("acme/skills", None));
+        assert_eq!(has(&state), ["acme/more"]);
+        assert!(skills("acme/skills", None).is_for_apps() && group("a/b").is_for_apps());
     }
 
     #[test]

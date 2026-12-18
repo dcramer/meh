@@ -1,0 +1,263 @@
+use super::Desk;
+use crate::{
+    home::Home,
+    log_error, now_ms,
+    packs::{Pack, is_a_sum, sum_of},
+    passage::Way,
+};
+use meh_link::shared::State;
+use meh_proto::{
+    id::{ProjectId, ThreadId},
+    skills::{Picked, pack_name},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::{
+    collections::BTreeMap,
+    io,
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::Duration,
+};
+
+const FETCH: Duration = Duration::from_secs(30);
+const KEEP_UNUSED: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+pub const KNOWN: &str = "skills";
+const USED: &str = ".used";
+
+pub struct Skills {
+    folder: PathBuf,
+    known: Mutex<Known>,
+    laying: tokio::sync::Mutex<()>,
+}
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Known {
+    packs: BTreeMap<String, String>,
+    wanted: BTreeMap<ProjectId, Vec<Wanted>>,
+}
+
+impl Known {
+    fn follow(&mut self, state: &State) {
+        let wanted = |project| {
+            let its = state.skills_for(project);
+            let its = its.filter_map(|(repository, picked)| {
+                let sum = self.packs.get(repository).filter(|sum| is_a_sum(sum))?;
+                Some(Wanted {
+                    repository: repository.to_owned(),
+                    sum: sum.clone(),
+                    picked: picked.clone(),
+                })
+            });
+            its.collect::<Vec<_>>()
+        };
+        let projects = state.projects.keys();
+        let all = projects.map(|project| (*project, wanted(*project)));
+        self.wanted = all.filter(|(_, wanted)| !wanted.is_empty()).collect();
+    }
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Wanted {
+    repository: String,
+    sum: String,
+    picked: Picked,
+}
+
+impl Wanted {
+    fn folder(&self) -> io::Result<String> {
+        let what = serde_json::to_vec(&(&self.sum, &self.picked))?;
+        let key = &sum_of(&what)[..16];
+        Ok(format!("{}-{key}", pack_name(&self.repository)))
+    }
+
+    fn lay_out(&self, pack: &Pack, folder: &Path) -> io::Result<()> {
+        let skills = folder.join("skills");
+        pack.put_in(&skills, |skill| self.picked.has(skill))?;
+        std::fs::create_dir_all(&skills)?;
+        link_all(&skills, &folder.join(".agents/skills"))?;
+        let plugin = json!({
+            "name": pack_name(&self.repository),
+            "description": format!("Skills from {}", self.repository),
+            "version": &self.sum[..12],
+        });
+        for manifest in ["plugin.json", ".claude-plugin/plugin.json"] {
+            let manifest = folder.join(manifest);
+            std::fs::create_dir_all(manifest.parent().unwrap_or(folder))?;
+            std::fs::write(manifest, plugin.to_string())?;
+        }
+        Ok(())
+    }
+}
+
+fn link_all(from: &Path, to: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let to = to.join(entry.file_name());
+        match entry.file_type()?.is_dir() {
+            true => link_all(&entry.path(), &to)?,
+            false => std::fs::hard_link(entry.path(), to)?,
+        }
+    }
+    Ok(())
+}
+
+fn say_used(folder: &Path) -> io::Result<()> {
+    std::fs::write(folder.join(USED), now_ms().to_string())
+}
+
+impl Skills {
+    pub fn new(home: &Home, known: Known) -> Self {
+        Self {
+            folder: home.0.join("skills/ready"),
+            known: Mutex::new(known),
+            laying: tokio::sync::Mutex::default(),
+        }
+    }
+
+    pub fn is_broken(&self) -> bool {
+        self.known.is_poisoned()
+    }
+
+    async fn ready(&self, wanted: &Wanted, way: Option<&Way>) -> Result<PathBuf, String> {
+        let say = |error: io::Error| error.to_string();
+        let folder = self.folder.join(wanted.folder().map_err(say)?);
+        let _one = self.laying.lock().await;
+        if !folder.exists() {
+            let way = way.ok_or("this device isn't connected to the gateway")?;
+            let fetched = tokio::time::timeout(FETCH, way.skills(&wanted.sum)).await;
+            let fetched = fetched.map_err(|_| "the gateway took too long to send them")??;
+            let pack = Pack::read(&fetched, &wanted.sum).map_err(say)?;
+            let coming = folder.with_extension("coming");
+            let _ = std::fs::remove_dir_all(&coming);
+            wanted.lay_out(&pack, &coming).map_err(say)?;
+            std::fs::rename(&coming, &folder).map_err(say)?;
+        }
+        say_used(&folder).map_err(say)?;
+        Ok(folder)
+    }
+
+    pub async fn forget_unused(&self) -> io::Result<()> {
+        let _one = self.laying.lock().await;
+        let folders = match std::fs::read_dir(&self.folder) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            folders => folders?,
+        };
+        for folder in folders {
+            let folder = folder?.path();
+            let used = std::fs::read_to_string(folder.join(USED)).ok();
+            let used = used.and_then(|used| used.parse::<u64>().ok());
+            let oldest = now_ms().saturating_sub(KEEP_UNUSED.as_millis() as u64);
+            if used.is_none_or(|used| used < oldest) {
+                std::fs::remove_dir_all(folder)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Desk {
+    fn know_skills(&self, change: impl FnOnce(&mut Known)) {
+        let mut known = self.0.skills.known.lock().unwrap();
+        let before = known.clone();
+        change(&mut known);
+        if *known != before {
+            let saved = self.0.worker.set_setting(KNOWN, &*known);
+            log_error("couldn't save which skills there are", saved);
+        }
+    }
+
+    pub(super) fn use_packs(&self, packs: BTreeMap<String, String>) {
+        let state = self.state();
+        self.know_skills(|known| {
+            known.packs = packs;
+            known.follow(&state);
+        });
+    }
+
+    pub(super) fn follow_skills(&self, state: &State) {
+        self.know_skills(|known| known.follow(state));
+    }
+
+    pub(super) async fn forget_skills(&self) -> io::Result<()> {
+        self.0.skills.forget_unused().await
+    }
+
+    pub async fn skills(&self, thread: ThreadId) -> Vec<PathBuf> {
+        let Ok(project) = self.0.worker.project(thread) else {
+            return vec![];
+        };
+        let wanted = self
+            .0
+            .skills
+            .known
+            .lock()
+            .unwrap()
+            .wanted
+            .get(&project)
+            .cloned();
+        let way = self.0.way.lock().unwrap().clone();
+        let mut ready = vec![];
+        for wanted in wanted.into_iter().flatten() {
+            match self.0.skills.ready(&wanted, way.as_ref()).await {
+                Ok(folder) => ready.push(folder),
+                Err(error) => tracing::warn!(
+                    "exception.message" = %error, "a thread starts without some of its skills"
+                ),
+            }
+        }
+        ready
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::packs::Packed;
+    use meh_link::pairing::Bytes;
+
+    fn pack() -> Pack {
+        let file = |text: &str| Packed {
+            is_program: false,
+            content: Bytes(text.as_bytes().to_vec()),
+        };
+        let skill = |text: &str| [("SKILL.md".to_owned(), file(text))].into();
+        let skills = [("ship", "Ship."), ("test", "Test.")];
+        Pack {
+            skills: skills
+                .map(|(name, text)| (name.to_owned(), skill(text)))
+                .into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn only_whats_picked_is_laid_out_and_only_until_its_long_unused() {
+        let name = format!("meh-skills-{:x}", rand::random::<u64>());
+        let home = Home(std::env::temp_dir().join(name));
+        let skills = Skills::new(&home, Known::default());
+        let wanted = Wanted {
+            repository: "acme/agent.skills".to_owned(),
+            sum: pack().written().unwrap().0,
+            picked: Picked::Only(["ship".to_owned()].into()),
+        };
+        let folder = skills.folder.join(wanted.folder().unwrap());
+        assert!(skills.ready(&wanted, None).await.is_err());
+        wanted.lay_out(&pack(), &folder).unwrap();
+        assert_eq!(skills.ready(&wanted, None).await.unwrap(), folder);
+        for root in ["skills", ".agents/skills"] {
+            assert!(folder.join(root).join("ship/SKILL.md").exists());
+            assert!(!folder.join(root).join("test").exists());
+        }
+        let manifest = std::fs::read(folder.join(".claude-plugin/plugin.json")).unwrap();
+        let manifest: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+        assert_eq!(manifest["name"], "acme-agent-skills");
+        skills.forget_unused().await.unwrap();
+        assert!(folder.exists());
+        std::fs::write(folder.join(USED), "1").unwrap();
+        skills.forget_unused().await.unwrap();
+        assert!(!folder.exists());
+        std::fs::remove_dir_all(home.0).unwrap();
+    }
+}

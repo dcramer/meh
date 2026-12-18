@@ -434,33 +434,47 @@ impl GitHub {
     }
 
     pub(super) async fn page(&self, method: Method, path: &str) -> Result<Response> {
-        let token = self.token().ok_or(Trouble::SignedOut(NAME))?;
-        let is_stopped = || {
-            let points = *self.0.page_points.lock().unwrap();
-            pace(points, now_ms()) == Pace::Stopped
-        };
-        if is_stopped() {
-            return Err(Trouble::Limited(NAME));
-        }
+        self.token().ok_or(Trouble::SignedOut(NAME))?;
+        let ask = self.rest(method, path);
+        self.answered(ask.header("accept", "application/vnd.github+json"))
+            .await
+    }
+
+    pub(super) fn rest(&self, method: Method, path: &str) -> RequestBuilder {
         let ask = self
             .0
             .http
             .request(method, format!("{}{path}", self.0.places.api));
-        let ask = ask
-            .bearer_auth(&token.0)
-            .header("accept", "application/vnd.github+json");
+        match self.token() {
+            Some(token) => ask.bearer_auth(token.0),
+            None => ask,
+        }
+    }
+
+    pub(super) async fn answered(&self, ask: RequestBuilder) -> Result<Response> {
+        let is_signed_in = self.token().is_some();
+        let is_stopped = || {
+            let points = *self.0.page_points.lock().unwrap();
+            is_signed_in && pace(points, now_ms()) == Pace::Stopped
+        };
+        if is_stopped() {
+            return Err(Trouble::Limited(NAME));
+        }
         let reply = ask.send().await.map_err(unreachable)?;
         let status = reply.status();
-        if let Some(points) = points(reply.headers(), status, now_ms()) {
+        if is_signed_in && let Some(points) = points(reply.headers(), status, now_ms()) {
             *self.0.page_points.lock().unwrap() = Some(points);
         }
         match status.as_u16() {
             200 => Ok(reply),
-            401 => {
+            401 if is_signed_in => {
                 self.use_token(None);
                 Err(Trouble::SignedOut(NAME))
             }
-            403 | 429 if is_stopped() => Err(Trouble::Limited(NAME)),
+            403 | 429 if !is_signed_in || is_stopped() => Err(Trouble::Limited(NAME)),
+            400..500 if !is_signed_in => Err(refused(
+                "GitHub can't find that. If it's private, sign in to GitHub under Settings > Connectors",
+            )),
             400..500 => Err(refused(
                 "GitHub can't find that, or your account can't see it",
             )),

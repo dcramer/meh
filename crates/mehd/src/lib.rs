@@ -20,6 +20,7 @@ mod mcp;
 mod migrate;
 pub mod moving;
 mod names;
+mod packs;
 mod panels;
 mod panics;
 mod passage;

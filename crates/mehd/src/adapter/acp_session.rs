@@ -333,6 +333,7 @@ pub struct Options {
     pub resume: Option<String>,
     pub choice: ModelChoice,
     pub servers: Vec<Value>,
+    pub skills: Vec<PathBuf>,
     pub sign_in: SignIn,
 }
 
@@ -364,11 +365,15 @@ impl Session {
         options: Options,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Output>)> {
         let (peer, incoming) = rpc::connect(reader, writer, Some(terms::ANTIGRAVITY));
-        initialize(&peer, &options.sign_in).await?;
+        let about = initialize(&peer, &options.sign_in).await?;
         let mut asked = json!({
             "cwd": options.folder,
             "mcpServers": options.servers,
         });
+        let can_do = &about["agentCapabilities"]["sessionCapabilities"];
+        if !options.skills.is_empty() && !can_do["additionalDirectories"].is_null() {
+            asked["additionalDirectories"] = json!(options.skills);
+        }
         let (mut opened, id) = match options.resume {
             Some(id) => {
                 asked["sessionId"] = json!(id);
@@ -733,6 +738,7 @@ mod tests {
 
     fn options(resume: Option<&str>, choice: ModelChoice) -> Options {
         Options {
+            skills: vec![],
             folder: "/work/api".into(),
             resume: resume.map(str::to_owned),
             choice,
@@ -798,6 +804,29 @@ mod tests {
         };
         let (session, ()) = tokio::join!(start, agys);
         assert_eq!(session.unwrap().0.id, SESSION, "pro has no effort to set");
+    }
+
+    #[tokio::test]
+    async fn skills_are_folders_and_only_go_to_an_agent_that_takes_them() {
+        let takes = json!({"sessionCapabilities": {"additionalDirectories": {}}});
+        for (can_do, expected) in [(takes, json!(["/skills/acme"])), (json!({}), Value::Null)] {
+            let (mut agy, reader, writer) = wires();
+            let options = Options {
+                skills: vec!["/skills/acme".into()],
+                ..options(Some(SESSION), choice("", None))
+            };
+            let start = Session::start(reader, writer, options);
+            let agys = async {
+                let hello = agy.hears("initialize").await;
+                agy.answer(&hello, json!({"agentCapabilities": can_do}))
+                    .await;
+                let resume = agy.hears("session/resume").await;
+                assert_eq!(resume["params"]["additionalDirectories"], expected);
+                agy.answer(&resume, json!({})).await;
+            };
+            let (session, ()) = tokio::join!(start, agys);
+            assert!(session.is_ok());
+        }
     }
 
     #[tokio::test]

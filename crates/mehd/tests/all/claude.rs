@@ -1,5 +1,5 @@
 use crate::{
-    host::Meh,
+    host::{Meh, SKILL},
     network::{Asked, Certificate, PretendAnthropic, is_for_a_name, without_the_internet},
 };
 use meh_proto::{
@@ -141,7 +141,7 @@ async fn run(way: Way, given: Given, network: &Network) -> Vec<Asked> {
     assert!(made.unwrap().success());
 
     let door = Door::new(&dir.join("run"), env!("CARGO_BIN_EXE_mehd").into());
-    let meh = Arc::<Meh>::default();
+    let meh = Arc::new(Meh::with_a_skill(&dir.join("skills")));
     let nobody = Arc::new(|_, _| Box::pin(async { Err("no".to_owned()) }) as Work<_>);
     door.clone().open(meh.clone(), nobody).await.unwrap();
     let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../agents");
@@ -256,6 +256,7 @@ fn claude_code_keeps_its_own_prompt_and_tools() {
             assert!(!system.contains(first), "{system}");
             let messages = asked.request["messages"].to_string();
             assert!(messages.contains(first), "{messages}");
+            assert!(messages.contains(SKILL), "{messages}");
         }
         for asked in &heard {
             assert_eq!(asked.request["tools"], alone["tools"]);

@@ -176,6 +176,7 @@ impl Sidecar {
             "tools": self.host.tools(),
             "program": program,
             "servers": self.host.servers(thread),
+            "skills": self.host.skills(thread).await,
         });
         let started = match self.peer.request("start", params).await {
             Ok(started) => started,

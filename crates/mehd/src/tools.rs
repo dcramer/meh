@@ -37,7 +37,10 @@ use meh_proto::{
 use search::search;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::sync::{Arc, OnceLock};
+use std::{
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+};
 use tracing::Instrument;
 
 #[derive(Default)]
@@ -356,6 +359,16 @@ impl Host for Arc<Tools> {
         };
         desk.proxy().agent_starts(thread);
         desk.mcp_servers(thread)
+    }
+
+    fn skills(&self, thread: ThreadId) -> Work<Vec<PathBuf>> {
+        let desk = self.desk().cloned();
+        Box::pin(async move {
+            match desk {
+                Ok(desk) => desk.skills(thread).await,
+                Err(_) => vec![],
+            }
+        })
     }
 
     fn ask_server(

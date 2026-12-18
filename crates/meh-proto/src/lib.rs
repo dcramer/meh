@@ -11,6 +11,7 @@ pub mod outline;
 pub mod pr;
 pub mod profile;
 pub mod quota;
+pub mod skills;
 pub mod speech;
 pub mod thread;
 pub mod ui;

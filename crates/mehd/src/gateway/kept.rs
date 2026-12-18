@@ -95,9 +95,9 @@ impl<S: Source> Kept<S> {
         self.look(&key).await
     }
 
-    pub async fn refresh(&self, keys: &[S::Key]) {
+    pub async fn refresh(&self, keys: &[S::Key]) -> BTreeMap<S::Key, Trouble> {
         let _one_at_a_time = self.asking.lock().await;
-        self.look_at(keys).await;
+        self.look_at(keys).await
     }
 
     pub fn keep_only(&self, wanted: &BTreeSet<S::Key>) {

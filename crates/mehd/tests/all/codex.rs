@@ -1,4 +1,4 @@
-use crate::host::Meh;
+use crate::host::{Meh, SKILL};
 use axum::{
     Json, Router,
     extract::State,
@@ -158,7 +158,7 @@ async fn try_with(plan: bool) {
             .success()
     );
 
-    let meh = Arc::new(Meh::default());
+    let meh = Arc::new(Meh::with_a_skill(&dir.join("skills")));
     let door = Door::new(&dir.join("run"), env!("CARGO_BIN_EXE_mehd").into());
     let lent = model.key.clone();
     let owner = Arc::new(move |method: String, params: Value| {
@@ -305,6 +305,7 @@ async fn try_with(plan: bool) {
     for asked in &asked {
         assert_eq!(asked["tools"], first_asked["tools"], "the cache stays good");
         assert_left_alone(asked, &catalogue);
+        assert!(asked["input"].to_string().contains(SKILL), "{asked}");
         assert!(tools(asked).to_string().contains(&told()));
     }
     model.asked.lock().unwrap().clear();

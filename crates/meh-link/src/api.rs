@@ -172,9 +172,35 @@ pub struct Index {
     #[serde(default)]
     pub github: GitHub,
     #[serde(default)]
+    pub skills: BTreeMap<String, KnownSkills>,
+    #[serde(default)]
     pub handouts: Option<Handouts>,
     #[serde(default)]
     pub notifications: Notifications,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KnownSkills {
+    pub name: String,
+    pub commit: String,
+    pub skills: Vec<KnownSkill>,
+    pub changed: Vec<String>,
+    pub newest: String,
+    pub trouble: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KnownSkill {
+    pub name: String,
+    pub about: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateSkills {
+    pub repository: String,
+    pub to: String,
 }
 
 pub type Handouts = BTreeMap<DeviceId, Handout>;
@@ -589,6 +615,7 @@ impl Index {
                 None => drop(self.prs.remove(&pr)),
             },
             News::GitHub { github } => self.github = github,
+            News::Skills { skills } => self.skills = skills,
             News::Handouts { handouts } => self.handouts = Some(handouts),
             News::Notified {
                 thread,
@@ -644,6 +671,9 @@ pub enum News {
     #[serde(rename = "github")]
     GitHub {
         github: GitHub,
+    },
+    Skills {
+        skills: BTreeMap<String, KnownSkills>,
     },
     Handouts {
         handouts: Handouts,

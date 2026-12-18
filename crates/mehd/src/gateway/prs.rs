@@ -274,6 +274,8 @@ impl Gateway {
     fn use_github(&self, core: &mut Core, session: Option<&Session>) {
         self.0.github.use_token(session.and_then(Session::access));
         self.0.asked.forget();
+        core.skills.look_again();
+        self.0.skills_wanted.notify_one();
         let account = self.0.github.account(session);
         let who = account.who.iter().cloned().collect();
         self.0.repositories.keep_only(&who);

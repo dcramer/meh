@@ -68,6 +68,7 @@ mod restarting;
 mod search;
 mod services;
 mod settling;
+mod skills;
 mod work;
 
 struct Echo(mpsc::UnboundedSender<Output>);

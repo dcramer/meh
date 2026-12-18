@@ -13,7 +13,7 @@ pub struct PrId {
 #[error("that isn't a pull request, such as acme/api#482")]
 pub struct NotAPr;
 
-fn is_plain(name: &str) -> bool {
+pub(crate) fn is_plain(name: &str) -> bool {
     let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
     !matches!(name, "" | "." | "..") && name.chars().all(plain)
 }

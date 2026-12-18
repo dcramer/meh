@@ -50,6 +50,7 @@ requests! {
         TakeOver { to: Box<super::Moved>, database: Bytes, secrets: Lent } => ();
         Moved { to: Box<super::Moved> } => ();
         Pr { pr: Box<Known<PrDetail>> } => ();
+        Skills { packs: BTreeMap<String, String> } => ();
         Start {
             start: Box<StartThread>,
             #[serde(default, skip_serializing_if = "Option::is_none")]

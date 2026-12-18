@@ -10,6 +10,7 @@ pub const CODEX: Rules = &[
     ("config/read", &["cwd", "includeLayers"]),
     ("hooks/list", &["cwds"]),
     ("model/list", &["cursor"]),
+    ("skills/extraRoots/set", &["extraRoots"]),
     (
         "thread/start",
         &[
@@ -43,9 +44,18 @@ pub const ANTIGRAVITY: Rules = &[
         &["protocolVersion", "clientInfo", "clientCapabilities"],
     ),
     ("authenticate", &["methodId"]),
-    ("session/new", &["cwd", "mcpServers"]),
-    ("session/resume", &["sessionId", "cwd", "mcpServers"]),
-    ("session/load", &["sessionId", "cwd", "mcpServers"]),
+    (
+        "session/new",
+        &["cwd", "mcpServers", "additionalDirectories"],
+    ),
+    (
+        "session/resume",
+        &["sessionId", "cwd", "mcpServers", "additionalDirectories"],
+    ),
+    (
+        "session/load",
+        &["sessionId", "cwd", "mcpServers", "additionalDirectories"],
+    ),
     (
         "session/set_config_option",
         &["sessionId", "configId", "value"],

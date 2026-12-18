@@ -23,6 +23,7 @@ mod restarting;
 mod search;
 mod services;
 mod sign_in;
+mod skills;
 mod store;
 mod suspending;
 
@@ -181,6 +182,10 @@ struct Inner {
     asked: asked::Asked<outside::Outside>,
     services: services::Services,
     repositories: repositories::Repositories,
+    skills: skills::Skills,
+    packs: skills::Repositories,
+    fetching_skills: tokio::sync::Mutex<()>,
+    skills_wanted: Notify,
     sign_ins: sign_in::SignIns,
     renewing: tokio::sync::Mutex<()>,
     news: broadcast::Sender<(Option<DeviceId>, News)>,
@@ -209,6 +214,7 @@ struct Core {
     terminals: HashMap<String, broadcast::Sender<TerminalChunk>>,
     used: HashMap<DeviceId, u64>,
     rows: notifications::Rows,
+    skills: skills::InUse,
     placed: HashMap<ThreadId, DeviceId>,
     clicks: clicks::Clicks,
     adding: HashMap<DeviceId, Arc<tokio::sync::Mutex<()>>>,
@@ -257,6 +263,7 @@ struct Link {
     pending: HashMap<u64, oneshot::Sender<Answer>>,
     heard: Instant,
     lent: Option<Lent>,
+    packs: Option<BTreeMap<String, String>>,
 }
 
 struct Watched {
@@ -465,9 +472,14 @@ impl Gateway {
             loads: BTreeMap::new(),
             prs,
             github: github.account(session.as_ref()),
+            skills: BTreeMap::new(),
             handouts: Some(BTreeMap::new()),
             notifications: rows.shown(&store, now_ms())?,
         };
+        let newest_skills = store.kept("skills")?;
+        let skills = skills::InUse::open(&store)?;
+        let packs =
+            skills::Repositories::on(github.clone(), dir.join("skills/packs"), &newest_skills);
         let builds = Builds::open(dir, &store)?;
         let receipts = Receipts::open(&store)?;
         let ages = Ages::open(&store, &Version::own(), now_ms())?;
@@ -489,6 +501,7 @@ impl Gateway {
             terminals: HashMap::new(),
             used: HashMap::new(),
             rows,
+            skills,
             placed: HashMap::new(),
             adding: HashMap::new(),
             secrets,
@@ -532,12 +545,25 @@ impl Gateway {
             asked: asked::Asked::of(outside::Outside::new(github.clone())),
             services: Default::default(),
             repositories: repositories::OfAccount::on(github.clone()),
+            skills: Kept::new(packs.clone(), newest_skills, {
+                let gateway = gateway.clone();
+                move |repository: &String, held: Option<&Held<skills::Version>>| {
+                    if let Some(gateway) = gateway.upgrade() {
+                        Gateway(gateway).skills_changed(repository, held);
+                    }
+                }
+            }),
+            packs,
+            fetching_skills: Default::default(),
+            skills_wanted: Notify::new(),
             github,
             sign_ins: sign_in::SignIns::default(),
             renewing: Default::default(),
             news,
         });
-        Ok(Self(inner))
+        let gateway = Self(inner);
+        gateway.settle_skills(&mut gateway.core());
+        Ok(gateway)
     }
 
     pub fn is_broken(&self) -> bool {
@@ -547,6 +573,7 @@ impl Gateway {
             || self.0.asked.is_broken()
             || self.0.services.is_broken()
             || self.0.repositories.is_broken()
+            || self.0.skills.is_broken()
     }
 
     fn core(&self) -> MutexGuard<'_, Core> {
@@ -1199,6 +1226,8 @@ impl Gateway {
         }
         self.tell(News::State { state, newest });
         self.0.builds_changed.notify_one();
+        self.settle_skills(core);
+        self.0.skills_wanted.notify_one();
         self.tidy(core);
         Ok(did)
     }
@@ -1397,10 +1426,12 @@ impl Gateway {
             pending: HashMap::new(),
             heard: Instant::now(),
             lent: None,
+            packs: None,
         };
         core.links.insert(worker, link);
         let state = Box::new(core.index.state.clone());
         let _ = core.send(worker, None, order::State { state });
+        core.send_skills(worker);
         core.pass_on(worker);
         if core.offers_release {
             core.offer_release(worker);

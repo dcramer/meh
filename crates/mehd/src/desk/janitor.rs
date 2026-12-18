@@ -96,6 +96,7 @@ impl Desk {
                 "couldn't clean up after extensions",
                 self.tidy_extensions().await,
             );
+            log_error("couldn't clean up old skills", self.forget_skills().await);
             tokio::time::sleep(EVERY).await;
         }
     }

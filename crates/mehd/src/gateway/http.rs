@@ -24,7 +24,7 @@ use meh_link::{
         ForThread, GitHubRepository, Index, Linked, MoveGateway, Moved, News, OLDEST_API,
         OfferBuilds, Offered, PairFinish, PairStart, Problem, Report, SetSecret, Settle, SignIn,
         SignInStarted, StartChatGpt, StartSignIn, StartThread, TakeIn, TakeSecrets, TurnPage,
-        UpdateDevices, WantCode, WorkerCommand,
+        UpdateDevices, UpdateSkills, WantCode, WorkerCommand,
     },
     client::{SYSTEM, USER_AGENT},
     listen::{Guest, Limits, Strangers, encrypt},
@@ -253,10 +253,12 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/github/finish", post(finish_github))
         .route("/v1/github/leave", post(leave_github))
         .route("/v1/repositories", get(repositories))
+        .route("/v1/skills/update", post(update_skills))
         .route("/v1/pulls/{owner}/{repository}/{number}", get(pull_request))
         .route("/v1/terminals/{terminal}", get(terminal))
         .route("/link/orders", get(orders))
         .route("/link/reports", post(reports))
+        .route("/link/skills/{sum}", get(skills))
         .route("/link/git/{owner}/{repository}", get(carries))
         .route("/link/git/{owner}/{repository}/{*rest}", any(carry))
         .layer(DefaultBodyLimit::max(LARGE))
@@ -697,6 +699,25 @@ async fn carry(
         body,
     };
     gateway.carry(device, errand).await
+}
+
+async fn update_skills(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Json(update): Json<UpdateSkills>,
+) -> Result<Json<()>> {
+    gateway.update_skills(device, &update).map(Json)
+}
+
+async fn skills(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+    Path(sum): Path<String>,
+) -> Result<Response> {
+    let fetching = async move { gateway.skills(device, &sum).await };
+    let pack = tokio::spawn(fetching.in_current_span()).await;
+    let pack = pack.map_err(io::Error::other)??;
+    Ok(Body::from(pack).into_response())
 }
 
 async fn repositories(

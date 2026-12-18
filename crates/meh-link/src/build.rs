@@ -133,13 +133,16 @@ pub fn pack(part: &[u8]) -> io::Result<Vec<u8>> {
 }
 
 pub fn unpack(packed: &[u8]) -> io::Result<Vec<u8>> {
+    unpack_at_most(packed, PART)
+}
+
+pub fn unpack_at_most(packed: &[u8], most: usize) -> io::Result<Vec<u8>> {
     let mut part = vec![];
-    let most = PART as u64 + 1;
     let read = DeflateDecoder::new(packed)
-        .take(most)
+        .take(most as u64 + 1)
         .read_to_end(&mut part)?;
-    match read > PART {
-        true => Err(io::Error::other("it's bigger than a part can be")),
+    match read > most {
+        true => Err(io::Error::other("it's bigger than it can be")),
         false => Ok(part),
     }
 }

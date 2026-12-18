@@ -165,6 +165,8 @@ impl Daemon {
                 keep("watching pull requests", move || {
                     watching.clone().watch_prs()
                 });
+                let learning = gateway.clone();
+                keep("watching skills", move || learning.clone().watch_skills());
                 keep("sending notifications", move || {
                     noticing.clone().watch_notifications()
                 });

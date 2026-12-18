@@ -23,7 +23,7 @@ Some are stricter than the terms, so nobody has to argue about where the line is
 | --- | --- |
 | **The program is the maker's own.** meh gets it from them, checks their checksum, and never writes to it | `install/npm.rs`, `install/google.rs`. Nothing checks it again after that |
 | **Its prompt is its own.** meh adds nothing to it and replaces nothing, for threads or for their names | The lists below, and a look at what the real programs send |
-| **Its list of tools is its own.** An MCP server and hooks are all meh adds. The hooks only tell meh that a tool is done, so what you say mid-turn gets through, and what Claude planned to carry on with by itself. They never say anything to the agent. meh's tools only come from the MCP server, never from an option that adds tools, such as Codex's `dynamicTools`. Where a program puts an MCP server's tools is up to it | The same |
+| **Its list of tools is its own.** An MCP server, hooks and the [skills people picked](#skills) are all meh adds. The hooks only tell meh that a tool is done, so what you say mid-turn gets through, and what Claude planned to carry on with by itself. They never say anything to the agent. meh's tools only come from the MCP server, never from an option that adds tools, such as Codex's `dynamicTools`. Where a program puts an MCP server's tools is up to it | The same |
 | **Only supported ways in.** The Agent SDK, `codex app-server` and `agy acp`, with options on a list | The lists below. Environment variables aren't on them |
 | **Signing in is the maker's own flow.** meh runs their command, or OpenAI's "Sign in with ChatGPT". It never reads Claude's or Google's tokens | `Agents::sign_in`. Nothing at runtime |
 | **One person's account does that person's work.** No sharing, and no switching accounts to get past a limit. A thread keeps its profile and pauses | A thread's profile can't change |
@@ -88,6 +88,17 @@ other. It also says what meh is, in the `instructions` that MCP has for this. Ea
 | **Claude Code** | [In the conversation](https://code.claude.com/docs/en/mcp), under its own heading for MCP servers |
 | **Codex** | [With meh's tools](https://learn.chatgpt.com/docs/extend/mcp), as their description. It counts on the first 512 characters |
 | **Antigravity** | [In a file the agent can read](https://antigravity.google/docs/mcp). So what matters most is in the tools' descriptions too |
+
+### Skills
+
+The skills people switch on under Settings > Skills go to each agent the way its maker documents. That's the person's
+own setup, as with their MCP servers. With skills on, only the program's own list of skills grows. Its tools stay the same.
+
+| | How | Where the list ends up |
+| --- | --- | --- |
+| **Claude Code** | As a [plugin](https://code.claude.com/docs/en/agent-sdk/plugins), one for each repository. It holds skills and nothing else, so no hooks and no MCP servers | In the conversation |
+| **Codex** | As a folder, with [`skills/extraRoots/set`](https://learn.chatgpt.com/docs/app-server) | In the conversation. It gives names, not descriptions |
+| **Antigravity** | As a folder in ACP's [`additionalDirectories`](https://agentclientprotocol.com/protocol/v1/session-setup), only if it says it takes them | In its system prompt, which Antigravity writes itself |
 
 ### What names a thread
 
@@ -162,7 +173,7 @@ From the [Antigravity terms](https://antigravity.google/terms):
 | They say | meh |
 | --- | --- |
 | "Running the unmodified Antigravity harness through its supported interfaces", such as "a third-party user interface (e.g., via agent client protocol)", "is permitted" | Does that |
-| So is setting it up through "MCP servers, skills, rules, hooks, plugins, or supported prompt extensions" | An MCP server and a small plugin |
+| So is setting it up through "MCP servers, skills, rules, hooks, plugins, or supported prompt extensions" | An MCP server, a small plugin and the skills people picked |
 | Its sign-in isn't used "directly within third-party software" | Stays with `agy` |
 | It isn't "a raw model proxy for an external agent loop" | It runs its own loop. A thread's name is one question about a thread it runs |
 

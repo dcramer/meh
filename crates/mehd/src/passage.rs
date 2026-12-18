@@ -106,6 +106,20 @@ impl Way {
         }
     }
 
+    pub async fn skills(&self, sum: &str) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Here(gateway) => gateway
+                .own_skills(sum)
+                .await
+                .map_err(|error| error.to_string()),
+            Self::There(client) => {
+                let sent = client.bytes(&format!("/link/skills/{sum}")).await;
+                sent.map(|(_, pack)| pack)
+                    .map_err(|error| error.to_string())
+            }
+        }
+    }
+
     async fn carry(&self, errand: Errand) -> Response {
         let failed = |error: String| said(StatusCode::BAD_GATEWAY, error);
         match self {

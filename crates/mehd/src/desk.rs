@@ -11,6 +11,7 @@ mod known_folders;
 mod load;
 mod offers;
 mod prs;
+mod skills;
 mod tags;
 mod trying;
 mod waits;
@@ -107,6 +108,7 @@ struct Inner {
     agents: Notify,
     cloning: tokio::sync::Mutex<()>,
     way: Mutex<Option<Way>>,
+    skills: skills::Skills,
     trials: Trials,
 }
 
@@ -237,6 +239,7 @@ impl Desk {
         });
         let updates = Updates::new(&home);
         let screens = Screens::new(home.0.join("run"));
+        let skills = skills::Skills::new(&home, worker.setting(skills::KNOWN)?);
         let inner = Inner {
             own,
             home,
@@ -258,6 +261,7 @@ impl Desk {
             agents: Notify::new(),
             cloning: tokio::sync::Mutex::default(),
             way: Mutex::default(),
+            skills,
             trials: Trials::default(),
         };
         let desk = Self(Arc::new(inner));
@@ -281,6 +285,7 @@ impl Desk {
             || own.asked.is_poisoned()
             || own.watched.is_poisoned()
             || own.gateways.is_poisoned()
+            || own.skills.is_broken()
     }
 
     pub fn worker(&self) -> &Worker {
@@ -829,6 +834,7 @@ impl Desk {
             log_error("couldn't save which profiles there are", saved);
             held.known_profiles = known;
         }
+        self.follow_skills(&state);
         held.state = state;
         let moved = log_error(
             "couldn't follow where projects went",
@@ -1463,6 +1469,10 @@ impl Session {
         match order.what {
             What::State(state) => answer_now(state, |its| {
                 desk.set_state(*its.state);
+                fine(())
+            }),
+            What::Skills(skills) => answer_now(skills, |its| {
+                desk.use_packs(its.packs);
                 fine(())
             }),
             What::Release(release) => answer_now(release, |its| {

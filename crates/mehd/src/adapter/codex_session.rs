@@ -81,6 +81,7 @@ pub struct Options {
     pub resume: Option<String>,
     pub choice: ModelChoice,
     pub config: Value,
+    pub skills: Vec<PathBuf>,
     pub api_key: Option<String>,
     pub on_plan: bool,
 }
@@ -419,6 +420,14 @@ impl Session {
         let (peer, incoming) = rpc::connect(reader, writer, Some(terms::CODEX));
         initialize(&peer, options.api_key.as_deref()).await?;
         let theirs = own_servers(&peer, &options.folder).await?;
+
+        if !options.skills.is_empty() {
+            let roots = options.skills.iter().map(|folder| folder.join("skills"));
+            let roots = json!({"extraRoots": roots.collect::<Vec<_>>()});
+            if let Err(error) = peer.request("skills/extraRoots/set", roots).await {
+                tracing::warn!("exception.message" = %error, "Codex can't take the shared skills");
+            }
+        }
 
         let mut params = json!({
             "cwd": options.folder,
@@ -781,6 +790,7 @@ mod tests {
             writer,
         };
         let options = Options {
+            skills: vec![],
             on_plan: false,
             folder: "/work".into(),
             resume: resume.map(str::to_owned),

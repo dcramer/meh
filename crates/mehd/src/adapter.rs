@@ -232,6 +232,9 @@ pub trait Host: Send + Sync {
     fn servers(&self, _: ThreadId) -> Vec<String> {
         vec![]
     }
+    fn skills(&self, _: ThreadId) -> Work<Vec<PathBuf>> {
+        Box::pin(async { vec![] })
+    }
     fn ask_server(
         &self,
         _: ThreadId,
