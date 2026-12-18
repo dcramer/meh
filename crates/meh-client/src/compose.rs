@@ -487,11 +487,7 @@ pub fn candidates(
                 harness: profile.harness,
                 account: crate::words::account(profile.harness, &profile.account),
                 room: Room::of(profile, readings, now),
-                signed_in: on.is_none_or(|on| {
-                    let may = place::may(index, project, on).unwrap_or_default();
-                    may.into_iter()
-                        .any(|worker| is_signed_in(index, worker, id))
-                }),
+                signed_in: on.is_none_or(|on| is_signed_in_at(index, project, id, on)),
                 used_last: last == Some(id),
             }
         })
@@ -518,6 +514,12 @@ pub fn is_signed_in(index: &Index, worker: DeviceId, profile: ProfileId) -> bool
         .workers
         .get(&worker)
         .is_some_and(|info| info.profiles.contains(&profile))
+}
+
+pub fn is_signed_in_at(index: &Index, project: ProjectId, profile: ProfileId, on: &Where) -> bool {
+    let may = place::may(index, project, on).unwrap_or_default();
+    may.into_iter()
+        .any(|worker| is_signed_in(index, worker, profile))
 }
 
 #[cfg(test)]

@@ -427,6 +427,11 @@ impl Shell {
         let id: ProfileId = self.profile(cx)?;
         let index = &self.hub.read(cx).index;
         let profile = index.state.profiles.get(&id)?;
+        if let (At::New(Some(project)), Some(on)) = (self.at, &self.composer.start.on)
+            && !compose::is_signed_in_at(index, project, id, on)
+        {
+            return None;
+        }
         let now = meh_client::now_ms();
         let limits = limits::limits(index, id, &self.past, now);
         let spent = limits::spent(&self.past, id, now);
@@ -461,8 +466,8 @@ impl Shell {
                 .px(px(9.))
                 .pt(px(8.))
                 .pb(px(9.))
-                .child(
-                    div()
+                .child(match alone {
+                    true => div()
                         .flex()
                         .items_center()
                         .gap(px(8.))
@@ -473,17 +478,20 @@ impl Shell {
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(profile.name.clone()),
                         )
-                        .when(alone, |head| {
-                            head.child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(px(12.))
-                                    .text_color(look.quiet)
-                                    .child(words::account(profile.harness, &profile.account)),
-                            )
-                        }),
-                )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(12.))
+                                .text_color(look.quiet)
+                                .child(words::account(profile.harness, &profile.account)),
+                        ),
+                    false => div()
+                        .truncate()
+                        .text_size(px(12.))
+                        .text_color(look.quiet)
+                        .child(format!("{}'s limits", profile.name)),
+                })
                 .children(rows)
                 .children(limits.pace.map(|pace| {
                     div()
