@@ -65,6 +65,7 @@ async fn a_phone_cant_manage_the_gateway() {
         "/v1/github".to_owned(),
         "/v1/github/finish".to_owned(),
         "/v1/github/leave".to_owned(),
+        "/v1/icons".to_owned(),
         format!("/v1/threads/{thread}/ask"),
     ] {
         is_refused(&path, phone.post(&path, &json!({})).await);
@@ -90,6 +91,7 @@ async fn a_phone_cant_manage_the_gateway() {
     for path in [
         "/v1/audit",
         "/v1/repositories",
+        "/v1/icons/abc",
         "/v1/pulls/acme/api/1",
         "/v1/terminals/one",
     ] {

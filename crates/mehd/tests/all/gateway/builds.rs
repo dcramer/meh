@@ -497,16 +497,7 @@ impl Restarts {
 
     fn open(&self) -> Gateway {
         let key = self.key.clone();
-        let openai = NOWHERE.to_owned();
-        let gateway = Gateway::open_with(
-            &self.dir,
-            self.own,
-            key,
-            "atlas",
-            openai,
-            github_at(NOWHERE),
-            Default::default(),
-        );
+        let gateway = Gateway::open_with(&self.dir, self.own, key, "atlas", nowhere());
         let gateway = gateway.unwrap();
         gateway.is_proven();
         gateway

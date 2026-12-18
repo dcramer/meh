@@ -34,9 +34,10 @@ use mehd::{
     config::{Config, Role},
     desk::Desk,
     gateway::{
-        Gateway,
+        Elsewhere, Gateway,
         github::{App, Places},
         http,
+        icons::Web,
     },
     home::Home,
     install, link,
@@ -63,6 +64,7 @@ mod chats;
 mod extensions;
 mod github;
 mod guarded;
+mod icons;
 mod new_projects;
 mod news;
 mod notifications;
@@ -358,6 +360,15 @@ async fn a_computer_has_only_the_agents_you_use() {
 
 const NOWHERE: &str = "http://127.0.0.1:1";
 
+fn nowhere() -> Elsewhere {
+    Elsewhere {
+        openai: NOWHERE.to_owned(),
+        github: github_at(NOWHERE),
+        agents: Default::default(),
+        icons: Web::nowhere(),
+    }
+}
+
 fn github_at(at: &str) -> Places {
     let at = at.to_owned();
     Places {
@@ -380,14 +391,18 @@ impl Net {
     }
 
     async fn with_openai(openai: String) -> Self {
-        Self::with(openai, NOWHERE).await
+        Self::with(openai, NOWHERE, Web::nowhere()).await
     }
 
     async fn with_github(github: &str) -> Self {
-        Self::with(NOWHERE.to_owned(), github).await
+        Self::with(NOWHERE.to_owned(), github, Web::nowhere()).await
     }
 
-    async fn with(openai: String, github: &str) -> Self {
+    async fn with_icons(icons: Web) -> Self {
+        Self::with(NOWHERE.to_owned(), NOWHERE, icons).await
+    }
+
+    async fn with(openai: String, github: &str, icons: Web) -> Self {
         let dir = std::env::temp_dir().join(format!("meh-net-{}", ThreadId::made_at(1)));
         std::fs::create_dir_all(dir.join("atlas")).unwrap();
         let (own, key) = (DeviceId::made_at(1), DeviceKey::generate());
@@ -396,9 +411,12 @@ impl Net {
             own,
             key,
             "atlas",
-            openai,
-            github_at(github),
-            Default::default(),
+            Elsewhere {
+                openai,
+                github: github_at(github),
+                icons,
+                ..nowhere()
+            },
         )
         .unwrap();
         let listening = http::serve(gateway.clone(), &["127.0.0.1:0".parse().unwrap()])

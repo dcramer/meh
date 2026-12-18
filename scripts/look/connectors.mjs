@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import { createServer as createProxy } from 'node:http';
 import { createServer } from 'node:https';
 import { join, resolve } from 'node:path';
+import * as icons from './icons.mjs';
 import * as sentry from './sentry.mjs';
 import { answers } from './tickets.mjs';
 
@@ -47,7 +48,7 @@ export function certify(folder) {
   const openssl = (...args) => execFileSync('openssl', args, { stdio: 'ignore' });
   const key = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '2'];
   openssl('req', '-x509', ...key, '-subj', '/CN=meh look', '-keyout', at('ca.key'), '-out', at('ca.pem'));
-  const names = `subjectAltName=${hosts().map((host) => `DNS:${host}`).join()}`;
+  const names = `subjectAltName=${[...hosts(), ...icons.sites()].map((host) => `DNS:${host}`).join()}`;
   openssl('req', '-x509', ...key, '-subj', '/CN=pretend', '-addext', names, '-addext', 'basicConstraints=critical,CA:FALSE', '-CA', at('ca.pem'), '-CAkey', at('ca.key'), '-keyout', at('site.key'), '-out', at('site.pem'));
   return at('ca.pem');
 }
@@ -70,6 +71,7 @@ async function answer(request, response) {
   const host = request.headers.host;
   const here = `https://${host}`;
   const { pathname, searchParams } = new URL(request.url, here);
+  if (icons.sites().includes(host)) return icons.answer(host, pathname, response);
   const say = (it, status = 200) => response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(it));
   let body = '';
   for await (const part of request.setEncoding('utf8')) body += part;
@@ -106,5 +108,6 @@ export async function serve(folder) {
     site.emit('connection', socket);
   });
   await new Promise((done) => proxy.listen(0, '127.0.0.1', done));
-  return `http://127.0.0.1:${proxy.address().port}`;
+  await new Promise((done) => site.listen(0, '127.0.0.1', done));
+  return { proxy: `http://127.0.0.1:${proxy.address().port}`, icons: `127.0.0.1:${site.address().port}` };
 }

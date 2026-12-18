@@ -155,7 +155,7 @@ remove itself, and links to the gateway to do its work. Anything else is `refuse
 
 `GET /v1/index` is one `Index`: the shared settings, every thread's summary, what each device
 says about itself and how busy it is, each profile's limits, each app's version and when it was last connected, the card of every pull request a thread has, and
-who's signed in to GitHub. It has the unread [notifications](#notifications) too.
+who's signed in to GitHub. It has the unread [notifications](#notifications) and your connectors' [icons](#icons) too.
 
 `GET /v1/news` streams the same as server-sent events, one JSON object in each. The first is
 `{"news": "all", "index"}`. It can come again if you fall behind, and then it replaces
@@ -173,6 +173,7 @@ nothing for 40. After it:
 | `quota` | `profile`, `readings` |
 | `sign_ins` | `sign_ins`: how each connector's sign-in is doing |
 | `skills` | `skills`: for each repository, the skills it has, the `commit` in use, which that are on have `changed` since, and the `newest` commit |
+| `icons` | `icons`: every [icon](#icons) there is now. It replaces the ones you had |
 | `pr` | `pr`, `card`: a pull request changed. `pr` is like `acme/api#482`, in lower case. `card` has `number`, `url`, `title`, `state`, `size` and `trouble`, which says why it may be old. Without a `card`, forget it |
 | `github` | `github`: `who` is signed in, `is_over` if they have to sign in again, and `cannot_sign_in` if the gateway was built without a GitHub app |
 | `handouts` | `handouts`: how far each device is with [a newer mehd](#updating-mehd) |
@@ -482,6 +483,19 @@ as for a pull request. It has the first 500. For clients only.
 
 The worker command `known_repositories` is what a device knows: where agents have worked there, and its folder for
 clones.
+
+## Icons
+
+`icons` in the index has the icon of each connector's website, by its host: `{"sum", "fades_on_dark", "fades_on_light"}`.
+A popular one is under the service's own site, such as `github.com`, and any other under the host in its address. One
+that `fades_on_dark` can't be seen on a dark background, so put something light behind it.
+
+- `POST /v1/icons` asks for icons that are missing or old, and answers right away. They come as news. It takes no
+  address: the gateway only looks for the [popular ones](/docs/mcp/) and for connectors you've added.
+- `GET /v1/icons/{sum}` is one, as a square PNG of at most 64 pixels. `sum` is its SHA-256, so you can keep it for as
+  long as that's in the index.
+
+A host that isn't there has no icon, or none yet. Both are for clients only.
 
 ## Keys and secrets
 

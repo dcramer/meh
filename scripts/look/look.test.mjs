@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { hosts } from './connectors.mjs';
+import { sites } from './icons.mjs';
 import { carrying } from './look.mjs';
 
 test('stopping one copy finds only what that copy started', { skip: process.platform !== 'linux' }, async () => {
@@ -21,4 +22,6 @@ test('stopping one copy finds only what that copy started', { skip: process.plat
 test('every popular address has a pretend server', () => {
   const all = hosts();
   assert.ok(all.includes('mcp.linear.app') && all.includes('api.githubcopilot.com'), all.join());
+  const icons = sites();
+  assert.ok(icons.includes('linear.app') && icons.includes('playwright.dev'), icons.join());
 });

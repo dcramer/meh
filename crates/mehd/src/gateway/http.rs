@@ -256,6 +256,8 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/github/leave", post(leave_github))
         .route("/v1/repositories", get(repositories))
         .route("/v1/skills/update", post(update_skills))
+        .route("/v1/icons", post(look_for_icons))
+        .route("/v1/icons/{sum}", get(icon))
         .route("/v1/pulls/{owner}/{repository}/{number}", get(pull_request))
         .route("/v1/terminals/{terminal}", get(terminal))
         .route("/link/orders", get(orders))
@@ -849,9 +851,12 @@ async fn blob(
     Path((thread, blob)): Path<(ThreadId, BlobId)>,
 ) -> Result<Response> {
     let blob = gateway.blob(device, thread, blob).await?;
+    Ok(kept_forever(&blob.mime, blob.bytes.0))
+}
+
+fn kept_forever(mime: &str, bytes: Vec<u8>) -> Response {
     let mut headers = HeaderMap::new();
-    let mime = blob
-        .mime
+    let mime = mime
         .parse()
         .unwrap_or(header::HeaderValue::from_static("application/octet-stream"));
     headers.insert(header::CONTENT_TYPE, mime);
@@ -861,7 +866,19 @@ async fn blob(
     );
     let forever = header::HeaderValue::from_static("private, max-age=31536000, immutable");
     headers.insert(header::CACHE_CONTROL, forever);
-    Ok((headers, Body::from(blob.bytes.0)).into_response())
+    (headers, Body::from(bytes)).into_response()
+}
+
+async fn look_for_icons(
+    State(gateway): State<Gateway>,
+    Caller(device): Caller,
+) -> Result<Response> {
+    gateway.look_for_icons(device)?;
+    Ok(Json(()).into_response())
+}
+
+async fn icon(State(gateway): State<Gateway>, Path(sum): Path<String>) -> Result<Response> {
+    Ok(kept_forever("image/png", gateway.icon(&sum)?))
 }
 
 struct Received(mpsc::Receiver<Sent>);

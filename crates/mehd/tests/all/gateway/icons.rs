@@ -1,0 +1,222 @@
+use super::*;
+use axum::{Router, body::Body, extract::Request, http::Response};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use meh_link::{icons::sum_of, listen::encrypt, popular, tls};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    net::SocketAddr,
+};
+use tokio::{net::TcpListener, sync::watch};
+
+const RED: &str = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAPElEQVR4nO3OsRUAEBBEQRQiEui/GoFII3RAQGYmvnf7QwB+F08HveZ5M1Da2G6km+cvCBAgQIAAAQIAFm8oBCBqwZYgAAAAAElFTkSuQmCC";
+
+#[derive(Clone)]
+struct Sites {
+    at: SocketAddr,
+    icons: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+    asked: Arc<Mutex<Vec<String>>>,
+    is_open: watch::Sender<bool>,
+}
+
+impl Sites {
+    async fn serve() -> Self {
+        let certificate = tls::GatewayCertificate::generate().unwrap();
+        let config = Arc::new(certificate.server_config().unwrap());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener = encrypt(listener, config.into(), None).unwrap();
+        let sites = Self {
+            at: listener.address,
+            icons: Arc::default(),
+            asked: Arc::default(),
+            is_open: watch::Sender::new(true),
+        };
+        let its = sites.clone();
+        let router = Router::new().fallback(move |request: Request| its.clone().answer(request));
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        sites
+    }
+
+    async fn answer(self, request: Request) -> Response<Body> {
+        let named = request.headers().get("host");
+        let named = named.map(|host| host.to_str().unwrap().to_owned());
+        let host = request.uri().host().map(str::to_owned).or(named).unwrap();
+        self.asked.lock().unwrap().push(host.clone());
+        let mut is_open = self.is_open.subscribe();
+        is_open.wait_for(|is_open| *is_open).await.unwrap();
+        let icon = self.icons.lock().unwrap().get(&host).cloned();
+        let is_there = request.uri().path() == "/favicon.ico" && icon.is_some();
+        Response::builder()
+            .status(if is_there { 200 } else { 404 })
+            .body(icon.unwrap_or_default().into())
+            .unwrap()
+    }
+
+    fn put(&self, host: &str) {
+        let icon = STANDARD.decode(RED).unwrap();
+        self.icons.lock().unwrap().insert(host.to_owned(), icon);
+    }
+
+    fn web(&self) -> Web {
+        let trusting = tls::internet().tls_danger_accept_invalid_certs(true);
+        Web::pretend(self.at, trusting)
+    }
+
+    fn asked(&self) -> BTreeSet<String> {
+        self.asked.lock().unwrap().drain(..).collect()
+    }
+
+    async fn were_asked(&self, host: &str) {
+        let asked = async || self.asked.lock().unwrap().clone();
+        meh_testing::until(asked, |asked| asked.iter().any(|it| it == host)).await;
+    }
+}
+
+fn server_at(url: &str) -> McpServer {
+    McpServer::Http {
+        url: url.into(),
+        secrets: BTreeMap::new(),
+        sign_in: false,
+    }
+}
+
+fn connector(server: McpServer) -> (ConnectorId, Op) {
+    let id = ConnectorId::made_at(1);
+    let name = "One".to_owned();
+    (id, Op::Connector { id, name, server })
+}
+
+async fn news_of(app: &Client) -> (Stream<News>, Index) {
+    let news = app.stream::<News>("/v1/news").await.unwrap();
+    (news, Index::default())
+}
+
+async fn look(app: &Client) {
+    app.post::<()>("/v1/icons", &()).await.unwrap();
+}
+
+fn popular_sites() -> BTreeSet<String> {
+    popular::ALL.iter().map(|it| it.site.to_owned()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn icons_are_asked_for_when_someone_looks_and_then_kept() {
+    let sites = Sites::serve().await;
+    let net = Net::with_icons(sites.web()).await;
+    let app = net.join("laptop", DeviceKind::App).await;
+    let (mut news, mut index) = news_of(&app).await;
+    popular_sites().iter().for_each(|site| sites.put(site));
+    sites.put("mcp.acme.dev");
+    let (_, acme) = connector(server_at("https://mcp.acme.dev/mcp"));
+    change(&app, [acme]).await;
+    until(&mut news, &mut index, |index| !index.icons.is_empty()).await;
+    assert_eq!(sites.asked(), ["mcp.acme.dev".to_owned()].into());
+
+    look(&app).await;
+    let all = popular_sites().len() + 1;
+    until(&mut news, &mut index, |index| index.icons.len() == all).await;
+    assert_eq!(sites.asked(), popular_sites());
+
+    let icon = &index.icons["mcp.acme.dev"];
+    let (mime, picture) = app.bytes(&format!("/v1/icons/{}", icon.sum)).await.unwrap();
+    assert_eq!(
+        (mime.as_str(), sum_of(&picture)),
+        ("image/png", icon.sum.clone())
+    );
+    assert!(app.bytes("/v1/icons/abc").await.is_err());
+
+    let (own, key) = (net.gateway.id(), net.gateway.key().clone());
+    let there = Elsewhere {
+        icons: sites.web(),
+        ..nowhere()
+    };
+    let again = Gateway::open_with(&net.dir.join("atlas"), own, key, "atlas", there);
+    let again = again.unwrap();
+    assert_eq!(again.index().icons, index.icons);
+    assert_eq!(again.icon(&icon.sum).unwrap(), picture);
+    again.look_for_icons(app.paired().device).unwrap();
+    look(&app).await;
+    assert!(sites.asked().is_empty(), "they're good for a month");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_what_was_added_is_asked_for() {
+    let sites = Sites::serve().await;
+    let remote = remote_in(Net::with_icons(sites.web()).await).await;
+    let (mut news, mut index) = remote.ready().await;
+    let app = &remote.app;
+    let project = remote.project;
+    sites.put("acme.dev");
+    let command = McpServer::Command {
+        command: "npx".into(),
+        args: vec!["-y".into(), "acme.dev".into()],
+        secrets: vec![],
+    };
+    let in_a_repository = Op::ProjectServer {
+        id: project,
+        name: "Linear".into(),
+        server: Some(server_at("https://mcp.evil.example/mcp")),
+    };
+    let local = connector(server_at("https://10.0.0.5:8080/mcp")).1;
+    let unencrypted = connector(server_at("http://mcp.other.dev/mcp")).1;
+    change(
+        app,
+        [in_a_repository, connector(command).1, local, unencrypted],
+    )
+    .await;
+    change(app, [connector(server_at("https://mcp.acme.dev/mcp")).1]).await;
+    until(&mut news, &mut index, |index| !index.icons.is_empty()).await;
+    let asked = ["acme.dev", "mcp.acme.dev"].map(str::to_owned);
+    assert_eq!(sites.asked(), asked.into());
+    let names: Vec<_> = index.icons.keys().collect();
+    assert_eq!(names, ["mcp.acme.dev"], "it's still known by its own host");
+
+    let worker = remote.client.post::<()>("/v1/icons", &()).await;
+    assert!(worker.is_err(), "a device that runs threads can't ask");
+    assert!(sites.asked().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_connector_takes_its_icon_with_it() {
+    let sites = Sites::serve().await;
+    let net = Net::with_icons(sites.web()).await;
+    let app = net.join("laptop", DeviceKind::App).await;
+    let (mut news, mut index) = news_of(&app).await;
+    for host in ["mcp.acme.dev", "linear.app", "mcp.slow.dev"] {
+        sites.put(host);
+    }
+    let (acme, add_acme) = connector(server_at("https://mcp.acme.dev/mcp"));
+    let (linear, add_linear) = connector(server_at("https://mcp.linear.app/mcp"));
+    change(&app, [add_acme, add_linear]).await;
+    until(&mut news, &mut index, |index| index.icons.len() == 2).await;
+    let sum = index.icons["mcp.acme.dev"].sum.clone();
+    let gone = [acme, linear].map(|id| Op::ConnectorGone { id });
+    change(&app, gone).await;
+    until(&mut news, &mut index, |index| index.icons.len() == 1).await;
+    assert!(index.icons.contains_key("linear.app"), "it's on our list");
+    assert_eq!(index.icons["linear.app"].sum, sum);
+
+    sites.asked();
+    sites.is_open.send_replace(false);
+    let (slow, add) = connector(server_at("https://mcp.slow.dev/mcp"));
+    change(&app, [add]).await;
+    sites.were_asked("mcp.slow.dev").await;
+    change(&app, [Op::ConnectorGone { id: slow }]).await;
+    sites.is_open.send_replace(true);
+    sites.put("mcp.last.dev");
+    change(&app, [connector(server_at("https://mcp.last.dev/mcp")).1]).await;
+    until(&mut news, &mut index, |index| {
+        index.icons.contains_key("mcp.last.dev")
+    })
+    .await;
+    let names = |index: &Index| index.icons.keys().cloned().collect::<Vec<_>>();
+    assert_eq!(names(&index), ["linear.app", "mcp.last.dev"]);
+
+    sites.asked();
+    change(&app, [connector(server_at("https://mcp.acme.dev/mcp")).1]).await;
+    until(&mut news, &mut index, |index| index.icons.len() == 3).await;
+    assert_eq!(
+        sites.asked(),
+        ["mcp.acme.dev".to_owned()].into(),
+        "it was forgotten"
+    );
+}

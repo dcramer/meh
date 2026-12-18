@@ -204,7 +204,7 @@ const KEYS = {
 };
 
 async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: isOnGitHub, connectors: hasConnectors, browser: hasNpm }) {
-  const its = hasConnectors ? await connectors.serve(base) : nowhere;
+  const its = hasConnectors ? await connectors.serve(base) : undefined;
   const itsGitHub = isOnGitHub ? await github.serve() : nowhere;
   const [width, height] = size;
   const log = (name) => fs.openSync(join(base, `${name}.log`), 'a');
@@ -226,7 +226,7 @@ async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: 
     const own = { MEH_CARRIES: base, MEH_CARRIES_VERSION: execFileSync(mehd, ['--version'], { encoding: 'utf8' }).trim().split(' ').pop() };
     const { MEH_CARRIES, MEH_CARRIES_VERSION, MEH_LOG, MEH_PRETEND_LOAD, MEH_PRETEND_NEWEST_AGENT, MEH_SPEECH_HEARS, MEH_SPEECH_MODELS } = process.env;
     const env = { ...environment(display), MEH_PRETEND: wsl ? 'desk' : 'atlas', MEH_GITHUB: itsGitHub, ...(!wsl && { MEHD: mehd }), ...own, ...(wsl && { MEH_PRETEND_WSL: '1' }), ...(many && { MEH_PRETEND_MANY: many }), ...(whoConnects && { MEH_PRETEND_REACH: whoConnects }), ...(MEH_CARRIES && { MEH_CARRIES, MEH_CARRIES_VERSION }), ...(MEH_LOG && { MEH_LOG }), ...(hasNpm && { npm_config_cache: join(homedir(), '.npm'), npm_config_prefer_offline: 'true' }), ...(MEH_PRETEND_LOAD && { MEH_PRETEND_LOAD }), ...(MEH_PRETEND_NEWEST_AGENT && { MEH_PRETEND_NEWEST_AGENT }), ...(MEH_SPEECH_HEARS && { MEH_SPEECH_HEARS }), ...(MEH_SPEECH_MODELS && { MEH_SPEECH_MODELS }) };
-    if (hasConnectors) Object.assign(env, { https_proxy: its, HTTPS_PROXY: its, SSL_CERT_FILE: join(base, 'ca.pem') });
+    if (hasConnectors) Object.assign(env, { https_proxy: its.proxy, HTTPS_PROXY: its.proxy, MEH_PRETEND_ICONS: its.icons, SSL_CERT_FILE: join(base, 'ca.pem') });
     running = spawn(app, { cwd: home, env, stdio: ['ignore', log('app'), log('app')] });
   };
   open();

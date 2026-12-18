@@ -5879,6 +5879,7 @@ dependencies = [
  "clap",
  "flate2",
  "futures-core",
+ "image",
  "landlock",
  "meh-client",
  "meh-link",

@@ -11,6 +11,7 @@ use meh_link::{
         WhichAgent, WorkerCommand, for_thread, for_worker, order,
     },
     client::{Client, ClientError, Paired},
+    icons::sum_of,
     keys::DeviceKey,
     notification::{ForNotifications, Notification},
     pairing::{Bytes, DeviceKind},
@@ -864,6 +865,21 @@ impl Link {
         self.ask(async move {
             let listed = client.get("/v1/repositories").await;
             listed.map_err(|error| name_an_older_gateway(error, client.paired()))
+        })
+    }
+
+    pub fn look_for_icons(&self) -> Asked<()> {
+        self.post("/v1/icons".into(), ())
+    }
+
+    pub fn icon(&self, sum: String) -> Asked<Vec<u8>> {
+        let client = self.client.clone();
+        self.ask(async move {
+            let (_, picture) = client.bytes(&format!("/v1/icons/{sum}")).await?;
+            match sum_of(&picture) == sum {
+                true => Ok(picture),
+                false => Err(ClientError::Unreadable("another icon".into())),
+            }
         })
     }
 

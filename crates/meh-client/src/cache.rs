@@ -45,6 +45,13 @@ impl From<(ThreadId, BlobId)> for Key {
     }
 }
 
+impl Key {
+    pub fn of_sum(sum: &str) -> Option<Self> {
+        let is_one = sum.len() == 64 && sum.bytes().all(|byte| byte.is_ascii_hexdigit());
+        is_one.then(|| Self(sum.into()))
+    }
+}
+
 #[derive(Clone)]
 pub struct Cache {
     folder: PathBuf,

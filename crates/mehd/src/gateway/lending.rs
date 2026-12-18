@@ -101,6 +101,7 @@ impl Gateway {
             }
         }
         self.show_sign_ins(core);
+        self.show_icons(core);
     }
 }
 

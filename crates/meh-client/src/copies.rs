@@ -1,8 +1,11 @@
 use crate::{
-    cache::{Cache, Shelf, pack, unpack},
+    cache::{Cache, Key, Shelf, pack, unpack},
     link::{Asked, Link},
 };
-use meh_link::api::{Index, Listed, TurnPage};
+use meh_link::{
+    api::{Index, Listed, TurnPage},
+    icons::sum_of,
+};
 use meh_proto::{
     event::Event,
     id::{BlobId, ThreadId},
@@ -22,6 +25,7 @@ const AT_ONCE: usize = 2;
 const NEWEST_TURNS: usize = 5;
 pub const TURNS_AT_FIRST: usize = 30;
 pub const OLDER_TURNS: usize = 100;
+const ICON_BYTES: u64 = 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Copy {
@@ -170,6 +174,7 @@ impl Packed {
 struct Disk {
     threads: Shelf,
     pictures: Shelf,
+    icons: Shelf,
 }
 
 impl Disk {
@@ -192,6 +197,17 @@ impl Disk {
         self.pictures.put((thread, blob), file);
     }
 
+    fn icon(&self, sum: &str) -> Option<Vec<u8>> {
+        let icon = self.icons.get(Key::of_sum(sum)?)?;
+        (sum_of(&icon) == sum).then_some(icon)
+    }
+
+    fn keep_icon(&self, sum: &str, icon: &[u8]) {
+        if let Some(key) = Key::of_sum(sum) {
+            self.icons.put(key, icon.to_vec());
+        }
+    }
+
     fn remove(&self, thread: ThreadId) {
         self.threads.remove(thread);
         self.pictures.remove(thread);
@@ -200,6 +216,9 @@ impl Disk {
     fn only(&self, index: &Index) {
         self.threads.only(index.threads.keys().copied());
         self.pictures.only(index.threads.keys().copied());
+        let icons = index.icons.values();
+        self.icons
+            .only(icons.filter_map(|icon| Key::of_sum(&icon.sum)));
     }
 }
 
@@ -232,6 +251,7 @@ impl Copies {
         let disk = Disk {
             threads: cache.shelf("threads", limits.bytes as u64),
             pictures: cache.shelf("pictures", limits.pictures),
+            icons: cache.shelf("icons", ICON_BYTES),
         };
         let (found, from_disk) = channel();
         let reading = disk.clone();
@@ -294,6 +314,21 @@ impl Copies {
             let (mime, bytes) = asks.blob(thread, blob).await?;
             disk.keep_picture(thread, blob, &mime, &bytes);
             Ok((mime, bytes))
+        })
+    }
+
+    pub fn icon(&self, link: &Link, sum: String) -> Asked<Vec<u8>> {
+        let Some(disk) = self.disk() else {
+            return link.icon(sum);
+        };
+        let asks = link.clone();
+        link.ask(async move {
+            if let Some(kept) = disk.icon(&sum) {
+                return Ok(kept);
+            }
+            let icon = asks.icon(sum.clone()).await?;
+            disk.keep_icon(&sum, &icon);
+            Ok(icon)
         })
     }
 
@@ -472,7 +507,7 @@ impl Kept {
 mod tests {
     use super::*;
     use crate::{cache::tests::Folder, sidebar::tests::summary};
-    use meh_link::api::WorkerInfo;
+    use meh_link::{api::WorkerInfo, icons::Icon};
     use meh_proto::{
         event::EventKind,
         id::{DeviceId, ProjectId},
@@ -682,6 +717,37 @@ mod tests {
         cache.flush();
         let kept = disk.picture(thread(1), blob);
         assert_eq!(kept, Some(("image/png".into(), b"a\nb".to_vec())));
+    }
+
+    #[test]
+    fn an_icon_comes_back_only_as_it_was_and_while_its_used() {
+        let folder = Folder::new();
+        let cache = folder.cache();
+        let copies = Copies::on_disk(LIMITS, &cache);
+        let disk = copies.disk().unwrap();
+        let sum = sum_of(b"red");
+        disk.keep_icon(&sum, b"red");
+        disk.keep_icon("../../elsewhere", b"red");
+        disk.keep_icon(&sum_of(b"blue"), b"not blue");
+        cache.flush();
+        assert_eq!(disk.icon(&sum), Some(b"red".to_vec()));
+        assert_eq!(disk.icon("../../elsewhere"), None);
+        assert_eq!(disk.icon(&sum_of(b"blue")), None);
+        assert_eq!(disk.icons.oldest_first().len(), 2);
+
+        let mut index = Index::default();
+        let icon = Icon {
+            sum: sum.clone(),
+            fades_on_dark: false,
+            fades_on_light: false,
+        };
+        index.icons.insert("acme.dev".into(), icon);
+        copies.is_back(&index);
+        cache.flush();
+        assert_eq!(disk.icons.oldest_first(), [(sum, b"red".to_vec())]);
+        copies.is_back(&Index::default());
+        cache.flush();
+        assert!(disk.icons.oldest_first().is_empty());
     }
 
     #[test]

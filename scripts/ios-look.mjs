@@ -37,6 +37,7 @@ const environment = (home) => ({
   MEH_AGENTS: join(base, 'agents'),
   MEH_NODE: process.execPath,
   MEH_GITHUB: fs.readFileSync(itsGitHub, 'utf8'),
+  MEH_PRETEND_ICONS: '127.0.0.1:9',
 });
 
 function furnishBoth(mehd) {

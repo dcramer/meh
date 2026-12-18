@@ -3,6 +3,7 @@ pub mod api;
 pub mod build;
 pub mod client;
 pub mod concern;
+pub mod icons;
 pub mod keys;
 pub mod large;
 pub mod listen;

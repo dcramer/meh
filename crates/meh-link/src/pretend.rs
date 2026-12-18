@@ -1,5 +1,5 @@
 use crate::{load::Load, release::Version};
-use std::time::Duration;
+use std::{net::SocketAddr, time::Duration};
 
 pub fn load() -> Option<Load> {
     let load = std::env::var("MEH_PRETEND_LOAD").ok()?;
@@ -34,4 +34,10 @@ pub fn newest_agent() -> Option<Version> {
     let version = std::env::var("MEH_PRETEND_NEWEST_AGENT").ok()?;
     let version = cfg!(debug_assertions).then(|| version.parse())?;
     Some(version.expect("MEH_PRETEND_NEWEST_AGENT is a version"))
+}
+
+pub fn icons() -> Option<SocketAddr> {
+    let at = std::env::var("MEH_PRETEND_ICONS").ok()?;
+    let at = cfg!(debug_assertions).then(|| at.parse())?;
+    Some(at.expect("MEH_PRETEND_ICONS is an address"))
 }

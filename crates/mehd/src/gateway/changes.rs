@@ -58,13 +58,18 @@ impl Gateway {
 
     pub fn change(&self, device: DeviceId, changes: &[Signed]) -> Result<()> {
         let mut core = self.changing()?;
+        let mut has_a_connector = false;
         for signed in changes {
             if let Ok(change) = serde_json::from_str::<Change>(&signed.change) {
                 self.may_send(&core, &change)?;
+                has_a_connector |= matches!(change.op, Op::Connector { .. });
             }
         }
         for what in self.accept(&mut core, changes, Shared::accept)? {
             self.audit(&mut core, device, &what, false);
+        }
+        if has_a_connector {
+            self.look_for_added_icons(&core);
         }
         self.settle_what_is_moot(&mut core)
     }

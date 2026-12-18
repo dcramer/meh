@@ -22,6 +22,7 @@ mod git;
 pub mod github;
 mod handing;
 pub mod http;
+pub mod icons;
 mod its_projects;
 pub mod kept;
 mod lending;
@@ -177,6 +178,7 @@ struct Inner {
     fetching_skills: tokio::sync::Mutex<()>,
     skills_wanted: Notify,
     agents_wanted: Notify,
+    icons: icons::Icons,
     sign_ins: sign_in::SignIns,
     renewing: tokio::sync::Mutex<()>,
     news: broadcast::Sender<(Option<DeviceId>, News)>,
@@ -224,6 +226,24 @@ fn secret() -> String {
     URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
 }
 
+pub struct Elsewhere {
+    pub openai: String,
+    pub github: github::Places,
+    pub agents: Sources,
+    pub icons: icons::Web,
+}
+
+impl Elsewhere {
+    fn usual() -> Self {
+        Self {
+            openai: chatgpt::OpenAi::address(),
+            github: github::Places::usual(),
+            agents: Sources::default(),
+            icons: icons::Web::usual(),
+        }
+    }
+}
+
 impl Core {
     fn device_name(&self, id: DeviceId) -> String {
         let device = self.shared.state().devices.get(&id);
@@ -256,8 +276,7 @@ impl Core {
 
 impl Gateway {
     pub fn open(dir: &Path, own: DeviceId, key: DeviceKey, name: &str) -> Result<Self> {
-        let (openai, github) = (chatgpt::OpenAi::address(), github::Places::usual());
-        Self::open_with(dir, own, key, name, openai, github, Sources::default())
+        Self::open_with(dir, own, key, name, Elsewhere::usual())
     }
 
     pub fn open_with(
@@ -265,10 +284,14 @@ impl Gateway {
         own: DeviceId,
         key: DeviceKey,
         name: &str,
-        openai: String,
-        github: github::Places,
-        agents: Sources,
+        elsewhere: Elsewhere,
     ) -> Result<Self> {
+        let Elsewhere {
+            openai,
+            github,
+            agents,
+            icons,
+        } = elsewhere;
         let store = Store::open(&dir.join("gateway.db"))?;
         let shared = Shared::load(own, store.changes()?)?;
         let mut shared = shared.of_install(store.install()?);
@@ -304,6 +327,7 @@ impl Gateway {
             .iter()
             .map(|(id, held)| (id.clone(), held.known.is.card()));
         let prs = cards.collect();
+        let held_icons = store.kept("icon")?;
         let rows = notifications::Rows::open(&store)?;
         let index = Index {
             state: shared.state().clone(),
@@ -320,6 +344,7 @@ impl Gateway {
             handouts: Some(BTreeMap::new()),
             notifications: rows.shown(&store, now_ms())?,
             newest_agents: BTreeMap::new(),
+            icons: BTreeMap::new(),
         };
         let newest_skills = store.kept("skills")?;
         let made_on = store.kept(new_projects::MADE_ON)?;
@@ -405,6 +430,7 @@ impl Gateway {
             fetching_skills: Default::default(),
             skills_wanted: Notify::new(),
             agents_wanted: Notify::new(),
+            icons: icons::Icons::new(icons, held_icons, gateway),
             github,
             sign_ins: sign_in::SignIns::default(),
             renewing: Default::default(),
@@ -413,6 +439,7 @@ impl Gateway {
         let gateway = Self(inner);
         gateway.settle_skills(&mut gateway.core());
         gateway.make_room_for_chats(&mut gateway.core())?;
+        gateway.show_icons(&mut gateway.core());
         Ok(gateway)
     }
 
@@ -424,6 +451,7 @@ impl Gateway {
             || self.0.repositories.is_broken()
             || self.0.skills.is_broken()
             || self.0.newest_agents.is_broken()
+            || self.0.icons.is_broken()
     }
 
     fn core(&self) -> MutexGuard<'_, Core> {

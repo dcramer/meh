@@ -207,7 +207,10 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{gateway::github::Places, install::tests::Npm};
+    use crate::{
+        gateway::{Elsewhere, github::Places, icons::Web},
+        install::tests::Npm,
+    };
     use meh_link::{
         api::{AgentVersion, WorkerCommand, WorkerInfo, order::Order, order::What},
         keys::DeviceKey,
@@ -233,9 +236,12 @@ mod tests {
                 DeviceId::made_at(1),
                 DeviceKey::generate(),
                 "atlas",
-                String::new(),
-                Places::usual(),
-                npm.sources(),
+                Elsewhere {
+                    openai: String::new(),
+                    github: Places::usual(),
+                    agents: npm.sources(),
+                    icons: Web::nowhere(),
+                },
             );
             Self {
                 gateway: gateway.unwrap(),

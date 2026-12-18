@@ -1,4 +1,4 @@
-use super::{Gateway, store::Store};
+use super::{Elsewhere, Gateway, icons::Web, store::Store};
 use meh_link::{
     api::{Listed, Report, WorkerInfo},
     keys::DeviceKey,
@@ -25,7 +25,12 @@ impl Bench {
         let folder = std::env::temp_dir().join(folder);
         std::fs::create_dir_all(&folder).unwrap();
         let own = DeviceId::made_at(1);
-        let gateway = Gateway::open(&folder, own, DeviceKey::generate(), "atlas").unwrap();
+        let key = DeviceKey::generate();
+        let elsewhere = Elsewhere {
+            icons: Web::nowhere(),
+            ..Elsewhere::usual()
+        };
+        let gateway = Gateway::open_with(&folder, own, key, "atlas", elsewhere).unwrap();
         let clock = Clock::new(own);
         Self { gateway, clock }
     }

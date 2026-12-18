@@ -15,6 +15,7 @@ pub use screen::{Held, Input, MouseButton, MouseIs, OnScreen, Open, Picture, Sig
 use crate::{
     answer::{Answer, sent},
     build::{Build, Running},
+    icons::Icon,
     keys::PublicKey,
     load::Load,
     notification::{Notification, Notifications},
@@ -179,6 +180,8 @@ pub struct Index {
     pub notifications: Notifications,
     #[serde(default)]
     pub newest_agents: NewestAgents,
+    #[serde(default)]
+    pub icons: BTreeMap<String, Icon>,
 }
 
 pub type NewestAgents = BTreeMap<String, NewestAgent>;
@@ -650,6 +653,7 @@ impl Index {
             News::App { app, info } => drop(self.apps.insert(app, info)),
             News::Quota { profile, readings } => drop(self.quotas.insert(profile, readings)),
             News::SignIns { sign_ins } => self.sign_ins = sign_ins,
+            News::Icons { icons } => self.icons = icons,
             News::Pr { pr, card } => match card {
                 Some(card) => drop(self.prs.insert(pr, *card)),
                 None => drop(self.prs.remove(&pr)),
@@ -705,6 +709,9 @@ pub enum News {
     },
     SignIns {
         sign_ins: BTreeMap<ConnectorId, ConnectorSignIn>,
+    },
+    Icons {
+        icons: BTreeMap<String, Icon>,
     },
     Pr {
         pr: PrId,
