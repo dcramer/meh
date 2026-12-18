@@ -26,7 +26,7 @@ export default defineConfig({
         { label: "Agents", items: ["agents", "profiles", "agent-tools", "mcp"].map(page) },
         { label: "Devices", items: ["gateway", "worker", "placement", "pairing", "shared-settings", "moving", "security"].map(page) },
         { label: "The programs", items: ["desktop", "mehd", "updates", "look", "drawing"].map(page) },
-        { label: "Not built yet", items: ["phone", "search", "sandbox", "plugins", "localhost"].map(page) },
+        { label: "Not built yet", items: ["phone", "search", "sandbox", "plugins", "localhost", "speech"].map(page) },
         { label: "Reference", items: ["command", "api", "logs", "trouble"].map(page) },
         { label: "The fine print", items: ["privacy", "terms", "support"] },
       ],

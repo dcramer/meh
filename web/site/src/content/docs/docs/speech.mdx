@@ -1,0 +1,58 @@
+---
+title: Speech to text
+description: Hold a key and mumble at the composer.
+---
+
+import Plate from "../../../drawings/Plate.astro";
+import Status from "../../../drawings/Status.astro";
+import Steps from "../../../drawings/Steps.astro";
+
+<Status is="planned">Until it is, a dictation app that pastes where you're typing, such as [Hex](https://github.com/anomalyco/hex),
+is the way to try it.</Status>
+
+<Plate name="microphone" alt="A moon with a bored face, in front of an old microphone." />
+
+We'll build our own into the desktop app. The device you're at does the work, so your voice never leaves it, even when
+the thread runs somewhere else. Only the text does, once you send it.
+
+<Steps
+  steps={[
+    ["You hold a key", "And talk"],
+    ["You let go", "A model on your computer turns it into text"],
+    ["It's in the composer", "To read, change and send"],
+  ]}
+/>
+
+## How
+
+- **The engine comes with the app.** It's [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp), which Hex is
+  built on too. In a first try it added about 5 MB.
+- **The model doesn't.** It's about half a gigabyte, so meh gets it the first time you hold the key. If you never do, you
+  never have it.
+- **There's one model,** and nothing to choose. We'd start with Parakeet v3: it knows 25 European languages. On a fast PC,
+  without its graphics card, a larger version of it took a third of a second for 11 seconds of speech.
+- **It's only in memory while you use it,** because there it can take over a gigabyte.
+
+## Why our own
+
+- **Not Hex inside meh.** You'd install a second app to talk to the first. Its engine is the part we need, and that's
+  open source.
+- **Not a plugin.** [Plugins](/docs/plugins/) will run next to the code, on the thread's worker. Your microphone is where
+  you are.
+- **Not an agent's own dictation.** Claude Code's [sends what you say to Anthropic](https://code.claude.com/docs/en/voice-dictation),
+  and needs a claude.ai account. This should work the same for every agent.
+
+## What makes it hard
+
+- **Windows.** We build that app on Linux, and the engine doesn't build that way yet.
+- **Older computers.** Without AVX2, which PCs got around 2013, the engine as we'd build it can't run. The app has to
+  notice before it tries.
+- **Words only you use.** Names of projects, branches and functions aren't in any dictionary. The engine takes a list of
+  words to expect, but we haven't tried how much that helps.
+
+## Not decided
+
+- Which key.
+- Whether the text shows up while you talk. The model we tried for that gets more words wrong.
+
+The phone app won't have it: a phone's keyboard already does this.

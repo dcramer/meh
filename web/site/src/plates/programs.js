@@ -166,6 +166,22 @@ export const programs = {
     },
   },
 
+  microphone: {
+    size: [720, 320],
+    paint({ body, lathe, tube, line, stars }) {
+      body("moon", 262, 160, 118, { lids: 0.1, gaze: [0.075, 0.015] });
+      const [x, top, long] = [474, 62, 124];
+      lathe([x, 282], [x, 302], [[0, 46], [0.4, 56], [1, 62]], { tilt: 0.2 });
+      lathe([x, 212], [x, 288], [[0, 9], [0.12, 9], [0.16, 6], [0.8, 6], [0.86, 13], [1, 20]], { tilt: 0.2 });
+      tube([[x - 54, 124], [x - 52, 172], [x - 30, 206], [x, 214], [x + 30, 206], [x + 52, 172], [x + 54, 124]], 5);
+      const round = (t) => 42 * (1 - Math.abs(2 * t - 1) ** 3.4) ** 0.5 + 1;
+      lathe([x, top], [x, top + long], round, { tilt: 0.12, cap: "none", gap: 3, grain: (s) => (Math.abs(s - long / 2) > 9 && s % 12 < 5 ? -0.75 : 0.08) });
+      for (const y of [-9, 9]) line(Array.from({ length: 25 }, (_, i) => [x + 43 * Math.cos((i / 24) * Math.PI), top + long / 2 + y + 5 * Math.sin((i / 24) * Math.PI)]), 1.6);
+      for (const way of [-1, 1]) lathe([x + way * 41, 124], [x + way * 62, 124], 8, { tilt: 0.2 });
+      stars([50, 50, 6], [90, 250, 5], [400, 40, 5], [390, 276, 4], [580, 60, 7], [650, 130, 5], [600, 220, 5], [676, 270, 6], [120, 110, 4]);
+    },
+  },
+
   bell: {
     size: [720, 310],
     paint({ body, lathe, line, stars }) {
