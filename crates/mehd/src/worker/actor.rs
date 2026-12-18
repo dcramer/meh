@@ -488,10 +488,17 @@ impl Actor {
             }
             Command::Wake(why) => self.wake(why.clone(), &why),
             Command::Wait(wait) => {
-                if self.summary.waits.len() >= MOST_WAITS {
+                let waits = self.summary.waits.iter();
+                let replaced = waits.filter(|old| old.what.is_same_as(&wait.what));
+                let replaced: Vec<_> = replaced.map(|old| old.id).collect();
+                if self.summary.waits.len() - replaced.len() >= MOST_WAITS {
                     return Err(WorkerError::TooManyWaits);
                 }
                 self.log(EventKind::Waiting(wait))?;
+                for id in replaced {
+                    let (end, note) = (WaitEnd::Cancelled, String::new());
+                    self.log(EventKind::WaitOver { id, end, note })?;
+                }
             }
             Command::WaitsOver(mut over) => {
                 over.retain(|over| self.summary.waits.iter().any(|wait| wait.id == over.id));

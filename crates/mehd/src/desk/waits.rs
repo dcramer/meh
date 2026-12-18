@@ -134,7 +134,9 @@ impl Desk {
                     }
                     (Awaited::Checks, format!("checks on #{number}"))
                 } else {
-                    let saved = self.worker().set_setting(&before(id), &pr);
+                    let waits = self.worker().summary(thread).map_err(say)?.waits;
+                    let since = self.waited_since(&waits, &pr).unwrap_or(pr);
+                    let saved = self.worker().set_setting(&before(id), &since);
                     saved.map_err(say)?;
                     (Awaited::Review, format!("a review of #{number}"))
                 }
@@ -154,6 +156,13 @@ impl Desk {
         };
         self.worker().wait(thread, wait).await.map_err(say)?;
         Ok(ends)
+    }
+
+    fn waited_since(&self, waits: &[Wait], pr: &PrDetail) -> Option<PrDetail> {
+        let mut reviews = waits.iter().filter(|wait| wait.what == Awaited::Review);
+        let old = before(reviews.next()?.id);
+        let old = self.worker().setting::<Option<PrDetail>>(&old);
+        old.ok()?.filter(|old| old.url == pr.url)
     }
 
     async fn look(&self, own: ThreadId, threads: &[ThreadId]) -> Result<Found, Failure> {

@@ -19,8 +19,8 @@ use meh_link::api::UnsavedFolder;
 use meh_proto::{
     content::Data,
     event::{
-        BackgroundTask, Checks, PlanItem, PlanStatus, PrState, PullRequest, Sender, Step, StepKind,
-        StepStatus, SubthreadEnd, TurnEnd,
+        Awaited, BackgroundTask, Checks, PlanItem, PlanStatus, PrState, PullRequest, Sender, Step,
+        StepKind, StepStatus, SubthreadEnd, TurnEnd,
     },
     profile::Harness,
     thread::Mark,
@@ -1202,9 +1202,15 @@ async fn queued_messages_are_heard_in_the_order_you_give_them() {
 fn wait(text: &str) -> Wait {
     Wait {
         id: WaitId::made_at(now_ms()),
-        what: meh_proto::event::Awaited::Checks,
+        what: Awaited::Checks,
         text: text.to_owned(),
         until_ms: now_ms() + 60_000,
+    }
+}
+
+fn threads(threads: &[ThreadId]) -> Awaited {
+    Awaited::Threads {
+        threads: threads.to_vec(),
     }
 }
 
@@ -1222,8 +1228,10 @@ async fn waits_that_end_together_start_one_turn() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
-    let waits = ["a", "b", "c"].map(wait);
-    for wait in &waits {
+    let subthreads = [1, 2, 3].map(ThreadId::made_at);
+    let mut waits = ["a", "b", "c"].map(wait);
+    for (wait, subthread) in waits.iter_mut().zip(subthreads) {
+        wait.what = threads(&[subthread]);
         bench.worker.wait(thread, wait.clone()).await.unwrap();
     }
     bench.fake.say(finished(TurnEnd::Finished));
@@ -1243,6 +1251,66 @@ async fn waits_that_end_together_start_one_turn() {
     assert!(heard[1].contains("+a came\n\nb came\n\n"), "{heard:?}");
     assert!(heard[1].contains("wait for c anymore"), "{heard:?}");
     assert_eq!(bench.worker.summary(thread).unwrap().waits, []);
+}
+
+#[tokio::test]
+async fn waiting_again_for_the_same_takes_the_place_of_the_wait_before() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let [one, two] = [1, 2].map(ThreadId::made_at);
+    let cases = [
+        (threads(&[one, two]), threads(&[two, one]), true),
+        (threads(&[one]), threads(&[one]), true),
+        (Awaited::Checks, Awaited::Checks, true),
+        (Awaited::Review, Awaited::Review, true),
+        (threads(&[one]), threads(&[one, two]), false),
+        (Awaited::Checks, Awaited::Review, false),
+        (Awaited::Time, Awaited::Time, false),
+    ];
+    for (first, again, is_replaced) in cases {
+        let first = Wait {
+            what: first,
+            ..wait("first")
+        };
+        let again = Wait {
+            what: again,
+            until_ms: first.until_ms + 60_000,
+            ..wait("again")
+        };
+        for wait in [&first, &again] {
+            bench.worker.wait(thread, wait.clone()).await.unwrap();
+        }
+        let left = bench.worker.summary(thread).unwrap().waits;
+        let expected = if is_replaced {
+            vec![again]
+        } else {
+            vec![first, again]
+        };
+        assert_eq!(left, expected);
+        for wait in left {
+            bench.worker.cancel_wait(thread, wait.id).await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_thread_that_waits_for_the_most_can_still_wait_for_one_of_them_again() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let waiting = |thread| Wait {
+        what: threads(&[thread]),
+        ..wait("a")
+    };
+    let others = [0; MOST_WAITS].map(|_| ThreadId::made_at(1));
+    for other in others {
+        bench.worker.wait(thread, waiting(other)).await.unwrap();
+    }
+    bench.worker.wait(thread, waiting(others[0])).await.unwrap();
+    let another = waiting(ThreadId::made_at(1));
+    let another = bench.worker.wait(thread, another).await;
+    assert!(matches!(another, Err(WorkerError::TooManyWaits)));
 }
 
 #[tokio::test]

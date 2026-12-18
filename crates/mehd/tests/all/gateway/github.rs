@@ -724,3 +724,36 @@ async fn a_worker_that_was_away_hears_what_it_missed_once() {
         until(&mut news, &mut index, away).await;
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn waiting_for_a_review_again_misses_none_that_came_before() {
+    let github = GitHub::start().await;
+    let remote = remote_in(Net::with_github(&github.at).await).await;
+    let (mut news, mut index) = remote.ready().await;
+    github.change(482, checked(Some("SUCCESS")));
+    sign_in(&github, &remote.app, &mut news, &mut index).await;
+    let thread = remote.idle_with_a_pull_request().await;
+    let wait = async || {
+        let review = serde_json::from_value(json!({"for": "review"})).unwrap();
+        remote.desk.begin_wait(thread, review).await.unwrap();
+        remote.desk.worker().summary(thread).unwrap().waits
+    };
+    let first = wait().await;
+
+    let mut reviewed = checked(Some("SUCCESS"));
+    reviewed["reviews"] = json!({"totalCount": 1});
+    reviewed["latestReviews"] = json!({"nodes": [
+        {"id": "R1", "state": "APPROVED", "body": "", "author": {"login": "maria"}},
+    ]});
+    github.change(482, reviewed);
+    let again = wait().await;
+    assert_eq!((first.len(), again.len()), (1, 1));
+    assert_ne!(first[0].id, again[0].id);
+
+    let watching = tokio::spawn(remote.desk.clone().watch_waits());
+    remote.idle_after(thread, 1).await;
+    watching.abort();
+    let heard = remote.desk.worker().last_message(thread).unwrap().unwrap();
+    assert!(heard.contains("maria approved #482."), "{heard}");
+    assert_eq!(remote.desk.worker().summary(thread).unwrap().waits, []);
+}

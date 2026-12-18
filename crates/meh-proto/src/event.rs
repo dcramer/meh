@@ -201,6 +201,19 @@ pub enum Awaited {
     Unknown,
 }
 
+impl Awaited {
+    pub fn is_same_as(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Threads { threads }, Self::Threads { threads: others }) => {
+                threads.iter().all(|thread| others.contains(thread))
+                    && others.iter().all(|thread| threads.contains(thread))
+            }
+            (Self::Checks, Self::Checks) | (Self::Review, Self::Review) => true,
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct BackgroundTask {

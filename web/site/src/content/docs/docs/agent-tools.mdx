@@ -57,6 +57,7 @@ ends its turn, and the worker wakes it.
 />
 
 - Every wait has a deadline: an hour, unless the agent asks for more. A day is the most.
+- Waiting again for the same threads, checks or review takes the place of the wait before, with the new deadline.
 - Asking you works the same way. The question goes up, the turn ends, and your answer starts the next one.
 - After three turns in a row without you, a thread waits for you. What happens meanwhile, and what other threads tell it,
   is still in the conversation, and **Resume** at the end lets it go on with all of that. Turns that another
