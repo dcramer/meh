@@ -19,7 +19,7 @@ use crate::{
     names::{self, Named as _},
     opening::Opening,
     over::then,
-    page::{BlockRef, Page, Waiting},
+    page::{Page, Waiting},
     preview::{Preview, read_url},
     shell::{At, Shell},
     terminal::Terminal,
@@ -39,6 +39,7 @@ use gpui_kit::{
 use meh_client::{
     connectors::{self, Missing},
     outbox::is_starting,
+    said::{BlockRef, Opens},
     sidebar::Page as Settings,
     tabs::{Key, Tab, Tabs, Things, local_port},
     words,
@@ -915,21 +916,21 @@ impl Shell {
 
     pub fn open_from_page(
         &mut self,
-        name: &str,
+        name: Opens,
         detail: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match name {
-            "thread" => {
+            Opens::Thread => {
                 if let Ok(thread) = detail.parse() {
                     self.go(At::Thread(thread), window, cx);
                 }
             }
-            "changes" => self.open_with("change", detail, window, cx),
-            "page" => self.open_page(detail, window, cx),
-            "file" => self.open_with("file", detail, window, cx),
-            "attachment" => {
+            Opens::Changes => self.open_with("change", detail, window, cx),
+            Opens::Page => self.open_page(detail, window, cx),
+            Opens::File => self.open_with("file", detail, window, cx),
+            Opens::Attachment => {
                 let at = detail
                     .split_once('/')
                     .and_then(|(seq, index)| seq.parse().ok().zip(index.parse().ok()));
@@ -937,7 +938,6 @@ impl Shell {
                     self.open_block(BlockRef { seq, index }, window, cx);
                 }
             }
-            _ => {}
         }
     }
 

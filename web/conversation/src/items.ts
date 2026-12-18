@@ -1,5 +1,4 @@
-import type { BlockRef } from "./bridge.ts";
-import type { Block, CutOff, Id, ModelChoice, PlanItem, PrCard, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion } from "./proto.ts";
+import type { Block, BlockRef, CutOff, Id, ModelChoice, PlanItem, PrCard, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion } from "./proto.ts";
 
 export type Placed = { block: Block; ref: BlockRef };
 export type PlacedStep = Step & { seq: number; began: number | null; took: number | null; cutOff?: boolean };

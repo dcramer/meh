@@ -1,0 +1,389 @@
+use crate::blocks::reworded;
+use meh_link::api::{SuggestionAct, ThreadCommand};
+use meh_proto::{
+    content::Block,
+    event::{Event, EventKind},
+    id::{MessageId, QuestionId, SuggestionId, ThreadId, WaitId},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+const CARRY_ON: &str = "Carry on where you left off.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct BlockRef {
+    pub seq: u64,
+    pub index: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Place {
+    pub key: String,
+    pub offset: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum Opens {
+    Changes,
+    Thread,
+    File,
+    Page,
+    Attachment,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "Call"))]
+#[serde(
+    tag = "call",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Said {
+    Answer {
+        question: QuestionId,
+        text: String,
+    },
+    OpenPanel {
+        name: Opens,
+        detail: String,
+    },
+    OpenLink {
+        url: String,
+    },
+    DontResume,
+    Resume,
+    SignIn,
+    EditMessage {
+        message: MessageId,
+        text: String,
+    },
+    RemoveMessage {
+        message: MessageId,
+    },
+    SendNow {
+        message: MessageId,
+    },
+    TakeBack {
+        message: MessageId,
+    },
+    MoveMessage {
+        message: MessageId,
+        before: Option<MessageId>,
+    },
+    StopAndSend,
+    CancelWait {
+        wait: WaitId,
+    },
+    Suggestion {
+        suggestion: SuggestionId,
+        act: SuggestionAct,
+    },
+    UpdateNow,
+    ChangeLimit,
+    StartAnyway,
+    StopTask {
+        task: String,
+    },
+    Broke {
+        kind: String,
+        error: String,
+        stack: String,
+    },
+    AskToFix {
+        seq: u64,
+    },
+    Copy {
+        text: String,
+    },
+    CopyBlock {
+        block: BlockRef,
+    },
+    SaveBlock {
+        block: BlockRef,
+    },
+    NeedEvents {
+        after: u64,
+    },
+    NeedStep {
+        seq: u64,
+    },
+    NeedTurn {
+        seq: u64,
+    },
+    Drawn {
+        script: f64,
+    },
+    Place {
+        place: Option<Place>,
+    },
+    Key {
+        key: String,
+        ctrl: bool,
+        meta: bool,
+        alt: bool,
+        shift: bool,
+    },
+    Released {
+        key: String,
+    },
+    Closable {
+        on: bool,
+    },
+    Queues {
+        on: bool,
+    },
+    State {
+        text: String,
+    },
+    System {
+        less_motion: bool,
+    },
+    Pressed,
+    Entered,
+    App {
+        id: u64,
+        block: BlockRef,
+        #[cfg_attr(
+            test,
+            ts(
+                type = r#""tools/call" | "resources/read" | "ui/message" | "ui/update-model-context""#
+            )
+        )]
+        method: String,
+        #[cfg_attr(test, ts(type = "unknown"))]
+        params: Value,
+    },
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Heard {
+    Ready,
+    Said(ThreadId, Said),
+}
+
+pub fn hear(message: Value, token: &str, open: Option<ThreadId>) -> Option<Heard> {
+    if message["call"] == "ready" && message.get("token").is_none() {
+        return Some(Heard::Ready);
+    }
+    if message["token"].as_str() != Some(token) {
+        return None;
+    }
+    let from = message["thread"].as_str().and_then(|id| id.parse().ok());
+    let from = from.or(open)?;
+    match serde_json::from_value(message) {
+        Ok(said) => Some(Heard::Said(from, said)),
+        Err(error) => {
+            meh_telemetry::report!(error, "the conversation page said something odd");
+            None
+        }
+    }
+}
+
+impl Said {
+    pub fn command(&self, events: &[Event]) -> Option<ThreadCommand> {
+        Some(match self {
+            Self::Answer { question, text } => ThreadCommand::Answer {
+                question: *question,
+                answer: text.clone(),
+            },
+            Self::StartAnyway => ThreadCommand::StartAnyway,
+            Self::DontResume => ThreadCommand::DontResume,
+            Self::StopAndSend => ThreadCommand::Interrupt,
+            Self::EditMessage { message, text } => {
+                let content = reworded(queued(events, *message)?, text);
+                match content.is_empty() {
+                    true => ThreadCommand::Remove { message: *message },
+                    false => ThreadCommand::Edit {
+                        message: *message,
+                        content,
+                    },
+                }
+            }
+            Self::RemoveMessage { message } => ThreadCommand::Remove { message: *message },
+            Self::MoveMessage { message, before } => ThreadCommand::Move {
+                message: *message,
+                before: *before,
+            },
+            Self::CancelWait { wait } => ThreadCommand::CancelWait { wait: *wait },
+            Self::Suggestion { suggestion, act } => ThreadCommand::Suggestion {
+                suggestion: *suggestion,
+                act: *act,
+            },
+            Self::StopTask { task } => ThreadCommand::StopTask { task: task.clone() },
+            _ => return None,
+        })
+    }
+
+    pub fn message(&self, events: &[Event]) -> Option<Vec<Block>> {
+        let text = match self {
+            Self::Resume => CARRY_ON.to_owned(),
+            Self::AskToFix { seq } => {
+                let event = events.iter().find(|event| event.seq == *seq)?;
+                let EventKind::PrChanged { pr, note } = &event.kind else {
+                    return None;
+                };
+                format!(
+                    "{note}\n\nPlease look at pull request #{} and fix this. Fix only what this pull request caused, and never skip a check.",
+                    pr.number
+                )
+            }
+            _ => return None,
+        };
+        Some(vec![Block::text(text)])
+    }
+}
+
+fn queued(events: &[Event], message: MessageId) -> Option<&[Block]> {
+    events.iter().rev().find_map(|event| match &event.kind {
+        EventKind::UserMessage { id, content, .. } | EventKind::MessageEdited { id, content }
+            if *id == message =>
+        {
+            Some(content.as_slice())
+        }
+        _ => None,
+    })
+}
+
+pub fn broke(kind: &str, error: &str, stack: &str) {
+    tracing::error!(
+        "exception.type" = kind,
+        "exception.message" = error,
+        "exception.stacktrace" = stack,
+        "the conversation page broke"
+    );
+}
+
+pub fn opens_outside(url: &str) -> bool {
+    let schemes = ["https://", "http://", "mailto:"];
+    schemes.iter().any(|scheme| url.starts_with(scheme))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_proto::{
+        content::Data,
+        event::{Checks, PrState, PullRequest},
+    };
+    use serde_json::json;
+
+    fn event(seq: u64, kind: EventKind) -> Event {
+        Event {
+            seq,
+            at_ms: seq,
+            kind,
+        }
+    }
+
+    fn picture() -> Block {
+        Block::Image {
+            mime: "image/png".into(),
+            data: Data::Base64("aGk=".into()),
+            name: None,
+            size: None,
+        }
+    }
+
+    fn sent(message: MessageId, content: Vec<Block>) -> EventKind {
+        EventKind::UserMessage {
+            id: message,
+            content,
+            device: None,
+            queued: true,
+            from: None,
+        }
+    }
+
+    #[test]
+    fn only_a_message_with_the_token_counts() {
+        let (open, other) = (ThreadId::made_at(1), ThreadId::made_at(2));
+        let link =
+            |token: &str| json!({"token": token, "call": "openLink", "url": "https://x.dev"});
+        let said = Said::OpenLink {
+            url: "https://x.dev".into(),
+        };
+        let without = json!({"call": "openLink", "url": "https://x.dev"});
+        assert_eq!(hear(without, "secret", Some(open)), None);
+        assert_eq!(hear(link("guess"), "secret", Some(open)), None);
+        let heard = hear(link("secret"), "secret", Some(open));
+        assert_eq!(heard, Some(Heard::Said(open, said.clone())));
+        assert_eq!(hear(link("secret"), "secret", None), None);
+
+        let mut from_another = link("secret");
+        from_another["thread"] = json!(other);
+        let heard = hear(from_another, "secret", Some(open));
+        assert_eq!(heard, Some(Heard::Said(other, said)));
+        let ready = hear(json!({"call": "ready"}), "secret", None);
+        assert_eq!(ready, Some(Heard::Ready));
+        let forged = json!({"call": "ready", "token": "guess"});
+        assert_eq!(hear(forged, "secret", None), None);
+    }
+
+    #[test]
+    fn a_queued_message_you_edit_keeps_its_pictures() {
+        let message = MessageId::made_at(1);
+        let edited = EventKind::MessageEdited {
+            id: message,
+            content: vec![Block::text("Look there"), picture()],
+        };
+        let events = [
+            event(1, sent(message, vec![Block::text("Look")])),
+            event(2, edited),
+        ];
+        let edits = |message, text: &str| {
+            let text = text.to_owned();
+            Said::EditMessage { message, text }.command(&events)
+        };
+        let content = vec![picture(), Block::text("Look here")];
+        let edit = ThreadCommand::Edit { message, content };
+        assert_eq!(edits(message, " Look here "), Some(edit));
+        let content = vec![picture()];
+        let only_the_picture = ThreadCommand::Edit { message, content };
+        assert_eq!(edits(message, " "), Some(only_the_picture));
+        assert_eq!(edits(MessageId::made_at(2), "Look here"), None);
+    }
+
+    #[test]
+    fn a_queued_message_without_anything_left_is_removed() {
+        let message = MessageId::made_at(1);
+        let events = [event(1, sent(message, vec![Block::text("Look")]))];
+        let text = " ".to_owned();
+        let command = Said::EditMessage { message, text }.command(&events);
+        assert_eq!(command, Some(ThreadCommand::Remove { message }));
+    }
+
+    #[test]
+    fn asking_to_fix_a_pull_request_says_what_changed_there() {
+        let pr = PullRequest {
+            number: 12,
+            url: "https://example.com/12".into(),
+            state: PrState::Open,
+            checks: Checks::Failing,
+            changes_requested: false,
+        };
+        let note = "Checks failed: lint".to_owned();
+        let events = [event(3, EventKind::PrChanged { pr, note })];
+        let asks = |seq| Said::AskToFix { seq }.message(&events);
+        let content = asks(3).expect("a message");
+        let [Block::Text { text }] = &content[..] else {
+            panic!("{content:?}");
+        };
+        assert!(text.starts_with("Checks failed: lint\n\n"), "{text}");
+        assert!(text.contains("#12"), "{text}");
+        assert_eq!(asks(4), None);
+    }
+
+    #[test]
+    fn only_addresses_for_a_browser_or_mail_leave_the_app() {
+        for url in ["https://x.dev", "http://x.dev", "mailto:a@x.dev"] {
+            assert!(opens_outside(url), "{url}");
+        }
+        for url in ["file:///etc/passwd", "javascript:alert(1)", "tel:112", ""] {
+            assert!(!opens_outside(url), "{url}");
+        }
+    }
+}

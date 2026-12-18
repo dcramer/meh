@@ -1,4 +1,4 @@
-import type { Place } from "./bridge.ts";
+import type { Place } from "./proto.ts";
 
 const NEAR_BOTTOM_PX = 48;
 const STILL_MS = 150;

@@ -1,7 +1,7 @@
-import type { AppReply, BlockRef, Call, Capabilities, Theme } from "./bridge.ts";
+import type { AppReply, Capabilities, Theme } from "./bridge.ts";
 import { el } from "./dom.ts";
 import { target } from "./markdown.ts";
-import type { Block } from "./proto.ts";
+import type { Block, BlockRef, Call } from "./proto.ts";
 
 const PROTOCOL = "2026-01-26";
 const HEIGHT = { least: 40, first: 240, most: 640, mostShown: 2000 };

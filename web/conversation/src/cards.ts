@@ -1,11 +1,10 @@
 import type { AppFrames } from "./app-frame.ts";
-import type { BlockRef } from "./bridge.ts";
 import { drawChart, readChart } from "./chart.ts";
 import { el } from "./dom.ts";
 import { whenIdle } from "./idle.ts";
 import { target } from "./markdown.ts";
 import { MarkdownView, type Send, copied, diff } from "./markdown-view.ts";
-import type { Block, Data } from "./proto.ts";
+import type { Block, BlockRef, Data } from "./proto.ts";
 
 const PREVIEW = { lines: 200, rows: 50 };
 const WHOLE = { lines: 50_000, rows: 5_000 };

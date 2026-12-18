@@ -1,4 +1,4 @@
-import type { Block, Event, Id, Live, PrCard, Step, SubthreadNow, Summary } from "./proto.ts";
+import type { Block, BlockRef, Call, Event, Id, Live, Place, PrCard, Step, SubthreadNow, Summary } from "./proto.ts";
 
 export type Theme = "light" | "dark";
 
@@ -22,16 +22,6 @@ export interface Setup {
   pace?: number;
   capabilities: Capabilities;
   names: Names;
-}
-
-export interface BlockRef {
-  seq: number;
-  index: number;
-}
-
-export interface Place {
-  key: string;
-  offset: number;
 }
 
 export interface Sending {
@@ -79,50 +69,5 @@ export interface Page {
   dismiss(): void;
   appReply(id: number, reply: AppReply): void;
 }
-
-export type Call =
-  | { call: "answer"; question: Id; text: string }
-  | { call: "openPanel"; name: "changes" | "thread" | "file" | "page" | "attachment"; detail: string }
-  | { call: "openLink"; url: string }
-  | { call: "dontResume" }
-  | { call: "resume" }
-  | { call: "signIn" }
-  | { call: "editMessage"; message: Id; text: string }
-  | { call: "removeMessage"; message: Id }
-  | { call: "sendNow"; message: Id }
-  | { call: "takeBack"; message: Id }
-  | { call: "moveMessage"; message: Id; before: Id | null }
-  | { call: "stopAndSend" }
-  | { call: "cancelWait"; wait: Id }
-  | { call: "suggestion"; suggestion: Id; act: "start" | "here" | "dismiss" }
-  | { call: "updateNow" }
-  | { call: "changeLimit" }
-  | { call: "startAnyway" }
-  | { call: "stopTask"; task: string }
-  | { call: "broke"; kind: string; error: string; stack: string }
-  | { call: "state"; text: string }
-  | { call: "system"; lessMotion: boolean }
-  | { call: "place"; place: Place | null }
-  | { call: "key"; key: string; ctrl: boolean; meta: boolean; alt: boolean; shift: boolean }
-  | { call: "released"; key: string }
-  | { call: "closable"; on: boolean }
-  | { call: "queues"; on: boolean }
-  | { call: "pressed" }
-  | { call: "entered" }
-  | { call: "askToFix"; seq: number }
-  | { call: "copy"; text: string }
-  | { call: "copyBlock"; block: BlockRef }
-  | { call: "saveBlock"; block: BlockRef }
-  | { call: "needEvents"; after: number }
-  | { call: "needStep"; seq: number }
-  | { call: "needTurn"; seq: number }
-  | { call: "drawn"; script: number }
-  | {
-      call: "app";
-      id: number;
-      block: BlockRef;
-      method: "tools/call" | "resources/read" | "ui/message" | "ui/update-model-context";
-      params: unknown;
-    };
 
 export type Posted = { call: "ready" } | ({ token: string; thread: Id } & Call);

@@ -16,6 +16,7 @@ use gpui_kit::{
     *,
 };
 use meh_client::{
+    blocks::decode,
     compose::{self, Start},
     limits,
     outbox::is_starting,
@@ -434,11 +435,6 @@ impl Shell {
         self.remember_project(project, cx);
         self.clear_composer(window, cx);
         self.keep_now(cx);
-    }
-
-    pub fn carry_on(&self, thread: ThreadId, cx: &mut Context<Self>) {
-        let content = vec![Block::text("Carry on where you left off.")];
-        self.say_to(thread, content, cx);
     }
 
     pub fn say_to(&self, thread: ThreadId, content: Vec<Block>, cx: &mut Context<Self>) {
@@ -1135,7 +1131,7 @@ pub fn attach(block: Block) -> Attached {
             mime,
             data: Data::Base64(text),
             ..
-        } => ImageFormat::from_mime_type(mime).zip(crate::decode(text)),
+        } => ImageFormat::from_mime_type(mime).zip(decode(text)),
         _ => None,
     };
     let picture = picture.map(|(format, bytes)| Image::from_bytes(format, bytes));

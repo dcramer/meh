@@ -18,7 +18,48 @@ export type Block =
   | { "type": "structured", value: unknown }
   | { "type": "app", server: string, uri: string, html: Data, domains: Array<string>, input: unknown, result: unknown };
 
+export type BlockRef = { seq: number, index: number };
+
 export type Brief = { exit_code?: number, tests?: Tests };
+
+export type Call =
+  | { "call": "answer", question: Id, text: string }
+  | { "call": "openPanel", name: Opens, detail: string }
+  | { "call": "openLink", url: string }
+  | { "call": "dontResume" }
+  | { "call": "resume" }
+  | { "call": "signIn" }
+  | { "call": "editMessage", message: Id, text: string }
+  | { "call": "removeMessage", message: Id }
+  | { "call": "sendNow", message: Id }
+  | { "call": "takeBack", message: Id }
+  | { "call": "moveMessage", message: Id, before: Id | null }
+  | { "call": "stopAndSend" }
+  | { "call": "cancelWait", wait: Id }
+  | { "call": "suggestion", suggestion: Id, act: SuggestionAct }
+  | { "call": "updateNow" }
+  | { "call": "changeLimit" }
+  | { "call": "startAnyway" }
+  | { "call": "stopTask", task: string }
+  | { "call": "broke", kind: string, error: string, stack: string }
+  | { "call": "askToFix", seq: number }
+  | { "call": "copy", text: string }
+  | { "call": "copyBlock", block: BlockRef }
+  | { "call": "saveBlock", block: BlockRef }
+  | { "call": "needEvents", after: number }
+  | { "call": "needStep", seq: number }
+  | { "call": "needTurn", seq: number }
+  | { "call": "drawn", script: number }
+  | { "call": "place", place: Place | null }
+  | { "call": "key", key: string, ctrl: boolean, meta: boolean, alt: boolean, shift: boolean }
+  | { "call": "released", key: string }
+  | { "call": "closable", on: boolean }
+  | { "call": "queues", on: boolean }
+  | { "call": "state", text: string }
+  | { "call": "system", lessMotion: boolean }
+  | { "call": "pressed" }
+  | { "call": "entered" }
+  | { "call": "app", id: number, block: BlockRef, method: "tools/call" | "resources/read" | "ui/message" | "ui/update-model-context", params: unknown };
 
 export type Checks = "none" | "pending" | "passing" | "failing";
 
@@ -105,9 +146,13 @@ export type Now = { needs: Need | null, doing: Doing, failed: boolean };
 
 export type Offer = { title: string, prompt: string };
 
+export type Opens = "changes" | "thread" | "file" | "page" | "attachment";
+
 export type Pause = { until_ms: number, why: PausedBy, goes_on: boolean };
 
 export type PausedBy = "cut_off" | "limit" | "limit_without_a_time";
+
+export type Place = { key: string, offset: number };
 
 export type PlanItem = { text: string, status: PlanStatus };
 
@@ -162,6 +207,8 @@ export type SubthreadNow = {
 export type SubthreadState = "needs_you" | "failed" | "unread" | "working" | "later" | "quiet";
 
 export type Suggestion = { id: Id, title: string, why: string, prompt: string };
+
+export type SuggestionAct = "start" | "here" | "dismiss";
 
 export type Summary = {
   seq: number;

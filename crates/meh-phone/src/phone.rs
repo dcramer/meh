@@ -5,17 +5,19 @@
 
 use crate::{
     drafts::{self, Drafts, GIVE_UP_MINUTES, Outgoing},
-    page::{Heard, Page, has_message},
+    page::{Page, has_message},
     view,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_client::{
-    compose,
+    blocks, compose,
     copies::{Copies, Copy, Limits, OLDER_TURNS},
     fence::Fence,
     frames, holds,
     link::{Following, Link, Network, Told, forget_this_app},
-    now_ms, sidebar,
+    now_ms, read_link,
+    said::{self, BlockRef, Opens, Said},
+    sidebar,
 };
 use meh_link::{
     api::{Index, News, StartThread, ThreadCommand, TurnPage, Why, for_thread, read_with},
@@ -293,6 +295,19 @@ fn words(error: &ClientError) -> String {
             })
         }
     }
+}
+
+fn copied(block: &Block, bytes: Vec<u8>) -> Value {
+    match block {
+        Block::Image { mime, .. } => {
+            json!({"heard": "copy", "mime": mime, "bytes": STANDARD.encode(bytes)})
+        }
+        _ => json!({"heard": "copy", "text": String::from_utf8_lossy(&bytes)}),
+    }
+}
+
+fn saved(block: &Block, bytes: Vec<u8>) -> Value {
+    json!({"heard": "save", "name": frames::file_name(block), "bytes": STANDARD.encode(bytes)})
 }
 
 impl Actor {
@@ -1094,113 +1109,152 @@ impl Actor {
     }
 
     fn page_said(&mut self, said: Value) {
-        let Heard::Ask(said) = self.page.heard(said) else {
+        let Some((thread, said)) = self.page.heard(said) else {
             return;
         };
-        let (Some(link), Some(thread)) = (self.link.clone(), self.page.thread) else {
+        let Some(link) = self.link.clone() else {
             return;
         };
-        let text = |name: &str| said[name].as_str().unwrap_or_default().to_owned();
-        let said_id = said.clone();
-        fn id<T: std::str::FromStr>(said: &Value, name: &str) -> Option<T> {
-            said[name].as_str().and_then(|id| id.parse().ok())
-        }
-        let command = match said["call"].as_str().unwrap_or_default() {
-            "answer" => id(&said_id, "question").map(|question| ThreadCommand::Answer {
-                question,
-                answer: text("text"),
-            }),
-            "startAnyway" => Some(ThreadCommand::StartAnyway),
-            "dontResume" => Some(ThreadCommand::DontResume),
-            "resume" => Some(ThreadCommand::Send {
-                id: Some(MessageId::made_at(now_ms())),
-                content: vec![Block::text("Carry on where you left off.")],
-                from: None,
-            }),
-            "editMessage" => id(&said_id, "message").map(|message| {
-                let words = text("text");
-                if words.trim().is_empty() {
-                    ThreadCommand::Remove { message }
-                } else {
-                    ThreadCommand::Edit {
-                        message,
-                        content: vec![Block::Text { text: words }],
+        match said {
+            Said::Answer { question, text } => {
+                let answer = Answer {
+                    asked: None,
+                    thread,
+                    text,
+                    from_outside: false,
+                };
+                self.answer(&link, question, answer);
+            }
+            Said::StartAnyway
+            | Said::DontResume
+            | Said::StopAndSend
+            | Said::EditMessage { .. }
+            | Said::RemoveMessage { .. }
+            | Said::MoveMessage { .. }
+            | Said::CancelWait { .. }
+            | Said::Suggestion { .. }
+            | Said::StopTask { .. } => {
+                if let Some(command) = said.command(self.page.events()) {
+                    self.asking(None, link.tell_thread(thread, command));
+                }
+            }
+            Said::Resume | Said::AskToFix { .. } => {
+                if let Some(content) = said.message(self.page.events()) {
+                    let command = ThreadCommand::Send {
+                        id: Some(MessageId::made_at(now_ms())),
+                        content,
+                        from: None,
+                    };
+                    self.asking(None, link.tell_thread(thread, command));
+                }
+            }
+            Said::OpenLink { url } => match read_link(&url) {
+                Some(thread) => self.go(thread),
+                None if said::opens_outside(&url) => {
+                    self.tell(json!({"heard": "open_link", "url": url}));
+                }
+                None => {}
+            },
+            Said::OpenPanel { name, detail } => match name {
+                Opens::Thread => {
+                    if let Ok(thread) = detail.parse() {
+                        self.go(thread);
                     }
                 }
-            }),
-            "removeMessage" => {
-                id(&said_id, "message").map(|message| ThreadCommand::Remove { message })
+                Opens::Changes | Opens::File | Opens::Page | Opens::Attachment => {
+                    self.is_elsewhere("Open that in meh on your computer");
+                }
+            },
+            Said::SignIn => {
+                self.is_elsewhere("Sign in on your computer, under Settings, then Profiles");
             }
-            "stopAndSend" => Some(ThreadCommand::Interrupt),
-            "cancelWait" => id(&said_id, "wait").map(|wait| ThreadCommand::CancelWait { wait }),
-            "suggestion" => id(&said_id, "suggestion").and_then(|suggestion| {
-                let act = serde_json::from_value(said["act"].clone()).ok()?;
-                Some(ThreadCommand::Suggestion { suggestion, act })
-            }),
-            "needStep" => {
-                let seq = said["seq"].as_u64().unwrap_or_default();
+            Said::UpdateNow => {
+                self.is_elsewhere("Update it on your computer, under Settings, then Devices");
+            }
+            Said::ChangeLimit => {
+                self.is_elsewhere("Change it on your computer, under Settings, then Devices");
+            }
+            Said::Copy { text } => self.tell(json!({"heard": "copy", "text": text})),
+            Said::CopyBlock { block } => self.with_block(&link, thread, block, copied),
+            Said::SaveBlock { block } => self.with_block(&link, thread, block, saved),
+            Said::NeedEvents { after } => self.page.tell_missing(after),
+            Said::NeedStep { seq } => {
                 let (asked, done) = (link.step(thread, seq), self.done.clone());
                 self.runtime.spawn(async move {
                     let step = asked.await.ok().flatten();
                     let _ = done.send(Done::Step(thread, seq, step));
                 });
-                None
             }
-            "needTurn" => {
-                let seq = said["seq"].as_u64().unwrap_or_default();
+            Said::NeedTurn { seq } => {
                 let (asked, done) = (link.turn(thread, seq), self.done.clone());
                 self.runtime.spawn(async move {
                     let turn = asked.await.ok().flatten();
                     let _ = done.send(Done::Turn(thread, seq, turn));
                 });
-                None
             }
-            "app" => {
-                let call = said["id"].as_u64().unwrap_or_default();
+            Said::App {
+                id,
+                block,
+                method,
+                params,
+            } => {
                 let called = for_thread::App {
-                    seq: said["block"]["seq"].as_u64().unwrap_or_default(),
-                    index: said["block"]["index"].as_u64().unwrap_or_default() as usize,
-                    method: text("method"),
-                    params: said["params"].clone(),
+                    seq: block.seq,
+                    index: block.index,
+                    method,
+                    params,
                 };
                 let (asked, done) = (link.app(thread, called), self.done.clone());
                 self.runtime.spawn(async move {
                     let reply = asked.await.map_err(|error| words(&error));
-                    let _ = done.send(Done::AppCalled(thread, call, reply));
+                    let _ = done.send(Done::AppCalled(thread, id, reply));
                 });
-                None
             }
-            "copyBlock" => {
-                let block = &said["block"];
-                let found = self.page.block_text(
-                    block["seq"].as_u64().unwrap_or_default(),
-                    block["index"].as_u64().unwrap_or_default() as usize,
-                );
-                if let Some(text) = found {
-                    self.tell(json!({"heard": "said", "said": {"call": "copy", "text": text}}));
-                }
-                None
-            }
-            "broke" | "place" | "state" | "pressed" | "entered" | "drawn" | "key" | "system" => {
-                None
-            }
-            _ => {
-                self.tell(json!({"heard": "said", "said": said}));
-                None
-            }
-        };
-        if let Some(command) = command {
-            if let ThreadCommand::Answer { question, answer } = command {
-                let answer = Answer {
-                    asked: None,
-                    thread,
-                    text: answer,
-                    from_outside: false,
-                };
-                return self.answer(&link, question, answer);
-            }
-            self.asking(None, link.tell_thread(thread, command));
+            Said::Queues { on } => self.tell(json!({"heard": "queues", "on": on})),
+            Said::Broke { kind, error, stack } => said::broke(&kind, &error, &stack),
+            Said::SendNow { .. }
+            | Said::TakeBack { .. }
+            | Said::Drawn { .. }
+            | Said::Place { .. }
+            | Said::Key { .. }
+            | Said::Released { .. }
+            | Said::Closable { .. }
+            | Said::State { .. }
+            | Said::System { .. }
+            | Said::Pressed
+            | Said::Entered => {}
         }
+    }
+
+    fn go(&self, thread: ThreadId) {
+        if self.index.threads.contains_key(&thread) {
+            self.tell(json!({"heard": "go", "thread": thread}));
+        }
+    }
+
+    fn is_elsewhere(&self, words: &str) {
+        self.tell(json!({"heard": "trouble", "text": words}));
+    }
+
+    fn with_block(
+        &self,
+        link: &Link,
+        thread: ThreadId,
+        at: BlockRef,
+        then: fn(&Block, Vec<u8>) -> Value,
+    ) {
+        let Some(block) = self.page.block(at).cloned() else {
+            return;
+        };
+        let asked = blocks::bytes(block.clone(), &self.copies, link, thread);
+        let ear = self.ear.clone();
+        self.runtime.spawn(async move {
+            let said = match asked.await {
+                Ok(bytes) => then(&block, bytes),
+                Err(error) => json!({"heard": "trouble", "text": words(&error)}),
+            };
+            ear(said.to_string());
+        });
     }
 
     fn summary_of(&self, thread: ThreadId) -> Option<Summary> {
@@ -1912,15 +1966,79 @@ mod tests {
         assert_eq!(said["error"], Value::Null);
     }
 
-    #[test]
-    fn resume_in_a_conversation_reaches_the_gateway() {
-        let mut bench = bench();
+    fn showing(bench: &mut Bench, content: &Value) -> ThreadId {
         let thread = bench.thread(None);
         bench.show(thread);
+        let event = serde_json::from_value(json!({
+            "seq": 1, "at_ms": 1, "kind": "user_message", "id": MessageId::made_at(3),
+            "content": content, "device": bench.actor.own(),
+        }));
+        let page = Box::new(bench.page_of(thread, vec![event.expect("an event")]));
+        let own = bench.actor.own().expect("paired");
+        bench.actor.page.news(ThreadNews::Turns { page }, own);
         bench.heard();
-        bench.ask(json!({"ask": "page_said", "said": {"token": "token", "call": "resume", "thread": thread}}));
-        let ignored = |said: &Value| said["heard"] == "said";
-        assert!(!bench.heard().iter().any(ignored));
+        thread
+    }
+
+    fn says(bench: &mut Bench, thread: ThreadId, said: Value) {
+        let mut said = said;
+        (said["token"], said["thread"]) = (json!("token"), json!(thread));
+        bench.ask(json!({"ask": "page_said", "said": said}));
+    }
+
+    #[test]
+    fn a_block_you_copy_or_save_reaches_the_phone() {
+        let mut bench = bench();
+        let content = json!([
+            {"type": "text", "text": "cargo test"},
+            {"type": "image", "mime": "image/png", "data": {"base64": "aGk="}, "name": "shot"},
+        ]);
+        let thread = showing(&mut bench, &content);
+        let mut does = |call: &str, index: usize| {
+            let block = json!({"seq": 1, "index": index});
+            says(&mut bench, thread, json!({"call": call, "block": block}));
+            let heard = bench.heard.recv_timeout(Duration::from_secs(10));
+            serde_json::from_str::<Value>(&heard.expect("it's heard")).expect("JSON")
+        };
+        let text = json!({"heard": "copy", "text": "cargo test"});
+        assert_eq!(does("copyBlock", 0), text);
+        let picture = json!({"heard": "copy", "mime": "image/png", "bytes": "aGk="});
+        assert_eq!(does("copyBlock", 1), picture);
+        let file = json!({"heard": "save", "name": "shot.png", "bytes": "aGk="});
+        assert_eq!(does("saveBlock", 1), file);
+    }
+
+    #[test]
+    fn a_link_opens_outside_or_goes_to_its_thread() {
+        let mut bench = bench();
+        let thread = showing(&mut bench, &json!([]));
+        let other = bench.thread(None);
+        let mut opens = |said: Value| {
+            says(&mut bench, thread, said);
+            bench.heard()
+        };
+        let link = |url: String| json!({"call": "openLink", "url": url});
+        let outside = json!({"heard": "open_link", "url": "https://x.dev"});
+        assert_eq!(opens(link("https://x.dev".into())), [outside]);
+        assert_eq!(opens(link("file:///etc/passwd".into())), [] as [Value; 0]);
+        let goes = json!({"heard": "go", "thread": other});
+        let by_link = opens(link(meh_client::link_to(other)));
+        assert_eq!(by_link, std::slice::from_ref(&goes));
+        let subthread = json!({"call": "openPanel", "name": "thread", "detail": other});
+        assert_eq!(opens(subthread), [goes]);
+        let gone = ThreadId::made_at(9);
+        assert_eq!(opens(link(meh_client::link_to(gone))), [] as [Value; 0]);
+    }
+
+    #[test]
+    fn what_only_a_computer_can_do_says_so() {
+        let mut bench = bench();
+        let thread = showing(&mut bench, &json!([]));
+        for call in ["signIn", "updateNow", "changeLimit"] {
+            says(&mut bench, thread, json!({"call": call}));
+            let trouble = bench.trouble();
+            assert!(trouble.contains("on your computer"), "{call}: {trouble}");
+        }
     }
 
     #[test]

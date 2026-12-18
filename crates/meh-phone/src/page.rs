@@ -1,10 +1,12 @@
 use crate::phone::Ear;
 use meh_client::{
     copies::{Copies, Copy},
+    frames,
     holds::Held,
     link::{Following, Link, Since},
     on_page::OnPage,
     outbox::Row,
+    said::{self, BlockRef, Heard, Said},
 };
 use meh_link::api::{ThreadNews, TurnPage};
 use meh_proto::{
@@ -68,11 +70,6 @@ pub struct Page {
     sending: BTreeMap<ThreadId, Vec<Sending>>,
     sent: BTreeSet<MessageId>,
     pub following: Option<Following<ThreadNews>>,
-}
-
-pub enum Heard {
-    Nothing,
-    Ask(Value),
 }
 
 impl Page {
@@ -383,52 +380,37 @@ impl Page {
                 .is_some_and(|summary| summary.question.is_some())
     }
 
-    pub fn heard(&mut self, said: Value) -> Heard {
-        if said["call"] == "ready" && said.get("token").is_none() {
-            self.ready = true;
-            if !self.setup.is_null() {
-                self.begin();
+    pub fn heard(&mut self, said: Value) -> Option<(ThreadId, Said)> {
+        let (from, said) = match said::hear(said, &self.token, self.thread)? {
+            Heard::Said(from, said) => (from, said),
+            Heard::Ready => {
+                self.is_ready();
+                return None;
             }
-            if self.waiting == Waiting::No || self.shown {
-                self.load();
-            }
-            return Heard::Nothing;
-        }
-        if said["token"].as_str() != Some(self.token.as_str()) {
-            return Heard::Nothing;
-        }
-        let from = said["thread"].as_str().and_then(|id| id.parse().ok());
-        if from.is_some() && from != self.thread {
-            return Heard::Nothing;
-        }
-        if said["call"] == "needEvents" {
-            let after = said["after"].as_u64().unwrap_or_default();
-            let missed: Vec<String> = self
-                .events()
-                .iter()
-                .filter(|event| event.seq > after)
-                .map(Self::json)
-                .collect();
-            for event in missed {
-                self.call("append", &[event, Self::json(&self.on_page())]);
-            }
-            return Heard::Nothing;
-        }
-        Heard::Ask(said)
+        };
+        (Some(from) == self.thread).then_some((from, said))
     }
 
-    pub fn block_text(&self, seq: u64, index: usize) -> Option<String> {
-        let event = self.events().iter().find(|event| event.seq == seq)?;
-        let content = match &event.kind {
-            EventKind::UserMessage { content, .. } | EventKind::AgentMessage { content, .. } => {
-                content
-            }
-            _ => return None,
-        };
-        match content.get(index)? {
-            Block::Text { text } => Some(text.clone()),
-            _ => None,
+    fn is_ready(&mut self) {
+        self.ready = true;
+        if !self.setup.is_null() {
+            self.begin();
         }
+        if self.waiting == Waiting::No || self.shown {
+            self.load();
+        }
+    }
+
+    pub fn tell_missing(&self, after: u64) {
+        let missed = self.events().iter().filter(|event| event.seq > after);
+        let now = Self::json(&self.on_page());
+        for event in missed {
+            self.call("append", &[Self::json(event), now.clone()]);
+        }
+    }
+
+    pub fn block(&self, at: BlockRef) -> Option<&Block> {
+        frames::block(self.events(), at.seq, at.index)
     }
 }
 
@@ -549,16 +531,15 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_without_the_token_cant_speak_for_the_page() {
+    fn a_page_speaks_only_with_the_token_and_for_the_open_thread() {
         let mut page = Page::new(Arc::new(|_| {}), "token".into(), Copies::default());
-        let answer = json!({"call": "answer", "question": "q", "text": "forged"});
-        assert!(matches!(page.heard(answer.clone()), Heard::Nothing));
-        let mut guessed = answer.clone();
-        guessed["token"] = json!("guess");
-        assert!(matches!(page.heard(guessed), Heard::Nothing));
-        let mut own = answer;
-        own["token"] = json!("token");
-        assert!(matches!(page.heard(own), Heard::Ask(_)));
+        let (here, elsewhere) = (ThreadId::made_at(1), ThreadId::made_at(2));
+        page.thread = Some(here);
+        let resumes = |token: &str, thread: ThreadId| json!({"call": "resume", "token": token, "thread": thread});
+        assert_eq!(page.heard(resumes("guess", here)), None);
+        assert_eq!(page.heard(resumes("token", elsewhere)), None);
+        let heard = page.heard(resumes("token", here));
+        assert_eq!(heard, Some((here, Said::Resume)));
     }
 
     fn shows_a_page(seq: u64) -> Event {

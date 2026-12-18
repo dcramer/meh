@@ -105,6 +105,34 @@ struct Alert: Sendable {
     let choices: [String]
 }
 
+enum PageAsk: Sendable {
+    case open(URL)
+    case copy(String)
+    case copyPicture(Data, mime: String)
+    case save(Data, name: String)
+
+    init?(_ said: [String: Any]) {
+        let bytes = (said["bytes"] as? String).flatMap { Data(base64Encoded: $0) }
+        switch said["heard"] as? String {
+        case "open_link":
+            guard let url = (said["url"] as? String).flatMap(URL.init(string:)) else { return nil }
+            self = .open(url)
+        case "copy":
+            if let text = said["text"] as? String {
+                self = .copy(text)
+            } else if let bytes, let mime = said["mime"] as? String {
+                self = .copyPicture(bytes, mime: mime)
+            } else {
+                return nil
+            }
+        case "save":
+            guard let bytes, let name = said["name"] as? String else { return nil }
+            self = .save(bytes, name: name)
+        default: return nil
+        }
+    }
+}
+
 struct Trouble: Error, LocalizedError, Sendable {
     let text: String
     var errorDescription: String? { text }
@@ -157,9 +185,10 @@ final class Gateway {
     var dragged = 0
     var invited: String?
     var open: String?
+    var goTo: String?
 
     @ObservationIgnored var runPage: ((String) -> Void)?
-    @ObservationIgnored var pageSaid: (([String: Any]) -> Void)?
+    @ObservationIgnored var pageAsked: ((PageAsk) -> Void)?
     @ObservationIgnored var alerted: ((Alert) -> Void)?
 
     @ObservationIgnored private var phone: OpaquePointer?
@@ -286,10 +315,10 @@ final class Gateway {
                 if waiting == "loading" { hasQueue = false }
             }
         case "reply": hearReply(said)
-        case "said":
-            guard let call = said["said"] as? [String: Any] else { return }
-            if call["call"] as? String == "queues" { hasQueue = call["on"] as? Bool ?? false }
-            pageSaid?(call)
+        case "queues": hasQueue = said["on"] as? Bool ?? false
+        case "open_link", "copy", "save":
+            if let ask = PageAsk(said) { pageAsked?(ask) }
+        case "go": goTo = said["thread"] as? String
         case "alert":
             guard let thread = said["thread"] as? String else { return }
             alerted?(

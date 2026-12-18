@@ -4,7 +4,6 @@ use crate::{
     ToggleTerminal, Up,
     archiving::Archiving,
     composer::Composer,
-    decode,
     edge::Held,
     escape::Escape,
     hub::{Hub, HubEvent, Problem, Status, hub},
@@ -14,7 +13,7 @@ use crate::{
     names,
     opening::Launching,
     over::{Answer, Kind, Over, Wait, then},
-    page::{self, HeldThread, PageEvent, Said, Subthreads, ThreadsPr, Waiting},
+    page::{self, HeldThread, PageEvent, Subthreads, ThreadsPr, Waiting},
     panel::{Agreed, Loaded, Region, Side},
     peek::Peek,
     places::Places,
@@ -29,10 +28,11 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    compose, frames, holds,
+    blocks, compose, frames, holds,
     link::{Asked, Link},
     notes,
     pleasantries::{Moment, say},
+    said::{self, BlockRef, Said},
     sidebar::{self, Page, Showing, State},
     subthreads,
     tabs::local_port,
@@ -40,8 +40,7 @@ use meh_client::{
 use meh_desktop::prefs::{self, Look};
 use meh_link::api::{Index, ThreadCommand, UsageReport, for_thread};
 use meh_proto::{
-    content::{Block, Data},
-    event::EventKind,
+    content::Block,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     pr::PrId,
     profile::Model,
@@ -968,57 +967,36 @@ impl Shell {
             return;
         }
         match said {
-            Said::SendNow { .. } | Said::TakeBack { .. } => {}
-            Said::Answer { question, text } => {
-                self.tell(
-                    thread,
-                    ThreadCommand::Answer {
-                        question: *question,
-                        answer: text.clone(),
-                    },
-                    cx,
-                );
+            Said::Answer { .. }
+            | Said::StartAnyway
+            | Said::DontResume
+            | Said::StopAndSend
+            | Said::EditMessage { .. }
+            | Said::RemoveMessage { .. }
+            | Said::MoveMessage { .. }
+            | Said::CancelWait { .. }
+            | Said::Suggestion { .. }
+            | Said::StopTask { .. } => {
+                let command = page.read(cx).command(said);
+                command
+                    .into_iter()
+                    .for_each(|command| self.tell(thread, command, cx));
             }
+            Said::Resume | Said::AskToFix { .. } => {
+                let content = page.read(cx).message(said);
+                content
+                    .into_iter()
+                    .for_each(|content| self.say_to(thread, content, cx));
+            }
+            Said::SendNow { .. } | Said::TakeBack { .. } => {}
             Said::State { .. } | Said::Queues { .. } => cx.notify(),
-            Said::OpenPanel { name, detail } => self.open_from_page(name, detail, window, cx),
+            Said::OpenPanel { name, detail } => self.open_from_page(*name, detail, window, cx),
             Said::OpenLink { url } => self.open_link(url, window, cx),
-            Said::StartAnyway => self.tell(thread, ThreadCommand::StartAnyway, cx),
-            Said::DontResume => self.tell(thread, ThreadCommand::DontResume, cx),
-            Said::Resume => self.carry_on(thread, cx),
             Said::SignIn => {
                 let threads = &self.hub.read(cx).index.threads;
                 if let Some(profile) = threads.get(&thread).map(|it| it.summary.profile) {
                     self.sign_in_to(profile, window, cx);
                 }
-            }
-            Said::EditMessage { message, text } => {
-                let content = page.read(cx).reworded(*message, text);
-                let command = match content {
-                    None => return,
-                    Some(content) if content.is_empty() => {
-                        ThreadCommand::Remove { message: *message }
-                    }
-                    Some(content) => ThreadCommand::Edit {
-                        message: *message,
-                        content,
-                    },
-                };
-                self.tell(thread, command, cx);
-            }
-            Said::RemoveMessage { message } => {
-                self.tell(thread, ThreadCommand::Remove { message: *message }, cx)
-            }
-            Said::MoveMessage { message, before } => {
-                let (message, before) = (*message, *before);
-                self.tell(thread, ThreadCommand::Move { message, before }, cx)
-            }
-            Said::StopAndSend => self.tell(thread, ThreadCommand::Interrupt, cx),
-            Said::CancelWait { wait } => {
-                self.tell(thread, ThreadCommand::CancelWait { wait: *wait }, cx)
-            }
-            Said::Suggestion { suggestion, act } => {
-                let (suggestion, act) = (*suggestion, *act);
-                self.tell(thread, ThreadCommand::Suggestion { suggestion, act }, cx)
             }
             Said::UpdateNow => {
                 let threads = &self.hub.read(cx).index.threads;
@@ -1032,16 +1010,7 @@ impl Shell {
                     self.go(At::Device(worker), window, cx);
                 }
             }
-            Said::StopTask { task } => {
-                self.tell(thread, ThreadCommand::StopTask { task: task.clone() }, cx)
-            }
-            Said::Broke { kind, error, stack } => tracing::error!(
-                "exception.type" = kind,
-                "exception.message" = error,
-                "exception.stacktrace" = stack,
-                "the conversation page broke"
-            ),
-            Said::AskToFix { seq } => self.ask_to_fix(thread, *seq, cx),
+            Said::Broke { kind, error, stack } => said::broke(kind, error, stack),
             Said::Copy { text } => {
                 #[expect(clippy::disallowed_methods, reason = "the page shows it was copied")]
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
@@ -1088,7 +1057,6 @@ impl Shell {
                     cx.notify();
                 }
             }
-            Said::Dragged => {}
             Said::Entered => window.defer(cx, |window, cx| {
                 let gone = MouseMoveEvent {
                     position: point(px(-1.), px(-1.)),
@@ -1161,32 +1129,14 @@ impl Shell {
         if local_port(url).is_some() && self.side.has_a_thread() {
             return self.open_page(url, window, cx);
         }
-        if ["https://", "http://", "mailto:"]
-            .iter()
-            .any(|scheme| url.starts_with(scheme))
-        {
+        if said::opens_outside(url) {
             cx.open_url(url);
         }
     }
 
-    fn ask_to_fix(&mut self, thread: ThreadId, seq: u64, cx: &mut Context<Self>) {
-        let event = self
-            .page
-            .as_ref()
-            .and_then(|page| page.read(cx).event_at(seq));
-        let Some(EventKind::PrChanged { pr, note }) = event.map(|event| event.kind) else {
-            return;
-        };
-        let text = format!(
-            "{note}\n\nPlease look at pull request #{} and fix this. Fix only what this pull request caused, and never skip a check.",
-            pr.number
-        );
-        self.say_to(thread, vec![Block::text(text)], cx);
-    }
-
     fn with_block(
         &mut self,
-        at: page::BlockRef,
+        at: BlockRef,
         window: &mut Window,
         cx: &mut Context<Self>,
         then: fn(&mut Self, Block, Vec<u8>, &mut Window, &mut Context<Self>),
@@ -1198,28 +1148,14 @@ impl Shell {
         else {
             return;
         };
-        let data = match &block {
-            Block::Image { data, .. }
-            | Block::Audio { data, .. }
-            | Block::Resource { data, .. } => data.clone(),
-            Block::App { html, .. } => html.clone(),
-            Block::Text { text } => Data::Text(text.clone()),
-            Block::Structured { value } => Data::Text(format!("{value:#}")),
-            Block::ResourceLink { uri, .. } => Data::Text(uri.clone()),
-        };
-        match data {
-            Data::Text(text) => then(self, block, text.into_bytes(), window, cx),
-            Data::Base64(text) => then(self, block, decode(&text).unwrap_or_default(), window, cx),
-            Data::Blob { id, .. } => self.ask(
-                self.hub.read(cx).copies.blob(&link, thread, id),
-                "Couldn't get that",
-                window,
-                cx,
-                move |shell, (_, bytes), window, cx| {
-                    then(shell, block, bytes, window, cx);
-                },
-            ),
-        }
+        let copies = self.hub.read(cx).copies.clone();
+        self.ask(
+            blocks::bytes(block.clone(), &copies, &link, thread),
+            "Couldn't get that",
+            window,
+            cx,
+            move |shell, bytes, window, cx| then(shell, block, bytes, window, cx),
+        );
     }
 
     #[expect(clippy::disallowed_methods, reason = "the page shows it was copied")]

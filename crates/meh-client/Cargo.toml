@@ -10,6 +10,7 @@ publish = false
 workspace = true
 
 [dependencies]
+base64.workspace = true
 flate2.workspace = true
 meh-link.workspace = true
 meh-proto.workspace = true
@@ -23,7 +24,7 @@ tokio.workspace = true
 [dev-dependencies]
 meh-testing.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
-base64.workspace = true
+meh-link = { workspace = true, features = ["typescript"] }
 meh-proto = { workspace = true, features = ["typescript"] }
 ts-rs.workspace = true
 futures-core.workspace = true

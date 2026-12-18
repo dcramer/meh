@@ -1,11 +1,11 @@
 use crate::{
-    page::{BlockRef, Page, PageEvent},
+    page::{Page, PageEvent},
     panel::Region,
     shell::Shell,
     web::Web,
 };
 use gpui_kit::*;
-use meh_client::copies::Copies;
+use meh_client::{copies::Copies, said::BlockRef};
 use std::rc::Rc;
 
 pub struct Large {

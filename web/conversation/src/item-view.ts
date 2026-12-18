@@ -1,11 +1,11 @@
 import type { AppFrames } from "./app-frame.ts";
 import type { Asks, WholeSteps } from "./asks.ts";
-import type { BlockRef, Names } from "./bridge.ts";
+import type { Names } from "./bridge.ts";
 import { drawCard } from "./cards.ts";
 import { type IconName, el, patch, setIcon } from "./dom.ts";
 import { type Item, type ItemOf, type Picture, type Turn, needsFix } from "./items.ts";
 import { type Send, drawSaid } from "./markdown-view.ts";
-import type { Block, PullRequest, Sender } from "./proto.ts";
+import type { Block, BlockRef, PullRequest, Sender } from "./proto.ts";
 import { clockOn } from "./time.ts";
 import * as words from "./words.ts";
 

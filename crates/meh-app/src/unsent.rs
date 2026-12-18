@@ -1,10 +1,12 @@
 use crate::{
     composer::attach,
-    page::Said,
     shell::{At, Shell},
 };
 use gpui_kit::*;
-use meh_client::outbox::{NotSent, To, is_starting};
+use meh_client::{
+    outbox::{NotSent, To, is_starting},
+    said::Said,
+};
 use meh_proto::{
     content::Block,
     id::{MessageId, ProjectId, ThreadId},

@@ -1,5 +1,6 @@
 use crate::{
     on_page::OnPage,
+    said::Said,
     sidebar::{self, State},
     subthreads,
 };
@@ -419,6 +420,7 @@ fn types() -> String {
         .with::<OnPage>()
         .with::<PrCard>()
         .with::<subthreads::Now>()
+        .with::<Said>()
         .written()
 }
 

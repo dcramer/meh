@@ -9,6 +9,9 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+typescript = ["dep:ts-rs", "meh-proto/typescript"]
+
 [dependencies]
 meh-proto.workspace = true
 meh-telemetry.workspace = true
@@ -33,6 +36,7 @@ reqwest.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
 tracing.workspace = true
+ts-rs = { workspace = true, optional = true }
 url.workspace = true
 
 [dev-dependencies]

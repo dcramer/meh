@@ -1,3 +1,4 @@
+pub mod blocks;
 pub mod cache;
 pub mod changes;
 pub mod compose;
@@ -21,6 +22,7 @@ pub mod on_page;
 pub mod outbox;
 pub mod pleasantries;
 pub mod reach;
+pub mod said;
 pub mod search;
 pub mod servers;
 pub mod sidebar;

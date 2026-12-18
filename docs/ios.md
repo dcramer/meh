@@ -69,6 +69,10 @@ The first design was made as screenshots in December 2026. These are its decisio
   finger, as it does in Messages.
 - **Pages an agent shows and connectors' apps run in the conversation,** as on the desktop and as tall as what's in
   them. One wider than the screen scrolls sideways inside its frame. There's no panel, so there's no Open.
+- **What the page asks for is one Rust type,** `Said` in [`said.rs`](../crates/meh-client/src/said.rs), and both apps match
+  all of it, so a new one doesn't compile until the phone has an answer too. Swift only opens links, fills the clipboard
+  and offers a file to save. What needs the desktop's panel or settings, such as Open changes or Sign in, says that
+  it's done on your computer.
 - **A long thread opens at its end,** as on the desktop: its newest 30 turns first, then the older ones, and a
   turn's work when you open it. Older turns go in above what you read, so the page has to move its scroll position.
   While a fling goes on, WebKit on iOS takes that back and you'd land somewhere else. So on a phone, `whenStill` in

@@ -87,6 +87,12 @@ struct Root: View {
         .onChange(of: gateway.standing) {
             if gateway.standing == .unpaired { placed = false }
         }
+        .onChange(of: gateway.goTo) {
+            if let thread = gateway.goTo {
+                place = .thread(thread)
+                gateway.goTo = nil
+            }
+        }
         .onChange(of: Notifications.shared.wanted) {
             if let thread = Notifications.shared.wanted {
                 place = .thread(thread)

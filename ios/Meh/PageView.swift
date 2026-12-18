@@ -1,6 +1,7 @@
 import Network
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import WebKit
 
 @MainActor
@@ -68,7 +69,7 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         drag.cancelsTouchesInView = false
         drag.delegate = self
         webView.addGestureRecognizer(drag)
-        gateway.pageSaid = { [weak self] said in self?.heard(said) }
+        gateway.pageAsked = { [weak self] ask in self?.does(ask) }
         NotificationCenter.default.addObserver(
             self, selector: #selector(raiseFence), name: UIApplication.willEnterForegroundNotification, object: nil)
         Task {
@@ -105,17 +106,29 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         true
     }
 
-    private func heard(_ said: [String: Any]) {
-        switch said["call"] as? String {
-        case "openLink":
-            guard let url = (said["url"] as? String).flatMap(URL.init(string:)),
-                ["http", "https"].contains(url.scheme?.lowercased())
-            else { return }
-            UIApplication.shared.open(url)
-        case "copy":
-            UIPasteboard.general.string = said["text"] as? String
-        default: break
+    private func does(_ ask: PageAsk) {
+        switch ask {
+        case .open(let url): UIApplication.shared.open(url)
+        case .copy(let text): UIPasteboard.general.string = text
+        case .copyPicture(let bytes, let mime):
+            guard let type = UTType(mimeType: mime) else { return }
+            UIPasteboard.general.setData(bytes, forPasteboardType: type.identifier)
+        case .save(let bytes, let name): save(bytes, as: name)
         }
+    }
+
+    private func save(_ bytes: Data, as name: String) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let file = folder.appendingPathComponent(name)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try bytes.write(to: file)
+        } catch {
+            gateway.trouble = "Couldn't save \(name): \(error.localizedDescription)"
+            return
+        }
+        let picker = UIDocumentPickerViewController(forExporting: [file])
+        webView.window?.rootViewController?.present(picker, animated: true)
     }
 
     private static func isOwn(_ frame: WKFrameInfo) -> Bool {

@@ -6,26 +6,26 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
+    blocks::decode,
     copies::{Copies, Copy, OLDER_TURNS},
     frames,
     holds::Held,
     link::{Following, Link, Since},
     on_page::OnPage,
     outbox::{Item, Outbox, Row},
+    said::{self, BlockRef, Heard, Place, Said},
     subthreads,
     tabs::Things,
 };
-use meh_desktop::prefs::Place;
-use meh_link::api::{SuggestionAct, ThreadNews, TurnPage};
+use meh_link::api::{ThreadCommand, ThreadNews, TurnPage};
 use meh_proto::{
     content::{Block, Data},
     event::{Event, EventKind},
-    id::{BlobId, MessageId, QuestionId, SuggestionId, ThreadId, WaitId},
+    id::{BlobId, MessageId, QuestionId, ThreadId},
     pr::PrCard,
     thread::Summary,
 };
 use rand::RngExt;
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     borrow::Cow,
@@ -38,131 +38,6 @@ use tracing::Span;
 use wry::{RequestAsyncResponder, http::Response};
 
 const DRAW: &str = "draw";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BlockRef {
-    pub seq: u64,
-    pub index: usize,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(tag = "call", rename_all = "camelCase")]
-pub enum Said {
-    Answer {
-        question: QuestionId,
-        text: String,
-    },
-    OpenPanel {
-        name: String,
-        detail: String,
-    },
-    OpenLink {
-        url: String,
-    },
-    DontResume,
-    Resume,
-    SignIn,
-    EditMessage {
-        message: MessageId,
-        text: String,
-    },
-    RemoveMessage {
-        message: MessageId,
-    },
-    SendNow {
-        message: MessageId,
-    },
-    TakeBack {
-        message: MessageId,
-    },
-    MoveMessage {
-        message: MessageId,
-        before: Option<MessageId>,
-    },
-    StopAndSend,
-    CancelWait {
-        wait: WaitId,
-    },
-    Suggestion {
-        suggestion: SuggestionId,
-        act: SuggestionAct,
-    },
-    UpdateNow,
-    ChangeLimit,
-    StartAnyway,
-    StopTask {
-        task: String,
-    },
-    Broke {
-        kind: String,
-        error: String,
-        stack: String,
-    },
-    AskToFix {
-        seq: u64,
-    },
-    Copy {
-        text: String,
-    },
-    CopyBlock {
-        block: BlockRef,
-    },
-    SaveBlock {
-        block: BlockRef,
-    },
-    NeedEvents {
-        after: u64,
-    },
-    NeedStep {
-        seq: u64,
-    },
-    NeedTurn {
-        seq: u64,
-    },
-    Drawn {
-        script: f64,
-    },
-    Place {
-        place: Option<Place>,
-    },
-    Key {
-        key: String,
-        ctrl: bool,
-        meta: bool,
-        alt: bool,
-        shift: bool,
-    },
-    Released {
-        key: String,
-    },
-    Closable {
-        on: bool,
-    },
-    Queues {
-        on: bool,
-    },
-    State {
-        text: String,
-    },
-    System {
-        #[serde(rename = "lessMotion")]
-        less_motion: bool,
-    },
-    Pressed,
-    Entered,
-    Dragged,
-    App {
-        id: u64,
-        block: BlockRef,
-        method: String,
-        params: Value,
-    },
-}
-
-enum Posted {
-    Ready,
-    Said(ThreadId, Said),
-}
 
 type Lifted = BTreeMap<BlobId, (String, Vec<u8>)>;
 
@@ -806,9 +681,9 @@ impl Page {
         !older.is_empty()
     }
 
-    fn post(&mut self, posted: Posted, cx: &mut Context<Self>) {
-        match posted {
-            Posted::Ready => {
+    fn post(&mut self, heard: Heard, cx: &mut Context<Self>) {
+        match heard {
+            Heard::Ready => {
                 self.ready = true;
                 self.starting_web = None;
                 self.closable = false;
@@ -821,9 +696,9 @@ impl Page {
                 }
                 cx.notify();
             }
-            Posted::Said(thread, _) if Some(thread) != self.thread() => {}
-            Posted::Said(_, Said::Drawn { script }) => self.drawn(script),
-            Posted::Said(_, Said::NeedEvents { after }) => {
+            Heard::Said(thread, _) if Some(thread) != self.thread() => {}
+            Heard::Said(_, Said::Drawn { script }) => self.drawn(script),
+            Heard::Said(_, Said::NeedEvents { after }) => {
                 let is_missing = |event: &&Event| event.seq > after;
                 let missed: Vec<_> =
                     self.read(|copy| copy.events.iter().filter(is_missing).cloned().collect());
@@ -832,9 +707,9 @@ impl Page {
                     .iter()
                     .for_each(|event| self.call("append", &[event, &now]));
             }
-            Posted::Said(thread, Said::NeedStep { seq }) => self.bring_step(thread, seq, cx),
-            Posted::Said(thread, Said::NeedTurn { seq }) => self.bring_turn(thread, seq, cx),
-            Posted::Said(thread, said) => {
+            Heard::Said(thread, Said::NeedStep { seq }) => self.bring_step(thread, seq, cx),
+            Heard::Said(thread, Said::NeedTurn { seq }) => self.bring_turn(thread, seq, cx),
+            Heard::Said(thread, said) => {
                 if let Said::Place { place } = &said {
                     self.place = place.clone();
                 }
@@ -935,32 +810,12 @@ impl Page {
         self.read(|copy| frames::block(&copy.events, at.seq, at.index).cloned())
     }
 
-    pub fn reworded(&self, message: MessageId, text: &str) -> Option<Vec<Block>> {
-        let served = self.lock();
-        let content = served
-            .copy
-            .as_ref()?
-            .events
-            .iter()
-            .rev()
-            .find_map(|event| match &event.kind {
-                EventKind::UserMessage { id, content, .. }
-                | EventKind::MessageEdited { id, content }
-                    if *id == message =>
-                {
-                    Some(content)
-                }
-                _ => None,
-            })?;
-        let mut content: Vec<_> = content
-            .iter()
-            .filter(|block| !matches!(block, Block::Text { .. }))
-            .cloned()
-            .collect();
-        if !text.trim().is_empty() {
-            content.push(Block::text(text.trim()));
-        }
-        Some(content)
+    pub fn command(&self, said: &Said) -> Option<ThreadCommand> {
+        said.command(self.lock().events())
+    }
+
+    pub fn message(&self, said: &Said) -> Option<Vec<Block>> {
+        said.message(self.lock().events())
     }
 
     pub fn read_things(&self, things: &mut Things) {
@@ -1005,7 +860,7 @@ fn lift(content: &[Block], now_ms: u64) -> (Vec<Block>, Lifted) {
             continue;
         };
         let Data::Base64(text) = data else { continue };
-        let Some(bytes) = crate::decode(text) else {
+        let Some(bytes) = decode(text) else {
             continue;
         };
         let id = BlobId::made_at(now_ms);
@@ -1031,7 +886,7 @@ async fn follow(mut following: Following<ThreadNews>, page: WeakEntity<Page>, cx
     }
 }
 
-async fn hear(posts: &mut UnboundedReceiver<Posted>, page: &WeakEntity<Page>, cx: &mut AsyncApp) {
+async fn hear(posts: &mut UnboundedReceiver<Heard>, page: &WeakEntity<Page>, cx: &mut AsyncApp) {
     while let Some(posted) = posts.recv().await {
         if page.update(cx, |page, cx| page.post(posted, cx)).is_err() {
             return;
@@ -1057,7 +912,7 @@ fn is_own(url: &str) -> bool {
 fn listen(
     token: String,
     served: Arc<Mutex<Served>>,
-    post: UnboundedSender<Posted>,
+    post: UnboundedSender<Heard>,
 ) -> impl Fn(wry::http::Request<String>) {
     move |request| {
         let Ok(message) = serde_json::from_str::<Value>(request.body()) else {
@@ -1066,24 +921,9 @@ fn listen(
         if crate::names::heard(&message) {
             return;
         }
-        let thread = served.lock().ok().and_then(|served| served.thread);
-        if message["call"] == "ready" && message.get("token").is_none() {
-            let _ = post.send(Posted::Ready);
-            return;
-        }
-        if message["token"].as_str() != Some(token.as_str()) {
-            return;
-        }
-        let from = message["thread"]
-            .as_str()
-            .and_then(|id| id.parse().ok())
-            .or(thread);
-        match (from, serde_json::from_value(message)) {
-            (Some(from), Ok(said)) => drop(post.send(Posted::Said(from, said))),
-            (_, Err(error)) => {
-                meh_telemetry::report!(error, "the conversation page said something odd")
-            }
-            _ => {}
+        let open = served.lock().ok().and_then(|served| served.thread);
+        if let Some(heard) = said::hear(message, &token, open) {
+            let _ = post.send(heard);
         }
     }
 }
@@ -1179,7 +1019,7 @@ fn serve_frame(served: Arc<Mutex<Served>>) -> Serve {
         };
         match html {
             Data::Text(text) => responder.respond(page(text.into_bytes())),
-            Data::Base64(text) => responder.respond(match crate::decode(&text) {
+            Data::Base64(text) => responder.respond(match decode(&text) {
                 Some(bytes) => page(bytes),
                 None => missing(),
             }),
@@ -1200,38 +1040,6 @@ fn serve_frame(served: Arc<Mutex<Served>>) -> Serve {
 mod tests {
     use super::*;
     use std::prelude::v1::test;
-
-    fn heard(messages: &[Value]) -> Vec<Posted> {
-        let thread = ThreadId::made_at(1);
-        let served = Arc::new(Mutex::new(Served {
-            thread: Some(thread),
-            ..Served::default()
-        }));
-        let (post, mut posts) = unbounded_channel();
-        let listen = listen("secret".into(), served, post);
-        for message in messages {
-            listen(wry::http::Request::new(message.to_string()));
-        }
-        drop(listen);
-        std::iter::from_fn(|| posts.try_recv().ok()).collect()
-    }
-
-    #[test]
-    fn only_messages_with_the_token_count() {
-        let link =
-            |token: &str| json!({"token": token, "call": "openLink", "url": "https://x.dev"});
-        assert!(
-            heard(&[
-                link("guess"),
-                json!({"call": "openLink", "url": "https://x.dev"})
-            ])
-            .is_empty()
-        );
-        let heard = heard(&[link("secret")]);
-        assert!(
-            matches!(&heard[..], [Posted::Said(_, Said::OpenLink { url })] if url == "https://x.dev")
-        );
-    }
 
     #[test]
     fn a_picture_on_its_way_is_served_from_here() {

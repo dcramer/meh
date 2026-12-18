@@ -2,7 +2,7 @@ use crate::{
     speech::Listener,
     wsl::{Awake, InWsl},
 };
-use meh_client::{compose::NEW, tabs::Tabs};
+use meh_client::{compose::NEW, said::Place, tabs::Tabs};
 use meh_link::{
     client::Paired,
     keys::{DeviceKey, replace_private},
@@ -39,12 +39,6 @@ pub struct Window {
     pub folded: BTreeSet<ProjectId>,
     pub folded_threads: BTreeSet<ThreadId>,
     pub bounds: Option<[f32; 4]>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Place {
-    pub key: String,
-    pub offset: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -50,7 +50,6 @@ mod updates;
 mod web;
 mod zoom;
 
-use base64::prelude::*;
 use gpui_kit::*;
 use meh_desktop::{claim::Openings, prefs::Folder};
 
@@ -86,14 +85,6 @@ actions!(
 #[derive(Clone, PartialEq, Action)]
 #[action(namespace = meh, no_json)]
 pub struct Pick(pub char);
-
-pub fn decode(text: &str) -> Option<Vec<u8>> {
-    let text: String = text
-        .chars()
-        .filter(|c| !c.is_whitespace() && *c != '=')
-        .collect();
-    BASE64_STANDARD_NO_PAD.decode(text).ok()
-}
 
 fn menus() -> Vec<Menu> {
     let item = |name: &'static str, action: Box<dyn Action>| MenuItem::Action {
