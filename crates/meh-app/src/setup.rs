@@ -376,7 +376,7 @@ impl Setup {
         self.stage = self.stage.with(&hub.status);
         match &mut self.step {
             Step::Choose | Step::Another { .. } if self.stage.is_let_in() => match &hub.status {
-                Status::Online if !hub.index.state.projects.is_empty() => Moved::Done,
+                Status::Online if hub.index.state.real_projects().next().is_some() => Moved::Done,
                 Status::Online => {
                     let gateway = hub.link.as_ref().map(|link| link.paired().gateway);
                     gateway.map_or(Moved::No, Moved::Connected)

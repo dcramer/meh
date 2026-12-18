@@ -53,6 +53,7 @@ pub fn build(index: &Index, own: DeviceId, showing: &sidebar::Showing) -> Value 
             let (group, project) = match section.group {
                 sidebar::Group::Pinned => ("pinned", None),
                 sidebar::Group::Project(project) => ("project", Some(project)),
+                sidebar::Group::Chats => ("project", index.state.chats().next()),
             };
             let rows: Vec<Value> = section
                 .rows

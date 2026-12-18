@@ -135,7 +135,8 @@ order, once that's back. If the agent stopped and may have heard something alrea
 | What could go wrong | |
 | --- | --- |
 | Threads that start threads without end | 6 running at once for each thread, 2 deep |
-| Reading other projects | A thread's tools only see its own project |
+| Reading other projects | A thread's tools only see its own project. In a [chat](/docs/new-thread/#without-a-project), they see the chats of its group |
+| Pull requests from a chat | It has no repository to open one in |
 | Posing as another thread | Each thread has its own key |
 | Posing as you | A message from another thread says which |
 | Changing meh's settings | No tool can |

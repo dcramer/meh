@@ -10,6 +10,7 @@ declare module "meh" {
     readonly id: string;
     readonly title: string;
     readonly project: string;
+    readonly is_chat: boolean;
     readonly pull_request?: PullRequest;
     readonly github?: { readonly repository: string; readonly me?: string };
     readonly kept?: Json;

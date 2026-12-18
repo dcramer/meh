@@ -208,6 +208,9 @@ It answers with the thread's ID. What goes in comes from the [index](#everything
 If you don't hear back, send it again with the same `id` and a device in `on`: you get the thread that's there, not a
 second one. If it was deleted since, it isn't started again.
 
+For a [chat](/docs/new-thread/#without-a-project), `project` is the one in the index with `is_for_chats` and the same `group`
+as the profile. The gateway makes one for each group, and refuses changes to it.
+
 `title` is optional, and so is `parent`, the thread it belongs under. `on` is `{"on": "anywhere"}`, a tag, or `{"on": "computer", "id"}`. The gateway picks the
 device, or refuses and says why.
 

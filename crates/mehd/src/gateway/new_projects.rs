@@ -69,7 +69,12 @@ impl Gateway {
         let remote = None;
         let its = core.shared.state().devices.get(&worker);
         let group = its.and_then(|device| device.group.clone());
-        let mut ops = adding::new_project(&core.index.state, id, KnownProject { name, remote });
+        let repository = KnownProject {
+            name,
+            remote,
+            is_for_chats: false,
+        };
+        let mut ops = adding::new_project(&core.index.state, id, repository);
         if group.is_some() {
             ops.push(Op::ProjectGroup { id, group });
         }

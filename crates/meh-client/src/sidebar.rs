@@ -21,13 +21,14 @@ use std::{
 pub enum Group {
     Pinned,
     Project(ProjectId),
+    Chats,
 }
 
 impl Group {
     pub fn project(self) -> Option<ProjectId> {
         match self {
             Self::Project(project) => Some(project),
-            Self::Pinned => None,
+            Self::Pinned | Self::Chats => None,
         }
     }
 }
@@ -137,7 +138,7 @@ impl Showing {
 
 pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
     let families = families(index);
-    let mut pinned = vec![];
+    let (mut pinned, mut pinned_in) = (vec![], BTreeSet::new());
     let mut by_project: BTreeMap<ProjectId, Vec<ThreadId>> = BTreeMap::new();
     let mut with_threads = BTreeSet::new();
     for &top in families.keys().rev() {
@@ -148,6 +149,7 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
         }
         if listed.summary.pinned {
             pinned.push(top);
+            pinned_in.insert(listed.project);
             continue;
         }
         by_project.entry(listed.project).or_default().push(top);
@@ -160,7 +162,9 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
     let mut sections = vec![];
     if !pinned.is_empty() {
         let mut rows = rows(pinned);
-        if index.state.projects.len() > 1 {
+        let mut within = pinned_in.iter();
+        let has_chats = within.any(|its| index.state.is_for_chats(*its));
+        if index.state.real_projects().count() > 1 || has_chats {
             for row in rows.iter_mut().filter(|row| row.depth() == 0) {
                 let project = index.threads[&row.thread].project;
                 row.project = Some(project_name(index, project));
@@ -181,8 +185,8 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
             shows || showing.open == Some(*id)
         })
     };
-    let only_with_threads = is_many(index.state.projects.len());
-    for (&project, shared) in &index.state.projects {
+    let only_with_threads = is_many(index.state.real_projects().count());
+    for (&project, shared) in index.state.real_projects() {
         let mut threads = by_project.remove(&project).unwrap_or_default();
         if threads.is_empty() && (only_with_threads || with_threads.contains(&project)) {
             continue;
@@ -198,6 +202,23 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
             rows: rows(threads),
         });
     }
+    let chats: Vec<_> = index.state.chats().collect();
+    let theirs = chats.iter().filter_map(|id| by_project.remove(id));
+    let mut threads: Vec<_> = theirs.flatten().collect();
+    if threads.is_empty() {
+        return sections;
+    }
+    threads.sort_unstable_by_key(|top| Reverse(*top));
+    let is_folded = chats.iter().any(|id| showing.folded.contains(id));
+    if is_folded {
+        threads.retain(shows_when_folded);
+    }
+    sections.push(Section {
+        group: Group::Chats,
+        name: "Chats".to_owned(),
+        is_folded,
+        rows: rows(threads),
+    });
     sections
 }
 
@@ -450,7 +471,7 @@ pub fn archived(index: &Index, typed: &str) -> Vec<Archive> {
                 title: found.title,
                 pr: summary.pr.as_ref().map(|pr| pr.number),
                 since_ms: summary.archived_at_ms.unwrap_or(summary.last_active_ms),
-                kept: folders::why_kept(&folders::kept(index, top)),
+                kept: folders::why_kept(index, &folders::kept(index, top)),
             });
         }
     }
@@ -514,6 +535,7 @@ pub enum Place {
     Thread(ThreadId),
     Project(ProjectId),
     NewThread,
+    NewChat,
     Archived,
     Notifications,
     AddProject,
@@ -534,6 +556,7 @@ impl Place {
             Self::Thread(_) => return None,
             Self::Project(_) => "folder",
             Self::NewThread => "square-pen",
+            Self::NewChat => "message-circle",
             Self::Archived => "archive",
             Self::Notifications => "bell",
             Self::AddProject => "folder-plus",
@@ -615,7 +638,10 @@ pub fn jump(index: &Index, typed: &str, now: u64) -> Vec<Found> {
             },
         ));
     };
-    for (&id, project) in &index.state.projects {
+    if index.state.chats().next().is_some() {
+        add(Place::NewChat, "New chat".into(), "");
+    }
+    for (&id, project) in index.state.real_projects() {
         add(
             Place::Project(id),
             format!("New thread in {}", project.name),
@@ -749,6 +775,19 @@ pub(crate) mod tests {
             id
         }
 
+        pub fn chats_in(&mut self, group: Option<&str>) -> ProjectId {
+            let id = self.another_project("Chats");
+            let its = self.index.state.projects.get_mut(&id).unwrap();
+            (its.is_for_chats, its.group) = (true, group.map(str::to_owned));
+            id
+        }
+
+        pub fn chat(&mut self, chats: ProjectId, title: &str) -> ThreadId {
+            let id = self.thread(title, |_| {});
+            self.index.threads.get_mut(&id).unwrap().project = chats;
+            id
+        }
+
         pub fn thread(&mut self, title: &str, change: impl FnOnce(&mut Summary)) -> ThreadId {
             self.next += 1;
             let id = ThreadId::made_at(self.next);
@@ -848,6 +887,38 @@ pub(crate) mod tests {
                 "  Retry on 502s #479",
             ],
         );
+    }
+
+    #[test]
+    fn chats_of_every_group_are_one_section_below_projects_once_there_are_some() {
+        let mut bench = Bench::new();
+        let (own, work) = (bench.chats_in(None), bench.chats_in(Some("Work")));
+        bench.thread("Fix race", |_| {});
+        let listed = |bench: &Bench, showing: &Showing| lines(&sections(&bench.index, showing));
+        let mut showing = Showing::default();
+        assert_eq!(listed(&bench, &showing), ["api-server", "  Fix race"]);
+
+        bench.chat(own, "Compare phones");
+        let trip = bench.chat(work, "Plan a trip");
+        let all = [
+            "api-server",
+            "  Fix race",
+            "Chats",
+            "  Plan a trip",
+            "  Compare phones",
+        ];
+        assert_eq!(listed(&bench, &showing), all);
+        showing.folded = [own].into();
+        assert_eq!(
+            listed(&bench, &showing),
+            ["api-server", "  Fix race", "Chats (folded)"]
+        );
+
+        showing.folded.clear();
+        let trip = bench.index.threads.get_mut(&trip).unwrap();
+        trip.summary.pinned = true;
+        let pinned = ["Pinned", "  Plan a trip", "    in Chats"];
+        assert_eq!(listed(&bench, &showing)[..3], pinned);
     }
 
     #[test]

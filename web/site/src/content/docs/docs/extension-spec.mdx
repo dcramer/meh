@@ -104,6 +104,7 @@ What a panel knows about the thread beside it. It needs no scope for these, and 
 | --- | --- |
 | `thread.id`, `thread.title` | |
 | `thread.project` | The project's name |
+| `thread.is_chat` | Whether it's a [chat](/docs/new-thread/#without-a-project), which has no project |
 | `thread.branch()` | A promise of the branch that's checked out, or of `null` |
 | `thread.pull_request` | `number`, `url` and `state`, if it has one |
 | `thread.github` | `repository`, such as `acme/api`, if the project is on GitHub. For one that may ask GitHub also `me`, your name there if you're signed in |

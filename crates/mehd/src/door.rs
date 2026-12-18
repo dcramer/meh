@@ -153,6 +153,7 @@ impl Door {
         };
         match method.as_str() {
             "tools" => Reply::Ok(host.tools()),
+            "instructions" => Reply::Ok(host.instructions(thread).into()),
             "call" => {
                 let name = params["name"].as_str().unwrap_or_default().to_owned();
                 Reply::Ok(host.call(thread, name, params["arguments"].take()).await)

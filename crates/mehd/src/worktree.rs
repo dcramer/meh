@@ -1,3 +1,4 @@
+mod chat;
 mod first_commit;
 
 use crate::{git, passage::Passage, search_path};
@@ -10,6 +11,7 @@ use std::{
     sync::{Arc, LazyLock, Mutex, PoisonError, Weak},
 };
 
+pub use chat::{commit_all, start_chat, start_chat_over};
 pub use first_commit::{LooseFilesError, has_no_commits, init, loose_files, make_the_first_commit};
 
 #[derive(Debug, thiserror::Error)]
@@ -154,7 +156,9 @@ pub fn slug(title: &str) -> String {
 }
 
 pub fn create(repo: &Path, root: &Path, title: &str, from: &str) -> Result<Worktree> {
-    one_at_a_time(repo, || add(repo, root, title, from))
+    one_at_a_time(root, || {
+        one_at_a_time(repo, || add(repo, root, title, from))
+    })
 }
 
 fn add(repo: &Path, root: &Path, title: &str, from: &str) -> Result<Worktree> {
@@ -401,22 +405,27 @@ pub fn remove_and_save(repo: &Path, tree: &Worktree) -> Result<()> {
     git(&tree.path, ["add", "--all"])?;
     let files = git(&tree.path, ["write-tree"])?;
     if files != git(&tree.path, ["rev-parse", "HEAD^{tree}"])? {
-        let commit = [
-            "-c",
-            "user.name=meh",
-            "-c",
-            "user.email=meh@localhost",
-            "commit-tree",
-            &files,
-            "-p",
-            "HEAD",
-            "-m",
-            "Not committed when its folder was deleted",
-        ];
-        let commit = git(&tree.path, commit)?;
+        let why = "Not committed when its folder was deleted";
+        let commit = commit_of(tree, &files, why)?;
         git(repo, ["update-ref", &uncommitted(tree), &commit])?;
     }
     remove_with_unsaved(repo, tree)
+}
+
+fn commit_of(tree: &Worktree, files: &str, why: &str) -> Result<String> {
+    let commit = [
+        "-c",
+        "user.name=meh",
+        "-c",
+        "user.email=meh@localhost",
+        "commit-tree",
+        files,
+        "-p",
+        "HEAD",
+        "-m",
+        why,
+    ];
+    git(&tree.path, commit)
 }
 
 fn bring_back_uncommitted(repo: &Path, tree: &Worktree) -> Result<()> {

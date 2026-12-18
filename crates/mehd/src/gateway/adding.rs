@@ -38,11 +38,18 @@ fn project_there(
 }
 
 pub fn new_project(state: &State, id: ProjectId, repository: KnownProject) -> Vec<Op> {
-    let KnownProject { name, remote } = repository;
+    let KnownProject {
+        name,
+        remote,
+        is_for_chats,
+    } = repository;
     let group = remote
         .as_deref()
         .and_then(|remote| group_beside(state, remote));
     let mut ops = vec![Op::Project { id, name }];
+    if is_for_chats {
+        ops.push(Op::ProjectForChats { id });
+    }
     if remote.is_some() {
         ops.push(Op::ProjectRemote { id, remote });
     }
@@ -166,7 +173,11 @@ impl Gateway {
                     return Err(Failure::from("that isn't a repository's address").into());
                 }
                 let remote = Some(remote);
-                let repository = KnownProject { name, remote };
+                let repository = KnownProject {
+                    name,
+                    remote,
+                    is_for_chats: false,
+                };
                 let mut core = self.changing()?;
                 core.only_clients(device, "add a project")?;
                 match project_there(&core.index.state, id, None, &repository) {
@@ -398,6 +409,7 @@ mod tests {
         KnownProject {
             name: name.into(),
             remote: Some(remote.into()),
+            is_for_chats: false,
         }
     }
 
@@ -455,6 +467,7 @@ mod tests {
         let without = KnownProject {
             name: "api".into(),
             remote: None,
+            is_for_chats: false,
         };
         let there = project_there(&state, new, Some(ids[2]), &without);
         assert_eq!(there, Some(ids[2]));

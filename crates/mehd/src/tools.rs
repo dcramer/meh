@@ -13,8 +13,9 @@ use crate::{
     problem::{self, Exit, Problem},
     traced,
     words::{self, say},
+    worktree,
 };
-use definitions::definitions;
+use definitions::{CHAT_INSTRUCTIONS, INSTRUCTIONS, definitions};
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
@@ -263,6 +264,9 @@ impl Tools {
                 )
             }
             "update_plan" => plan::update(desk, thread, read(arguments)?).await,
+            "thread_offer" if worker.is_chat(thread) => {
+                Err(Problem::refused("a chat can be about anything. Do it here"))
+            }
             "thread_offer" => plan::offer(desk, thread, read(arguments)?).await,
             "thread_suggest" => plan::suggest(desk, thread, read(arguments)?).await,
             "thread_unsuggest" => plan::unsuggest(desk, thread, read(arguments)?).await,
@@ -320,6 +324,9 @@ impl Tools {
                 let folder = arguments["folder"].as_str().ok_or("folder is missing")?;
                 desk.try_extension(thread, folder).await
             }
+            "pr_open" if worker.is_chat(thread) => Err(Problem::refused(
+                "a chat has no repository to open a pull request in",
+            )),
             "pr_open" => {
                 let Open { title, body, ready } = read(arguments)?;
                 let pr = desk.open_pr(thread, &title, &body, !ready).await?;
@@ -351,6 +358,14 @@ impl Tools {
 impl Host for Arc<Tools> {
     fn tools(&self) -> Value {
         definitions()
+    }
+
+    fn instructions(&self, thread: ThreadId) -> &'static str {
+        let is_chat = self.desk().is_ok_and(|desk| desk.worker().is_chat(thread));
+        match is_chat {
+            true => CHAT_INSTRUCTIONS,
+            false => INSTRUCTIONS,
+        }
     }
 
     fn servers(&self, thread: ThreadId) -> Vec<String> {
@@ -710,6 +725,14 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start) -> Answer {
         },
         None => profiles::usual_choice(desk, parent, profile, start.effort).await?,
     };
+    if worker.is_chat(parent) {
+        let tree = worker.local(parent).map_err(say)?.worktree;
+        let commit = move || worktree::commit_all(&tree, "What a subthread starts from");
+        meh_telemetry::blocking(commit)
+            .await
+            .map_err(say)?
+            .map_err(say)?;
+    }
     let here = Where::Computer { id: desk.own() };
     let on = start
         .on

@@ -27,6 +27,8 @@ pub(in crate::worker) const SETUP_LIMIT: Duration = Duration::from_secs(30 * 60)
 pub(in crate::worker) const CLEANUP_LIMIT: Duration = Duration::from_secs(5 * 60);
 const CLEAN_AGAIN_MS: u64 = 24 * 60 * 60 * 1000;
 const LAST_WORDS: Duration = Duration::from_secs(1);
+const EMPTIED: &str = "This chat was archived more than 30 days ago, so meh deleted what was in \
+its folder. The folder is there again, but it's empty.";
 const MOST_SAID: usize = 64 * 1024;
 
 pub(super) type SettingUp = Pin<Box<dyn Future<Output = std::result::Result<(), String>> + Send>>;
@@ -198,7 +200,13 @@ impl Actor {
         if self.local.removed {
             let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
             search_path::to_start(self.thread).await;
-            meh_telemetry::blocking(move || worktree::restore(&repo, &tree)).await??;
+            if self.local.is_chat && !repo.exists() {
+                let over = move || worktree::start_chat_over(&repo, &tree);
+                self.local.worktree = meh_telemetry::blocking(over).await??;
+                self.local.notes.push(EMPTIED.to_owned());
+            } else {
+                meh_telemetry::blocking(move || worktree::restore(&repo, &tree)).await??;
+            }
             (self.local.removed, self.local.forgotten) = (false, false);
             self.local.setup = self.local.made_with.clone();
             self.save();

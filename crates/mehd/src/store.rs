@@ -113,6 +113,8 @@ const STEPS: [Step; 8] = [
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Local {
     pub repo: PathBuf,
+    #[serde(default)]
+    pub is_chat: bool,
     pub worktree: Worktree,
     pub session: Option<String>,
     pub delivered: u64,

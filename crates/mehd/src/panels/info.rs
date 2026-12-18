@@ -63,10 +63,12 @@ impl Panel for Info {
                 ),
                 ("Model".to_owned(), model),
                 ("Runs on".to_owned(), computer),
-                ("Branch".to_owned(), local.worktree.branch),
                 ("Folder".to_owned(), folder),
                 ("Sandbox".to_owned(), sandbox),
             ];
+            if !local.is_chat {
+                rows.insert(3, ("Branch".to_owned(), local.worktree.branch));
+            }
             let using = meh_telemetry::blocking(move || crate::processes::memory(thread));
             let using = using.await.map_err(say)?;
             if using > 0 {

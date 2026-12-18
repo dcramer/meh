@@ -12,15 +12,30 @@ fn yours(index: &Index) -> impl Iterator<Item = &Listed> {
     newest_first.filter(|listed| listed.summary.parent.is_none())
 }
 
+fn in_project(index: &Index, project: ProjectId) -> impl Iterator<Item = &Listed> {
+    let its = yours(index).filter(move |listed| listed.project == project);
+    let is_chat = index.state.is_for_chats(project);
+    let chats = yours(index).filter(move |its| is_chat && index.state.is_for_chats(its.project));
+    let any = yours(index).filter(move |_| is_chat);
+    its.chain(chats).chain(any)
+}
+
 pub fn device(index: &Index, project: ProjectId) -> Option<DeviceId> {
-    let mut threads = yours(index).filter(|listed| listed.project == project);
-    threads.next().map(|listed| listed.worker)
+    in_project(index, project)
+        .next()
+        .map(|listed| listed.worker)
 }
 
 pub fn profile(index: &Index, project: ProjectId) -> Option<ProfileId> {
-    let threads = yours(index).filter(|listed| listed.project == project);
-    let mut profiles = threads.map(|listed| listed.summary.profile);
-    profiles.find(|profile| place::allows(&index.state, project, *profile))
+    let mut profiles = in_project(index, project).map(|listed| listed.summary.profile);
+    profiles.find(|profile| place::suits(&index.state, project, *profile))
+}
+
+pub fn profile_for_chats(index: &Index) -> Option<ProfileId> {
+    let state = &index.state;
+    let chats = yours(index).filter(|listed| state.is_for_chats(listed.project));
+    let mut profiles = chats.chain(yours(index)).map(|its| its.summary.profile);
+    profiles.find(|profile| state.chats_of(*profile).is_some())
 }
 
 pub fn choice(index: &Index, project: ProjectId, profile: ProfileId) -> Option<ModelChoice> {

@@ -27,6 +27,12 @@ impl Home {
     pub fn worktrees(&self) -> PathBuf {
         self.0.join("worktrees")
     }
+    pub fn chats(&self) -> PathBuf {
+        self.0.join("chats")
+    }
+    pub fn chat_repositories(&self) -> PathBuf {
+        self.chats().join(".repositories")
+    }
     pub fn repositories(&self) -> PathBuf {
         self.0.join("repositories")
     }

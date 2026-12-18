@@ -193,6 +193,27 @@ impl Shell {
         cx.notify();
     }
 
+    pub fn pick_profile(
+        &mut self,
+        profile: ProfileId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.composer.start.pick_profile(profile);
+        self.composer.choice = None;
+        let state = &self.hub.read(cx).index.state;
+        let its_chats = match self.at {
+            At::New(Some(project)) if state.is_for_chats(project) => state.chats_of(profile),
+            _ => None,
+        };
+        match its_chats {
+            Some(chats) if self.at != At::New(Some(chats)) => {
+                self.change_project(chats, window, cx)
+            }
+            _ => self.ask_for_models(window, cx),
+        }
+    }
+
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let index = &self.hub.read(cx).index;
         let agent = self

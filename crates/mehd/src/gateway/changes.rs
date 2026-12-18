@@ -1,4 +1,4 @@
-use super::{Core, Gateway, GatewayError, Result, store::Gone, suspending::suspended};
+use super::{Core, Gateway, GatewayError, Result, chats, store::Gone, suspending::suspended};
 use crate::now_ms;
 use meh_link::{
     api::{News, order},
@@ -34,6 +34,9 @@ impl Gateway {
         let why = match &change.op {
             Op::Device { .. } => "a device can only be added with a code",
             Op::Gateway { .. } => "only the gateway says where it is",
+            op if chats::is_fixed(op, core.shared.state()) => {
+                "that's where meh keeps chats, so it can't be changed"
+            }
             Op::DeviceGone { id } if *id == self.0.own => {
                 "that's your gateway. Make another device the gateway first"
             }
@@ -156,6 +159,7 @@ impl Gateway {
         self.0.skills_wanted.notify_one();
         self.0.agents_wanted.notify_one();
         self.tidy(core);
+        self.make_room_for_chats(core)?;
         Ok(did)
     }
 

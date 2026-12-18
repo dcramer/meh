@@ -24,7 +24,7 @@ use meh_link::{
     api::{ThreadCommand, UnsavedFolder},
     concern::Concern,
 };
-use meh_proto::id::{ProjectId, ThreadId};
+use meh_proto::id::ThreadId;
 
 const BETWEEN: Pixels = px(1.);
 const ABOVE_PINS: Pixels = px(16.);
@@ -164,7 +164,8 @@ impl Shell {
             At::Thread(thread) => sidebar::is_archived(&hub.index, thread),
             _ => false,
         } && !self.shows_trouble;
-        let empty = hub.index.state.projects.is_empty() && hub.status == Status::Online;
+        let empty =
+            hub.index.state.real_projects().next().is_none() && hub.status == Status::Online;
         let ready = matches!(hub.updates.standing, Standing::Ready(_));
         let new = matches!(self.at, At::New(_)) && !self.shows_trouble;
         let waits = Page::ALL
@@ -182,14 +183,14 @@ impl Shell {
             let drop = div().child(self.render_drop_to_pin(cx));
             list = list.child(self.places.label("drop", drop, cx));
         }
-        for section in sections {
-            list = list.child(self.render_section(section, cx));
-        }
         if empty {
             list = list.child(
                 line("add-project", "folder-plus", "Add a project", "", false, cx)
                     .on_click(cx.listener(|shell, _, window, cx| shell.add_project(window, cx))),
             );
+        }
+        for section in sections {
+            list = list.child(self.render_section(section, cx));
         }
         div()
             .relative()
@@ -335,11 +336,15 @@ impl Shell {
     fn render_section(&self, section: Section, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = look(cx);
         let shown_in = section.group;
-        let project = shown_in.project();
-        let id = project.map_or_else(|| "pinned".to_owned(), |project| project.to_string());
-        let name = project.map(|project| {
+        let id = match shown_in {
+            Group::Pinned => "pinned".to_owned(),
+            Group::Project(project) => project.to_string(),
+            Group::Chats => "chats".to_owned(),
+        };
+        let is_pinned = shown_in == Group::Pinned;
+        let name = (!is_pinned).then(|| {
             let name = self
-                .render_project_name(project, &section, cx)
+                .render_section_name(&id, &section, cx)
                 .text_size(px(12.))
                 .text_color(look.quiet)
                 .font_weight(FontWeight::SEMIBOLD);
@@ -350,30 +355,21 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(BETWEEN)
-            .mt(if project.is_some() {
-                ABOVE_PROJECT
-            } else {
-                ABOVE_PINS
-            })
+            .mt(if is_pinned { ABOVE_PINS } else { ABOVE_PROJECT })
             .children(name)
             .children(section.rows.into_iter().map(|row| {
-                let is_pin = shown_in == Group::Pinned && row.depth() == 0;
+                let is_pin = is_pinned && row.depth() == 0;
                 self.render_row(row, is_pin, cx)
             }))
             .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
             .on_drop(cx.listener(move |shell, dragged: &Dragged, window, cx| {
-                shell.drop_row(dragged.thread, project.is_none(), window, cx)
+                shell.drop_row(dragged.thread, is_pinned, window, cx)
             }))
     }
 
-    fn render_project_name(
-        &self,
-        project: ProjectId,
-        section: &Section,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn render_section_name(&self, id: &str, section: &Section, cx: &mut Context<Self>) -> Div {
         let look = look(cx);
-        let group = SharedString::from(format!("section-{project}"));
+        let group = SharedString::from(format!("section-{id}"));
         let is_folded = section.is_folded;
         let does = if is_folded { "Unfold" } else { "Fold" };
         let name = |arrow: Option<&'static str>| {
@@ -398,17 +394,24 @@ impl Shell {
         .right(PROJECT_BUTTONS)
         .invisible()
         .group_hover(group.clone(), |style| style.visible());
-        let more = ui::icon_button(
-            SharedString::from(format!("more-{project}")),
-            "ellipsis",
-            "Project settings",
-            &self.holes,
-            cx,
-        );
+        let shown_in = section.group;
+        let more = shown_in.project().map(|project| {
+            let name = SharedString::from(format!("more-{id}"));
+            ui::icon_button(name, "ellipsis", "Project settings", &self.holes, cx)
+                .size(px(24.))
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    cx.stop_propagation();
+                    shell.go(At::Project(project), window, cx)
+                }))
+        });
+        let starts = match shown_in {
+            Group::Chats => "New chat".to_owned(),
+            _ => format!("New thread in {}", section.name),
+        };
         let new = ui::icon_button(
-            SharedString::from(format!("new-in-{project}")),
+            SharedString::from(format!("new-in-{id}")),
             "plus",
-            format!("New thread in {}", section.name),
+            starts,
             &self.holes,
             cx,
         );
@@ -418,7 +421,7 @@ impl Shell {
             .h(ROW)
             .child(
                 div()
-                    .id(SharedString::from(format!("fold-{project}")))
+                    .id(SharedString::from(format!("fold-{id}")))
                     .role(Role::Button)
                     .named(format!("{does} {}", section.name))
                     .tab_index(0)
@@ -429,7 +432,7 @@ impl Shell {
                     .ring(look.focus)
                     .child(at_rest)
                     .child(pointed_at)
-                    .on_click(cx.listener(move |shell, _, _, cx| shell.fold(project, cx))),
+                    .on_click(cx.listener(move |shell, _, _, cx| shell.fold(shown_in, cx))),
             )
             .child(
                 div()
@@ -439,27 +442,32 @@ impl Shell {
                     .flex()
                     .invisible()
                     .group_hover(group, |style| style.visible())
-                    .child(
-                        more.size(px(24.))
-                            .on_click(cx.listener(move |shell, _, window, cx| {
-                                cx.stop_propagation();
-                                shell.go(At::Project(project), window, cx)
-                            })),
-                    )
+                    .children(more)
                     .child(
                         new.size(px(24.))
                             .on_click(cx.listener(move |shell, _, window, cx| {
                                 cx.stop_propagation();
-                                shell.go(At::New(Some(project)), window, cx)
+                                match shown_in.project() {
+                                    Some(project) => shell.go(At::New(Some(project)), window, cx),
+                                    None => shell.new_chat(window, cx),
+                                }
                             })),
                     ),
             )
     }
 
-    fn fold(&mut self, project: ProjectId, cx: &mut Context<Self>) {
+    fn fold(&mut self, group: Group, cx: &mut Context<Self>) {
+        let its: Vec<_> = match group {
+            Group::Chats => self.hub.read(cx).index.state.chats().collect(),
+            _ => group.project().into_iter().collect(),
+        };
         let folded = &mut self.showing.folded;
-        if !folded.remove(&project) {
-            folded.insert(project);
+        let is_folded = its.iter().any(|id| folded.contains(id));
+        for id in its {
+            match is_folded {
+                true => folded.remove(&id),
+                false => folded.insert(id),
+            };
         }
         let folded = folded.clone();
         self.keep(cx, |kept| kept.folded = folded);
@@ -763,6 +771,7 @@ impl Shell {
         };
         lines.push(away.by_key('a'));
         let below = meh_link::api::family(&hub.index.threads, thread).len() as u64;
+        let is_chat = hub.index.state.is_for_chats(listed.project);
         let (what, branch) = match below {
             0 => ("Its conversation".to_owned(), "Its branch stays"),
             1 => ("It and its subthread".to_owned(), "Their branches stay"),
@@ -779,7 +788,9 @@ impl Shell {
         lines.push(Line::default());
         let kept = folders::kept(&hub.index, thread);
         if !kept.is_empty() {
-            let name = if kept.len() == 1 {
+            let name = if is_chat {
+                "Delete files…"
+            } else if kept.len() == 1 {
                 "Delete worktree…"
             } else {
                 "Delete worktrees…"
@@ -795,7 +806,11 @@ impl Shell {
             ..Line::new("Delete…", move |shell, window, cx| {
                 shell.confirm_removal(
                     format!("Delete “{title}”?"),
-                    format!("{what} and anything not committed are gone for good{when}. {branch} in the repository."),
+                    if is_chat {
+                        format!("{what} and its files are gone for good{when}.")
+                    } else {
+                        format!("{what} and anything not committed are gone for good{when}. {branch} in the repository.")
+                    },
                     vec![],
                     "Delete thread",
                     then(move |shell, window, cx| {

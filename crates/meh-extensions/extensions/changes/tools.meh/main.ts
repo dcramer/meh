@@ -20,7 +20,7 @@ export default extension<At>({
     const changes = await thread.changes();
     if (!changes.length) return ui.nothing("No changes yet", "Files the agent edits show up here.");
     return ui.column(
-      !thread.pull_request && ui.buttons(ui.button("Open a pull request", "open", { primary: true })),
+      !thread.is_chat && !thread.pull_request && ui.buttons(ui.button("Open a pull request", "open", { primary: true })),
       ui.rows<At>(
         changes.map(({ path, added, removed }) => ({ title: path, mono: true, counts: [added, removed], open: { change: path } })),
       ),

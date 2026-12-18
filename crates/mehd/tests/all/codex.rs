@@ -210,6 +210,7 @@ async fn try_with(plan: bool) {
     ]);
     let mut updates = worker.updates();
     let new = |model: &str| NewThread {
+        is_chat: false,
         id: ThreadId::made_at(1),
         title: None,
         setup: Default::default(),

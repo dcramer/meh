@@ -24,6 +24,12 @@ impl Shell {
             return vec![];
         };
         let index = &self.hub.read(cx).index;
+        let is_chat = chosen.is_some_and(|project| index.state.is_for_chats(project));
+        let no_project = index.state.chats().next().map(|_| Line {
+            icon: Some("message-circle"),
+            on: is_chat,
+            ..Line::new("No project", |shell, window, cx| shell.new_chat(window, cx))
+        });
         let lines = compose::projects(index)
             .into_iter()
             .map(|project| {
@@ -37,7 +43,8 @@ impl Shell {
                     })
                 }
             })
-            .collect();
+            .collect::<Vec<_>>();
+        let lines = no_project.into_iter().chain(lines).collect();
         let new = Line {
             icon: Some("plus"),
             ..Line::new("New project…", |shell, window, cx| {
@@ -164,9 +171,7 @@ impl Shell {
                     meters,
                     off: out,
                     then: Some(then(move |shell, window, cx| {
-                        shell.composer.start.pick_profile(id);
-                        shell.composer.choice = None;
-                        shell.ask_for_models(window, cx);
+                        shell.pick_profile(id, window, cx);
                     })),
                     ..line
                 }

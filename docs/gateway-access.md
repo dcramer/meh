@@ -22,7 +22,7 @@ it. A new way to lock a device out needs its row here, with the way back.
 | Access | Who | May |
 | --- | --- | --- |
 | **Everything** | Desktop apps, scripts and the gateway's own device | All of it: threads, devices, keys, settings and the gateway itself |
-| **Threads** | Phones | Read, start and answer threads, start a new project, and leave. Nothing that loses work for good |
+| **Threads** | Phones | Read, start and answer threads, [chats](../web/site/src/content/docs/docs/new-thread.mdx) too, start a new project, and leave. Nothing that loses work for good |
 | **Work** | Workers | Run threads over `/link/`, ask what [an agent needs](#what-a-worker-may-ask), update itself and leave. Of the index it only gets its own threads |
 
 A phone is easier to lose than a computer, so it manages nothing. It can start a new project just as the desktop app

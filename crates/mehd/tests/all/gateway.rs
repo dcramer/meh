@@ -59,6 +59,7 @@ mod access;
 mod adding;
 mod ages;
 mod builds;
+mod chats;
 mod extensions;
 mod github;
 mod guarded;

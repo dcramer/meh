@@ -146,6 +146,7 @@ pub async fn update(desk: &Desk, thread: ThreadId, mut update: Update) -> Answer
         Some(items) => {
             let items = whole(items)?;
             if update.scope == Some(Scope::NewTask)
+                && !worker.is_chat(thread)
                 && worker.may_offer(thread).map_err(say)? == MayOffer::Yes
             {
                 let why = "a new task starts with a question, not a plan: the person decides \

@@ -136,6 +136,7 @@ pub struct NewThread {
     pub profile: ProfileId,
     pub choice: ModelChoice,
     pub repo: PathBuf,
+    pub is_chat: bool,
     pub root: PathBuf,
     pub from: String,
     pub parent: Option<ThreadId>,
@@ -515,6 +516,10 @@ impl Worker {
         Ok(self.shared.store.with(|store| store.project(thread))?)
     }
 
+    pub fn is_chat(&self, thread: ThreadId) -> bool {
+        self.local(thread).is_ok_and(|local| local.is_chat)
+    }
+
     pub fn local(&self, thread: ThreadId) -> Result<Local> {
         Ok(self.shared.store.with(|store| store.local(thread))?)
     }
@@ -591,6 +596,7 @@ impl Worker {
         let (repo, port) = (new.repo, free_port());
         let local = Local {
             repo,
+            is_chat: new.is_chat,
             worktree: tree,
             delivered: 1,
             setup,
@@ -952,6 +958,13 @@ impl Worker {
         let merged = summary.pr.is_some_and(|pr| pr.state == PrState::Merged);
         let tree = local.worktree;
         let unsaved = meh_telemetry::blocking(move || worktree::unsaved(&tree)).await??;
+        if local.is_chat {
+            return Ok((!nothing_lost(&unsaved, false)).then_some(UnsavedFolder {
+                thread,
+                uncommitted: true,
+                unpushed: 0,
+            }));
+        }
         Ok((!nothing_lost(&unsaved, merged)).then_some(UnsavedFolder {
             thread,
             uncommitted: unsaved.uncommitted,

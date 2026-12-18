@@ -16,7 +16,6 @@ use crate::{
     processes::Environment,
     rpc::{Incoming, Peer, RpcError},
     search_path,
-    tools::definitions::INSTRUCTIONS,
 };
 use meh_link::release::Version;
 use meh_proto::{
@@ -301,13 +300,14 @@ impl Agents {
         let (agent, outputs): Running = match harness {
             Harness::ClaudeCode => {
                 let sidecar = self.sidecar().await?;
+                let instructions = self.host.instructions(launch.thread);
                 let (claude, outputs) = sidecar
                     .start(
                         &program,
                         launch,
                         &sign_in,
                         &environment,
-                        INSTRUCTIONS,
+                        instructions,
                         &self.door.program,
                     )
                     .await?;

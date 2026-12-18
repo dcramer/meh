@@ -406,7 +406,7 @@ pub fn offers(
     let wanted = read_repository(typed).filter(|_| !is_path);
     let path = typed.trim_end_matches('/');
     let is_project = |offer: &Offer| {
-        let mut projects = state.projects.iter();
+        let mut projects = state.real_projects();
         projects.any(|(id, project)| match (&project.remote, offer) {
             (Some(its), _) => offer.remote().is_some_and(|it| same_remote(its, it)),
             (None, Offer::Found(it)) => {

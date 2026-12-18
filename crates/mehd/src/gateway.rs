@@ -11,6 +11,7 @@ mod challenges;
 mod changes;
 mod chatgpt;
 mod chatgpt_accounts;
+mod chats;
 mod clicks;
 mod commands;
 mod concerns;
@@ -414,6 +415,7 @@ impl Gateway {
         });
         let gateway = Self(inner);
         gateway.settle_skills(&mut gateway.core());
+        gateway.make_room_for_chats(&mut gateway.core())?;
         Ok(gateway)
     }
 

@@ -312,6 +312,7 @@ impl Bench {
 
     fn new_thread(&self, text: &str) -> NewThread {
         NewThread {
+            is_chat: false,
             id: ThreadId::made_at(now_ms()),
             title: None,
             setup: self.setup.clone(),

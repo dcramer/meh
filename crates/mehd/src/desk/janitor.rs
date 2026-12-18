@@ -26,6 +26,7 @@ const KEEP_FOLDER_MS: u64 = 5 * 60 * 1000;
 const KEEP_UNSAVED_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const KEEP_SNAPSHOT_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 const STALE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+const MAY_BE_STARTING: Duration = Duration::from_secs(60 * 60);
 const MEASURE: Duration = Duration::from_secs(60 * 60);
 
 fn due(
@@ -92,6 +93,7 @@ impl Desk {
     async fn tidy_folders(&self) {
         loop {
             log_error("couldn't clean up old folders", self.clean_folders().await);
+            log_error("couldn't clean up after chats", self.clean_chats().await);
             log_error(
                 "couldn't clean up after extensions",
                 self.tidy_extensions().await,
@@ -129,8 +131,8 @@ impl Desk {
         for thread in self.worker().all()?.into_keys() {
             owners.insert(self.worker().local(thread)?.worktree.path, thread);
         }
-        let folder = self.home().worktrees();
-        let sizes = meh_telemetry::blocking(move || sizes(&folder, &owners)).await;
+        let folders = vec![self.home().worktrees(), self.home().chats()];
+        let sizes = meh_telemetry::blocking(move || sizes(folders, &owners)).await;
         let (all, each) = sizes.unwrap_or_default();
         self.set_folders(each);
         self.set_info(|info| info.disk_bytes = all);
@@ -205,6 +207,19 @@ impl Desk {
         Ok(worktree::changes(&tree)?.is_empty() && !worktree::has_commits(&tree)?)
     }
 
+    pub async fn clean_chats(&self) -> Result<(), WorkerError> {
+        let mut used = HashSet::new();
+        for thread in self.worker().all()?.into_keys() {
+            let local = self.worker().local(thread)?;
+            if local.is_chat && !local.forgotten {
+                used.insert(local.repo);
+            }
+        }
+        let folder = self.home().chat_repositories();
+        let clean = move || remove_unused(&folder, &used);
+        Ok(meh_telemetry::blocking(clean).await??)
+    }
+
     async fn clean_folders(&self) -> Result<(), WorkerError> {
         let state = self.state();
         let mut archived = vec![];
@@ -251,11 +266,30 @@ impl Desk {
     }
 }
 
-fn sizes(folder: &Path, owners: &HashMap<PathBuf, ThreadId>) -> (u64, BTreeMap<ThreadId, u64>) {
+fn remove_unused(folder: &Path, used: &HashSet<PathBuf>) -> std::io::Result<()> {
+    let all = match std::fs::read_dir(folder) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        all => all?,
+    };
+    for one in all {
+        let one = one?;
+        let made = one.metadata()?.modified()?;
+        let is_new = made.elapsed().is_ok_and(|age| age < MAY_BE_STARTING);
+        if !is_new && !used.contains(&one.path()) {
+            std::fs::remove_dir_all(one.path())?;
+        }
+    }
+    Ok(())
+}
+
+fn sizes(
+    within: Vec<PathBuf>,
+    owners: &HashMap<PathBuf, ThreadId>,
+) -> (u64, BTreeMap<ThreadId, u64>) {
     const BLOCK: u64 = 512;
     let (mut all, mut each) = (0, BTreeMap::new());
     let mut linked = HashSet::new();
-    let mut folders = vec![(folder.to_owned(), None)];
+    let mut folders: Vec<_> = within.into_iter().map(|folder| (folder, None)).collect();
     while let Some((folder, within)) = folders.pop() {
         let owner = within.or_else(|| owners.get(&folder).copied());
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
@@ -313,7 +347,7 @@ mod tests {
 
         let thread = ThreadId::made_at(1);
         let owners = HashMap::from([(tree, thread)]);
-        let (all, each) = sizes(&folder, &owners);
+        let (all, each) = sizes(vec![folder.clone()], &owners);
         std::fs::remove_dir_all(&folder).unwrap();
         let about = |bytes: u64, wanted: u64| bytes.abs_diff(wanted) < 100_000;
         assert!(about(all, 2_000_000), "{all}");

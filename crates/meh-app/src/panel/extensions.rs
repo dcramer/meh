@@ -390,6 +390,7 @@ impl Shell {
             id: thread,
             title: listed.summary.title.clone(),
             project: project.map(|it| it.name.clone()).unwrap_or_default(),
+            is_chat: project.is_some_and(|it| it.is_for_chats),
             pull_request: listed.summary.pr.clone(),
             github: repository.map(|repository| GitHub {
                 repository,

@@ -3,7 +3,7 @@ use meh_client::{
     compose::{self, Start},
     now_ms,
 };
-use meh_link::{api::Index, shared::Where};
+use meh_link::{api::Index, place, shared::Where};
 use meh_proto::id::{DeviceId, ProfileId, ProjectId};
 use serde_json::{Value, json};
 
@@ -72,6 +72,7 @@ impl Starting {
         let (profiles, _) = compose::candidates(index, project, on.as_ref(), now_ms());
         let profiles: Vec<Value> = profiles
             .into_iter()
+            .filter(|it| place::suits(&index.state, project, it.profile))
             .map(|candidate| {
                 let about = match candidate.signed_in {
                     true => candidate.account,

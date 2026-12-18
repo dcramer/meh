@@ -666,10 +666,7 @@ impl Shell {
         let is_new = self.adding().is_some_and(|adding| adding.again.is_none());
         self.close_setup(window, cx);
         match (self.at, id) {
-            (At::New(_), Some(_)) => {
-                self.composer.start.profile = id;
-                self.composer.choice = None;
-            }
+            (At::New(_), Some(id)) => self.pick_profile(id, window, cx),
             (at, Some(id)) if is_new && at.page().is_some() => {
                 self.go(At::Profile(id), window, cx);
             }

@@ -162,6 +162,7 @@ impl Held {
             Some(KnownProject {
                 name: path.file_name()?.to_string_lossy().into_owned(),
                 remote: worktree::remote(path),
+                is_for_chats: false,
             })
         })
     }
@@ -200,7 +201,12 @@ impl Desk {
         worker: Worker,
         launcher: Arc<dyn Launcher>,
     ) -> Result<Self, WorkerError> {
-        for folder in [home.worktrees(), home.repositories(), home.accounts()] {
+        for folder in [
+            home.worktrees(),
+            home.chats(),
+            home.repositories(),
+            home.accounts(),
+        ] {
             std::fs::create_dir_all(folder)?;
         }
         let mut places: Vec<Place> = worker.setting("places")?;
@@ -407,8 +413,12 @@ impl Desk {
         let mut known = held.known.clone();
         let mut moved = vec![];
         for (id, project) in &held.state.projects {
-            let (name, remote) = (project.name.clone(), project.remote.clone());
-            known.insert(*id, KnownProject { name, remote });
+            let its = KnownProject {
+                name: project.name.clone(),
+                remote: project.remote.clone(),
+                is_for_chats: project.is_for_chats,
+            };
+            known.insert(*id, its);
         }
         for id in its_projects {
             if held.state.projects.contains_key(&id) {
@@ -777,9 +787,15 @@ impl Desk {
             self.use_agent(harness, true);
         }
         search_path::to_start(start.id).await;
-        let repo = self.checkout(start.project).await?;
+        let is_chat = project.is_for_chats;
+        let parent = start.parent.map(|parent| self.0.worker.local(parent));
+        let repo = match &parent {
+            Some(Ok(parent)) if is_chat => parent.repo.clone(),
+            _ if is_chat => self.start_chat(start.id).await?,
+            _ => self.checkout(start.project).await?,
+        };
         let at = repo.clone();
-        let from = match (start.parent.map(|parent| self.0.worker.local(parent)), from) {
+        let from = match (parent, from) {
             (Some(Ok(parent)), _) => parent.worktree.branch,
             (Some(Err(_)), Some(commits)) => {
                 let commit = commits.commit.clone();
@@ -800,7 +816,10 @@ impl Desk {
                     .map_err(say)?
             }
         };
-        let root = self.0.home.worktrees().join(worktree::slug(&project.name));
+        let root = match is_chat {
+            true => self.0.home.chats(),
+            false => self.0.home.worktrees().join(worktree::slug(&project.name)),
+        };
         std::fs::create_dir_all(&root).map_err(say)?;
         let new = NewThread {
             id: start.id,
@@ -809,6 +828,7 @@ impl Desk {
             profile: start.profile,
             choice: start.choice,
             repo,
+            is_chat,
             root,
             from,
             parent: start.parent,
@@ -821,6 +841,14 @@ impl Desk {
         let thread = self.0.worker.create(new).await.map_err(say)?;
         self.show_branches();
         Ok(thread)
+    }
+
+    async fn start_chat(&self, thread: ThreadId) -> Result<PathBuf, String> {
+        let repo = self.0.home.chat_repositories().join(thread.to_string());
+        let at = repo.clone();
+        let started = meh_telemetry::blocking(move || worktree::start_chat(&at)).await;
+        started.map_err(say)?.map_err(say)?;
+        Ok(repo)
     }
 
     pub fn show_branches(&self) {
@@ -1259,7 +1287,11 @@ impl Desk {
         let used_for = checkouts.find(|(id, path)| **path == top && is_live(id));
         Ok(SeenFolder {
             path: top.display().to_string(),
-            repository: KnownProject { name, remote },
+            repository: KnownProject {
+                name,
+                remote,
+                is_for_chats: false,
+            },
             used_for: used_for.map(|(id, _)| *id),
         })
     }

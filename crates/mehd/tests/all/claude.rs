@@ -188,6 +188,7 @@ async fn run(way: Way, given: Given, network: &Network) -> Vec<Asked> {
     .unwrap();
     let mut updates = worker.updates();
     let new = NewThread {
+        is_chat: false,
         id: ThreadId::made_at(1),
         title: None,
         setup: Default::default(),

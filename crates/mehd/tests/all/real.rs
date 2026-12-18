@@ -87,6 +87,7 @@ impl Bench {
 
     fn thread(&self, say: &str) -> NewThread {
         NewThread {
+            is_chat: false,
             id: ThreadId::made_at(1),
             title: None,
             setup: Default::default(),

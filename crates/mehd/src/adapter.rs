@@ -17,6 +17,7 @@ use crate::{
     mcp::Refusal,
     processes::{self, Environment},
     rpc::RpcError,
+    tools::definitions::INSTRUCTIONS,
 };
 use meh_proto::{
     content::Block,
@@ -240,6 +241,9 @@ pub type Inspected = (Option<Account>, Vec<Model>);
 pub trait Host: Send + Sync {
     fn tools(&self) -> Value;
     fn call(&self, thread: ThreadId, name: String, arguments: Value) -> Work<Value>;
+    fn instructions(&self, _: ThreadId) -> &'static str {
+        INSTRUCTIONS
+    }
     fn servers(&self, _: ThreadId) -> Vec<String> {
         vec![]
     }

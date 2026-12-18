@@ -989,6 +989,8 @@ pub struct KnownProject {
     pub name: String,
     #[serde(default)]
     pub remote: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_for_chats: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

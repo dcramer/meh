@@ -86,11 +86,15 @@ pub fn can_have(index: &Index, id: DeviceId, project: ProjectId) -> Result<(), S
     if has || shared.remote.is_some() {
         return Ok(());
     }
+    let is_for_chats = shared.is_for_chats;
     let device = index
         .state
         .devices
         .get(&id)
         .map_or("that device", |device| &device.name);
+    if is_for_chats {
+        return Err(format!("{device} has to update before it can have chats"));
+    }
     Err(format!(
         "{} isn't on {device}, and has no remote to clone it from",
         shared.name
@@ -247,6 +251,11 @@ fn choose(
     if left.is_empty() {
         return Err(if one {
             can_have(index, first, project).unwrap_err()
+        } else if index.state.is_for_chats(project) {
+            format!(
+                "{} has to update before it can have chats",
+                kind(on, "Every")
+            )
         } else {
             let project = &index.state.projects[&project].name;
             format!(
@@ -359,8 +368,15 @@ pub fn allows(state: &State, project: ProjectId, profile: ProfileId) -> bool {
     both.is_some_and(|(project, profile)| shares(&project.group, &profile.group))
 }
 
+pub fn suits(state: &State, project: ProjectId, profile: ProfileId) -> bool {
+    match state.is_for_chats(project) {
+        true => state.chats_of(profile) == Some(project),
+        false => allows(state, project, profile),
+    }
+}
+
 pub fn groups(state: &State) -> BTreeSet<String> {
-    let projects = state.projects.values().map(|it| &it.group);
+    let projects = state.real_projects().map(|(_, it)| &it.group);
     let profiles = state.profiles.values().map(|it| &it.group);
     let connectors = state.connectors.values().map(|it| &it.group);
     let devices = state.devices.values().map(|it| &it.group);

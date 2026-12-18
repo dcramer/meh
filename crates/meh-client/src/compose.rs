@@ -2,7 +2,7 @@ use crate::words::Room;
 use meh_link::{
     api::{Index, WorkerInfo},
     place, recent,
-    shared::Where,
+    shared::{State, Where},
 };
 use meh_proto::{
     event::ModelChoice,
@@ -60,7 +60,8 @@ impl Start {
             let place = place.or_else(|| places.iter().find(may)).or(places.first());
             place.map(|place| Where::Computer { id: place.worker })
         });
-        let allowed = place::allowed(&index.state, project);
+        let mut allowed = place::allowed(&index.state, project);
+        allowed.retain(|id| place::suits(&index.state, project, *id));
         let ready = |id: &ProfileId| {
             let on = on.as_ref().unwrap_or(&Where::Anywhere);
             place::pick(index, project, *id, on).is_ok()
@@ -88,7 +89,7 @@ impl Start {
     pub fn for_project(&self, index: &Index, project: ProjectId, last: Option<&Where>) -> Self {
         let mut start = Self::usual(index, project, last);
         let profile = self.profile.filter(|_| self.picked.profile);
-        if let Some(profile) = profile.filter(|id| place::allows(&index.state, project, *id)) {
+        if let Some(profile) = profile.filter(|id| place::suits(&index.state, project, *id)) {
             start.pick_profile(profile);
         }
         if let Some(on) = self.on.clone().filter(|_| self.picked.on) {
@@ -144,14 +145,40 @@ impl Start {
 }
 
 pub fn likely_project(
+    state: &State,
     projects: impl IntoIterator<Item = ProjectId>,
     last_used: Option<ProjectId>,
 ) -> Option<ProjectId> {
     let projects: Vec<_> = projects.into_iter().collect();
-    match projects[..] {
-        [only] => Some(only),
-        _ => last_used.filter(|last| projects.contains(last)),
+    if let Some(last) = last_used.filter(|last| projects.contains(last)) {
+        return Some(last);
     }
+    let is_real = |id: &ProjectId| !state.is_for_chats(*id);
+    let real: Vec<_> = projects.iter().copied().filter(is_real).collect();
+    match real[..] {
+        [] => projects.first().copied(),
+        [only] => Some(only),
+        _ => None,
+    }
+}
+
+pub fn usual_chats(index: &Index, picked: Option<ProfileId>) -> Option<ProjectId> {
+    let state = &index.state;
+    if let Some(its) = picked.and_then(|profile| state.chats_of(profile)) {
+        return Some(its);
+    }
+    let first = state.chats().next()?;
+    let last = recent::profile_for_chats(index);
+    let last = last.and_then(|profile| state.chats_of(profile));
+    let ready = || {
+        let mut profiles = state.profiles.keys();
+        let ready = profiles.find(|id| {
+            let chats = state.chats_of(**id);
+            chats.is_some_and(|its| place::pick(index, its, **id, &Where::Anywhere).is_ok())
+        });
+        state.chats_of(*ready?)
+    };
+    last.or_else(ready).or(Some(first))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -255,9 +282,8 @@ pub fn projects(index: &Index) -> Vec<ProjectChoice> {
     }
     let mut projects: Vec<_> = index
         .state
-        .projects
-        .keys()
-        .map(|&id| ProjectChoice {
+        .real_projects()
+        .map(|(&id, _)| ProjectChoice {
             id,
             name: crate::project_name(index, id),
             on: index
@@ -506,12 +532,23 @@ pub fn candidates(
     on: Option<&Where>,
     now: u64,
 ) -> (Vec<Candidate>, usize) {
-    let allowed = place::allowed(&index.state, project);
-    let hidden = index.state.profiles.len() - allowed.len();
+    let state = &index.state;
+    let allowed: Vec<_> = match state.is_for_chats(project) {
+        true => {
+            let all = state.profiles.keys();
+            all.filter_map(|id| Some((*id, state.chats_of(*id)?)))
+                .collect()
+        }
+        false => {
+            let allowed = place::allowed(state, project).into_iter();
+            allowed.map(|id| (id, project)).collect()
+        }
+    };
+    let hidden = state.profiles.len() - allowed.len();
     let last = recent::profile(index, project);
     let mut candidates: Vec<_> = allowed
         .into_iter()
-        .map(|id| {
+        .map(|(id, project)| {
             let profile = &index.state.profiles[&id];
             let readings = index.quotas.get(&id).map_or(&[][..], |readings| readings);
             Candidate {
@@ -563,7 +600,7 @@ mod tests {
         api::{AgentFailure, WorkerInfo},
         keys::DeviceKey,
         pairing::DeviceKind,
-        shared::{Device, Profile},
+        shared::{Device, Profile, Project},
     };
     use meh_proto::{profile::Account, quota::Reading};
 
@@ -581,11 +618,20 @@ mod tests {
     #[test]
     fn a_new_thread_takes_the_last_project_or_the_only_one_and_never_guesses() {
         let [a, b, gone] = [1, 2, 3].map(ProjectId::made_at);
-        assert_eq!(likely_project([a, b], Some(b)), Some(b));
-        assert_eq!(likely_project([a, b], None), None);
-        assert_eq!(likely_project([a, b], Some(gone)), None);
-        assert_eq!(likely_project([a], Some(gone)), Some(a));
-        assert_eq!(likely_project([], Some(gone)), None);
+        let mut state = State::default();
+        assert_eq!(likely_project(&state, [a, b], Some(b)), Some(b));
+        assert_eq!(likely_project(&state, [a, b], None), None);
+        assert_eq!(likely_project(&state, [a, b], Some(gone)), None);
+        assert_eq!(likely_project(&state, [a], Some(gone)), Some(a));
+        assert_eq!(likely_project(&state, [], Some(gone)), None);
+        let chats = Project {
+            is_for_chats: true,
+            ..Project::default()
+        };
+        state.projects.insert(b, chats);
+        assert_eq!(likely_project(&state, [a, b], None), Some(a));
+        assert_eq!(likely_project(&state, [a, b], Some(b)), Some(b));
+        assert_eq!(likely_project(&state, [b], None), Some(b));
     }
 
     fn add_computer(bench: &mut Bench, name: &str, info: WorkerInfo) -> DeviceId {
@@ -622,6 +668,40 @@ mod tests {
         };
         bench.index.state.profiles.insert(id, profile);
         id
+    }
+
+    #[test]
+    fn a_profile_of_any_group_can_chat_and_decides_which_chats_its_in() {
+        let mut bench = Bench::new();
+        bench.index.workers.clear();
+        let home = add_profile(&mut bench, 1, "Home");
+        let work = add_profile(&mut bench, 2, "Work");
+        let of_work = bench.index.state.profiles.get_mut(&work).unwrap();
+        of_work.group = Some("Work".into());
+        assert_eq!(usual_chats(&bench.index, Some(home)), None);
+        let (own, of_work) = (bench.chats_in(None), bench.chats_in(Some("Work")));
+        let info = WorkerInfo {
+            online: true,
+            projects: [own, of_work].into(),
+            profiles: [work].into(),
+            ..WorkerInfo::default()
+        };
+        let laptop = add_computer(&mut bench, "laptop", info);
+
+        let usual = |picked| usual_chats(&bench.index, picked);
+        assert_eq!(usual(Some(home)), Some(own));
+        assert_eq!(usual(Some(work)), Some(of_work));
+        assert_eq!(usual(None), Some(of_work), "only Work is signed in");
+
+        let (offered, hidden) = candidates(&bench.index, own, None, NOW);
+        let offered: BTreeSet<_> = offered.iter().map(|it| it.profile).collect();
+        assert_eq!((offered, hidden), ([home, work].into(), 0));
+
+        let start = Start::usual(&bench.index, of_work, None);
+        assert_eq!(start.profile, Some(work));
+        assert_eq!(start.on, Some(Where::Computer { id: laptop }));
+        let shown = projects(&bench.index);
+        assert_eq!(shown.len(), 1, "chats aren't listed as projects");
     }
 
     #[test]

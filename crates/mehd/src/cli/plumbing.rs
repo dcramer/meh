@@ -147,7 +147,9 @@ fn answer(thread: &Thread, id: &Value, method: &str, params: Value) -> Value {
         "initialize" => Ok(json!({
             "protocolVersion": params["protocolVersion"],
             "capabilities": {"tools": {}},
-            "instructions": INSTRUCTIONS,
+            "instructions": thread
+                .ask("instructions", Value::Null)
+                .unwrap_or_else(|_| INSTRUCTIONS.into()),
             "serverInfo": {"name": "meh", "version": meh_link::release::VERSION},
         })),
         "ping" => Ok(json!({})),

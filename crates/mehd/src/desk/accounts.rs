@@ -348,13 +348,14 @@ impl Desk {
             }
         }
         let here = |id: &&ProjectId| held.checkouts.get(id).is_some_and(|path| path.is_dir());
-        let projects: BTreeSet<_> = held.state.projects.keys().filter(here).copied().collect();
+        let mut projects: BTreeSet<_> = held.state.projects.keys().filter(here).copied().collect();
         let unknown = projects
             .iter()
             .filter(|id| held.state.projects[id].remote.is_none());
         let remotes = unknown
             .filter_map(|id| Some((*id, worktree::remote(&held.checkouts[id])?)))
             .collect();
+        projects.extend(held.state.chats());
         let mut info = WorkerInfo {
             projects,
             remotes,

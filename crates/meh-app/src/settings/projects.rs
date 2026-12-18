@@ -21,8 +21,9 @@ impl Shell {
     ) -> Vec<AnyElement> {
         let add = ui::button("add-project-here", "Add project", Weight::Main, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.add_project(window, cx)));
-        let projects = self.hub.read(cx).index.state.projects.clone();
-        let mut projects: Vec<_> = projects.into_iter().collect();
+        let state = &self.hub.read(cx).index.state;
+        let projects = state.real_projects();
+        let mut projects: Vec<_> = projects.map(|(id, its)| (*id, its.clone())).collect();
         projects.sort_by_key(|(_, project)| project.name.to_lowercase());
         let search = self.search_page(Page::Projects, projects.len(), window, cx);
         projects.retain(|(_, project)| {

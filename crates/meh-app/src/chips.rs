@@ -143,7 +143,12 @@ impl Shell {
                 let ask = Chip::new("project", Lead::Icon("folder"), "Choose a project".into());
                 return vec![ask.opens(Kind::Projects)];
             }
-            At::New(Some(project)) => Some(meh_client::project_name(&hub.index, project)),
+            At::New(Some(project)) if hub.index.state.is_for_chats(project) => {
+                Some(("message-circle", "No project".to_owned()))
+            }
+            At::New(Some(project)) => {
+                Some(("folder", meh_client::project_name(&hub.index, project)))
+            }
             _ => None,
         };
 
@@ -157,6 +162,7 @@ impl Shell {
                     "Sign in to an agent".into()
                 }
             });
+            let project = project.map(|(_, name)| name);
             let words = [project.clone(), Some(words)];
             let words = words.into_iter().flatten().collect::<Vec<_>>().join(", ");
             let mut chip = Chip::new("choices", lead, words).opens(Kind::Choices);
@@ -175,8 +181,8 @@ impl Shell {
         }
 
         let mut chips = vec![];
-        if let Some(name) = project {
-            chips.push(Chip::new("project", Lead::Icon("folder"), name).opens(Kind::Projects));
+        if let Some((icon, name)) = project {
+            chips.push(Chip::new("project", Lead::Icon(icon), name).opens(Kind::Projects));
         }
         let place = match (self.at, &self.composer.start.on) {
             (At::New(_), Some(on)) => Some(compose::where_name(&hub.index, on)),

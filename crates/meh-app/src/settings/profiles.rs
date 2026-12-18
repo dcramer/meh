@@ -222,10 +222,10 @@ impl Shell {
 
     pub fn new_thread_with(&mut self, id: ProfileId, window: &mut Window, cx: &mut Context<Self>) {
         let state = &self.hub.read(cx).index.state;
-        let suits = |project: &ProjectId| place::allows(state, *project, id);
+        let suits = |project: &ProjectId| place::suits(state, *project, id);
         let suiting: Vec<_> = state.projects.keys().copied().filter(suits).collect();
         let last = self.hub.read(cx).prefs.last_project;
-        let project = compose::likely_project(suiting.iter().copied(), last);
+        let project = compose::likely_project(state, suiting.iter().copied(), last);
         match (suiting.is_empty(), state.profiles.get(&id)) {
             (false, _) => {
                 self.go(At::New(project), window, cx);

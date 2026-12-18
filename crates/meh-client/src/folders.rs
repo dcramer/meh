@@ -23,6 +23,15 @@ pub struct FoldersToo {
     pub text: String,
 }
 
+fn is_chat(index: &Index, thread: ThreadId) -> bool {
+    let listed = index.threads.get(&thread);
+    listed.is_some_and(|listed| index.state.is_for_chats(listed.project))
+}
+
+fn are_chats(index: &Index, unsaved: &[UnsavedFolder]) -> bool {
+    unsaved.iter().any(|it| is_chat(index, it.thread))
+}
+
 pub fn before_archiving(
     index: &Index,
     thread: ThreadId,
@@ -31,6 +40,7 @@ pub fn before_archiving(
     let stops = archiving_stops(index, thread);
     let label = match unsaved {
         [] => None,
+        _ if is_chat(index, thread) => Some("Delete its files too".to_owned()),
         [one] if one.thread == thread => Some("Delete its worktree too".to_owned()),
         [_] => Some("Delete its subthread's worktree too".to_owned()),
         several => {
@@ -52,7 +62,10 @@ pub fn before_archiving(
         text: stops.unwrap_or_default(),
         folders: label.map(|label| FoldersToo {
             label,
-            text: what_goes(unsaved),
+            text: match is_chat(index, thread) {
+                true => "Otherwise they're kept for 30 days.".to_owned(),
+                false => what_goes(unsaved),
+            },
         }),
     })
 }
@@ -76,7 +89,10 @@ pub fn kept(index: &Index, thread: ThreadId) -> Vec<UnsavedFolder> {
         .collect()
 }
 
-pub fn why_kept(kept: &[UnsavedFolder]) -> Option<String> {
+pub fn why_kept(index: &Index, kept: &[UnsavedFolder]) -> Option<String> {
+    if are_chats(index, kept) {
+        return Some("Has files".to_owned());
+    }
     let unpushed: u64 = kept.iter().map(|it| u64::from(it.unpushed)).sum();
     if kept.iter().any(|it| it.uncommitted) {
         return Some("Uncommitted changes".to_owned());
@@ -85,6 +101,20 @@ pub fn why_kept(kept: &[UnsavedFolder]) -> Option<String> {
 }
 
 pub fn ask_about(index: &Index, unsaved: &[UnsavedFolder]) -> Option<Question> {
+    if are_chats(index, unsaved) {
+        let title = match unsaved {
+            [one] => &*index.threads.get(&one.thread)?.summary.title,
+            _ => "",
+        };
+        return Some(Question {
+            title: match title {
+                "" => "Delete the files of these chats?".to_owned(),
+                title => format!("Delete the files of “{title}”?"),
+            },
+            text: "They would be lost.".to_owned(),
+            button: "Delete files",
+        });
+    }
     let (title, button) = match unsaved {
         [] => return None,
         [one] => {
@@ -140,12 +170,36 @@ mod tests {
         };
         let worker = bench.index.workers.get_mut(&bench.worker).unwrap();
         worker.unsaved = vec![folder(open, true, 0), folder(child, false, 2)];
-        let why = |bench: &Bench, thread| why_kept(&kept(&bench.index, thread));
+        let why = |bench: &Bench, thread| why_kept(&bench.index, &kept(&bench.index, thread));
         assert_eq!(why(&bench, top).unwrap(), "2 commits not pushed");
         assert_eq!(why(&bench, open), None, "it isn't archived");
         let worker = bench.index.workers.get_mut(&bench.worker).unwrap();
         worker.unsaved.push(folder(top, true, 1));
         assert_eq!(why(&bench, top).unwrap(), "Uncommitted changes");
+    }
+
+    #[test]
+    fn a_chat_has_files_and_not_a_worktree() {
+        let mut bench = Bench::new();
+        let chats = bench.chats_in(None);
+        let chat = bench.chat(chats, "Compare phones");
+        let files = [UnsavedFolder {
+            thread: chat,
+            uncommitted: true,
+            unpushed: 0,
+        }];
+        assert_eq!(before_archiving(&bench.index, chat, &[]), None);
+        let asks = before_archiving(&bench.index, chat, &files).unwrap();
+        let folders = asks.folders.unwrap();
+        assert_eq!(folders.label, "Delete its files too");
+        assert_eq!(folders.text, "Otherwise they're kept for 30 days.");
+        assert_eq!(why_kept(&bench.index, &files).unwrap(), "Has files");
+        let asks = ask_about(&bench.index, &files).unwrap();
+        assert_eq!(asks.title, "Delete the files of “Compare phones”?");
+        assert_eq!(
+            (&*asks.text, asks.button),
+            ("They would be lost.", "Delete files")
+        );
     }
 
     #[test]

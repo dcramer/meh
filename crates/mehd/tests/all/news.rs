@@ -145,6 +145,7 @@ async fn a_slow_thread_hears_of_every_subthread_however_much_others_say() {
     .unwrap();
     let following = tokio::spawn(desk.follow());
     let start = |id: ThreadId, parent| NewThread {
+        is_chat: false,
         id,
         title: Some("Work".into()),
         setup: Setup::default(),

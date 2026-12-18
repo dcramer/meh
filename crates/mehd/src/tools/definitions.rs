@@ -106,6 +106,18 @@ Whenever you'll edit files or run more than one command, send `update_plan` with
 call. If the person asks for something unrelated to this thread, call `thread_offer` first and \
 nothing else.";
 
+pub const CHAT_INSTRUCTIONS: &str = "You're working in meh, in a chat: a thread that belongs to no \
+project. It has a folder of its own, which starts empty. Nobody is watching live, so carry on by \
+yourself. Put the files you make in that folder, and say which ones matter. Don't commit them or \
+open a pull request: meh keeps them with the chat, and deletes them some time after it's archived. \
+Only when a decision is genuinely the person's to make, ask with `ask_user`. To wait for anything, \
+use `wait`.\n\n\
+The answer to `ask_user` comes as a message. `wait` is for other threads or some time: call it and \
+end your turn, and never poll or sleep.\n\n\
+Whenever you'll edit files or run more than one command, send `update_plan` with your first tool \
+call. In a chat the person can change the subject, so just go along with it: `thread_offer` isn't \
+for chats.";
+
 pub const TOOLS: &[Tool] = &[
     Tool {
         name: "update_plan",

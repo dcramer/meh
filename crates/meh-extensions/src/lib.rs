@@ -113,6 +113,7 @@ pub struct Thread {
     pub id: ThreadId,
     pub title: String,
     pub project: String,
+    pub is_chat: bool,
     pub pull_request: Option<PullRequest>,
     #[serde(skip)]
     pub github: Option<GitHub>,

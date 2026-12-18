@@ -102,6 +102,9 @@ pub enum Op {
         id: ProjectId,
         name: String,
     },
+    ProjectForChats {
+        id: ProjectId,
+    },
     ProjectGone {
         id: ProjectId,
     },
@@ -212,6 +215,7 @@ impl State {
                 self.connectors.contains_key(id)
             }
             Op::Project { id, .. }
+            | Op::ProjectForChats { id }
             | Op::ProjectGone { id }
             | Op::ProjectRemote { id, .. }
             | Op::ProjectGroup { id, .. }
@@ -224,6 +228,26 @@ impl State {
             | Op::ProfileGone { id }
             | Op::ProfileGroup { id, .. } => self.profiles.contains_key(id),
         }
+    }
+
+    pub fn real_projects(&self) -> impl Iterator<Item = (&ProjectId, &Project)> + Clone {
+        self.projects.iter().filter(|(_, it)| !it.is_for_chats)
+    }
+
+    pub fn chats(&self) -> impl Iterator<Item = ProjectId> + '_ {
+        let chats = self.projects.iter().filter(|(_, it)| it.is_for_chats);
+        chats.map(|(id, _)| *id)
+    }
+
+    pub fn is_for_chats(&self, project: ProjectId) -> bool {
+        self.projects
+            .get(&project)
+            .is_some_and(|it| it.is_for_chats)
+    }
+
+    pub fn chats_of(&self, profile: ProfileId) -> Option<ProjectId> {
+        let group = &self.profiles.get(&profile)?.group;
+        self.chats().find(|id| self.projects[id].group == *group)
     }
 
     pub fn project_at(&self, remote: &str) -> Option<ProjectId> {
@@ -403,6 +427,7 @@ impl Op {
             Self::ConnectorGone { id } => format!("connector/{id}/gone"),
             Self::ConnectorGroup { id, .. } => format!("connector/{id}/group"),
             Self::Project { id, .. } => format!("project/{id}"),
+            Self::ProjectForChats { id } => format!("project/{id}/for-chats"),
             Self::ProjectGone { id } => format!("project/{id}/gone"),
             Self::ProjectRemote { id, .. } => format!("project/{id}/remote"),
             Self::ProjectGroup { id, .. } => format!("project/{id}/group"),
@@ -549,6 +574,7 @@ impl Op {
                 format!("added project {name}")
             }
             Self::Project { id, name } => format!("renamed project {} to {name}", project(id)),
+            Self::ProjectForChats { id } => format!("kept {} for chats", project(id)),
             Self::ProjectGone { id } => format!("removed project {}", project(id)),
             Self::ProjectRemote { id, .. } => format!("set where {} is cloned from", project(id)),
             Self::ProjectGroup { id, group } => {
@@ -656,6 +682,8 @@ pub struct Gateway {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Project {
     pub name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_for_chats: bool,
     pub remote: Option<String>,
     #[serde(default)]
     pub group: Option<String>,
@@ -1031,6 +1059,7 @@ fn apply(state: &mut State, op: Op) {
         Op::Project { id, name } => {
             state.projects.entry(id).or_default().name = name;
         }
+        Op::ProjectForChats { id } => with!(projects, id, |it| it.is_for_chats = true),
         Op::ProjectGone { id } => drop(state.projects.remove(&id)),
         Op::ProjectRemote { id, remote } => with!(projects, id, |it| it.remote = remote),
         Op::ProjectGroup { id, group } => with!(projects, id, |it| it.group = group),

@@ -8,6 +8,7 @@ fn thread() -> Thread {
         id: ThreadId::made_at(1),
         title: "Fix the parser".into(),
         project: "calc".into(),
+        is_chat: false,
         pull_request: None,
         github: None,
         notes: Notes::new(),
@@ -222,6 +223,19 @@ async fn changes_lists_files_and_opens_one() {
     let rows = vec![row("a.rs", (3, 1)), row("b.rs", (1, 0))];
     let children = vec![View::Buttons { buttons }, View::rows(rows)];
     assert_eq!(view, View::Column { children });
+
+    let chat = Thread {
+        is_chat: true,
+        ..thread()
+    };
+    let drawn = it.panel(&chat, &Call::Panel { at: Value::Null }, host);
+    let View::Column { children } = drawn.await.unwrap().view else {
+        panic!("a chat lists its files too");
+    };
+    assert!(
+        !children.iter().any(|it| matches!(it, View::Buttons { .. })),
+        "a chat has nowhere to open a pull request"
+    );
 
     let at = json!({"change": "a.rs"});
     let view = it

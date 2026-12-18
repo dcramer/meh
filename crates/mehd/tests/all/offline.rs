@@ -177,6 +177,7 @@ impl Offline {
             _ => "fake-model",
         };
         let new = NewThread {
+            is_chat: false,
             id: ThreadId::made_at(1),
             title: None,
             setup: Default::default(),

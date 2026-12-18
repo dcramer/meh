@@ -58,6 +58,9 @@ impl Panel for PullRequest {
     }
 
     fn tab(&self, context: &Context<'_>, tab: Tab) -> Option<Tab> {
+        if context.desk.worker().is_chat(context.thread) {
+            return None;
+        }
         let pr = context.desk.known_pr(context.thread);
         Some(Tab {
             glance: pr.as_ref().map(glance),
