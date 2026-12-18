@@ -48,17 +48,27 @@ talked.
 
 ## On a phone
 
-Tap the microphone beside **Send**. The first time, it offers to download Nemotron Unified, 485 MB. It's the one that
-writes while you talk, and the only one there. Without Wi-Fi you choose whether it waits for it. The microphone shows how
-far it is, and the download only goes on while meh is open. Close it halfway and it carries on from there the next time.
-**Remove**, in **Settings > Speech to text**, deletes it at once.
+Tap the microphone beside **Send**. The first time, it may offer to download a model, and shows how far it is. Pick which
+one in **Settings > Speech to text**. Both write while you talk:
 
-Once it's there:
+| | |
+| --- | --- |
+| **Apple** | What you start with, because it's quicker. It's part of iOS, which downloads it and keeps it up to date |
+| **Nemotron** | Gets fewer words wrong, above all the ones programmers use. It's the same Nemotron Unified as on a computer, 485 MB |
+
+On a Mac, reading requests to an agent aloud, Apple's model got about 9 words in 100 wrong and Nemotron about 4. Apple's words
+came a third of a second sooner. If your phone or its language doesn't have Apple's model, there's only Nemotron, and no choice.
+
+Nemotron only downloads while meh is open. Close it halfway and it carries on from there the next time. Without Wi-Fi you
+choose whether it waits for it. **Remove** deletes it at once.
+
+Once the model is there:
 
 - **Hold it and talk,** or tap it once to start and again to stop.
 - **The x** throws away what you said.
 - **A call stops it,** and so does leaving the app. What you said isn't lost: meh finishes writing it down once you're back.
-- **It lets go of the memory** a minute after you last talked, or sooner if your phone needs it.
+- **Nemotron lets go of the memory** a minute after you last talked, or sooner if your phone needs it. The next time you talk, it
+  has to be read again first.
 
 ## It can't hear you?
 
@@ -72,7 +82,7 @@ Once it's there:
 
 - **The engine is [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp).** It comes with the app. On a
   computer it's a small program of its own, so if it crashes, the app doesn't. A phone doesn't allow that, so there it
-  runs inside the app.
+  runs inside the app. Apple's model on a phone runs in iOS instead, also without sending your voice anywhere.
 - **The models are open.** Moondream made Parakeet Ultra from NVIDIA's Parakeet v3. Nemotron Unified is short for
   NVIDIA's Nemotron Labs Unified ASR 0.6B. They come from Hugging Face, and meh checks that it got the right file.
 - **Your voice is only in memory.** It's never saved or logged, and neither is the text.
@@ -91,5 +101,5 @@ Once it's there:
 Words only you use: names of projects, branches and functions aren't in any dictionary. We gave the engine a list of
 words to expect, and it fixed 2 of about 10. So there's no list yet.
 
-A phone's keyboard can write down what you say too. Ours is the model you can have on your computer, and it goes over all of
-it once more when you stop.
+A phone's keyboard can write down what you say too. The microphone beside **Send** is quicker to reach, and you can give it the
+model you have on your computer.

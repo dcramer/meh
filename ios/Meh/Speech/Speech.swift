@@ -2,11 +2,17 @@ import AVFAudio
 import MehPhone
 import Network
 import Observation
+import Speech
 import UIKit
 
 @MainActor
 @Observable
 final class Speech {
+    enum Engine: String {
+        case apple
+        case nemotron
+    }
+
     enum Model: Equatable {
         case off
         case waits
@@ -23,7 +29,14 @@ final class Speech {
         var isOver = false
     }
 
-    private(set) var model = Model.off
+    var model: Model { engine == .apple ? apples : ours }
+    var engine: Engine { apple == nil ? .nemotron : picked }
+    var canPick: Bool { apple != nil }
+    private var apple: AppleModel?
+    private var picked =
+        UserDefaults.standard.string(forKey: "listener").flatMap(Engine.init) ?? .apple
+    private var apples = Model.off
+    private var ours = Model.off
     private(set) var size = ""
     private(set) var talk: Talk?
     private(set) var levels = Speech.silence
@@ -33,19 +46,23 @@ final class Speech {
     @ObservationIgnored private weak var gateway: Gateway?
     @ObservationIgnored private var phone: OpaquePointer?
     @ObservationIgnored private var microphone: Microphone?
+    @ObservationIgnored private var appleTalk: AppleTalk?
+    @ObservationIgnored private var getsApple: Task<Void, Never>?
     @ObservationIgnored private var heldSince: ContinuousClock.Instant?
     @ObservationIgnored private var talks = 0
     @ObservationIgnored private let network = NWPathMonitor()
 
     static let silence: [Double] = [0, 0, 0, 0]
     private static let aTap = Duration.milliseconds(300)
+    private static let longest = Duration.seconds(5 * 60)
     private static let lastWord = Duration.milliseconds(200)
 
     func start(phone: OpaquePointer?, gateway: Gateway) {
         guard let phone else { return }
         self.phone = phone
         self.gateway = gateway
-        microphone = Microphone(hearer: Hearer(phone: phone))
+        microphone = Microphone()
+        Task { await findApple() }
         network.pathUpdateHandler = { [weak self] path in
             let costs = path.isExpensive || path.isConstrained
             let isOnline = path.status == .satisfied
@@ -56,15 +73,21 @@ final class Speech {
             }
         }
         network.start(queue: .main)
-        watch(UIApplication.didReceiveMemoryWarningNotification) { speech, _ in speech.does(["does": "tight"]) }
+        watch(UIApplication.didReceiveMemoryWarningNotification) { speech, _ in
+            speech.does(["does": "tight"])
+            Task { await SpeechModels.endRetention() }
+        }
         watch(AVAudioSession.mediaServicesWereResetNotification) { speech, _ in speech.stop() }
         watch(AVAudioSession.interruptionNotification) { speech, type in
             if type == AVAudioSession.InterruptionType.began.rawValue { speech.stop() }
         }
     }
 
-    private func watch(_ name: Notification.Name, then act: @escaping @MainActor (Speech, UInt?) -> Void) {
-        NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+    private func watch(
+        _ name: Notification.Name, then act: @escaping @MainActor (Speech, UInt?) -> Void
+    ) {
+        NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) {
+            [weak self] note in
             let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
             MainActor.assumeIsolated {
                 if let self { act(self, type) }
@@ -72,18 +95,80 @@ final class Speech {
         }
     }
 
-    func download(anyway: Bool = false) { does(["does": "download", "anyway": anyway]) }
+    func pick(_ engine: Engine) {
+        stop()
+        picked = engine
+        UserDefaults.standard.set(engine.rawValue, forKey: "listener")
+        dropHalfADownload()
+        warmUp()
+    }
+
+    private func findApple() async {
+        guard let found = await AppleModel.find() else { return }
+        apples = await found.isHere() ? .here : .off
+        apple = found
+        dropHalfADownload()
+        warmUp()
+    }
+
+    private func dropHalfADownload() {
+        guard engine == .apple else { return }
+        switch ours {
+        case .waits, .getting: does(["does": "remove"])
+        case .off, .here, .failed: break
+        }
+    }
+
+    private func warmUp() {
+        guard engine == .apple, apples == .here, let apple else { return }
+        Task { await apple.warmUp() }
+    }
+
+    private func getApple() {
+        guard let apple, getsApple == nil else { return }
+        apples = .getting(0)
+        getsApple = Task {
+            do {
+                try await apple.get { percent in
+                    Task { @MainActor in
+                        if case .getting = self.apples { self.apples = .getting(percent) }
+                    }
+                }
+                apples = .here
+                warmUp()
+            } catch {
+                apples = Task.isCancelled ? .off : .failed(error.localizedDescription)
+            }
+            getsApple = nil
+        }
+    }
+
+    func download(anyway: Bool = false) {
+        guard engine == .nemotron else { return getApple() }
+        does(["does": "download", "anyway": anyway])
+    }
 
     func remove() {
         giveUp()
+        guard engine == .nemotron else { return getsApple?.cancel() ?? () }
         does(["does": "remove"])
     }
 
-    func front() { does(["does": "front"]) }
+    func front() {
+        does(["does": "front"])
+        warmUp()
+    }
 
     func back() {
         end()
-        microphone?.stop()
+        if let microphone, let appleTalk {
+            Task {
+                await microphone.stopped()
+                appleTalk.end()
+            }
+        } else {
+            microphone?.stop()
+        }
         does(["does": "back"])
     }
 
@@ -116,7 +201,8 @@ final class Speech {
             try? await Task.sleep(for: Self.lastWord)
             guard talk?.number == number else { return }
             await microphone?.stopped()
-            if talk?.number == number { does(["does": "stop"]) }
+            guard talk?.number == number else { return }
+            if let appleTalk { appleTalk.end() } else { does(["does": "stop"]) }
         }
     }
 
@@ -132,12 +218,13 @@ final class Speech {
     func hear(model said: [String: Any]) {
         size = said["size"] as? String ?? ""
         switch said["state"] as? String {
-        case "waits": model = .waits
-        case "getting": model = .getting(said["percent"] as? Int ?? 0)
-        case "here": model = .here
-        case "failed": model = .failed(said["why"] as? String ?? "")
-        default: model = .off
+        case "waits": ours = .waits
+        case "getting": ours = .getting(said["percent"] as? Int ?? 0)
+        case "here": ours = .here
+        case "failed": ours = .failed(said["why"] as? String ?? "")
+        default: ours = .off
         }
+        dropHalfADownload()
     }
 
     func hear(_ said: [String: Any]) {
@@ -156,21 +243,56 @@ final class Speech {
     }
 
     private func listen(in draft: String, isHeld: Bool) {
-        guard talk == nil, let microphone, let gateway else { return }
+        guard talk == nil, let microphone, let gateway, let phone else { return }
         talks += 1
         let number = talks
         heldSince = isHeld ? .now : nil
         levels = Self.silence
-        talk = Talk(number: number, draft: draft, selected: Cursor.selected(in: gateway.drafts[draft, default: ""]))
+        talk = Talk(
+            number: number, draft: draft,
+            selected: Cursor.selected(in: gateway.drafts[draft, default: ""]))
         UIApplication.shared.isIdleTimerDisabled = true
-        does(["does": "start", "talk": number])
-        microphone.start { [weak self] why in
+        let hears: Microphone.Hears
+        if engine == .apple, let apple {
+            let appleTalk = listen(with: apple, number)
+            hears = { appleTalk.pickUp($0) }
+        } else {
+            does(["does": "start", "talk": number])
+            let hearer = Hearer(phone: phone)
+            hears = { hearer.pickUp($0) }
+        }
+        microphone.start(hears: hears) { [weak self] why in
             Task { @MainActor in
                 guard let self, self.talk?.number == number else { return }
                 self.trouble = why
                 self.giveUp()
             }
         }
+    }
+
+    private func listen(with apple: AppleModel, _ number: Int) -> AppleTalk {
+        let tell: @Sendable ([String: any Sendable]) -> Void = { said in
+            Task { @MainActor in self.hear(said.merging(["talk": number]) { $1 }) }
+        }
+        let talk = AppleTalk(apple) { level in tell(["level": level]) }
+        appleTalk = talk
+        Task {
+            do {
+                let text = try await talk.follow { soFar in tell(["so_far": soFar]) }
+                if talk.heardOnlySilence {
+                    tell(["failed": "meh can't hear you. Another app or a call may be using the microphone."])
+                } else {
+                    tell(["text": text])
+                }
+            } catch {
+                tell(["failed": "Couldn't turn speech into text: \(error.localizedDescription)"])
+            }
+        }
+        Task {
+            try? await Task.sleep(for: Self.longest)
+            if self.talk?.number == number { stop() }
+        }
+        return talk
     }
 
     @discardableResult
@@ -186,10 +308,12 @@ final class Speech {
         end()
         microphone?.stop()
         talk = nil
+        appleTalk = nil
     }
 
     private func giveUp() {
         guard talk != nil else { return }
+        appleTalk?.throwAway()
         finish()
         does(["does": "cancel"])
     }
@@ -232,7 +356,8 @@ final class Speech {
 @MainActor
 private enum Cursor {
     static func selected(in text: String) -> Range<Int>? {
-        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(
+            \.windows)
         guard let field = windows.lazy.compactMap({ typed(in: $0) }).first, field.text == text,
             let range = Range(field.selectedRange, in: text)
         else { return nil }

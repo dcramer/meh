@@ -123,14 +123,18 @@ Not decided: the push relay that [phone.mdx](../web/site/src/content/docs/docs/p
 
 ## Speech to text
 
-What it does for people is on [its page](../web/site/src/content/docs/docs/speech.mdx#on-a-phone). The model runs in the app,
-on a thread of `meh-phone`, because iOS doesn't let an app start a program. `meh_phone_speech` takes what to do,
+What it does for people is on [its page](../web/site/src/content/docs/docs/speech.mdx#on-a-phone). There are two engines, and
+`Speech.swift` picks one. Apple's is the default: `Apple.swift` gives `SpeechAnalyzer` the samples, iOS keeps the model, and
+Rust only puts the words in the draft. Where iOS hasn't got it, the app uses Nemotron and shows no choice. **That includes the
+simulator,** so Apple's engine only runs on a phone or in the Mac build.
+
+Nemotron runs in the app, on a thread of `meh-phone`, because iOS doesn't let an app start a program. `meh_phone_speech` takes what to do,
 `meh_phone_hear` takes samples as the microphone gives them, and `meh_phone_write` puts words in a draft. Rust makes 16 kHz of
 whatever rate they come in, so a headset that takes over halfway changes nothing.
 
 - **iOS refuses the GPU to an app in the background,** and the model has to be opened again after an error. So when the app
   leaves the screen, `Gate` shuts: the model goes, the samples stay, and the text is made when the app is back.
-- **An empty `.part` file says the model is wanted.** There's no setting. `Remove` deletes it.
+- **An empty `.part` file says the model is wanted.** `Remove` deletes it, and so does picking Apple's halfway.
 - **The simulator has no Metal for this engine,** so it's built without and runs on the processor. That's fast enough there. The
   Mac build has Metal.
 - **To try it without a microphone,** start a debug build with `-MehHears <recording.wav>`. It hears that each time you talk.
