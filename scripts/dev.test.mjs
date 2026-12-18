@@ -20,14 +20,11 @@ async function cargoSeenBy(asked, { mbx, env } = {}) {
     for (const [name, path] of Object.entries({
       setup: 'scripts/bootstrap.sh',
       send: 'scripts/send.sh',
-      mehd: 'scripts/mehd.sh',
-      installer: 'scripts/install-built.sh',
-      app: 'target/debug/meh-app',
     })) await program(path, `echo "${name}: $(command -v cargo)"`);
-    for (const path of [SHELLS, MBXS, 'shell/node', 'shell/pkg-config']) await program(path);
+    for (const path of [SHELLS, MBXS]) await program(path);
     await program('shell/mbx', mbx ? mbx(join(folder, MBXS)) : 'exit 127');
     const said = execFileSync('sh', [join(folder, 'dev'), ...asked], {
-      env: { PATH: `${join(folder, 'shell')}:/usr/bin:/bin`, MEH_VERSION: '0.1.0-dev.1', ...env },
+      env: { PATH: `${join(folder, 'shell')}:/usr/bin:/bin`, ...env },
       encoding: 'utf8',
     });
     return Object.fromEntries(said.trim().split('\n').map((line) => line.replace(`${folder}/`, '').split(': ')));
@@ -55,13 +52,6 @@ test("without mbx, or before its setup, it's the shell's", async () => {
 
 test("setup sees the shell's own", async () => {
   assert.deepEqual(await cargoSeenBy(['setup'], { mbx: isSetUp }), { setup: SHELLS });
-});
-
-test("a meh it installs or opens gets the shell's PATH, since a service keeps it", async () => {
-  assert.deepEqual(await cargoSeenBy(['install', 'mehd'], { mbx: isSetUp }), { mehd: MBXS, installer: SHELLS });
-  const system = process.platform === 'darwin' ? 'mac' : 'linux';
-  const opened = await cargoSeenBy(['run', system], { mbx: isSetUp });
-  assert.deepEqual(opened, { mehd: MBXS, app: SHELLS });
 });
 
 test("setup asks for a newer sentry when what's here is too old to trace with", async () => {

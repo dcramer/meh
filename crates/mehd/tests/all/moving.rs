@@ -54,6 +54,7 @@ impl Computer {
         command
             .env("MEH_HOME", &self.home)
             .env("HOME", &self.home)
+            .env("SHELL", "/bin/sh")
             .env("MEH_AGENTS", self.home.join("none"))
             .env("MEH_NODE", self.home.join("none/node"));
         if self.gives_up_soon {

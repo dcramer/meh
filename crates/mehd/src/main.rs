@@ -4,7 +4,7 @@ use mehd::{
     daemon::Daemon,
     log::Log,
     moving::{self, moving_out},
-    ports, service,
+    ports, search_path, service,
     update::{self, trial::Trial},
 };
 use std::{process::ExitCode, time::Duration};
@@ -72,6 +72,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if let Some(address) = &run.join {
         cli::join(&home, &mut config, address, run.code.as_ref()).await?;
     }
+    search_path::ask_with(own.clone());
     let start = tokio::spawn(Daemon::start(home.clone()));
     let started = start.await.unwrap_or_else(|_| Err("it crashed".into()));
     ports::close_unused();

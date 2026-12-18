@@ -11,7 +11,7 @@ use crate::{
     moving::{self, moving_out, stepping_in},
     now_ms,
     panics::{self, keep},
-    pc, ports, processes, reporting,
+    pc, ports, processes, reporting, search_path,
     store::Store,
     tools::Tools,
     update::{
@@ -44,6 +44,7 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 const NETWORK: Duration = Duration::from_secs(20);
 const ACCOUNTS: Duration = Duration::from_secs(30 * 60);
 const TRY_AGAIN: Duration = Duration::from_secs(10);
+const ASK_THE_SHELL_AGAIN: Duration = Duration::from_secs(60);
 
 pub struct Daemon {
     pub desk: Desk,
@@ -238,6 +239,10 @@ impl Daemon {
             its.clone().watch_waits()
         });
         let its = desk.clone();
+        keep("looking for programs", move || {
+            look_for_programs(its.clone())
+        });
+        let its = desk.clone();
         keep("tidying up", move || its.clone().tidy());
         let its = desk.clone();
         keep("measuring how busy this device is", move || {
@@ -337,6 +342,23 @@ impl Linking {
             *self.paired.lock().unwrap() = moving::follow(&self.home, &paired, &moved);
             if let Some(old) = &self.old {
                 old.point_to(moved);
+            }
+        }
+    }
+}
+
+async fn look_for_programs(desk: Desk) {
+    search_path::now().await;
+    desk.show_agents();
+    let mut shown = None;
+    loop {
+        tokio::select! {
+            now = search_path::problem_other_than(shown.as_deref()) => {
+                shown = now;
+                desk.set_trouble(doctor::problems().await);
+            }
+            () = tokio::time::sleep(ASK_THE_SHELL_AGAIN), if shown.is_some() => {
+                search_path::now().await;
             }
         }
     }
@@ -516,6 +538,7 @@ fn owner(
                     "gateway": gateway.as_ref().map(|_| listening.lock().unwrap().clone()),
                     "belongs_to": config.belongs_to(),
                     "linked": desk.is_linked(),
+                    "path": search_path::answer(),
                     "agents": desk.info(),
                     "running": desk.worker().all().map_err(|error| error.to_string())?
                         .values().filter(|(_, summary)| summary.is_busy()).count(),

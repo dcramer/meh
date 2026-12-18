@@ -1,4 +1,5 @@
 use super::{Plan, SignIn};
+use crate::search_path;
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -61,6 +62,7 @@ pub async fn prepare(
     if !known(&listed) {
         let own = Command::new(codex)
             .args(["debug", "models", "--bundled"])
+            .envs(search_path::latest())
             .env("CODEX_HOME", home)
             .output();
         let own = own

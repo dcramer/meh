@@ -2,7 +2,7 @@ pub(crate) mod agent_versions;
 mod google;
 mod npm;
 
-use crate::{adapter::agents::Programs, home::Home, update::trial};
+use crate::{adapter::agents::Programs, home::Home, search_path, update::trial};
 use agent_versions::oldest;
 use google::{Downloads, GoogleError};
 use meh_link::{
@@ -704,7 +704,8 @@ async fn unpack_node(node: &Path) -> Result<()> {
 
 async fn unpack(archive: &Path, folder: &Path, above: u8, doing: &str) -> Result<()> {
     let mut tar = Command::new("tar");
-    tar.arg("-xzf")
+    tar.envs(search_path::latest())
+        .arg("-xzf")
         .arg(archive)
         .arg("-C")
         .arg(folder)
@@ -724,7 +725,9 @@ async fn packages(folder: &Path, node: &Path) -> Result<()> {
     }
     let bin = node.parent().unwrap_or(node);
     let npm = bin.join("../lib/node_modules/npm/bin/npm-cli.js");
-    let path = std::env::var("PATH").unwrap_or_default();
+    let path = search_path::latest().map(|(_, path)| path);
+    let path = path.or_else(|| std::env::var("PATH").ok());
+    let path = path.unwrap_or_default();
     let mut command = Command::new(node);
     command
         .arg(npm)

@@ -8,6 +8,7 @@ use crate::{
     now_ms,
     processes::Environment,
     rpc::{self, INVALID, Incoming, Peer, RpcError},
+    search_path,
 };
 use meh_proto::{
     content::{Block, Data},
@@ -177,6 +178,7 @@ pub fn spawn(
     command
         .arg("app-server")
         .args(settings)
+        .envs(search_path::latest())
         .envs(meh.map(|meh| &meh.environment).into_iter().flatten())
         .current_dir(folder)
         .stdin(Stdio::piped())

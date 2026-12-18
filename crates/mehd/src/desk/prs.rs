@@ -2,6 +2,7 @@ use crate::{
     desk::Desk,
     log_error,
     passage::{Passage, Way},
+    search_path,
     words::say,
     worker::WorkerError,
     worktree::{self, Toward, Worktree},
@@ -61,6 +62,7 @@ impl Desk {
     async fn push(&self, tree: &Worktree) -> Result<(), String> {
         let passage = self.passage(&tree.path, Toward::Pushing).await;
         let tree = tree.clone();
+        search_path::now().await;
         meh_telemetry::blocking(move || worktree::push(&tree, passage.as_ref()))
             .await
             .map_err(say)?

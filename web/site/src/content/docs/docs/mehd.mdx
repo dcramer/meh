@@ -31,6 +31,30 @@ If a bug crashes one thread, mehd starts that thread again. What mehd does in th
 such as checking pull requests, also starts again by itself. All of mehd only restarts if a crash leaves its
 data locked. Either way, [the turns that were running carry on](/docs/threads/#when-a-turn-is-cut-off).
 
+## How it finds programs
+
+Agents, setup scripts, connectors and git find the programs you'd find in a new terminal. Each time a thread, an
+agent or a script starts, mehd starts your shell in the background, lets it read its startup files, such as
+`.zshrc` or `.bashrc`, and takes its `PATH`. So something you just installed is there for the next agent. One that's
+already running keeps what it has.
+
+mehd takes only `PATH`. It doesn't hand on or keep anything else your startup files set or print. The shells an agent
+starts itself still read some of them, such as `.zshenv`. What a startup file leaves running in this shell is stopped
+again.
+
+An agent waits for this as long as a terminal takes to open, and 10 seconds at most. If your shell doesn't answer, agents
+get the `PATH` it gave before, or else the one mehd was started with, and `meh doctor` says so. From then on they wait
+a second at most.
+
+There's no terminal to type in, so a startup file that ends in `exec tmux` leaves mehd without an answer.
+`MEH_ASKS_FOR_PATH` is set while mehd asks, so it can leave that out:
+
+```sh
+[ -n "$MEH_ASKS_FOR_PATH" ] || [ -n "$TMUX" ] || exec tmux
+```
+
+If yours ends in `exec zsh`, make zsh your shell with `chsh` instead. mehd then asks that one.
+
 ## What it keeps
 
 ```text

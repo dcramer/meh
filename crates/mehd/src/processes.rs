@@ -23,14 +23,69 @@ pub fn stop(thread: ThreadId) {
 }
 
 pub fn stop_all(threads: &[ThreadId]) {
-    stop_within(GRACE, threads);
+    stop_within(GRACE, || find(of(threads)));
 }
 
-fn stop_within(grace: Duration, threads: &[ThreadId]) {
+pub fn stop_with(variable: &str, grace: Duration) {
+    stop_within(grace, || find(|its| its == variable));
+}
+
+#[cfg(target_os = "linux")]
+pub fn adopt_what_is_orphaned() {
+    let own = rustix::process::getpid();
+    let _ = rustix::process::set_child_subreaper(Some(own));
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn adopt_what_is_orphaned() {}
+
+pub fn stop_what_this_one_started(grace: Duration) {
+    stop_within(grace, || under(std::process::id()));
+}
+
+#[cfg(target_os = "linux")]
+fn under(top: u32) -> Vec<String> {
+    let mut parents = BTreeMap::<u32, Vec<u32>>::new();
+    let processes = std::fs::read_dir("/proc").into_iter().flatten().flatten();
+    for process in processes {
+        let stat = std::fs::read_to_string(process.path().join("stat")).unwrap_or_default();
+        if let Some((pid, parent)) = with_its_parent(&stat) {
+            parents.entry(parent).or_default().push(pid);
+        }
+    }
+    let (mut found, mut next) = (vec![], vec![top]);
+    while let Some(parent) = next.pop() {
+        let children = parents.remove(&parent).unwrap_or_default();
+        found.extend(children.iter().map(u32::to_string));
+        next.extend(children);
+    }
+    found
+}
+
+#[cfg(target_os = "linux")]
+fn with_its_parent(stat: &str) -> Option<(u32, u32)> {
+    let (pid, _) = stat.split_once(" (")?;
+    let (_, after_its_name) = stat.rsplit_once(") ")?;
+    let mut fields = after_its_name.split(' ');
+    let has_ended = fields.next()? == "Z";
+    let parent = fields.next()?.parse().ok()?;
+    (!has_ended).then_some((pid.parse().ok()?, parent))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn under(_: u32) -> Vec<String> {
+    vec![]
+}
+
+fn of(threads: &[ThreadId]) -> impl Fn(&str) -> bool {
+    |variable| marked(variable).is_some_and(|thread| threads.contains(&thread))
+}
+
+fn stop_within(grace: Duration, find: impl Fn() -> Vec<String>) {
     let started = Instant::now();
     let mut asked = BTreeSet::new();
     loop {
-        let found = find(threads);
+        let found = find();
         let waited = started.elapsed();
         if found.is_empty() || waited >= grace + DYING {
             return;
@@ -54,21 +109,15 @@ pub fn memory(thread: ThreadId) -> u64 {
 
 pub fn memory_of_each() -> BTreeMap<ThreadId, u64> {
     let mut each = BTreeMap::new();
-    for Found { pid, thread } in all() {
+    for (pid, thread) in all(marked) {
         *each.entry(thread).or_default() += memory_of(&pid);
     }
     each
 }
 
-struct Found {
-    pid: Pid,
-    thread: ThreadId,
-}
-
-fn find(threads: &[ThreadId]) -> Vec<String> {
-    let all = all().into_iter();
-    let theirs = all.filter(|found| threads.contains(&found.thread));
-    theirs.map(|found| found.pid.to_string()).collect()
+fn find(is_theirs: impl Fn(&str) -> bool) -> Vec<String> {
+    let theirs = all(|variable| is_theirs(variable).then_some(()));
+    theirs.iter().map(|(pid, ())| pid.to_string()).collect()
 }
 
 fn marked(variable: &str) -> Option<ThreadId> {
@@ -101,7 +150,7 @@ fn not_given_back(rollup: &str) -> u64 {
 }
 
 #[cfg(target_os = "linux")]
-fn all() -> Vec<Found> {
+fn all<T>(read: impl Fn(&str) -> Option<T>) -> Vec<(Pid, T)> {
     let own = std::process::id().to_string();
     let Ok(processes) = std::fs::read_dir("/proc") else {
         return vec![];
@@ -112,8 +161,8 @@ fn all() -> Vec<Found> {
         .filter_map(|pid| {
             let environment = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
             let mut variables = environment.split(|&b| b == 0);
-            let thread = variables.find_map(|it| marked(std::str::from_utf8(it).ok()?))?;
-            Some(Found { pid, thread })
+            let found = variables.find_map(|it| read(std::str::from_utf8(it).ok()?))?;
+            Some((pid, found))
         })
         .collect()
 }
@@ -137,7 +186,7 @@ fn memory_of(pid: &Pid) -> u64 {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn all() -> Vec<Found> {
+fn all<T>(read: impl Fn(&str) -> Option<T>) -> Vec<(Pid, T)> {
     let own = std::process::id().to_string();
     let Ok(output) = Command::new("ps")
         .args(["-Eww", "-o", "pid=,rss=,command="])
@@ -151,9 +200,8 @@ fn all() -> Vec<Found> {
             let mut words = line.split_whitespace();
             let number = words.next().filter(|pid| *pid != own)?.to_owned();
             let kilobytes = words.next()?.parse().ok()?;
-            let thread = words.find_map(marked)?;
-            let pid = Pid { number, kilobytes };
-            Some(Found { pid, thread })
+            let found = words.find_map(&read)?;
+            Some((Pid { number, kilobytes }, found))
         })
         .collect()
 }
@@ -194,13 +242,22 @@ mod tests {
         assert_eq!(not_given_back(""), 0);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_process_can_call_itself_anything() {
+        let stat = "42 (a) R 7 (b)) S 17 42 42 0";
+        assert_eq!(with_its_parent(stat), Some((42, 17)));
+        assert_eq!(with_its_parent("42 (gone) Z 17 42 42 0"), None);
+        assert_eq!(with_its_parent(""), None);
+    }
+
     #[test]
     fn asks_what_starts_meanwhile_to_stop_too() {
         let thread = ThreadId::made_at(1);
         let mut command = Command::new("sh");
         command.args(["-c", "trap 'sleep 60 & exit' TERM; sleep 60 & wait"]);
         let mut late = command.envs(environment(thread, None)).spawn().unwrap();
-        while find(&[thread]).len() < 2 {
+        while find(of(&[thread])).len() < 2 {
             sleep(Duration::from_millis(10));
         }
         let reaper = std::thread::spawn(move || late.wait());
@@ -208,7 +265,7 @@ mod tests {
         stop(thread);
         assert!(started.elapsed() < GRACE, "it had to be killed");
         reaper.join().unwrap().unwrap();
-        assert_eq!(find(&[thread]), Vec::<String>::new());
+        assert_eq!(find(of(&[thread])), Vec::<String>::new());
     }
 
     #[test]
@@ -221,15 +278,15 @@ mod tests {
         let grace = Duration::from_millis(500);
         let (ours, other) = (ThreadId::made_at(1), ThreadId::made_at(1));
         let (mut stubborn, mut untouched) = (start(ours), start(other));
-        while find(&[ours]).len() < 2 || find(&[other]).len() < 2 {
+        while find(of(&[ours])).len() < 2 || find(of(&[other])).len() < 2 {
             sleep(Duration::from_millis(10));
         }
         let reaper = std::thread::spawn(move || stubborn.wait());
-        stop_within(grace, &[ours]);
+        stop_within(grace, || find(of(&[ours])));
         reaper.join().unwrap().unwrap();
-        assert_eq!(find(&[ours]), Vec::<String>::new());
+        assert_eq!(find(of(&[ours])), Vec::<String>::new());
         assert!(untouched.try_wait().unwrap().is_none());
-        stop_within(grace, &[other]);
+        stop_within(grace, || find(of(&[other])));
         untouched.wait().unwrap();
     }
 }

@@ -108,6 +108,7 @@ impl Place {
         BTreeMap::from([
             ("PATH", format!("{}:{path}", at("bin"))),
             ("HOME", at("home")),
+            ("SHELL", "/bin/sh".to_owned()),
             ("XDG_CONFIG_HOME", at("home/.config")),
             ("MEH_HOME", at("home/.meh")),
             ("MEH_AGENTS", at("agents")),
@@ -750,6 +751,178 @@ async fn only_a_person_at_a_terminal_is_asked() {
     place
         .until("meh thread --json", |said| said.json() == json!([]))
         .await;
+}
+
+fn found_by_the_last_agent(place: &Place, program: &str) -> bool {
+    let heard = std::fs::read_to_string(place.folder.join("home/heard")).unwrap();
+    let mut starts = heard.lines().filter_map(|line| {
+        let asked: Value = serde_json::from_str(line).ok()?;
+        let path = asked["params"]["env"]["PATH"].as_str()?;
+        (asked["method"] == "start").then(|| path.to_owned())
+    });
+    let path = starts.next_back().unwrap();
+    std::env::split_paths(&path).any(|folder| folder.join(program).is_file())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_added_to_path_while_mehd_runs_is_found_by_the_next_agent() {
+    for (shell, file) in [
+        ("/bin/zsh", ".zshrc"),
+        ("/bin/bash", ".bashrc"),
+        ("/usr/bin/fish", ".config/fish/config.fish"),
+    ] {
+        if !std::path::Path::new(shell).exists() {
+            continue;
+        }
+        let mut place = Place::with_a_gateway().await.with_a_project().await;
+        place.stop();
+        let bare = [("SHELL", shell), ("PATH", "/usr/bin:/bin")];
+        let file = place.folder.join("home").join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "").unwrap();
+        place.start_with(&bare);
+        let is_up = |said: &Said| said.out.contains("Listening");
+        place.until("meh status", is_up).await;
+
+        place.done("meh thread start 'Look before' --title Before");
+        until_heard(&place, "Look before", 1).await;
+        assert!(!found_by_the_last_agent(&place, "just-installed"));
+
+        let folder = place.folder.join("new/bin");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("just-installed"), "").unwrap();
+        let line = format!("export TOKEN=hush PATH=\"{}:$PATH\"\n", folder.display());
+        std::fs::write(&file, line).unwrap();
+        place.done("meh thread start 'Look after' --title After");
+        until_heard(&place, "Look after", 1).await;
+        assert!(found_by_the_last_agent(&place, "just-installed"), "{shell}");
+
+        let name = shell.rsplit('/').next().unwrap();
+        let said = place.run("meh doctor").out;
+        let fine = format!("✓ agents get the PATH of a new {name}");
+        assert!(said.contains(&fine), "{said}");
+        for written in ["home/heard", "mehd.log"] {
+            let text = std::fs::read_to_string(place.folder.join(written)).unwrap();
+            assert!(!text.contains("hush"), "{written}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shell_that_cant_answer_is_a_problem_until_it_can() {
+    let mut place = Place::with_a_gateway().await.with_a_project().await;
+    place.stop();
+    let profile = place.folder.join("home/.profile");
+    std::fs::write(&profile, "exit\n").unwrap();
+    place.start_with(&[("PATH", "/usr/bin:/bin")]);
+    let why = "sh ended before it said its PATH. Agents may miss programs";
+    let shows = |said: &Said| said.out.contains(why);
+    let said = place.until("meh device --json", shows).await;
+    assert_eq!(said.json()[0]["problems"], json!([why]));
+    let said = place.run("meh doctor").out;
+    let only = format!("✗ {why}. They only get /usr/bin:/bin\n");
+    assert!(said.contains(&only), "{said}");
+
+    std::fs::write(&profile, "").unwrap();
+    place.done("meh thread start 'Look again' --title Again");
+    let is_fine = |said: &Said| said.json()[0]["problems"] == json!([]);
+    place.until("meh device --json", is_fine).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn git_finds_what_a_new_worktree_needs() {
+    let mut place = Place::with_a_gateway().await.with_a_project().await;
+    place.stop();
+    let home = place.folder.join("home");
+    let settings = "[filter \"big\"]\n\tclean = cat\n\tsmudge = my-lfs\n\trequired = true\n";
+    std::fs::write(home.join(".gitconfig"), settings).unwrap();
+    let commit = "echo '*.big filter=big' > .gitattributes && echo big > a.big && git add . && \
+                  git -c user.name=T -c user.email=t@example.com commit -q -m two";
+    let committed = Command::new("sh")
+        .args(["-c", commit])
+        .current_dir(home.join("api"))
+        .env("HOME", &home)
+        .status();
+    assert!(committed.unwrap().success());
+    place.start_with(&[("PATH", "/usr/bin:/bin")]);
+    let is_up = |said: &Said| said.out.contains("Listening");
+    place.until("meh status", is_up).await;
+
+    let folder = place.folder.join("new/bin");
+    std::fs::create_dir_all(&folder).unwrap();
+    let program = folder.join("my-lfs");
+    std::fs::write(&program, "#!/bin/sh\ncat\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let line = format!("PATH=\"{}:$PATH\"\n", folder.display());
+    std::fs::write(home.join(".profile"), line).unwrap();
+    place.done("meh thread start 'Look at it' --title Look");
+    let made = home.join(".meh/worktrees/api/look/a.big");
+    assert_eq!(std::fs::read_to_string(made).unwrap(), "big\n");
+}
+
+#[cfg(target_os = "linux")]
+fn is_gone_soon(pid: &str) -> bool {
+    let process = std::path::Path::new("/proc").join(pid.trim());
+    (0..50).any(|_| {
+        std::thread::sleep(Duration::from_millis(20));
+        !process.exists()
+    })
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_that_hides_from_others_is_stopped_with_its_shell() {
+    let place = Place::new();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let has_an_agent = std::env::split_paths(&path).any(|it| it.join("ssh-agent").is_file());
+    let hides = if has_an_agent {
+        "eval \"$(ssh-agent -s)\"\necho $SSH_AGENT_PID > ~/left\n"
+    } else {
+        "setsid -f env -i sh -c 'echo $$ > left; exec sleep 600'\nsleep 1\n"
+    };
+    std::fs::write(place.folder.join("home/.profile"), hides).unwrap();
+    assert_eq!(place.done("mehd path").json()["problem"], Value::Null);
+    let left = std::fs::read_to_string(place.folder.join("home/left")).unwrap();
+    assert!(is_gone_soon(&left));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_shell_is_stopped_although_nobody_waits_for_its_answer_anymore() {
+    let place = Place::new();
+    let hangs = "echo $$ > ~/left\nsleep 600\n";
+    std::fs::write(place.folder.join("home/.profile"), hangs).unwrap();
+    let mut asking = place.command("mehd path", &[]);
+    let mut asking = asking.stdout(Stdio::piped()).spawn().unwrap();
+    drop(asking.stdout.take());
+    asking.wait().unwrap();
+    let left = std::fs::read_to_string(place.folder.join("home/left")).unwrap();
+    assert!(is_gone_soon(&left));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_service_from_before_forgets_the_path_its_file_has() {
+    let place = Place::new();
+    let systemctl = place.folder.join("bin/systemctl");
+    let says = "#!/bin/sh\necho 'PATH=/from-systemd:/usr/bin:/bin'\n";
+    std::fs::write(systemctl, says).unwrap();
+    let old = format!("{}/bin:/stale:/usr/bin:/bin", place.folder.display());
+    let path = || {
+        let said = place.run_with("mehd path", &[("PATH", &old)]);
+        said.json()["path"].as_str().unwrap().to_owned()
+    };
+    assert!(
+        path().contains("/stale"),
+        "one started by hand keeps its own"
+    );
+    let file = place.folder.join("home/.config/systemd/user/mehd.service");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let unit = format!("[Service]\nEnvironment=\"PATH={old}\"\nRestart=always\n");
+    std::fs::write(file, unit).unwrap();
+    let now = path();
+    assert!(!now.contains("/stale"), "{now}");
+    assert!(now.contains("/from-systemd"), "{now}");
 }
 
 fn times_heard(place: &Place, text: &str) -> usize {

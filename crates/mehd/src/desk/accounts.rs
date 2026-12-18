@@ -2,7 +2,7 @@ use super::{Answer, Desk, Held};
 use crate::{
     adapter::{Cloud, SignIn},
     home::home_folder,
-    install, log_error, now_ms,
+    install, log_error, now_ms, search_path,
     secrets::{chatgpt_name, cloud_name, is_chatgpt, key_name, key_of},
     terminal::Start,
     words::say,
@@ -505,7 +505,8 @@ impl Desk {
         held.signing_in
             .push((id.to_owned(), harness, folder.clone()));
         drop(held);
-        let (command, environment) = self.0.launcher.sign_in(harness, folder.as_deref())?;
+        let (command, mut environment) = self.0.launcher.sign_in(harness, folder.as_deref())?;
+        environment.extend(search_path::latest());
         let at = home_folder();
         let start = Start {
             command: &command,

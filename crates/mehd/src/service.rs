@@ -80,7 +80,7 @@ fn unit(program: &Path, home: &Home) -> String {
     };
     format!(
         "[Unit]\nDescription=meh\nAfter=network-online.target\n\n[Service]\n\
-         ExecStart=\"{}\"\nEnvironment=\"MEH_HOME={}\"\nEnvironment=\"PATH={}\"\n\
+         ExecStart=\"{}\"\nEnvironment=\"MEH_HOME={}\"\n\
          StandardError=append:{}\nRestart=always\nRestartSec=2\n\
          # Agents get mehd's own chance to stop them properly first.\n\
          KillMode=mixed\nTimeoutStopSec=20\n\
@@ -88,18 +88,18 @@ fn unit(program: &Path, home: &Home) -> String {
          OOMPolicy=continue\n\n[Install]\nWantedBy=default.target\n",
         quote(program),
         quote(&home.0),
-        std::env::var("PATH").unwrap_or_default().replace('%', "%%"),
         log::file(home).display().to_string().replace('%', "%%"),
     )
 }
 
+fn in_xml(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 fn plist(program: &Path, home: &Home) -> String {
-    let escape = |text: String| {
-        text.replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-    };
-    let path = |path: &Path| escape(path.display().to_string());
+    let path = |path: &Path| in_xml(&path.display().to_string());
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
@@ -108,16 +108,48 @@ fn plist(program: &Path, home: &Home) -> String {
          <key>Label</key><string>{LABEL}</string>\n\
          <key>ProgramArguments</key><array><string>{}</string></array>\n\
          <key>EnvironmentVariables</key><dict>\n\
-         <key>MEH_HOME</key><string>{}</string>\n\
-         <key>PATH</key><string>{}</string>\n</dict>\n\
+         <key>MEH_HOME</key><string>{}</string>\n</dict>\n\
          <key>StandardErrorPath</key><string>{}</string>\n\
          <key>RunAtLoad</key><true/>\n<key>KeepAlive</key><true/>\n\
          <key>ExitTimeOut</key><integer>20</integer>\n</dict></plist>\n",
         path(program),
         path(&home.0),
-        escape(std::env::var("PATH").unwrap_or_default()),
         path(&log::file(home)),
     )
+}
+
+pub fn was_given_by_an_older_setup(path: &str) -> bool {
+    let (manager, line) = if cfg!(target_os = "macos") {
+        let path = in_xml(path);
+        let line = format!("<key>PATH</key><string>{path}</string>");
+        (Manager::Launchd, line)
+    } else {
+        let path = path.replace('%', "%%");
+        (Manager::Systemd, format!("Environment=\"PATH={path}\"\n"))
+    };
+    let text = file(manager).and_then(|file| fs::read_to_string(file).ok());
+    text.is_some_and(|text| text.contains(&line))
+}
+
+pub fn path_without_a_shell() -> String {
+    if cfg!(target_os = "macos") {
+        return "/usr/bin:/bin:/usr/sbin:/sbin".to_owned();
+    }
+    let asked = Command::new("systemctl")
+        .args(["--user", "show-environment"])
+        .stdin(Stdio::null())
+        .output();
+    let said = asked.map(|asked| String::from_utf8_lossy(&asked.stdout).into_owned());
+    path_in(&said.unwrap_or_default())
+        .unwrap_or_else(|| "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".into())
+}
+
+fn path_in(environment: &str) -> Option<String> {
+    let mut lines = environment.lines();
+    let path = lines.find_map(|line| line.strip_prefix("PATH="))?;
+    let quoted = path.strip_prefix('$').unwrap_or(path);
+    let path = shlex::split(quoted)?.into_iter().next();
+    path.filter(|path| !path.is_empty())
 }
 
 pub fn program() -> io::Result<PathBuf> {
@@ -298,5 +330,15 @@ mod tests {
             plist.contains("<string>/opt/a&amp;b/mehd</string>"),
             "{plist}"
         );
+        assert!(!unit.contains("PATH=") && !plist.contains("PATH"));
+    }
+
+    #[test]
+    fn the_systems_path_is_read_from_what_systemd_says() {
+        let said = "HOME=/home/sam\nMANPATH=/no\nPATH=/usr/bin:/snap/bin\nSHELL=/bin/zsh\n";
+        assert_eq!(path_in(said).as_deref(), Some("/usr/bin:/snap/bin"));
+        let quoted = "PATH=$'/opt/a b:/usr/bin'\n";
+        assert_eq!(path_in(quoted).as_deref(), Some("/opt/a b:/usr/bin"));
+        assert_eq!(path_in("HOME=/home/sam\n"), None);
     }
 }

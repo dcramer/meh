@@ -1,3 +1,4 @@
+use crate::search_path;
 use meh_link::release::Version;
 use meh_proto::profile::Harness;
 use std::{
@@ -41,6 +42,7 @@ async fn ask_once_written(program: &Path) -> std::io::Result<Output> {
         let mut asked = Command::new(program);
         asked
             .arg("--version")
+            .envs(search_path::latest())
             .stdin(Stdio::null())
             .kill_on_drop(true);
         match asked.output().await {

@@ -3,6 +3,7 @@ use crate::{
     desk::Desk,
     processes::{self, Environment},
     rpc::{self, Incoming, Peer},
+    search_path,
 };
 use meh_link::{api::ConnectorUse, shared::McpServer};
 use meh_proto::{
@@ -486,7 +487,9 @@ impl Server {
         let starting = async {
             let link = match &setup.serving.server {
                 McpServer::Command { command, args, .. } => {
+                    let path = search_path::now().await;
                     let mut environment = processes::environment(thread, setup.port);
+                    environment.extend(path);
                     environment.extend(setup.secrets.clone());
                     run(&setup.serving.name, command, args, setup, &environment)?
                 }

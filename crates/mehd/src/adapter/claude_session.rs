@@ -5,7 +5,7 @@ use super::{
     title,
 };
 use crate::rpc::{self, Incoming, NOT_FOUND, Peer, RpcError};
-use crate::{install::Program, now_ms};
+use crate::{install::Program, now_ms, search_path};
 use meh_proto::{
     content::{Block, Data},
     event::ModelChoice,
@@ -65,6 +65,7 @@ impl Sidecar {
     pub fn launch(node: &Path, script: &Path, host: Arc<dyn Host>) -> std::io::Result<Self> {
         let mut process = Command::new(node)
             .arg(script)
+            .envs(search_path::latest())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -109,7 +110,8 @@ impl Sidecar {
         sign_in: &SignIn,
     ) -> Result<(Option<Account>, Vec<Model>), RpcError> {
         let params = json!({"claude_code": claude.path, "config_dir": sign_in.home,
-            "as_it_is": sign_in.as_it_is, "api_key": sign_in.api_key});
+            "as_it_is": sign_in.as_it_is, "api_key": sign_in.api_key,
+            "env": search_path::latest().into_iter().collect::<BTreeMap<_, _>>()});
         let reply = self.peer.request("inspect", params).await?;
         let models = reply["models"]
             .as_array()

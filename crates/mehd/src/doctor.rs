@@ -3,7 +3,9 @@ use crate::{
     config::{Config, Role},
     door,
     home::Home,
-    install, log, service,
+    install, log,
+    search_path::{self, Answer},
+    service,
 };
 use meh_link::api::WorkerInfo;
 use meh_proto::profile::Harness;
@@ -13,10 +15,11 @@ use tokio::process::Command;
 
 pub type Check = (bool, String);
 
-async fn version(program: &Path) -> Option<String> {
+async fn version(program: &Path, path: Option<&str>) -> Option<String> {
     let mut command = Command::new(program);
     command
         .arg("--version")
+        .envs(path.map(|path| ("PATH", path)))
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true);
@@ -40,9 +43,9 @@ fn git_is_recent(version: &str) -> bool {
     (parts.next(), parts.next()) >= (Some(2), Some(20))
 }
 
-async fn tools(programs: &Programs, info: Option<WorkerInfo>) -> Vec<Check> {
+async fn tools(programs: &Programs, info: Option<WorkerInfo>, path: Option<&str>) -> Vec<Check> {
     let mut checks = vec![];
-    match version(Path::new("git")).await {
+    match version(Path::new("git"), path).await {
         Some(git) if git_is_recent(&git) => checks.push((true, git)),
         Some(git) => checks.push((
             false,
@@ -60,7 +63,7 @@ async fn tools(programs: &Programs, info: Option<WorkerInfo>) -> Vec<Check> {
         let (name, program) = (of.name(), installer.ready(of));
         let is_coming = info.installing.iter().flatten().any(|its| its == name);
         let check = match program {
-            Some(program) => match version(&program.path).await {
+            Some(program) => match version(&program.path, path).await {
                 Some(version) => (true, format!("{name}: {version}")),
                 None => (false, format!("{name} is installed, but it doesn't start")),
             },
@@ -81,12 +84,39 @@ async fn tools(programs: &Programs, info: Option<WorkerInfo>) -> Vec<Check> {
 }
 
 pub async fn problems() -> Vec<String> {
+    let path = match search_path::latest() {
+        None => search_path::now().await,
+        known => known,
+    };
+    let path = path.map(|(_, path)| path);
+    let git = version(Path::new("git"), path.as_deref()).await;
     let mut problems = vec![];
-    let git = version(Path::new("git")).await;
     if git.is_none_or(|git| !git_is_recent(&git)) {
         problems.push("git 2.20 or newer isn't installed. Threads can't start without it".into());
     }
+    problems.extend(search_path::answer().and_then(|answer| answer.problem));
     problems
+}
+
+fn about(path: &Answer) -> Check {
+    let Answer { shell, path, .. } = match (&path.problem, path.is_from_before) {
+        (Some(problem), true) => {
+            return (
+                false,
+                format!("{problem}. They get the PATH it said before"),
+            );
+        }
+        (Some(problem), false) => {
+            return (false, format!("{problem}. They only get {}", path.path));
+        }
+        (None, _) => path,
+    };
+    let text = if shell.is_empty() {
+        format!("this user has no shell, so agents get {path}")
+    } else {
+        format!("agents get the PATH of a new {shell}")
+    };
+    (true, text)
 }
 
 pub async fn check(home: &Home) -> Vec<Check> {
@@ -116,10 +146,13 @@ pub async fn check(home: &Home) -> Vec<Check> {
     let socket = home.0.join("run/mehd.sock");
     let status =
         meh_telemetry::blocking(move || door::ask(&socket, None, "status", Value::Null)).await;
-    let mut info = None;
+    let (mut info, mut path) = (None, None);
     match status {
         Ok(Ok(status)) => {
             info = serde_json::from_value(status["agents"].clone()).ok();
+            path = serde_json::from_value::<Option<Answer>>(status["path"].clone())
+                .ok()
+                .flatten();
             checks.push((
                 true,
                 format!(
@@ -170,7 +203,9 @@ pub async fn check(home: &Home) -> Vec<Check> {
         )
     });
     if config.belongs_to().is_some() {
-        checks.extend(tools(&install::programs(home), info).await);
+        checks.extend(path.iter().map(about));
+        let path = path.as_ref().map(|answer| answer.path.as_str());
+        checks.extend(tools(&install::programs(home), info, path).await);
     }
     checks
 }

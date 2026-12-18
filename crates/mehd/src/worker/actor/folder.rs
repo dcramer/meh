@@ -3,7 +3,7 @@ use super::{
     Actor,
 };
 use crate::{
-    now_ms, processes,
+    now_ms, processes, search_path,
     worktree::{self, Unsaved},
 };
 use meh_proto::{
@@ -199,6 +199,7 @@ impl Actor {
     pub(super) async fn unpack(&mut self) -> Result<()> {
         if self.local.removed {
             let (repo, tree) = (self.local.repo.clone(), self.local.worktree.clone());
+            search_path::now().await;
             meh_telemetry::blocking(move || worktree::restore(&repo, &tree)).await??;
             (self.local.removed, self.local.forgotten) = (false, false);
             self.local.setup = self.local.made_with.clone();
@@ -294,6 +295,7 @@ async fn run_script(
     command
         .args(["-c", &format!("exec 2>&1\n{script}")])
         .current_dir(folder)
+        .envs(search_path::now().await)
         .envs(processes::environment(thread, port))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())

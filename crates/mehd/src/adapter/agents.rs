@@ -14,6 +14,7 @@ use crate::{
     install::{self, Installer, Program},
     processes::Environment,
     rpc::{Incoming, Peer, RpcError},
+    search_path,
     tools::definitions::INSTRUCTIONS,
 };
 use meh_link::release::Version;
@@ -239,8 +240,10 @@ impl Agents {
 
     async fn start(&self, launch: Launch) -> Result<Running, NotStarted> {
         let (harness, sign_in) = self.profile(launch.profile)?;
-        let program = self.programs.need(harness).await?;
-        let environment = self.door.environment(launch.thread, launch.port);
+        let (program, path) = tokio::join!(self.programs.need(harness), search_path::now());
+        let program = program?;
+        let mut environment = self.door.environment(launch.thread, launch.port);
+        environment.extend(path);
         let (agent, outputs): Running = match harness {
             Harness::ClaudeCode => {
                 let sidecar = self.sidecar().await?;

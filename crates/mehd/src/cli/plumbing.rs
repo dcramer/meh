@@ -1,6 +1,7 @@
 use crate::{
     door,
     problem::{Problem, Result},
+    search_path::shell,
     tools::definitions::INSTRUCTIONS,
 };
 use serde_json::{Value, json};
@@ -33,6 +34,8 @@ pub enum Plumbing {
     Mcp(Option<String>),
     Hook,
     Token { socket: PathBuf, name: String },
+    AskForPath,
+    SayPath { word: String },
 }
 
 pub fn read(args: &[OsString]) -> Option<Plumbing> {
@@ -44,6 +47,8 @@ pub fn read(args: &[OsString]) -> Option<Plumbing> {
             socket: args[2].clone().into(),
             name: text(3)?,
         },
+        ("path", 2) => Plumbing::AskForPath,
+        ("path", 3) => Plumbing::SayPath { word: text(2)? },
         _ => return None,
     })
 }
@@ -53,6 +58,8 @@ pub fn run(command: Plumbing) -> Result<()> {
         Plumbing::Mcp(server) => mcp(server),
         Plumbing::Hook => hook(),
         Plumbing::Token { socket, name } => token(&socket, &name),
+        Plumbing::AskForPath => Ok(shell::answer()?),
+        Plumbing::SayPath { word } => Ok(shell::say(&word)?),
     }
 }
 

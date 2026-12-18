@@ -39,7 +39,6 @@ fail() { echo "$*" >&2; exit 1; }
 
 command=${1:-}
 [ $# = 0 ] || shift
-shell_path=$PATH
 if [ "$command" != setup ]; then
   mbx_cargo=$(env -u MISE_SHELL -u MISE_CONFIG_FILE mbx setup --status 2> /dev/null | sed -n 's/^mbx setup is installed and current: //p')
   [ -z "$mbx_cargo" ] || export PATH="$(dirname "$mbx_cargo"):$PATH"
@@ -166,10 +165,10 @@ if [ "$command" = install ] || [ "$command" = package ]; then
       mac) package=meh-mac-$chip.dmg ;;
     esac
     scripts/package.sh $windows "target/packages/$name" target/packages
-    [ "$command" = package ] || PATH=$shell_path scripts/install-built.sh "target/packages/$package"
+    [ "$command" = package ] || scripts/install-built.sh "target/packages/$package"
   fi
   [ "$command" = install ] || exit 0
-  PATH=$shell_path scripts/install-built.sh "target/packages/$name"
+  scripts/install-built.sh "target/packages/$name"
   exit
 fi
 
@@ -192,4 +191,4 @@ if [ "$command" = build ]; then
   echo "built $program"
   exit
 fi
-exec env PATH="$shell_path" "$program" "$@"
+exec "$program" "$@"

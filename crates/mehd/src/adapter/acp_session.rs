@@ -9,6 +9,7 @@ use crate::{
     now_ms,
     processes::Environment,
     rpc::{self, INTERNAL, Incoming, NOT_FOUND, Peer, RpcError},
+    search_path,
 };
 use meh_proto::{
     content::{Block, Data},
@@ -87,6 +88,7 @@ pub fn spawn(
     command
         .arg("acp")
         .env_remove("GEMINI_API_KEY")
+        .envs(search_path::latest())
         .current_dir(folder)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

@@ -1,0 +1,178 @@
+pub mod shell;
+
+use serde::{Deserialize, Serialize};
+use shell::LIMIT;
+use std::{
+    path::PathBuf,
+    process::Stdio,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    process::Command,
+    sync::watch,
+    time::timeout,
+};
+use tracing::Instrument;
+
+const VARIABLE: &str = "PATH";
+const FOR_THE_ANSWER_TO_ARRIVE: Duration = Duration::from_secs(2);
+const IF_IT_FAILED_LAST_TIME: Duration = Duration::from_secs(1);
+
+type Variable = (String, String);
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Answer {
+    pub shell: String,
+    pub path: String,
+    pub problem: Option<String>,
+    #[serde(default)]
+    pub is_from_before: bool,
+}
+
+#[derive(Default)]
+struct Known {
+    answer: Option<Answer>,
+    answers: u64,
+    is_asking: bool,
+}
+
+impl Known {
+    fn hear(&mut self, mut answer: Answer) {
+        if answer.problem.is_some()
+            && let Some(before) = self.answer.take()
+            && (before.problem.is_none() || before.is_from_before)
+        {
+            answer.path = before.path;
+            answer.is_from_before = true;
+        }
+        self.answer = Some(answer);
+        self.answers += 1;
+        self.is_asking = false;
+    }
+
+    fn problem(&self) -> Option<&str> {
+        self.answer.as_ref()?.problem.as_deref()
+    }
+}
+
+#[derive(Clone)]
+struct SearchPath {
+    program: PathBuf,
+    known: Arc<watch::Sender<Known>>,
+}
+
+static OF_THIS_DEVICE: OnceLock<SearchPath> = OnceLock::new();
+
+pub fn ask_with(program: PathBuf) {
+    let path = SearchPath::new(program);
+    path.ask();
+    let _ = OF_THIS_DEVICE.set(path);
+}
+
+pub async fn now() -> Option<Variable> {
+    OF_THIS_DEVICE.get()?.now().await
+}
+
+pub fn latest() -> Option<Variable> {
+    OF_THIS_DEVICE.get()?.latest()
+}
+
+pub fn answer() -> Option<Answer> {
+    OF_THIS_DEVICE.get()?.known.borrow().answer.clone()
+}
+
+pub async fn problem_other_than(shown: Option<&str>) -> Option<String> {
+    let Some(path) = OF_THIS_DEVICE.get() else {
+        return std::future::pending().await;
+    };
+    let mut known = path.known.subscribe();
+    let changed = known.wait_for(|known| known.problem() != shown).await;
+    changed.ok()?.problem().map(str::to_owned)
+}
+
+impl SearchPath {
+    fn new(program: PathBuf) -> Self {
+        Self {
+            program,
+            known: Arc::default(),
+        }
+    }
+
+    fn latest(&self) -> Option<Variable> {
+        let known = self.known.borrow();
+        Some((VARIABLE.to_owned(), known.answer.as_ref()?.path.clone()))
+    }
+
+    async fn now(&self) -> Option<Variable> {
+        let wanted = self.ask();
+        let mut known = self.known.subscribe();
+        let patience = if known.borrow().problem().is_some() {
+            IF_IT_FAILED_LAST_TIME
+        } else {
+            LIMIT + FOR_THE_ANSWER_TO_ARRIVE
+        };
+        let _ = timeout(patience, known.wait_for(|known| known.answers >= wanted)).await;
+        self.latest()
+    }
+
+    fn ask(&self) -> u64 {
+        let (mut wanted, mut is_first) = (0, false);
+        self.known.send_modify(|known| {
+            wanted = known.answers + 1;
+            is_first = !std::mem::replace(&mut known.is_asking, true);
+        });
+        if is_first {
+            let span = meh_telemetry::process("mehd", "path");
+            let its = self.clone();
+            let asking = async move {
+                let answer = its.ask_the_shell().await;
+                its.hear(answer);
+            };
+            tokio::spawn(asking.instrument(span));
+        }
+        wanted
+    }
+
+    fn hear(&self, answer: Answer) {
+        let before = self.known.borrow().problem().map(str::to_owned);
+        match &answer.problem {
+            Some(problem) if before.as_ref() != Some(problem) => {
+                tracing::warn!("exception.message" = problem, "couldn't get PATH");
+            }
+            None if before.is_some() => tracing::info!("got PATH again"),
+            _ => {}
+        }
+        self.known.send_modify(|known| known.hear(answer));
+    }
+
+    async fn ask_the_shell(&self) -> Answer {
+        let asking = timeout(LIMIT + FOR_THE_ANSWER_TO_ARRIVE, self.run());
+        let answer = asking.await.ok().and_then(Result::ok).flatten();
+        answer.unwrap_or_else(|| Answer {
+            path: std::env::var(VARIABLE).unwrap_or_default(),
+            problem: Some(shell::may_miss("mehd couldn't ask your shell for PATH")),
+            ..Answer::default()
+        })
+    }
+
+    async fn run(&self) -> std::io::Result<Option<Answer>> {
+        let mut asking = Command::new(&self.program)
+            .arg("path")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut line = String::new();
+        if let Some(said) = asking.stdout.take() {
+            BufReader::new(said).read_line(&mut line).await?;
+        }
+        let it_stops_what_the_shell_left = async move { asking.wait().await };
+        tokio::spawn(it_stops_what_the_shell_left);
+        Ok(serde_json::from_str(&line).ok())
+    }
+}
+
+#[cfg(test)]
+mod tests;

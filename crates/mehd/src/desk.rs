@@ -21,7 +21,7 @@ use crate::{
     pc,
     processes::Environment,
     proxy::{self, Proxy},
-    reporting,
+    reporting, search_path,
     secrets::{connector_secret, connector_sign_in, key_of, secret_name, server_secrets},
     service,
     terminal::Terminals,
@@ -654,6 +654,7 @@ impl Desk {
         {
             self.use_agent(harness, true);
         }
+        search_path::now().await;
         let repo = self.checkout(start.project).await?;
         let at = repo.clone();
         let from = match (start.parent.map(|parent| self.0.worker.local(parent)), from) {
@@ -1109,7 +1110,9 @@ impl Desk {
     }
 
     pub fn environment(&self, thread: ThreadId, port: Option<u16>) -> Environment {
-        self.0.launcher.environment(thread, port)
+        let mut environment = self.0.launcher.environment(thread, port);
+        environment.extend(search_path::latest());
+        environment
     }
 
     pub fn terminals(&self) -> &Terminals {
