@@ -80,6 +80,7 @@ enum Ask {
         name: String,
     },
     Forget,
+    InFront,
     Theme {
         theme: String,
     },
@@ -663,6 +664,7 @@ impl Actor {
         match told {
             Told::News(news) => {
                 match &news {
+                    News::All { .. } if self.standing == Standing::Online => self.send_next(),
                     News::All { .. } => self.set_standing(Standing::Online),
                     News::Alert { thread, why, text } => {
                         let why = match why {
@@ -827,11 +829,21 @@ impl Actor {
             }
             return self.reply(id, Ok(Value::Null));
         }
+        if matches!(ask, Ask::InFront) {
+            if let Some(link) = &self.link {
+                link.look_again();
+            }
+            return self.reply(id, Ok(Value::Null));
+        }
         let Some(link) = self.link.clone() else {
             return self.reply(id, Err("This phone isn't paired with a gateway yet".into()));
         };
         match ask {
-            Ask::Pair { .. } | Ask::Theme { .. } | Ask::PageSaid { .. } | Ask::Draft { .. } => {}
+            Ask::Pair { .. }
+            | Ask::InFront
+            | Ask::Theme { .. }
+            | Ask::PageSaid { .. }
+            | Ask::Draft { .. } => {}
             Ask::Forget => {
                 let (paired, done) = (link.paired().clone(), self.done.clone());
                 let key = DeviceKey::load_or_create(&key_file(&self.home));

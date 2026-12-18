@@ -1,0 +1,341 @@
+use axum::{
+    Json, Router,
+    extract::State,
+    http::{HeaderValue, Version, header::CONTENT_TYPE},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use meh_client::link::{Following, Link, Told};
+use meh_link::{
+    api::{Challenge, Index, News, Token},
+    client::{Client, ClientError, Paired},
+    keys::DeviceKey,
+    listen::encrypt,
+    pairing::Bytes,
+    tls::GatewayCertificate,
+};
+use meh_proto::id::DeviceId;
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::{Duration, Instant},
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    sync::watch,
+    time::{sleep, timeout},
+};
+use tokio_rustls::TlsAcceptor;
+
+#[derive(Default)]
+struct Seen {
+    news: AtomicU32,
+    work: AtomicU32,
+    versions: Mutex<Vec<Version>>,
+    hangs_up: bool,
+    padding: usize,
+}
+
+struct Gateway {
+    seen: Arc<Seen>,
+    certificate: GatewayCertificate,
+    address: String,
+}
+
+fn event(news: &News) -> String {
+    format!("data: {}\n\n", serde_json::to_string(news).unwrap())
+}
+
+async fn news(State(seen): State<Arc<Seen>>, version: Version) -> Response {
+    seen.news.fetch_add(1, Ordering::Relaxed);
+    seen.versions.lock().unwrap().push(version);
+    let all = event(&News::All {
+        index: Box::new(Index::default()),
+    });
+    let all = format!(": {}\n\n{all}", "x".repeat(seen.padding));
+    let kind = (CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
+    if seen.hangs_up {
+        return ([kind], all).into_response();
+    }
+    let (mut out, body) = tokio::io::duplex(1024 * 1024);
+    tokio::spawn(async move {
+        let _ = out.write_all(all.as_bytes()).await;
+        loop {
+            sleep(Duration::from_secs(1)).await;
+            if out.write_all(b": here\n\n").await.is_err() {
+                return;
+            }
+        }
+    });
+    let body = axum::body::Body::from_stream(Chunks(body));
+    ([kind], body).into_response()
+}
+
+struct Chunks(tokio::io::DuplexStream);
+
+impl futures_core::Stream for Chunks {
+    type Item = std::io::Result<Vec<u8>>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        context: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        use tokio::io::AsyncRead;
+        let mut space = [0; 4096];
+        let mut read = tokio::io::ReadBuf::new(&mut space);
+        std::pin::Pin::new(&mut self.0)
+            .poll_read(context, &mut read)
+            .map(|done| match done {
+                Ok(()) if read.filled().is_empty() => None,
+                Ok(()) => Some(Ok(read.filled().to_vec())),
+                Err(error) => Some(Err(error)),
+            })
+    }
+}
+
+async fn work(State(seen): State<Arc<Seen>>) -> Json<bool> {
+    seen.work.fetch_add(1, Ordering::Relaxed);
+    sleep(Duration::from_secs(1)).await;
+    Json(true)
+}
+
+impl Gateway {
+    async fn open(hangs_up: bool) -> Self {
+        Self::with(Seen {
+            hangs_up,
+            ..Seen::default()
+        })
+        .await
+    }
+
+    async fn with(seen: Seen) -> Self {
+        let seen = Arc::new(seen);
+        let challenge = || async {
+            Json(Challenge {
+                challenge: Bytes(vec![1]),
+            })
+        };
+        let token = || async {
+            Json(Token {
+                token: "in".into(),
+                expires_in_ms: 600_000,
+            })
+        };
+        let app = Router::new()
+            .route("/v1/challenge", post(challenge))
+            .route("/v1/token", post(token))
+            .route("/v1/news", get(news))
+            .route("/work", post(work).get(work))
+            .with_state(seen.clone());
+        let certificate = GatewayCertificate::generate().unwrap();
+        let mut tls = certificate.server_config().unwrap();
+        tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let encrypted = encrypt(listener, TlsAcceptor::from(Arc::new(tls))).unwrap();
+        let address = encrypted.address.to_string();
+        tokio::spawn(async move { axum::serve(encrypted, app).await });
+        Self {
+            seen,
+            certificate,
+            address,
+        }
+    }
+
+    fn paired(&self, addresses: &[&str]) -> (Paired, DeviceKey) {
+        let key = DeviceKey::generate();
+        let paired = Paired {
+            device: DeviceId::made_at(1),
+            gateway: DeviceId::made_at(2),
+            gateway_key: key.public(),
+            gateway_name: "atlas".into(),
+            addresses: addresses.iter().map(ToString::to_string).collect(),
+            certificate: Bytes(self.certificate.fingerprint().to_vec()),
+        };
+        (paired, key)
+    }
+
+    fn client(&self, addresses: &[&str]) -> Client {
+        let (paired, key) = self.paired(addresses);
+        Client::new(paired, key).unwrap()
+    }
+
+    fn link(&self, addresses: &[&str]) -> Link {
+        let (paired, key) = self.paired(addresses);
+        Link::new(paired, key, tokio::runtime::Handle::current()).unwrap()
+    }
+}
+
+const SLOW: f64 = 30_000.;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Network {
+    Fine,
+    NoAnswers,
+    Slow,
+    StallsWhatsOpen(u32),
+}
+
+struct Between {
+    address: String,
+    network: watch::Sender<Network>,
+}
+
+async fn pass_on(mut socket: TcpStream, to: String, number: u32, net: watch::Receiver<Network>) {
+    let Ok(mut gateway) = TcpStream::connect(to).await else {
+        return;
+    };
+    let (mut up, mut down) = ([0; 4096], [0; 4096]);
+    let stalled = |net: &watch::Receiver<Network>| match *net.borrow() {
+        Network::StallsWhatsOpen(before) => number < before,
+        _ => false,
+    };
+    loop {
+        tokio::select! {
+            read = socket.read(&mut up) => match read {
+                Ok(read) if read > 0 && stalled(&net) => {}
+                Ok(read) if read > 0 => drop(gateway.write_all(&up[..read]).await),
+                _ => return,
+            },
+            read = gateway.read(&mut down) => match read {
+                Ok(read) if read > 0 && (stalled(&net) || *net.borrow() == Network::NoAnswers) => {}
+                Ok(read) if read > 0 => {
+                    if *net.borrow() == Network::Slow {
+                        sleep(Duration::from_secs_f64(read as f64 / SLOW)).await;
+                    }
+                    drop(socket.write_all(&down[..read]).await);
+                }
+                _ => return,
+            },
+        }
+    }
+}
+
+impl Between {
+    async fn open(to: &Gateway) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let (network, net) = watch::channel(Network::Fine);
+        let to = to.address.clone();
+        tokio::spawn(async move {
+            let mut number = 0;
+            loop {
+                let (socket, _) = listener.accept().await.unwrap();
+                tokio::spawn(pass_on(socket, to.clone(), number, net.clone()));
+                number += 1;
+            }
+        });
+        Self { address, network }
+    }
+}
+
+async fn silent() -> (TcpListener, String) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    (listener, address)
+}
+
+async fn index(following: &mut Following<Told>) {
+    loop {
+        match following.news.recv().await {
+            Some(Told::News(News::All { .. })) => return,
+            Some(Told::News(_)) => {}
+            Some(Told::Offline(why)) => panic!("it said it was offline: {why}"),
+            _ => panic!("it stopped"),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn addresses_where_nothing_answers_cost_little() {
+    let gateway = Gateway::open(false).await;
+    let ((_one, one), (_two, two)) = (silent().await, silent().await);
+    let client = gateway.client(&[&one, &two, &gateway.address]);
+    let started = Instant::now();
+    assert!(client.post::<bool>("/work", &()).await.unwrap());
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(4), "{took:?}");
+    assert_eq!(client.addresses()[0], gateway.address);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn work_whose_answer_is_lost_isnt_done_twice() {
+    let gateway = Gateway::open(false).await;
+    let between = Between::open(&gateway).await;
+    let client = gateway.client(&[&between.address, &gateway.address]);
+    client.post::<bool>("/work", &()).await.unwrap();
+
+    between.network.send_replace(Network::NoAnswers);
+    let lost = client.post::<bool>("/work", &()).await.unwrap_err();
+    assert!(matches!(lost, ClientError::Lost), "{lost}");
+    assert_eq!(gateway.seen.work.load(Ordering::Relaxed), 2);
+
+    client.post::<bool>("/work", &()).await.unwrap();
+    assert_eq!(client.addresses()[0], gateway.address, "it moved on");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hint_finds_a_new_connection_at_once_and_nobody_is_bothered() {
+    let gateway = Gateway::open(false).await;
+    let between = Between::open(&gateway).await;
+    let link = gateway.link(&[&between.address]);
+    let mut following = link.follow();
+    timeout(Duration::from_secs(5), index(&mut following))
+        .await
+        .unwrap();
+    assert_eq!(*gateway.seen.versions.lock().unwrap(), [Version::HTTP_2]);
+
+    link.look_again();
+    sleep(Duration::from_secs(1)).await;
+    let asked = gateway.seen.news.load(Ordering::Relaxed);
+    assert_eq!(asked, 1, "a connection that works is kept");
+
+    between.network.send_replace(Network::StallsWhatsOpen(1));
+    sleep(Duration::from_millis(200)).await;
+    link.look_again();
+    timeout(Duration::from_secs(5), index(&mut following))
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dead_connection_is_noticed_without_a_hint() {
+    let gateway = Gateway::open(false).await;
+    let between = Between::open(&gateway).await;
+    let link = gateway.link(&[&between.address]);
+    let mut following = link.follow();
+    index(&mut following).await;
+    between.network.send_replace(Network::StallsWhatsOpen(1));
+    timeout(Duration::from_secs(30), index(&mut following))
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gateway_that_hangs_up_is_asked_less_and_less() {
+    let gateway = Gateway::open(true).await;
+    let link = gateway.link(&[&gateway.address]);
+    let _following = link.follow();
+    sleep(Duration::from_secs(10)).await;
+    let asked = gateway.seen.news.load(Ordering::Relaxed);
+    assert!((2..=20).contains(&asked), "{asked} times in 10 seconds");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_connection_isnt_taken_for_a_dead_one() {
+    let gateway = Gateway::with(Seen {
+        padding: 900_000,
+        ..Seen::default()
+    })
+    .await;
+    let between = Between::open(&gateway).await;
+    between.network.send_replace(Network::Slow);
+    let link = gateway.link(&[&between.address]);
+    let mut following = link.follow();
+    timeout(Duration::from_secs(100), index(&mut following))
+        .await
+        .unwrap();
+    assert_eq!(gateway.seen.news.load(Ordering::Relaxed), 1);
+}

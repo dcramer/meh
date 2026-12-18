@@ -42,6 +42,13 @@ use tokio::{
 };
 use tracing::{Instrument, Span, field::Empty};
 
+mod absence;
+mod patience;
+mod surroundings;
+
+use absence::Absence;
+use patience::Patience;
+
 async fn step_in(old: &Client, new: &Client) -> std::result::Result<DeviceId, Stuck> {
     let code = new.post::<NewCode>("/v1/codes", &WantCode::default()).await;
     let code = code.map_err(|error| didnt_move(error, new.paired()))?;
@@ -297,40 +304,60 @@ impl Link {
         self.paired().device
     }
 
+    pub fn look_again(&self) {
+        let client = self.client.clone();
+        self.spawn(async move { client.look_again().await });
+    }
+
     pub fn follow(&self) -> Following<Told> {
         let link = self.clone();
         self.following(move |out| async move {
-            let mut tries = 0;
-            loop {
-                let ended = link.listen(&out, &mut tries).await;
-                let told = match &ended {
-                    ClientError::Moved(to) => Told::Moved(Box::new(link.paired().with(to))),
-                    ClientError::Refused {
-                        status: 401 | 403,
-                        message,
-                    } => Told::Refused(message.clone()),
-                    ClientError::TooOld => Told::TooOld,
-                    _ => Told::Offline(why_away(&ended)),
-                };
-                let final_word = matches!(told, Told::Refused(_) | Told::TooOld | Told::Moved(_));
-                if out.send(told).is_err() || final_word {
-                    return;
-                }
-                tokio::time::sleep(Duration::from_secs(WAITS[tries.min(WAITS.len() - 1)])).await;
-                tries += 1;
+            tokio::select! {
+                () = link.stay(&out) => {}
+                () = surroundings::watch(link.client.clone()) => {}
             }
         })
     }
 
-    async fn listen(&self, out: &UnboundedSender<Told>, tries: &mut usize) -> ClientError {
-        let mut stream = match self.client.stream::<News>("/v1/news").await {
+    async fn stay(&self, out: &UnboundedSender<Told>) {
+        let mut patience = Patience::default();
+        let mut absence = Absence::new(out.clone());
+        while !out.is_closed() {
+            let ended = self.listen(out, &mut patience, &mut absence).await;
+            let final_word = match ended {
+                ClientError::Moved(to) => Told::Moved(Box::new(self.paired().with(&to))),
+                ClientError::Refused {
+                    status: 403,
+                    message,
+                } => Told::Refused(message),
+                ClientError::TooOld => Told::TooOld,
+                error => {
+                    absence.goes_on(&error);
+                    absence.during(patience.wait(&self.client)).await;
+                    continue;
+                }
+            };
+            let _ = out.send(final_word);
+            return;
+        }
+    }
+
+    async fn listen(
+        &self,
+        out: &UnboundedSender<Told>,
+        patience: &mut Patience,
+        absence: &mut Absence,
+    ) -> ClientError {
+        let connecting = self.client.stream::<News>("/v1/news");
+        let mut stream = match absence.during(connecting).await {
             Ok(stream) => stream,
             Err(error) => return error,
         };
         loop {
-            match stream.next().await {
+            match absence.during(stream.next()).await {
                 Ok(news) => {
-                    *tries = 0;
+                    patience.connected();
+                    absence.is_over();
                     match &news {
                         News::All { index } => self.observe(index.newest),
                         News::State { newest, .. } => self.observe(*newest),
@@ -361,7 +388,7 @@ impl Link {
                 Since::Start => (0, String::new()),
                 Since::Newest(after) => (after, format!("&turns={TURNS_AT_FIRST}")),
             };
-            let mut tries = 0;
+            let mut patience = Patience::default();
             loop {
                 let path = format!("/v1/threads/{thread}/events?after={after}&brief=true{turns}");
                 let connecting = link.client.stream::<ThreadNews>(&path);
@@ -379,7 +406,7 @@ impl Link {
                                 Err(ClientError::Unreadable(_)) => continue,
                                 Err(_) => break,
                             };
-                            tries = 0;
+                            patience.connected();
                             if let Some(receiving) = &mut receiving {
                                 receiving.bytes = stream.received();
                             }
@@ -418,8 +445,7 @@ impl Link {
                     }
                     Err(_) => {}
                 }
-                tokio::time::sleep(Duration::from_secs(WAITS[tries.min(WAITS.len() - 1)])).await;
-                tries += 1;
+                patience.wait(&link.client).await;
             }
         })
     }
@@ -449,37 +475,62 @@ impl Link {
     pub fn follow_terminal(&self, worker: DeviceId, terminal: String) -> Following<TerminalChunk> {
         let link = self.clone();
         self.following(move |out| async move {
-            let mut seen = 0;
+            let (mut seen, mut patience) = (0, Patience::default());
             loop {
-                let path = format!("/v1/terminals/{terminal}");
-                let Ok(mut stream) = link.client.stream::<TerminalChunk>(&path).await else {
-                    return;
+                let ended = link
+                    .watch_terminal(worker, &terminal, (&mut seen, &mut patience), &out)
+                    .await;
+                let is_away = match ended {
+                    Ok(()) => return,
+                    Err(ClientError::Refused { status, .. }) => matches!(status, 502..=504),
+                    Err(ClientError::Unreachable { .. } | ClientError::Lost) => true,
+                    Err(_) => false,
                 };
-                let read = for_worker::Terminal {
-                    terminal: terminal.clone(),
-                    action: meh_link::api::TerminalAction::Read,
-                };
-                let Ok(Some(so_far)) = link.ask_worker_now(worker, read).await else {
+                if !is_away {
                     let bytes = Bytes(vec![]);
                     let _ = out.send(TerminalChunk { at: seen, bytes });
                     return;
-                };
-                if !pass_on(so_far, &mut seen, &out) {
-                    return;
                 }
-                while let Ok(chunk) = stream.next().await {
-                    let closed = chunk.bytes.0.is_empty();
-                    if closed {
-                        let _ = out.send(chunk);
-                        return;
-                    }
-                    if !pass_on(chunk, &mut seen, &out) {
-                        return;
-                    }
-                }
-                tokio::time::sleep(Duration::from_secs(1)).await;
+                patience.wait(&link.client).await;
             }
         })
+    }
+
+    async fn watch_terminal(
+        &self,
+        worker: DeviceId,
+        terminal: &str,
+        (seen, patience): (&mut u64, &mut Patience),
+        out: &UnboundedSender<TerminalChunk>,
+    ) -> Result<()> {
+        let path = format!("/v1/terminals/{terminal}");
+        let mut stream = self.client.stream::<TerminalChunk>(&path).await?;
+        let read = for_worker::Terminal {
+            terminal: terminal.to_owned(),
+            action: meh_link::api::TerminalAction::Read,
+        };
+        let Some(so_far) = self.ask_worker_now(worker, read).await? else {
+            let bytes = Bytes(vec![]);
+            let _ = out.send(TerminalChunk { at: *seen, bytes });
+            return Ok(());
+        };
+        patience.connected();
+        if !pass_on(so_far, seen, out) {
+            return Ok(());
+        }
+        loop {
+            let chunk = match stream.next().await {
+                Err(ClientError::Unreadable(_)) => continue,
+                chunk => chunk?,
+            };
+            if chunk.bytes.0.is_empty() {
+                let _ = out.send(chunk);
+                return Ok(());
+            }
+            if !pass_on(chunk, seen, out) {
+                return Ok(());
+            }
+        }
     }
 
     fn following<T: Send + 'static, F: Future<Output = ()> + Send + 'static>(
