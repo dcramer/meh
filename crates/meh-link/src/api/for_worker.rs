@@ -1,6 +1,6 @@
 use super::{
     CloneFolders, Diagnosis, FoundAccount, FoundRepository, FoundServer, Hidden, Moved,
-    TerminalAction, TerminalChunk, UsageReport,
+    TerminalAction, TerminalChunk, Unstarted, UsageReport,
 };
 use crate::{answer::requests, build::Build, load::LoadReport, pairing::Bytes, release::name};
 use meh_proto::{
@@ -15,6 +15,7 @@ requests! {
         KnownRepositories {} => Vec<FoundRepository>;
         #[serde(alias = "find_clone_folders")]
         KnownCloneFolders {} => CloneFolders;
+        LookForNew { path: String } => Unstarted;
         CloneTo { folder: Option<String> } => String;
         Checkout { project: ProjectId, path: String } => ();
         FindAccounts {} => Vec<FoundAccount>;
@@ -93,6 +94,7 @@ impl WorkerCommand {
             })
             | Self::KnownRepositories(_)
             | Self::KnownCloneFolders(_)
+            | Self::LookForNew(_)
             | Self::FindAccounts(_)
             | Self::FindServers(_)
             | Self::Models(_)

@@ -517,9 +517,9 @@ impl Shell {
         );
     }
 
-    pub fn ask_either<T: Send + 'static>(
+    pub fn ask_either<T: 'static>(
         &self,
-        asked: Asked<T>,
+        asked: impl Future<Output = Result<T, meh_link::client::ClientError>> + 'static,
         window: &Window,
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, Result<T, String>, &mut Window, &mut Context<Self>) + 'static,

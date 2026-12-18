@@ -61,6 +61,7 @@ mod builds;
 mod extensions;
 mod github;
 mod guarded;
+mod new_projects;
 mod news;
 mod notifications;
 mod receipts;

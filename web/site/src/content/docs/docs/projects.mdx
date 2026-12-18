@@ -21,6 +21,38 @@ One that's in both shows once. You can also paste a GitHub URL or a folder's pat
 - For those on GitHub, [sign in](/docs/pull-requests/#signing-in) once. You can do it right there.
 - GitHub's list has the 500 that were pushed to last, without archived ones. Paste the URL of any other.
 
+## Starting a new one
+
+You don't need a repository or a folder first. Choose **New project** in **Add a project** or in the project menu of a
+new thread, give it a name, and pick a device if you have several. Its first thread can start right away.
+
+meh makes the folder where that device [keeps its clones](#where-its-cloned), named after the project. In it is a git
+repository with one empty commit, so threads get [worktrees](/docs/worktrees/) as in any other project. If the device
+is in a group, the project joins it.
+
+To choose the folder yourself, paste its path in **Add a project**. If there's no repository, meh says what's there and
+asks before it makes anything, so a typo doesn't become a project.
+
+| At that path | What meh does once you say so |
+| --- | --- |
+| Nothing | Makes the folder, a repository and a first commit |
+| An empty folder | Makes a repository and a first commit |
+| A folder with files, but no git | Asks if the files go in the first commit |
+| A repository with files, but no commit | The same |
+
+- **It never commits your files by itself.** It says how many there are and how big, and names those that look like
+  secrets or are over 10 MB. If they change before you answer, it asks again. Files that a `.gitignore` leaves out don't
+  count.
+- **If you leave them out,** they stay in the folder, and threads don't see them. With more than 10,000, that's the only
+  choice.
+- **An empty repository without a commit** is added like any other. It gets its first commit when a thread starts, and so
+  does the clone of an empty one.
+- **Some folders can't be one project:** your home folder, one with repositories in it, and one inside another
+  repository.
+
+A new project has no remote, so it only works on that device. To use it on others, add a remote named `origin` to its
+repository. meh finds it the next time your settings change or that device's `mehd` starts.
+
 ## Where it's cloned
 
 meh never searches your disk. For a project that isn't on a device yet, it looks in the folders where Claude Code
@@ -65,5 +97,3 @@ it changed. You merge them, in the order you want. The thread is done when each 
 
 Agents only read the first one's instructions by themselves, so meh has to pass on the others'.
 
-A folder without git can't be added. It has no branch to work on, and no way to tell whether deleting it would
-lose something.

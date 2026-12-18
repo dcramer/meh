@@ -9,6 +9,7 @@ mod guarded;
 mod janitor;
 mod known_folders;
 mod load;
+mod new_projects;
 mod offers;
 mod prs;
 mod skills;
@@ -107,6 +108,7 @@ struct Inner {
     heard_prs: tokio::sync::Mutex<HashMap<ThreadId, u64>>,
     agents: Notify,
     cloning: tokio::sync::Mutex<()>,
+    making: tokio::sync::Mutex<()>,
     way: Mutex<Option<Way>>,
     skills: skills::Skills,
     trials: Trials,
@@ -260,6 +262,7 @@ impl Desk {
             heard_prs: tokio::sync::Mutex::default(),
             agents: Notify::new(),
             cloning: tokio::sync::Mutex::default(),
+            making: tokio::sync::Mutex::default(),
             way: Mutex::default(),
             skills,
             trials: Trials::default(),
@@ -596,6 +599,13 @@ impl Desk {
             let mut its = held.checkouts.iter().filter(|(_, path)| is_there(path));
             let project = its.find_map(|(id, _)| held.state.projects.get(id));
             known.repository.remote = project.and_then(|project| project.remote.clone());
+        }
+        for known in &mut all {
+            let mut its = held.checkouts.iter();
+            let its = its.find(|(id, path)| {
+                **path == Path::new(&known.repository.path) && held.state.projects.contains_key(id)
+            });
+            known.repository.used_for = its.map(|(id, _)| *id);
         }
         Ok(all.into_iter().map(|known| known.repository).collect())
     }
@@ -1089,6 +1099,9 @@ impl Desk {
                 answer(known, |_| self.clone_folders()).await
             }
             WorkerCommand::CloneTo(clone) => answer(clone, |its| self.clone_to(its.folder)).await,
+            WorkerCommand::LookForNew(look) => {
+                answer(look, async |its| self.look_for_new(&its.path).await).await
+            }
             WorkerCommand::Checkout(checkout) => {
                 answer(checkout, |its| self.use_checkout(its.project, its.path)).await
             }
@@ -1190,17 +1203,19 @@ impl Desk {
     async fn use_checkout(&self, project: ProjectId, path: String) -> Result<(), String> {
         let user = self.0.user.clone();
         let top = meh_telemetry::blocking(move || repository_at(&path, &user));
-        self.set_checkout(project, top.await.map_err(say)??)
+        let top = top.await.map_err(say)?.map_err(say)?;
+        self.set_checkout(project, top)
     }
 
-    async fn look_at_folder(&self, path: String) -> Result<SeenFolder, String> {
+    async fn look_at_folder(&self, path: String) -> Result<SeenFolder, Failure> {
         let user = self.0.user.clone();
         let looking = meh_telemetry::blocking(move || {
             let top = repository_at(&path, &user)?;
             let remote = worktree::remote(&top);
-            Ok::<_, String>((top, remote))
+            Ok::<_, Failure>((top, remote))
         });
         let (top, remote) = looking.await.map_err(say)??;
+        self.refuse_files_without_a_commit(&top).await?;
         let name = top.file_name().unwrap_or(top.as_os_str());
         let name = name.to_string_lossy().into_owned();
         let held = self.0.held.lock().unwrap();
@@ -1381,12 +1396,15 @@ impl Desk {
     }
 }
 
-fn repository_at(path: &str, user: &Path) -> Result<PathBuf, String> {
+fn repository_at(path: &str, user: &Path) -> Result<PathBuf, Failure> {
     let path = match path.strip_prefix("~/") {
         Some(rest) => user.join(rest),
         None => PathBuf::from(path),
     };
-    worktree::top(&path).map_err(|_| format!("{} isn't a git repository", path.display()))
+    worktree::top(&path).map_err(|_| {
+        let why = format!("{} isn't a git repository", path.display());
+        Failure::new(FailureKind::NotARepository, why)
+    })
 }
 
 fn readings_name(profile: ProfileId) -> String {
@@ -1493,6 +1511,7 @@ impl Session {
                 answer(trial, |its| desk.try_chatgpt(its.account, its.lent)).await
             }
             What::LookAtFolder(look) => answer(look, |its| desk.look_at_folder(its.path)).await,
+            What::MakeProject(make) => answer(make, |its| desk.make_project(its)).await,
             What::SecretsOfFound(secrets) => {
                 answer(secrets, async |its| desk.secrets_of_found(&its.found).await).await
             }

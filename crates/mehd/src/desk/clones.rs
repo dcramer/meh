@@ -264,6 +264,7 @@ mod tests {
             shown: path.into(),
             remote: None,
             touched_ms: 0,
+            used_for: None,
         };
         let found = ["/home/sam/work/a", "/home/sam/src/b", "/home/sam/src/c"].map(at);
         let folders = folders(&found, Path::new("/home/sam"));

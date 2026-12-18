@@ -38,13 +38,19 @@ impl Shell {
                 }
             })
             .collect();
+        let new = Line {
+            icon: Some("plus"),
+            ..Line::new("New project…", |shell, window, cx| {
+                shell.new_project(window, cx)
+            })
+        };
         let add = Line {
             icon: Some("folder-plus"),
             ..Line::new("Add a project…", |shell, window, cx| {
                 shell.add_project(window, cx)
             })
         };
-        below(lines, [add])
+        below(lines, [new, add])
     }
 
     pub fn computer_lines(&self, cx: &App) -> Vec<Line> {

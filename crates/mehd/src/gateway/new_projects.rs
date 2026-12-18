@@ -1,0 +1,79 @@
+use super::{Core, Gateway, Result, StoreError, adding};
+use meh_link::{
+    answer::Failure,
+    api::{KnownProject, NewProject, order},
+    shared::Op,
+};
+use meh_proto::id::{DeviceId, ProjectId};
+
+pub(super) const MADE_ON: &str = "made_on";
+
+impl Core {
+    pub(super) fn may_say_the_remote_of(&self, worker: DeviceId, project: ProjectId) -> bool {
+        let made_on = self.made_on.get(&project);
+        let made_on = made_on.filter(|on| self.shared.state().devices.contains_key(on));
+        self.is_for(worker, project) && made_on.is_none_or(|on| *on == worker)
+    }
+
+    fn remember_where_its_made(
+        &mut self,
+        project: ProjectId,
+        worker: DeviceId,
+    ) -> std::result::Result<(), StoreError> {
+        let state = self.shared.state();
+        let is_gone = |id: &&ProjectId| !state.projects.contains_key(id);
+        let gone: Vec<_> = self.made_on.keys().filter(is_gone).copied().collect();
+        for id in gone {
+            self.store.keep(MADE_ON, &id, None::<&DeviceId>)?;
+            self.made_on.remove(&id);
+        }
+        self.store.keep(MADE_ON, &project, Some(&worker))?;
+        self.made_on.insert(project, worker);
+        Ok(())
+    }
+}
+
+impl Gateway {
+    pub(super) async fn make_project(
+        &self,
+        device: DeviceId,
+        id: ProjectId,
+        new: NewProject,
+    ) -> Result<ProjectId> {
+        let worker = new.worker;
+        let name = NewProject::read_name(&new.name).map_err(Failure::from)?;
+        let turn = self.turn_to_add(device, worker)?;
+        let _one_at_a_time = turn.lock().await;
+        {
+            let core = self.changing()?;
+            if core.index.state.projects.contains_key(&id) {
+                return Ok(id);
+            }
+            if core.shared.is_project_gone(id) {
+                return Err(Failure::from("that project was removed. Add it again").into());
+            }
+        }
+        let make = order::MakeProject {
+            project: id,
+            name: name.clone(),
+            path: new.path,
+            commit: new.commit,
+        };
+        let path = self.soon(worker, self.order(worker, device, make)).await?;
+        let mut core = self.changing()?;
+        core.only_clients(device, "add a project")?;
+        let on = core.device_name(worker);
+        let what = format!("started a repository in {path} for project {id} on {on}");
+        self.audit(&mut core, device, &what, false);
+        core.remember_where_its_made(id, worker)?;
+        let remote = None;
+        let its = core.shared.state().devices.get(&worker);
+        let group = its.and_then(|device| device.group.clone());
+        let mut ops = adding::new_project(&core.index.state, id, KnownProject { name, remote });
+        if group.is_some() {
+            ops.push(Op::ProjectGroup { id, group });
+        }
+        self.add_for(&mut core, device, ops)?;
+        Ok(id)
+    }
+}

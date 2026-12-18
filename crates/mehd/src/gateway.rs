@@ -14,6 +14,7 @@ mod handing;
 pub mod http;
 mod its_projects;
 pub mod kept;
+mod new_projects;
 mod notifications;
 mod outside;
 mod prs;
@@ -218,6 +219,7 @@ struct Core {
     placed: HashMap<ThreadId, DeviceId>,
     clicks: clicks::Clicks,
     adding: HashMap<DeviceId, Arc<tokio::sync::Mutex<()>>>,
+    made_on: BTreeMap<ProjectId, DeviceId>,
     secrets: Secrets,
     new_secrets: BTreeMap<String, String>,
     chatgpts: HashMap<DeviceId, chatgpt::Attempt>,
@@ -477,6 +479,7 @@ impl Gateway {
             notifications: rows.shown(&store, now_ms())?,
         };
         let newest_skills = store.kept("skills")?;
+        let made_on = store.kept(new_projects::MADE_ON)?;
         let skills = skills::InUse::open(&store)?;
         let packs =
             skills::Repositories::on(github.clone(), dir.join("skills/packs"), &newest_skills);
@@ -504,6 +507,7 @@ impl Gateway {
             skills,
             placed: HashMap::new(),
             adding: HashMap::new(),
+            made_on,
             secrets,
             new_secrets: BTreeMap::new(),
             chatgpts: HashMap::new(),
@@ -1675,7 +1679,7 @@ impl Gateway {
             .remotes
             .clone()
             .into_iter()
-            .filter(|(id, _)| unknown(id) && core.is_for(worker, *id))
+            .filter(|(id, _)| unknown(id) && core.may_say_the_remote_of(worker, *id))
             .collect();
         self.tell(News::Worker {
             worker,
@@ -1771,6 +1775,7 @@ impl Gateway {
     pub async fn add_project(&self, device: DeviceId, add: AddProject) -> Result<ProjectId> {
         let AddProject { id, from } = add;
         match from {
+            ProjectSource::New(new) => self.make_project(device, id, new).await,
             ProjectSource::Folder { worker, path } => {
                 self.add_folder(device, id, worker, path).await
             }
@@ -1792,6 +1797,19 @@ impl Gateway {
         }
     }
 
+    fn turn_to_add(
+        &self,
+        device: DeviceId,
+        worker: DeviceId,
+    ) -> Result<Arc<tokio::sync::Mutex<()>>> {
+        let mut core = self.changing()?;
+        core.only_clients(device, "add a project")?;
+        if !core.is_worker(worker) {
+            return Err(GatewayError::Offline(core.device_name(worker)));
+        }
+        Ok(core.adding.entry(worker).or_default().clone())
+    }
+
     async fn add_folder(
         &self,
         device: DeviceId,
@@ -1799,14 +1817,7 @@ impl Gateway {
         worker: DeviceId,
         path: String,
     ) -> Result<ProjectId> {
-        let turn = {
-            let mut core = self.changing()?;
-            core.only_clients(device, "add a project")?;
-            if !core.is_worker(worker) {
-                return Err(GatewayError::Offline(core.device_name(worker)));
-            }
-            core.adding.entry(worker).or_default().clone()
-        };
+        let turn = self.turn_to_add(device, worker)?;
         let _one_at_a_time = turn.lock().await;
         let look = order::LookAtFolder { path };
         let SeenFolder {

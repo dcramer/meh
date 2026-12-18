@@ -60,6 +60,7 @@ part of this API.
 | `wrong_code` | 403 | The pairing code didn't match |
 | `unknown_request` | 404 | No such request in this release |
 | `no_thread` | 404 | No such thread |
+| `not_a_repository` | 409 | There's no repository at that path, or one with files and no commit. [You can start one there](#adding-projects-and-accounts) |
 | `refused` | 409 | The device said no. `error` says why |
 | `device_too_old` | 409 | The device needs a newer `mehd` for this |
 | `already_set_up` | 409 | That computer is paired already, as another device |
@@ -347,10 +348,15 @@ Say what to add, and the gateway decides the rest: whether you have it already, 
 | --- | --- |
 | `POST /v1/projects` `{"id", "from": {"remote"}}` | The project's ID. A device clones it once a thread needs it |
 | `POST /v1/projects` `{"id", "from": {"worker", "path"}}` | The same, for the repository that folder is in. The device has to be online |
+| `POST /v1/projects` `{"id", "from": {"worker", "name", "path", "commit"}}` | The same, for a [new project](/docs/projects/#starting-a-new-one). The device makes its folder. `path` and `commit` are optional |
 | `POST /v1/profiles` `{"accounts": [{"id", "harness", "account"}], "group"}` | A list with a profile's ID for each account, in order. `group` is optional |
 
 You make up each `id`, a ULID like a thread's. If what you add is there already, nothing changes and you get
 the ID it has. So use the ID in the answer, and send the same request again if you missed it.
+
+Without a `path`, a new project goes where the device keeps its clones. With one, send the worker command `look_for_new`
+`{"path"}` first. It makes nothing, and says if the folder `is_there` and which `files` would go in a first commit. To
+commit them, send their `mark` as `commit`. If they changed since, you get a 409. Without `commit` they're left out.
 
 `POST /v1/codes` `{}` makes a pairing code, for clients only: `{"code", "expires_ms", "addresses"}`. With
 `{"code"}` it accepts the code a new device is showing. With `{"kind": "phone"}` the new code only lets a phone in, and

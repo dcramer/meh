@@ -117,7 +117,8 @@ A connector or profile that needs you says so in its own state.
   an app or script has its key there too.
 - **What a worker may do is still a lot.** It gets all shared settings and the keys its projects use, and can write to
   agents on other workers in the same projects. If the gateway runs one of those, that leads to every key it has. It
-  also says itself which repository a project without one has, and which pull request a thread's panel shows.
+  also says itself which repository a project without one has, and which pull request a thread's panel shows. For a
+  project that was started new in meh, only the device it was made on can say that, for as long as you have that device.
 - **What a copied key did before it was noticed.** It could let devices in and vouch for them, and nobody is asked about
   those again. `meh audit` on the gateway lists them.
 - **Suspending by itself** isn't built. When it is, rule 4 holds for the only client too: a key in two places is proof,

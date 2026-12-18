@@ -867,6 +867,36 @@ pub struct FoundRepository {
     pub remote: Option<String>,
     #[serde(default)]
     pub touched_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used_for: Option<ProjectId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Unstarted {
+    pub path: String,
+    #[serde(default)]
+    pub shown: String,
+    pub name: String,
+    #[serde(default)]
+    pub is_there: bool,
+    #[serde(default)]
+    pub files: Option<LooseFiles>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LooseFiles {
+    pub count: usize,
+    pub bytes: u64,
+    #[serde(default)]
+    pub worth_a_look: Vec<LooseFile>,
+    #[serde(default)]
+    pub mark: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LooseFile {
+    pub path: String,
+    pub bytes: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -948,7 +978,35 @@ pub struct AddProject {
 #[serde(untagged)]
 pub enum ProjectSource {
     Remote { remote: String },
+    New(NewProject),
     Folder { worker: DeviceId, path: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NewProject {
+    pub worker: DeviceId,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+}
+
+impl NewProject {
+    pub fn read_name(typed: &str) -> Result<String, String> {
+        const LONGEST: usize = 80;
+        let name = typed.trim();
+        if name.is_empty() {
+            return Err("Give it a name.".to_owned());
+        }
+        if name.contains(['/', '\\']) || name.contains(char::is_control) {
+            return Err("A name can't have slashes.".to_owned());
+        }
+        if name.chars().count() > LONGEST {
+            return Err(format!("A name can have {LONGEST} letters at most."));
+        }
+        Ok(name.to_owned())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

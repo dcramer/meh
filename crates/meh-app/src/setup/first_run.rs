@@ -623,6 +623,7 @@ impl Shell {
         content.extend(looking.map(|words| busy(words, cx)));
         let trouble = trouble.filter(|why| setup.trouble.as_deref() != Some(*why));
         content.extend(trouble.map(|why| trouble_line(why, cx)));
+        content.extend(self.offer_new(*worker, typed.trim(), waiting, cx));
         content.extend(self.offer_to_sign_in(waiting, cx));
         content
     }
@@ -681,7 +682,11 @@ impl Shell {
         Some(group(vec![row]).into_any_element())
     }
 
-    fn which_device(&self, on: Option<DeviceId>, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn which_device(
+        &self,
+        on: Option<DeviceId>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let hub = self.hub.read(cx);
         let devices = online(hub);
         if is_many(devices.len()) {
@@ -690,11 +695,23 @@ impl Shell {
         let places = devices.iter().enumerate().map(|(at, &id)| {
             let name = format!("On {}", hub.device_name(id));
             ui::choice(("place", at), name, on == Some(id), cx).on_click(
-                cx.listener(move |shell, _, window, cx| shell.look_for_projects_on(id, window, cx)),
+                cx.listener(move |shell, _, window, cx| shell.choose_device(id, window, cx)),
             )
         });
         let places = div().flex().flex_wrap().gap(px(4.)).children(places);
         (devices.len() > 1).then(|| places.into_any_element())
+    }
+
+    fn choose_device(&mut self, id: DeviceId, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(setup) = &mut self.setup
+            && let Step::New(making) = &mut setup.step
+        {
+            making.worker = Some(id);
+            setup.trouble = None;
+            setup.field.update(cx, |field, cx| field.focus(window, cx));
+            return cx.notify();
+        }
+        self.look_for_projects_on(id, window, cx);
     }
 
     fn which_of_many_devices(&self, on: Option<DeviceId>, cx: &mut Context<Self>) -> AnyElement {
@@ -707,7 +724,7 @@ impl Shell {
                     icon: Some(logos::device(hub, id)),
                     on: on == Some(id),
                     ..Line::new(hub.device_name(id), move |shell, window, cx| {
-                        shell.look_for_projects_on(id, window, cx)
+                        shell.choose_device(id, window, cx)
                     })
                 };
                 let mut lines: Vec<_> = online(hub).into_iter().map(line).collect();

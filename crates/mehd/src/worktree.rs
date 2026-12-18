@@ -1,3 +1,5 @@
+mod first_commit;
+
 use crate::{git, passage::Passage, search_path};
 use meh_link::{api::Commits, pairing::Bytes};
 use meh_proto::{event::FileChange, pr::github_repository};
@@ -7,6 +9,8 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex, PoisonError, Weak},
 };
+
+pub use first_commit::{LooseFilesError, has_no_commits, init, loose_files, make_the_first_commit};
 
 #[derive(Debug, thiserror::Error)]
 pub enum GitError {
@@ -654,7 +658,7 @@ fn without_a_name(remote: String) -> String {
 
 pub fn start_point(repo: &Path, passage: Option<&Passage>) -> Result<String> {
     let slow = "http.lowSpeedTime=10";
-    let _ = git_with(
+    let fetched = git_with(
         repo,
         [
             "-c",
@@ -667,7 +671,13 @@ pub fn start_point(repo: &Path, passage: Option<&Passage>) -> Result<String> {
         ],
         passage,
     );
-    mainline(repo).map_or_else(|| git(repo, ["rev-parse", "HEAD"]), Ok)
+    if let Some(main) = mainline(repo) {
+        return Ok(main);
+    }
+    if fetched.is_ok() || remote(repo).is_none() {
+        one_at_a_time(repo, || make_the_first_commit(repo, false))?;
+    }
+    git(repo, ["rev-parse", "HEAD"])
 }
 
 pub fn copy(repo: &Path, tree: &Worktree, files: &[String]) -> std::io::Result<()> {

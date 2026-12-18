@@ -406,10 +406,13 @@ pub fn offers(
     let wanted = read_repository(typed).filter(|_| !is_path);
     let path = typed.trim_end_matches('/');
     let is_project = |offer: &Offer| {
-        let mut projects = state.projects.values();
-        projects.any(|project| match (&project.remote, offer) {
+        let mut projects = state.projects.iter();
+        projects.any(|(id, project)| match (&project.remote, offer) {
             (Some(its), _) => offer.remote().is_some_and(|it| same_remote(its, it)),
-            (None, Offer::Found(it)) => it.remote.is_none() && project.name == it.name,
+            (None, Offer::Found(it)) => {
+                let has_its_name = it.remote.is_none() && project.name == it.name;
+                has_its_name || it.used_for == Some(*id)
+            }
             (None, _) => false,
         })
     };
@@ -576,6 +579,7 @@ case $* in *far*) echo '{"error":{"exit":"unreachable","text":"it is far"}}' >&2
             name: path.rsplit('/').next().unwrap().into(),
             remote: remote.map(str::to_owned),
             touched_ms: 0,
+            used_for: None,
         }
     }
 
@@ -704,6 +708,20 @@ case $* in *far*) echo '{"error":{"exit":"unreachable","text":"it is far"}}' >&2
         };
         state.projects.insert(ProjectId::made_at(1), project);
         assert_eq!(offers(&found, &[], &state, ""), []);
+
+        let id = ProjectId::made_at(2);
+        let made = FoundRepository {
+            used_for: Some(id),
+            ..repository("/home/dana/my-app", None)
+        };
+        let offered = |state: &State| offers(std::slice::from_ref(&made), &[], state, "");
+        assert_eq!(offered(&state).len(), 1, "its project was removed");
+        let project = meh_link::shared::Project {
+            name: "My App!".into(),
+            ..Default::default()
+        };
+        state.projects.insert(id, project);
+        assert_eq!(offered(&state), []);
     }
 
     #[test]

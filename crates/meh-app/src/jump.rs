@@ -186,6 +186,7 @@ impl Shell {
                     Place::Archived => shell.go(At::Archived, window, cx),
                     Place::Notifications => shell.go(At::Notifications, window, cx),
                     Place::AddProject => shell.add_project(window, cx),
+                    Place::NewProject => shell.new_project(window, cx),
                     Place::AddComputer => shell.add_computer(window, cx),
                     Place::Keys => shell.show_keys(window, cx),
                     Place::Profile(id) => shell.go(At::Profile(id), window, cx),

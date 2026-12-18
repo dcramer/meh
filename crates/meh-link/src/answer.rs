@@ -9,6 +9,7 @@ pub enum FailureKind {
     Unreachable,
     TimedOut,
     TooOld,
+    NotARepository,
     #[default]
     #[serde(other)]
     Other,

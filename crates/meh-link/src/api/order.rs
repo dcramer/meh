@@ -6,7 +6,7 @@ use crate::{
 };
 use meh_proto::{
     event::Event,
-    id::{BlobId, ConnectorId, DeviceId, ThreadId},
+    id::{BlobId, ConnectorId, DeviceId, ProjectId, ThreadId},
     known::Known,
     outline,
     pr::PrDetail,
@@ -46,6 +46,14 @@ requests! {
         TryChatGpt { account: Account, lent: Lent } => FoundAccount;
         LookAtConnector { connector: ConnectorId, lent: Lent } => ConnectorUse;
         LookAtFolder { path: String } => super::SeenFolder;
+        MakeProject {
+            project: ProjectId,
+            name: String,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            path: Option<String>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            commit: Option<String>,
+        } => String;
         SecretsOfFound { found: String } => BTreeMap<String, String>;
         TakeOver { to: Box<super::Moved>, database: Bytes, secrets: Lent } => ();
         Moved { to: Box<super::Moved> } => ();

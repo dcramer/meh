@@ -6,6 +6,7 @@ mod github;
 mod handoff;
 mod installer;
 mod let_in;
+mod new_project;
 mod profile;
 mod reach;
 mod stage;
@@ -41,8 +42,8 @@ use meh_desktop::{
 };
 use meh_link::{
     api::{
-        CloneFolders, FoundAccount, FoundRepository, GitHub, GitHubRepository, Index,
-        ProjectSource, WorkerInfo, for_worker,
+        CloneFolders, ErrorCode, FoundAccount, FoundRepository, GitHub, GitHubRepository, Index,
+        NewProject, ProjectSource, WorkerInfo, for_worker,
     },
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
@@ -59,6 +60,7 @@ use {
     bring::Bring,
     github::SigningIn,
     let_in::LetIn,
+    new_project::Making,
     profile::Adding,
     reach::{Reaching, SwitchTo},
     stage::Stage,
@@ -90,6 +92,7 @@ pub enum Step {
         on_github: OnGitHub,
         chosen: Option<Offer>,
     },
+    New(Making),
     Computer(Box<NewDevice>),
     Joined {
         worker: DeviceId,
@@ -398,6 +401,10 @@ impl Setup {
                     .has_joined(&hub.index.workers, self.reaching.is_some())
                     .map_or(Moved::No, Moved::Joined),
             },
+            Step::New(making) => {
+                making.worker = making.worker.or(online(hub).first().copied());
+                Moved::No
+            }
             Step::Joined { worker, agents } => match agents.asks(info(worker)) {
                 true => Moved::AskAccounts(*worker),
                 false => Moved::No,
@@ -769,12 +776,16 @@ impl Shell {
                     },
                 }
             }
-            Step::Project { .. } => {
+            Step::Project { worker, .. } => {
+                let worker = *worker;
                 let mut offers = self.project_offers(cx);
                 if !offers.is_empty() && (!typed.is_empty() || offers.len() == 1) {
                     self.take_offer(offers.remove(0), window, cx);
+                } else if offers.is_empty() && NewProject::read_name(&typed).is_ok() {
+                    self.ask_about_new(worker, &typed, None, window, cx);
                 }
             }
+            Step::New(_) => self.new_next(window, cx),
             Step::Computer(_) => self.new_device_next(typed, window, cx),
             Step::Joined { worker, .. } => {
                 let worker = *worker;
@@ -1106,12 +1117,29 @@ impl Shell {
         if let Some(setup) = &mut self.setup {
             setup.waiting = true;
         }
+        let folder = match &from {
+            ProjectSource::Folder { worker, path } => Some((*worker, path.clone())),
+            _ => None,
+        };
         let asked = link.add_project(from);
+        let asked = async move {
+            match (asked.await, folder) {
+                (
+                    Err(ClientError::Refused {
+                        code: ErrorCode::NotARepository,
+                        message,
+                    }),
+                    Some((worker, path)),
+                ) => Ok(Err((worker, path, message))),
+                (added, _) => added.map(Ok),
+            }
+        };
         self.ask_either(asked, window, cx, |shell, added, window, cx| match added {
-            Ok(project) => {
+            Ok(Ok(project)) => {
                 shell.setup = None;
                 shell.go(At::New(Some(project)), window, cx);
             }
+            Ok(Err((worker, path, why))) => shell.look_for_new(worker, path, why, window, cx),
             Err(error) => {
                 shell.setup_failed(error, cx);
                 if let Some(setup) = &shell.setup {
@@ -1191,6 +1219,7 @@ impl Shell {
             Step::GitHub(signing_in) => self.render_github(signing_in, cx),
             Step::Bring(_) => self.render_bring(cx),
             Step::Clones { worker, folders } => self.render_clones(*worker, folders.as_ref(), cx),
+            Step::New(making) => self.render_new_project(making, cx),
             _ => self.render_add_profile(cx),
         };
         let foot = content.pop();

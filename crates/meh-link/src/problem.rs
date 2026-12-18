@@ -124,7 +124,10 @@ impl From<Failure> for Problem {
         let exit = match kind {
             FailureKind::Unreachable => Exit::Unreachable,
             FailureKind::TimedOut => Exit::TimedOut,
-            FailureKind::NoThread | FailureKind::TooOld | FailureKind::Other => Exit::Failed,
+            FailureKind::NoThread
+            | FailureKind::TooOld
+            | FailureKind::NotARepository
+            | FailureKind::Other => Exit::Failed,
         };
         Self::new(exit, words)
     }

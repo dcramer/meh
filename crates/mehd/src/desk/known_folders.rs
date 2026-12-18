@@ -113,6 +113,7 @@ fn repository(at: &Path, user: &Path, remote: Option<String>, touched_ms: u64) -
         name: name.to_string_lossy().into_owned(),
         remote,
         touched_ms,
+        used_for: None,
     }
 }
 

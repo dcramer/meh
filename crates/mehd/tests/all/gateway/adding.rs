@@ -19,7 +19,7 @@ async fn add(app: &Client, project: &Value) -> ProjectId {
 }
 
 impl Net {
-    fn projects(&self) -> std::collections::BTreeMap<ProjectId, meh_link::shared::Project> {
+    pub fn projects(&self) -> std::collections::BTreeMap<ProjectId, meh_link::shared::Project> {
         self.gateway.index().state.projects
     }
 
@@ -47,7 +47,7 @@ async fn has_in_work(app: &Client, remote: &str) {
     change(app, ops).await;
 }
 
-async fn uses(remote: &Remote, project: ProjectId) {
+pub async fn uses(remote: &Remote, project: ProjectId) {
     let gateway = &remote.net.gateway;
     meh_testing::until(
         async || gateway.index().workers[&remote.worker].projects.clone(),
@@ -132,8 +132,12 @@ async fn a_folder_joins_the_group_of_its_owners_projects() {
 
     let nowhere = at(r.worker, "/nowhere/at/all");
     let there = r.net.projects();
-    let why = refusal(r.app.post("/v1/projects", &nowhere).await);
-    assert_eq!(why, "/nowhere/at/all isn't a git repository");
+    let refused = r.app.post::<Value>("/v1/projects", &nowhere).await;
+    let Err(ClientError::Refused { code, message }) = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(code, ErrorCode::NotARepository);
+    assert_eq!(message, "/nowhere/at/all isn't a git repository");
     assert_eq!(r.net.projects(), there);
 }
 
@@ -165,15 +169,15 @@ async fn a_project_a_worker_brings_joins_its_owners_group_too() {
     assert_eq!(brought.group.as_deref(), Some("Work"));
 }
 
-struct ByHand {
-    gateway: Gateway,
-    worker: DeviceId,
-    link: u64,
+pub struct ByHand {
+    pub gateway: Gateway,
+    pub worker: DeviceId,
+    pub link: u64,
     orders: mpsc::UnboundedReceiver<Order>,
 }
 
 impl ByHand {
-    async fn new(net: &Net) -> Self {
+    pub async fn new(net: &Net) -> Self {
         let worker = net.join("gpu-01", DeviceKind::Computer).await;
         let (gateway, worker) = (net.gateway.clone(), worker.paired().device);
         let (link, orders) = gateway.link(worker);
@@ -185,7 +189,7 @@ impl ByHand {
         }
     }
 
-    async fn asked(&mut self) -> Order {
+    pub async fn asked(&mut self) -> Order {
         soon(async {
             loop {
                 let order = self.orders.recv().await.unwrap();
@@ -197,7 +201,7 @@ impl ByHand {
         .await
     }
 
-    fn answers(&self, order: &Order, result: Answer) {
+    pub fn answers(&self, order: &Order, result: Answer) {
         let order = order.id;
         let answer = vec![Report::Answer { order, result }];
         self.gateway.report(self.worker, self.link, answer).unwrap();
@@ -400,10 +404,13 @@ async fn only_a_client_adds_projects_and_profiles() {
     let net = Net::new().await;
     let worker = net.join("gpu-01", DeviceKind::Computer).await;
     let its_own = at(worker.paired().device, "/srv/api");
+    let new = json!({"worker": worker.paired().device, "name": "api"});
+    let new = json!({"id": ProjectId::made_at(1), "from": new});
     let none = json!({"accounts": []});
     for (path, body) in [
         ("/v1/projects", from(API)),
         ("/v1/projects", its_own),
+        ("/v1/projects", new),
         ("/v1/profiles", none),
     ] {
         let why = refusal(worker.post(path, &body).await);
