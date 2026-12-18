@@ -251,7 +251,7 @@ app directly is how cold builds and dialogs come back. Each run that starts the 
 | `./dev ios qa` | Walk through everything a person does, in that simulator, with a screenshot of every step |
 | `./dev ios qa --on ipad` | The same on an iPad mini, or `duo` for an iPhone Duo. `sim` and `uitest` take `--on` too |
 | `./dev ios device` | Build it for the iPhone connected to this Mac, signed with the team's wildcard profile, install it and open it |
-| `./dev ios testflight` | Build it for the App Store and upload it to TestFlight, signed through the Apple account Xcode is signed in to. The build number is the count of commits, so build from an up-to-date `main`. The internal group gets it as soon as Apple has processed it, with no review, and the app declares only exempt encryption, so nothing asks about export compliance |
+| `./dev ios testflight` | Build it for the App Store and upload it to TestFlight, signed through the Apple account Xcode is signed in to, which macOS keeps from it while the screen is locked, or through [a key](#testflight-from-a-locked-mac), which works then too. The build number is the count of commits, so build from an up-to-date `main`. The internal group gets it as soon as Apple has processed it, with no review, and the app declares only exempt encryption, so nothing asks about export compliance |
 | `./dev ios uitest` | The XCUITests: swipes, turning, folding and Apple's accessibility audit. Name one, such as `LayoutTests`, to run only it |
 | `./dev ios look start` | Start the throwaway gateway that shots pair with. `stop` stops it |
 | `./dev ios shot sidebar dark` | Build it, save one screen in `target/ios-shots`, and quit. Screens are in `Screen`, in `Shot.swift` |
@@ -262,6 +262,22 @@ app directly is how cold builds and dialogs come back. Each run that starts the 
 
 The shared cache is `target/ios-cache.noindex` in the main checkout, and the slots are files in
 `target/ios-slots` there, held with `lockf`.
+
+## TestFlight from a locked Mac
+
+With an App Store Connect key, `./dev ios testflight` doesn't need Xcode's own sign-in. An admin makes one under **Users
+and Access > Integrations > App Store Connect API**, as a team key with the Admin role. Its ID is in the file's name, and
+the issuer ID is above the list of keys:
+
+```sh
+mkdir -p -m 700 ~/.appstoreconnect/private_keys
+mv ~/Downloads/AuthKey_*.p8 ~/.appstoreconnect/private_keys/
+chmod 600 ~/.appstoreconnect/private_keys/*.p8
+git config meh.appleKey <key ID>
+git config meh.appleIssuer <issuer ID>
+```
+
+It can do what an admin can, so it never goes in a repository, a message or a log.
 
 ## Once per Mac, by a person
 
