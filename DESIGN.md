@@ -163,7 +163,8 @@ What shows when you point at something has room kept for it, and never covers wh
 copy icon go under it, on its own edge, or on the line that says which thread it's from.
 
 A page in settings goes from what's urgent to what you rarely read: what needs you, how it's doing, what you can change,
-then the details. The pages are in the order you set things up: devices, profiles, projects, connectors.
+then the details. Versions, commands and addresses stay in those, never in a list. The pages are in the order you set
+things up: devices, profiles, projects, connectors.
 
 A list stays as simple as what's in it. Up to eight things are a plain list. With more, it starts with a search, and a
 menu shows at most five: the one that's chosen, then what was used last. What adds another stays in sight below. `is_many`

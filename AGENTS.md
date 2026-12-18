@@ -3,8 +3,7 @@
 ## Commands
 | Task | Command |
 | --- | --- |
-| Test one module | `cargo test --locked -p mehd worker::` |
-| How long each test takes | `cargo nextest run --locked --workspace --status-level all` |
+| Test one module | `cargo nextest run --locked --workspace -E 'package(mehd) & test(worker::)'` |
 | All checks, and the tests that need no accounts | `./dev test` |
 | The same, for exactly what's staged | `./dev test --staged` |
 | What a release checks first, as on GitHub | `./dev test --clean` |
@@ -16,7 +15,6 @@
 | What it did, how long that took and what it logged | `./dev trace` |
 | See the iPhone app, on a Mac | `./dev ios shot sidebar dark`, and `docs/ios.md` |
 | Lint | `cargo clippy --locked -p <crate> --all-targets` |
-| Look for comments | `web/conversation/node_modules/.bin/ast-grep scan --no-ignore hidden` |
 
 ## Leave the user's own meh alone
 - It runs on this computer: `~/.meh`, `~/.local/bin/mehd`, port 7433. Never test against it,
@@ -50,10 +48,7 @@
 - Test everything that uses what you changed, not only its own crate, and join the commit to it:
   `./dev test --staged && git commit …`. If it fails, the last line says which file in
   `target/failed` has all of its output. Look there before running it again.
-- Other sessions work in this folder too. Commit only your own files, by path, and leave
-  changes you didn't make.
-- An agent that writes code while you do too gets its own worktree. In one folder, finish and
-  commit a slice before starting another in the same files.
+- Commit only your own files, by path. An agent that writes code while you do too gets its own worktree.
 - A hook checks comments and format in what's being committed. `./dev setup` turns it on. Fix what it
   finds. Don't use `--no-verify`.
 - Push `main` once your commit passes, without asking. That publishes `web/site` to meh.tools, so check
@@ -71,9 +66,6 @@
   the commit message. Only what a tool reads may stay, such as `@ts-expect-error` and shebangs.
   Help text for `clap` goes in `help = "…"`, not in `///`. ast-grep checks it, with
   `rules/no-comments.yml`.
-- Warnings fail `./dev test`, `rustc`'s and Clippy's, also in the app's Windows code. Fix one, or
-  `#[expect]` it with a `reason`.
-- A module with others inside it is `foo.rs` and `foo/`, never `foo/mod.rs`. Clippy checks it.
 - A file that's part of one other goes in its folder, like `desk/waits.rs`. What several share stays
   beside them, never inside one of them: `rows.rs`, not `settings/rows.rs`.
 - More than about 600 lines of tests go in `foo/tests.rs`.
@@ -84,6 +76,7 @@
 - Run agents as their makers ship them: it keeps us within their terms, and their cache working. Never change a
   system prompt or tool list. meh's own tools and instructions come only from its MCP server. Read `docs/terms.md`
   before adding an option.
+- Little to set up: meh makes the right choice for people, and a setting has to earn its place.
 - Clients show and ask. The gateway decides what's shared, and a worker decides about its threads. Before adding a rule
   to `meh-app`, `meh-client`, `meh-desktop`, `meh-phone`, `ios`, `web/conversation` or `mehd/src/cli`, read
   `docs/architecture.md`.
@@ -95,8 +88,8 @@
   with a name and a limit in bytes. It writes in the background, makes room, and is erased when access is removed.
   Anything on it may be gone, so always be able to ask again. Never put a key or a secret there.
 - Anything clickable in the app gets a name: `.named("Remove")`.
-- What someone changes shows right away: send it with `Hub::tell` or `Hub::change`. A toast is only for what
-  the screen can't show. `docs/motion.md` says where the rest goes.
+- What someone changes shows right away. A toast is only for what the screen can't show. `docs/motion.md` says
+  where the rest goes.
 - Changing what `meh` does also changes its page in `web/site/src/content/docs/docs`.
   Building something from the roadmap takes it off `roadmap.mdx` and removes `<Status>` from its page.
 - Working notes and checklists don't go in `docs/`.
