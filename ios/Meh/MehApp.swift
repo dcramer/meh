@@ -24,7 +24,19 @@ struct MehApp: App {
                         gateway.tell(["ask": "in_back"])
                         gateway.keepDrafts()
                     }
+                    if phase == .background { sendReports() }
                 }
+        }
+    }
+}
+
+extension MehApp {
+    private func sendReports() {
+        let app = UIApplication.shared
+        let sending = app.beginBackgroundTask(withName: "reports")
+        Task {
+            _ = try? await gateway.ask(["ask": "leaving"])
+            app.endBackgroundTask(sending)
         }
     }
 }

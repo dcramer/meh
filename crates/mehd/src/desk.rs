@@ -25,7 +25,7 @@ use crate::{
     pc,
     processes::Environment,
     proxy::{self, Proxy},
-    reporting, search_path,
+    search_path,
     secrets::{connector_secret, connector_sign_in, key_of, secret_name, server_secrets},
     service,
     store::StoreError,
@@ -802,7 +802,7 @@ impl Desk {
         }
         state.apply_to_reports();
         if (&state.diagnostics, state.install) != (&held.state.diagnostics, held.state.install) {
-            let saved = reporting::save(&self.0.home, &state);
+            let saved = meh_link::reporting::save(&self.0.home.0, &state);
             log_error("couldn't save the diagnostics setting", saved);
         }
         let mut known = held.known_profiles.clone();

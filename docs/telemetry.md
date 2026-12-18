@@ -84,6 +84,9 @@ A program and its debug file have the same ID, and that's how Sentry finds the r
 macOS programs always have an ID. The Windows app gets one from `--build-id` in
 [`build.rs`](../crates/meh-app/build.rs).
 
+`./dev ios testflight` uploads the iPhone app's from the Mac that builds it, which has to be signed in to Sentry:
+`npx sentry@4.8.0 auth login`.
+
 `./dev package` keeps them too, but uploads nothing. To see what would be uploaded:
 
 ```
@@ -115,6 +118,18 @@ with how long it took in `meh.took_ms` and how it ended in `error.type`:
 
 `meh_telemetry::happened("open thread").took(…).tell()` writes one. The name has to be in `EVENTS` in
 [`happened.rs`](../crates/meh-telemetry/src/happened.rs), and nothing else that's logged is ever sent.
+
+### The iPhone app
+
+It sends its crashes, errors, runs, and `reach the gateway` and `lose the gateway`. It sends no traces:
+the worker already tells a conversation, and the gateway its part of each request, so the phone's would say the same twice.
+`meh_telemetry::start_without_traces` also keeps `traceparent` out of what it asks, or the gateway's traces would
+hang under one that nobody sent.
+
+It has the same one way out, and the same cleaning. It follows the gateway's setting, keeps it in its own `diagnostics.json`
+and deletes that when it's unpaired. iOS ends an app without telling it, so `leaving` ends the run and sends what's left
+when the app goes to the background. A crash in Swift isn't reported, only one in Rust.
+It doesn't read the signed notice, so only a new version changes meh's own address there.
 
 ### A conversation
 

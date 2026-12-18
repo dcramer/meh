@@ -1,0 +1,35 @@
+use meh_telemetry::{Setting, follow, happened, here, leaving, start_without_traces};
+use receiver::receiver;
+use std::time::Duration;
+
+#[path = "shared/receiver.rs"]
+mod receiver;
+
+#[test]
+fn it_sends_what_went_wrong_and_what_happened_but_no_trace() {
+    let _telemetry = start_without_traces("meh-phone");
+    let (port, told) = receiver();
+    follow(&Setting {
+        share: true,
+        dsn: Some(format!("http://key@127.0.0.1:{port}/7")),
+        ..Setting::default()
+    });
+    {
+        let asking = tracing::info_span!(target: "meh_link", "POST", sentry.op = "http.client");
+        let _in = asking.enter();
+        assert_eq!(here(), None, "the gateway would join a trace nobody sends");
+        meh_telemetry::failed(&asking, "timeout");
+        meh_telemetry::report!(std::io::Error::other("no room"), "couldn't save");
+    }
+    happened("lose the gateway").tell();
+    leaving();
+    let mut sent = String::new();
+    while let Ok(more) = told.recv_timeout(Duration::from_secs(1)) {
+        sent.push_str(&more);
+    }
+    assert!(sent.contains("couldn't save"), "{sent}");
+    assert!(sent.contains("lose the gateway"), "{sent}");
+    assert!(sent.contains(r#""type":"session""#), "{sent}");
+    assert!(!sent.contains(r#""type":"transaction""#), "{sent}");
+    assert!(!sent.contains("http.client"), "{sent}");
+}
