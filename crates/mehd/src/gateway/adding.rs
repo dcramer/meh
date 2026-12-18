@@ -1,14 +1,23 @@
+use super::{Core, Gateway, GatewayError, Result};
 use meh_link::{
-    api::{AddProfiles, KnownProject, NewAccount},
-    shared::{Op, Profile, Project, State, same_owner, same_remote},
+    answer::Failure,
+    api::{
+        AddProfiles, AddProject, KnownProject, NewAccount, ProjectSource, SeenFolder, for_worker,
+        order,
+    },
+    shared::{Op, Profile, Project, State, repository_name, same_owner, same_remote},
 };
 use meh_proto::{
-    id::{ProfileId, ProjectId},
+    id::{DeviceId, ProfileId, ProjectId},
     profile::{Account, Harness},
 };
-use std::collections::BTreeSet;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    time::Duration,
+};
 
-pub fn project_there(
+fn project_there(
     state: &State,
     id: ProjectId,
     used_for: Option<ProjectId>,
@@ -55,7 +64,7 @@ fn group_beside(state: &State, remote: &str) -> Option<String> {
     first.clone().filter(|_| groups.next().is_none())
 }
 
-pub fn new_profiles(state: &State, add: AddProfiles) -> (Vec<ProfileId>, Vec<Op>) {
+fn new_profiles(state: &State, add: AddProfiles) -> (Vec<ProfileId>, Vec<Op>) {
     let mut next = state.clone();
     let (mut ids, mut ops) = (vec![], vec![]);
     for new in add.accounts {
@@ -80,7 +89,7 @@ pub fn new_profiles(state: &State, add: AddProfiles) -> (Vec<ProfileId>, Vec<Op>
     (ids, ops)
 }
 
-pub fn new_profile(new: NewAccount, name: String) -> Vec<Op> {
+fn new_profile(new: NewAccount, name: String) -> Vec<Op> {
     let NewAccount {
         id,
         harness,
@@ -94,7 +103,7 @@ pub fn new_profile(new: NewAccount, name: String) -> Vec<Op> {
     vec![add, Op::ProfileName { id, name }]
 }
 
-pub fn free_name(state: &State, profile: &Profile) -> String {
+fn free_name(state: &State, profile: &Profile) -> String {
     if is_taken(state, &profile.name) {
         name_for(state, profile.harness, &profile.account)
     } else {
@@ -140,9 +149,175 @@ fn name_for(state: &State, harness: Harness, account: &Account) -> String {
     format!("{agent} ({about})")
 }
 
+const FOLDER_LIMIT: Duration = Duration::from_secs(60);
+
+impl Gateway {
+    pub async fn add_project(&self, device: DeviceId, add: AddProject) -> Result<ProjectId> {
+        let AddProject { id, from } = add;
+        match from {
+            ProjectSource::New(new) => self.make_project(device, id, new).await,
+            ProjectSource::Folder { worker, path } => {
+                self.add_folder(device, id, worker, path).await
+            }
+            ProjectSource::Remote { remote } => {
+                let remote = remote.trim().to_owned();
+                let name = repository_name(&remote).to_owned();
+                if name.is_empty() || !remote.contains(['/', ':']) {
+                    return Err(Failure::from("that isn't a repository's address").into());
+                }
+                let remote = Some(remote);
+                let repository = KnownProject { name, remote };
+                let mut core = self.changing()?;
+                core.only_clients(device, "add a project")?;
+                match project_there(&core.index.state, id, None, &repository) {
+                    Some(there) => Ok(there),
+                    None => self.add_repository(&mut core, device, id, repository),
+                }
+            }
+        }
+    }
+
+    pub(super) fn turn_to_add(
+        &self,
+        device: DeviceId,
+        worker: DeviceId,
+    ) -> Result<Arc<tokio::sync::Mutex<()>>> {
+        let mut core = self.changing()?;
+        core.only_clients(device, "add a project")?;
+        if !core.is_worker(worker) {
+            return Err(GatewayError::Offline(core.device_name(worker)));
+        }
+        Ok(core.adding.entry(worker).or_default().clone())
+    }
+
+    async fn add_folder(
+        &self,
+        device: DeviceId,
+        id: ProjectId,
+        worker: DeviceId,
+        path: String,
+    ) -> Result<ProjectId> {
+        let turn = self.turn_to_add(device, worker)?;
+        let _one_at_a_time = turn.lock().await;
+        let look = order::LookAtFolder { path };
+        let SeenFolder {
+            path,
+            repository,
+            used_for,
+        } = self.soon(worker, self.order(worker, device, look)).await?;
+        let mut told = None;
+        loop {
+            let project = {
+                let mut core = self.changing()?;
+                core.only_clients(device, "add a project")?;
+                let there = project_there(&core.index.state, id, used_for, &repository);
+                match there {
+                    Some(there) if told == Some(there) => return Ok(there),
+                    None if told == Some(id) => {
+                        return self.add_repository(&mut core, device, id, repository);
+                    }
+                    there => there.unwrap_or(id),
+                }
+            };
+            let path = path.clone();
+            let checkout = for_worker::Checkout { project, path };
+            let telling = self.command_worker(device, worker, checkout.into());
+            self.soon(worker, telling).await?;
+            told = Some(project);
+        }
+    }
+
+    pub(super) async fn soon<T>(
+        &self,
+        worker: DeviceId,
+        answer: impl Future<Output = Result<T>>,
+    ) -> Result<T> {
+        let answered = tokio::time::timeout(FOLDER_LIMIT, answer).await;
+        answered.map_err(|_| GatewayError::TooSlow(self.core().device_name(worker)))?
+    }
+
+    fn add_repository(
+        &self,
+        core: &mut Core,
+        device: DeviceId,
+        id: ProjectId,
+        repository: KnownProject,
+    ) -> Result<ProjectId> {
+        if core.shared.is_project_gone(id) {
+            return Err(Failure::from("that project was removed. Add it again").into());
+        }
+        let ops = new_project(&core.index.state, id, repository);
+        self.add_for(core, device, ops)?;
+        Ok(id)
+    }
+
+    pub fn add_profiles(&self, device: DeviceId, add: AddProfiles) -> Result<Vec<ProfileId>> {
+        let mut core = self.changing()?;
+        core.only_clients(device, "add a profile")?;
+        let is_gone = |new: &NewAccount| core.shared.is_profile_gone(new.id);
+        if add.accounts.iter().any(is_gone) {
+            return Err(Failure::from("that profile was removed. Add it again").into());
+        }
+        let (ids, ops) = new_profiles(&core.index.state, add);
+        self.add_for(&mut core, device, ops)?;
+        Ok(ids)
+    }
+
+    pub(super) fn take_in(
+        &self,
+        core: &mut Core,
+        known: BTreeMap<ProjectId, KnownProject>,
+    ) -> Result<()> {
+        for (id, repository) in known {
+            let state = &core.index.state;
+            let is_known = project_there(state, id, None, &repository).is_some();
+            let is_gone = core.shared.is_project_gone(id);
+            if is_known || is_gone || repository.name.trim().is_empty() {
+                continue;
+            }
+            let ops = new_project(state, id, repository);
+            self.add(core, ops)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn take_in_profiles(
+        &self,
+        core: &mut Core,
+        worker: DeviceId,
+        known: BTreeMap<ProfileId, Profile>,
+        used: &BTreeSet<ProfileId>,
+    ) -> Result<()> {
+        for (id, profile) in known {
+            let state = &core.index.state;
+            if state.profiles.contains_key(&id) || core.shared.is_profile_gone(id) {
+                continue;
+            }
+            let there = state.profile_of(profile.harness, &profile.account);
+            if there.is_some() && !used.contains(&id) {
+                continue;
+            }
+            let name = match there {
+                Some(_) => format!("{}, on {}", profile.name, core.device_name(worker)),
+                None => free_name(state, &profile),
+            };
+            let (harness, account) = (profile.harness, profile.account);
+            let new = NewAccount {
+                id,
+                harness,
+                account,
+            };
+            self.add(core, new_profile(new, name))?;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gateway::bench::{Bench, allow};
+    use meh_link::api::{Report, WorkerInfo};
 
     fn person(email: &str) -> NewAccount {
         let account = Account::Subscription {
@@ -283,5 +458,37 @@ mod tests {
         };
         let there = project_there(&state, new, Some(ids[2]), &without);
         assert_eq!(there, Some(ids[2]));
+    }
+
+    #[test]
+    fn what_a_device_brings_is_taken_in_whole_or_asked_for_again() {
+        let bench = Bench::new();
+        let (gateway, before) = (&bench.gateway, bench.shown());
+        let (own, id) = (gateway.id(), ProfileId::made_at(1));
+        let account = Account::Subscription {
+            email: None,
+            plan: None,
+        };
+        let profile = Profile {
+            name: "Work".into(),
+            harness: Harness::Codex,
+            account,
+            group: None,
+        };
+        let (link, _orders) = gateway.link(own);
+        let hello = || Report::Hello {
+            info: WorkerInfo::default(),
+            threads: BTreeMap::new(),
+            projects: BTreeMap::new(),
+            profiles: [(id, profile.clone())].into(),
+        };
+        let database = bench.refuse("INSERT ON changes WHEN NEW.slot LIKE '%/name'");
+        gateway.report(own, link, vec![hello()]).unwrap_err();
+        allow(&database);
+        assert_eq!(bench.shown(), before);
+        assert_eq!(bench.after_a_restart(), before);
+        gateway.report(own, link, vec![hello()]).unwrap();
+        assert_eq!(gateway.index().state.profiles[&id].name, "Work");
+        assert_eq!(bench.after_a_restart(), bench.shown());
     }
 }

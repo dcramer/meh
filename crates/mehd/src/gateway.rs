@@ -57,10 +57,10 @@ use links::Link;
 use meh_link::{
     answer::{Answer, Failure, FailureKind, Request, answer, answer_now, fine, read, written},
     api::{
-        AddProfiles, AddProject, AppInfo, Ask, Challenge, Commits, ForThread, Index, KnownProject,
-        Listed, Moved, NewAccount, NewCode, News, PairFinish, PairFinished, PairStart, PairStarted,
-        ProjectSource, Report, SeenFolder, SignIn, StartThread, TerminalChunk, ThreadCommand,
-        ThreadNews, Token, UsableProfile, What, WorkerCommand, WorkerInfo,
+        AppInfo, Ask, Challenge, Commits, ForThread, Index, Listed, Moved, NewCode, News,
+        PairFinish, PairFinished, PairStart, PairStarted, Report, SignIn, StartThread,
+        TerminalChunk, ThreadCommand, ThreadNews, Token, UsableProfile, What, WorkerCommand,
+        WorkerInfo,
         ask::{self, KnownComputer, KnownThread},
         family, for_worker, order, proof_of_key,
     },
@@ -70,7 +70,7 @@ use meh_link::{
     place::{self, Computer},
     release::Version,
     search::Searched,
-    shared::{Change, Device, Op, Profile, Refused, Shared, Signed, State, Where, repository_name},
+    shared::{Change, Device, Op, Refused, Shared, Signed, State, Where},
     tls::GatewayCertificate,
 };
 use meh_proto::{
@@ -96,7 +96,6 @@ use tokio::sync::{Notify, broadcast, watch};
 
 const TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
 const MODELS_LIMIT: Duration = Duration::from_secs(30);
-const FOLDER_LIMIT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, thiserror::Error)]
 pub enum GatewayError {
@@ -1135,162 +1134,6 @@ impl Gateway {
         }
     }
 
-    fn take_in(&self, core: &mut Core, known: BTreeMap<ProjectId, KnownProject>) -> Result<()> {
-        for (id, repository) in known {
-            let state = &core.index.state;
-            let is_known = adding::project_there(state, id, None, &repository).is_some();
-            let is_gone = core.shared.is_project_gone(id);
-            if is_known || is_gone || repository.name.trim().is_empty() {
-                continue;
-            }
-            let ops = adding::new_project(state, id, repository);
-            self.add(core, ops)?;
-        }
-        Ok(())
-    }
-
-    fn take_in_profiles(
-        &self,
-        core: &mut Core,
-        worker: DeviceId,
-        known: BTreeMap<ProfileId, Profile>,
-        used: &BTreeSet<ProfileId>,
-    ) -> Result<()> {
-        for (id, profile) in known {
-            let state = &core.index.state;
-            if state.profiles.contains_key(&id) || core.shared.is_profile_gone(id) {
-                continue;
-            }
-            let there = state.profile_of(profile.harness, &profile.account);
-            if there.is_some() && !used.contains(&id) {
-                continue;
-            }
-            let name = match there {
-                Some(_) => format!("{}, on {}", profile.name, core.device_name(worker)),
-                None => adding::free_name(state, &profile),
-            };
-            let (harness, account) = (profile.harness, profile.account);
-            let new = NewAccount {
-                id,
-                harness,
-                account,
-            };
-            self.add(core, adding::new_profile(new, name))?;
-        }
-        Ok(())
-    }
-
-    pub async fn add_project(&self, device: DeviceId, add: AddProject) -> Result<ProjectId> {
-        let AddProject { id, from } = add;
-        match from {
-            ProjectSource::New(new) => self.make_project(device, id, new).await,
-            ProjectSource::Folder { worker, path } => {
-                self.add_folder(device, id, worker, path).await
-            }
-            ProjectSource::Remote { remote } => {
-                let remote = remote.trim().to_owned();
-                let name = repository_name(&remote).to_owned();
-                if name.is_empty() || !remote.contains(['/', ':']) {
-                    return Err(Failure::from("that isn't a repository's address").into());
-                }
-                let remote = Some(remote);
-                let repository = KnownProject { name, remote };
-                let mut core = self.changing()?;
-                core.only_clients(device, "add a project")?;
-                match adding::project_there(&core.index.state, id, None, &repository) {
-                    Some(there) => Ok(there),
-                    None => self.add_repository(&mut core, device, id, repository),
-                }
-            }
-        }
-    }
-
-    fn turn_to_add(
-        &self,
-        device: DeviceId,
-        worker: DeviceId,
-    ) -> Result<Arc<tokio::sync::Mutex<()>>> {
-        let mut core = self.changing()?;
-        core.only_clients(device, "add a project")?;
-        if !core.is_worker(worker) {
-            return Err(GatewayError::Offline(core.device_name(worker)));
-        }
-        Ok(core.adding.entry(worker).or_default().clone())
-    }
-
-    async fn add_folder(
-        &self,
-        device: DeviceId,
-        id: ProjectId,
-        worker: DeviceId,
-        path: String,
-    ) -> Result<ProjectId> {
-        let turn = self.turn_to_add(device, worker)?;
-        let _one_at_a_time = turn.lock().await;
-        let look = order::LookAtFolder { path };
-        let SeenFolder {
-            path,
-            repository,
-            used_for,
-        } = self.soon(worker, self.order(worker, device, look)).await?;
-        let mut told = None;
-        loop {
-            let project = {
-                let mut core = self.changing()?;
-                core.only_clients(device, "add a project")?;
-                let there = adding::project_there(&core.index.state, id, used_for, &repository);
-                match there {
-                    Some(there) if told == Some(there) => return Ok(there),
-                    None if told == Some(id) => {
-                        return self.add_repository(&mut core, device, id, repository);
-                    }
-                    there => there.unwrap_or(id),
-                }
-            };
-            let path = path.clone();
-            let checkout = for_worker::Checkout { project, path };
-            let telling = self.command_worker(device, worker, checkout.into());
-            self.soon(worker, telling).await?;
-            told = Some(project);
-        }
-    }
-
-    async fn soon<T>(
-        &self,
-        worker: DeviceId,
-        answer: impl Future<Output = Result<T>>,
-    ) -> Result<T> {
-        let answered = tokio::time::timeout(FOLDER_LIMIT, answer).await;
-        answered.map_err(|_| GatewayError::TooSlow(self.core().device_name(worker)))?
-    }
-
-    fn add_repository(
-        &self,
-        core: &mut Core,
-        device: DeviceId,
-        id: ProjectId,
-        repository: KnownProject,
-    ) -> Result<ProjectId> {
-        if core.shared.is_project_gone(id) {
-            return Err(Failure::from("that project was removed. Add it again").into());
-        }
-        let ops = adding::new_project(&core.index.state, id, repository);
-        self.add_for(core, device, ops)?;
-        Ok(id)
-    }
-
-    pub fn add_profiles(&self, device: DeviceId, add: AddProfiles) -> Result<Vec<ProfileId>> {
-        let mut core = self.changing()?;
-        core.only_clients(device, "add a profile")?;
-        let is_gone = |new: &NewAccount| core.shared.is_profile_gone(new.id);
-        if add.accounts.iter().any(is_gone) {
-            return Err(Failure::from("that profile was removed. Add it again").into());
-        }
-        let (ids, ops) = adding::new_profiles(&core.index.state, add);
-        self.add_for(&mut core, device, ops)?;
-        Ok(ids)
-    }
-
     fn forget(&self, core: &mut Core, thread: ThreadId) -> Result<()> {
         core.store.remove_thread(thread)?;
         self.unlist(core, thread);
@@ -1991,38 +1834,6 @@ mod tests {
         std::fs::remove_dir(&in_the_way).unwrap();
         gateway.set(project(ProjectId::made_at(2), "web")).unwrap();
         assert_eq!(gateway.core().secrets.get("unused"), None);
-    }
-
-    #[test]
-    fn what_a_device_brings_is_taken_in_whole_or_asked_for_again() {
-        let bench = Bench::new();
-        let (gateway, before) = (&bench.gateway, bench.shown());
-        let (own, id) = (gateway.id(), ProfileId::made_at(1));
-        let account = Account::Subscription {
-            email: None,
-            plan: None,
-        };
-        let profile = Profile {
-            name: "Work".into(),
-            harness: Harness::Codex,
-            account,
-            group: None,
-        };
-        let (link, _orders) = gateway.link(own);
-        let hello = || Report::Hello {
-            info: WorkerInfo::default(),
-            threads: BTreeMap::new(),
-            projects: BTreeMap::new(),
-            profiles: [(id, profile.clone())].into(),
-        };
-        let database = bench.refuse("INSERT ON changes WHEN NEW.slot LIKE '%/name'");
-        gateway.report(own, link, vec![hello()]).unwrap_err();
-        allow(&database);
-        assert_eq!(bench.shown(), before);
-        assert_eq!(bench.after_a_restart(), before);
-        gateway.report(own, link, vec![hello()]).unwrap();
-        assert_eq!(gateway.index().state.profiles[&id].name, "Work");
-        assert_eq!(bench.after_a_restart(), bench.shown());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
