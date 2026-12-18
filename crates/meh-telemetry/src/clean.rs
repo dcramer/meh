@@ -5,7 +5,7 @@ use std::sync::{LazyLock, RwLock};
 
 const LONGEST: usize = 400;
 
-const FACTS: [&str; 41] = [
+const FACTS: [&str; 47] = [
     "code.file.path",
     "code.function.name",
     "code.line.number",
@@ -26,14 +26,18 @@ const FACTS: [&str; 41] = [
     "http.response.status_code",
     "http.route",
     "mcp.method.name",
+    "meh.asked",
     "meh.bytes",
     "meh.effort",
     "meh.events",
     "meh.panel",
+    "meh.queued",
     "meh.screen",
     "meh.script_ms",
     "meh.was_here",
+    "meh.way",
     "network.protocol.version",
+    "os.name",
     "otel.kind",
     "otel.status_code",
     "process.executable.name",
@@ -42,9 +46,11 @@ const FACTS: [&str; 41] = [
     "rpc.system.name",
     "sentry.environment",
     "sentry.op",
+    "sentry.previous_trace",
     "sentry.release",
     "sentry.sdk.name",
     "sentry.sdk.version",
+    "service.name",
     "url.scheme",
     "url.template",
 ];
@@ -486,8 +492,14 @@ fn facts(data: &mut Map<String, Value>) {
         let Value::String(said) = value else { continue };
         *said = match name.as_str() {
             "gen_ai.tool.name" if !is_built_in(said) => "mcp".to_owned(),
-            "gen_ai.tool.name" | "http.route" | "mcp.method.name" | "meh.panel" | "meh.screen"
-            | "rpc.method" | "url.template" => continue,
+            "gen_ai.tool.name"
+            | "http.route"
+            | "mcp.method.name"
+            | "meh.panel"
+            | "meh.screen"
+            | "rpc.method"
+            | "sentry.previous_trace"
+            | "url.template" => continue,
             "code.file.path" => path(said),
             _ => text(said),
         };
@@ -518,6 +530,7 @@ fn contexts(all: &mut Map<String, Value>) {
                 "op",
                 "status",
                 "data",
+                "links",
             ],
         );
         if let Some(data) = object(trace, "data") {
@@ -877,6 +890,7 @@ mod tests {
                 "attributes": {
                     "gen_ai.tool.name": attribute("mcp__secret__read"),
                     "gen_ai.agent.name": attribute("Claude Code"),
+                    "meh.asked": attribute("send message"),
                     "server.address": attribute("secret"),
                 },
             }]}),
@@ -886,5 +900,6 @@ mod tests {
         let attributes = &sent["items"][0]["attributes"];
         assert_eq!(attributes["gen_ai.tool.name"]["value"], "mcp");
         assert_eq!(attributes["gen_ai.agent.name"]["value"], "Claude Code");
+        assert_eq!(attributes["meh.asked"]["value"], "send message");
     }
 }

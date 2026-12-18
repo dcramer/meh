@@ -1,6 +1,6 @@
 use meh_proto::{
     content::Block,
-    event::{EventKind, ModelChoice, Step, StepKind, StepStatus, TurnEnd, Usage},
+    event::{CutOff, EventKind, ModelChoice, Step, StepKind, StepStatus, TurnEnd, Usage},
     id::ThreadId,
     profile::Harness,
 };
@@ -34,6 +34,10 @@ impl Traced {
         self.asked_by = traceparent.or(self.asked_by.take());
     }
 
+    pub fn goes_on_from(&mut self, cut_off: Option<String>) {
+        self.asked_by = self.asked_by.take().or(cut_off);
+    }
+
     pub fn span(&self) -> Span {
         self.turn
             .as_ref()
@@ -57,11 +61,12 @@ impl Traced {
         }
         let (agent, provider) = harness.map_or(("", ""), |h| (h.name(), h.provider()));
         let thread = thread.to_string();
+        let asked_by = meh_telemetry::resume(self.asked_by.take().as_deref());
         let span = info_span!(
             "invoke_agent",
             sentry.op = "gen_ai.invoke_agent",
             sentry.name = format!("invoke_agent {agent}").trim_end(),
-            sentry.trace = meh_telemetry::resume(self.asked_by.take().as_deref()),
+            sentry.previous_trace = (!asked_by.is_empty()).then_some(asked_by),
             otel.kind = "client",
             otel.status_code = Empty,
             "error.type" = Empty,
@@ -99,15 +104,12 @@ impl Traced {
             }
             return;
         }
-        if matches!(
-            kind,
-            EventKind::Paused {
-                cut_off: Some(_),
-                ..
-            }
-        ) {
+        if let EventKind::Paused {
+            cut_off: Some(by), ..
+        } = kind
+        {
             if let Some(turn) = self.turn.take() {
-                turn.finish(&TurnEnd::Interrupted, &Usage::default());
+                turn.cut_off(*by);
             }
             return;
         }
@@ -180,10 +182,14 @@ impl Turn {
         span.in_scope(|| meh_telemetry::timed("gen_ai.execute_tool.duration", took, &about));
     }
 
-    fn finish(mut self, end: &TurnEnd, usage: &Usage) {
-        for (_, (span, began, name)) in std::mem::take(&mut self.tools) {
-            self.finish_tool(&span, began.elapsed(), &name, Some("cancelled"));
-        }
+    fn cut_off(self, by: CutOff) {
+        self.end(Some(match by {
+            CutOff::Agent => "agent_stopped",
+            CutOff::Meh | CutOff::Unknown => "restarted",
+        }));
+    }
+
+    fn finish(self, end: &TurnEnd, usage: &Usage) {
         let span = &self.span;
         let input = usage.input + usage.cache_read + usage.cache_write;
         for (field, tokens) in [
@@ -196,26 +202,35 @@ impl Turn {
                 span.record(field, tokens);
             }
         }
-        if let Some(said) = &self.said {
-            span.record("gen_ai.output.messages", message("assistant", said));
-        }
-        let error = match end {
-            TurnEnd::Finished => None,
-            TurnEnd::Interrupted => Some("cancelled"),
-            TurnEnd::Failed { .. } => Some("agent_failed"),
-        };
-        if let Some(error) = error {
-            meh_telemetry::failed(span, error);
-        }
-        span.in_scope(|| {
-            if let TurnEnd::Failed { error } = end {
-                let error = meh_telemetry::content().then_some(error.as_str());
+        if let TurnEnd::Failed { error } = end {
+            let error = meh_telemetry::content().then_some(error.as_str());
+            span.in_scope(|| {
                 tracing::warn!(
                     "exception.message" = error,
                     "gen_ai.conversation.id" = self.thread,
                     "a turn failed"
                 );
-            }
+            });
+        }
+        self.end(match end {
+            TurnEnd::Finished => None,
+            TurnEnd::Interrupted => Some("cancelled"),
+            TurnEnd::Failed { .. } => Some("agent_failed"),
+        });
+    }
+
+    fn end(mut self, error: Option<&str>) {
+        for (_, (span, began, name)) in std::mem::take(&mut self.tools) {
+            self.finish_tool(&span, began.elapsed(), &name, error.or(Some("cancelled")));
+        }
+        let span = &self.span;
+        if let Some(said) = &self.said {
+            span.record("gen_ai.output.messages", message("assistant", said));
+        }
+        if let Some(error) = error {
+            meh_telemetry::failed(span, error);
+        }
+        span.in_scope(|| {
             let about = [
                 ("gen_ai.operation.name", "invoke_agent"),
                 ("gen_ai.provider.name", self.provider),
@@ -272,7 +287,6 @@ pub fn tool_in<'a>(method: &str, params: &'a Value) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::event::Usage;
     use meh_telemetry::testing::{Recorded, spans};
 
     fn step(status: StepStatus) -> EventKind {
@@ -333,8 +347,12 @@ mod tests {
                 .unwrap_or_else(|| panic!("no {name} in {spans:#?}"))
         };
         let turn = named("invoke_agent Codex");
-        assert_eq!(turn.trace.to_string(), "0af7651916cd43dd8448eb211c80319c");
-        assert_eq!(turn.parent.unwrap().to_string(), "b7ad6b7169203331");
+        assert_ne!(turn.trace.to_string(), "0af7651916cd43dd8448eb211c80319c");
+        assert_eq!(turn.parent, None);
+        assert_eq!(
+            turn.data["sentry.previous_trace"],
+            "0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-1"
+        );
         for inside in ["execute_tool commandExecution", "tools/call ask_user"] {
             let span = named(inside);
             assert_eq!((span.trace, span.parent), (turn.trace, Some(turn.id)));
@@ -344,6 +362,62 @@ mod tests {
         assert_eq!(data["gen_ai.request.model"], "gpt-6-luna");
         assert_eq!(data["gen_ai.usage.input_tokens"], 1000);
         assert_eq!(data["gen_ai.usage.cache_read.input_tokens"], 900);
+    }
+
+    fn begin(traced: &mut Traced) {
+        let choice = ModelChoice {
+            model: "gpt-6-luna".into(),
+            effort: None,
+        };
+        traced.begin(ThreadId::made_at(1), Some(Harness::Codex), &choice, &[]);
+    }
+
+    fn ended_by(kind: &EventKind) -> Vec<Recorded> {
+        spans(false, || {
+            let mut traced = Traced::default();
+            begin(&mut traced);
+            traced.saw(&step(StepStatus::Running));
+            traced.saw(kind);
+        })
+    }
+
+    #[test]
+    fn a_restart_is_told_apart_from_somebody_stopping_it() {
+        let cut_off = |by| EventKind::Paused {
+            window: String::new(),
+            until_ms: 0,
+            auto_resume: true,
+            tries_again: false,
+            cut_off: Some(by),
+        };
+        let stopped = EventKind::TurnFinished {
+            end: TurnEnd::Interrupted,
+            usage: Usage::default(),
+        };
+        for (kind, outcome) in [
+            (cut_off(CutOff::Meh), "restarted"),
+            (cut_off(CutOff::Agent), "agent_stopped"),
+            (stopped, "cancelled"),
+        ] {
+            let spans = ended_by(&kind);
+            assert_eq!(spans.len(), 2, "{spans:#?}");
+            assert!(spans.iter().all(|it| it.data["error.type"] == outcome));
+        }
+    }
+
+    #[test]
+    fn a_turn_that_goes_on_follows_the_one_that_was_cut_off_unless_somebody_asked() {
+        let before = |last: u8| Some(format!("00-{:032x}-{:016x}-01", 7, last));
+        for (asked, span) in [(None, 1), (before(2), 2)] {
+            let spans = spans(false, || {
+                let mut traced = Traced::default();
+                traced.asked_by(asked);
+                traced.goes_on_from(before(1));
+                begin(&mut traced);
+            });
+            let previous = &spans[0].data["sentry.previous_trace"];
+            assert_eq!(previous, &format!("{:032x}-{span:016x}-1", 7));
+        }
     }
 
     #[test]

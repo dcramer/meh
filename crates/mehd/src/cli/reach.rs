@@ -222,8 +222,7 @@ impl Reach {
         thread: ThreadId,
         request: R,
     ) -> Result<R::Reply> {
-        let path = format!("/v1/threads/{thread}");
-        self.post(&path, &request.into()).await
+        self.told(self.client.tell_thread(thread, &request.into()).await)
     }
 
     pub async fn worker<R: Request + Into<WorkerCommand>>(
@@ -231,8 +230,7 @@ impl Reach {
         worker: DeviceId,
         request: R,
     ) -> Result<R::Reply> {
-        let path = format!("/v1/workers/{worker}");
-        self.post(&path, &request.into()).await
+        self.told(self.client.tell_worker(worker, &request.into()).await)
     }
 
     pub async fn change(&self, op: Op) -> Result<()> {

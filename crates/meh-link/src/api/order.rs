@@ -28,12 +28,11 @@ pub struct Order {
 impl What {
     pub fn method(&self) -> String {
         let what: &'static str = self.into();
-        let command: &'static str = match self {
-            Self::Thread(thread) => thread.command.name(),
-            Self::Worker(worker) => (&worker.command).into(),
-            _ => return what.to_owned(),
-        };
-        format!("{what}/{command}")
+        match self {
+            Self::Thread(thread) => thread.command.method(),
+            Self::Worker(worker) => worker.command.method(),
+            _ => what.to_owned(),
+        }
     }
 }
 

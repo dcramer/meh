@@ -11,6 +11,7 @@ use crate::{
     look::{SLAB, look},
     motion::{News, pace},
     names,
+    opening::Launching,
     over::{Kind, Over, then},
     page::{self, HeldThread, PageEvent, Said, Subthreads, ThreadsPr, Waiting},
     panel::{Region, Side},
@@ -145,10 +146,14 @@ pub struct Shell {
     pub escape: Escape,
     pub talk: Option<Talk>,
     pub talk_key: TalkKey,
+    launching: Option<Launching>,
 }
 
 struct Opening;
 impl Global for Opening {}
+
+pub struct Launch(pub Option<Launching>);
+impl Global for Launch {}
 
 pub fn come_back(to: Option<ThreadId>, cx: &mut App) {
     if cx.windows().is_empty() {
@@ -379,7 +384,11 @@ impl Shell {
             escape: Escape::default(),
             talk: None,
             talk_key: TalkKey::default(),
+            launching: None,
         };
+        if at.is_none() {
+            shell.launches(paired, window, cx);
+        }
         if !paired {
             shell.setup = Some(Setup::first(&shell.hub, window, cx));
             shell.use_the_gateway_here(cx);
@@ -392,6 +401,35 @@ impl Shell {
         shell.see_if_its_front(window, cx);
         shell.hub_changed(window, cx);
         shell
+    }
+
+    fn launches(&mut self, is_paired: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !cx.has_global::<Launch>() {
+            return;
+        }
+        self.launching = cx.remove_global::<Launch>().0;
+        if let Some(launching) = self.launching.as_mut().filter(|_| is_paired) {
+            let has_kept = !self.hub.read(cx).index.threads.is_empty();
+            launching.connects(has_kept);
+        }
+        cx.on_next_frame(window, |_, window, cx| {
+            cx.on_next_frame(window, |shell, _, _| {
+                shell.launching = shell.launching.take().and_then(Launching::drawn);
+            });
+        });
+    }
+
+    fn follow_launch(&mut self, cx: &App) {
+        let Some(launching) = self.launching.take() else {
+            return;
+        };
+        match &self.hub.read(cx).status {
+            Status::Connecting => self.launching = Some(launching),
+            Status::Online => self.launching = launching.connected(),
+            Status::Offline(_) => launching.couldnt_connect("offline"),
+            Status::Refused(_) => launching.couldnt_connect("refused"),
+            Status::TooOld => launching.couldnt_connect("too_old"),
+        }
     }
 
     fn see_if_its_front(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -485,6 +523,7 @@ impl Shell {
     }
 
     fn hub_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_launch(cx);
         self.start_arrived(window, cx);
         let hub = self.hub.read(cx);
         if hub.status == Status::Online {

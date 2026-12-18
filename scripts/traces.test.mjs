@@ -53,6 +53,19 @@ test('a panel is listed by name, and one that only updates is routine', () => {
   assert.deepEqual(pick(traces, read([])).shown.map(({ name }) => name), ['open panel files']);
 });
 
+test('a request says what it asked for, and what is asked all the time is routine', () => {
+  const asks = (trace, method) => sent('meh-app', '', { ...span(trace, undefined, 'POST /v1/threads/{thread}', 0, 0.2), trace_id: trace, data: { 'rpc.method': method } });
+  const { traces } = collect([asks('dd44', 'thread/send'), asks('ee55', 'thread/panels'), asks('ff66', 'thread/watch_folder')]);
+  assert.deepEqual(pick(traces, read([])).shown.map(({ name }) => name), ['POST /v1/threads/{thread} thread/send']);
+});
+
+test('a turn says which trace it came after', () => {
+  const turn = sent('mehd', '', { ...span('7', undefined, 'invoke_agent Codex', 0, 9), trace_id: 'cc77', data: { 'sentry.previous_trace': 'aa11223344-2-1' } });
+  const { traces } = collect([turn]);
+  assert.match(tree(traces[0]), /  after aa112233\n/);
+  assert.equal(pick(traces, read(['aa112233'])).shown.length, 1);
+});
+
 test('a log line outside any trace is kept', () => {
   assert.deepEqual(collect([logged('cc33', undefined, 'ready')]).alone.map(({ text }) => text), ['ready']);
 });

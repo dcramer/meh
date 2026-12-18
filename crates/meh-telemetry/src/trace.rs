@@ -49,10 +49,14 @@ pub fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) ->
     spawn_blocking(move || span.in_scope(work))
 }
 
-pub fn exited(span: &Span, code: Option<i32>) {
+pub fn answered(span: &Span, code: Option<i32>) {
     if let Some(code) = code {
         span.record("process.exit.code", code);
     }
+}
+
+pub fn exited(span: &Span, code: Option<i32>) {
+    answered(span, code);
     if code != Some(0) {
         failed(
             span,
@@ -70,6 +74,7 @@ pub fn failed(span: &Span, kind: &str) {
     let status = match kind {
         "cancelled" => SpanStatus::Cancelled,
         "timeout" => SpanStatus::DeadlineExceeded,
+        "restarted" => SpanStatus::Aborted,
         _ => SpanStatus::InternalError,
     };
     span.in_scope(|| {

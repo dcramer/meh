@@ -70,9 +70,8 @@ take it away, but can't give one to a copy that was built without.
 `MEH_LOG` is how much goes in the log: `error`, `warn`, `info`, `debug` or `trace`.
 
 meh ignores `SENTRY_DSN` and `SENTRY_SPOTLIGHT`, which belong to whatever project your terminal is
-in. There's no sampling:
-what a script says in `traceparent` about its own trace doesn't change whether meh sends
-its part.
+in. Nothing is sampled: what a script says in `traceparent` about its own trace doesn't change whether
+meh sends its part. Only [routine work](#routine-work) that went well stays out.
 
 ## Lines of code in a crash
 
@@ -93,18 +92,35 @@ scripts/upload-symbols.sh target/symbols --no-upload
 
 ## What there is
 
-One trace covers a turn from start to finish, across devices:
+**A trace is one wait.** It begins with what somebody did, and ends when they stop waiting for it. The app stays
+open for days and a thread goes on for weeks, so neither is a trace. A thread is many of them.
+
+Sending a message is a wait for the agent's first sign of life, across devices:
 
 ```
-http.client          POST /v1/threads/{thread}        the app
-  http.server        POST /v1/threads/{thread}        the gateway
-    rpc.server       thread/send                      the device the thread runs on
-      gen_ai.invoke_agent    invoke_agent Codex       the turn: model, tokens, how it ended
-        gen_ai.execute_tool  execute_tool Bash        what the agent did
-        mcp.server           tools/call ask_user      what it asked of meh
+ui.action            send message                     the app. Also `start thread`
+  http.client        POST /v1/threads/{thread}
+    http.server      POST /v1/threads/{thread}        the gateway
+      rpc.server     thread/send                      the device the thread runs on
+  ui.action.step     wait for the agent               until it says or does something
 ```
 
-Another covers opening something in the app, from the click until it's on screen:
+A message that has to wait its turn ends there, with `meh.queued`.
+
+What the agent does next can take an hour, and people do other things meanwhile. So the turn is a trace of its own:
+
+```
+gen_ai.invoke_agent    invoke_agent Codex             model, tokens, how it ended
+  gen_ai.execute_tool  execute_tool Bash              what the agent did
+  mcp.server           tools/call ask_user            what it asked of meh
+```
+
+It links to the message's trace with `sentry.previous_trace`, and Sentry shows the way back. `./dev trace` says
+`after` and the other's ID. When mehd stops during a turn, that turn ends as `restarted`, and the one that goes on
+after it links to it. `cancelled` is only for what a person stopped. A turn is sent once it's over, so one that's
+still going isn't in Sentry yet.
+
+Opening something in the app lasts from the click until it's on screen:
 
 ```
 ui.load              open thread                      the app, with how many events it has
@@ -119,25 +135,38 @@ ui.load              open thread                      the app, with how many eve
 
 `open panel` says which in `meh.panel`, and `update panel` is one that was already there. `open page`, `open block`
 and `open search` are a web page in the panel, something large from a thread, and a search. What's left before it
-shows ends as `cancelled`. In an `open thread` that the app still had or had loaded early, `meh.was_here` is true: it's
+shows ends as `cancelled`. `open app` lasts from the start of the program until its window is drawn and it has heard
+from the gateway, in the steps `open window` and `connect`. In an `open thread` that the app still had or had loaded early, `meh.was_here` is true: it's
 drawn first and caught up after.
 
-Anything that takes over 500 ms also logs `slow to show`, with `meh.took_ms`. To see those:
+Anything that takes over 500 ms, or 2 seconds for `open app`, also logs `slow to show`, with `meh.took_ms`. To see those:
 `./dev trace --log slow to show`. A new screen gets this from `Opening` in
 [`opening.rs`](../crates/meh-app/src/opening.rs). Start what it needs inside `within`, because Sentry's layer
 nests a span in the one that's active and ignores any other parent.
 
-Programs that meh runs, such as git, are `process` spans. The names are from OpenTelemetry's
+Programs that meh runs, such as git, are `process` spans. git also answers with its exit code, such as 1 for "no",
+and that isn't a failure: `is_an_answer` in [`worktree.rs`](../crates/mehd/src/worktree.rs) knows which. The names are from OpenTelemetry's
 conventions for [HTTP](https://opentelemetry.io/docs/specs/semconv/http/),
 [RPC](https://opentelemetry.io/docs/specs/semconv/rpc/) and
 [generative AI, agents and MCP](https://github.com/open-telemetry/semantic-conventions-genai).
 What they have no word for starts with `meh.`. Devices pass a trace on with W3C's
 `traceparent`.
 
-The metrics are `gen_ai.client.invoke_agent.duration`, `gen_ai.execute_tool.duration` and
+Every span says where it's from, in `service.name`, `os.name` and `meh.way`: `loopback`, `tailnet` or `network`,
+for how that program reaches its gateway. `rpc.method` is what a request asked for, since many share one path.
+
+The metrics are `gen_ai.client.invoke_agent.duration`, `gen_ai.execute_tool.duration`,
+`meh.ui.first_answer.duration`, from sending until the agent's first sign, and
 `meh.ui.open.duration`, which leaves out updates and what was cancelled.
 Errors have a type, a message and a stack, and those of the conversation page have the
 page's own stack.
+
+### Routine work
+
+What nobody waits for, such as a panel that looks for changes every few seconds, would bury the rest. `ROUTINE` in
+[`shape.rs`](../crates/meh-telemetry/src/shape.rs) lists it, and it's only sent when it fails or takes over 500 ms.
+Sending a build to a device is one span, `send build`, plus the parts that failed. `./dev trace` still gets all of it,
+and lists it when you ask for it by name.
 
 ## What's private
 

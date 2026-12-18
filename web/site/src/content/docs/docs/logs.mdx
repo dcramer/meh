@@ -15,8 +15,8 @@ General**, and every device follows it.
 | --- | --- |
 | **Crashes:** where in meh's code, its version, your system | Messages, prompts and thinking |
 | **Errors:** what failed, the kind of error, and where in meh's code | Commands, their output, files and diffs |
-| **Traces:** names and timings of one turn or of opening something, the model, tokens | Names of people, devices, projects, branches and threads |
-| **Metrics:** how long turns, tools and opening something take | Email addresses, network addresses, links and paths |
+| **Traces:** names and timings of a message, a turn or opening something, the model, tokens, your system, and whether a device reaches its gateway on the same computer, over Tailscale or another network | Names of people, devices, projects, branches and threads |
+| **Metrics:** how long turns, tools, first answers and opening something take | Email addresses, network addresses, links and paths |
 | **Runs:** when meh started, and if it crashed | Anything that looks like a key |
 
 Reports are cleaned on your device, before they leave it.
@@ -28,18 +28,29 @@ other, but says nothing about who you are.
 An error's own text stays on your device, because git and your scripts write what they like in it. We only hear that git
 failed, not what it said.
 
-## One turn, one trace
+## One wait, one trace
 
-A trace follows a message across your devices:
+A trace lasts as long as somebody waits. One follows a message across your devices, until the agent's first sign
+of life:
 
 ```text
-POST /v1/threads/{thread}        the app
-└─ POST /v1/threads/{thread}     the gateway
-   └─ thread/send                the worker
-      └─ invoke_agent Codex      the turn: model, tokens, how it ended
-         ├─ execute_tool Bash    what the agent did
-         └─ tools/call ask_user  what it asked of meh
+send message                        the app
+├─ POST /v1/threads/{thread}
+│  └─ POST /v1/threads/{thread}     the gateway
+│     └─ thread/send                the worker
+└─ wait for the agent
 ```
+
+The turn that follows is a trace of its own, with a link back to the message:
+
+```text
+invoke_agent Codex                  the turn: model, tokens, how it ended
+├─ execute_tool Bash                what the agent did
+└─ tools/call ask_user              what it asked of meh
+```
+
+Opening the app or a thread is one too. What meh does all the time in the background is only sent when it's slow or
+fails.
 
 The names are [OpenTelemetry's](https://opentelemetry.io/docs/specs/semconv/).
 

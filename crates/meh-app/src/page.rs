@@ -1,4 +1,5 @@
 use crate::{
+    asking::Asking,
     fence,
     opening::{Opening, Screen},
     web::Web,
@@ -231,6 +232,7 @@ pub struct Page {
     opening: Option<Opening>,
     starting_web: Option<Span>,
     drawing: Option<Span>,
+    asking: Option<Asking>,
 }
 
 pub enum PageEvent {
@@ -294,6 +296,7 @@ impl Page {
             opening: None,
             starting_web: None,
             drawing: None,
+            asking: None,
         });
         let (hears, web) = (page.downgrade(), Rc::downgrade(&page.read(cx).web));
         window
@@ -463,7 +466,9 @@ impl Page {
         if self.thread() == Some(thread) {
             return;
         }
+        let asking = self.asking.take().filter(|it| it.is_in(thread));
         self.close();
+        self.asking = asking;
         if let Some(summary) = self.starting.get(&thread).cloned() {
             self.copies.open(thread);
             self.serve(link, thread, Some(Copy::starting(summary)));
@@ -521,6 +526,7 @@ impl Page {
 
     pub fn didnt_start(&mut self, thread: ThreadId) {
         self.starting.remove(&thread);
+        self.wasnt_asked(thread);
         self.forget_unsent(thread);
     }
 
@@ -545,6 +551,16 @@ impl Page {
             self.call("sending", &[&message]);
         }
         message.number
+    }
+
+    pub fn asks(&mut self, asking: Asking) {
+        self.asking = Some(asking);
+    }
+
+    pub fn wasnt_asked(&mut self, thread: ThreadId) {
+        if let Some(asking) = self.asking.take_if(|it| it.is_in(thread)) {
+            asking.failed("refused");
+        }
     }
 
     pub fn sent(&mut self, thread: ThreadId, number: u64) {
@@ -634,7 +650,7 @@ impl Page {
     }
 
     pub fn close(&mut self) {
-        self.following = None;
+        (self.following, self.asking) = (None, None);
         drop(self.stops_opening());
         self.finds = None;
         self.shown = false;
@@ -695,6 +711,7 @@ impl Page {
 
     fn news(&mut self, news: Vec<ThreadNews>, cx: &mut Context<Self>) {
         for news in news {
+            self.asking = self.asking.take().and_then(|asking| asking.hears(&news));
             match news {
                 ThreadNews::Turns { page } => {
                     let copy = Copy::from(*page);

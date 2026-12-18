@@ -1,4 +1,4 @@
-use super::{ClientError, Result, builder, built, send};
+use super::{ClientError, Result, builder, built, send, way_to};
 use reqwest::Method;
 use std::{
     sync::{
@@ -41,7 +41,9 @@ pub(super) struct Ways {
 async fn answers(http: &reqwest::Client, address: &str) -> Result<()> {
     let path = "/v1/challenge";
     let request = http.post(format!("https://{address}{path}")).json(&());
-    send(request, &Method::POST, address, path).await.map(drop)
+    send(request, &Method::POST, address, path, None)
+        .await
+        .map(drop)
 }
 
 impl Ways {
@@ -97,6 +99,7 @@ impl Ways {
                 addresses[..=at].rotate_right(1);
             }
         });
+        meh_telemetry::reaches_its_gateway_by(way_to(&way.address));
         let way = Arc::new(way);
         *held = Some(way.clone());
         self.live.send_replace(way.number);

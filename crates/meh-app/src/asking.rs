@@ -1,0 +1,264 @@
+use meh_link::api::ThreadNews;
+use meh_proto::{
+    event::{EventKind, Live, SETUP_STEP, TurnEnd},
+    id::{MessageId, ThreadId},
+};
+use std::time::Instant;
+use tracing::{Span, field::Empty, info_span};
+
+pub struct Asking {
+    span: Span,
+    waiting: Option<Span>,
+    began: Instant,
+    what: &'static str,
+    thread: ThreadId,
+    message: Option<MessageId>,
+    is_over: bool,
+}
+
+#[derive(Debug, PartialEq)]
+enum Sign {
+    Arrived { queued: bool },
+    Answered,
+    Ended(Option<&'static str>),
+}
+
+impl Asking {
+    pub fn message(thread: ThreadId, message: MessageId) -> Self {
+        Self::start("send message", thread, Some(message))
+    }
+
+    pub fn thread(thread: ThreadId) -> Self {
+        Self::start("start thread", thread, None)
+    }
+
+    fn start(what: &'static str, thread: ThreadId, message: Option<MessageId>) -> Self {
+        let span = info_span!(
+            "ask",
+            sentry.op = "ui.action",
+            sentry.name = what,
+            otel.status_code = Empty,
+            "error.type" = Empty,
+            meh.queued = Empty,
+        );
+        Self {
+            span,
+            waiting: None,
+            began: Instant::now(),
+            what,
+            thread,
+            message,
+            is_over: false,
+        }
+    }
+
+    pub fn is_in(&self, thread: ThreadId) -> bool {
+        self.thread == thread
+    }
+
+    pub fn within<T>(&self, work: impl FnOnce() -> T) -> T {
+        self.span.in_scope(work)
+    }
+
+    pub fn failed(mut self, why: &str) {
+        self.end(Some(why));
+    }
+
+    pub fn hears(mut self, news: &ThreadNews) -> Option<Self> {
+        let signs: Vec<_> = match news {
+            ThreadNews::Event { event } => self.sign(&event.kind).into_iter().collect(),
+            ThreadNews::Turns { page } => {
+                let events = page.turns.iter().flat_map(|turn| &turn.events);
+                events.filter_map(|event| self.sign(&event.kind)).collect()
+            }
+            ThreadNews::Live {
+                live: Live::Text { .. },
+            } => vec![Sign::Answered],
+            _ => return Some(self),
+        };
+        signs.into_iter().for_each(|sign| self.take(&sign));
+        (!self.is_over).then_some(self)
+    }
+
+    fn sign(&self, kind: &EventKind) -> Option<Sign> {
+        match kind {
+            EventKind::UserMessage {
+                id,
+                device: Some(_),
+                queued,
+                ..
+            } if self.message.is_none_or(|own| own == *id) => {
+                Some(Sign::Arrived { queued: *queued })
+            }
+            EventKind::Step(step) if step.id == SETUP_STEP => None,
+            EventKind::AgentMessage { .. }
+            | EventKind::Replied { .. }
+            | EventKind::Plan { .. }
+            | EventKind::Step(_)
+            | EventKind::Shown { .. }
+            | EventKind::Asked { .. } => Some(Sign::Answered),
+            EventKind::TurnFinished { end, .. } => Some(Sign::Ended(match end {
+                TurnEnd::Finished => None,
+                TurnEnd::Interrupted => Some("cancelled"),
+                TurnEnd::Failed { .. } => Some("agent_failed"),
+            })),
+            EventKind::Paused { .. } => Some(Sign::Ended(Some("paused"))),
+            EventKind::SignInNeeded { .. } => Some(Sign::Ended(Some("signed_out"))),
+            _ => None,
+        }
+    }
+
+    fn take(&mut self, sign: &Sign) {
+        let has_arrived = self.waiting.is_some();
+        match sign {
+            _ if self.is_over => {}
+            Sign::Arrived { queued } => {
+                self.span.record("meh.queued", queued);
+                if *queued {
+                    return self.end(None);
+                }
+                self.waiting = Some(self.within(|| {
+                    info_span!(
+                        "wait",
+                        sentry.op = "ui.action.step",
+                        sentry.name = "wait for the agent",
+                    )
+                }));
+            }
+            Sign::Answered if has_arrived => {
+                self.within(|| {
+                    let about = [("meh.asked", self.what)];
+                    let took = self.began.elapsed();
+                    meh_telemetry::timed("meh.ui.first_answer.duration", took, &about);
+                });
+                self.end(None);
+            }
+            Sign::Ended(why) if has_arrived => self.end(*why),
+            Sign::Answered | Sign::Ended(_) => {}
+        }
+    }
+
+    fn end(&mut self, error: Option<&str>) {
+        self.is_over = true;
+        self.waiting = None;
+        if let Some(error) = error {
+            meh_telemetry::failed(&self.span, error);
+        }
+    }
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        if !self.is_over {
+            self.end(Some("cancelled"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_proto::{
+        content::Block,
+        event::{Event, Step, StepKind, StepStatus, Usage},
+        id::DeviceId,
+    };
+    use meh_telemetry::testing::{Recorded, spans};
+    use std::prelude::v1::test;
+
+    fn said(id: MessageId, queued: bool) -> EventKind {
+        EventKind::UserMessage {
+            id,
+            content: vec![],
+            device: Some(DeviceId::made_at(1)),
+            queued,
+            from: None,
+        }
+    }
+
+    fn step(id: &str) -> EventKind {
+        EventKind::Step(Step {
+            id: id.to_owned(),
+            kind: StepKind::Run,
+            tool: None,
+            brief: None,
+            subject: String::new(),
+            status: StepStatus::Running,
+            files: vec![],
+            result: vec![],
+            helper: None,
+        })
+    }
+
+    fn answer() -> EventKind {
+        EventKind::AgentMessage {
+            id: MessageId::made_at(9),
+            content: vec![Block::text("Hello")],
+        }
+    }
+
+    fn after(own: MessageId, kinds: Vec<EventKind>) -> (Vec<Recorded>, bool) {
+        let mut is_waiting = true;
+        let spans = spans(false, || {
+            let mut asking = Some(Asking::message(ThreadId::made_at(1), own));
+            for (seq, kind) in (1..).zip(kinds) {
+                let event = Event {
+                    seq,
+                    at_ms: seq,
+                    kind,
+                };
+                let news = ThreadNews::Event { event };
+                asking = asking.and_then(|asking| asking.hears(&news));
+            }
+            is_waiting = asking.is_some();
+        });
+        (spans, is_waiting)
+    }
+
+    fn outcome(spans: &[Recorded]) -> Option<&str> {
+        spans[0].data.get("error.type")?.as_str()
+    }
+
+    #[test]
+    fn it_lasts_until_the_agent_shows_the_first_thing() {
+        let own = MessageId::made_at(2);
+        let others = said(MessageId::made_at(3), true);
+        let before = vec![answer(), others, said(own, false), step(SETUP_STEP)];
+        assert!(after(own, before.clone()).1, "it still waits");
+        for first in [answer(), step("call-1")] {
+            let (spans, is_waiting) = after(own, [before.clone(), vec![first]].concat());
+            assert!(!is_waiting);
+            let names: Vec<_> = spans.iter().map(|span| span.name.as_str()).collect();
+            assert_eq!(names, ["send message", "wait for the agent"]);
+            assert_eq!(outcome(&spans), None);
+        }
+    }
+
+    #[test]
+    fn one_that_waits_its_turn_is_over_once_it_is_in_line() {
+        let own = MessageId::made_at(2);
+        let (spans, is_waiting) = after(own, vec![said(own, true)]);
+        assert!(!is_waiting);
+        assert_eq!(spans.len(), 1);
+        assert_eq!(spans[0].data["meh.queued"], true);
+    }
+
+    #[test]
+    fn it_says_why_no_answer_came() {
+        let failed = EventKind::TurnFinished {
+            end: TurnEnd::Failed {
+                error: "secret".to_owned(),
+            },
+            usage: Usage::default(),
+        };
+        let own = MessageId::made_at(2);
+        let (spans, _) = after(own, vec![said(own, false), failed]);
+        assert_eq!(outcome(&spans), Some("agent_failed"));
+        let (spans, _) = after(own, vec![said(own, false)]);
+        assert_eq!(
+            outcome(&spans),
+            Some("cancelled"),
+            "somebody went elsewhere"
+        );
+    }
+}

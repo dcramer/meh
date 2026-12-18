@@ -1,4 +1,5 @@
 use crate::{
+    asking::Asking,
     look::{SLAB, look},
     names::{self, Named as _},
     over::{Kind, then},
@@ -450,6 +451,7 @@ impl Shell {
                 page.sends(thread, &summary, Some(id), &content)
             })
         });
+        let asking = Asking::message(thread, id);
         let command = ThreadCommand::Send {
             id: Some(id),
             content: content.clone(),
@@ -459,12 +461,18 @@ impl Shell {
             clippy::disallowed_methods,
             reason = "the page shows the message while it is sent"
         )]
-        let sent = link.tell_thread(thread, command);
+        let sent = asking.within(|| link.tell_thread(thread, command));
+        if let Some(page) = &self.page {
+            page.update(cx, |page, _| page.asks(asking));
+        }
         self.ask_either(sent, window, cx, move |shell, answer, window, cx| {
             if let (Some(page), Some(number)) = (&shell.page, number) {
                 page.update(cx, |page, _| match &answer {
                     Ok(_) => page.sent(thread, number),
-                    Err(_) => page.wasnt_sent(number),
+                    Err(_) => {
+                        page.wasnt_asked(thread);
+                        page.wasnt_sent(number);
+                    }
                 });
             }
             let page = shell.page.as_ref();
@@ -562,7 +570,11 @@ impl Shell {
                 .update(cx, |hub, _| hub.thread_starts(&start, listed));
             self.go(At::Thread(id), window, cx);
         }
-        let asked = link.start_thread(start.clone());
+        let asking = Asking::thread(id);
+        let asked = asking.within(|| link.start_thread(start.clone()));
+        if let Some(page) = &self.page {
+            page.update(cx, |page, _| page.asks(asking));
+        }
         self.ask_either(asked, window, cx, move |shell, answer, window, cx| {
             let failed = answer.is_err() && shell.hub.update(cx, |hub, _| hub.thread_failed(id));
             if let (Err(error), true) = (answer, failed) {

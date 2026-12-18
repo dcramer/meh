@@ -128,6 +128,10 @@ impl ForThread {
         }
     }
 
+    pub fn method(&self) -> String {
+        format!("thread/{}", self.name())
+    }
+
     pub fn describe(&self) -> Option<String> {
         match self {
             Self::ThreadCommand(command) => command.describe().map(str::to_owned),

@@ -53,7 +53,7 @@ use std::{
 };
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio_rustls::TlsAcceptor;
-use tracing::{Instrument, field::Empty};
+use tracing::{Instrument, Span, field::Empty};
 
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
 const SMALL: usize = 16 * 1024;
@@ -251,6 +251,7 @@ async fn traced(request: Request, next: Next) -> Response {
         http.request.method = method,
         http.route = route,
         http.response.status_code = Empty,
+        rpc.method = Empty,
         url.scheme = "https",
         url.path = request.uri().path(),
         network.protocol.version = match request.version() {
@@ -364,6 +365,7 @@ async fn command(
     Path(thread): Path<ThreadId>,
     Json(command): Json<ForThread>,
 ) -> Result<Json<Value>> {
+    Span::current().record("rpc.method", command.method());
     gateway.command(device, thread, command).await.map(Json)
 }
 
@@ -373,6 +375,7 @@ async fn worker(
     Path(worker): Path<DeviceId>,
     Json(command): Json<WorkerCommand>,
 ) -> Result<Json<Value>> {
+    Span::current().record("rpc.method", command.method());
     gateway
         .command_worker(device, worker, command)
         .await

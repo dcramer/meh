@@ -1,11 +1,11 @@
-use super::{Actor, Result, answered, folder::SETUP_STEP};
+use super::{Actor, Result, answered};
 use crate::{
     adapter::{NotStarted, Running},
     worker::news_of,
 };
 use meh_proto::{
     content::Block,
-    event::{EventKind, Offer, PlanStatus, Step, StepKind, StepStatus, TurnEnd},
+    event::{EventKind, Offer, PlanStatus, SETUP_STEP, Step, StepKind, StepStatus, TurnEnd},
     id::{MessageId, QuestionId},
 };
 

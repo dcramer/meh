@@ -4,6 +4,7 @@ mod exception;
 mod kind;
 mod outbox;
 mod receiver;
+mod shape;
 #[cfg(any(test, feature = "test"))]
 pub mod testing;
 mod trace;
@@ -12,7 +13,8 @@ pub use clean::{set_names, without_keys};
 pub use kind::kind_of;
 pub use outbox::{content, follow, follow_ours, is_on, test};
 pub use receiver::{Ours, Receiver, Setting, is_built_in, is_dsn};
-pub use trace::{blocking, exited, failed, here, process, resume, timed};
+pub use shape::reaches_its_gateway_by;
+pub use trace::{answered, blocking, exited, failed, here, process, resume, timed};
 pub use tracing_subscriber::fmt::MakeWriter;
 pub use uuid::Uuid;
 

@@ -8,7 +8,7 @@ use crate::{
 };
 use meh_proto::{
     content::Block,
-    event::{EventKind, PrState, Step, StepKind, StepStatus, TurnEnd},
+    event::{EventKind, PrState, SETUP_STEP, Step, StepKind, StepStatus, TurnEnd},
     id::ThreadId,
 };
 use std::{
@@ -270,8 +270,6 @@ pub(super) async fn finished(script: Option<&mut SettingUp>) -> std::result::Res
         None => std::future::pending().await,
     }
 }
-
-pub(super) const SETUP_STEP: &str = "setup";
 
 fn setup_step(script: &str, status: StepStatus, error: Option<String>) -> EventKind {
     EventKind::Step(Step {

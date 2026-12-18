@@ -19,7 +19,8 @@ in the memory of \`sentry local\`. Routine requests are left out unless you name
 
 const root = resolve(import.meta.dirname, '..');
 const staged = join(root, 'target/staged/meh');
-const ROUTINE = /\/v1\/(token|news|index)|\/link\/|\/events$|^update panel/;
+const ROUTINE = /\/v1\/(token|challenge|news|index)|\/link\/|\/events$|^update panel| (thread\/(panels|look_in_folder|watch_folder)|worker\/take_part)$/;
+const PREVIOUS = 'sentry.previous_trace';
 const PORTS = [8969, 8970, 8971, 8972, 8973];
 const addressOf = (folder) => join(folder, 'target/traces-to');
 
@@ -91,15 +92,16 @@ export function collect(envelopes) {
   const byTrace = [...traces.values()].map((trace) => {
     trace.spans.sort((one, other) => one.begin - other.begin);
     const [first] = trace.spans;
-    const panel = first.data?.['meh.panel'];
-    return { ...trace, name: panel ? `${first.name} ${panel}` : first.name, begin: first.begin, end: Math.max(...trace.spans.map(({ end }) => end)) };
+    const about = first.data?.['meh.panel'] ?? first.data?.['rpc.method'];
+    const after = trace.spans.map(({ data }) => data?.[PREVIOUS]?.split('-')[0]).find(Boolean);
+    return { ...trace, after, name: about && !first.name.endsWith(about) ? `${first.name} ${about}` : first.name, begin: first.begin, end: Math.max(...trace.spans.map(({ end }) => end)) };
   });
   const known = new Map(byTrace.map((trace) => [trace.id, trace]));
   const alone = logs.filter((log) => !known.get(log.trace)?.logs.push(log));
   return { traces: byTrace.sort((one, other) => one.begin - other.begin), logs, alone };
 }
 
-const HIDDEN = /^(code|sentry|otel|thread|os|server|network|url|device|service|telemetry|meh\.home$|http\.request\.method|http\.route|process\.executable|rpc\.system|log\.|parent_span_id$)/;
+const HIDDEN = /^(code|sentry|otel|thread|os|server|network|url|device|service|telemetry|meh\.home$|meh\.way$|http\.request\.method|http\.route|process\.executable|rpc\.system|log\.|parent_span_id$)/;
 const short = (value) => {
   const text = String(typeof value === 'object' ? JSON.stringify(value) : value).replaceAll('\n', ' ');
   return text.length > 100 ? `${text.slice(0, 100)}…` : text;
@@ -117,7 +119,7 @@ export function line(trace) {
 export function tree(trace) {
   const known = new Set(trace.spans.map(({ id }) => id));
   const all = [...trace.spans, ...trace.logs].sort((one, other) => one.begin - other.begin);
-  const out = [`${clock(trace.begin)}  ${trace.id}  ${ms(trace.end - trace.begin)}`];
+  const out = [`${clock(trace.begin)}  ${trace.id}  ${ms(trace.end - trace.begin)}${trace.after ? `  after ${trace.after.slice(0, 8)}` : ''}`];
   const show = (it, depth) => {
     const after = `+${ms(it.begin - trace.begin)}`.padStart(10);
     const what = it.text === undefined ? `${it.name}  ${ms(it.end - it.begin)}` : `${it.level}: ${short(it.text)}`;
@@ -154,7 +156,7 @@ export function read(args) {
 
 export function pick(traces, { words, slow, failed, home, since, most }, now = Date.now()) {
   const found = traces.filter((trace) => {
-    const text = () => [trace.id, ...trace.spans.map(({ name, data }) => `${name} ${facts(data)}`), ...trace.logs.map(({ text }) => text)].join(' ').toLowerCase();
+    const text = () => [trace.id, trace.after, ...trace.spans.map(({ name, data }) => `${name} ${facts(data)}`), ...trace.logs.map(({ text }) => text)].join(' ').toLowerCase();
     return (
       (words.length ? words.every((word) => text().includes(word)) : !ROUTINE.test(trace.name)) &&
       (!failed || wentWrong(trace)) &&

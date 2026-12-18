@@ -650,7 +650,8 @@ impl Link {
     where
         R: Request<Reply: Send + 'static> + Into<ForThread>,
     {
-        self.post(format!("/v1/threads/{thread}"), request.into())
+        let (client, command) = (self.client.clone(), request.into());
+        self.ask(async move { client.tell_thread(thread, &command).await })
     }
 
     pub fn tabs(&self, thread: ThreadId) -> Asked<Vec<Tab>> {
@@ -721,7 +722,8 @@ impl Link {
     where
         R: Request<Reply: Send + 'static> + Into<WorkerCommand>,
     {
-        self.post(format!("/v1/workers/{worker}"), request.into())
+        let (client, command) = (self.client.clone(), request.into());
+        self.ask(async move { client.tell_worker(worker, &command).await })
     }
 
     pub fn send_build(
@@ -732,7 +734,15 @@ impl Link {
         has_taken: impl Fn(Percent) + Send + Sync + 'static,
     ) -> Asked<()> {
         let link = self.clone();
-        self.ask(async move {
+        let span = tracing::info_span!(
+            "send_build",
+            sentry.op = "meh.send_build",
+            sentry.name = "send build",
+            otel.status_code = Empty,
+            "error.type" = Empty,
+            meh.bytes = carried.build.size,
+        );
+        let sending = async move {
             let bytes = tokio::fs::read(&carried.path).await;
             let bytes = bytes.map_err(ClientError::NoBuild)?;
             let build = carried.build;
@@ -755,7 +765,17 @@ impl Link {
                 has_taken(((at + size) * 100 / whole) as Percent);
             }
             Ok(())
-        })
+        };
+        self.ask(
+            async move {
+                let sent = sending.await;
+                if sent.is_err() {
+                    meh_telemetry::failed(&Span::current(), "not_sent");
+                }
+                sent
+            }
+            .instrument(span),
+        )
     }
 
     pub fn set_secret(&self, project: ProjectId, name: String, value: String) -> Asked<()> {
@@ -841,8 +861,7 @@ impl Link {
         worker: DeviceId,
         request: R,
     ) -> Result<R::Reply> {
-        let path = format!("/v1/workers/{worker}");
-        self.client.post(&path, &request.into()).await
+        self.client.tell_worker(worker, &request.into()).await
     }
 
     pub fn is_own(&self, device: DeviceId) -> bool {

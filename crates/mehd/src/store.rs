@@ -147,6 +147,8 @@ pub struct Local {
     pub cut_offs: Vec<u64>,
     #[serde(default)]
     pub starts_over: bool,
+    #[serde(default)]
+    pub traced_turn: Option<String>,
 }
 
 impl Local {

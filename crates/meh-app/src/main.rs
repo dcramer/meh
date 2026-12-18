@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod archive;
+mod asking;
 mod chips;
 mod composer;
 mod edge;
@@ -48,7 +49,7 @@ mod zoom;
 
 use base64::prelude::*;
 use gpui_kit::*;
-use meh_client::claim::Openings;
+use meh_client::{claim::Openings, prefs::Folder};
 
 actions!(
     meh,
@@ -150,7 +151,12 @@ fn menus() -> Vec<Menu> {
     ]
 }
 
-fn start(openings: Option<Openings>, zoom: zoom::Zoom, cx: &mut App) -> anyhow::Result<()> {
+fn start(
+    openings: Option<Openings>,
+    zoom: zoom::Zoom,
+    launching: opening::Launching,
+    cx: &mut App,
+) -> anyhow::Result<()> {
     gpui_kit::init(cx);
     look::load_fonts(cx)?;
     #[cfg(debug_assertions)]
@@ -190,6 +196,7 @@ fn start(openings: Option<Openings>, zoom: zoom::Zoom, cx: &mut App) -> anyhow::
         async {}
     })
     .detach();
+    cx.set_global(shell::Launch(Some(launching)));
     shell::Shell::open(None, cx);
     cx.activate(true);
     Ok(())
@@ -215,10 +222,7 @@ fn only_one() -> Option<Option<Openings>> {
 
 #[cfg(not(target_os = "macos"))]
 fn only_one() -> Option<Option<Openings>> {
-    use meh_client::{
-        claim::{Claim, claim},
-        prefs::Folder,
-    };
+    use meh_client::claim::{Claim, claim};
     #[cfg(debug_assertions)]
     if std::env::args().any(|argument| argument == "--gallery") {
         return Some(None);
@@ -274,11 +278,15 @@ fn main() {
         eprintln!("meh is open already. Quit it first to run this one.");
         return;
     };
+    if let Ok(prefs) = Folder::usual().load() {
+        prefs.diagnostics.apply(prefs.install);
+    }
+    let launching = opening::Launching::start();
     let zoom = zoom::Zoom::default();
     let app = zoom.application().with_assets(logos::Assets);
     app.on_reopen(|cx| shell::come_back(None, cx));
     app.run(|cx| {
-        if let Err(error) = start(openings, zoom, cx) {
+        if let Err(error) = start(openings, zoom, launching, cx) {
             let _kind = meh_telemetry::kind_of(error.root_cause());
             tracing::error!("exception.message" = format!("{error:#}"), "couldn't start");
             cx.quit();

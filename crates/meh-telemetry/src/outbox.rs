@@ -1,4 +1,4 @@
-use crate::{Ours, Receiver, Setting, clean, developing::Developing};
+use crate::{Ours, Receiver, Setting, clean, developing::Developing, shape};
 use sentry::{Envelope, Transport, types::Dsn};
 use serde_json::{Value, json};
 use std::{
@@ -139,8 +139,14 @@ pub(crate) fn repacked(
     let mut left = false;
     while let (Some(head), Some(body)) = (lines.next(), lines.next()) {
         let mut head: Value = serde_json::from_str(head).ok()?;
-        let body: Value = serde_json::from_str(body).ok()?;
+        let mut body: Value = serde_json::from_str(body).ok()?;
         let kind = head["type"].as_str()?.to_owned();
+        if kind == "transaction" {
+            shape::complete(&mut body);
+            if reader == Reader::Anybody && !shape::is_worth_telling(&mut body) {
+                continue;
+            }
+        }
         let body = if receiver.is_full() {
             if kind == "log" && reader == Reader::Anybody {
                 continue;

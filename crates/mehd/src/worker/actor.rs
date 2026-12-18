@@ -914,7 +914,12 @@ impl Actor {
         let harness = self.shared.launcher.harness(self.summary.profile);
         let choice = &self.summary.choice;
         self.traced.begin(self.thread, harness, choice, content);
-        self.shared.trace(self.thread, self.traced.here());
+        let turn = self.traced.here();
+        self.shared.trace(self.thread, turn.clone());
+        if turn.is_some() {
+            self.local.traced_turn = turn;
+            self.save();
+        }
     }
 
     async fn start_turn(&mut self, content: &[Block], queued: Option<Queued>) {

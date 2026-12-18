@@ -72,7 +72,8 @@ fn git_with<S: AsRef<OsStr>>(
     passage: Option<&Passage>,
 ) -> Result<Vec<u8>> {
     let args: Vec<S> = args.into_iter().collect();
-    let span = meh_telemetry::process("git", &verb(&args));
+    let verb = verb(&args);
+    let span = meh_telemetry::process("git", &verb);
     let mut git = Command::new("git");
     if let Some(passage) = passage {
         let (name, key) = passage.key();
@@ -86,13 +87,26 @@ fn git_with<S: AsRef<OsStr>>(
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C")
         .output()?;
-    meh_telemetry::exited(&span, out.status.code());
+    let code = out.status.code();
+    if is_an_answer(&verb, code) {
+        meh_telemetry::answered(&span, code);
+    } else {
+        meh_telemetry::exited(&span, code);
+    }
     if !out.status.success() {
         return Err(GitError::Git(
             String::from_utf8_lossy(&out.stderr).trim().to_owned(),
         ));
     }
     Ok(out.stdout)
+}
+
+fn is_an_answer(verb: &str, code: Option<i32>) -> bool {
+    match code {
+        Some(1) => ["config", "diff", "ls-files", "merge-base", "rev-parse"].contains(&verb),
+        Some(2) => verb == "remote",
+        _ => false,
+    }
 }
 
 pub fn slug(title: &str) -> String {
@@ -628,6 +642,20 @@ mod tests {
     use super::*;
     use meh_proto::id::ThreadId;
     use std::fs;
+
+    #[test]
+    fn git_can_say_no_without_having_failed() {
+        for (verb, code, is_answer) in [
+            ("merge-base", Some(1), true),
+            ("merge-base", Some(128), false),
+            ("remote", Some(2), true),
+            ("remote", Some(1), false),
+            ("push", Some(1), false),
+            ("diff", None, false),
+        ] {
+            assert_eq!(is_an_answer(verb, code), is_answer, "{verb} {code:?}");
+        }
+    }
 
     #[test]
     fn a_report_says_that_git_failed_and_keeps_what_it_printed() {

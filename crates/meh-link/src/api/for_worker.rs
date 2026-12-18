@@ -45,6 +45,11 @@ requests! {
 }
 
 impl WorkerCommand {
+    pub fn method(&self) -> String {
+        let command: &'static str = self.into();
+        format!("worker/{command}")
+    }
+
     pub fn describe(&self) -> Option<String> {
         Some(match self {
             Self::Checkout(Checkout { project, path }) => {
