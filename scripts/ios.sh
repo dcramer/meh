@@ -312,8 +312,9 @@ case "$command" in
     [ $# = 0 ] || fail 'sim takes nothing else, or stop'
     phone_build
     own_simulator
-    open -g -a Simulator --args -CurrentDeviceUDID "$udid"
     xcrun simctl install "$udid" "$phone_app"
+    open -g -a Simulator --args -CurrentDeviceUDID "$udid" 2> /dev/null ||
+      echo "this Xcode has no Simulator app to show it in, so see it with: xcrun simctl io $udid screenshot <file>"
     look_at=$(node scripts/ios-look.mjs where)
     if [ -s "$look_at/invitation" ]; then
       set -- -MehPair "$(cat "$look_at/invitation")"

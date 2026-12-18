@@ -10,7 +10,9 @@ const repo = resolve(import.meta.dirname, '..');
 const look = join(repo, 'scripts/look');
 export const base = join(tmpdir(), `meh-ios-${createHash('sha256').update(repo).digest('hex').slice(0, 8)}`);
 const home = join(base, 'home');
+const second = join(base, 'second');
 const pid = join(base, 'mehd.pid');
+const secondPid = join(base, 'second.pid');
 const invitation = join(base, 'invitation');
 
 const fail = (words) => {
@@ -23,7 +25,7 @@ const put = (file, content, mode) => {
   fs.writeFileSync(file, content, { mode });
 };
 
-const environment = () => ({
+const environment = (home) => ({
   PATH: [join(base, 'bin'), dirname(process.execPath), '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(delimiter),
   HOME: home,
   LANG: 'C.UTF-8',
@@ -32,6 +34,17 @@ const environment = () => ({
   MEH_AGENTS: join(base, 'agents'),
   MEH_NODE: process.execPath,
 });
+
+function furnishBoth(mehd) {
+  furnish(mehd);
+  const origin = join(base, 'calc.git');
+  const git = (...args) => execFileSync('git', args, { cwd: join(home, 'code/calc'), env: environment(home), stdio: 'ignore' });
+  git('init', '--bare', origin);
+  git('remote', 'add', 'origin', origin);
+  git('push', '-u', 'origin', 'main');
+  fs.cpSync(home, second, { recursive: true });
+  fs.rmSync(join(second, 'code'), { recursive: true });
+}
 
 function furnish(mehd) {
   const node = JSON.stringify(process.execPath);
@@ -51,13 +64,13 @@ function furnish(mehd) {
     join(home, 'code/calc/test_calc.py'),
     'import unittest\n\nfrom calc import add\n\n\nclass Add(unittest.TestCase):\n' + '    def test_adds(self):\n        self.assertEqual(add(1, 2), 3)\n',
   );
-  const git = (...args) => execFileSync('git', args, { cwd: join(home, 'code/calc'), env: environment(), stdio: 'ignore' });
+  const git = (...args) => execFileSync('git', args, { cwd: join(home, 'code/calc'), env: environment(home), stdio: 'ignore' });
   git('init');
   git('add', '.');
   git('commit', '-m', 'Add a calculator');
 }
 
-const running = () => {
+const running = (pid) => {
   if (!fs.existsSync(pid)) return false;
   try {
     process.kill(Number(fs.readFileSync(pid, 'utf8')), 0);
@@ -67,8 +80,22 @@ const running = () => {
   }
 };
 
+const end = (pid) => {
+  if (running(pid)) process.kill(Number(fs.readFileSync(pid, 'utf8')), 'SIGTERM');
+};
+
+function run(mehd, args, home, pid, name) {
+  const log = fs.openSync(join(base, `${name}.log`), 'a');
+  const child = spawn(resolve(mehd), args, { cwd: home, env: environment(home), detached: true, stdio: ['ignore', log, log] });
+  child.unref();
+  put(pid, String(child.pid));
+}
+
+const startSecond = (mehd) => run(mehd, [], second, secondPid, 'second');
+
 function stop() {
-  if (running()) process.kill(Number(fs.readFileSync(pid, 'utf8')), 'SIGTERM');
+  end(secondPid);
+  end(pid);
   fs.rmSync(base, { recursive: true, force: true });
 }
 
@@ -95,21 +122,18 @@ async function freePort() {
 
 async function start(mehd, director) {
   stop();
-  furnish(resolve(mehd));
+  furnishBoth(resolve(mehd));
   const port = await freePort();
   const config = { device: ulid(), name: 'atlas', role: { role: 'gateway', listen: ['127.0.0.1'], port } };
   put(join(home, '.meh/meh.json'), JSON.stringify(config, null, 2), 0o600);
   fs.chmodSync(join(home, '.meh'), 0o700);
-  const log = fs.openSync(join(base, 'mehd.log'), 'a');
-  const child = spawn(resolve(mehd), ['--gateway', '--listen', '127.0.0.1'], { cwd: home, env: environment(), detached: true, stdio: ['ignore', log, log] });
-  child.unref();
-  put(pid, String(child.pid));
+  run(mehd, ['--gateway', '--listen', '127.0.0.1'], home, pid, 'mehd');
   let link = '';
   for (let tries = 0; tries < 120 && !link; tries++) {
     await sleep(250);
-    if (!running()) fail(`mehd stopped. What it said is in ${join(base, 'mehd.log')}`);
+    if (!running(pid)) fail(`mehd stopped. What it said is in ${join(base, 'mehd.log')}`);
     try {
-      const said = execFileSync(join(base, 'bin/meh'), ['setup', 'code', '--json'], { env: environment(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      const said = execFileSync(join(base, 'bin/meh'), ['setup', 'code', '--json'], { env: environment(home), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
       link = JSON.parse(said).link ?? '';
     } catch {}
   }
@@ -118,7 +142,8 @@ async function start(mehd, director) {
     stop();
     fail(`mehd chose another port than ${port}, so it was stopped: ${link}`);
   }
-  const phone = execFileSync(resolve(director), [link], { env: environment(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
+  const phone = execFileSync(resolve(director), [link, join(second, '.meh')], { env: environment(home), encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
+  startSecond(mehd);
   put(invitation, phone);
   if (!phone.includes(`:${port}/`)) fail(`the gateway isn't on port ${port}, so this stops: ${phone}`);
   console.log(`a gateway with pretend agents is running, on ${phone.split('#')[0]}. ./dev ios look stop ends it`);
@@ -128,6 +153,8 @@ if (process.argv[1] === import.meta.filename) {
   const [command, ...rest] = process.argv.slice(2);
   if (command === 'start') await start(...rest);
   else if (command === 'stop') stop();
+  else if (command === 'second-off') end(secondPid);
+  else if (command === 'second-on') startSecond(...rest);
   else if (command === 'where') console.log(base);
-  else fail('start <mehd> <director>, stop or where');
+  else fail('start <mehd> <director>, stop, second-off, second-on <mehd> or where');
 }
