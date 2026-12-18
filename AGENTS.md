@@ -111,6 +111,7 @@
 | Installers and updates, before changing either | `docs/installers.md` |
 | What the agents' makers allow, before changing an adapter | `docs/terms.md` |
 | The iPhone app: its design, and how agents build and check it | `docs/ios.md` |
+| Extensions, a proposal: what they can do, how they run, and in which order to build them | `docs/extensions.md` |
 | Animation, toasts and tone | `docs/motion.md` |
 | Traces and logs | `docs/telemetry.md` |
 | API | `web/site/src/content/docs/docs/api.mdx` |
