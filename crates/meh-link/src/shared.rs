@@ -423,6 +423,7 @@ impl Op {
             } => match concern {
                 Concern::Joined => format!("said {} is theirs", device(id)),
                 Concern::CopiedKey => format!("said the key of {} is fine", device(id)),
+                Concern::Outdated => format!("updated {}", device(id)),
                 Concern::Unknown => format!("settled a question about {}", device(id)),
             },
             Self::DeviceConcern { id, .. } => format!("raised a question about {}", device(id)),
@@ -551,12 +552,24 @@ pub struct Device {
 impl Device {
     pub fn suspended_at(&self, since_ms: u64) -> Suspended {
         let mut reasons = self.concerns.keys().copied();
-        let why = reasons.find(|concern| *concern != Concern::Joined);
+        let why = reasons.find(|it| !matches!(it, Concern::Joined | Concern::Outdated));
         Suspended { since_ms, why }
     }
 
     pub fn takes_threads(&self) -> bool {
+        self.may_have_keys() && !self.is_outdated()
+    }
+
+    pub fn may_have_keys(&self) -> bool {
         !self.no_threads && self.suspended.is_none()
+    }
+
+    pub fn is_outdated(&self) -> bool {
+        self.concerns.contains_key(&Concern::Outdated)
+    }
+
+    pub fn has_to_update(&self) -> String {
+        format!("{} has to update first", self.name)
     }
 }
 

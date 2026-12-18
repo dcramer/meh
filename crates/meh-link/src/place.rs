@@ -48,6 +48,7 @@ pub fn may_run(device: &Device, project: &Project) -> Result<(), String> {
     match &device.group {
         _ if device.suspended.is_some() => Err(format!("{} is suspended", device.name)),
         _ if device.no_threads => Err(format!("{} doesn't run threads", device.name)),
+        _ if device.is_outdated() => Err(device.has_to_update()),
         Some(group) if !shares(&project.group, &device.group) => {
             Err(format!("{} is only for {group} projects", device.name))
         }
@@ -65,7 +66,7 @@ pub fn runs(index: &Index, id: DeviceId, project: ProjectId) -> Result<(), Strin
 pub fn could_use(state: &State, id: DeviceId, profile: ProfileId) -> bool {
     let both = state.devices.get(&id).zip(state.profiles.get(&profile));
     both.is_some_and(|(device, profile)| {
-        device.takes_threads() && (device.group.is_none() || shares(&device.group, &profile.group))
+        device.may_have_keys() && (device.group.is_none() || shares(&device.group, &profile.group))
     })
 }
 
@@ -93,19 +94,31 @@ pub fn can_have(index: &Index, id: DeviceId, project: ProjectId) -> Result<(), S
     ))
 }
 
-pub fn matching(index: &Index, on: &Where) -> Vec<DeviceId> {
-    let fits = |id: &DeviceId| match on {
+fn fits(index: &Index, on: &Where, id: DeviceId) -> bool {
+    match on {
         Where::Anywhere => true,
-        Where::Tag { tag } => tags(index, *id).contains(tag),
-        Where::Computer { id: wanted } => wanted == id,
-    };
+        Where::Tag { tag } => tags(index, id).contains(tag),
+        Where::Computer { id: wanted } => *wanted == id,
+    }
+}
+
+fn why_none_takes_any(index: &Index, on: &Where) -> Option<String> {
+    let mut there = index.workers.keys().filter(|id| fits(index, on, **id));
+    there.find_map(|id| {
+        let device = index.state.devices.get(id)?;
+        device.is_outdated().then(|| device.has_to_update())
+    })
+}
+
+pub fn matching(index: &Index, on: &Where) -> Vec<DeviceId> {
     index
         .workers
         .keys()
         .copied()
         .filter(|id| match index.state.devices.get(id) {
             Some(device) => {
-                fits(id) && (device.takes_threads() || matches!(on, Where::Computer { .. }))
+                fits(index, on, *id)
+                    && (device.takes_threads() || matches!(on, Where::Computer { .. }))
             }
             None => false,
         })
@@ -122,11 +135,12 @@ fn kind(on: &Where, article: &str) -> String {
 pub fn may(index: &Index, project: ProjectId, on: &Where) -> Result<Vec<DeviceId>, String> {
     let all = matching(index, on);
     if all.is_empty() {
-        return Err(match on {
+        let why = why_none_takes_any(index, on);
+        return Err(why.unwrap_or_else(|| match on {
             Where::Tag { tag } => format!("No device is tagged {tag}"),
             Where::Computer { .. } => "That device was removed".to_owned(),
             Where::Anywhere => "No device is connected".to_owned(),
-        });
+        }));
     }
     let (may, refusals): (Vec<_>, Vec<_>) = all
         .into_iter()
@@ -480,6 +494,26 @@ mod tests {
 
     fn refused(reason: &str) -> Result<DeviceId, String> {
         Err(reason.to_owned())
+    }
+
+    #[test]
+    fn a_computer_that_has_to_update_is_passed_over_and_keeps_its_keys() {
+        let mut bench = Bench::new();
+        let old = bench.computer("old", &["big"]);
+        let profile = bench.profile("OpenAI", None, &[old]);
+        let concerns = &mut bench.device(old).concerns;
+        concerns.insert(crate::concern::Concern::Outdated, 1);
+        assert!(could_use(&bench.index.state, old, profile));
+        let big = Where::Tag { tag: "big".into() };
+        let itself = Where::Computer { id: old };
+        for on in [&Where::Anywhere, &big, &itself] {
+            let refused = pick(&bench.index, bench.project, profile, on);
+            assert_eq!(refused, Err("old has to update first".to_owned()));
+        }
+        let new = bench.computer("new", &[]);
+        bench.info(new).profiles.insert(profile);
+        let picked = pick(&bench.index, bench.project, profile, &Where::Anywhere);
+        assert_eq!(picked, Ok(new));
     }
 
     #[test]

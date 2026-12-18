@@ -1,4 +1,5 @@
 mod adding;
+mod ages;
 mod builds;
 mod challenges;
 mod chatgpt;
@@ -32,6 +33,7 @@ use crate::{
     update::Updates,
     worker::Worker,
 };
+use ages::Ages;
 use builds::Builds;
 use challenges::{Challenges, Used};
 use chatgpt::Session;
@@ -188,6 +190,7 @@ struct Core {
     attempts: HashMap<String, Attempt>,
     used_challenges: Used,
     receipts: Receipts,
+    ages: Ages,
     tokens: HashMap<String, (DeviceId, Instant)>,
     sessions: HashMap<DeviceId, watch::Sender<()>>,
     links: HashMap<DeviceId, Link>,
@@ -453,6 +456,7 @@ impl Gateway {
         };
         let builds = Builds::open(dir, &store)?;
         let receipts = Receipts::open(&store)?;
+        let ages = Ages::open(&store, &Version::own(), now_ms())?;
         let core = Core {
             shared,
             store,
@@ -461,6 +465,7 @@ impl Gateway {
             attempts: HashMap::new(),
             used_challenges: Used::default(),
             receipts,
+            ages,
             tokens: HashMap::new(),
             sessions: HashMap::new(),
             links: HashMap::new(),
@@ -1065,8 +1070,10 @@ impl Gateway {
             Op::DeviceGone { id } if author != self.0.own && author != *id => {
                 return core.only_clients(author, "remove a device");
             }
-            Op::DeviceConcern { since_ms, .. } => {
-                return self.may_settle(core, author, *since_ms);
+            Op::DeviceConcern {
+                concern, since_ms, ..
+            } => {
+                return self.may_settle(core, author, *concern, *since_ms);
             }
             Op::DeviceSuspended { id, suspended } => {
                 return self.may_suspend(core, author, *id, *suspended);
@@ -1598,6 +1605,7 @@ impl Gateway {
         core.store.put_worker(worker, &info)?;
         core.index.workers.insert(worker, info.clone());
         core.heard_of_builds(worker, &info);
+        self.settle_if_current(core, worker, now_ms())?;
         self.0.builds_changed.notify_one();
         core.lend();
         let unknown = |id: &_| {
@@ -2095,6 +2103,12 @@ impl Gateway {
         command: ForThread,
     ) -> Result<Value> {
         let worker = self.worker_of(thread)?;
+        if matches!(
+            command,
+            ForThread::ThreadCommand(ThreadCommand::Send { .. })
+        ) {
+            self.core().only_up_to_date(worker)?;
+        }
         if let Some(did) = command.describe() {
             let core = &mut self.core();
             let title = core

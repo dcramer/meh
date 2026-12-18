@@ -71,7 +71,9 @@ What notices something reports a fact, as `gateway/receipts.rs` does, and neithe
 concern is a name in `Concern`, a call to `raise`, and its words. It won't compile without the words. The apps draw
 whatever is there, and an older app says that something needs a look.
 
-A device can't answer a question about itself, or resume another while it has one.
+A device can't answer a question about itself, or resume another while it has one. `Outdated` is no question: it's
+over once the device is updated, and until then `Device::takes_threads` is false. What should happen in each
+situation, also with only one client, is in [scenarios.md](scenarios.md).
 
 This is for devices. A connector or profile that needs you says so in its own state.
 

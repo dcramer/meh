@@ -281,6 +281,7 @@ impl Shell {
             let hub = self.hub.read(cx);
             let icon = match concern {
                 Concern::Joined => logos::device(hub, devices[0]),
+                Concern::Outdated => "circle-arrow-up",
                 Concern::CopiedKey | Concern::Unknown => "triangle-alert",
             };
             let words = hub.concern_line(concern, &devices);

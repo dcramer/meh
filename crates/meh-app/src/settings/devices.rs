@@ -100,22 +100,34 @@ impl Shell {
     fn concern_row(&self, open: concerns::Open, cx: &mut Context<Self>) -> Stateful<Div> {
         let hub = self.hub.read(cx);
         let (id, concern) = (open.device, open.concern);
-        let detail = concerns::detail(&hub.index, &open, meh_client::now_ms());
+        let update = self.update_of(id, cx);
+        let detail = match concern {
+            Concern::Outdated if update.act.is_none() && !update.words.is_empty() => {
+                update.words.clone()
+            }
+            _ => concerns::detail(&hub.index, &open, meh_client::now_ms()),
+        };
         let row = Row::new(hub.concern_line(concern, &[id]))
             .icon(logos::device(hub, id), cx)
             .detail(detail);
         let answers = concerns::answers(&open, hub.device).into_iter();
         let answers: Vec<_> = answers
-            .map(|answer| {
+            .filter_map(|answer| {
+                if answer == Answer::Update {
+                    let act = update.act?;
+                    return Some(self.update_button(id, act, update.starts_itself, cx));
+                }
                 let key = format!("{answer:?}-{}-{id}", concern.name());
                 let label = concerns::label(answer, concern);
-                ui::button(SharedString::from(key), label, Weight::Plain, cx).on_click(cx.listener(
-                    move |shell, _, window, cx| match answer {
+                let button = ui::button(SharedString::from(key), label, Weight::Plain, cx);
+                Some(
+                    button.on_click(cx.listener(move |shell, _, window, cx| match answer {
+                        Answer::Update => {}
                         Answer::Remove => shell.ask_to_remove(id, window, cx),
                         Answer::Suspend => shell.suspend(id, cx),
                         Answer::Settle => shell.change(concerns::settle(id, concern), cx),
-                    },
-                ))
+                    })),
+                )
             })
             .collect();
         row.control(div().flex().gap(px(8.)).children(answers))
@@ -364,7 +376,10 @@ impl Shell {
         let rows = [
             Row::new("Check for updates").detail(said).control(look),
             Row::new("Update automatically")
-                .detail("This app, and each device once nothing's running on it.")
+                .detail(match on {
+                    true => "This app, and each device once nothing's running on it.",
+                    false => "A device 14 days behind takes no new work until it's updated.",
+                })
                 .control(switch),
         ];
         section(

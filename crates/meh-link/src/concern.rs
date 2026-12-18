@@ -8,6 +8,7 @@ pub enum Concern {
     #[default]
     Joined,
     CopiedKey,
+    Outdated,
     #[serde(other)]
     Unknown,
 }
@@ -17,6 +18,7 @@ impl Concern {
         match self {
             Self::Joined => "joined",
             Self::CopiedKey => "copied_key",
+            Self::Outdated => "outdated",
             Self::Unknown => "unknown",
         }
     }

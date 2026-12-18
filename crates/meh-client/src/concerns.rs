@@ -17,10 +17,13 @@ pub struct Open {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
+    Update,
     Remove,
     Suspend,
     Settle,
 }
+
+const NO_NEW_WORK: &str = "It takes no new work until then.";
 
 struct Words {
     of_one: &'static str,
@@ -42,6 +45,12 @@ fn words_for(concern: Concern) -> Words {
             of_several: "' keys were copied",
             advice: "Two devices use it. Suspend it in Settings.",
             settle: Some("Ignore"),
+        },
+        Concern::Outdated => Words {
+            of_one: " needs an update",
+            of_several: " need an update",
+            advice: NO_NEW_WORK,
+            settle: None,
         },
         Concern::Unknown => Words {
             of_one: " needs a look",
@@ -113,7 +122,7 @@ pub fn detail(index: &Index, open: &Open, now: u64) -> String {
     match open.concern {
         Concern::Joined => format!("{what}, {since}"),
         Concern::CopiedKey => format!("Two devices use its key. Noticed {since}"),
-        Concern::Unknown => words_for(open.concern).advice.to_owned(),
+        Concern::Outdated | Concern::Unknown => words_for(open.concern).advice.to_owned(),
     }
 }
 
@@ -122,6 +131,7 @@ pub fn answers(open: &Open, own: DeviceId) -> Vec<Answer> {
         return vec![Answer::Remove];
     }
     match open.concern {
+        Concern::Outdated => vec![Answer::Update],
         Concern::Joined => vec![Answer::Remove, Answer::Settle],
         Concern::CopiedKey => vec![Answer::Settle, Answer::Suspend],
         Concern::Unknown => vec![Answer::Suspend],
@@ -130,6 +140,7 @@ pub fn answers(open: &Open, own: DeviceId) -> Vec<Answer> {
 
 pub fn label(answer: Answer, concern: Concern) -> &'static str {
     match answer {
+        Answer::Update => "Update",
         Answer::Remove => "Remove…",
         Answer::Suspend => "Suspend",
         Answer::Settle => words_for(concern).settle.unwrap_or("Ignore"),
@@ -162,7 +173,9 @@ pub fn resume(device: DeviceId) -> Op {
 pub fn why_suspended(suspended: &Suspended) -> &'static str {
     match suspended.why {
         Some(Concern::CopiedKey) => "Its key was copied. Remove it and add it again for a new one.",
-        Some(Concern::Joined | Concern::Unknown) | None => "It's cut off until you resume it.",
+        Some(Concern::Joined | Concern::Outdated | Concern::Unknown) | None => {
+            "It's cut off until you resume it."
+        }
     }
 }
 
@@ -171,7 +184,12 @@ mod tests {
     use super::*;
     use meh_link::keys::DeviceKey;
 
-    const EVERY: [Concern; 3] = [Concern::Joined, Concern::CopiedKey, Concern::Unknown];
+    const EVERY: [Concern; 4] = [
+        Concern::Joined,
+        Concern::CopiedKey,
+        Concern::Outdated,
+        Concern::Unknown,
+    ];
 
     fn index(kinds: &[(u64, DeviceKind)]) -> Index {
         let mut index = Index::default();
@@ -260,6 +278,8 @@ mod tests {
             line(Concern::CopiedKey, &two),
             "2 devices' keys were copied"
         );
+        assert_eq!(line(Concern::Outdated, &one), "gpu-01 needs an update");
+        assert_eq!(line(Concern::Outdated, &two), "2 devices need an update");
         assert_eq!(line(Concern::Unknown, &one), "gpu-01 needs a look");
     }
 

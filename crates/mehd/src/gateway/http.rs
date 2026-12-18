@@ -1014,6 +1014,7 @@ pub async fn drop_silent(gateway: Gateway) {
     loop {
         tokio::time::sleep(KEEP_ALIVE).await;
         gateway.drop_silent();
+        gateway.look_at_ages(crate::now_ms());
     }
 }
 

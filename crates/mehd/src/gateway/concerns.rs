@@ -43,10 +43,15 @@ impl Gateway {
         &self,
         core: &Core,
         author: DeviceId,
+        concern: Concern,
         since_ms: Option<u64>,
     ) -> Result<()> {
         if since_ms.is_some() {
             let why = "only the gateway raises questions about a device";
+            return Err(GatewayError::Worker(why.into()));
+        }
+        if concern == Concern::Outdated {
+            let why = "that's over once the device is updated";
             return Err(GatewayError::Worker(why.into()));
         }
         core.only_beyond_doubt(author)?;
