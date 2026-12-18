@@ -13,6 +13,9 @@ An issue tracker, a browser, a database: add it in **Settings > Connectors**. Pu
 The agent asks the worker for a tool, and the worker passes that on with the key. So meh never tells an agent the key.
 Some tools come with an **app**: a small page in the conversation, such as a chart you can click.
 
+A thread keeps its list of tools until its agent starts again, even if a server changes them. That keeps the agent's
+cache working.
+
 ## Two kinds
 
 | | You enter | It runs |
