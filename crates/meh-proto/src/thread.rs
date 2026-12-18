@@ -21,6 +21,7 @@ pub enum Mark {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct Summary {
     pub seq: u64,
     pub title: String,

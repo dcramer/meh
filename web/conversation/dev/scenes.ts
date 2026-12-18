@@ -83,6 +83,12 @@ const shot = (i: number): Block => {
 };
 const text = (words: string): Block[] => [{ type: "text", text: words }];
 
+export const idle: Summary = {
+  seq: 0, title: "", profile: PROFILE, choice, parent: null, running: false, question: null,
+  waiting_since_ms: null, paused_until_ms: null, auto_resume: false, tries_again: false, failed: false, pr: null, usage,
+  last_active_ms: 0, pinned: false, archived: null, archived_at_ms: null, restored: false,
+};
+
 type Line = [minutesAgo: number, kind: EventKind];
 
 function scene(title: string, lines: Line[], now: number, more: Partial<Summary> = {}, live?: Scene["live"]): Scene {
@@ -90,9 +96,7 @@ function scene(title: string, lines: Line[], now: number, more: Partial<Summary>
   const all: Line[] = [[first, { kind: "created", title, profile: PROFILE, choice }], ...lines];
   const events = all.map(([ago, kind], i): Event => ({ seq: i + 1, at_ms: now - ago * MINUTE, ...kind }));
   const summary: Summary = {
-    seq: events.length, title, profile: PROFILE, choice, parent: null, running: false, question: null,
-    waiting_since_ms: null, paused_until_ms: null, auto_resume: false, failed: false, pr: null, usage,
-    last_active_ms: events.at(-1)!.at_ms, ...more,
+    ...idle, seq: events.length, title, last_active_ms: events.at(-1)!.at_ms, ...more,
   };
   const thread = `01JTHREAD${title.replace(/[^A-Za-z]/g, "").toUpperCase().padEnd(17, "0").slice(0, 17)}`;
   return { thread, summary, events, ...(live && { live }) };
@@ -162,7 +166,7 @@ export function scenes(now: number): Record<string, Scene> {
       [12, { kind: "step", id: "s3", action: "edit", subject: "src/auth/refresh.rs", status: "running" }],
       [11.8, { kind: "step", id: "s3", action: "edit", subject: "src/auth/refresh.rs", status: "done", files: [{ path: "src/auth/refresh.rs", added: 18, removed: 6 }], result: text("@@ -41,3 +41,5 @@\n     let key = account.id();\n-    let tok = fetch_new(account).await?;\n+    let tok = self.inflight\n+        .get_or_spawn(key, fetch_new(account))\n+        .await?;\n     self.cache.put(account, tok.clone());") }],
       [11, { kind: "subthread_started", thread: "01JTHREADWRITERACETEST0000", title: "Write race test" }],
-      [6, { kind: "subthread_finished", thread: "01JTHREADWRITERACETEST0000", summary: "It added `tests/refresh_race.rs`." }],
+      [6, { kind: "subthread_finished", thread: "01JTHREADWRITERACETEST0000", title: "Write race test", summary: "It added `tests/refresh_race.rs`.", end: "finished" }],
       [5, { kind: "step", id: "s4", action: "run", subject: "cargo test -p api auth::refresh", status: "done", result: text("running 4 tests\ntest auth::refresh::single_flight ... ok\ntest auth::refresh::race_32 ... ok\ntest auth::refresh::expired ... ok\ntest auth::refresh::revoked ... ok\n\ntest result: ok. 4 passed; 0 failed; 0 ignored") }],
       [3, { kind: "step", id: "s5", action: "other", subject: "bench-tools.refresh_bench", status: "done", result: [app(BENCH_APP)] }],
       [1.2, { kind: "agent_message", id: "m3", content: text("Refresh is now single-flight: one call per burst instead of one per request. I opened a draft pull request.") }],
@@ -211,7 +215,7 @@ export function scenes(now: number): Record<string, Scene> {
       [68.5, { kind: "step", id: "s2", action: "read", subject: "components/form.tsx", status: "done" }],
       [60, { kind: "step", id: "s3", action: "edit", subject: "app/settings/page.tsx", status: "done", files: [{ path: "app/settings/page.tsx", added: 122, removed: 87 }] }],
       [59, { kind: "agent_message", id: "m2", content: text("The page is on the new components. Next are the notification settings.") }],
-      [52, { kind: "paused", window: "5-hour", until_ms: half, auto_resume: true }],
+      [52, { kind: "paused", window: "5-hour", until_ms: half, auto_resume: true, tries_again: false }],
       [52, { kind: "turn_finished", outcome: "interrupted", usage }],
     ], now, { paused_until_ms: half, auto_resume: true }),
 
@@ -219,12 +223,12 @@ export function scenes(now: number): Record<string, Scene> {
       [70, { kind: "user_message", id: "m1", device: PHONE, content: text("Rebuild the settings page with the new form components.") }],
       [70, { kind: "turn_started" }],
       [60, { kind: "step", id: "s1", action: "edit", subject: "app/settings/page.tsx", status: "done", files: [{ path: "app/settings/page.tsx", added: 122, removed: 87 }] }],
-      [59, { kind: "paused", window: "", until_ms: now - 59 * MINUTE, auto_resume: true, cut_off: "agent" }],
+      [59, { kind: "paused", window: "", until_ms: now - 59 * MINUTE, auto_resume: true, tries_again: false, cut_off: "agent" }],
       [59, { kind: "resumed" }],
       [58, { kind: "turn_started" }],
       [57, { kind: "agent_message", id: "m2", content: text("The page is on the new components. Next are the notification settings.") }],
       [2, { kind: "step", id: "s2", action: "run", subject: "npm run e2e", status: "running" }],
-      [1, { kind: "paused", window: "", until_ms: now - MINUTE, auto_resume: true, cut_off: "meh" }],
+      [1, { kind: "paused", window: "", until_ms: now - MINUTE, auto_resume: true, tries_again: false, cut_off: "meh" }],
     ], now, { paused_until_ms: now - MINUTE, auto_resume: true, cut_off: "meh" }),
 
     planUsedUp: scene("Speed up the search page", [
@@ -246,7 +250,7 @@ export function scenes(now: number): Record<string, Scene> {
       [21, { kind: "step", id: "s1", action: "read", subject: "Dockerfile", status: "done" }],
       [20, { kind: "step", id: "s2", action: "run", subject: "docker history api-server", status: "done" }],
       [19, { kind: "agent_message", id: "m2", content: text("Most of it is the toolchain, which only the first stage needs. I'll copy just the binary into the last one.") }],
-      [18, { kind: "sign_in_needed", text: "Sign in to Claude on linux-02 again" }],
+      [18, { kind: "sign_in_needed", text: "Sign in to Claude on linux-02 again", told: false }],
       [18, { kind: "turn_finished", outcome: "interrupted", usage }],
     ], now, { sign_in: "Sign in to Claude on linux-02 again", waiting_since_ms: now - 18 * MINUTE }),
 
@@ -282,17 +286,17 @@ export function scenes(now: number): Record<string, Scene> {
     ], now, { running: true }),
 
     handedOut: scene("Release 2.5", [...handedOut,
-      [6, { kind: "subthread_finished", thread: INSTALLS.windows, summary: "Installs and updates. SmartScreen warns once." }],
+      [6, { kind: "subthread_finished", thread: INSTALLS.windows, title: "Install on Windows", summary: "Installs and updates. SmartScreen warns once.", end: "finished" }],
       [1, { kind: "step", id: "s2", action: "run", subject: "./dev test", status: "running" }],
     ], now, { running: true }),
 
     handedBack: scene("Release 2.5", [...handedOut,
-      [6, { kind: "subthread_finished", thread: INSTALLS.windows, summary: "Installs and updates. SmartScreen warns once." }],
-      [5, { kind: "subthread_finished", thread: INSTALLS.macos, summary: "The build isn't notarized, so macOS won't open it. The release job skips that step when [`APPLE_ID`](.github/workflows/release.yml:88) isn't set." }],
+      [6, { kind: "subthread_finished", thread: INSTALLS.windows, title: "Install on Windows", summary: "Installs and updates. SmartScreen warns once.", end: "finished" }],
+      [5, { kind: "subthread_finished", thread: INSTALLS.macos, title: "Install on macOS", summary: "The build isn't notarized, so macOS won't open it. The release job skips that step when [`APPLE_ID`](.github/workflows/release.yml:88) isn't set.", end: "finished" }],
       [4, { kind: "waiting", id: "w1", for: { what: "threads", threads: [INSTALLS.linux] }, text: "\"Install on Linux\"", until_ms: now + 56 * MINUTE }],
       [4, { kind: "agent_message", id: "m3", content: text("Windows works, and macOS needs notarizing. Linux is still going.") }],
       [4, { kind: "turn_finished", outcome: "finished", usage }],
-      [2, { kind: "subthread_finished", thread: INSTALLS.linux, summary: "The .deb installs. The tarball has no updater." }],
+      [2, { kind: "subthread_finished", thread: INSTALLS.linux, title: "Install on Linux", summary: "The .deb installs. The tarball has no updater.", end: "finished" }],
       [2, { kind: "wait_over", id: "w1", end: "happened", note: "\"Install on Linux\" is finished." }],
       [2, { kind: "turn_started" }],
       [1.5, { kind: "step", id: "s3", action: "edit", subject: ".github/workflows/release.yml", status: "done", files: [{ path: ".github/workflows/release.yml", added: 2, removed: 9 }] }],
@@ -302,7 +306,7 @@ export function scenes(now: number): Record<string, Scene> {
 
     needsYou: {
       ...scene("Release 2.5", [...handedOut,
-        [6, { kind: "subthread_finished", thread: INSTALLS.windows, summary: "Installs and updates. SmartScreen warns once." }],
+        [6, { kind: "subthread_finished", thread: INSTALLS.windows, title: "Install on Windows", summary: "Installs and updates. SmartScreen warns once.", end: "finished" }],
         [5, { kind: "agent_message", id: "m3", content: text("Windows works. The other two are still going.") }],
         [5, { kind: "turn_finished", outcome: "finished", usage }],
       ], now),
@@ -318,7 +322,7 @@ export function scenes(now: number): Record<string, Scene> {
       [6, { kind: "user_message", id: "t1", device: null, from: { thread: INSTALLS.macos, title: "Install on macOS" }, content: text('From the thread "Install on macOS", not the person:\n\nThe build isn\'t notarized. Is that expected?') }],
       [5, { kind: "thread_read", thread: INSTALLS.windows, title: "Install on Windows" }],
       [4, { kind: "thread_stopped", thread: INSTALLS.macos, title: "Install on macOS" }],
-      [4, { kind: "subthread_finished", thread: INSTALLS.macos, summary: "Stopped.", end: "stopped" }],
+      [4, { kind: "subthread_finished", thread: INSTALLS.macos, title: "Install on macOS", summary: "Stopped.", end: "stopped" }],
       [3, { kind: "user_message", id: "t2", device: null, queued: true, from: { thread: INSTALLS.linux, title: "Install on Linux" }, content: text('From the thread "Install on Linux", not the person:\n\nThe .deb installs. Do you want the tarball checked too?') }],
     ], now, { running: true }),
 
@@ -351,9 +355,9 @@ export function scenes(now: number): Record<string, Scene> {
     ], now, { running: true })),
 
     cutShort: scene("Release 2.5", [...handedOut,
-      [6, { kind: "subthread_finished", thread: INSTALLS.windows, summary: "Installs and updates. SmartScreen warns once." }],
-      [4, { kind: "subthread_finished", thread: INSTALLS.linux, summary: "Failed: No space left on device", end: "failed" }],
-      [3, { kind: "subthread_finished", thread: INSTALLS.macos, summary: "Stopped.", end: "stopped" }],
+      [6, { kind: "subthread_finished", thread: INSTALLS.windows, title: "Install on Windows", summary: "Installs and updates. SmartScreen warns once.", end: "finished" }],
+      [4, { kind: "subthread_finished", thread: INSTALLS.linux, title: "Install on Linux", summary: "Failed: No space left on device", end: "failed" }],
+      [3, { kind: "subthread_finished", thread: INSTALLS.macos, title: "Install on macOS", summary: "Stopped.", end: "stopped" }],
       [2, { kind: "agent_message", id: "m3", content: text("Windows works. Linux ran out of disk, so I couldn't check it.") }],
       [2, { kind: "turn_finished", outcome: "finished", usage }],
     ], now),
@@ -400,7 +404,7 @@ export function scenes(now: number): Record<string, Scene> {
       [1975, { kind: "answered", id: "q2", answer: "release/2.4, then main", device: DESK }],
       [1970, { kind: "note", text: "Moved from `atlas` to `build-02`." }],
       [1960, { kind: "model_changed", choice: { model: "claude-sonnet-5-5", effort: "medium" } }],
-      [1955, { kind: "paused", window: "5-hour", until_ms: now - 1900 * MINUTE, auto_resume: true }],
+      [1955, { kind: "paused", window: "5-hour", until_ms: now - 1900 * MINUTE, auto_resume: true, tries_again: false }],
       [1955, { kind: "turn_finished", outcome: "interrupted", usage }],
       [1899, { kind: "resumed" }],
       [1899, { kind: "turn_started" }],
@@ -429,7 +433,7 @@ export function scenes(now: number): Record<string, Scene> {
         [{ kind: "asked", id: "q1", question: "sqlx 0.9 has no offline mode. How should CI get its query data?", choices: ["Generate it with `cargo sqlx prepare`", "Start Postgres in CI"], pick: 0 }, { question: "q1", waiting_since_ms: now }],
         [{ kind: "answered", id: "q1", answer: "Start Postgres in CI", device: PHONE }, { question: null, waiting_since_ms: null }],
         [{ kind: "pr_changed", pr: { ...pr, checks: "failing" }, note: "Checks failed on #482: `test (linux)`." }],
-        [{ kind: "paused", window: "5-hour", until_ms: half, auto_resume: true }],
+        [{ kind: "paused", window: "5-hour", until_ms: half, auto_resume: true, tries_again: false }],
         [{ kind: "pr_changed", pr: { ...pr, state: "merged" }, note: "Merged #482." }],
         [{ kind: "turn_finished", outcome: "finished", usage }, { running: false }],
       ],

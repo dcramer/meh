@@ -162,7 +162,7 @@ test("a card has what each subthread said, and one that ends says so in place", 
   assert.deepEqual([windows, linux], ["Install on Windows 4m Installs and updates. SmartScreen warns once.", "Install on Linux 9m"]);
   assert.equal(await tab.run("return document.querySelectorAll('.subthreads [aria-label=Running]').length"), 2);
   await tab.run("window.row = document.querySelectorAll('.subthreads li')[1]");
-  await tell({ kind: "subthread_finished", thread: "01JTHREADINSTALLLINUX00000", summary: "It installs." });
+  await tell({ kind: "subthread_finished", thread: "01JTHREADINSTALLLINUX00000", title: "Install on Linux", summary: "It installs.", end: "finished" });
   assert.deepEqual(await rows(), [windows, "Install on Linux 9m It installs.", macos]);
   assert.equal(await tab.run("return window.row === document.querySelectorAll('.subthreads li')[1]"), true);
 });

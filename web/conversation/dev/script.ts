@@ -1,17 +1,13 @@
 import type { Event, EventKind, Live, Summary } from "../src/proto.ts";
-import { type Scene, names } from "./scenes.ts";
+import { type Scene, idle, names } from "./scenes.ts";
 
 export type Told = { event: EventKind } | { live: Live };
 
-const PROFILE = Object.keys(names.profiles)[0]!;
 const DESK = Object.keys(names.devices)[1]!;
 const usage = { input: 1200, output: 800, cache_read: 40_000, cache_write: 900 };
 const text = (words: string) => [{ type: "text", text: words } as const];
 
-const summary = (seq: number, running: boolean): Summary => ({
-  seq, title: "A long one", profile: PROFILE, choice: { model: "claude-opus-5-5", effort: "high" }, parent: null, running, question: null,
-  waiting_since_ms: null, paused_until_ms: null, auto_resume: false, failed: false, pr: null, usage, last_active_ms: 0,
-} as unknown as Summary);
+const summary = (seq: number): Summary => ({ ...idle, seq, title: "A long one" });
 
 export function script(steps = 200): Told[] {
   const told: Told[] = [];
@@ -61,5 +57,5 @@ export function many(turns: number, now: number, stepsEach = 6): Scene {
     add({ kind: "agent_message", id: `a${i}`, content: text(`Module ${i} is done.\n\n- The guard is in \`module_${i}.rs\`\n- **${i + 1} tests** cover it\n\n\`\`\`rust\nlet guard = inflight.entry(${i}).or_default();\nguard.wait().await?;\n\`\`\`\n\nOne thing to know: the old path stays until every caller has moved, so both exist for now.`) });
     add({ kind: "turn_finished", outcome: "finished", usage });
   }
-  return { thread: `01JTHREADMANY${String(turns).padStart(13, "0")}`, summary: { ...summary(events.length, false), last_active_ms: now }, events };
+  return { thread: `01JTHREADMANY${String(turns).padStart(13, "0")}`, summary: { ...summary(events.length), last_active_ms: now }, events };
 }

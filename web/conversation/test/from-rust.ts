@@ -1,0 +1,87 @@
+import type { Event, Live, PrCard, SubthreadNow, Summary } from "../src/proto.ts";
+
+export const events: Event[] = [
+  {"seq":1,"at_ms":1,"kind":"created","title":"text","profile":"00000000000000000000000001","choice":{"model":"opus","effort":"high"},"parent":"00000000000000000000000001"},
+  {"seq":2,"at_ms":1,"kind":"created","title":"text","profile":"00000000000000000000000001","choice":{"model":"opus"}},
+  {"seq":3,"at_ms":1,"kind":"renamed","title":"text"},
+  {"seq":4,"at_ms":1,"kind":"user_message","id":"00000000000000000000000001","content":[{"type":"text","text":"hi"},{"type":"image","mime":"text","data":{"base64":"text"},"name":"text","size":{"width":1,"height":2}},{"type":"audio","mime":"text","data":{"blob":{"id":"00000000000000000000000001","bytes":1,"text":true}}},{"type":"resource_link","uri":"text","name":"text","mime":"text"},{"type":"resource","uri":"text","mime":"text","data":{"text":"text"}},{"type":"structured","value":{"a":1}},{"type":"app","server":"text","uri":"text","html":{"text":"text"},"domains":["text"],"input":{"a":1},"result":[1]}],"device":null,"queued":true,"from":{"thread":"00000000000000000000000001","title":"text"}},
+  {"seq":5,"at_ms":1,"kind":"user_message","id":"00000000000000000000000001","content":[{"type":"text","text":"hi"},{"type":"image","mime":"text","data":{"base64":"text"}},{"type":"audio","mime":"text","data":{"blob":{"id":"00000000000000000000000001","bytes":1}}},{"type":"resource_link","uri":"text","name":"text"},{"type":"resource","uri":"text","mime":"text","data":{"text":"text"}},{"type":"structured","value":{}},{"type":"app","server":"text","uri":"text","html":{"text":"text"},"domains":[],"input":{},"result":[1]}],"device":null},
+  {"seq":6,"at_ms":1,"kind":"delivered","messages":["00000000000000000000000001"],"answers":["00000000000000000000000001"]},
+  {"seq":7,"at_ms":1,"kind":"delivered","messages":["00000000000000000000000001"]},
+  {"seq":8,"at_ms":1,"kind":"message_edited","id":"00000000000000000000000001","content":[{"type":"text","text":"hi"},{"type":"image","mime":"text","data":{"base64":"text"},"name":"text","size":{"width":1,"height":2}},{"type":"audio","mime":"text","data":{"blob":{"id":"00000000000000000000000001","bytes":1,"text":true}}},{"type":"resource_link","uri":"text","name":"text","mime":"text"},{"type":"resource","uri":"text","mime":"text","data":{"text":"text"}},{"type":"structured","value":{"a":1}},{"type":"app","server":"text","uri":"text","html":{"text":"text"},"domains":["text"],"input":{"a":1},"result":[1]}]},
+  {"seq":9,"at_ms":1,"kind":"message_edited","id":"00000000000000000000000001","content":[{"type":"text","text":"hi"},{"type":"image","mime":"text","data":{"base64":"text"}},{"type":"audio","mime":"text","data":{"blob":{"id":"00000000000000000000000001","bytes":1}}},{"type":"resource_link","uri":"text","name":"text"},{"type":"resource","uri":"text","mime":"text","data":{"text":"text"}},{"type":"structured","value":{}},{"type":"app","server":"text","uri":"text","html":{"text":"text"},"domains":[],"input":{},"result":[1]}]},
+  {"seq":10,"at_ms":1,"kind":"message_removed","id":"00000000000000000000000001"},
+  {"seq":11,"at_ms":1,"kind":"message_moved","id":"00000000000000000000000001","before":"00000000000000000000000002"},
+  {"seq":12,"at_ms":1,"kind":"message_moved","id":"00000000000000000000000001"},
+  {"seq":13,"at_ms":1,"kind":"replied","id":"00000000000000000000000001","content":[{"type":"text","text":"hi"},{"type":"image","mime":"text","data":{"base64":"text"},"name":"text","size":{"width":1,"height":2}},{"type":"audio","mime":"text","data":{"blob":{"id":"00000000000000000000000001","bytes":1,"text":true}}},{"type":"resource_link","uri":"text","name":"text","mime":"text"},{"type":"resource","uri":"text","mime":"text","data":{"text":"text"}},{"type":"structured","value":{"a":1}},{"type":"app","server":"text","uri":"text","html":{"text":"text"},"domains":["text"],"input":{"a":1},"result":[1]}]},
+  {"seq":14,"at_ms":1,"kind":"replied","id":"00000000000000000000000001","content":[{"type":"text","text":"hi"},{"type":"image","mime":"text","data":{"base64":"text"}},{"type":"audio","mime":"text","data":{"blob":{"id":"00000000000000000000000001","bytes":1}}},{"type":"resource_link","uri":"text","name":"text"},{"type":"resource","uri":"text","mime":"text","data":{"text":"text"}},{"type":"structured","value":{}},{"type":"app","server":"text","uri":"text","html":{"text":"text"},"domains":[],"input":{},"result":[1]}]},
+  {"seq":15,"at_ms":1,"kind":"plan","items":[{"text":"text","status":"doing"}]},
+  {"seq":16,"at_ms":1,"kind":"compacted"},
+  {"seq":17,"at_ms":1,"kind":"waiting","id":"00000000000000000000000001","for":{"what":"threads","threads":["00000000000000000000000001"]},"text":"text","until_ms":1},
+  {"seq":18,"at_ms":1,"kind":"wait_over","id":"00000000000000000000000001","end":"happened","note":"text"},
+  {"seq":19,"at_ms":1,"kind":"turn_started"},
+  {"seq":20,"at_ms":1,"kind":"agent_message","id":"00000000000000000000000001","content":[{"type":"text","text":"hi"},{"type":"image","mime":"text","data":{"base64":"text"},"name":"text","size":{"width":1,"height":2}},{"type":"audio","mime":"text","data":{"blob":{"id":"00000000000000000000000001","bytes":1,"text":true}}},{"type":"resource_link","uri":"text","name":"text","mime":"text"},{"type":"resource","uri":"text","mime":"text","data":{"text":"text"}},{"type":"structured","value":{"a":1}},{"type":"app","server":"text","uri":"text","html":{"text":"text"},"domains":["text"],"input":{"a":1},"result":[1]}]},
+  {"seq":21,"at_ms":1,"kind":"agent_message","id":"00000000000000000000000001","content":[{"type":"text","text":"hi"},{"type":"image","mime":"text","data":{"base64":"text"}},{"type":"audio","mime":"text","data":{"blob":{"id":"00000000000000000000000001","bytes":1}}},{"type":"resource_link","uri":"text","name":"text"},{"type":"resource","uri":"text","mime":"text","data":{"text":"text"}},{"type":"structured","value":{}},{"type":"app","server":"text","uri":"text","html":{"text":"text"},"domains":[],"input":{},"result":[1]}]},
+  {"seq":22,"at_ms":1,"kind":"step","id":"text","action":"edit","subject":"text","status":"done","files":[{"path":"text","added":1,"removed":2}],"result":[{"type":"text","text":"hi"},{"type":"image","mime":"text","data":{"base64":"text"},"name":"text","size":{"width":1,"height":2}},{"type":"audio","mime":"text","data":{"blob":{"id":"00000000000000000000000001","bytes":1,"text":true}}},{"type":"resource_link","uri":"text","name":"text","mime":"text"},{"type":"resource","uri":"text","mime":"text","data":{"text":"text"}},{"type":"structured","value":{"a":1}},{"type":"app","server":"text","uri":"text","html":{"text":"text"},"domains":["text"],"input":{"a":1},"result":[1]}],"helper":"text"},
+  {"seq":23,"at_ms":1,"kind":"step","id":"text","action":"edit","subject":"text","status":"done"},
+  {"seq":24,"at_ms":1,"kind":"background","tasks":[{"id":"text","subject":"text","since_ms":1}]},
+  {"seq":25,"at_ms":1,"kind":"background","tasks":[{"id":"text","subject":"text"}]},
+  {"seq":26,"at_ms":1,"kind":"shown","content":[{"type":"text","text":"hi"},{"type":"image","mime":"text","data":{"base64":"text"},"name":"text","size":{"width":1,"height":2}},{"type":"audio","mime":"text","data":{"blob":{"id":"00000000000000000000000001","bytes":1,"text":true}}},{"type":"resource_link","uri":"text","name":"text","mime":"text"},{"type":"resource","uri":"text","mime":"text","data":{"text":"text"}},{"type":"structured","value":{"a":1}},{"type":"app","server":"text","uri":"text","html":{"text":"text"},"domains":["text"],"input":{"a":1},"result":[1]}],"by":"text"},
+  {"seq":27,"at_ms":1,"kind":"shown","content":[{"type":"text","text":"hi"},{"type":"image","mime":"text","data":{"base64":"text"}},{"type":"audio","mime":"text","data":{"blob":{"id":"00000000000000000000000001","bytes":1}}},{"type":"resource_link","uri":"text","name":"text"},{"type":"resource","uri":"text","mime":"text","data":{"text":"text"}},{"type":"structured","value":{}},{"type":"app","server":"text","uri":"text","html":{"text":"text"},"domains":[],"input":{},"result":[1]}],"by":"text"},
+  {"seq":28,"at_ms":1,"kind":"note","text":"text"},
+  {"seq":29,"at_ms":1,"kind":"asked","id":"00000000000000000000000001","question":"text","choices":["text"],"pick":0,"blocks":true,"offer":{"title":"text","prompt":"text"}},
+  {"seq":30,"at_ms":1,"kind":"asked","id":"00000000000000000000000001","question":"text","choices":["text"],"pick":null},
+  {"seq":31,"at_ms":1,"kind":"suggested","id":"00000000000000000000000001","title":"text","why":"text","prompt":"text"},
+  {"seq":32,"at_ms":1,"kind":"suggestion_over","id":"00000000000000000000000001","end":"started","thread":"00000000000000000000000001"},
+  {"seq":33,"at_ms":1,"kind":"suggestion_over","id":"00000000000000000000000001","end":"here"},
+  {"seq":34,"at_ms":1,"kind":"thread_split_off","thread":"00000000000000000000000001","title":"text"},
+  {"seq":35,"at_ms":1,"kind":"answered","id":"00000000000000000000000001","answer":"text","device":"00000000000000000000000001","queued":true},
+  {"seq":36,"at_ms":1,"kind":"answered","id":"00000000000000000000000001","answer":"text","device":"00000000000000000000000001"},
+  {"seq":37,"at_ms":1,"kind":"subthread_started","thread":"00000000000000000000000001","title":"text"},
+  {"seq":38,"at_ms":1,"kind":"subthread_finished","thread":"00000000000000000000000001","title":"text","summary":"text","end":"stopped"},
+  {"seq":39,"at_ms":1,"kind":"subthread_finished","thread":"00000000000000000000000001","title":"","summary":"text","end":"finished"},
+  {"seq":40,"at_ms":1,"kind":"thread_told","thread":"00000000000000000000000001","title":"text","message":"text"},
+  {"seq":41,"at_ms":1,"kind":"thread_read","thread":"00000000000000000000000001","title":"text"},
+  {"seq":42,"at_ms":1,"kind":"thread_stopped","thread":"00000000000000000000000001","title":"text"},
+  {"seq":43,"at_ms":1,"kind":"model_changed","choice":{"model":"opus","effort":"high"}},
+  {"seq":44,"at_ms":1,"kind":"model_changed","choice":{"model":"opus"}},
+  {"seq":45,"at_ms":1,"kind":"paused","window":"text","until_ms":1,"auto_resume":true,"tries_again":true,"cut_off":"meh"},
+  {"seq":46,"at_ms":1,"kind":"paused","window":"text","until_ms":1,"auto_resume":true,"tries_again":false},
+  {"seq":47,"at_ms":1,"kind":"resumed"},
+  {"seq":48,"at_ms":1,"kind":"sign_in_needed","text":"text","told":true},
+  {"seq":49,"at_ms":1,"kind":"sign_in_needed","text":"text","told":false},
+  {"seq":50,"at_ms":1,"kind":"turn_finished","outcome":"failed","error":"text","usage":{"input":1,"output":0,"cache_read":0,"cache_write":0,"cost_micros":2}},
+  {"seq":51,"at_ms":1,"kind":"turn_finished","outcome":"failed","error":"text","usage":{"input":1,"output":0,"cache_read":0,"cache_write":0}},
+  {"seq":52,"at_ms":1,"kind":"turn_finished","outcome":"finished","usage":{"input":1,"output":0,"cache_read":0,"cache_write":0,"cost_micros":2}},
+  {"seq":53,"at_ms":1,"kind":"turn_finished","outcome":"finished","usage":{"input":1,"output":0,"cache_read":0,"cache_write":0}},
+  {"seq":54,"at_ms":1,"kind":"pr_changed","pr":{"number":1,"url":"text","state":"open","checks":"passing","changes_requested":false},"note":"text"},
+  {"seq":55,"at_ms":1,"kind":"pinned","pinned":true},
+  {"seq":56,"at_ms":1,"kind":"unread","unread":true},
+  {"seq":57,"at_ms":1,"kind":"archived","why":"merged"},
+  {"seq":58,"at_ms":1,"kind":"restored"},
+  {"seq":59,"at_ms":1,"kind":"unknown"},
+];
+
+export const live: Live[] = [
+  {"live":"text","message":"00000000000000000000000001","append":"text"},
+  {"live":"trouble","text":"text"},
+  {"live":"thinking"},
+  {"live":"background","task":"text","command":"text","output":"text","last_output_ms":1},
+  {"live":"background","task":"text","command":"text","output":"text","last_output_ms":null},
+  {"live":"unknown"},
+];
+
+export const summaries: Summary[] = [
+  {"seq":1,"title":"Title","profile":"00000000000000000000000001","choice":{"model":"opus"},"parent":"00000000000000000000000001","running":false,"question":"00000000000000000000000001","blocked":true,"waiting_since_ms":1,"paused_until_ms":1,"auto_resume":false,"tries_again":false,"cut_off":"agent","failed":false,"pr":{"number":1,"url":"https://example.com/1","state":"open","checks":"passing","changes_requested":true},"usage":{"input":0,"output":0,"cache_read":0,"cache_write":0},"last_active_ms":0,"pinned":false,"archived":"by_hand","archived_at_ms":1,"restored":false,"due":true,"waits":[{"id":"00000000000000000000000001","for":{"what":"checks"},"text":"text","until_ms":1}],"sign_in":"text","said":"text","step":"text","background":[{"id":"1","subject":"text","since_ms":1}],"unread":1},
+  {"seq":1,"title":"Title","profile":"00000000000000000000000001","choice":{"model":"opus"},"parent":null,"running":false,"question":null,"waiting_since_ms":null,"paused_until_ms":null,"auto_resume":false,"tries_again":false,"failed":false,"pr":null,"usage":{"input":0,"output":0,"cache_read":0,"cache_write":0},"last_active_ms":0,"pinned":false,"archived":null,"archived_at_ms":null,"restored":false},
+];
+
+export const cards: PrCard[] = [
+  {"number":1,"url":"https://example.com/1","title":"Title","state":"open","size":{"files":1,"added":2,"removed":3},"trouble":"text"},
+  {"number":1,"url":"https://example.com/1","title":"Title","state":"open","size":null},
+];
+
+export const subthreads: SubthreadNow[] = [
+  {"state":"needs_you","is_working":false,"asks":"text","device":"desk","pr":1},
+  {"state":"working","is_working":true,"asks":null,"device":null,"pr":null},
+];

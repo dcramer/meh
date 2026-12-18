@@ -178,6 +178,8 @@ pub enum Mergeable {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(rename = "PrSize"))]
 pub struct Size {
     pub files: u64,
     pub added: u64,
@@ -185,6 +187,7 @@ pub struct Size {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct PrCard {
     pub number: u64,
     pub url: String,

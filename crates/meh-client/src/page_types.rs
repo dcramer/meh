@@ -1,0 +1,313 @@
+use crate::{
+    sidebar::{self, State},
+    subthreads,
+};
+use meh_proto::{
+    event::{
+        Archived, Awaited, BackgroundTask, Checks, CutOff, Event, EventKind, Live, PrState,
+        PullRequest, Wait,
+        samples::{every_kind, every_live, id},
+    },
+    pr::{PrCard, Size},
+    thread::Summary,
+};
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use std::{
+    any::TypeId,
+    collections::{BTreeMap, HashSet},
+};
+use ts_rs::{Config, TS, TypeVisitor};
+
+const TYPES: &str = "../../web/conversation/src/proto.ts";
+const SAMPLES: &str = "../../web/conversation/test/from-rust.ts";
+const WIDTH: usize = 100;
+
+struct Types {
+    config: Config,
+    seen: HashSet<TypeId>,
+    bodies: BTreeMap<String, String>,
+    inlined: Vec<(String, String)>,
+}
+
+impl Types {
+    fn new() -> Self {
+        Self {
+            config: Config::new().with_large_int("number"),
+            seen: HashSet::new(),
+            bodies: BTreeMap::new(),
+            inlined: vec![],
+        }
+    }
+
+    fn with<T: TS + 'static>(mut self) -> Self {
+        self.visit::<T>();
+        self
+    }
+
+    fn written(&self) -> String {
+        let types = self.bodies.iter().map(|(name, body)| {
+            let body = self.inlined.iter().fold(body.clone(), |body, (name, its)| {
+                body.replace(&format!("({its})"), name)
+            });
+            let body = left_out_instead_of_null(&body.replace(", }", " }"));
+            format!("export type {name} ={};\n", laid_out(&body))
+        });
+        types.collect::<Vec<_>>().join("\n")
+    }
+}
+
+impl TypeVisitor for Types {
+    fn visit<T: TS + 'static + ?Sized>(&mut self) {
+        if !self.seen.insert(TypeId::of::<T>()) {
+            return;
+        }
+        if T::output_path().is_some() {
+            let (name, body) = (T::ident(&self.config), T::inline(&self.config));
+            if T::IS_ENUM {
+                self.inlined.push((name.clone(), body.clone()));
+            }
+            let other = self.bodies.insert(name.clone(), body.clone());
+            let is_the_same = other.is_none_or(|other| other == body);
+            assert!(is_the_same, "two types are called {name}");
+        }
+        T::visit_dependencies(self);
+        T::visit_generics(self);
+    }
+}
+
+fn split<'a>(text: &'a str, between: &str) -> Vec<&'a str> {
+    let (mut parts, mut from, mut depth) = (vec![], 0, 0_usize);
+    for (at, c) in text.char_indices() {
+        match c {
+            '{' | '(' | '<' | '[' => depth += 1,
+            '}' | ')' | '>' | ']' => depth -= 1,
+            _ if depth == 0 && at >= from && text[at..].starts_with(between) => {
+                parts.push(&text[from..at]);
+                from = at + between.len();
+            }
+            _ => {}
+        }
+    }
+    parts.push(&text[from..]);
+    parts
+}
+
+fn laid_out(body: &str) -> String {
+    let kinds = split(body, " | ");
+    if kinds.len() > 1 && body.len() > WIDTH {
+        return kinds.iter().map(|kind| format!("\n  | {kind}")).collect();
+    }
+    let fields = body.strip_prefix("{ ").and_then(|b| b.strip_suffix(" }"));
+    match fields {
+        Some(fields) if body.len() > WIDTH => {
+            let fields = split(fields, ", ");
+            let lines = fields.iter().map(|field| format!("  {field};\n"));
+            format!(" {{\n{}}}", lines.collect::<String>())
+        }
+        _ => format!(" {body}"),
+    }
+}
+
+fn left_out_instead_of_null(body: &str) -> String {
+    let mut parts = body.split("?: ");
+    let mut whole = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let mut depth = 0;
+        let end = part.find(|c| {
+            match c {
+                '{' | '(' | '<' | '[' => depth += 1,
+                '}' | ')' | '>' | ']' => depth -= 1,
+                _ => {}
+            }
+            depth < 0 || depth == 0 && c == ','
+        });
+        let (its, rest) = part.split_at(end.unwrap_or(part.len()));
+        let (its, space) = its.strip_suffix(' ').map_or((its, ""), |its| (its, " "));
+        let its = its.strip_suffix(" | null").unwrap_or(its);
+        whole.extend(["?: ", its, space, rest]);
+    }
+    whole
+}
+
+fn fields(value: &Value, at: &str, found: &mut Vec<(String, String)>) {
+    match value {
+        Value::Object(its) => {
+            for (name, value) in its {
+                found.push((at.to_owned(), name.clone()));
+                fields(value, &format!("{at}/{name}"), found);
+            }
+        }
+        Value::Array(its) => {
+            for (i, value) in its.iter().enumerate() {
+                fields(value, &format!("{at}/{i}"), found);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn with_as_little_as_it_can<T: Serialize + DeserializeOwned>(full: &T) -> T {
+    let mut json = serde_json::to_value(full).unwrap();
+    let mut found = vec![];
+    fields(&json, "", &mut found);
+    let is_fine = |json: &Value| T::deserialize(json).is_ok();
+    for (at, name) in found {
+        let mut without = json.clone();
+        let Some(Value::Object(its)) = without.pointer_mut(&at) else {
+            continue;
+        };
+        its.remove(&name);
+        if is_fine(&without) {
+            json = without;
+        }
+    }
+    serde_json::from_value(json).unwrap()
+}
+
+fn full_and_not<T: Serialize + DeserializeOwned + PartialEq>(every: Vec<T>) -> Vec<T> {
+    let both = |full: T| {
+        let little = with_as_little_as_it_can(&full);
+        let little = (little != full).then_some(little);
+        [Some(full), little].into_iter().flatten()
+    };
+    every.into_iter().flat_map(both).collect()
+}
+
+fn events() -> Vec<Event> {
+    let kinds = full_and_not(every_kind()).into_iter();
+    let event = |(seq, kind)| Event {
+        seq,
+        at_ms: 1,
+        kind,
+    };
+    (1..).zip(kinds).map(event).collect()
+}
+
+fn summary() -> Summary {
+    let text = || Some(String::from("text"));
+    Summary {
+        parent: Some(id(1)),
+        question: Some(id(1)),
+        blocked: true,
+        waiting_since_ms: Some(1),
+        paused_until_ms: Some(1),
+        cut_off: Some(CutOff::Agent),
+        pr: Some(PullRequest {
+            number: 1,
+            url: "https://example.com/1".into(),
+            state: PrState::Open,
+            checks: Checks::Passing,
+            changes_requested: true,
+        }),
+        archived: Some(Archived::ByHand),
+        archived_at_ms: Some(1),
+        due: true,
+        waits: vec![Wait {
+            id: id(1),
+            what: Awaited::Checks,
+            text: "text".into(),
+            until_ms: 1,
+        }],
+        sign_in: text(),
+        said: text(),
+        step: text(),
+        profile: id(1),
+        background: vec![BackgroundTask {
+            id: "1".into(),
+            subject: "text".into(),
+            since_ms: Some(1),
+        }],
+        unread: Some(1),
+        ..sidebar::tests::summary("Title")
+    }
+}
+
+fn cards() -> Vec<PrCard> {
+    full_and_not(vec![PrCard {
+        number: 1,
+        url: "https://example.com/1".into(),
+        title: "Title".into(),
+        state: PrState::Open,
+        size: Some(Size {
+            files: 1,
+            added: 2,
+            removed: 3,
+        }),
+        trouble: Some("text".into()),
+    }])
+}
+
+fn subthreads_now() -> Vec<subthreads::Now> {
+    let full = subthreads::Now {
+        state: State::NeedsYou,
+        is_working: false,
+        asks: Some("text".into()),
+        device: Some("desk".into()),
+        pr: Some(1),
+    };
+    let little = subthreads::Now {
+        state: State::Working,
+        is_working: true,
+        asks: None,
+        device: None,
+        pr: None,
+    };
+    vec![full, little]
+}
+
+fn listed<T: TS + Serialize>(name: &str, samples: &[T]) -> String {
+    let lines = samples.iter().map(|sample| {
+        let json = serde_json::to_string(sample).unwrap();
+        format!("  {json},\n")
+    });
+    let of = T::ident(&Config::new());
+    let lines = lines.collect::<String>();
+    format!("\nexport const {name}: {of}[] = [\n{lines}];\n")
+}
+
+fn samples() -> String {
+    [
+        "import type { Event, Live, PrCard, SubthreadNow, Summary } from \"../src/proto.ts\";\n"
+            .to_owned(),
+        listed("events", &events()),
+        listed("live", &full_and_not(every_live())),
+        listed("summaries", &full_and_not(vec![summary()])),
+        listed("cards", &cards()),
+        listed("subthreads", &subthreads_now()),
+    ]
+    .concat()
+}
+
+fn types() -> String {
+    Types::new()
+        .with::<EventKind>()
+        .with::<Event>()
+        .with::<Live>()
+        .with::<Summary>()
+        .with::<PrCard>()
+        .with::<subthreads::Now>()
+        .written()
+}
+
+fn is_up_to_date(file: &str, content: &str) {
+    if std::env::var_os("MEH_WRITE_TYPES").is_some() {
+        std::fs::write(file, content).unwrap();
+    }
+    let has = std::fs::read_to_string(file).unwrap_or_default();
+    assert!(
+        has == content,
+        "{} is out of date. ./dev types writes it",
+        file.trim_start_matches("../")
+    );
+}
+
+#[test]
+fn the_page_has_these_types() {
+    is_up_to_date(TYPES, &types());
+}
+
+#[test]
+fn the_page_checks_its_types_against_what_rust_sends() {
+    is_up_to_date(SAMPLES, &samples());
+}

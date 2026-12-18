@@ -4,6 +4,7 @@ import { type Item, type ItemOf, type Turn, lead, stillIn, stretches } from "../
 import type { Block, Event, EventKind, PrCard, SubthreadEnd, SubthreadNow } from "../src/proto.ts";
 import { Turns } from "../src/turns.ts";
 import { made } from "../src/words.ts";
+import { events } from "./from-rust.ts";
 import { MINUTE, delivered, failed, finished, interrupted, log, queued, replied, said, started, step, turnsOf, you } from "./log-of.ts";
 
 const note = (text: string): EventKind => ({ kind: "note", text });
@@ -24,6 +25,12 @@ const only = <K extends Item["is"]>(list: Item[], kind: K): ItemOf<K> => {
   assert.equal(found.length, 1);
   return found[0]!;
 };
+
+test("the page takes every event as Rust sends it", () => {
+  const turns = new Turns();
+  for (const event of events) turns.apply(event);
+  assert.ok(turns.all.length);
+});
 
 test("a turn is your message, its work and its answer", () => {
   const { all } = turnsOf(you("a"), started, said("m", "Looking."), step("1", "read", "a"), said("n", "Done."), finished, you("b"), started, said("o"), finished);
@@ -135,7 +142,7 @@ test("a turn with nothing but an answer has no work to show", () => {
 });
 
 const begin = (thread: string): EventKind => ({ kind: "subthread_started", thread, title: `Title ${thread}` });
-const end = (thread: string, summary = "Done.", how?: SubthreadEnd): EventKind => ({ kind: "subthread_finished", thread, summary, ...(how && { end: how }) });
+const end = (thread: string, summary = "Done.", how: SubthreadEnd = "finished"): EventKind => ({ kind: "subthread_finished", thread, title: `Title ${thread}`, summary, end: how });
 const waitFor = (...threads: string[]): EventKind => ({ kind: "waiting", id: "w", for: { what: "threads", threads }, text: "them", until_ms: 0 });
 const waitOver: EventKind = { kind: "wait_over", id: "w", end: "happened", note: "They are finished." };
 const rows = (list: Item[]) => list.flatMap((item) => (item.is === "subthreads" ? [stillIn(item).map(({ thread, said }) => `${thread} ${said}`.trim())] : []));
@@ -371,7 +378,7 @@ test("the time you take to answer isn't time it worked", () => {
 });
 
 test("a limit pauses a turn, and it goes on as the same one", () => {
-  const pause: EventKind = { kind: "paused", window: "5-hour", until_ms: 0, auto_resume: true };
+  const pause: EventKind = { kind: "paused", window: "5-hour", until_ms: 0, auto_resume: true, tries_again: false };
   const going: EventKind[] = [you("a"), started, step("1", "run", "x", { status: "running" }), pause, interrupted];
   const turn = turnsOf(...going).last!;
   assert.equal(turn.state, "paused");
@@ -383,7 +390,7 @@ test("a limit pauses a turn, and it goes on as the same one", () => {
 });
 
 test("a turn that was cut off goes on as the same one, without an end between", () => {
-  const cutOff: EventKind = { kind: "paused", window: "", until_ms: 0, auto_resume: true, cut_off: "meh" };
+  const cutOff: EventKind = { kind: "paused", window: "", until_ms: 0, auto_resume: true, tries_again: false, cut_off: "meh" };
   const going: EventKind[] = [you("a"), started, step("1", "run", "x", { status: "running" }), cutOff];
   const turn = turnsOf(...going).last!;
   assert.equal(turn.state, "paused");
@@ -395,7 +402,7 @@ test("a turn that was cut off goes on as the same one, without an end between", 
 });
 
 test("a dead sign-in holds the turn, which goes on as the same one", () => {
-  const needed: EventKind = { kind: "sign_in_needed", text: "Sign in to Claude on linux-02 again" };
+  const needed: EventKind = { kind: "sign_in_needed", text: "Sign in to Claude on linux-02 again", told: false };
   const going: EventKind[] = [you("a"), started, needed, interrupted];
   const turn = turnsOf(...going).last!;
   assert.equal(turn.state, "paused");
@@ -418,7 +425,7 @@ test("tries that hit the limit again stay one pause", () => {
 });
 
 test("don't resume keeps the pause and the limit's name", () => {
-  const pause: EventKind = { kind: "paused", window: "5-hour", until_ms: 0, auto_resume: true };
+  const pause: EventKind = { kind: "paused", window: "5-hour", until_ms: 0, auto_resume: true, tries_again: false };
   const list = items(started, pause, interrupted, { ...pause, window: "", auto_resume: false });
   assert.deepEqual(is(list), ["pause"]);
   const { window, auto } = only(list, "pause");

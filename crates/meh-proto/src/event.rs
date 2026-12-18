@@ -5,6 +5,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct Event {
     pub seq: u64,
     pub at_ms: u64,
@@ -13,6 +14,7 @@ pub struct Event {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum StepKind {
     Read,
@@ -23,6 +25,7 @@ pub enum StepKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum StepStatus {
     Running,
@@ -31,6 +34,7 @@ pub enum StepStatus {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct FileChange {
     pub path: String,
     pub added: u32,
@@ -38,6 +42,7 @@ pub struct FileChange {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct Step {
     pub id: String,
     #[serde(rename = "action")]
@@ -55,6 +60,7 @@ pub struct Step {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct ModelChoice {
     pub model: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -62,6 +68,7 @@ pub struct ModelChoice {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct Usage {
     pub input: u64,
     pub output: u64,
@@ -72,6 +79,7 @@ pub struct Usage {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum TurnEnd {
     Finished,
@@ -80,12 +88,14 @@ pub enum TurnEnd {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct Sender {
     pub thread: ThreadId,
     pub title: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum SubthreadEnd {
     #[default]
@@ -95,12 +105,14 @@ pub enum SubthreadEnd {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct PlanItem {
     pub text: String,
     pub status: PlanStatus,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct Offer {
     pub title: String,
     pub prompt: String,
@@ -112,6 +124,7 @@ impl Offer {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct Suggestion {
     pub id: SuggestionId,
     pub title: String,
@@ -120,6 +133,7 @@ pub struct Suggestion {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "end", rename_all = "snake_case")]
 pub enum SuggestionEnd {
     Started {
@@ -133,6 +147,7 @@ pub enum SuggestionEnd {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum PlanStatus {
     Pending,
@@ -141,6 +156,7 @@ pub enum PlanStatus {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct Wait {
     pub id: WaitId,
     #[serde(rename = "for")]
@@ -150,6 +166,7 @@ pub struct Wait {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "what", rename_all = "snake_case")]
 pub enum Awaited {
     Threads {
@@ -163,6 +180,7 @@ pub enum Awaited {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct BackgroundTask {
     pub id: String,
     pub subject: String,
@@ -171,6 +189,7 @@ pub struct BackgroundTask {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum WaitEnd {
     Happened,
@@ -179,6 +198,7 @@ pub enum WaitEnd {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum PrState {
     Draft,
@@ -188,6 +208,7 @@ pub enum PrState {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Checks {
     None,
@@ -197,6 +218,7 @@ pub enum Checks {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct PullRequest {
     pub number: u64,
     pub url: String,
@@ -206,6 +228,7 @@ pub struct PullRequest {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EventKind {
     Created {
@@ -368,6 +391,7 @@ pub enum EventKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CutOff {
     Meh,
@@ -377,6 +401,7 @@ pub enum CutOff {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Archived {
     ByHand,
@@ -387,6 +412,7 @@ pub enum Archived {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "live", rename_all = "snake_case")]
 pub enum Live {
     Text {
@@ -408,257 +434,12 @@ pub enum Live {
     Unknown,
 }
 
+#[cfg(any(test, feature = "typescript"))]
+pub mod samples;
+
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    fn every_kind() -> Vec<EventKind> {
-        let (device, profile, thread) = (
-            DeviceId::made_at(1),
-            ProfileId::made_at(1),
-            ThreadId::made_at(1),
-        );
-        let (message, question) = (MessageId::made_at(1), QuestionId::made_at(1));
-        let suggestion = SuggestionId::made_at(1);
-        let wait = WaitId::made_at(1);
-        let choice = ModelChoice {
-            model: "opus".into(),
-            effort: Some("high".into()),
-        };
-        let text = || String::from("text");
-        let content = || vec![Block::text("hi")];
-        let step = Step {
-            id: text(),
-            kind: StepKind::Edit,
-            subject: text(),
-            status: StepStatus::Done,
-            files: vec![FileChange {
-                path: text(),
-                added: 1,
-                removed: 2,
-            }],
-            result: content(),
-            helper: Some(text()),
-            tool: None,
-        };
-        let pr = PullRequest {
-            number: 1,
-            url: text(),
-            state: PrState::Open,
-            checks: Checks::Passing,
-            changes_requested: false,
-        };
-        let usage = Usage {
-            input: 1,
-            cost_micros: Some(2),
-            ..Usage::default()
-        };
-        let failed = TurnEnd::Failed { error: text() };
-        let kinds = vec![
-            EventKind::Created {
-                title: text(),
-                profile,
-                choice: choice.clone(),
-                parent: Some(thread),
-            },
-            EventKind::Renamed { title: text() },
-            EventKind::UserMessage {
-                id: message,
-                content: content(),
-                device: None,
-                queued: true,
-                from: Some(Sender {
-                    thread,
-                    title: text(),
-                }),
-            },
-            EventKind::Delivered {
-                messages: vec![message],
-                answers: vec![question],
-            },
-            EventKind::MessageEdited {
-                id: message,
-                content: content(),
-            },
-            EventKind::MessageRemoved { id: message },
-            EventKind::MessageMoved {
-                id: message,
-                before: Some(MessageId::made_at(2)),
-            },
-            EventKind::Replied {
-                id: message,
-                content: content(),
-            },
-            EventKind::Plan {
-                items: vec![PlanItem {
-                    text: text(),
-                    status: PlanStatus::Doing,
-                }],
-            },
-            EventKind::Compacted,
-            EventKind::Waiting(Wait {
-                id: wait,
-                what: Awaited::Threads {
-                    threads: vec![thread],
-                },
-                text: text(),
-                until_ms: 1,
-            }),
-            EventKind::WaitOver {
-                id: wait,
-                end: WaitEnd::Happened,
-                note: text(),
-            },
-            EventKind::TurnStarted,
-            EventKind::AgentMessage {
-                id: message,
-                content: content(),
-            },
-            EventKind::Step(step),
-            EventKind::Background {
-                tasks: vec![BackgroundTask {
-                    id: text(),
-                    subject: text(),
-                    since_ms: None,
-                }],
-            },
-            EventKind::Shown {
-                content: content(),
-                by: text(),
-            },
-            EventKind::Note { text: text() },
-            EventKind::Asked {
-                id: question,
-                question: text(),
-                choices: vec![text()],
-                pick: Some(0),
-                blocks: true,
-                offer: Some(Offer {
-                    title: text(),
-                    prompt: text(),
-                }),
-            },
-            EventKind::Suggested(Suggestion {
-                id: suggestion,
-                title: text(),
-                why: text(),
-                prompt: text(),
-            }),
-            EventKind::SuggestionOver {
-                id: suggestion,
-                end: SuggestionEnd::Started { thread },
-            },
-            EventKind::SuggestionOver {
-                id: suggestion,
-                end: SuggestionEnd::Here,
-            },
-            EventKind::ThreadSplitOff {
-                thread,
-                title: text(),
-            },
-            EventKind::Answered {
-                id: question,
-                answer: text(),
-                device,
-                queued: true,
-            },
-            EventKind::SubthreadStarted {
-                thread,
-                title: text(),
-            },
-            EventKind::SubthreadFinished {
-                thread,
-                title: text(),
-                summary: text(),
-                end: SubthreadEnd::Stopped,
-            },
-            EventKind::ThreadTold {
-                thread,
-                title: text(),
-                message: text(),
-            },
-            EventKind::ThreadRead {
-                thread,
-                title: text(),
-            },
-            EventKind::ThreadStopped {
-                thread,
-                title: text(),
-            },
-            EventKind::ModelChanged { choice },
-            EventKind::Paused {
-                window: text(),
-                until_ms: 1,
-                auto_resume: true,
-                tries_again: true,
-                cut_off: Some(CutOff::Meh),
-            },
-            EventKind::Resumed,
-            EventKind::SignInNeeded {
-                text: text(),
-                told: true,
-            },
-            EventKind::TurnFinished { end: failed, usage },
-            EventKind::TurnFinished {
-                end: TurnEnd::Finished,
-                usage,
-            },
-            EventKind::PrChanged { pr, note: text() },
-            EventKind::Pinned { pinned: true },
-            EventKind::Unread { unread: true },
-            EventKind::Archived {
-                why: Archived::Merged,
-            },
-            EventKind::Restored,
-            EventKind::Unknown,
-        ];
-        let mut seen = std::collections::HashSet::new();
-        for kind in &kinds {
-            seen.insert(match kind {
-                EventKind::Created { .. } => 0,
-                EventKind::Renamed { .. } => 1,
-                EventKind::UserMessage { .. } => 2,
-                EventKind::TurnStarted => 3,
-                EventKind::AgentMessage { .. } => 4,
-                EventKind::Step(_) => 5,
-                EventKind::Shown { .. } => 6,
-                EventKind::Note { .. } => 7,
-                EventKind::Asked { .. } => 8,
-                EventKind::Answered { .. } => 9,
-                EventKind::SubthreadStarted { .. } => 10,
-                EventKind::SubthreadFinished { .. } => 11,
-                EventKind::ModelChanged { .. } => 12,
-                EventKind::Paused { .. } => 13,
-                EventKind::Resumed => 14,
-                EventKind::TurnFinished { .. } => 15,
-                EventKind::PrChanged { .. } => 16,
-                EventKind::Pinned { .. } => 17,
-                EventKind::Unread { .. } => 31,
-                EventKind::MessageMoved { .. } => 32,
-                EventKind::Archived { .. } => 18,
-                EventKind::Restored => 19,
-                EventKind::Unknown => 20,
-                EventKind::Delivered { .. } => 21,
-                EventKind::MessageEdited { .. } => 22,
-                EventKind::MessageRemoved { .. } => 23,
-                EventKind::Replied { .. } => 24,
-                EventKind::Plan { .. } => 25,
-                EventKind::Compacted => 26,
-                EventKind::Waiting(_) => 27,
-                EventKind::WaitOver { .. } => 28,
-                EventKind::SignInNeeded { .. } => 29,
-                EventKind::Background { .. } => 30,
-                EventKind::ThreadTold { .. } => 33,
-                EventKind::ThreadRead { .. } => 34,
-                EventKind::ThreadStopped { .. } => 35,
-                EventKind::Suggested(_) => 36,
-                EventKind::SuggestionOver { .. } => 37,
-                EventKind::ThreadSplitOff { .. } => 38,
-            });
-        }
-        assert_eq!(seen.len(), 39, "a kind is missing from the list");
-        kinds
-    }
+    use super::{samples::every_kind, *};
 
     #[test]
     fn every_event_survives_json() {

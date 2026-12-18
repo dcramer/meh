@@ -33,6 +33,10 @@ Pictures of every state, light and dark, wide and narrow:
 An event changes the model at once and the page once per frame. What's drawn is found by its
 key and changed, never replaced. Folded work and closed steps have no elements at all.
 
+[`src/proto.ts`](src/proto.ts) has the types that come from Rust: events, summaries, cards. `./dev types`
+writes it, from `crates/meh-client/src/page_types.rs`, and a test there fails while it's out of date.
+It writes `test/from-rust.ts` too, with what Rust really sends, and `npm run check` holds the types to it.
+
 [`src/bridge.ts`](src/bridge.ts) is everything that crosses between the page and its
 host. The host calls `window.meh.*`; the page posts JSON to `window.ipc.postMessage`.
 [`dev/host.ts`](dev/host.ts) is a small working host.

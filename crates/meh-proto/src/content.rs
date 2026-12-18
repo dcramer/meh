@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Data {
     Text(String),
@@ -18,6 +19,7 @@ pub enum Data {
 pub const INLINE_LIMIT: usize = 16 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct Size {
     pub width: u32,
     pub height: u32,
@@ -73,6 +75,7 @@ impl Size {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Block {
     Text {
@@ -102,6 +105,7 @@ pub enum Block {
         data: Data,
     },
     Structured {
+        #[cfg_attr(feature = "typescript", ts(type = "unknown"))]
         value: Value,
     },
     App {
@@ -110,7 +114,9 @@ pub enum Block {
         html: Data,
         #[serde(default)]
         domains: Vec<String>,
+        #[cfg_attr(feature = "typescript", ts(type = "unknown"))]
         input: Value,
+        #[cfg_attr(feature = "typescript", ts(type = "unknown"))]
         result: Value,
     },
 }

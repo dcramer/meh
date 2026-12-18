@@ -140,7 +140,7 @@ test("under a reply is what changed, the pull request with its checks, and subth
   assert.deepEqual(madeOf(turnsOf(you("a"), started, said("m"), finished).last!), []);
   const pr: PullRequest = { number: 91, url: "https://x.test/91", state: "draft", checks: "passing", changes_requested: false };
   const sub: EventKind = { kind: "subthread_started", thread: "t", title: "Write a test" };
-  const over: EventKind = { kind: "subthread_finished", thread: "t", summary: "Wrote it." };
+  const over: EventKind = { kind: "subthread_finished", thread: "t", title: "Write a test", summary: "Wrote it.", end: "finished" };
   assert.deepEqual(madeOf(turnsOf(...work, sub, said("m"), finished).last!), ["2 files +10 −4"], "it's still in the conversation");
   const all = turnsOf(...work, sub, over, { kind: "pr_changed", pr, note: "" }, said("m"), finished).last!;
   assert.deepEqual(madeOf(all), ["2 files +10 −4", "Draft #91, checks pass", "1 subthread"]);

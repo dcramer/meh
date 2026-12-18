@@ -31,6 +31,7 @@ impl Group {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SubthreadState"))]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     NeedsYou,

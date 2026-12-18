@@ -36,6 +36,9 @@ pub mod usage;
 pub mod words;
 pub mod wsl;
 
+#[cfg(test)]
+mod page_types;
+
 #[cfg(all(test, unix))]
 mod pretend {
     use std::{

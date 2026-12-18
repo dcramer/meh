@@ -23,4 +23,6 @@ tokio.workspace = true
 tokio-rustls.workspace = true
 
 [dev-dependencies]
+meh-proto = { workspace = true, features = ["typescript"] }
+ts-rs.workspace = true
 mehd = { path = "../mehd" }

@@ -1,6 +1,6 @@
 import type { Held, Names } from "./bridge.ts";
 import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Subthread, type Turn, canFold, elapsed, isRunning, stateOf } from "./items.ts";
-import type { Action, ModelChoice, PlanItem, PullRequest, Sender, Step, Summary, Wait } from "./proto.ts";
+import type { ModelChoice, PlanItem, PullRequest, Sender, Step, StepKind, Summary, Wait } from "./proto.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
 
 export type Part =
@@ -32,7 +32,7 @@ function command(text: string): Part {
   return code === text ? { code } : { code, title: text };
 }
 
-const VERBS: Record<Action, [now: string, past: string]> = {
+const VERBS: Record<StepKind, [now: string, past: string]> = {
   read: ["reading", "read"],
   search: ["searching", "searched"],
   edit: ["editing", "edited"],
@@ -121,7 +121,7 @@ function clauses(steps: Step[], tense: 0 | 1): Part[][] {
 
 const listed = (all: Part[][]): Part[] => all.flatMap((clause, i) => (i ? [", ", ...clause] : clause));
 
-function objects(action: Action, steps: Step[]): Part[] {
+function objects(action: StepKind, steps: Step[]): Part[] {
   const subjects = [...new Set(steps.map((step) => step.subject))];
   const only = subjects.length === 1 ? subjects[0]! : null;
   switch (action) {

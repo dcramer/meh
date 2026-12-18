@@ -15,6 +15,7 @@ const BUILT_INTO_NOTHING = [
 const ALSO_READ_BY = [
   { files: /^agents\//, crates: ['mehd'] },
   { files: /^web\/conversation\//, crates: [APP, PAGES], browser: true },
+  { files: /^web\/conversation\/(src\/proto|test\/from-rust)\.ts$/, crates: ['meh-client'] },
   { files: /^scripts\/(pages\.sh|packages\.sh|packages-to-install\.mjs)$/, crates: [PAGES] },
   { files: /^crates\/meh-app\/assets\/licenses\.json$/, crates: ['meh-client'] },
   { files: /^scripts\/version\.sh$/, crates: ['meh-version'] },

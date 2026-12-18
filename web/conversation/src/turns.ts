@@ -244,7 +244,7 @@ export class Turns {
       case "subthread_finished": {
         const subthread = this.#subthreads.get(event.thread);
         if (!subthread) break;
-        Object.assign(subthread.is, { ended: at, end: event.end ?? "finished", said: event.summary });
+        Object.assign(subthread.is, { ended: at, end: event.end, said: event.summary });
         for (const { turn, item } of subthread.shown) this.#touch(turn, item);
         if (this.last?.state === "done" || this.last?.state === "ahead") this.#showSubthread(subthread, this.#between(seq), key, at);
         break;
@@ -271,7 +271,7 @@ export class Turns {
         break;
       }
       case "paused": {
-        const { window, until_ms: until, auto_resume: auto, tries_again: tries = false, cut_off: cutOff } = event;
+        const { window, until_ms: until, auto_resume: auto, tries_again: tries, cut_off: cutOff } = event;
         if (tries && this.#triedInVain()) {
           const { turn, item } = this.#pause!;
           Object.assign(item, { until, auto, resumed: null, over: false });
@@ -314,6 +314,13 @@ export class Turns {
       case "restored":
         this.#say({ key, is: "note", text: "Restored from the archive." }, at, this.#between(seq));
         break;
+      case "renamed":
+      case "pinned":
+      case "unread":
+      case "unknown":
+        break;
+      default:
+        event satisfies never;
     }
   }
 
