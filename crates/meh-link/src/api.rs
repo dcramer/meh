@@ -512,6 +512,37 @@ impl NewVersion {
     }
 }
 
+impl Index {
+    pub fn apply(&mut self, news: News) {
+        match news {
+            News::All { index: all } => *self = *all,
+            News::State { state, newest } => {
+                self.state = *state;
+                self.newest = self.newest.max(newest);
+            }
+            News::Thread { thread, listed } => drop(self.threads.insert(thread, *listed)),
+            News::ThreadGone { thread } => drop(self.threads.remove(&thread)),
+            News::Worker { worker, info } => {
+                if !info.online {
+                    self.loads.remove(&worker);
+                }
+                self.workers.insert(worker, *info);
+            }
+            News::Load { worker, load } => drop(self.loads.insert(worker, load)),
+            News::App { app, info } => drop(self.apps.insert(app, info)),
+            News::Quota { profile, readings } => drop(self.quotas.insert(profile, readings)),
+            News::SignIns { sign_ins } => self.sign_ins = sign_ins,
+            News::Pr { pr, card } => match card {
+                Some(card) => drop(self.prs.insert(pr, *card)),
+                None => drop(self.prs.remove(&pr)),
+            },
+            News::GitHub { github } => self.github = github,
+            News::Handouts { handouts } => self.handouts = Some(handouts),
+            News::Alert { .. } | News::Moved { .. } => {}
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "news", rename_all = "snake_case")]
 pub enum News {

@@ -188,8 +188,8 @@ impl Actor {
                     let _ = reply.send(Ok(()));
                 }
             }
-            let is_behind = !self.unwritten.is_empty() || self.is_unsaved;
-            let resume = self.resume_in().filter(|_| !is_behind);
+            let is_behind = self.is_behind();
+            let resume = self.resume_in();
             tokio::select! {
                 command = commands.recv() => {
                     let Some((command, reply)) = command else { return };
@@ -248,7 +248,8 @@ impl Actor {
             .as_ref()
             .is_some_and(|(_, outputs)| !outputs.is_empty() || outputs.is_closed());
         let may_start = self.waiting.is_some() && self.shared.slots.has_come_to(self.thread);
-        has_output || may_start || self.setup.is_some() || self.cleaning.is_some()
+        let resumes_now = self.resume_in().is_some_and(|left| left.is_zero());
+        has_output || may_start || resumes_now || self.setup.is_some() || self.cleaning.is_some()
     }
 
     fn log(&mut self, kind: EventKind) -> Result<u64> {
@@ -1247,11 +1248,13 @@ impl Actor {
         }
     }
 
+    fn is_behind(&self) -> bool {
+        !self.unwritten.is_empty() || self.is_unsaved
+    }
+
     fn resume_in(&self) -> Option<Duration> {
-        let until = self
-            .summary
-            .paused_until_ms
-            .filter(|_| self.summary.auto_resume && self.account_is_ready())?;
+        let may_resume = self.summary.auto_resume && !self.is_behind() && self.account_is_ready();
+        let until = self.summary.paused_until_ms.filter(|_| may_resume)?;
         Some(Duration::from_millis(until.saturating_sub(now_ms())))
     }
 

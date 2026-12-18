@@ -6,10 +6,18 @@ const LEAST_BETWEEN_LOOKS: Duration = Duration::from_millis(10);
 
 #[track_caller]
 pub fn soon<T>(what: impl Future<Output = T>) -> impl Future<Output = T> {
+    soon_or_say(what, || "nothing more is known")
+}
+
+#[track_caller]
+pub fn soon_or_say<T, S: Debug>(
+    what: impl Future<Output = T>,
+    state: impl FnOnce() -> S,
+) -> impl Future<Output = T> {
     let asked_at = Location::caller();
     async move {
         let ended = timeout(IS_STUCK, what).await;
-        ended.unwrap_or_else(|_| panic!("what {asked_at} waits for never came"))
+        ended.unwrap_or_else(|_| panic!("what {asked_at} waits for never came: {:#?}", state()))
     }
 }
 
@@ -41,16 +49,24 @@ pub fn until<T: Debug>(
 #[track_caller]
 pub fn hears<T: Debug>(
     so_far: &mut T,
-    mut next: impl AsyncFnMut(&mut T),
+    mut next: impl AsyncFnMut(&mut T) -> Option<()>,
     mut is_wanted: impl FnMut(&T) -> bool,
 ) -> impl Future<Output = ()> {
     let asked_at = Location::caller();
     async move {
-        while !is_wanted(so_far) {
-            if timeout(IS_STUCK, next(so_far)).await.is_err() {
-                panic!("what {asked_at} waits for never came. So far: {so_far:#?}");
+        let why = timeout(IS_STUCK, async {
+            while !is_wanted(so_far) {
+                if next(so_far).await.is_none() {
+                    return "ended before it came";
+                }
             }
-        }
+            ""
+        });
+        let why = why.await.unwrap_or("never came");
+        assert!(
+            why.is_empty(),
+            "what {asked_at} waits for {why}. So far: {so_far:#?}"
+        );
     }
 }
 
@@ -80,19 +96,28 @@ mod tests {
 
         let (say, mut told) = unbounded_channel();
         say.send("one").unwrap();
-        let next = async |heard: &mut Vec<_>| heard.extend(told.recv().await);
         let mut heard = vec![];
-        let said = why(hears(&mut heard, next, |heard| heard.len() == 2));
+        let mut next = async |heard: &mut Vec<_>| told.recv().await.map(|word| heard.push(word));
+        let said = why(hears(&mut heard, &mut next, |heard| heard.len() == 2));
         assert!(said.contains("lib.rs:"), "{said}");
-        assert!(said.ends_with("So far: [\n    \"one\",\n]"), "{said}");
+        assert!(
+            said.ends_with("never came. So far: [\n    \"one\",\n]"),
+            "{said}"
+        );
+
+        drop(say);
+        let said = why(hears(&mut heard, next, |heard| heard.len() == 2));
+        assert!(said.contains("ended before it came. So far: ["), "{said}");
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn news_that_keeps_coming_is_waited_for() {
-        let next = async |minutes: &mut u32| {
-            sleep(IS_STUCK - LEAST_BETWEEN_LOOKS).await;
-            *minutes += 1;
+    #[test]
+    fn news_that_never_says_it_doesnt_keep_a_wait_going() {
+        let next = async |ticks: &mut u32| {
+            sleep(IS_STUCK / 3 + LEAST_BETWEEN_LOOKS).await;
+            *ticks += 1;
+            Some(())
         };
-        hears(&mut 0, next, |minutes| *minutes == 10).await;
+        let said = why(async { hears(&mut 0, next, |_| false).await });
+        assert!(said.ends_with("never came. So far: 2"), "{said}");
     }
 }

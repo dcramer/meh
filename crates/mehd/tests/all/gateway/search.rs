@@ -58,7 +58,9 @@ impl Two {
         app.post::<ThreadId>("/v1/threads", &start).await.unwrap();
         let its = [&self.own, &self.remote.desk].map(Desk::worker);
         let its = its.into_iter().find(|its| its.summary(id).is_ok());
-        its.unwrap().settled().await;
+        settled(its.unwrap()).await;
+        let is_listed = |index: &Index| index.threads.contains_key(&id);
+        until(&mut self.news, &mut self.index, is_listed).await;
         id
     }
 

@@ -63,6 +63,8 @@ mod settling;
 
 struct Echo(mpsc::UnboundedSender<Output>);
 
+const USED_UP: &str = "use up what's left until a moment ago";
+
 const PRINTED: &str = "Exit code 101\ntest result: FAILED. 40 passed; 2 failed";
 
 fn ran(command: &str) -> EventKind {
@@ -102,13 +104,24 @@ impl Agent for Echo {
             _ => None,
         });
         let ran = runs.map(ran);
+        let is_used_up = content == [Block::text(USED_UP)];
         let said = EventKind::AgentMessage {
             id: MessageId::made_at(1),
             content,
         };
-        let end = EventKind::TurnFinished {
-            end: TurnEnd::Finished,
-            usage: Usage::default(),
+        let end = if is_used_up {
+            EventKind::Paused {
+                window: "five hours".into(),
+                until_ms: 1,
+                auto_resume: true,
+                tries_again: false,
+                cut_off: None,
+            }
+        } else {
+            EventKind::TurnFinished {
+                end: TurnEnd::Finished,
+                usage: Usage::default(),
+            }
         };
         let all = [Some(EventKind::TurnStarted), ran, Some(said), Some(end)];
         for kind in all.into_iter().flatten() {
@@ -427,34 +440,24 @@ impl Drop for Net {
     }
 }
 
-fn take(index: &mut Index, news: News) {
-    match news {
-        News::All { index: all } => *index = *all,
-        News::State { state, .. } => index.state = *state,
-        News::Thread { thread, listed } => drop(index.threads.insert(thread, *listed)),
-        News::ThreadGone { thread } => drop(index.threads.remove(&thread)),
-        News::Worker { worker, info } => drop(index.workers.insert(worker, *info)),
-        News::Load { worker, load } => drop(index.loads.insert(worker, load)),
-        News::App { app, info } => drop(index.apps.insert(app, info)),
-        News::SignIns { sign_ins } => index.sign_ins = sign_ins,
-        News::GitHub { github } => index.github = github,
-        News::Handouts { handouts } => index.handouts = Some(handouts),
-        News::Pr { pr, card } => {
-            index.prs.remove(&pr);
-            index.prs.extend(card.map(|card| (pr, *card)));
-        }
-        News::Quota { .. } | News::Alert { .. } | News::Moved { .. } => {}
-    }
-}
-
 #[track_caller]
 fn until(
     news: &mut Stream<News>,
     index: &mut Index,
     wanted: impl Fn(&Index) -> bool,
 ) -> impl Future<Output = ()> {
-    let next = async |index: &mut Index| take(index, news.next().await.unwrap());
+    let next = async |index: &mut Index| news.next().await.ok().map(|news| index.apply(news));
     meh_testing::hears(index, next, wanted)
+}
+
+#[track_caller]
+fn settled(worker: &Worker) -> impl Future<Output = ()> {
+    let busy = || {
+        let all = worker.all().unwrap().into_values();
+        let all = all.filter(|(_, summary)| summary.is_busy());
+        all.collect::<Vec<_>>()
+    };
+    meh_testing::soon_or_say(worker.settled(), busy)
 }
 
 async fn turn(events: &mut Stream<ThreadNews>, seen: &mut Vec<u64>) -> String {
@@ -607,6 +610,8 @@ impl Remote {
                 .unwrap(),
             id
         );
+        let is_listed = async || self.net.gateway.index().threads.contains_key(&id);
+        meh_testing::until(is_listed, |is_listed| *is_listed).await;
         id
     }
 
@@ -3284,14 +3289,19 @@ impl Remote {
         thread
     }
 
-    async fn idle_after(&self, thread: ThreadId, wakes: u32) {
+    #[track_caller]
+    fn idle_after(&self, thread: ThreadId, wakes: u32) -> impl Future<Output = ()> {
         let worker = self.desk.worker();
-        let woken = async || worker.local(thread).unwrap().wakes;
-        meh_testing::until(woken, |woken| *woken >= wakes).await;
-        worker.settled().await;
-        let summary = worker.summary(thread).unwrap();
-        assert!(!summary.is_busy(), "{summary:?}");
-        assert_eq!(woken().await, wakes);
+        let woken = move || worker.local(thread).unwrap().wakes;
+        let is_woken = meh_testing::until(async move || woken(), move |woken| *woken >= wakes);
+        let is_settled = settled(worker);
+        async move {
+            is_woken.await;
+            is_settled.await;
+            let summary = worker.summary(thread).unwrap();
+            assert!(!summary.is_busy(), "{summary:?}");
+            assert_eq!(woken(), wakes);
+        }
     }
 }
 

@@ -741,12 +741,20 @@ async fn a_worker_that_was_away_hears_what_it_missed_once() {
     let summary = || remote.desk.worker().summary(thread).unwrap();
     assert_eq!(summary().pr.unwrap().checks, Checks::Passing);
 
-    for wakes in [1, 1] {
+    for is_back in ["once", "twice"] {
         let (client, desk) = (remote.client.clone(), remote.desk.clone());
         let linked = tokio::spawn(link::stay_linked(client, desk, Default::default(), |_| {}));
         let back = |index: &Index| index.workers[&remote.worker].online;
         until(&mut news, &mut index, back).await;
-        remote.idle_after(thread, wakes).await;
+        let pinned = is_back == "once";
+        let after_what_it_missed = ThreadCommand::Pin { pinned };
+        let path = format!("/v1/threads/{thread}");
+        let app = &remote.app;
+        app.post::<Value>(&path, &after_what_it_missed)
+            .await
+            .unwrap();
+        assert_eq!(summary().pinned, pinned);
+        remote.idle_after(thread, 1).await;
         assert_eq!(summary().pr.unwrap().checks, Checks::Failing);
         linked.abort();
         until(&mut news, &mut index, away).await;

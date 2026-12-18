@@ -10,7 +10,7 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_client::{
-    apply, compose,
+    compose,
     copies::{Copies, Copy, Limits, OLDER_TURNS},
     fence::Fence,
     frames, holds,
@@ -718,7 +718,7 @@ impl Actor {
                 }
                 let learns = matches!(news, News::All { .. } | News::State { .. });
                 let is_back = matches!(news, News::All { .. });
-                apply(&mut self.index, news);
+                self.index.apply(news);
                 self.started();
                 if is_back {
                     self.copies.is_back(&self.index);

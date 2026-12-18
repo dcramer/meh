@@ -723,18 +723,7 @@ impl Worker {
             |summary: &Summary| summary.sign_in.is_some() && profiles.contains(&summary.profile);
         let all = self.all().unwrap_or_default().into_iter();
         let waiting = all.filter(|(_, (_, summary))| waits(summary));
-        let waiting: Vec<_> = waiting.map(|(thread, _)| thread).collect();
-        if waiting.is_empty() {
-            return;
-        }
-        let worker = self.clone();
-        tokio::spawn(async move {
-            for thread in waiting {
-                if let Err(error) = worker.ask(thread, Command::SignedIn).await {
-                    meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't pick a thread up again");
-                }
-            }
-        });
+        self.tell(waiting.map(|(thread, _)| thread), || Command::SignedIn);
     }
 
     pub fn knows_accounts(&self) {
@@ -744,9 +733,13 @@ impl Worker {
 
     fn accounts_came(&self) {
         let waiting = std::mem::take(&mut *self.shared.without_account.lock().unwrap());
+        self.tell(waiting, || Command::Ready);
+    }
+
+    fn tell(&self, its: impl IntoIterator<Item = ThreadId>, command: impl Fn() -> Command) {
         let threads = self.threads.lock().unwrap();
-        for thread in waiting.iter().filter_map(|thread| threads.get(thread)) {
-            let _ = thread.send((Command::Ready, oneshot::channel().0));
+        for thread in its.into_iter().filter_map(|its| threads.get(&its)) {
+            let _ = thread.send((command(), oneshot::channel().0));
         }
     }
 

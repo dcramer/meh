@@ -396,7 +396,7 @@ impl Hub {
                 self.tried = true;
                 let (new_threads, crowd) = (&mut self.new_threads, &self.crowd);
                 self.index.beneath(|index| {
-                    meh_client::apply(index, news);
+                    index.apply(news);
                     crowd.iter().for_each(|crowd| crowd.join(index));
                     new_threads.show(index);
                 });
