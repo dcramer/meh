@@ -18,6 +18,8 @@ use std::{
     time::Duration,
 };
 
+mod agents_side;
+
 pub use crate::mcp::same_place_only;
 
 const STARTING: Duration = Duration::from_secs(120);
@@ -226,6 +228,7 @@ impl Proxy {
         method: &str,
         params: Value,
     ) -> Answer {
+        let params = agents_side::without_its_protocol(params);
         let server = self.server(desk, thread, name).await?;
         let first = server.client.request(method, params.clone()).await;
         if first.is_ok() || !server.client.forgot_us() {
@@ -247,7 +250,10 @@ impl Proxy {
         params: Value,
     ) -> Answer {
         match method {
-            "initialize" => Ok(self.learned(desk, thread, name).await?.hello),
+            "initialize" => {
+                let hello = self.learned(desk, thread, name).await?.hello;
+                Ok(agents_side::greeting(&params, &hello))
+            }
             "ping" => Ok(json!({})),
             "tools/list" => {
                 let tools = self.learned(desk, thread, name).await?.tools;
@@ -262,7 +268,13 @@ impl Proxy {
                 self.tell_if_locked_out(desk, thread, name, &answer).await;
                 answer
             }
-            _ => self.request(desk, thread, name, method, params).await,
+            method if agents_side::is_passed_on(method) => {
+                self.request(desk, thread, name, method, params).await
+            }
+            _ => Err(Refusal {
+                code: rpc::NO_METHOD,
+                ..Refusal::from(format!("meh doesn't support {method}"))
+            }),
         }
     }
 

@@ -158,17 +158,12 @@ impl Link {
             "capabilities": {"extensions": {APPS: {"mimeTypes": [PAGE]}}},
             "clientInfo": {"name": "meh", "version": meh_link::release::VERSION},
         });
-        let mut hello = self.request("initialize", hello).await?;
+        let hello = self.request("initialize", hello).await?;
         match self {
             Self::Program(program) => program.notify("notifications/initialized")?,
             Self::Web(web) => {
                 web.speak(hello["protocolVersion"].as_str());
                 web.notify("notifications/initialized").await?;
-            }
-        }
-        for part in ["tools", "resources", "prompts"] {
-            if hello["capabilities"][part].is_object() {
-                hello["capabilities"][part] = json!({});
             }
         }
         Ok(hello)

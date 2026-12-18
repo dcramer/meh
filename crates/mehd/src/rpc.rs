@@ -12,6 +12,7 @@ use tokio::{
 
 pub const INTERNAL: i64 = -32603;
 pub const INVALID: i64 = -32600;
+pub const NO_METHOD: i64 = -32601;
 pub const INVALID_PARAMS: i64 = -32602;
 pub const NOT_FOUND: i64 = -32002;
 
@@ -225,7 +226,7 @@ impl Peer {
     }
 
     pub fn refuse(&self, id: Value, method: &str) -> Result<(), RpcError> {
-        let error = json!({"code": -32601, "message": format!("meh doesn't support {method}")});
+        let error = json!({"code": NO_METHOD, "message": format!("meh doesn't support {method}")});
         self.send(json!({"id": id, "error": error}))
     }
 

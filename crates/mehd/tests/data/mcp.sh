@@ -1,0 +1,52 @@
+#!/bin/sh
+speaks=$1
+heard=$2
+tools='{"name":"find","inputSchema":{"type":"object"}},{"name":"ask","inputSchema":{"type":"object"}},{"name":"slow","inputSchema":{"type":"object"}},{"name":"grow","inputSchema":{"type":"object"}}'
+can='{"tools":{"listChanged":true},"resources":{"subscribe":true},"completions":{},"logging":{},"experimental":{"a/b":{}}}'
+listening=
+
+answer() { printf '{"jsonrpc":"2.0","id":%s,"result":{%s}}\n' "$id" "$done$1"; }
+refuse() { printf '{"jsonrpc":"2.0","id":%s,"error":%s}\n' "$id" "$1"; }
+say() { printf '{"jsonrpc":"2.0","method":"%s","params":{%s}}\n' "$1" "$2"; }
+
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$heard"
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  era=old
+  done=
+  case $line in
+    *'/protocolVersion":"2026-07-28"'*)
+      era=new
+      done='"resultType":"complete","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"pretend","version":"1"}},'
+      ;;
+  esac
+  case $speaks-$era-$line in
+    *'"notifications/'*) ;;
+    silent-new-*'"server/discover"'*) ;;
+    exits-new-*) exit 1 ;;
+    old-new-*'"server/discover"'*) refuse '{"code":-32601,"message":"Method not found"}' ;;
+    new-old-*) refuse '{"code":-32022,"message":"Unsupported protocol version","data":{"supported":["2026-07-28"]}}' ;;
+    later-*) refuse '{"code":-32022,"message":"Unsupported protocol version","data":{"supported":["2030-01-01"]}}' ;;
+    *'"server/discover"'*) answer '"supportedVersions":["2026-07-28","2025-06-18"],"instructions":"Look first.","capabilities":'"$can"',"ttlMs":0,"cacheScope":"private"' ;;
+    *'"initialize"'*) answer '"protocolVersion":"2025-06-18","instructions":"Look first.","capabilities":'"$can"',"serverInfo":{"name":"pretend","version":"1"}' ;;
+    *'"subscriptions/listen"'*)
+      listening=$id
+      say notifications/subscriptions/acknowledged '"_meta":{"io.modelcontextprotocol/subscriptionId":'"$id"'},"notifications":{"toolsListChanged":true}'
+      ;;
+    *'"tools/list"'*) answer '"tools":['"$tools"'],"ttlMs":0,"cacheScope":"private"' ;;
+    *'"name":"slow"'*) ;;
+    *'"name":"ask"'*) answer '"resultType":"input_required","inputRequests":{"who":{"method":"elicitation/create","params":{}}}' ;;
+    *'"name":"grow"'*)
+      tools=$tools',{"name":"grown","inputSchema":{"type":"object"}}'
+      if [ "$era" = old ]; then
+        say notifications/tools/list_changed ''
+      elif [ -n "$listening" ]; then
+        say notifications/tools/list_changed '"_meta":{"io.modelcontextprotocol/subscriptionId":'"$listening"'}'
+      fi
+      answer '"content":[{"type":"text","text":"grown"}]'
+      ;;
+    *'"tools/call"'*) answer '"content":[{"type":"text","text":"found, the '"$era"' way"}]' ;;
+    *'"resources/read"'*) answer '"contents":[{"uri":"a://b","text":"read"}]' ;;
+    *) refuse '{"code":-32601,"message":"Method not found"}' ;;
+  esac
+done

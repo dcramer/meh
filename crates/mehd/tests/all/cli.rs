@@ -18,10 +18,12 @@ use std::{
     collections::BTreeMap,
     io::{BufRead, BufReader, Read, Write},
     os::unix::fs::{PermissionsExt, symlink},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+mod connectors;
 
 const AGENT_THAT_NEVER_FINISHES: &str = r#"#!/bin/sh
 while IFS= read -r line; do
@@ -41,6 +43,14 @@ const CLAUDE_VERSION: &str = "#!/bin/sh\necho '2.1.0 (Claude Code)'\n";
 fn now_ms() -> u64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
     u64::try_from(now.as_millis()).unwrap()
+}
+
+fn client_in(folder: &Path) -> Client {
+    let app = std::fs::read(folder.join("app.json")).unwrap();
+    let app: Value = serde_json::from_slice(&app).unwrap();
+    let paired: Paired = serde_json::from_value(app["paired"].clone()).unwrap();
+    let key = DeviceKey::load_or_create(&folder.join("device.key")).unwrap();
+    Client::new(paired, key).unwrap()
 }
 
 #[derive(Debug)]
@@ -231,11 +241,7 @@ impl Place {
     pub async fn client(&self, name: &str) -> (Client, Index) {
         let (folder, said) = self.join_as_script(name);
         assert_eq!(said.code, 0, "{}", said.problem);
-        let app = std::fs::read(folder.join("app.json")).unwrap();
-        let app: Value = serde_json::from_slice(&app).unwrap();
-        let paired: Paired = serde_json::from_value(app["paired"].clone()).unwrap();
-        let key = DeviceKey::load_or_create(&folder.join("device.key")).unwrap();
-        let client = Client::new(paired, key).unwrap();
+        let client = client_in(&folder);
         let index = client.get("/v1/index").await.unwrap();
         (client, index)
     }
