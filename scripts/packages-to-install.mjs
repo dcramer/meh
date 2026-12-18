@@ -16,14 +16,20 @@ function isForThisComputer({ os, cpu, libc: libraries }) {
   return !libraries || (process.platform === 'linux' && allows(libraries, libc()));
 }
 
+function versionIn(folder) {
+  const about = join(folder, 'package.json');
+  return existsSync(about) ? JSON.parse(readFileSync(about, 'utf8')).version : undefined;
+}
+
 function isInstalled(folder) {
   const record = join(folder, 'node_modules/.package-lock.json');
   if (!existsSync(record)) return false;
   const wanted = packagesIn(join(folder, 'package-lock.json'));
   const installed = packagesIn(record);
   const isSame = (name) => installed[name].version === wanted[name]?.version && installed[name].integrity === wanted[name]?.integrity;
+  const isThere = (name) => versionIn(join(folder, name)) === installed[name].version;
   const canBeLeftOut = (name) => wanted[name].optional && !isForThisComputer(wanted[name]);
-  return Object.keys(installed).every(isSame) && Object.keys(wanted).every((name) => name in installed || canBeLeftOut(name));
+  return Object.keys(installed).every((name) => isSame(name) && isThere(name)) && Object.keys(wanted).every((name) => name in installed || canBeLeftOut(name));
 }
 
 for (const folder of process.argv.slice(2)) {

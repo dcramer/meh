@@ -13,8 +13,7 @@ echo "$2" >> "$INSTALLS"
 [ -z "\${NPM_FAILS:-}" ] || exit 1
 rm -rf "$2/node_modules"
 sleep 0.2
-mkdir "$2/node_modules"
-cp "$2/\${NPM_INSTALLS:-installed-here.json}" "$2/node_modules/.package-lock.json"
+cp -R "$2/\${NPM_INSTALLS:-installed-here}" "$2/node_modules"
 `;
 
 function worktree(context) {
@@ -33,8 +32,12 @@ function worktree(context) {
     const own = { 'node_modules/for-this-system': { version, optional: true, os: [process.platform], cpu: [process.arch] } };
     const elsewhere = { 'node_modules/for-another-system': { version, optional: true, os: ['none'] } };
     write(`${web}/package-lock.json`, JSON.stringify({ packages: { '': { name: web }, ...needed, ...own, ...elsewhere } }));
-    write(`${web}/installed-here.json`, JSON.stringify({ packages: { ...needed, ...own } }));
-    write(`${web}/without-own.json`, JSON.stringify({ packages: needed }));
+    const install = (to, packages) => {
+      write(`${web}/${to}/.package-lock.json`, JSON.stringify({ packages }));
+      for (const name of Object.keys(packages)) write(`${web}/${name.replace('node_modules', to)}/package.json`, JSON.stringify({ version }));
+    };
+    install('installed-here', { ...needed, ...own });
+    install('without-own', needed);
   };
   FOLDERS.forEach((web) => lock(web, '1.0.0'));
 
@@ -42,6 +45,7 @@ function worktree(context) {
   const script = join(folder, 'scripts/packages.sh');
   return {
     write,
+    read: (file) => fs.readFileSync(join(folder, file), 'utf8'),
     lock,
     run: (more) => spawnSync(script, { env: { ...env, ...more }, encoding: 'utf8' }),
     runAlongside: () => promisify(execFile)(script, { env }),
@@ -65,6 +69,15 @@ test('packages are installed when they\'re missing or from another lockfile, and
   assert.deepEqual(installs(), [...FOLDERS, 'web/site']);
 });
 
+test('packages are installed when npm wrote down new ones without installing them', (context) => {
+  const { write, read, lock, run, installs } = worktree(context);
+  assert.equal(run().status, 0);
+  lock('web/site', '1.0.1');
+  write('web/site/node_modules/.package-lock.json', read('web/site/installed-here/.package-lock.json'));
+  assert.equal(run().status, 0);
+  assert.deepEqual(installs(), [...FOLDERS, 'web/site']);
+});
+
 test('a failed install says which folder, and is tried again', (context) => {
   const { run, installs } = worktree(context);
   const failed = run({ NPM_FAILS: 'yes' });
@@ -77,7 +90,7 @@ test('a failed install says which folder, and is tried again', (context) => {
 
 test('an install without this system\'s own package fails, and is tried again', (context) => {
   const { run, installs } = worktree(context);
-  const partial = run({ NPM_INSTALLS: 'without-own.json' });
+  const partial = run({ NPM_INSTALLS: 'without-own' });
   assert.equal(partial.status, 1);
   assert.match(partial.stderr, /^npm ci in web\/conversation left out packages/m);
 
