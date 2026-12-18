@@ -294,7 +294,11 @@ fn swap_files(from: &Path, to: &Path) -> io::Result<()> {
     }
     names.sort_by_key(|name| name == PROGRAM);
     for name in names {
-        std::fs::rename(from.join(&name), to.join(&name))?;
+        let (new, old) = (from.join(&name), to.join(&name));
+        if old.is_dir() {
+            std::fs::remove_dir_all(&old)?;
+        }
+        std::fs::rename(new, old)?;
     }
     std::fs::remove_dir_all(from)
 }
@@ -404,7 +408,10 @@ mod tests {
         let scratch = Scratch::new("folder");
         scratch.program("meh/meh-app", "meh 0.2.0");
         scratch.program("meh/mehd-linux-x64", "meh 0.2.0");
+        scratch.program("meh/speech/meh-speech", "new");
         scratch.program("here/meh-app", "meh 0.1.0");
+        scratch.program("here/speech/meh-speech", "old");
+        scratch.program("here/speech/dropped-since", "old");
         std::fs::write(scratch.0.join("here/notes"), "mine").unwrap();
         let here = scratch.0.join("here");
         let place = Place::LinuxFolder(here.clone());
@@ -416,6 +423,8 @@ mod tests {
         prepared.swap_in(Then::Quit).unwrap();
         assert!(says_it_is(&here.join(PROGRAM), version("0.2.0")).is_ok());
         assert!(here.join("mehd-linux-x64").is_file());
+        assert!(here.join("speech/meh-speech").is_file());
+        assert!(!here.join("speech/dropped-since").exists());
         assert_eq!(std::fs::read(here.join("notes")).unwrap(), b"mine");
         assert!(!here.join(".next").exists());
     }

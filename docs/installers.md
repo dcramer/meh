@@ -52,6 +52,9 @@ the Linux app and its menu entry.
   mehd for that Mac's kind.
 - **mehd for macOS is signed where it's built,** before the apps pack it. Signing changes the file, and an
   app's copy needs the checksum that's in `release.txt`.
+- **Speech to text is a program of its own,** `meh-speech`, in a `speech` folder beside the app, with the engine's
+  libraries. [`speech.sh`](../scripts/speech.sh) builds that folder for every package. Windows and Linux on x86-64
+  get a library for each kind of CPU, and the engine picks one when it starts. An update replaces the whole folder.
 - **The installer gets what the app can't open without,** or says what's missing: WebView2 on Windows,
   libraries on Linux.
 - **Nothing holds the Windows app's folder open.** The app moves to the user's folder when it starts,

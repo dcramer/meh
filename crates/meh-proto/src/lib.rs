@@ -8,6 +8,7 @@ pub mod known;
 pub mod pr;
 pub mod profile;
 pub mod quota;
+pub mod speech;
 pub mod thread;
 pub mod ui;
 pub mod words;

@@ -48,7 +48,7 @@ const cargo = (...args) =>
 
 function cratesInReleases() {
   const targets = RELEASE_TARGETS.flatMap((target) => ['--target', target]);
-  const tree = cargo('tree', '--locked', '-p', 'meh-app', '-p', 'mehd', '-e', 'normal', ...targets, '--prefix', 'none', '-f', '{p}|{l}');
+  const tree = cargo('tree', '--locked', '-p', 'meh-app', '-p', 'mehd', '-p', 'meh-speech', '-e', 'normal', ...targets, '--prefix', 'none', '-f', '{p}|{l}');
   const found = new Map();
   for (const line of tree.split('\n')) {
     const [, name, version, more, license] = line.match(/^(\S+) v(\S+)([^|]*)\|(.*?)(?: \(\*\))?$/) ?? [];
@@ -95,7 +95,7 @@ export function judge({ name, license, installed_by_meh }) {
 }
 
 const isLicense = (file) =>
-  /^(un)?licen[cs]e|^(copying|copyright|notices?)\b/i.test(file) && !/\.(rs|m?[jt]s|json|html|toml|spdx)$/i.test(file);
+  /^(un|third-party-)?licen[cs]e|^(copying|copyright|notices?)\b/i.test(file) && !/\.(rs|m?[jt]s|json|html|toml|spdx)$/i.test(file);
 
 const withoutLayoutDifferences = (text) =>
   text

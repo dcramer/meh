@@ -42,7 +42,7 @@ case "$(uname -s)" in
   Linux)
     packages='build-essential ca-certificates clang cmake curl git openssl pkg-config
       libgtk-3-dev libwayland-dev libwebkit2gtk-4.1-dev libx11-xcb-dev libxkbcommon-dev
-      libxkbcommon-x11-dev gcc-mingw-w64-x86-64 nsis
+      libxkbcommon-x11-dev gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 nsis
       iproute2 mesa-vulkan-drivers unzip xdotool xvfb'
     if has apt-get; then
       need=''
@@ -68,6 +68,12 @@ case "$(uname -s)" in
       ok 'Xcode'
     else
       lacks 'Xcode, from the App Store. Open it once after installing it'
+    fi
+    if has cmake; then
+      ok 'CMake'
+    else
+      lacks 'CMake, for speech to text'
+      ! has brew || get brew install cmake
     fi
     ;;
   *) echo 'meh is built on Linux or macOS. On Windows, run this in WSL' >&2; exit 1 ;;

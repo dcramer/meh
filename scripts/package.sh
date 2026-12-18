@@ -54,6 +54,7 @@ if [ -n "$windows" ]; then
   cp "$target/windows/meh-app.exe" "$work/meh.exe"
   cp "$target/windows/WebView2Loader.dll" "$work/"
   carry "$work"
+  scripts/speech.sh x86_64-pc-windows-gnu "$work/speech"
   makensis -V2 -DVERSION="$version" -DNUMBERS="$numbers.$build" -DFROM="$work" -DTO="$to/meh-windows-x64.exe" crates/meh-app/windows/setup.nsi
   echo "made $to/meh-windows-x64.exe"
   exit
@@ -62,11 +63,13 @@ fi
 cargo build --locked --release -p meh-app --target "$triple"
 app="$work/meh-app"
 scripts/symbols.sh "$target/$triple/release/meh-app" "$app"
+scripts/speech.sh "$triple" "$work/speech"
 
 case "$name" in
   mehd-linux-*)
     mkdir "$work/meh"
     install -m 755 "$app" "$work/meh/"
+    mv "$work/speech" "$work/meh/"
     carry "$work/meh"
     install -m 644 "$icons/512.png" "$work/meh/meh.png"
     tar -czf "$to/meh-linux-$chip.tar.gz" --owner=0 --group=0 -C "$work" meh
@@ -77,10 +80,12 @@ case "$name" in
     mkdir -p "$bundle/MacOS" "$bundle/Resources"
     cp "$app" "$mehd" "$bundle/MacOS/"
     chmod 755 "$bundle/MacOS/"*
+    mv "$work/speech" "$bundle/MacOS/"
     carry "$bundle/Resources" "$name"
     cp "$icons/meh.icns" "$bundle/Resources/"
     sed "s/@VERSION@/$version/; s/@NUMBERS@/$numbers/" crates/meh-app/macos/Info.plist > "$bundle/Info.plist"
     codesign --verify --strict "$bundle/MacOS/$name"
+    scripts/mac-sign.sh --identifier tools.meh.speech "$bundle/MacOS/speech/meh-speech"
     scripts/mac-sign.sh "$work/disk/meh.app"
     ln -s /Applications "$work/disk/Applications"
     disk="$to/meh-mac-$chip.dmg"

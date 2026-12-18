@@ -1,0 +1,21 @@
+[package]
+name = "meh-speech"
+description = "Turns what you say into text, in a program of its own beside the app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+meh-proto.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+transcribe-cpp = { version = "0.6", default-features = false, features = ["metal"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+transcribe-cpp = { version = "0.6", default-features = false, features = ["dynamic-backends"] }
