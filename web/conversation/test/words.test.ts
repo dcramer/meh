@@ -5,7 +5,7 @@ import { type ItemOf, type Turn, needsFix, stretches } from "../src/items.ts";
 import type { Block, EventKind, PullRequest, Step, Summary } from "../src/proto.ts";
 import { spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
-import { asks, gallery, headline, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, repository, stateLine, status, stepLine, stepsSentence, testResult, took, unanswered, waiting, worked } from "../src/words.ts";
+import { asks, gallery, goesOn, headline, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, repository, stateLine, status, stepLine, stepsSentence, testResult, took, unanswered, waiting, worked } from "../src/words.ts";
 import { MINUTE, finished, log, said, started, step, turnsOf, words, you } from "./log-of.ts";
 
 const names: Names = {
@@ -168,6 +168,12 @@ test("a turn with nothing for you says what woke it, and how long after the last
   };
   assert.equal(woken(), "Checks on #91 passed. Nothing needed you.");
   assert.equal(woken(you("a"), started, said("m"), finished), "2 minutes later: checks on #91 passed. Nothing needed you.");
+});
+
+test("what it goes on with by itself says when, as far as it's known", () => {
+  assert.equal(goesOn({ id: "c", text: "Look at the checks again", at_ms: at(18, 0) }, today), "Carries on at 18:00: Look at the checks again");
+  assert.equal(goesOn({ id: "c", at_ms: at(18, 0) }, today), "Carries on at 18:00.");
+  assert.equal(goesOn({ id: "c", text: "Look again" }, today), "Carries on later: Look again");
 });
 
 test("what it waits for says until when", () => {

@@ -156,6 +156,23 @@ async function turn(run, words) {
       await say("I'll carry on when it's over.");
       return end();
     }
+    if (what === 'later') {
+      const short = /\bshort\b/i.test(words);
+      const plans = (...wake_ups) => send({ method: 'wake_ups', params: { run, wake_ups } });
+      const at = Date.now() + (short ? 6000 : 40 * 60_000);
+      const goesOn = async () => {
+        left.delete(run);
+        await think(1500);
+        await say('The checks passed.');
+        plans();
+        end();
+      };
+      const timer = setTimeout(goesOn, at - Date.now());
+      left.set(run, { forget: () => clearTimeout(timer) });
+      await say("I'll look at the checks again later.");
+      plans({ id: 'c1', prompt: 'Look at the checks again', next_fire_at: at });
+      return end();
+    }
     if (what === 'background') {
       const output = join(homedir(), `${run}.output`);
       writeFileSync(output, '');
@@ -360,7 +377,7 @@ const methods = {
     return {};
   },
   stop_task({ run }) {
-    left.get(run)?.stopped();
+    left.get(run)?.stopped?.();
     return {};
   },
   inspect: () => ({

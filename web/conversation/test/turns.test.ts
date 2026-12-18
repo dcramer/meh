@@ -601,6 +601,15 @@ test("something in the background has run since it was first heard of", () => {
   assert.equal(turnsOf(you("a"), started, tasks("Tests")).background[0]!.since, tests!.since);
 });
 
+test("what it goes on with by itself is what it said last, until it's archived", () => {
+  const plans = (...ids: string[]): EventKind => ({ kind: "wake_ups", wake_ups: ids.map((id) => ({ id })) });
+  const before: EventKind[] = [you("a"), started, said("m"), plans("one", "two"), finished];
+  const left = (...events: EventKind[]) => turnsOf(...before, ...events).wakeUps.map(({ id }) => id);
+  assert.deepEqual(left(), ["one", "two"]);
+  assert.deepEqual(left(started, plans("two"), finished), ["two"]);
+  assert.deepEqual(left({ kind: "archived", why: "by_hand" } as EventKind), []);
+});
+
 test("a turn that a wait started may end without a word, and only its line is left", () => {
   const over: EventKind = { kind: "wait_over", id: "w", end: "happened", note: "The checks passed." };
   const ends = (...kinds: EventKind[]) => {

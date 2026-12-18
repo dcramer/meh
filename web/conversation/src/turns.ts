@@ -1,5 +1,5 @@
 import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Subthread, type Turn, hasEnded, isNews, isPicture, isRunning, needsFix, standsAlone } from "./items.ts";
-import type { BackgroundTask, Block, Event, FileChange, Id, Live, PrCard, PullRequest, Sender, Step, SubthreadNow, Wait } from "./proto.ts";
+import type { BackgroundTask, Block, Event, FileChange, Id, Live, PrCard, PullRequest, Sender, Step, SubthreadNow, Wait, WakeUp } from "./proto.ts";
 import { introduction } from "./words.ts";
 
 export interface Queued {
@@ -49,6 +49,7 @@ export class Turns {
   readonly all: Turn[] = [];
   readonly queue: Queued[] = [];
   readonly waits: Wait[] = [];
+  wakeUps: readonly WakeUp[] = [];
   background: Task[] = [];
   asideRev = 0;
   news = 0;
@@ -179,6 +180,10 @@ export class Turns {
         break;
       case "waiting":
         this.waits.push({ id: event.id, for: event.for, text: event.text, until_ms: event.until_ms });
+        this.asideRev++;
+        break;
+      case "wake_ups":
+        this.wakeUps = event.wake_ups;
         this.asideRev++;
         break;
       case "background":
@@ -317,6 +322,7 @@ export class Turns {
         this.#dropQuestions();
         this.#takeBack();
         this.#stopWaiting(() => true);
+        this.wakeUps = [];
         this.#say({ key, is: "note", text: `Archived${ARCHIVED[event.why] ?? ""}.` }, at, this.#between(seq));
         break;
       case "restored":

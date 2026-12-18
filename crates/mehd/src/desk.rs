@@ -1376,6 +1376,7 @@ fn alert(kind: &EventKind, summary: &Summary) -> Option<(Why, String)> {
         } if summary.question.is_none() => {
             let text = match summary.background.first() {
                 Some(task) => format!("{title} still has something running: {}", task.subject),
+                None if summary.goes_on_later() => format!("{title} carries on later by itself"),
                 None => format!("{title} is done"),
             };
             Some((Why::Finished, text))

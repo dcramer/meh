@@ -107,7 +107,7 @@ pub async fn show(out: Out) -> Result<()> {
         out.say("\nWaiting");
         let rows = waiting.iter().map(|it| {
             let summary = it.summary();
-            let on = if summary.waits.is_empty() {
+            let on = if !summary.goes_on_later() {
                 threads::state(summary, now)
             } else {
                 waits(summary, now)

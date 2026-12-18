@@ -7,6 +7,7 @@ use meh_proto::{
     event::{
         Archived, Awaited, BackgroundTask, Checks, CutOff, Event, EventKind, FileChange, Live,
         ModelChoice, PrState, PullRequest, Step, StepKind, StepStatus, TurnEnd, Usage, Wait,
+        WakeUp,
         samples::{every_kind, every_live, id},
     },
     outline::outline,
@@ -219,6 +220,11 @@ fn summary() -> Summary {
             id: "1".into(),
             subject: "text".into(),
             since_ms: Some(1),
+        }],
+        wake_ups: vec![WakeUp {
+            id: "1".into(),
+            text: "text".into(),
+            at_ms: Some(1),
         }],
         unread: Some(1),
         ..sidebar::tests::summary("Title")

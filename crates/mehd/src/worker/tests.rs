@@ -21,7 +21,7 @@ use meh_proto::{
     content::Data,
     event::{
         Awaited, BackgroundTask, Checks, PlanItem, PlanStatus, PrState, PullRequest, Sender, Step,
-        StepKind, StepStatus, SubthreadEnd, TurnEnd,
+        StepKind, StepStatus, SubthreadEnd, TurnEnd, WakeUp,
     },
     extension::Notes,
     profile::Harness,
@@ -361,6 +361,54 @@ async fn an_agent_hears_that_its_background_work_is_gone() {
     bench.started().await;
     let heard = bench.fake.heard().pop().unwrap();
     assert!(heard.contains("stopped when meh restarted: Run the tests."));
+}
+
+#[tokio::test]
+async fn an_agent_hears_that_what_it_planned_to_go_on_with_may_be_gone() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    let planned = || EventKind::WakeUps {
+        wake_ups: vec![WakeUp {
+            id: "c1".into(),
+            text: "Look at the checks again".into(),
+            at_ms: Some(u64::MAX),
+        }],
+    };
+    let expected = "You had planned to go on by yourself later: \"Look at the checks again\".";
+    bench.started().await;
+    bench.fake.say(planned());
+    bench.finish().await;
+    let waits = |bench: &Bench| bench.worker.summary(thread).unwrap().mark() == Mark::Waiting;
+    assert!(waits(&bench));
+
+    bench.fake.0.lock().unwrap().say = None;
+    bench.started().await;
+    assert!(!waits(&bench));
+    let heard = bench.fake.heard().pop().unwrap();
+    assert!(heard.contains(expected), "{heard}");
+
+    bench.fake.say(planned());
+    bench.finish().await;
+    bench.restart();
+    bench.started().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    assert!(heard.contains(expected), "{heard}");
+    bench.finish().await;
+    assert!(!waits(&bench));
+
+    bench.say_as_a_person(thread, "and again").await;
+    bench.started().await;
+    bench.fake.say(planned());
+    bench.finish().await;
+    bench
+        .worker
+        .archive(thread, Archived::ByHand)
+        .await
+        .unwrap();
+    bench.say_as_a_person(thread, "come back").await;
+    bench.started().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    assert_eq!(heard.matches(expected).count(), 1, "{heard}");
 }
 
 #[tokio::test]

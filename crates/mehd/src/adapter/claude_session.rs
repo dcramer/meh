@@ -45,6 +45,7 @@ struct Route {
 enum Note {
     Message(Value),
     Title(String),
+    WakeUps(Value),
     Reached(oneshot::Sender<()>),
     Closed(Option<String>),
 }
@@ -233,6 +234,7 @@ async fn route(
                 let note = match method.as_str() {
                     "closed" => Note::Closed(text("error")),
                     "title" => Note::Title(text("title").unwrap_or_default()),
+                    "wake_ups" => Note::WakeUps(params["wake_ups"].take()),
                     _ => Note::Message(params["message"].take()),
                 };
                 let ends = matches!(note, Note::Closed(_));
@@ -321,6 +323,11 @@ async fn pump(
         match note {
             Note::Message(message) => {
                 for output in translator.lock().unwrap().message(&message, now_ms()) {
+                    let _ = outputs.send(output);
+                }
+            }
+            Note::WakeUps(planned) => {
+                for output in translator.lock().unwrap().plans(&planned) {
                     let _ = outputs.send(output);
                 }
             }

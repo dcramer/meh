@@ -208,6 +208,13 @@ pub fn every_kind() -> Vec<EventKind> {
             content: content(),
         },
         EventKind::Step(step),
+        EventKind::WakeUps {
+            wake_ups: vec![WakeUp {
+                id: "4703b863".into(),
+                text: "Look at the checks again".into(),
+                at_ms: Some(9),
+            }],
+        },
         EventKind::Background {
             tasks: vec![BackgroundTask {
                 id: text(),
@@ -371,8 +378,9 @@ pub fn every_kind() -> Vec<EventKind> {
             EventKind::Skipped(_) => 39,
             EventKind::Trying { .. } => 40,
             EventKind::Noted { .. } => 41,
+            EventKind::WakeUps { .. } => 42,
         });
     }
-    assert_eq!(seen.len(), 42, "a kind is missing from the list");
+    assert_eq!(seen.len(), 43, "a kind is missing from the list");
     kinds
 }

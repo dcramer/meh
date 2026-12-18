@@ -45,6 +45,7 @@ export type EventKind =
   | { "kind": "wait_over", id: Id, end: WaitEnd, note: string }
   | { "kind": "step" } & Step
   | { "kind": "background", tasks: Array<BackgroundTask> }
+  | { "kind": "wake_ups", wake_ups: Array<WakeUp> }
   | { "kind": "shown", content: Array<Block>, by: string }
   | { "kind": "note", text: string, waits_for_you?: boolean }
   | { "kind": "asked", id: Id, question: string, choices: Array<string>, pick: number | null, blocks?: boolean, offer?: Offer }
@@ -165,6 +166,7 @@ export type Summary = {
   restored: boolean;
   due?: boolean;
   waits?: Array<Wait>;
+  wake_ups?: Array<WakeUp>;
   sign_in?: string;
   said?: string;
   step?: string;
@@ -182,3 +184,5 @@ export type Usage = { input: number, output: number, cache_read: number, cache_w
 export type Wait = { id: Id, for: Awaited, text: string, until_ms: number };
 
 export type WaitEnd = "happened" | "too_late" | "cancelled";
+
+export type WakeUp = { id: string, text?: string, at_ms?: number };

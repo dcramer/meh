@@ -114,12 +114,13 @@ impl Actor {
 
     pub(super) fn leave_agent(&mut self) {
         (self.agent, self.native) = (None, None);
-        self.lose_background(CutOff::Agent, false);
+        self.lose_what_it_left(CutOff::Agent, false);
     }
 
     pub(in crate::worker) fn was_cut_off(&mut self, by: CutOff, error: Option<String>) {
         let was_working = self.was_working();
-        if !was_working && self.summary.background.is_empty() {
+        let has_left = !self.summary.background.is_empty() || !self.summary.wake_ups.is_empty();
+        if !was_working && !has_left {
             return;
         }
         let Some(wait) = self.wait_after_another() else {
@@ -132,7 +133,7 @@ impl Actor {
             });
             return self.give_up(by, &error);
         };
-        self.lose_background(by, true);
+        self.lose_what_it_left(by, true);
         if was_working {
             self.pause_or_stop(by, wait);
         }
@@ -170,7 +171,7 @@ impl Actor {
 
     pub(super) fn give_up(&mut self, by: CutOff, error: &str) {
         let was_working = self.was_working();
-        self.lose_background(by, false);
+        self.lose_what_it_left(by, false);
         if !was_working {
             return;
         }
@@ -186,12 +187,7 @@ impl Actor {
         ));
     }
 
-    fn lose_background(&mut self, by: CutOff, goes_on: bool) {
-        let tasks = self.summary.background.iter();
-        let what: Vec<_> = tasks.map(|task| task.subject.clone()).collect();
-        if what.is_empty() {
-            return;
-        }
+    fn lose_what_it_left(&mut self, by: CutOff, goes_on: bool) {
         let (note, when) = match by {
             CutOff::Agent => (
                 "The agent stopped while this ran in the background",
@@ -202,11 +198,20 @@ impl Actor {
                 "meh restarted",
             ),
         };
-        let news = format!(
-            "This ran in the background and stopped when {when}: {}. Start it again if you \
-             still need it.",
-            words::all(&what)
-        );
+        let tasks = self.summary.background.iter();
+        let what: Vec<_> = tasks.map(|task| task.subject.clone()).collect();
+        let ran = (!what.is_empty()).then(|| {
+            format!(
+                "This ran in the background and stopped when {when}: {}. Start it again if you \
+                 still need it.",
+                words::all(&what)
+            )
+        });
+        let news: Vec<_> = ran.into_iter().chain(self.no_longer_planned()).collect();
+        if news.is_empty() {
+            return;
+        }
+        let news = news.join("\n\n");
         if goes_on && !self.local.is_stopping && self.summary.archived.is_none() {
             self.nudge_once(&news.clone(), news);
             self.local.next_turn_is_free = true;
@@ -215,6 +220,39 @@ impl Actor {
         }
         self.save();
         self.cut_off_background(note);
+    }
+
+    fn no_longer_planned(&self) -> Option<String> {
+        let wake_ups = &self.summary.wake_ups;
+        let texts = wake_ups.iter().map(|wake_up| wake_up.text.as_str());
+        let texts = texts.filter(|text| !text.is_empty());
+        let texts: Vec<_> = texts.map(|text| format!("\"{text}\"")).collect();
+        let what = if texts.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", words::all(&texts))
+        };
+        (!wake_ups.is_empty()).then(|| {
+            format!(
+                "You had planned to go on by yourself later{what}. You were stopped since, so \
+                 that may be gone. Look with CronList what's still planned, and plan again what \
+                 you still need."
+            )
+        })
+    }
+
+    pub(super) fn forget_what_it_left(&mut self) {
+        if !self.summary.background.is_empty() {
+            self.record(EventKind::Background { tasks: vec![] });
+        }
+        if let Some(news) = self.no_longer_planned() {
+            self.record(EventKind::WakeUps { wake_ups: vec![] });
+            let nudge = self.local.nudge.as_deref().unwrap_or_default();
+            if !nudge.contains(&news) && !self.local.notes.iter().any(|note| note.contains(&news)) {
+                self.local.notes.push(news);
+                self.save();
+            }
+        }
     }
 
     pub(super) fn pick_up(&mut self) -> bool {

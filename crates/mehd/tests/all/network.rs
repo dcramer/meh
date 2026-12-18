@@ -157,6 +157,17 @@ pub fn is_for_a_name(request: &Value) -> bool {
     request["output_config"]["format"]["type"] == "json_schema"
 }
 
+fn tool_to_use(request: &Value) -> Option<(String, String)> {
+    let mut said = request["messages"].as_array()?.iter();
+    let last = said.rfind(|message| message["role"] == "user")?;
+    let asked = last["content"]
+        .as_array()?
+        .iter()
+        .find_map(|block| block["text"].as_str()?.strip_prefix("Use "));
+    let (name, input) = asked?.split_once(' ')?;
+    Some((name.to_owned(), input.to_owned()))
+}
+
 async fn respond(
     State(heard): State<Heard>,
     uri: Uri,
@@ -173,6 +184,8 @@ async fn respond(
     } else {
         "Done."
     };
+    let uses = tool_to_use(&request);
+    let number = rand::random::<u32>();
     heard.lock().unwrap().push(Asked {
         path: uri.path().to_owned(),
         paid_with: with.join(" and "),
@@ -183,13 +196,25 @@ async fn respond(
         return StatusCode::NOT_FOUND.into_response();
     }
     let usage = json!({"input_tokens": 3, "output_tokens": 1});
+    let (block, delta, stops) = match uses {
+        Some((name, input)) => (
+            json!({"type": "tool_use", "id": format!("toolu_{number}"), "name": name, "input": {}}),
+            json!({"type": "input_json_delta", "partial_json": input}),
+            "tool_use",
+        ),
+        None => (
+            json!({"type": "text", "text": ""}),
+            json!({"type": "text_delta", "text": said}),
+            "end_turn",
+        ),
+    };
     let events = [
-        json!({"type": "message_start", "message": {"id": "msg_1", "type": "message", "role": "assistant",
+        json!({"type": "message_start", "message": {"id": format!("msg_{number}"), "type": "message", "role": "assistant",
             "model": "claude-sonnet-5-5", "content": [], "stop_reason": null, "usage": usage}}),
-        json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
-        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": said}}),
+        json!({"type": "content_block_start", "index": 0, "content_block": block}),
+        json!({"type": "content_block_delta", "index": 0, "delta": delta}),
         json!({"type": "content_block_stop", "index": 0}),
-        json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 2}}),
+        json!({"type": "message_delta", "delta": {"stop_reason": stops}, "usage": {"output_tokens": 2}}),
         json!({"type": "message_stop"}),
     ];
     let line = |event: &Value| {

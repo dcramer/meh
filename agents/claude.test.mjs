@@ -39,6 +39,9 @@ put('node_modules/@anthropic-ai/claude-agent-sdk/sdk.js', `
       if (options.resume === 'dies') {
         throw await new Promise((resolve) => (options.dies = () => (resolve(new Error('killed')), new Error('killed'))));
       }
+      if (options.resume === 'plans') {
+        for (const input of JSON.parse(process.env.PLANS)) await options.hooks.Stop[0].hooks[0](input);
+      }
       if (options.resume === 'stays') return await new Promise((resolve) => (options.closes = () => setTimeout(resolve, 50)));
       yield { type: 'result', subtype: 'success', result: JSON.stringify(options) };
     },
@@ -46,7 +49,7 @@ put('node_modules/@anthropic-ai/claude-agent-sdk/sdk.js', `
 `);
 library('@modelcontextprotocol/sdk', { './server/index.js': './none.js', './types.js': './none.js' });
 put('node_modules/@modelcontextprotocol/sdk/none.js',
-  'export const Server = 0, CallToolRequestSchema = 0, ListToolsRequestSchema = 0;');
+  'export class Server { setRequestHandler() {} } export const CallToolRequestSchema = 0, ListToolsRequestSchema = 0;');
 copyFileSync(new URL('claude.mjs', import.meta.url), join(folder, 'claude.mjs'));
 
 const claude_code = '/usr/bin/claude';
@@ -294,6 +297,23 @@ test('a thread only has one Claude Code: the next one starts once the one before
     if (said.length === 4) sidecar.stdin.end();
   }
   assert.deepEqual(said.slice(0, 4), ['1 started', '2 started', '1 closed', '3 started']);
+});
+
+test('what Claude Code goes on with by itself is told, also what it only kept on disk', async () => {
+  const [a, b, c] = ['a', 'b', 'c'].map((id) => ({ id, prompt: id }));
+  put('repo/.claude/scheduled_tasks.json', JSON.stringify({ tasks: [b, c] }));
+  const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], {
+    env: { PATH: process.env.PATH, PLANS: JSON.stringify([{ session_crons: [a, b] }, {}, { session_crons: [] }]) },
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  sidecar.stdin.write(JSON.stringify({ id: 1, method: 'start', params: { run: 1, thread: 'one', claude_code, resume: 'plans', as_it_is: true, folder: join(folder, 'repo'), tools: [], program: 'meh' } }) + '\n');
+  const told = [];
+  for await (const line of createInterface({ input: sidecar.stdout })) {
+    const { method, params } = JSON.parse(line);
+    if (method === 'wake_ups') told.push(params.wake_ups);
+    if (method === 'closed') sidecar.stdin.end();
+  }
+  assert.deepEqual(told, [[a, b, c], [b, c]], 'an older one that says nothing about it is no news');
 });
 
 async function titles(...threads) {

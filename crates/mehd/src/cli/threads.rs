@@ -135,8 +135,11 @@ pub fn state(summary: &Summary, now: u64) -> String {
 }
 
 pub fn waits(summary: &Summary, now: u64) -> String {
-    let on: Vec<_> = summary.waits.iter().map(|wait| wait.text.clone()).collect();
+    let own = (!summary.wake_ups.is_empty()).then(|| "its own wake-up".to_owned());
+    let on = summary.waits.iter().map(|wait| wait.text.clone());
+    let on: Vec<_> = on.chain(own).collect();
     let until = summary.waits.iter().map(|wait| wait.until_ms).max();
+    let until = until.or_else(|| summary.goes_on_at_ms());
     let until = until.map(|ms| format!(", until {}", words::when(ms, now)));
     format!("{}{}", words::all(&on), until.unwrap_or_default())
 }
@@ -386,7 +389,10 @@ async fn answer_it(reach: &Reach, wanted: &str, answer: Option<String>, out: Out
 mod tests {
     use super::*;
     use crate::problem::Exit;
-    use meh_proto::{event::ModelChoice, id::ProfileId};
+    use meh_proto::{
+        event::{ModelChoice, WakeUp},
+        id::ProfileId,
+    };
 
     #[test]
     fn a_number_is_a_choice_and_anything_else_is_your_own_words() {
@@ -443,5 +449,13 @@ mod tests {
         assert!(order.each_ref().map(urgency).is_sorted_by(|a, b| a < b));
         assert_eq!(state(&order[2], 0), "finished, unread");
         assert_eq!(state(&idle, 0), "finished");
+        let planned = with(|it| {
+            it.wake_ups = vec![WakeUp {
+                id: "c".into(),
+                text: "Look again".into(),
+                at_ms: None,
+            }];
+        });
+        assert_eq!(state(&planned, 0), "waiting for its own wake-up");
     }
 }

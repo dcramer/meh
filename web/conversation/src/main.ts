@@ -231,7 +231,7 @@ function drawAside() {
   if (now === drawnAside) return;
   drawnAside = now;
   tray.update([...queue, ...late.map(inTray)], agent, running, last?.state === "paused");
-  waits.update(running ? [] : turns.waits);
+  waits.update(running ? [] : turns.waits, running ? [] : turns.wakeUps);
   background.update(turns.background);
 }
 

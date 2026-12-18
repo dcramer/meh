@@ -246,6 +246,16 @@ pub struct BackgroundTask {
     pub since_ms: Option<u64>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct WakeUp {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
@@ -347,6 +357,9 @@ pub enum EventKind {
     Step(Step),
     Background {
         tasks: Vec<BackgroundTask>,
+    },
+    WakeUps {
+        wake_ups: Vec<WakeUp>,
     },
     Shown {
         content: Vec<Block>,

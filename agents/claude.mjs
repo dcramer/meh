@@ -81,6 +81,25 @@ function saysWhenAToolIsDone(run) {
   };
 }
 
+function plannedOnDisk(folder) {
+  try {
+    return JSON.parse(readFileSync(join(folder, '.claude/scheduled_tasks.json'), 'utf8')).tasks ?? [];
+  } catch {
+    return [];
+  }
+}
+
+function saysWhenItGoesOn({ run, folder }) {
+  const say = async ({ session_crons: inMemory }) => {
+    if (!inMemory) return {};
+    const isOnlyOnDisk = ({ id }) => !inMemory.some((one) => one.id === id);
+    const wake_ups = [...inMemory, ...plannedOnDisk(folder).filter(isOnlyOnDisk)];
+    notify('wake_ups', { run, wake_ups });
+    return {};
+  };
+  return { Stop: [{ hooks: [say] }] };
+}
+
 const SIGNS_IN = /^CLAUDE_CODE_(USE_|SKIP_\w+_AUTH$|OAUTH_|API_KEY_|CLIENT_)/;
 
 function environment({ config_dir, as_it_is, on_plan, api_key, env }) {
@@ -248,7 +267,7 @@ function open(params) {
       mcpServers: params.tools
         ? { ...servers(params), meh: mehTools(params) }
         : {},
-      hooks: params.tools ? saysWhenAToolIsDone(params.run) : {},
+      hooks: params.tools ? { ...saysWhenAToolIsDone(params.run), ...saysWhenItGoesOn(params) } : {},
       stderr: (text) => process.stderr.write(text),
     },
   });

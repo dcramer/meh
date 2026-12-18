@@ -1,6 +1,6 @@
 import type { Held, Names } from "./bridge.ts";
 import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Subthread, type Turn, canFold, elapsed, isRunning, stateOf } from "./items.ts";
-import type { ModelChoice, PullRequest, Sender, Step, StepKind, Summary, Wait } from "./proto.ts";
+import type { ModelChoice, PullRequest, Sender, Step, StepKind, Summary, Wait, WakeUp } from "./proto.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
 
 export type Part =
@@ -345,6 +345,11 @@ export function quoted(message: string): string {
 
 export function waiting(wait: Wait, now: number): string {
   return `Waiting for ${wait.text}, until ${clockOn(wait.until_ms, now)}.`;
+}
+
+export function goesOn({ text, at_ms }: WakeUp, now: number): string {
+  const when = at_ms === undefined ? "later" : `at ${clockOn(at_ms, now)}`;
+  return `Carries on ${when}${text ? `: ${text}` : "."}`;
 }
 
 export function held(held: Held, now: number): string {

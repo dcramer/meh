@@ -309,6 +309,7 @@ async fn changed(updates: &mut Receiver<Update>) -> bool {
                 | EventKind::PrChanged { .. }
                 | EventKind::WaitOver { .. }
                 | EventKind::Background { .. }
+                | EventKind::WakeUps { .. }
                 | EventKind::Waiting(_) => return true,
                 _ => {}
             },

@@ -1,7 +1,7 @@
 use crate::{
     event::{
         Archived, BackgroundTask, Checks, CutOff, Event, EventKind, ModelChoice, PrState,
-        PullRequest, StepStatus, TurnEnd, Usage, Wait,
+        PullRequest, StepStatus, TurnEnd, Usage, Wait, WakeUp,
     },
     extension::Notes,
     gist,
@@ -56,6 +56,8 @@ pub struct Summary {
     pub due: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waits: Vec<Wait>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wake_ups: Vec<WakeUp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -129,6 +131,7 @@ impl Summary {
             restored: false,
             due: false,
             waits: vec![],
+            wake_ups: vec![],
             sign_in: None,
             said: None,
             step: None,
@@ -254,6 +257,7 @@ impl Summary {
                 self.stop_waiting();
                 self.hush();
                 self.waits.clear();
+                self.wake_ups.clear();
                 self.unread = None;
                 self.background.clear();
                 self.trying = None;
@@ -261,6 +265,7 @@ impl Summary {
             EventKind::Delivered { .. } | EventKind::MessageRemoved { .. } => self.due = false,
             EventKind::Waiting(wait) => self.waits.push(wait.clone()),
             EventKind::WaitOver { id, .. } => self.waits.retain(|wait| wait.id != *id),
+            EventKind::WakeUps { wake_ups } => self.wake_ups.clone_from(wake_ups),
             EventKind::Background { tasks } => self.runs_behind(tasks, event.at_ms),
             EventKind::Restored => {
                 self.restore();
@@ -326,6 +331,16 @@ impl Summary {
         in_a_turn || !self.background.is_empty()
     }
 
+    pub fn goes_on_later(&self) -> bool {
+        !self.waits.is_empty() || !self.wake_ups.is_empty()
+    }
+
+    pub fn goes_on_at_ms(&self) -> Option<u64> {
+        let waits = self.waits.iter().map(|wait| wait.until_ms);
+        let wake_ups = self.wake_ups.iter().filter_map(|wake_up| wake_up.at_ms);
+        waits.chain(wake_ups).min()
+    }
+
     pub fn is_unread(&self) -> bool {
         let is_over = matches!(self.mark(), Mark::Idle | Mark::Done | Mark::Failed);
         self.unread.is_some() && is_over && !self.due
@@ -349,7 +364,7 @@ impl Summary {
         match &self.pr {
             Some(pr) if pr.state == PrState::Merged => Mark::Done,
             _ if self.failed => Mark::Failed,
-            _ if !self.waits.is_empty() => Mark::Waiting,
+            _ if self.goes_on_later() => Mark::Waiting,
             Some(pr)
                 if pr.state != PrState::Closed
                     && (pr.checks == Checks::Failing || pr.changes_requested) =>
@@ -814,6 +829,34 @@ mod tests {
         let failed = after(finished(TurnEnd::Failed { error }));
         assert_eq!(failed.0, words("Claude is overloaded."));
         assert_eq!(after(EventKind::TurnStarted), (None, None));
+    }
+
+    #[test]
+    fn what_it_goes_on_with_by_itself_shows_between_turns_until_nothing_is_left() {
+        let mut log = Log::new();
+        let wake_up = |id: &str, at_ms| WakeUp {
+            id: id.into(),
+            text: String::new(),
+            at_ms,
+        };
+        let plans = |wake_ups: &[WakeUp]| EventKind::WakeUps {
+            wake_ups: wake_ups.to_vec(),
+        };
+        let both = [wake_up("later", Some(9)), wake_up("sometime", None)];
+        log.push(EventKind::TurnStarted);
+        assert_eq!(log.push(plans(&both)), Mark::Running);
+        assert_eq!(log.push(finished(TurnEnd::Finished)), Mark::Waiting);
+        assert_eq!(log.0.goes_on_at_ms(), Some(9));
+        assert!(!log.0.is_unread(), "it isn't over yet");
+        log.push(EventKind::TurnStarted);
+        log.push(plans(&both[1..]));
+        assert_eq!(log.push(finished(TurnEnd::Finished)), Mark::Waiting);
+        assert_eq!(log.0.goes_on_at_ms(), None);
+        assert_eq!(log.push(plans(&[])), Mark::Idle);
+        log.push(plans(&both));
+        let why = Archived::ByHand;
+        log.push(EventKind::Archived { why });
+        assert_eq!(log.0.wake_ups, []);
     }
 
     #[test]

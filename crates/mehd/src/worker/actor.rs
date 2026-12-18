@@ -686,7 +686,7 @@ impl Actor {
             self.means_to_stop(true);
         }
         self.let_go(was_running).await;
-        self.forget_background();
+        self.forget_what_it_left();
         if self.summary.running {
             self.record(EventKind::TurnFinished {
                 end,
@@ -1139,16 +1139,10 @@ impl Actor {
         });
     }
 
-    pub(super) fn forget_background(&mut self) {
-        if !self.summary.background.is_empty() {
-            self.record(EventKind::Background { tasks: vec![] });
-        }
-    }
-
     pub(super) fn cut_off_background(&mut self, why: &str) {
         let tasks = self.summary.background.iter();
         let what: Vec<_> = tasks.map(|task| task.subject.clone()).collect();
-        self.forget_background();
+        self.forget_what_it_left();
         if !what.is_empty() {
             let text = format!("{why}: {}.", words::all(&what));
             self.record(EventKind::note(text));
@@ -1236,7 +1230,7 @@ impl Actor {
                     }
                     if self.summary.sign_in.is_some() {
                         self.agent = None;
-                        self.forget_background();
+                        self.forget_what_it_left();
                     }
                     self.deliver().await;
                 }
@@ -1267,7 +1261,7 @@ impl Actor {
 
     fn finish_plan(&mut self) {
         let goes_on = self.summary.question.is_some()
-            || !self.summary.waits.is_empty()
+            || self.summary.goes_on_later()
             || !self.summary.background.is_empty();
         if goes_on {
             return;

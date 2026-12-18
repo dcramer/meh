@@ -3,7 +3,7 @@ use meh_proto::{
     content::{Block, Data},
     event::{
         BackgroundTask, EventKind, FileChange, Live, PlanItem, PlanStatus, Step, StepKind,
-        StepStatus, TurnEnd, Usage,
+        StepStatus, TurnEnd, Usage, WakeUp,
     },
     gist,
     id::MessageId,
@@ -43,6 +43,8 @@ pub struct Translator {
     jobs: Vec<Job>,
     has_asked: bool,
     just_ended: bool,
+    wake_ups: Vec<WakeUp>,
+    told_wake_ups: Vec<WakeUp>,
 }
 
 impl Translator {
@@ -64,6 +66,8 @@ impl Translator {
             jobs: vec![],
             has_asked: false,
             just_ended: false,
+            wake_ups: vec![],
+            told_wake_ups: vec![],
         }
     }
 
@@ -150,6 +154,7 @@ impl Translator {
                 self.plan().into_iter().collect()
             }
             Some("user") => {
+                self.wake_ups.extend(just_planned(message));
                 self.jobs.extend(self.left_running(message));
                 let blocks = message["message"]["content"]
                     .as_array()
@@ -198,6 +203,25 @@ impl Translator {
             command: self.steps.get(id)?.subject.clone(),
             output: left["backgroundOutputPath"].as_str()?.into(),
         })
+    }
+
+    pub fn plans(&mut self, wake_ups: &Value) -> Vec<Output> {
+        self.wake_ups = wake_ups
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(wake_up)
+            .collect();
+        self.tell_what_it_plans()
+    }
+
+    fn tell_what_it_plans(&mut self) -> Vec<Output> {
+        if self.wake_ups == self.told_wake_ups {
+            return vec![];
+        }
+        self.told_wake_ups.clone_from(&self.wake_ups);
+        let wake_ups = self.wake_ups.clone();
+        vec![Output::Event(EventKind::WakeUps { wake_ups })]
     }
 
     fn background(&mut self, tasks: &Value) -> Vec<Output> {
@@ -471,7 +495,7 @@ impl Translator {
         let signed_out = std::mem::take(&mut self.signed_out);
         let stopped = std::mem::take(&mut self.interrupting);
         let failed = result["is_error"] == true || result["subtype"] != "success";
-        let mut out = vec![];
+        let mut out = self.tell_what_it_plans();
         let end = match full {
             _ if !failed => TurnEnd::Finished,
             _ if stopped => TurnEnd::Interrupted,
@@ -514,6 +538,30 @@ impl Translator {
             .strip_prefix(&self.folder)
             .map_or_else(|_| path.to_owned(), |p| p.display().to_string())
     }
+}
+
+fn wake_up(planned: &Value) -> Option<WakeUp> {
+    let prompt = planned["prompt"].as_str().unwrap_or_default();
+    let is_for_people = !prompt.starts_with("<<");
+    let text = is_for_people.then(|| gist::line(prompt)).flatten();
+    Some(WakeUp {
+        id: planned["id"].as_str()?.to_owned(),
+        text: text.unwrap_or_default(),
+        at_ms: planned["next_fire_at"].as_f64().map(|at| at as u64),
+    })
+}
+
+fn just_planned(message: &Value) -> Option<WakeUp> {
+    let result = &message["tool_use_result"];
+    let at = result["scheduledFor"].as_f64();
+    let at = at.or_else(|| result["nextFireAt"].as_f64())?;
+    let tool = &message["message"]["content"][0]["tool_use_id"];
+    let id = result["id"].as_str().or_else(|| tool.as_str())?;
+    (at > 0.0).then(|| WakeUp {
+        id: id.to_owned(),
+        text: String::new(),
+        at_ms: Some(at as u64),
+    })
 }
 
 fn plan_status(status: &Value) -> PlanStatus {
@@ -936,6 +984,71 @@ mod tests {
         );
         let ends = events(claude.message(&over("task-notification"), NOW));
         assert_eq!(kinds(&ends), ["finished"]);
+    }
+
+    #[test]
+    fn what_claude_goes_on_with_by_itself_is_known_before_the_turn_is_over() {
+        let wake_ups = |ids: &[(&str, &str, Option<u64>)]| {
+            let wake_up = |(id, text, at_ms): &(&str, &str, Option<u64>)| WakeUp {
+                id: (*id).into(),
+                text: (*text).into(),
+                at_ms: *at_ms,
+            };
+            let wake_ups = ids.iter().map(wake_up).collect();
+            Output::Event(EventKind::WakeUps { wake_ups })
+        };
+        let mut claude = Translator::new("/work");
+        claude.begin();
+        let planned = json!([
+            {"id": "a", "schedule": "54 18 * * *", "recurring": false, "loop": true,
+                "prompt": "Look at the checks\nand the review", "next_fire_at": 1_797_562_397_349.16},
+            {"id": "b", "schedule": "0 9 * * *", "prompt": "<<autonomous-loop-dynamic>>"},
+        ]);
+        let known = [
+            ("a", "Look at the checks", Some(1_797_562_397_349)),
+            ("b", "", None),
+        ];
+        assert_eq!(claude.plans(&planned), [wake_ups(&known)]);
+        assert_eq!(claude.plans(&planned), [], "that's no news");
+        assert_eq!(
+            kinds(&events(claude.message(&over("human"), NOW))),
+            ["finished"]
+        );
+        claude.begin();
+        assert_eq!(claude.plans(&json!([])), [wake_ups(&[])]);
+    }
+
+    #[test]
+    fn what_claude_planned_in_a_turn_you_stopped_is_known_too() {
+        let planned = |tool: &str, result: Value| {
+            let content = json!([{"type": "tool_result", "tool_use_id": tool, "content": "ok"}]);
+            json!({"type": "user", "message": {"content": content}, "tool_use_result": result})
+        };
+        let mut claude = Translator::new("/work");
+        claude.begin();
+        let results = [
+            planned("t1", json!({"scheduledFor": 7, "clampedDelaySeconds": 60})),
+            planned(
+                "t2",
+                json!({"id": "c", "humanSchedule": "Daily", "nextFireAt": 9.5}),
+            ),
+            planned("t3", json!({"scheduledFor": 0, "stopped": true})),
+        ];
+        for result in results {
+            assert_eq!(claude.message(&result, NOW), []);
+        }
+        claude.interrupting();
+        let stopped = json!({"type": "result", "subtype": "error_during_execution"});
+        let ends = events(claude.message(&stopped, NOW));
+        let [
+            EventKind::WakeUps { wake_ups },
+            EventKind::TurnFinished { .. },
+        ] = &ends[..]
+        else {
+            panic!("{ends:?}");
+        };
+        let at: Vec<_> = wake_ups.iter().map(|one| (&*one.id, one.at_ms)).collect();
+        assert_eq!(at, [("t1", Some(7)), ("c", Some(9))]);
     }
 
     #[test]

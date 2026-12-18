@@ -346,8 +346,11 @@ fn detail(index: &Index, listed: &Listed) -> String {
         };
     }
     if summary.mark() == Mark::Waiting {
-        let first = summary.waits.iter().map(|wait| wait.until_ms).min();
-        return format!("until {}", words::clock(first.unwrap_or_default()));
+        let first = summary.goes_on_at_ms();
+        return first.map_or_else(
+            || "later".into(),
+            |first| format!("until {}", words::clock(first)),
+        );
     }
     summary
         .pr
@@ -645,7 +648,9 @@ pub(crate) mod tests {
     use super::*;
     use meh_link::{api::WorkerInfo, shared::Project};
     use meh_proto::{
-        event::{Archived, BackgroundTask, Checks, ModelChoice, PrState, PullRequest, Usage},
+        event::{
+            Archived, BackgroundTask, Checks, ModelChoice, PrState, PullRequest, Usage, WakeUp,
+        },
         id::{DeviceId, ProfileId, QuestionId},
     };
 
@@ -677,6 +682,7 @@ pub(crate) mod tests {
             restored: false,
             due: false,
             waits: vec![],
+            wake_ups: vec![],
             sign_in: None,
             said: None,
             step: None,
@@ -1298,6 +1304,29 @@ pub(crate) mod tests {
         assert_eq!(state(goes_on), State::Working, "there's more to come");
         assert_eq!(state(|s| s.paused_until_ms = Some(1)), State::Later);
         assert_eq!(state(|s| s.due = true), State::Working, "it's starting");
+    }
+
+    #[test]
+    fn a_thread_that_goes_on_by_itself_says_when_if_that_is_known() {
+        let mut bench = Bench::new();
+        let mut says = |at_ms| {
+            let thread = bench.thread("t", |s| {
+                s.wake_ups = vec![WakeUp {
+                    id: "c".into(),
+                    text: String::new(),
+                    at_ms,
+                }];
+            });
+            let listed = &bench.index.threads[&thread];
+            (
+                says(&listed.summary),
+                State::of(&listed.summary),
+                detail(&bench.index, listed),
+            )
+        };
+        let until = format!("until {}", words::clock(9));
+        assert_eq!(says(Some(9)), ("waiting", State::Later, until));
+        assert_eq!(says(None), ("waiting", State::Later, "later".into()));
     }
 
     #[test]

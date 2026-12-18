@@ -205,7 +205,7 @@ impl Desk {
 
     fn untold_failure(&self, thread: ThreadId) -> Result<Option<PrDetail>, WorkerError> {
         let summary = self.worker().summary(thread)?;
-        let goes_on = summary.running || summary.due || !summary.waits.is_empty();
+        let goes_on = summary.running || summary.due || summary.goes_on_later();
         if goes_on || summary.question.is_some() || summary.archived.is_some() {
             return Ok(None);
         }
