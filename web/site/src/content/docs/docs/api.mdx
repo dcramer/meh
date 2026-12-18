@@ -305,7 +305,7 @@ A blob never changes. Agents make them, so never trust one as a page of your own
 | `read` | `upto` | You've read up to that event, and what finished in its subthreads. What ended after it stays unread. Works while the device is offline |
 | `unread` | | Mark it as unread |
 | `archive` | `drop_folders`, if you like: what `unsaved_folders` said of each worktree to delete too | Stops it, with its subthreads. Answers with `unsaved`: the threads whose worktree stays, since work in it isn't committed or pushed. One you agreed to stays too if it has uncommitted changes that weren't there when you asked |
-| `unsaved_folders` | | What `archive` would leave: each `thread` of it and its subthreads with unsaved work in its worktree, if there's something `uncommitted`, and how many commits are `unpushed`. Changes nothing |
+| `unsaved_folders` | | What `archive` would leave: each `thread` of it and its subthreads with unsaved work in its worktree, if there's something `uncommitted`, that only a submodule has or that git couldn't tell, and how many commits are `unpushed`. Changes nothing |
 | `drop_folder` | | Delete an archived thread's worktree all the same. Its branch stays |
 | `restore` | | |
 | `keep` | | Don't ask about archiving it for a week |

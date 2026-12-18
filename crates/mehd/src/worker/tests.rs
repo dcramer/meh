@@ -31,6 +31,7 @@ use meh_proto::{
 use meh_testing::passes;
 use std::{path::Path, process::Command as Process, time::Duration};
 
+mod cleaning;
 mod histories;
 mod news;
 mod resting;

@@ -46,12 +46,16 @@ Five minutes after its thread is archived, its worktree goes. But only if no wor
 />
 
 **Archived** says which threads still have a worktree because of unsaved work. After a week it goes too, and changes
-that weren't committed go in the snapshot. It stays for good only if a snapshot would miss something: a repository
-inside it, submodules, or commits that are on no branch.
+that weren't committed go in the snapshot. It stays until you delete it if a snapshot would miss something, such as a
+repository inside it, commits that are on no branch, or work in a submodule, and also if git can't tell.
+
+**A submodule's commits go with the worktree,** so it stays as long as only a submodule has something: a change, a
+stash, an unfinished rebase, or a commit that's on none of its remote's branches, also one you replaced. This counts as
+uncommitted changes, even once the thread's pull request is merged. A tag that you made but didn't push doesn't count.
 
 When you archive a thread whose worktree would stay, the app asks first, and you can tick **Delete its worktree too**.
-Later, **Delete worktree** is in the thread's menu. Changes that aren't committed are lost then. Commits stay on the
-branch.
+Later, **Delete worktree** is in the thread's menu. Changes that aren't committed are lost then, and what only a
+submodule has. Other commits stay on the branch.
 
 If the cleanup script fails, or takes longer than 5 minutes, the worktree stays and the thread says why. meh tries
 again once a day, or as soon as you change the script.
@@ -60,7 +64,7 @@ again once a day, or as soon as you change the script.
 or pin the thread.
 
 For 30 days after it's archived, meh keeps a snapshot of the last commit. That's how a restored thread gets its worktree back, and it's made
-ready again as above.
+ready again as above. Submodules come back empty, so fill them in the script if a thread needs them.
 
 A worktree keeps changes apart. It [doesn't keep an agent in](/docs/security/).
 
