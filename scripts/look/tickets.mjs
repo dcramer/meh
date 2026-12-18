@@ -9,19 +9,48 @@ const tool = (name, description, ...fields) => ({
     required: fields,
   },
 });
+const APP = 'ui://tickets/board';
 const tools = [
+  { ...tool('show_ticket', 'Show a ticket, with a button that closes it.', 'number'), _meta: { ui: { resourceUri: APP } } },
   tool('find_tickets', 'Find tickets by what they say, newest first.', 'text'),
   tool('make_ticket', 'Make a ticket, and give back its number.', 'title', 'body'),
   tool('close_ticket', 'Close a ticket, and say why.', 'number', 'reason'),
 ];
 
+const board = `<!doctype html><meta name="viewport" content="width=device-width">
+<style>body { font: 15px/1.5 system-ui; margin: 0; padding: 12px } button { font: inherit; padding: 8px 12px }</style>
+<p id="says">Asking</p><button id="close">Close the ticket</button> <button id="open">Read it on the web</button>
+<script>
+let last = 0;
+const asked = new Map();
+const tell = (message) => parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+const ask = (method, params) => new Promise((done) => { asked.set(++last, done); tell({ id: last, method, params }) });
+const size = () => tell({ method: "ui/notifications/size-changed", params: { height: document.documentElement.offsetHeight } });
+addEventListener("message", ({ data }) => {
+  if (data.method === "ui/notifications/tool-input") says.textContent = "Ticket " + data.params.arguments.number + " is open";
+  asked.get(data.id)?.(data.result ?? { isError: true });
+  asked.delete(data.id);
+});
+document.getElementById("close").onclick = async () => {
+  const { content, isError } = await ask("tools/call", { name: "close_ticket", arguments: { number: "12", reason: "Fixed" } });
+  says.textContent = isError ? "It stayed open" : content[0].text;
+  size();
+};
+document.getElementById("open").onclick = async () => {
+  const { isError } = await ask("ui/open-link", { url: "https://example.com/tickets/12" });
+  says.textContent = isError ? "It stayed here" : "Opened";
+};
+ask("ui/initialize", {}).then(({ hostContext }) => { document.documentElement.style.colorScheme = hostContext.theme; tell({ method: "ui/notifications/initialized" }); size() });
+</script>`;
+
 const answers = {
   initialize: ({ protocolVersion }) => ({
     protocolVersion,
-    capabilities: { tools: {} },
+    capabilities: { tools: {}, resources: {} },
     serverInfo: { name: 'tickets', version: '1.0.0' },
   }),
   'tools/list': () => ({ tools }),
+  'resources/read': ({ uri }) => ({ contents: [{ uri, mimeType: 'text/html;profile=mcp-app', text: board }] }),
   'tools/call': ({ name }) => ({ content: [{ type: 'text', text: `${name} worked, for pretend.` }] }),
 };
 

@@ -57,6 +57,9 @@ What you type decides what the pretend agents do:
 | `nest` | Two subthreads: one that finishes after it starts the three of `split`, and one that keeps running. From Claude only |
 | `pictures` | Seven pictures in one turn. From Claude only |
 | `show` | A table, a drawing and a page, for the side panel's tabs. From Claude only |
+| `connector` | A connector's app, which calls its tool and asks to open a link. Only with `./dev ios look`. From Claude only |
+| `wide` | A page wider than a phone, with a button that makes it taller. From Claude only |
+| `escape` | A page that tries every way out of its frame and says which worked. `escape 8000 9000` sends to those TCP and UDP ports. From Claude only |
 | `offer` | A question if the task gets its own thread. From Claude only |
 | `suggest` | A plan, and a card with two suggested threads. From Claude only |
 | `fail` | A turn that fails |

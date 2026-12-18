@@ -15,6 +15,7 @@ workspace = true
 [dependencies]
 meh-client.workspace = true
 meh-link.workspace = true
+meh-pages.workspace = true
 meh-proto.workspace = true
 base64.workspace = true
 rand.workspace = true

@@ -1,7 +1,31 @@
 use meh_proto::{
     content::{Block, Data},
     event::{Event, EventKind},
+    id::ThreadId,
 };
+
+#[derive(Debug, PartialEq)]
+pub struct Frame<'a> {
+    pub html: &'a Data,
+    pub domains: &'a [String],
+    pub is_an_agents: bool,
+}
+
+pub fn at<'a>(path: &str, open: ThreadId, events: &'a [Event]) -> Option<Frame<'a>> {
+    let mut parts = path.trim_start_matches('/').split('/');
+    let thread: ThreadId = parts.next()?.parse().ok()?;
+    let (seq, index) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+    if thread != open || parts.next().is_some() {
+        return None;
+    }
+    let block = block(events, seq, index)?;
+    let (html, domains) = html(block)?;
+    Some(Frame {
+        html,
+        domains,
+        is_an_agents: matches!(block, Block::Resource { .. }),
+    })
+}
 
 pub fn policy(domains: &[String]) -> String {
     let domains: Vec<_> = domains
@@ -263,6 +287,54 @@ mod tests {
         assert!(policy.contains("sandbox allow-scripts allow-forms"));
         assert!(!policy.contains("allow-same-origin"));
         assert!(super::policy(&["https://x.dev".into()]).contains("connect-src https://x.dev;"));
+    }
+
+    #[test]
+    fn a_frame_is_only_served_from_the_open_thread() {
+        let html = || Data::Text("<p>hi".into());
+        let content = vec![
+            Block::Text {
+                text: "Here".into(),
+            },
+            Block::Resource {
+                uri: "meh://shown/a".into(),
+                mime: "text/html".into(),
+                data: html(),
+            },
+            Block::App {
+                server: "board".into(),
+                uri: "ui://board/a".into(),
+                html: html(),
+                domains: vec!["https://api.acme.dev".into()],
+                input: serde_json::Value::Null,
+                result: serde_json::Value::Null,
+            },
+        ];
+        let events = [Event {
+            seq: 4,
+            at_ms: 0,
+            kind: EventKind::AgentMessage {
+                id: MessageId::made_at(1),
+                content,
+            },
+        }];
+        let (open, other) = (ThreadId::made_at(1), ThreadId::made_at(2));
+        let made = at(&format!("/{open}/4/1"), open, &events).unwrap();
+        assert!(made.is_an_agents && made.domains.is_empty());
+        let app = at(&format!("/{open}/4/2"), open, &events).unwrap();
+        assert!(!app.is_an_agents);
+        assert_eq!(app.domains, ["https://api.acme.dev"]);
+        for path in [
+            format!("/{other}/4/1"),
+            format!("/{open}/4/0"),
+            format!("/{open}/4/9"),
+            format!("/{open}/5/1"),
+            format!("/{open}/4/1/x"),
+            format!("/{open}"),
+            "/".into(),
+        ] {
+            assert_eq!(at(&path, open, &events), None, "{path}");
+        }
     }
 
     #[test]

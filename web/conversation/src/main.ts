@@ -68,6 +68,8 @@ addEventListener("unhandledrejection", (event) => broke(event.reason));
 let calls = 0;
 const waiting = new Map<number, (reply: AppReply) => void>();
 
+const hasPanel = () => capabilities.device === "desktop";
+
 const frames = new AppFrames({
   get theme() {
     return theme;
@@ -77,6 +79,9 @@ const frames = new AppFrames({
   },
   get whole() {
     return whole;
+  },
+  get hasPanel() {
+    return hasPanel();
   },
   frameUrl: ({ seq, index }: BlockRef) =>
     capabilities.frames && thread ? `${capabilities.frames}${thread}/${seq}/${index}` : null,
@@ -102,6 +107,9 @@ const context: ViewContext = {
   wholeTurns,
   opened,
   mood,
+  get hasPanel() {
+    return hasPanel();
+  },
   get names() {
     return names;
   },
@@ -449,7 +457,7 @@ const page: Page = {
     thread = id;
     whole = true;
     frames.clear();
-    document.body.replaceChildren(drawWhole(block, ref, { send, frames }));
+    document.body.replaceChildren(drawWhole(block, ref, { send, frames, hasPanel: hasPanel() }));
     tellDrawn(began);
   },
   step(seq, step) {
@@ -592,18 +600,6 @@ document.addEventListener(
 );
 document.documentElement.addEventListener("mouseenter", () => send({ call: "entered" }));
 
-const DRAG_PX = 8;
-let touchedAt: number | null = null;
-box.addEventListener("touchstart", (event) => (touchedAt = event.touches.length === 1 ? event.touches[0]!.clientY : null), { passive: true });
-box.addEventListener(
-  "touchmove",
-  (event) => {
-    if (touchedAt === null || Math.abs(event.touches[0]!.clientY - touchedAt) < DRAG_PX) return;
-    touchedAt = null;
-    send({ call: "dragged" });
-  },
-  { passive: true },
-);
 window.addEventListener("blur", () => {
   if (document.activeElement instanceof HTMLIFrameElement) send({ call: "pressed" });
 });

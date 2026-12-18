@@ -1,5 +1,6 @@
 import Foundation
 import MehPhone
+import Network
 import Observation
 
 enum RowState: String, Codable, Sendable {
@@ -252,6 +253,10 @@ final class Gateway {
         guard let phone else { return }
         let asked = "{\"ask\":\"page_said\",\"said\":\(raw)}"
         meh_phone_ask(phone, asked)
+    }
+
+    func raiseFence() -> NWEndpoint.Port {
+        phone.flatMap { NWEndpoint.Port(rawValue: meh_phone_raise_fence($0)) } ?? 9
     }
 
     private func send(_ what: [String: Any]) {

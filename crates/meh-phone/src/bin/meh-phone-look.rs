@@ -9,11 +9,11 @@ use meh_link::{
     client,
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction},
-    shared::Where,
+    shared::{McpServer, Op, Where},
 };
 use meh_proto::{
     content::Block,
-    id::{DeviceId, ProjectId, ThreadId},
+    id::{ConnectorId, DeviceId, ProjectId, ThreadId},
 };
 use std::{error::Error, time::Duration};
 use tokio::runtime::Handle;
@@ -68,6 +68,16 @@ async fn main() -> Result<()> {
     link.change(setup::profiles_for(&accounts, &index.state))
         .await?;
     let project = add_calc(&link, gateway).await?;
+    let tickets = Op::Connector {
+        id: ConnectorId::made_at(now_ms()),
+        name: "tickets".into(),
+        server: McpServer::Command {
+            command: "tickets".into(),
+            args: vec![],
+            secrets: vec![],
+        },
+    };
+    link.change(vec![tickets]).await?;
     for (title, words) in THREADS {
         start(&link, project, title, words).await?;
         tokio::time::sleep(Duration::from_millis(300)).await;

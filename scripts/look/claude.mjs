@@ -1,8 +1,10 @@
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { createConnection } from 'node:net';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { escape, wide } from './escape.mjs';
 import { fix, kind, long, picture, sleep, title } from './pretend.mjs';
 
 if (process.argv.includes('--version')) {
@@ -32,6 +34,7 @@ const site = () => {
 };
 
 const folders = new Map();
+const doors = new Map();
 const heard = new Map();
 const stopped = new Set();
 const unnamed = new Set();
@@ -40,6 +43,14 @@ const rounds = new Set();
 const tells = new Set();
 let made = 0;
 let turns = 0;
+
+const connector = (thread, name, tool, args) =>
+  new Promise((resolve, reject) => {
+    const { MEH_SOCKET, MEH_KEY } = doors.get(thread);
+    const params = { name, method: 'tools/call', params: { name: tool, arguments: args } };
+    const door = createConnection(MEH_SOCKET, () => door.write(JSON.stringify({ key: MEH_KEY, method: 'server', params }) + '\n'));
+    door.once('data', resolve).once('error', reject);
+  });
 
 async function turn(thread, words) {
   const message = (message) => send({ method: 'message', params: { thread, message: { parent_tool_use_id: null, ...message } } });
@@ -234,6 +245,19 @@ async function turn(thread, words) {
       await say('The page is up.');
       return end();
     }
+    if (what === 'wide') {
+      await tool('show', { kind: 'html', title: 'A wide table', content: wide });
+      return end();
+    }
+    if (what === 'connector') {
+      await connector(thread, 'tickets', 'show_ticket', { number: '12' });
+      return end();
+    }
+    if (what === 'escape') {
+      const [tcp, udp] = words.match(/\d+/g) ?? [9, 9];
+      await tool('show', { kind: 'html', title: 'Ways out', content: escape(tcp, udp) });
+      return end();
+    }
     if (what === 'pictures') {
       await say('These are the screens as they look now.');
       for (let at = 1; at <= 7; at++) {
@@ -285,8 +309,9 @@ const models = [
 ];
 
 const methods = {
-  start({ thread, folder, title }) {
+  start({ thread, folder, title, env }) {
     folders.set(thread, folder);
+    doors.set(thread, env);
     if (!title) unnamed.add(thread);
     return {};
   },

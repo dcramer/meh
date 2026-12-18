@@ -1181,31 +1181,20 @@ fn serve_page(served: Arc<Mutex<Served>>) -> Serve {
     })
 }
 
-fn goes_before(block: &Block) -> &'static str {
-    match block {
-        Block::Resource { .. } => meh_pages::BEFORE_A_SHOWN_PAGE,
-        _ => "",
-    }
-}
-
 fn serve_frame(served: Arc<Mutex<Served>>) -> Serve {
     Box::new(move |_, request, responder| {
         let found = (|| {
-            let mut parts = request.uri().path().trim_start_matches('/').split('/');
-            let thread: ThreadId = parts.next()?.parse().ok()?;
-            let (seq, index) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
             let served = served.lock().ok()?;
-            let link = served
-                .link
-                .clone()
-                .filter(|_| served.thread == Some(thread))?;
-            let block = frames::block(served.events(), seq, index)?;
-            let (html, domains) = frames::html(block)?;
-            fence::open_to(domains);
-            let before = goes_before(block);
-            let policy = frames::policy(domains);
+            let (link, thread) = served.link.clone().zip(served.thread)?;
+            let frame = frames::at(request.uri().path(), thread, served.events())?;
+            fence::open_to(frame.domains);
+            let before = match frame.is_an_agents {
+                true => meh_pages::BEFORE_A_SHOWN_PAGE,
+                false => "",
+            };
+            let policy = frames::policy(frame.domains);
             let from = (link, served.copies.clone(), thread);
-            Some((from, html.clone(), before, policy))
+            Some((from, frame.html.clone(), before, policy))
         })();
         let Some(((link, copies, thread), html, before, policy)) = found else {
             return responder.respond(missing());
@@ -1288,21 +1277,6 @@ mod tests {
             panic!("{content:?}");
         };
         assert_eq!(lifted[id], ("image/png".to_owned(), b"hi".to_vec()));
-    }
-
-    #[test]
-    fn a_page_an_agent_made_starts_with_the_apps_look_and_an_app_is_left_alone() {
-        let made: Block = serde_json::from_value(json!({
-            "type": "resource", "uri": "meh://shown/a", "mime": "text/html", "data": {"text": "<p>hi"},
-        }))
-        .unwrap();
-        let app: Block = serde_json::from_value(json!({
-            "type": "app", "server": "board", "uri": "ui://board/a", "html": {"text": "<p>hi"},
-            "input": null, "result": null,
-        }))
-        .unwrap();
-        assert!(goes_before(&made).starts_with("<!doctype html><style>"));
-        assert_eq!(goes_before(&app), "");
     }
 
     #[test]
