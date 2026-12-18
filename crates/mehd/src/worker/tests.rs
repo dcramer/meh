@@ -745,6 +745,22 @@ async fn only_an_agent_can_say_which_thread_gave_a_task() {
 }
 
 #[tokio::test]
+async fn a_deleted_thread_isnt_started_again() {
+    let mut bench = Bench::new();
+    let new = bench.new_thread("one");
+    let again = NewThread {
+        id: new.id,
+        ..bench.new_thread("one")
+    };
+    let thread = bench.worker.create(new).await.unwrap();
+    bench.started().await;
+    bench.worker.delete(thread).await.unwrap();
+    let refused = bench.worker.create(again).await;
+    assert!(matches!(refused, Err(WorkerError::Deleted)), "{refused:?}");
+    assert!(bench.worker.summary(thread).is_err());
+}
+
+#[tokio::test]
 async fn a_thread_that_never_got_its_message_gets_it_when_started_again() {
     let mut bench = Bench::new();
     let new = bench.new_thread("one");

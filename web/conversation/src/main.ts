@@ -15,7 +15,7 @@ import { setPlace } from "./place.ts";
 import type { Event, Id, PrCard, SubthreadNow, Summary } from "./proto.ts";
 import { lineWith, pointOut } from "./found.ts";
 import { Scroll } from "./scroll.ts";
-import { SendingView, inTray } from "./sending.ts";
+import { SendingView, goesInTray, inTray } from "./sending.ts";
 import { Tray } from "./tray.ts";
 import { type Spot, Turns } from "./turns.ts";
 import { Conversation } from "./view.ts";
@@ -209,7 +209,7 @@ let drawnSending: Sending[] | null = null;
 function drawSending() {
   if (sending === drawnSending) return;
   drawnSending = sending;
-  onItsWay.update(sending.filter((message) => !message.queued), summary!.seq === 0);
+  onItsWay.update(sending.filter((message) => !goesInTray(message)), summary!.seq === 0);
 }
 
 function drawHeld() {
@@ -217,8 +217,11 @@ function drawHeld() {
   heldLine.update(isWaiting ? held!.now : null, !opening, capabilities.device === "desktop");
 }
 
-function isGone(number: number) {
-  sending = sending.filter((message) => message.number !== number);
+function dropWhatLanded() {
+  const left = sending.filter((message) => turns.isStillSending(message));
+  if (left.length === sending.length) return;
+  sending = left;
+  hasLanded = true;
 }
 
 let drawnAside = "";
@@ -226,11 +229,11 @@ function drawAside() {
   const { last, queue, asideRev } = turns;
   const agent = agentName(names, summary!.profile);
   const running = last?.state === "running";
-  const late = sending.filter((message) => message.queued);
-  const now = `${asideRev} ${last?.state} ${agent} ${late.map((message) => message.number)}`;
+  const late = sending.filter(goesInTray).map(inTray);
+  const now = `${asideRev} ${last?.state} ${agent} ${late.map(({ id, unsent, content }) => JSON.stringify([id, unsent, content]))}`;
   if (now === drawnAside) return;
   drawnAside = now;
-  tray.update([...queue, ...late.map(inTray)], agent, running, last?.state === "paused");
+  tray.update([...queue, ...late], agent, running, last?.state === "paused");
   waits.update(running ? [] : turns.waits, running ? [] : turns.wakeUps);
   background.update(turns.background);
 }
@@ -444,10 +447,11 @@ const page: Page = {
     pointAtNothing();
     summary = asked = started = wanted = null;
     sending = unsent;
-    hasLanded = false;
     summary = next;
     log.add([], next);
     replay();
+    dropWhatLanded();
+    hasLanded = false;
     setMood();
     conversation.show(turns);
     seen = turns.news;
@@ -478,22 +482,15 @@ const page: Page = {
       if (put(events) && returning && scroll.following) openAt(returning);
     });
   },
-  append(event, next, landed = null) {
+  append(event, next) {
     if (!thread || !summary) return;
-    if (landed !== null) {
-      isGone(landed);
-      hasLanded = true;
-    }
     add([event], next, true);
+    dropWhatLanded();
     draw();
   },
-  sending(message) {
+  sending(messages) {
     if (!thread) return;
-    sending = [...sending, message];
-    draw();
-  },
-  unsent(number) {
-    isGone(number);
+    sending = messages.filter((message) => turns.isStillSending(message));
     draw();
   },
   live(next) {

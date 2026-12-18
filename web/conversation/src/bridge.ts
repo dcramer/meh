@@ -35,9 +35,14 @@ export interface Place {
 }
 
 export interface Sending {
-  number: number;
+  id: Id;
   at_ms: number;
   queued: boolean;
+  starts: boolean;
+  goes_back: boolean;
+  busy: boolean;
+  waits: string | null;
+  not_sent: string | null;
   content: Block[];
 }
 
@@ -54,9 +59,8 @@ export interface Page {
   step(seq: number, step: Step | null): void;
   turn(seq: number, events: Event[] | null): void;
   older(events: Event[]): void;
-  append(event: Event, summary: Summary, landed?: number | null): void;
-  sending(message: Sending): void;
-  unsent(number: number): void;
+  append(event: Event, summary: Summary): void;
+  sending(messages: Sending[]): void;
   live(live: Live): void;
   pullRequest(thread: Id, card: PrCard | null): void;
   subthreads(thread: Id, now: Record<Id, SubthreadNow>): void;
@@ -85,6 +89,8 @@ export type Call =
   | { call: "signIn" }
   | { call: "editMessage"; message: Id; text: string }
   | { call: "removeMessage"; message: Id }
+  | { call: "sendNow"; message: Id }
+  | { call: "takeBack"; message: Id }
   | { call: "moveMessage"; message: Id; before: Id | null }
   | { call: "stopAndSend" }
   | { call: "cancelWait"; wait: Id }

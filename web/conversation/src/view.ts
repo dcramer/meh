@@ -178,7 +178,7 @@ export class Conversation {
     const width = this.el.clientWidth;
     if (width === this.#width) return false;
     this.#width = width;
-    this.#heights = this.#turns!.all.map((turn) => guess(turn, width));
+    this.#heights = this.#heights.map((_, at) => guess(this.#turns!.all[at]!, width));
     this.fit();
     this.#place();
     return true;

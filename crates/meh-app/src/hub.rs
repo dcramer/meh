@@ -1,5 +1,6 @@
 use crate::{
-    leaving::Leaving, look, setup::Pick, speech::Speech, tunnel::Tunnels, updates::AppUpdates,
+    asking::Asking, leaving::Leaving, look, setup::Pick, speech::Speech, tunnel::Tunnels,
+    updates::AppUpdates,
 };
 use gpui_kit::*;
 use meh_client::sidebar::State;
@@ -11,8 +12,8 @@ use meh_client::{
     crowd::Crowd,
     devices,
     link::{Asked, Link, Network, Told},
+    outbox::{self, Errand, Gone, NotSent, Notice, Outbox, Outcome, Row},
     reach::Reach,
-    sending::Starting,
 };
 use meh_desktop::{
     prefs::{Folder, Prefs},
@@ -21,7 +22,7 @@ use meh_desktop::{
     wsl,
 };
 use meh_link::{
-    api::{Listed, News, StartThread, ThreadCommand, Why},
+    api::{Index, News, StartThread, ThreadCommand, Why},
     client::{ClientError, Paired},
     concern::Concern,
     keys::DeviceKey,
@@ -29,13 +30,18 @@ use meh_link::{
     release::VERSION,
     shared::Op,
 };
-use meh_proto::id::{DeviceId, ThreadId};
+use meh_proto::{
+    content::Block,
+    id::{DeviceId, MessageId, ThreadId},
+};
 use std::{
     collections::BTreeSet,
     time::{Duration, Instant},
 };
+use tracing::Instrument as _;
 
 const NEWS_FOLLOWS_WITHIN: Duration = Duration::from_secs(5);
+const LOOKS_AT_WHAT_WAITS_EVERY: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
@@ -51,6 +57,7 @@ pub enum HubEvent {
     Problem(Problem),
     Open(ThreadId),
     Moved(String),
+    Unsent(ThreadId, NotSent),
 }
 
 pub struct Problem {
@@ -80,7 +87,8 @@ pub struct Hub {
     keeping_index: Option<Task<()>>,
     pub copies: Copies,
     crowd: Option<Crowd>,
-    new_threads: Starting,
+    outbox: Outbox,
+    sending: Option<Task<()>>,
     pub status: Status,
     pub tunnels: Tunnels,
     pub updates: AppUpdates,
@@ -131,6 +139,7 @@ impl Hub {
         let tunnels = Tunnels::new(network.handle());
         let updates = AppUpdates::new(Updater::new(&folder));
         let speech = cx.new(|cx| Speech::new(&folder, network.handle(), cx));
+        let waiting = Outbox::open(outbox::folder(&folder.0));
         let hub = cx.new(|_| Self {
             folder,
             prefs,
@@ -144,7 +153,8 @@ impl Hub {
             keeping_index: None,
             cache,
             crowd: Crowd::pretended(),
-            new_threads: Starting::default(),
+            outbox: waiting,
+            sending: None,
             status: Status::Connecting,
             tunnels,
             updates,
@@ -171,6 +181,7 @@ impl Hub {
             if let Some(paired) = hub.prefs.paired.clone() {
                 hub.show_kept_index();
                 hub.connect(paired, cx);
+                hub.send_what_waits(cx);
             }
             hub.keep_app_updated(cx);
             hub.keep_giving(cx);
@@ -195,7 +206,7 @@ impl Hub {
     pub fn cut_off(&self) -> Option<String> {
         let name = self.gateway_name();
         (self.status != Status::Online)
-            .then(|| format!("Can't reach {name}. Your message is still here, so try again later."))
+            .then(|| format!("Can't reach {name}. Your answer is still here, so try again later."))
     }
 
     pub fn remember(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Prefs)) {
@@ -243,7 +254,6 @@ impl Hub {
         (self.prefs.wsl, self.prefs.thread) = (wsl, None);
         self.index = Shown::default();
         self.forget_copies();
-        self.new_threads.clear();
         self.pair(paired, cx);
         Ok(())
     }
@@ -389,14 +399,17 @@ impl Hub {
                     meh_telemetry::happened("reach the gateway").tell();
                 }
                 self.status = Status::Online;
+                if is_back {
+                    self.outbox.is_back();
+                }
                 (self.start_failed, self.gone_since) = (None, None);
                 self.tried = true;
-                let (new_threads, crowd) = (&mut self.new_threads, &self.crowd);
+                let crowd = &self.crowd;
                 self.index.beneath(|index| {
                     index.apply(news);
                     crowd.iter().for_each(|crowd| crowd.join(index));
-                    new_threads.show(index);
                 });
+                self.send_what_waits(cx);
                 if settings {
                     self.follow_settings(cx);
                     self.follow_concerns(cx);
@@ -421,6 +434,10 @@ impl Hub {
             Told::Refused(why) => {
                 self.status = Status::Refused(why);
                 self.forget_copies();
+                if let Some(link) = &self.link {
+                    self.outbox.was_refused_by(link.paired().gateway);
+                }
+                self.send_what_waits(cx);
             }
             Told::Suspended(_) if self.status == Status::Suspended => {}
             Told::Suspended(_) => {
@@ -487,6 +504,142 @@ impl Hub {
     pub fn finish_keeping(&mut self) {
         self.keep_index();
         self.cache.flush();
+    }
+
+    fn tell_problem(&self, what: &str, why: &str, cx: &mut Context<Self>) {
+        cx.emit(HubEvent::Problem(Problem {
+            what: what.into(),
+            why: why.into(),
+            again: None,
+        }));
+    }
+
+    pub fn say(
+        &mut self,
+        thread: ThreadId,
+        content: Vec<Block>,
+        cx: &mut Context<Self>,
+    ) -> Option<Asking> {
+        let gateway = self.link.as_ref()?.paired().gateway;
+        let summary = &self.index.threads.get(&thread)?.summary;
+        let now = meh_client::now_ms();
+        let id = self.outbox.say(gateway, thread, summary, content, now);
+        self.send_first(id, Asking::message(thread, id), cx)
+    }
+
+    pub fn start_thread(
+        &mut self,
+        start: StartThread,
+        worker: DeviceId,
+        cx: &mut Context<Self>,
+    ) -> Option<Asking> {
+        let gateway = self.link.as_ref()?.paired().gateway;
+        let (thread, now) = (start.id, meh_client::now_ms());
+        let id = self.outbox.start(gateway, start, worker, now);
+        self.send_first(id, Asking::thread(thread), cx)
+    }
+
+    fn send_first(
+        &mut self,
+        id: MessageId,
+        asking: Asking,
+        cx: &mut Context<Self>,
+    ) -> Option<Asking> {
+        asking.within(|| self.send_what_waits(cx));
+        if self.outbox.is_going(id) {
+            return Some(asking);
+        }
+        asking.failed("waits");
+        None
+    }
+
+    pub fn change_unsent(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Outbox, &Shown),
+    ) {
+        change(&mut self.outbox, &self.index);
+        self.send_what_waits(cx);
+    }
+
+    pub fn outbox(&self) -> &Outbox {
+        &self.outbox
+    }
+
+    pub fn unsent(&self, thread: ThreadId) -> Vec<Row> {
+        let is_online = self.status == Status::Online;
+        let gateway = self.gateway_name();
+        self.outbox.rows(thread, &self.index, &gateway, is_online)
+    }
+
+    fn send_what_waits(&mut self, cx: &mut Context<Self>) {
+        let link = self.link.clone().filter(|_| self.status == Status::Online);
+        if let Some(link) = link {
+            let (own, gateway) = (link.paired().device, link.paired().gateway);
+            let now = meh_client::now_ms();
+            let outbox = &mut self.outbox;
+            let tidy = |index: &mut Index| outbox.tidy(index, gateway, now);
+            for gone in self.index.beneath(tidy) {
+                let (what, why) = match gone {
+                    Gone::Thread => ("Couldn't send your message", "its thread was deleted"),
+                    Gone::Project => ("Couldn't start your thread", "its project was removed"),
+                    Gone::Gateway => ("Couldn't send your message", "it was for another gateway"),
+                };
+                self.tell_problem(what, why, cx);
+            }
+            for errand in self.outbox.next(&self.index, own, now) {
+                self.send_one(errand, &link, cx);
+            }
+        }
+        if let Some(error) = self.outbox.couldnt_keep() {
+            self.tell_problem("Couldn't keep your message on this device", &error, cx);
+        }
+        let outbox = &mut self.outbox;
+        self.index.beneath(|index| outbox.show(index));
+        if self.sending.is_none() && self.outbox.is_waiting() {
+            self.sending = Some(cx.spawn(async move |hub, cx| {
+                loop {
+                    let timer = cx.background_executor().timer(LOOKS_AT_WHAT_WAITS_EVERY);
+                    timer.await;
+                    let goes_on = hub.update(cx, |hub, cx| {
+                        if hub.outbox.is_waiting() {
+                            hub.send_what_waits(cx);
+                            return true;
+                        }
+                        hub.sending = None;
+                        false
+                    });
+                    if !goes_on.unwrap_or(false) {
+                        return;
+                    }
+                }
+            }));
+        }
+        cx.notify();
+    }
+
+    fn send_one(&self, errand: Errand, link: &Link, cx: &mut Context<Self>) {
+        let id = errand.id;
+        let going = self
+            .network
+            .handle()
+            .spawn(errand.run(link.clone()).in_current_span());
+        cx.spawn(async move |hub, cx| {
+            let outcome = going.await.unwrap_or(Outcome::Unsure);
+            let _ = hub.update(cx, |hub, cx| {
+                let said = hub.outbox.went(id, outcome, meh_client::now_ms());
+                match said {
+                    Some(Notice::NotSent(thread, why)) => cx.emit(HubEvent::Unsent(thread, why)),
+                    Some(Notice::NotChanged(thread, command, why)) => {
+                        let change = Change::Thread { thread, command };
+                        hub.tell_problem(&change.didnt_happen(&hub.index), &why, cx);
+                    }
+                    None => {}
+                }
+                hub.send_what_waits(cx);
+            });
+        })
+        .detach();
     }
 
     fn follow_settings(&mut self, cx: &mut Context<Self>) {
@@ -643,6 +796,10 @@ impl Hub {
         let Some(link) = self.link.clone() else {
             return;
         };
+        let now = meh_client::now_ms();
+        if self.outbox.put_away(thread, &command, &self.index, now) {
+            return self.send_what_waits(cx);
+        }
         let asked = link.tell_thread(thread, command.clone());
         self.show_early(asked, Change::Thread { thread, command }, cx);
     }
@@ -702,19 +859,6 @@ impl Hub {
             });
         })
         .detach();
-    }
-
-    pub fn thread_starts(&mut self, start: &StartThread, listed: Listed) {
-        let new_threads = &mut self.new_threads;
-        self.index.beneath(|index| {
-            new_threads.add(index, start, listed);
-        });
-    }
-
-    pub fn thread_failed(&mut self, thread: ThreadId) -> bool {
-        let new_threads = &mut self.new_threads;
-        self.index
-            .beneath(|index| new_threads.failed(index, thread))
     }
 
     pub fn report<T: Send + 'static>(

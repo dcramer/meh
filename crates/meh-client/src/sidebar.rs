@@ -128,6 +128,17 @@ pub struct Showing {
     pub folded: BTreeSet<ProjectId>,
     pub folded_threads: BTreeSet<ThreadId>,
     pub held: Option<(ThreadId, State)>,
+    pub unsent: BTreeSet<ThreadId>,
+}
+
+impl Showing {
+    fn state(&self, thread: ThreadId, summary: &Summary) -> State {
+        match State::of(summary) {
+            State::NeedsYou => State::NeedsYou,
+            _ if self.unsent.contains(&thread) => State::Failed,
+            state => state,
+        }
+    }
 }
 
 pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
@@ -138,16 +149,19 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
     for (&top, below) in families.iter().rev() {
         let listed = &index.threads[&top];
         with_threads.insert(listed.project);
-        if listed.summary.archived.is_some() {
+        if listed.summary.archived.is_some() && !showing.unsent.contains(&top) {
             continue;
         }
         if listed.summary.pinned {
             pinned.push(top);
             continue;
         }
-        let family = below.iter().chain([&top]).map(|id| &index.threads[id]);
-        let open = family.filter(|listed| listed.summary.archived.is_none());
-        let most = open.filter_map(|listed| urgency(&listed.summary)).min();
+        let family = below.iter().chain([&top]);
+        let family = family.map(|id| (*id, &index.threads[id].summary));
+        let open = family
+            .filter(|(id, summary)| summary.archived.is_none() || showing.unsent.contains(id));
+        let most = open.filter_map(|(id, summary)| urgency(showing, id, summary));
+        let most = most.min();
         let held = showing.held.filter(|(thread, _)| *thread == top);
         let held = held.and_then(|(_, state)| Some((state.urgency()?, 0)));
         let most = most.into_iter().chain(held).min();
@@ -202,8 +216,8 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
 
 type Urgency = (u8, u64);
 
-fn urgency(summary: &Summary) -> Option<Urgency> {
-    let state = State::of(summary);
+fn urgency(showing: &Showing, thread: ThreadId, summary: &Summary) -> Option<Urgency> {
+    let state = showing.state(thread, summary);
     let since = match state {
         State::NeedsYou => summary.waiting_since_ms.unwrap_or_default(),
         _ => 0,
@@ -244,7 +258,8 @@ fn families(index: &Index) -> BTreeMap<ThreadId, Vec<ThreadId>> {
 fn family_rows(index: &Index, showing: &Showing, top: ThreadId, below: &[ThreadId]) -> Vec<Row> {
     let is_going = |id: &ThreadId| {
         let summary = &index.threads[id].summary;
-        let finished = State::of(summary) == State::Quiet && summary.mark() != Mark::Failed;
+        let state = showing.state(*id, summary);
+        let finished = state == State::Quiet && summary.mark() != Mark::Failed;
         !finished || showing.open == Some(*id)
     };
     let parent = |id: &ThreadId| index.threads.get(id)?.summary.parent;
@@ -253,7 +268,8 @@ fn family_rows(index: &Index, showing: &Showing, top: ThreadId, below: &[ThreadI
         above.filter(|id| showing.folded_threads.contains(id))
     };
     let stays = |id: &ThreadId| {
-        showing.open == Some(*id) || State::of(&index.threads[id].summary).is_for_you()
+        let state = showing.state(*id, &index.threads[id].summary);
+        showing.open == Some(*id) || state.is_for_you()
     };
     let mut shown = BTreeSet::new();
     let mut folded = BTreeSet::new();
@@ -286,21 +302,24 @@ fn family_rows(index: &Index, showing: &Showing, top: ThreadId, below: &[ThreadI
             branches_go_on,
             can_fold: !children.is_empty() || is_folded,
             is_folded,
-            ..row(index, thread)
+            ..row(index, showing, thread)
         });
     }
     rows
 }
 
-fn row(index: &Index, thread: ThreadId) -> Row {
+fn row(index: &Index, showing: &Showing, thread: ThreadId) -> Row {
     let listed = &index.threads[&thread];
     let summary = &listed.summary;
     Row {
         thread,
         title: summary.title.clone(),
-        state: State::of(summary),
+        state: showing.state(thread, summary),
         is_working: State::is_working(summary),
-        says: says(summary),
+        says: match showing.unsent.contains(&thread) {
+            true => "message not sent",
+            false => says(summary),
+        },
         project: None,
         detail: detail(index, listed),
         background: in_background(index, listed),
@@ -477,9 +496,15 @@ pub fn archiving_stops(index: &Index, thread: ThreadId) -> Option<String> {
     let below = below.iter().filter(|id| stops(id)).count() as u64;
     let subthreads = words::count(below, "subthread");
     let are = if below == 1 { "is" } else { "are" };
+    let its = index.threads.get(&thread);
+    let starts = its.is_some_and(|listed| listed.summary.now().doing == Doing::Starting);
     match (stops(&thread), below) {
         (false, 0) => None,
+        (true, 0) if starts => Some("It's about to start.".into()),
         (true, 0) => Some("It's running.".into()),
+        (true, _) if starts => Some(format!(
+            "It's about to start, and {subthreads} {are} running."
+        )),
         (true, _) => Some(format!("It's running, and so {are} {subthreads}.")),
         (false, _) => Some(format!("{subthreads} {are} running.")),
     }
@@ -753,6 +778,23 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_thread_with_a_message_that_wasnt_sent_stands_out_even_archived() {
+        let mut bench = Bench::new();
+        let quiet = bench.thread("Fix the race", |_| {});
+        let archived = bench.thread("Fix the login", |summary| {
+            summary.archived = Some(Archived::Merged);
+        });
+        let mut showing = Showing::default();
+        let rows = |showing: &Showing| sections(&bench.index, showing).remove(0).rows;
+        assert_eq!(rows(&showing).len(), 1);
+        showing.unsent = BTreeSet::from([quiet, archived]);
+        for row in rows(&showing) {
+            assert_eq!((row.state, row.says), (State::Failed, "message not sent"));
+        }
+        assert_eq!(rows(&showing).len(), 2);
+    }
+
+    #[test]
     fn only_putting_away_the_open_thread_or_one_above_it_leaves_it() {
         let mut bench = Bench::new();
         let above = bench.thread("Fix the race", |_| {});
@@ -855,7 +897,12 @@ pub(crate) mod tests {
         assert_eq!(archiving_stops(&bench.index, top), None);
         let starting = bench.thread("About to start", |s| s.due = true);
         let asks = archiving_stops(&bench.index, starting);
-        assert_eq!(asks.unwrap(), "It's running.");
+        assert_eq!(asks.unwrap(), "It's about to start.");
+        bench.thread("Below it", |s| {
+            (s.parent, s.running) = (Some(starting), true)
+        });
+        let asks = archiving_stops(&bench.index, starting).unwrap();
+        assert_eq!(asks, "It's about to start, and 1 subthread is running.");
 
         let child = bench.thread("Child", |s| s.parent = Some(top));
         bench.thread("Grandchild", |s| {
@@ -1248,7 +1295,7 @@ pub(crate) mod tests {
             s.question = Some(QuestionId::made_at(1));
             s.background = vec![tests.clone()];
         });
-        let behind = |index: &Index, id| row(index, id).background;
+        let behind = |index: &Index, id| row(index, &Showing::default(), id).background;
         let left_running = behind(&bench.index, left).unwrap();
         assert_eq!(left_running.lasted(17 * 60_000).unwrap(), "16m");
         assert_eq!(left_running.lasted(0).unwrap(), "<1m", "clocks can differ");

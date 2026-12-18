@@ -34,7 +34,7 @@ use gpui_kit::{
     *,
 };
 use meh_client::{
-    sending::is_starting,
+    outbox::is_starting,
     tabs::{Key, Tab, Tabs, Things, local_port},
     words,
 };
@@ -797,7 +797,7 @@ impl Shell {
         let by = extension.to_owned();
         match say {
             Say::Send { text } => {
-                self.say_to(thread, vec![Block::text(text)], window, cx, |_, _, _| {});
+                self.say_to(thread, vec![Block::text(text)], cx);
             }
             Say::Keep { keep } => self.tell(thread, ThreadCommand::Note { by, note: keep }, cx),
             Say::Start { title, text, keep } => {

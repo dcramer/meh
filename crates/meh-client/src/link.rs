@@ -646,6 +646,10 @@ impl Link {
         self.get(format!("/v1/threads/{thread}/turns/{at}"))
     }
 
+    pub fn events(&self, thread: ThreadId, after: u64) -> Asked<Vec<Event>> {
+        self.get(format!("/v1/threads/{thread}/log?after={after}&limit=1000"))
+    }
+
     pub fn blob(&self, thread: ThreadId, blob: BlobId) -> Asked<(String, Vec<u8>)> {
         let client = self.client.clone();
         self.ask(async move {

@@ -206,7 +206,7 @@ fn a_deleted_thread_isnt_found() {
     for thread in [gone, kept] {
         bench.log(thread, says("Bump sqlx"));
     }
-    bench.store.delete(gone).unwrap();
+    bench.store.delete(gone, 0).unwrap();
     let found = bench.found("sqlx");
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].0, kept);

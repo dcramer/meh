@@ -24,6 +24,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const DELETED: &str = "deleted";
+const MAY_START_AGAIN_FOR_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     #[error("no such thread")]
@@ -538,14 +541,26 @@ impl Store {
             .optional()?)
     }
 
-    pub fn delete(&mut self, thread: ThreadId) -> Result<()> {
-        match self
-            .db
-            .execute("DELETE FROM threads WHERE id = ?1", [thread.to_string()])?
-        {
-            0 => Err(StoreError::NoThread),
-            _ => Ok(()),
+    pub fn delete(&mut self, thread: ThreadId, now_ms: u64) -> Result<()> {
+        let mut deleted: BTreeSet<ThreadId> = self.setting(DELETED)?;
+        deleted.insert(thread);
+        deleted.retain(|id| now_ms.saturating_sub(id.created_ms()) < MAY_START_AGAIN_FOR_MS);
+        let deleted = serde_json::to_string(&deleted)?;
+        let tx = self.db.transaction()?;
+        let count = tx.execute("DELETE FROM threads WHERE id = ?1", [thread.to_string()])?;
+        if count == 0 {
+            return Err(StoreError::NoThread);
         }
+        tx.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
+            [DELETED, &deleted],
+        )?;
+        Ok(tx.commit()?)
+    }
+
+    pub fn was_deleted(&self, thread: ThreadId) -> Result<bool> {
+        let deleted: BTreeSet<ThreadId> = self.setting(DELETED)?;
+        Ok(deleted.contains(&thread))
     }
 }
 
@@ -998,8 +1013,24 @@ pub mod tests {
             "another thread's blob"
         );
         assert!(store.blob(blob, thread).unwrap().is_some());
-        store.delete(thread).unwrap();
+        assert!(!store.was_deleted(thread).unwrap());
+        store.delete(thread, thread.created_ms()).unwrap();
         assert_eq!(store.blob(blob, thread).unwrap(), None);
-        assert!(matches!(store.delete(thread), Err(StoreError::NoThread)));
+        let again = store.delete(thread, thread.created_ms());
+        assert!(matches!(again, Err(StoreError::NoThread)));
+        assert!(store.was_deleted(thread).unwrap());
+    }
+
+    #[test]
+    fn deleted_threads_are_remembered_for_a_week() {
+        let mut store = Store::in_memory().unwrap();
+        let day = 24 * 60 * 60 * 1000;
+        let [first, second, third] = [(); 3].map(|()| with_thread(&mut store).0);
+        store.delete(first, 1).unwrap();
+        store.delete(second, 6 * day).unwrap();
+        assert!(store.was_deleted(first).unwrap());
+        assert!(store.was_deleted(second).unwrap());
+        store.delete(third, 8 * day).unwrap();
+        assert!(!store.was_deleted(first).unwrap());
     }
 }

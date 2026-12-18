@@ -10,6 +10,7 @@ use gpui_kit::{
     *,
 };
 use meh_client::sidebar::State;
+pub use meh_client::words::sentence;
 use meh_proto::profile::Harness;
 use std::{
     cell::{Cell, RefCell},
@@ -522,14 +523,6 @@ pub fn heading(text: impl Into<SharedString>) -> Div {
         .line_height(relative(1.2))
         .font_weight(FontWeight::SEMIBOLD)
         .child(text.into())
-}
-
-pub fn sentence(why: &str) -> String {
-    let mut letters = why.trim_end_matches('.').chars();
-    let end = if why.ends_with(['?', '!']) { "" } else { "." };
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().collect::<String>() + letters.as_str() + end
-    })
 }
 
 pub fn trouble_line(trouble: &str, cx: &App) -> AnyElement {

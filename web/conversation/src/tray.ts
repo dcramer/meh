@@ -1,11 +1,11 @@
-import { el, icon, iconButton, name, patch } from "./dom.ts";
+import { el, icon, iconButton, name, patch, setIcon } from "./dom.ts";
 import { drawSender } from "./item-view.ts";
 import { type Send, drawSaid } from "./markdown-view.ts";
 import { slide } from "./motion.ts";
 import type { Block, Id, Sender } from "./proto.ts";
 import { count } from "./time.ts";
 import { Drag } from "./tray/drag.ts";
-import { type Move, type Queued, moved } from "./turns.ts";
+import { type Move, type Queued, type Unsent, moved } from "./turns.ts";
 import { asks, introduction } from "./words.ts";
 
 const TRY_AGAIN_MS = 10_000;
@@ -73,7 +73,7 @@ export class Tray {
         this.#rows.set(id, row);
       }
       row.show(message);
-      row.when(`${agent} gets this ${paused ? "when it picks up again" : running ? "after its current step" : "next"}`);
+      if (!message.unsent) row.when(`${agent} gets this ${paused ? "when it picks up again" : running ? "after its current step" : "next"}`);
     }
     this.#arrange();
     this.#isRunning = running;
@@ -108,7 +108,8 @@ export class Tray {
   }
 
   #offerToSend() {
-    const label = this.#queue.length > 1 ? "Stop and send all" : "Stop and send";
+    const taken = this.#queue.filter(({ unsent }) => !unsent);
+    const label = taken.length > 1 ? "Stop and send all" : "Stop and send";
     for (const row of this.#rows.values()) row.offerToSend(this.#isRunning && label, !this.#isStopping);
   }
 
@@ -177,14 +178,15 @@ class TrayRow {
   #plain: boolean;
   #isAnswer: boolean;
   #sender: Sender | undefined;
-  #isSending = false;
+  #unsent: Unsent | undefined;
   #text = "";
-  #seq = -1;
+  #shown = "";
   #now: HTMLButtonElement;
+  #again: HTMLButtonElement;
   #edit: HTMLButtonElement;
   #remove: HTMLButtonElement;
   #field: HTMLTextAreaElement | null = null;
-  #again: ReturnType<typeof setTimeout> | undefined;
+  #waiting: ReturnType<typeof setTimeout> | undefined;
 
   constructor(message: Queued, send: Send, gone: () => void, changed: () => void, stop: () => void, step: (by: -1 | 1) => void) {
     this.id = message.id;
@@ -194,13 +196,21 @@ class TrayRow {
     this.#plain = message.from === "you";
     this.#sender = message.sender;
     this.#now = iconButton("send", "Stop and send", stop);
-    this.#edit = iconButton("edit", "Edit", () => this.#change());
+    this.#again = iconButton("send", "Send", () => {
+      send({ call: "sendNow", message: this.id });
+      this.#waitForLog();
+    });
+    this.#edit = iconButton("edit", "Edit", () => {
+      if (!this.#unsent?.goes_back || this.#unsent.not_sent === null) return this.#change();
+      send({ call: "takeBack", message: this.id });
+      this.#waitForLog();
+    });
     this.#remove = iconButton("remove", "Remove", () => {
       send({ call: "removeMessage", message: this.id });
       this.#waitForLog();
     });
     const { answers } = message;
-    this.#buttons = answers ? [this.#now] : [this.#now, this.#edit, this.#remove];
+    this.#buttons = answers ? [this.#now] : [this.#now, this.#again, this.#edit, this.#remove];
     if (answers) this.#note.append(...drawSaid(asks(answers.question), send));
     const words = el("div", { class: "tray-words" }, this.#said, this.#note);
     this.#actions = el("div", { class: "tray-actions" }, ...this.#buttons);
@@ -217,7 +227,7 @@ class TrayRow {
   }
 
   get canMove(): boolean {
-    return !this.#isAnswer && !this.#isSending && !this.el.classList.contains("late");
+    return !this.#isAnswer && !this.#unsent && !this.el.classList.contains("late");
   }
 
   when(words: string) {
@@ -225,25 +235,34 @@ class TrayRow {
   }
 
   offerToSend(label: string | false, isReady: boolean) {
-    this.#now.hidden = !label;
+    this.#now.hidden = !label || this.#unsent !== undefined;
     this.#now.disabled = !isReady;
     if (label) name(this.#now, label);
   }
 
-  show({ content, seq, isSending = false }: Queued) {
-    if (seq === this.#seq) return;
-    this.#seq = seq;
-    this.#text = textOf(content);
+  show({ content, seq, unsent }: Queued) {
+    const text = textOf(content);
+    const now = JSON.stringify([seq, text, unsent]);
+    if (now === this.#shown) return;
+    this.#shown = now;
+    this.#text = text;
+    this.#unsent = unsent;
     const others = content.filter((block) => block.type !== "text");
     const pictures = others.filter((block) => block.type === "image").length;
     const files = others.length - pictures;
     this.#say(this.#text);
-    const more = [pictures && count(pictures, "image"), files && count(files, "file")].filter(Boolean).join(" · ");
+    const state = unsent?.not_sent != null ? `Not sent. ${unsent.not_sent}` : unsent?.waits;
+    const more = [state, pictures && count(pictures, "image"), files && count(files, "file")].filter(Boolean).join(" · ");
     const from = this.#plain ? [] : drawSender(this.#sender, this.#send);
     if (!this.#isAnswer) this.#note.replaceChildren(...from, from.length && more ? " · " : "", more);
     this.#waitForLog(false);
-    this.#isSending = isSending;
-    if (isSending) this.#holdOn();
+    this.#again.hidden = unsent?.not_sent == null;
+    this.el.classList.toggle("unsent", unsent?.not_sent != null);
+    setIcon(this.#mark, unsent?.not_sent != null ? "failed" : "wait");
+    if (state) this.when(state);
+    if (!unsent?.busy) return;
+    this.#holdOn();
+    this.el.classList.toggle("sending", !unsent.waits);
   }
 
   #say(text: string) {
@@ -274,10 +293,10 @@ class TrayRow {
   }
 
   #waitForLog(on = true) {
-    clearTimeout(this.#again);
+    clearTimeout(this.#waiting);
     this.#holdOn(on);
     if (!on) return;
-    this.#again = setTimeout(() => {
+    this.#waiting = setTimeout(() => {
       this.#say(this.#text);
       this.#waitForLog(false);
     }, TRY_AGAIN_MS);
@@ -285,7 +304,7 @@ class TrayRow {
 
   #holdOn(on = true) {
     this.el.classList.toggle("sending", on);
-    this.#edit.disabled = this.#remove.disabled = on;
+    this.#again.disabled = this.#edit.disabled = this.#remove.disabled = on;
   }
 
   #change() {

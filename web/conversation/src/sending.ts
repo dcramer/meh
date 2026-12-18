@@ -4,6 +4,7 @@ import type { ViewContext } from "./item-view.ts";
 import type { ItemOf } from "./items.ts";
 import { MessageView } from "./message-view.ts";
 import { arrive } from "./motion.ts";
+import type { Id } from "./proto.ts";
 import type { Queued } from "./turns.ts";
 
 const SLOW_MS = 1000;
@@ -11,7 +12,7 @@ const SLOW_MS = 1000;
 export class SendingView {
   readonly el = el("section", { class: "turn sending", label: "Sending", hidden: true });
   #context: ViewContext;
-  #views = new Map<number, MessageView>();
+  #views = new Map<Id, MessageView>();
   #said = el("div");
   #line: HTMLElement;
   #slow: ReturnType<typeof setTimeout> | undefined;
@@ -25,17 +26,17 @@ export class SendingView {
   }
 
   update(messages: readonly Sending[], isStarting: boolean) {
-    const numbers = new Set(messages.map(({ number }) => number));
-    for (const [number, view] of this.#views) {
-      if (numbers.has(number)) continue;
+    const ids = new Set(messages.map(({ id }) => id));
+    for (const [id, view] of this.#views) {
+      if (ids.has(id)) continue;
       view.el.remove();
-      this.#views.delete(number);
+      this.#views.delete(id);
     }
     this.el.hidden = !messages.length;
     for (const message of messages) {
-      if (this.#views.has(message.number)) continue;
+      if (this.#views.has(message.id)) continue;
       const view = new MessageView(itemOf(message), this.#context);
-      this.#views.set(message.number, view);
+      this.#views.set(message.id, view);
       arrive(view.el);
       this.#line.before(view.el);
       view.placed();
@@ -54,8 +55,8 @@ export class SendingView {
   }
 }
 
-const itemOf = ({ number, at_ms, content }: Sending): ItemOf<"message"> => ({
-  key: `sending ${number}`,
+const itemOf = ({ id, at_ms, content }: Sending): ItemOf<"message"> => ({
+  key: `sending ${id}`,
   at: at_ms,
   rev: 0,
   is: "message",
@@ -63,4 +64,6 @@ const itemOf = ({ number, at_ms, content }: Sending): ItemOf<"message"> => ({
   content: content.map((block, index) => ({ block, ref: { seq: 0, index } })),
 });
 
-export const inTray = ({ number, content }: Sending): Queued => ({ id: `sending ${number}`, from: "you", content, seq: 0, isSending: true });
+export const goesInTray = ({ queued, waits, not_sent }: Sending) => queued || waits !== null || not_sent !== null;
+
+export const inTray = ({ id, content, ...unsent }: Sending): Queued => ({ id, from: "you", content, seq: 0, unsent });

@@ -746,7 +746,8 @@ impl Actor {
             let (launcher, profile) = (self.shared.launcher.clone(), self.summary.profile);
             meh_telemetry::blocking(move || launcher.forget(profile, &session)).await?;
         }
-        self.shared.store.with(|store| store.delete(self.thread))?;
+        let delete = |store: &mut Store| store.delete(self.thread, now_ms());
+        self.shared.store.with(delete)?;
         let _ = self.shared.updates.send(Update::Gone {
             thread: self.thread,
         });

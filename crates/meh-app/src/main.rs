@@ -44,6 +44,7 @@ mod toasts;
 mod tray;
 mod tunnel;
 mod ui;
+mod unsent;
 mod updates;
 mod web;
 mod zoom;

@@ -173,6 +173,21 @@ test("cards, the queue and a question end where the composer does, beside a scro
   }
 });
 
+test("what arrives as the window changes size is shown", async () => {
+  const { tab, scene } = await host.open("finished");
+  const seq = scene.events.length + 1;
+  const event = { seq, at_ms: Date.now(), kind: "user_message", id: "late", device: "01JDEVICE00000000000000002", content: [{ type: "text", text: "Here at last" }] };
+  await tab.run(`
+    meh.append(${JSON.stringify(event)}, ${JSON.stringify({ ...scene.summary, seq })});
+    const box = document.querySelector(".scroll");
+    box.style.width = "600px";
+    box.dispatchEvent(new Event("scroll"));
+    await new Promise(requestAnimationFrame);
+  `);
+  assert.match(await tab.run<string>("return document.querySelector('.log > .turn:last-child').innerText"), /Here at last/);
+  assert.deepEqual(tab.errors, []);
+});
+
 test("five hundred messages stay smooth", async (t) => {
   const open = async () => {
     const { tab, scene } = await host.open("long");

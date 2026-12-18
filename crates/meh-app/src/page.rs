@@ -11,7 +11,7 @@ use meh_client::{
     holds::Held,
     link::{Following, Link, Since},
     on_page::OnPage,
-    sending::Sending,
+    outbox::{Item, Outbox, Row},
     subthreads,
     tabs::Things,
 };
@@ -67,6 +67,12 @@ pub enum Said {
         text: String,
     },
     RemoveMessage {
+        message: MessageId,
+    },
+    SendNow {
+        message: MessageId,
+    },
+    TakeBack {
         message: MessageId,
     },
     MoveMessage {
@@ -158,7 +164,7 @@ enum Posted {
     Said(ThreadId, Said),
 }
 
-type Unsent = BTreeMap<BlobId, (String, Vec<u8>)>;
+type Lifted = BTreeMap<BlobId, (String, Vec<u8>)>;
 
 #[derive(Default)]
 struct Served {
@@ -167,7 +173,7 @@ struct Served {
     thread: Option<ThreadId>,
     copy: Option<Copy>,
     only: Option<Event>,
-    unsent: Unsent,
+    unsent: BTreeMap<MessageId, Lifted>,
 }
 
 impl Served {
@@ -198,6 +204,24 @@ pub struct HeldThread {
     pub held: Option<Held>,
 }
 
+#[derive(Default)]
+struct Sending {
+    thread: Option<ThreadId>,
+    rows: Vec<Row>,
+    content: BTreeMap<MessageId, (u32, Vec<Block>)>,
+}
+
+impl Sending {
+    fn items(&self, thread: ThreadId) -> Vec<Item<'_>> {
+        let rows = self.rows.iter().filter(|_| self.thread == Some(thread));
+        rows.filter_map(|row| {
+            let (_, content) = self.content.get(&row.id)?;
+            Some(Item { row, content })
+        })
+        .collect()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Waiting {
     No,
@@ -218,7 +242,7 @@ pub struct Page {
     copies: Copies,
     kept: Option<(ThreadId, u64)>,
     sending: Sending,
-    starting: BTreeMap<ThreadId, Summary>,
+    starts: bool,
     following: Option<Task<()>>,
     setup: Value,
     inset: (f32, bool),
@@ -239,21 +263,9 @@ pub struct Page {
 
 pub enum PageEvent {
     Said(ThreadId, Said),
-    Arrived(ThreadId, MessageId),
     Failed(String),
 }
 impl EventEmitter<PageEvent> for Page {}
-
-fn said_by_a_person(event: &Event) -> Option<MessageId> {
-    match event.kind {
-        EventKind::UserMessage {
-            id,
-            device: Some(_),
-            ..
-        } => Some(id),
-        _ => None,
-    }
-}
 
 impl Page {
     pub fn new(copies: Copies, window: &Window, cx: &mut App) -> Entity<Self> {
@@ -282,7 +294,7 @@ impl Page {
             copies,
             kept: None,
             sending: Sending::default(),
-            starting: BTreeMap::new(),
+            starts: false,
             following: None,
             setup: Value::Null,
             inset: (0., false),
@@ -462,6 +474,7 @@ impl Page {
         &mut self,
         link: &Link,
         thread: ThreadId,
+        starting: Option<Summary>,
         place: Option<Place>,
         cx: &mut Context<Self>,
     ) {
@@ -471,7 +484,8 @@ impl Page {
         let asking = self.asking.take().filter(|it| it.is_in(thread));
         self.close();
         self.asking = asking;
-        if let Some(summary) = self.starting.get(&thread).cloned() {
+        if let Some(summary) = starting {
+            self.starts = true;
             self.copies.open(thread);
             self.serve(link, thread, Some(Copy::starting(summary)));
             self.place = None;
@@ -510,86 +524,51 @@ impl Page {
         self.following = Some(cx.spawn(async move |page, cx| follow(following, page, cx).await));
     }
 
-    pub fn starts(&mut self, thread: ThreadId, summary: &Summary, content: &[Block]) {
-        self.starting.insert(thread, summary.clone());
-        self.sends(thread, summary, None, content);
-    }
-
-    pub fn started(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
-        self.starting.remove(&thread);
-        if self.thread() != Some(thread) {
-            return self.forget_unsent(thread);
+    pub fn started(&mut self, thread: ThreadId, cx: &mut Context<Self>) -> bool {
+        if self.thread() != Some(thread) || !std::mem::take(&mut self.starts) {
+            return false;
         }
         let link = self.lock().link.clone();
         if let Some(link) = link {
             self.follow(&link, thread, Since::Start, cx);
         }
-    }
-
-    pub fn didnt_start(&mut self, thread: ThreadId) {
-        self.starting.remove(&thread);
-        self.wasnt_asked(thread);
-        self.forget_unsent(thread);
-    }
-
-    fn forget_unsent(&mut self, thread: ThreadId) {
-        self.sending.forget_thread(thread);
-        self.drop_unsent();
-    }
-
-    pub fn sends(
-        &mut self,
-        thread: ThreadId,
-        summary: &Summary,
-        id: Option<MessageId>,
-        content: &[Block],
-    ) -> u64 {
-        let now = meh_client::now_ms();
-        let (content, unsent) = lift(content, now);
-        self.lock().unsent.extend(unsent);
-        let is_open = self.shown && self.thread() == Some(thread);
-        let message = self.sending.add(thread, summary, id, content, now).clone();
-        if is_open {
-            self.call("sending", &[&message]);
-        }
-        message.number
+        true
     }
 
     pub fn asks(&mut self, asking: Asking) {
         self.asking = Some(asking);
     }
 
-    pub fn wasnt_asked(&mut self, thread: ThreadId) {
-        if let Some(asking) = self.asking.take_if(|it| it.is_in(thread)) {
-            asking.failed("refused");
+    pub fn set_unsent(&mut self, thread: ThreadId, rows: Vec<Row>, outbox: &Outbox) {
+        if self.sending.thread == Some(thread) && self.sending.rows == rows {
+            return;
         }
-    }
-
-    pub fn sent(&mut self, thread: ThreadId, number: u64) {
-        if self.thread() != Some(thread) {
-            self.sending.forget(number);
-            self.drop_unsent();
+        let isnt_going = |asking: &mut Asking| rows.iter().any(|row| asking.waits_as(row));
+        if let Some(asking) = self.asking.take_if(isnt_going) {
+            asking.failed("not_sent");
         }
-    }
-
-    pub fn wasnt_sent(&mut self, number: u64) {
-        self.sending.forget(number);
-        self.drop_unsent();
-        self.call("unsent", &[&number]);
-    }
-
-    pub fn has_message(&self, thread: ThreadId, id: MessageId) -> bool {
-        let is_it = |event: &Event| said_by_a_person(event) == Some(id);
-        let has_it = |copy: &Copy| copy.events.iter().any(is_it);
-        if self.thread() == Some(thread) {
-            return self.lock().copy.as_ref().is_some_and(has_it);
+        let mut served = self.lock();
+        served
+            .unsent
+            .retain(|id, _| rows.iter().any(|row| row.id == *id));
+        drop(served);
+        let mut before = std::mem::take(&mut self.sending.content);
+        for row in &rows {
+            let lifted = before.remove(&row.id);
+            let lifted = lifted.filter(|(version, _)| *version == row.version);
+            let lifted = lifted.or_else(|| {
+                let content = &outbox.get(row.id)?.content;
+                let (content, blobs) = lift(content, meh_client::now_ms());
+                self.lock().unsent.insert(row.id, blobs);
+                Some((row.version, content))
+            });
+            self.sending
+                .content
+                .extend(lifted.map(|lifted| (row.id, lifted)));
         }
-        self.copies.with(thread, has_it).unwrap_or(false)
-    }
-
-    fn drop_unsent(&self) {
-        if self.sending.is_empty() {
-            self.lock().unsent.clear();
+        (self.sending.thread, self.sending.rows) = (Some(thread), rows);
+        if self.shown && self.thread() == Some(thread) {
+            self.call("sending", &[&self.sending.items(thread)]);
         }
     }
 
@@ -659,6 +638,7 @@ impl Page {
         self.state.clear();
         self.closable = false;
         self.queues = false;
+        self.starts = false;
         let (thread, copy) = {
             let mut served = self.lock();
             served.link = None;
@@ -695,7 +675,7 @@ impl Page {
                 &self.on_page(),
                 &erased::Ready(events),
                 &self.place,
-                &self.sending.to(thread),
+                &self.sending.items(thread),
             ],
         );
         drop(handing_over);
@@ -715,27 +695,13 @@ impl Page {
             self.asking = self.asking.take().and_then(|asking| asking.hears(&news));
             match news {
                 ThreadNews::Turns { page } => {
-                    let copy = Copy::from(*page);
-                    let known = self.read(Copy::seq);
-                    let new = copy.events.iter().filter(|event| event.seq > known);
-                    for event in new {
-                        let arrived = self.thread().zip(said_by_a_person(event));
-                        self.landed(event);
-                        if let Some((thread, id)) = arrived {
-                            cx.emit(PageEvent::Arrived(thread, id));
-                        }
-                    }
-                    self.lock().copy = Some(copy);
+                    self.lock().copy = Some(Copy::from(*page));
                     if self.shown {
                         self.load();
                     }
                 }
                 ThreadNews::Event { event } => {
-                    let arrived = self.thread().zip(said_by_a_person(&event));
                     self.event(event);
-                    if let Some((thread, id)) = arrived {
-                        cx.emit(PageEvent::Arrived(thread, id));
-                    }
                 }
                 ThreadNews::Live { live } => self.call("live", &[&live]),
                 ThreadNews::CaughtUp => {
@@ -785,12 +751,8 @@ impl Page {
         if added.is_err() {
             return;
         }
-        let landed = self.landed(&event);
         if self.shown {
-            self.call("append", &[&event, &self.on_page(), &landed]);
-        }
-        if landed.is_some() {
-            self.drop_unsent();
+            self.call("append", &[&event, &self.on_page()]);
         }
     }
 
@@ -842,14 +804,6 @@ impl Page {
         }
         cx.notify();
         !older.is_empty()
-    }
-
-    fn landed(&mut self, event: &Event) -> Option<u64> {
-        let (thread, own) = {
-            let served = self.lock();
-            (served.thread?, served.link.as_ref()?.paired().device)
-        };
-        self.sending.landed(thread, own, event)
     }
 
     fn post(&mut self, posted: Posted, cx: &mut Context<Self>) {
@@ -1040,7 +994,7 @@ mod erased {
     }
 }
 
-fn lift(content: &[Block], now_ms: u64) -> (Vec<Block>, Unsent) {
+fn lift(content: &[Block], now_ms: u64) -> (Vec<Block>, Lifted) {
     let mut lifted = BTreeMap::new();
     let mut content = content.to_vec();
     for block in &mut content {
@@ -1176,10 +1130,11 @@ fn serve_page(served: Arc<Mutex<Served>>) -> Serve {
         let blob = path
             .strip_prefix("/blob/")
             .and_then(|id| id.parse::<BlobId>().ok());
-        let unsent = served
-            .lock()
-            .ok()
-            .and_then(|served| served.unsent.get(&blob?).cloned());
+        let unsent = served.lock().ok().and_then(|served| {
+            let blob = blob?;
+            let mut unsent = served.unsent.values();
+            unsent.find_map(|its| its.get(&blob)).cloned()
+        });
         if let Some((mime, bytes)) = unsent {
             return responder.respond(blob_answer(&mime, bytes));
         }

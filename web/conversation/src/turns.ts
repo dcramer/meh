@@ -1,6 +1,9 @@
+import type { Sending } from "./bridge.ts";
 import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Subthread, type Turn, hasEnded, isNews, isPicture, isRunning, needsFix, standsAlone } from "./items.ts";
 import type { BackgroundTask, Block, Event, FileChange, Id, Live, PrCard, PullRequest, Sender, Step, SubthreadNow, Wait, WakeUp } from "./proto.ts";
 import { introduction } from "./words.ts";
+
+export type Unsent = Pick<Sending, "goes_back" | "busy" | "waits" | "not_sent">;
 
 export interface Queued {
   id: Id;
@@ -8,7 +11,7 @@ export interface Queued {
   sender?: Sender;
   content: Block[];
   seq: number;
-  isSending?: boolean;
+  unsent?: Unsent;
   answers?: Pick<Answers, "question" | "device">;
 }
 
@@ -50,6 +53,8 @@ export class Turns {
   readonly queue: Queued[] = [];
   readonly waits: Wait[] = [];
   wakeUps: readonly WakeUp[] = [];
+  readonly #heard = new Set<Id>();
+  #isTold = false;
   background: Task[] = [];
   asideRev = 0;
   news = 0;
@@ -79,6 +84,10 @@ export class Turns {
 
   get question(): Of<"question"> | null {
     return [...this.#questions.values()].at(-1) ?? null;
+  }
+
+  isStillSending({ id, starts }: Sending): boolean {
+    return starts ? !this.#isTold : !this.#heard.has(id);
   }
 
   get hasRunningSubthread(): boolean {
@@ -113,6 +122,8 @@ export class Turns {
         break;
       case "user_message": {
         const { id, device, from: sender } = event;
+        this.#heard.add(id);
+        this.#isTold ||= device !== null;
         const message: Queued = { id, from: device === null ? "thread" : "you", ...(sender && { sender }), content: withoutIntroduction(event.content, sender), seq };
         if (event.queued) {
           this.queue.push(message);

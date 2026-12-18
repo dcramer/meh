@@ -1,3 +1,4 @@
+use meh_client::outbox::Row;
 use meh_link::api::ThreadNews;
 use meh_proto::{
     event::{EventKind, Live, SETUP_STEP, TurnEnd},
@@ -56,6 +57,11 @@ impl Asking {
 
     pub fn is_in(&self, thread: ThreadId) -> bool {
         self.thread == thread
+    }
+
+    pub fn waits_as(&self, row: &Row) -> bool {
+        let is_its = self.message.map_or(row.starts, |own| own == row.id);
+        is_its && !row.busy
     }
 
     pub fn within<T>(&self, work: impl FnOnce() -> T) -> T {
@@ -274,6 +280,29 @@ mod tests {
         assert_eq!(sent["meh.queued"], true);
         assert_eq!(started["event.name"], "start thread");
         assert_eq!(started["error.type"], "refused");
+    }
+
+    #[test]
+    fn it_is_over_when_its_own_message_isnt_going_any_more() {
+        let (own, thread) = (MessageId::made_at(2), ThreadId::made_at(1));
+        let row = |id, busy, starts| Row {
+            id,
+            at_ms: 1,
+            queued: false,
+            starts,
+            goes_back: starts,
+            busy,
+            waits: None,
+            not_sent: None,
+            version: 0,
+        };
+        let asking = Asking::message(thread, own);
+        assert!(asking.waits_as(&row(own, false, false)));
+        assert!(!asking.waits_as(&row(own, true, false)));
+        assert!(!asking.waits_as(&row(MessageId::made_at(3), false, false)));
+        let starting = Asking::thread(thread);
+        assert!(starting.waits_as(&row(own, false, true)));
+        assert!(!starting.waits_as(&row(own, false, false)));
     }
 
     #[test]

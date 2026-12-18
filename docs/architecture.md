@@ -21,7 +21,7 @@ Each is made for one job, and leaves out what that job doesn't need.
 | | For | Only it has |
 | --- | --- | --- |
 | **Desktop app** | Everything, setup included | Adding devices, installing `mehd`, the panel, speech |
-| **iPhone app** | Reading, answering and starting threads | The camera for pairing, an outbox for bad internet |
+| **iPhone app** | Reading, answering and starting threads | The camera for pairing |
 | **`meh`** | Scripts and terminals | Names to type, JSON, exit codes |
 | **Conversation page** | Showing one thread, inside the two apps | How events become turns on the screen |
 
@@ -86,6 +86,8 @@ These look like the gateway's job, and aren't:
 - **Updating itself,** and bringing the `mehd` that came with it.
 - **Running extensions.** They add to the app, so they run in it. [extensions.md](extensions.md#where-it-runs) says why.
 - **Speech to text,** so what you say stays on the device.
+- **Keeping a message that couldn't be sent.** The gateway never got it, so only the app can send it once it's back, or
+  say why it didn't. The desktop app's outbox is in `meh-client/src/outbox.rs`, and the iPhone app has its own.
 
 ## Where it isn't so yet
 

@@ -17,8 +17,8 @@ use gpui_kit::{
 use meh_client::{
     compose::{self, Start},
     limits,
+    outbox::is_starting,
     pleasantries::{Moment, say},
-    sending::{self, Unconfirmed, is_starting},
     sidebar,
     words::{self, Room},
 };
@@ -31,7 +31,7 @@ use meh_proto::{
     content::{Block, Data},
     event::ModelChoice,
     extension::Notes,
-    id::{DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
+    id::{DeviceId, ProfileId, ProjectId, QuestionId, ThreadId},
     profile::Model,
 };
 use std::{
@@ -60,7 +60,6 @@ pub struct Composer {
     pub start: Start,
     pub choice: Option<ModelChoice>,
     asked: BTreeSet<(DeviceId, ProfileId)>,
-    unconfirmed: Unconfirmed,
     put_away: BTreeMap<String, Vec<Attached>>,
 }
 
@@ -91,7 +90,6 @@ impl Composer {
             start: Start::default(),
             choice: None,
             asked: BTreeSet::new(),
-            unconfirmed: Unconfirmed::default(),
             put_away: BTreeMap::new(),
         }
     }
@@ -129,10 +127,6 @@ impl Shell {
             return;
         };
         let text = self.composer.field.read(cx).value().to_string();
-        match self.at {
-            At::Thread(thread) => self.composer.unconfirmed.thread_changed(thread, &text),
-            _ => self.composer.unconfirmed.start_changed(&text),
-        }
         if let Some(peek) = self.peek.as_ref().filter(|_| !text.is_empty()) {
             peek.update(cx, |peek, cx| peek.read_along(cx));
             self.tips.update(cx, |tips, cx| tips.stay(cx));
@@ -388,21 +382,22 @@ impl Shell {
         let Some(listed) = hub.index.threads.get(&thread) else {
             return;
         };
-        if let Some(words) = hub.cut_off() {
+        let is_answer = listed.summary.question.is_some() && self.composer.attached.is_empty();
+        if let Some(words) = hub.cut_off().filter(|_| is_answer) {
             return self.cant(words, cx);
         }
-        if !sidebar::is_online(&hub.index, listed) {
+        if is_answer && !sidebar::is_online(&hub.index, listed) {
             let name = hub.device_name(listed.worker);
             let words =
-                format!("{name} is offline. Your message is still here, so try again later.");
+                format!("{name} is offline. Your answer is still here, so try again later.");
             return self.cant(words, cx);
         }
         if is_starting(listed) {
-            let words = "Still setting up this thread's worktree. Give it a second.";
+            let words = "This thread hasn't started yet. Give it a second.";
             return self.cant(words, cx);
         }
         let project = listed.project;
-        if listed.summary.question.is_some() && self.composer.attached.is_empty() {
+        if is_answer {
             if let Some(page) = &self.page {
                 page.read(cx).reply(&text);
             }
@@ -433,75 +428,35 @@ impl Shell {
         if self.link(cx).is_none() {
             return;
         }
-        let (content, attached) = self.content(&text);
-        self.say_to(thread, content, window, cx, move |shell, window, cx| {
-            shell.put_back(At::Thread(thread), text, attached, window, cx);
-        });
+        let content = self.content(&text);
+        self.say_to(thread, content, cx);
         self.remember_project(project, cx);
         self.clear_composer(window, cx);
+        self.keep_now(cx);
     }
 
-    pub fn carry_on(&mut self, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn carry_on(&self, thread: ThreadId, cx: &mut Context<Self>) {
         let content = vec![Block::text("Carry on where you left off.")];
-        self.say_to(thread, content, window, cx, |_, _, _| {});
+        self.say_to(thread, content, cx);
     }
 
-    pub fn say_to(
-        &mut self,
-        thread: ThreadId,
-        content: Vec<Block>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        wasnt_sent: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-    ) {
-        let threads = &self.hub.read(cx).index.threads;
-        let (Some(link), Some(summary)) = (
-            self.link(cx),
-            threads.get(&thread).map(|listed| listed.summary.clone()),
-        ) else {
-            return;
-        };
-        let now = meh_client::now_ms();
-        let id = self.composer.unconfirmed.message(thread, &content, now);
-        let number = self.page.as_ref().map(|page| {
-            page.update(cx, |page, _| {
-                page.latest();
-                page.sends(thread, &summary, Some(id), &content)
-            })
-        });
-        let asking = Asking::message(thread, id);
-        let command = ThreadCommand::Send {
-            id: Some(id),
-            content: content.clone(),
-            from: None,
-        };
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the page shows the message while it is sent"
-        )]
-        let sent = asking.within(|| link.tell_thread(thread, command));
+    pub fn say_to(&self, thread: ThreadId, content: Vec<Block>, cx: &mut Context<Self>) {
+        let asking = self.hub.update(cx, |hub, cx| hub.say(thread, content, cx));
+        self.follow_asking(asking, cx);
+        self.tell_unsent(cx);
         if let Some(page) = &self.page {
+            page.read(cx).latest();
+        }
+    }
+
+    fn follow_asking(&self, asking: Option<Asking>, cx: &mut Context<Self>) {
+        if let (Some(page), Some(asking)) = (&self.page, asking) {
             page.update(cx, |page, _| page.asks(asking));
         }
-        self.ask_either(sent, window, cx, move |shell, answer, window, cx| {
-            if let (Some(page), Some(number)) = (&shell.page, number) {
-                page.update(cx, |page, _| match &answer {
-                    Ok(_) => page.sent(thread, number),
-                    Err(_) => {
-                        page.wasnt_asked(thread);
-                        page.wasnt_sent(number);
-                    }
-                });
-            }
-            let page = shell.page.as_ref();
-            let arrived = page.is_some_and(|page| page.read(cx).has_message(thread, id));
-            if let (Err(error), false) = (answer, arrived) {
-                shell.failed("Couldn't send that", &error, cx);
-                wasnt_sent(shell, window, cx);
-                let unconfirmed = &mut shell.composer.unconfirmed;
-                unconfirmed.message_failed(thread, id, content);
-            }
-        });
+    }
+
+    pub fn keep_now(&self, cx: &mut Context<Self>) {
+        self.hub.update(cx, |hub, cx| hub.save(cx));
     }
 
     fn number_typed(&self, cx: &App) -> Option<usize> {
@@ -536,9 +491,6 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(words) = self.hub.read(cx).cut_off() {
-            return self.cant(words, cx);
-        }
         let Some(profile) = self.composer.start.profile else {
             if self.is_getting_agents_ready(cx) {
                 let words = "Still getting your agents ready. Give it a second.";
@@ -557,37 +509,25 @@ impl Shell {
             Err(why) => return self.cant(sentence(&why), cx),
         };
         let last = on.clone();
-        let (content, attached) = self.content(&text);
-        let start = self.composer.unconfirmed.start(StartThread {
+        let start = StartThread {
             id: ThreadId::made_at(meh_client::now_ms()),
             on,
             project,
             profile,
             choice,
-            content,
+            content: self.content(&text),
             parent: None,
             sender: None,
             title: None,
             notes: Notes::new(),
-        });
-        let before = (self.composer.start.clone(), self.composer.choice.clone());
+        };
         self.hub.update(cx, |hub, cx| {
             hub.remember(cx, |prefs| {
                 prefs.last_place.insert(project, last);
             });
         });
         self.clear_composer(window, cx);
-        self.launch(
-            start,
-            worker,
-            window,
-            cx,
-            move |shell, start, window, cx| {
-                shell.didnt_start(start.id, project, before, window, cx);
-                shell.put_back(At::New(Some(project)), text, attached, window, cx);
-                shell.composer.unconfirmed.start_failed(start);
-            },
-        );
+        self.launch(start, worker, window, cx);
     }
 
     pub fn start_like(
@@ -599,9 +539,6 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(words) = self.hub.read(cx).cut_off() {
-            return self.cant(words, cx);
-        }
         let index = &self.hub.read(cx).index;
         let Some(listed) = index.threads.get(&thread) else {
             return;
@@ -624,20 +561,7 @@ impl Shell {
             title: Some(title),
             notes,
         };
-        self.launch(
-            start,
-            worker,
-            window,
-            cx,
-            move |shell, start, window, cx| {
-                if let Some(page) = &shell.page {
-                    page.update(cx, |page, _| page.didnt_start(start.id));
-                }
-                if shell.at == At::Thread(start.id) {
-                    shell.go_back_to(At::Thread(thread), window, cx);
-                }
-            },
-        );
+        self.launch(start, worker, window, cx);
     }
 
     fn launch(
@@ -646,114 +570,21 @@ impl Shell {
         worker: DeviceId,
         window: &mut Window,
         cx: &mut Context<Self>,
-        didnt: impl FnOnce(&mut Self, StartThread, &mut Window, &mut Context<Self>) + 'static,
     ) {
-        let Some(link) = self.link(cx) else {
+        if self.link(cx).is_none() {
             return;
-        };
+        }
         let id = start.id;
-        let listed = sending::listed(&start, worker, meh_client::now_ms());
-        if let Some(listed) = listed {
-            if let Some(page) = &self.page {
-                page.update(cx, |page, _| {
-                    page.starts(id, &listed.summary, &start.content)
-                });
-            }
-            self.hub
-                .update(cx, |hub, _| hub.thread_starts(&start, listed));
-            self.go(At::Thread(id), window, cx);
-        }
-        let asking = Asking::thread(id);
-        let asked = asking.within(|| link.start_thread(start.clone()));
-        if let Some(page) = &self.page {
-            page.update(cx, |page, _| page.asks(asking));
-        }
-        self.ask_either(asked, window, cx, move |shell, answer, window, cx| {
-            let failed = answer.is_err() && shell.hub.update(cx, |hub, _| hub.thread_failed(id));
-            if let (Err(error), true) = (answer, failed) {
-                shell.failed("Couldn't start that", &error, cx);
-                return didnt(shell, start, window, cx);
-            }
-            if let Some(page) = &shell.page {
-                page.update(cx, |page, cx| page.started(id, cx));
-            }
-            shell.side_started(id, window, cx);
-        });
+        let asking = self
+            .hub
+            .update(cx, |hub, cx| hub.start_thread(start, worker, cx));
+        self.go(At::Thread(id), window, cx);
+        self.follow_asking(asking, cx);
+        self.keep_now(cx);
     }
 
-    fn didnt_start(
-        &mut self,
-        thread: ThreadId,
-        project: ProjectId,
-        (start, choice): (Start, Option<ModelChoice>),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(page) = &self.page {
-            page.update(cx, |page, _| page.didnt_start(thread));
-        }
-        if self.at == At::Thread(thread) {
-            self.go_back_to(At::New(Some(project)), window, cx);
-            (self.composer.start, self.composer.choice) = (start, choice);
-        }
-    }
-
-    fn content(&mut self, text: &str) -> (Vec<Block>, Vec<Attached>) {
-        let attached = std::mem::take(&mut self.composer.attached);
-        (blocks(&attached, text), attached)
-    }
-
-    pub fn message_arrived(
-        &mut self,
-        thread: ThreadId,
-        id: MessageId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(content) = self.composer.unconfirmed.arrived(thread, id) {
-            self.take_back(At::Thread(thread), &content, window, cx);
-        }
-    }
-
-    pub fn start_arrived(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let index = &self.hub.read(cx).index;
-        if let Some(start) = self.composer.unconfirmed.started(index) {
-            let at = At::New(Some(start.project));
-            self.take_back(at, &start.content, window, cx);
-            self.done_unseen("Never mind, that thread did start", cx);
-        }
-    }
-
-    fn take_back(
-        &mut self,
-        at: At,
-        content: &[Block],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(key) = draft_key(at) else { return };
-        if draft_key(self.at).as_ref() == Some(&key) {
-            let text = self.composer.field.read(cx).value().trim().to_owned();
-            if blocks(&self.composer.attached, &text) == content {
-                self.composer.attached.clear();
-                self.clear_composer(window, cx);
-            }
-            return;
-        }
-        let draft = self.hub.read(cx).prefs.drafts.get(&key).cloned();
-        let files = self
-            .composer
-            .put_away
-            .get(&key)
-            .map_or(&[][..], Vec::as_slice);
-        if blocks(files, draft.unwrap_or_default().trim()) == content {
-            self.composer.put_away.remove(&key);
-            self.hub.update(cx, |hub, cx| {
-                hub.remember(cx, |prefs| {
-                    prefs.drafts.remove(&key);
-                });
-            });
-        }
+    fn content(&mut self, text: &str) -> Vec<Block> {
+        blocks(&std::mem::take(&mut self.composer.attached), text)
     }
 
     fn clear_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -764,7 +595,7 @@ impl Shell {
         self.composer_changed(cx);
     }
 
-    fn put_back(
+    pub fn put_back(
         &mut self,
         at: At,
         text: String,
@@ -1281,6 +1112,33 @@ impl Shell {
                 .children(cards)
                 .into_any_element(),
         )
+    }
+}
+
+pub fn attach(block: Block) -> Attached {
+    let name = match &block {
+        Block::Image {
+            name: Some(name), ..
+        } => name.clone(),
+        Block::Resource { uri, .. } => {
+            let name = uri.rsplit('/').next().unwrap_or_default();
+            name.to_owned()
+        }
+        _ => "attachment".to_owned(),
+    };
+    let picture = match &block {
+        Block::Image {
+            mime,
+            data: Data::Base64(text),
+            ..
+        } => ImageFormat::from_mime_type(mime).zip(crate::decode(text)),
+        _ => None,
+    };
+    let picture = picture.map(|(format, bytes)| Image::from_bytes(format, bytes));
+    Attached {
+        name,
+        block,
+        picture: picture.map(std::sync::Arc::new),
     }
 }
 

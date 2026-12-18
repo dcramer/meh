@@ -32,6 +32,11 @@ const happens = ({ events, summary }: Scene, what: string) => {
   const seq = events.length + 1;
   return `meh.append(${JSON.stringify({ seq, at_ms: Date.now(), ...HAPPENS[what] })}, ${JSON.stringify({ ...summary, seq })})`;
 };
+const unsent = [
+  { id: "u1", content: [{ type: "text", text: "Now run the whole suite a hundred times." }], waits: "Waiting for atlas", not_sent: null },
+  { id: "u2", content: [{ type: "image", mime: "image/svg+xml", data: { blob: "blob-screen-1", bytes: 1 } }, { type: "text", text: "And make it look like this." }], waits: null, not_sent: "There's a newer message." },
+].map((message) => ({ ...message, at_ms: Date.now(), queued: false, starts: false, goes_back: false, busy: false }));
+const send = `meh.sending(${JSON.stringify(unsent)})`;
 
 const SHOTS: { name: string; scene: string; height: number; do?: string; inset?: number; joined?: boolean }[] = [
   { name: "running", scene: "running", height: 760, do: `meh.live({ live: "thinking" })` },
@@ -78,6 +83,8 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "plan-long", scene: "queue", height: 760, inset: 96, joined: true, do: "PLANNED" },
   { name: "plan-paused", scene: "queue", height: 900, inset: 96, joined: true, do: "PAUSED" },
   { name: "plan-background", scene: "queue", height: 900, inset: 96, joined: true, do: "BACKGROUND" },
+  { name: "unsent", scene: "finished", height: 700, inset: 96, joined: true, do: send },
+  { name: "unsent-queue", scene: "queue", height: 900, inset: 96, joined: true, do: send },
   { name: "waiting", scene: "waiting", height: 760 },
   { name: "held", scene: "held", height: 560 },
   { name: "held-updating", scene: "held", height: 560, do: `meh.held(THREAD, { device: "linux-02", left: 0, of: 5, until_ms: 0, can_start_anyway: true })` },

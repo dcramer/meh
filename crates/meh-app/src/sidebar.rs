@@ -153,6 +153,7 @@ impl Shell {
             At::Thread(thread) => Some(thread),
             _ => None,
         };
+        self.showing.unsent = hub.outbox().not_sent();
         let sections = sidebar::sections(&hub.index, &self.showing);
         let has_pinned = sections
             .first()

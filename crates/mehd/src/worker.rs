@@ -63,6 +63,8 @@ pub enum WorkerError {
     Empty,
     #[error("this thread has stopped")]
     Gone,
+    #[error("this thread was deleted")]
+    Deleted,
     #[error("ask one question at a time: the last one hasn't been answered yet")]
     AlreadyAsking,
     #[error("the agent has already taken that message")]
@@ -541,6 +543,10 @@ impl Worker {
                     .await?;
             }
             return Ok(thread);
+        }
+        let store = &self.shared.store;
+        if store.with(|store| store.was_deleted(thread))? {
+            return Err(WorkerError::Deleted);
         }
         let title = new.title.filter(|title| !title.trim().is_empty());
         let titled = title.is_some();

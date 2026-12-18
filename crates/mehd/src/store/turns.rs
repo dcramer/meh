@@ -261,7 +261,7 @@ mod tests {
         let page = store.turn_page(thread, None, 5).unwrap();
         assert_eq!(ranges(&page), [(1, 5), (6, 9)]);
         has_all_events(&page);
-        store.delete(thread).unwrap();
+        store.delete(thread, 1).unwrap();
         assert_eq!(last_finished(&store.db, thread).unwrap(), 0);
     }
 }

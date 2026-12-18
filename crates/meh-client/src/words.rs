@@ -274,6 +274,14 @@ pub fn start_of_day(ms: u64) -> u64 {
 
 pub const DAY_MS: u64 = DAY;
 
+pub fn sentence(why: &str) -> String {
+    let mut letters = why.trim_end_matches('.').chars();
+    let end = if why.ends_with(['?', '!']) { "" } else { "." };
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().collect::<String>() + letters.as_str() + end
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -259,6 +259,11 @@ impl Shell {
                             shell.done_unseen(format!("{name} is your gateway now"), cx);
                         }
                     }
+                    HubEvent::Unsent(thread, why) => {
+                        if shell.is_the_last_used(window, cx) {
+                            shell.say_it_wasnt_sent(*thread, why, cx);
+                        }
+                    }
                     HubEvent::Open(thread) => {
                         window.activate_window();
                         shell.go(At::Thread(*thread), window, cx);
@@ -309,9 +314,6 @@ impl Shell {
             |shell, page, event, window, cx| match event {
                 PageEvent::Said(thread, said) => {
                     shell.page_said(page, *thread, said, window, cx);
-                }
-                PageEvent::Arrived(thread, id) => {
-                    shell.message_arrived(*thread, *id, window, cx);
                 }
                 PageEvent::Failed(why) => {
                     (shell.page, shell.page_failed) = (None, Some(why.clone()));
@@ -525,7 +527,7 @@ impl Shell {
 
     fn hub_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.follow_launch(cx);
-        self.start_arrived(window, cx);
+        self.see_if_it_started(window, cx);
         let hub = self.hub.read(cx);
         if hub.status == Status::Online {
             self.shows_trouble = false;
@@ -652,6 +654,7 @@ impl Shell {
                 page.set_held(held);
             });
         }
+        self.tell_unsent(cx);
     }
 
     fn threads_pr(&self, cx: &App) -> Option<ThreadsPr> {
@@ -764,9 +767,10 @@ impl Shell {
         let At::Thread(thread) = self.at else { return };
         let place = self.hub.read(cx).prefs.places.get(&thread).cloned();
         if let (Some(page), Some(link)) = (&self.page, self.link(cx)) {
+            let starting = self.starting(thread, cx);
             page.update(cx, |page, cx| {
                 page.close();
-                page.open(&link, thread, place, cx);
+                page.open(&link, thread, starting, place, cx);
             });
         }
         self.side_lost();
@@ -801,7 +805,9 @@ impl Shell {
             At::Thread(thread) => self.hub.read(cx).prefs.places.get(&thread).cloned(),
             _ => None,
         };
+        self.tell_unsent(cx);
         if let (Some(page), Some(link)) = (&self.page, self.link(cx)) {
+            let starting = at.thread().and_then(|thread| self.starting(thread, cx));
             let pr = self.threads_pr(cx);
             let subthreads = self.subthreads(cx);
             let held = self.held_thread(cx);
@@ -810,7 +816,7 @@ impl Shell {
                     page.set_pr(pr);
                     page.set_subthreads(subthreads);
                     page.set_held(held);
-                    page.open(&link, thread, place, cx);
+                    page.open(&link, thread, starting, place, cx);
                 }
                 _ => page.close(),
             });
@@ -888,6 +894,7 @@ impl Shell {
         if self.setup.is_some() {
             return;
         }
+        self.showing.unsent = self.hub.read(cx).outbox().not_sent();
         let sections = sidebar::sections(&self.hub.read(cx).index, &self.showing);
         let threads: Vec<_> = sections
             .into_iter()
@@ -929,7 +936,11 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.change_unsent(thread, said, window, cx) {
+            return;
+        }
         match said {
+            Said::SendNow { .. } | Said::TakeBack { .. } => {}
             Said::Answer { question, text } => {
                 self.tell(
                     thread,
@@ -945,7 +956,7 @@ impl Shell {
             Said::OpenLink { url } => self.open_link(url, window, cx),
             Said::StartAnyway => self.tell(thread, ThreadCommand::StartAnyway, cx),
             Said::DontResume => self.tell(thread, ThreadCommand::DontResume, cx),
-            Said::Resume => self.carry_on(thread, window, cx),
+            Said::Resume => self.carry_on(thread, cx),
             Said::SignIn => {
                 let threads = &self.hub.read(cx).index.threads;
                 if let Some(profile) = threads.get(&thread).map(|it| it.summary.profile) {
@@ -1002,7 +1013,7 @@ impl Shell {
                 "exception.stacktrace" = stack,
                 "the conversation page broke"
             ),
-            Said::AskToFix { seq } => self.ask_to_fix(thread, *seq, window, cx),
+            Said::AskToFix { seq } => self.ask_to_fix(thread, *seq, cx),
             Said::Copy { text } => {
                 #[expect(clippy::disallowed_methods, reason = "the page shows it was copied")]
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
@@ -1130,13 +1141,7 @@ impl Shell {
         }
     }
 
-    fn ask_to_fix(
-        &mut self,
-        thread: ThreadId,
-        seq: u64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn ask_to_fix(&mut self, thread: ThreadId, seq: u64, cx: &mut Context<Self>) {
         let event = self
             .page
             .as_ref()
@@ -1148,7 +1153,7 @@ impl Shell {
             "{note}\n\nPlease look at pull request #{} and fix this. Fix only what this pull request caused, and never skip a check.",
             pr.number
         );
-        self.say_to(thread, vec![Block::text(text)], window, cx, |_, _, _| {});
+        self.say_to(thread, vec![Block::text(text)], cx);
     }
 
     fn with_block(
@@ -1578,6 +1583,12 @@ impl Shell {
                 sentence(why)
             ),
         };
+        let gateway = hub.link.as_ref().map(|link| link.paired().gateway);
+        let waiting = match gateway.map_or(0, |id| hub.outbox().waiting(id)) {
+            0 => None,
+            1 => Some("A message is waiting to be sent.".to_owned()),
+            many => Some(format!("{many} messages are waiting to be sent.")),
+        };
         let start =
             hub.hosted_here.then(|| {
                 ui::button("start-gateway", "Start it", Weight::Main, cx).on_click(cx.listener(
@@ -1587,8 +1598,13 @@ impl Shell {
         let title = heading(format!("Can't reach {}", hub.gateway_name()));
         let words = ui::quiet(words, cx).pt(px(6.)).line_height(relative(1.5));
         let another = self.another_gateway_button(cx);
+        let waiting = waiting.map(|words| ui::quiet(words, cx).pt(px(6.)));
         vec![
-            div().child(title).child(words).into_any_element(),
+            div()
+                .child(title)
+                .child(words)
+                .children(waiting)
+                .into_any_element(),
             div()
                 .flex()
                 .flex_wrap()

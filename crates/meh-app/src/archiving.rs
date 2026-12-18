@@ -3,7 +3,7 @@ use crate::{
     shell::Shell,
 };
 use gpui_kit::{Context, Window};
-use meh_client::{folders, sidebar};
+use meh_client::{folders, outbox::is_starting, sidebar};
 use meh_link::api::{ThreadCommand, UnsavedFolder};
 use meh_proto::id::ThreadId;
 use std::{cell::Cell, collections::BTreeMap, rc::Rc};
@@ -58,7 +58,8 @@ impl Shell {
         self.archiving.begin(thread);
         let index = &self.hub.read(cx).index;
         let listed = index.threads.get(&thread);
-        let is_online = listed.is_some_and(|listed| sidebar::is_online(index, listed));
+        let started = listed.filter(|listed| !is_starting(listed));
+        let is_online = started.is_some_and(|listed| sidebar::is_online(index, listed));
         let Some(link) = self.link(cx).filter(|_| is_online) else {
             return self.archiving.found(thread, vec![]);
         };

@@ -5717,11 +5717,13 @@ name = "meh-client"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.23.1",
  "flate2",
  "futures-core",
  "meh-link",
  "meh-proto",
  "meh-telemetry",
+ "mehd",
  "rand 0.10.5",
  "serde",
  "serde_json",

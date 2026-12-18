@@ -43,7 +43,6 @@ impl Large {
                     let web = Rc::downgrade(page.read(cx).web());
                     shell.web_failed(&web, why, cx);
                 }
-                PageEvent::Arrived(..) => {}
             },
         );
         let changed = cx.observe(&page, |_, _, cx| cx.notify());

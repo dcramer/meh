@@ -84,15 +84,20 @@ of the app starts it afresh.
 
 ### Without your gateway
 
-The app opens with what it has. You can read your threads, but not send, answer or change anything. A turn you haven't
-opened before, or a picture you haven't seen, shows once the gateway is back.
+The app opens with what it has. You can read your threads, but not answer or change anything.
+[What you send waits](/docs/conversation/#while-it-works). A turn you haven't opened before, or a picture you haven't seen,
+shows once the gateway is back.
 
 ### If you lose the laptop
 
 You lose no work, because threads live on your [workers](/docs/worker/). But
-[remove it](/docs/pairing/#removing-a-device) right away: its key can do all you can. The app then erases its copies
-the next time it reaches the gateway. Someone who keeps it offline can still read them, so turn on your disk's
-encryption. They're in `~/.meh/app/cache`, which only your user can open.
+[remove it](/docs/pairing/#removing-a-device) right away: its key can do all you can. The app then erases its copies,
+and messages it hasn't sent, the next time it reaches the gateway. Someone who keeps it offline can still read them, so
+turn on your disk's encryption. The copies are in `~/.meh/app/cache`, which only your user can open.
+
+Drafts, and messages that are waiting to be sent, stay in files in `~/.meh/app` that only your user can open. A message
+and its attachments are deleted there once they're sent. If you change gateways, ones for the old gateway are deleted after a
+week.
 
 ## Keys
 
