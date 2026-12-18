@@ -51,17 +51,16 @@ impl Said {
 
 struct Place {
     folder: PathBuf,
-    port: u16,
+    port: crate::Port,
     running: Option<Child>,
 }
 
 impl Place {
     fn new() -> Self {
         let folder = std::env::temp_dir().join(format!("meh-cli-{:x}", rand::random::<u32>()));
-        let (_, port) = crate::free_port();
         let place = Self {
             folder,
-            port,
+            port: crate::Port::reserve(),
             running: None,
         };
         let program = |path: &str, text: &str| {
@@ -93,7 +92,7 @@ impl Place {
         let settings = json!({
             "device": "01K0000000000000000000000A",
             "name": "atlas",
-            "role": {"role": "gateway", "listen": ["127.0.0.1"], "port": place.port},
+            "role": {"role": "gateway", "listen": ["127.0.0.1"], "port": place.port.number},
         });
         std::fs::write(home.join("meh.json"), settings.to_string()).unwrap();
         place.start();
@@ -351,13 +350,13 @@ async fn a_throwaway_mehd_has_a_pretend_name_and_only_this_computer_reaches_it()
         let mut settings: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         assert_eq!(settings["name"], name);
 
-        settings["role"] = json!({"role": "gateway", "listen": [], "port": place.port});
+        settings["role"] = json!({"role": "gateway", "listen": [], "port": place.port.number});
         std::fs::write(&file, settings.to_string()).unwrap();
         place.start_with(&more);
         let said = place
             .until("meh status", |said| said.out.contains("Listening"))
             .await;
-        let only = format!("Listening on 127.0.0.1:{}.", place.port);
+        let only = format!("Listening on 127.0.0.1:{}.", place.port.number);
         assert!(said.out.lines().any(|line| line == only), "{}", said.out);
     }
 }

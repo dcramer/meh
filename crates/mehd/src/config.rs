@@ -285,11 +285,14 @@ impl Config {
 }
 
 fn free_port(listen: &[IpAddr]) -> u16 {
-    let is_free = |port: &u16| {
+    first_free(PORTS, listen).unwrap_or(DEFAULT_PORT)
+}
+
+fn first_free(ports: impl IntoIterator<Item = u16>, listen: &[IpAddr]) -> Option<u16> {
+    ports.into_iter().find(|port| {
         let addresses = addresses(listen, *port);
         addresses.iter().all(|at| TcpListener::bind(at).is_ok())
-    };
-    PORTS.into_iter().find(is_free).unwrap_or(DEFAULT_PORT)
+    })
 }
 
 #[cfg(test)]
@@ -307,11 +310,11 @@ mod tests {
 
     #[test]
     fn a_second_gateway_on_one_network_gets_another_port() {
-        let own = [Ipv4Addr::LOCALHOST.into()];
-        let first = free_port(&own);
-        let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, first));
-        assert_ne!(free_port(&own), first);
-        drop(taken);
+        let first = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let taken = first.local_addr().unwrap().port();
+        let ports = std::iter::once(taken).chain(PORTS);
+        let second = first_free(ports, &[Ipv4Addr::LOCALHOST.into()]);
+        assert!(second.is_some_and(|port| port != taken), "{second:?}");
     }
 
     #[test]

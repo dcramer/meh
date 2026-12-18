@@ -8,13 +8,44 @@ mod moving;
 mod network;
 mod real;
 
-use std::path::Path;
+use rustix::io::{FdFlags, fcntl_setfd};
+use std::{
+    net::{Ipv4Addr, TcpListener, UdpSocket},
+    path::Path,
+};
 
-fn free_port() -> (std::net::TcpListener, u16) {
-    const NEVER_GIVEN_OUT_BY_THE_SYSTEM: std::ops::Range<u16> = 20_000..30_000;
-    std::iter::repeat_with(|| rand::random_range(NEVER_GIVEN_OUT_BY_THE_SYSTEM))
-        .find_map(|port| Some((std::net::TcpListener::bind(("127.0.0.1", port)).ok()?, port)))
-        .unwrap()
+struct Port {
+    number: u16,
+    _held_from_other_tests: UdpSocket,
+}
+
+impl Port {
+    fn reserve() -> Self {
+        const NEVER_GIVEN_OUT_BY_THE_SYSTEM_OR_MEHD: std::ops::Range<u16> = 10_000..20_000;
+        std::iter::repeat_with(|| rand::random_range(NEVER_GIVEN_OUT_BY_THE_SYSTEM_OR_MEHD))
+            .find_map(Self::hold)
+            .unwrap()
+    }
+
+    fn hold(number: u16) -> Option<Self> {
+        let address = (Ipv4Addr::LOCALHOST, number);
+        let held = UdpSocket::bind(address).ok()?;
+        let _is_free_for_mehd = TcpListener::bind(address).ok()?;
+        let mehd_holds_it_too = FdFlags::empty();
+        fcntl_setfd(&held, mehd_holds_it_too).unwrap();
+        Some(Self {
+            number,
+            _held_from_other_tests: held,
+        })
+    }
+}
+
+#[test]
+fn a_port_is_one_tests_alone_and_mehd_can_listen_on_it() {
+    let port = Port::reserve();
+    assert!(Port::hold(port.number).is_none());
+    let mehd = TcpListener::bind((Ipv4Addr::LOCALHOST, port.number));
+    assert!(mehd.is_ok(), "{mehd:?}");
 }
 
 fn say_what_happened(home: &Path, log: &Path) {

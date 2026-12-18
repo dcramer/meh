@@ -29,6 +29,7 @@ use tokio::{task::JoinHandle, time::timeout};
 
 struct Computer {
     home: PathBuf,
+    port: crate::Port,
     running: Option<Child>,
     gives_up_soon: bool,
 }
@@ -42,6 +43,7 @@ impl Computer {
         config.save(&Home(home.clone())).unwrap();
         Self {
             home,
+            port: crate::Port::reserve(),
             running: None,
             gives_up_soon: false,
         }
@@ -191,8 +193,7 @@ struct Net {
 
 async fn a_gateway(name: &str) -> (Computer, String, Client, DeviceKey) {
     let mut computer = Computer::new(name);
-    let (probe, port) = crate::free_port();
-    drop(probe);
+    let port = computer.port.number;
     let mut config = computer.config();
     config.role = Role::Gateway {
         listen: vec!["127.0.0.1".parse().unwrap()],
@@ -532,7 +533,8 @@ async fn a_device_that_sleeps_or_is_off_doesnt_stop_a_move_and_comes_along() {
     linked(&net.app, &[&net.atlas, &net.gpu, &net.laptop]).await;
 }
 
-fn handed_over(net: &mut Net, port: u16) -> Moved {
+fn handed_over(net: &mut Net) -> Moved {
+    let port = net.gpu.port.number;
     net.atlas.stop();
     net.gpu.stop();
     let (atlas, gpu) = (&net.atlas.home, &net.gpu.home);
@@ -567,10 +569,8 @@ fn handed_over(net: &mut Net, port: u16) -> Moved {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_move_the_old_gateway_gave_up_on_is_undone() {
     let mut net = Net::new().await;
-    let (probe, port) = crate::free_port();
-    drop(probe);
     net.with_secret().await;
-    let there = handed_over(&mut net, port);
+    let there = handed_over(&mut net);
 
     net.gpu.run(&[]);
     let app = Client::new(net.app.paired().with(&there), net.key.clone()).unwrap();
@@ -596,10 +596,8 @@ async fn a_move_the_old_gateway_gave_up_on_is_undone() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_move_that_was_cut_off_is_finished() {
     let mut net = Net::new().await;
-    let (probe, port) = crate::free_port();
-    drop(probe);
     net.with_secret().await;
-    let there = handed_over(&mut net, port);
+    let there = handed_over(&mut net);
     let atlas = net.atlas.device();
     net.atlas.set_role(|role| match role {
         Role::Gateway { listen, port, .. } => Role::Gateway {
@@ -620,9 +618,9 @@ async fn a_move_that_was_cut_off_is_finished() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_computer_that_cant_be_the_gateway_goes_back() {
     let mut net = Net::new().await;
-    let (_taken, port) = crate::free_port();
+    let _taken = std::net::TcpListener::bind(("127.0.0.1", net.gpu.port.number)).unwrap();
     net.with_secret().await;
-    handed_over(&mut net, port);
+    handed_over(&mut net);
     net.atlas.run(&[]);
     net.gpu.run(&[]);
     linked(&net.app, &[&net.atlas, &net.gpu, &net.laptop]).await;
