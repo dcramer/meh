@@ -87,8 +87,8 @@ you archive it.
   worker gets the token. When meh pushes, clones or fetches, git goes through the gateway, which adds it.
 - **The gateway only passes on what a worker needs:** the repositories of projects it may run, and pushes to its own
   threads' branches. `meh audit` lists those pushes. That stops a script in a repository, but not someone who took the
-  [worker's own key](/docs/security/#if-an-agent-is-tricked). They can still push through the gateway, until you remove
-  that worker.
+  [worker's own key](/docs/security/#if-an-agent-is-tricked). They can still push through the gateway, and read, comment on,
+  approve and merge pull requests wherever your GitHub sign-in can, until you remove that worker.
 - **Anything else uses the worker's own git sign-in,** if it has one. That's when an agent runs `git push` itself, when
   you aren't signed in to GitHub here, and for repositories that aren't on GitHub.
 - **GitHub's answer goes to your own computer,** never to a server of ours. Paste that last page's address only into meh.

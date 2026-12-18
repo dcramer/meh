@@ -14,6 +14,8 @@ use meh_proto::id::{ConnectorId, DeviceId};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+const SET_UP: &str = "set up a connector";
+
 impl Core {
     pub fn connectors_for(&self, worker: DeviceId) -> impl Iterator<Item = String> {
         let state = &self.index.state;
@@ -91,6 +93,7 @@ impl Gateway {
         value: &str,
     ) -> Result<()> {
         let mut core = self.changing()?;
+        core.only_clients(device, SET_UP)?;
         let own = connector_secret(connector, name);
         if value.is_empty() {
             core.new_secrets.remove(&own);
@@ -109,6 +112,7 @@ impl Gateway {
         connector: ConnectorId,
         TakeSecrets { worker, found }: TakeSecrets,
     ) -> Result<()> {
+        self.changing()?.only_clients(device, SET_UP)?;
         let taken = self.order(worker, device, order::SecretsOfFound { found });
         let taken = taken.await?;
         let mut core = self.changing()?;
@@ -134,6 +138,7 @@ impl Gateway {
     ) -> Result<SignInStarted> {
         let url = {
             let mut core = self.changing()?;
+            core.only_clients(device, SET_UP)?;
             let what = format!("started signing in to {}", core.connector_name(connector));
             self.audit(&mut core, device, &what, false);
             let found = core.index.state.connectors.get(&connector);

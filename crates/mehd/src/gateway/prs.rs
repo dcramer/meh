@@ -23,6 +23,7 @@ pub type Prs = Kept<GitHub>;
 const STILL_ALLOWED: &str = "you're signed out here, but GitHub couldn't be told. To end meh's access, \
                              revoke it on GitHub, under Settings, Applications";
 
+const SIGN_IN: &str = "sign in to GitHub";
 const LOOK: Duration = Duration::from_secs(5);
 const WAITED_FOR: Duration = Duration::from_secs(30);
 const USUAL: Duration = Duration::from_secs(60);
@@ -67,14 +68,6 @@ fn due(wanted: &BTreeMap<PrId, Duration>, looked: &BTreeMap<PrId, u64>, now: u64
 
 fn pr_of(summary: &Summary) -> Option<PrId> {
     PrId::of_url(&summary.pr.as_ref()?.url)
-}
-
-fn only_clients(core: &Core, device: DeviceId) -> Result<()> {
-    let why = "only a client can sign in to GitHub. Open meh, then Settings, Connectors";
-    match core.is_worker(device) {
-        true => Err(GatewayError::Worker(why.into())),
-        false => Ok(()),
-    }
 }
 
 impl Gateway {
@@ -201,7 +194,7 @@ impl Gateway {
 
     pub fn begin_github(&self, device: DeviceId, start: StartSignIn) -> Result<SignInStarted> {
         let mut core = self.changing()?;
-        only_clients(&core, device)?;
+        core.only_clients(device, SIGN_IN)?;
         let (url, attempt) = self.0.github.begin(start.redirect)?;
         self.audit(&mut core, device, "started signing in to GitHub", false);
         core.githubs.insert(device, attempt);
@@ -224,7 +217,7 @@ impl Gateway {
         let session = {
             let _one = self.0.renewing.lock().await;
             let mut core = self.changing()?;
-            only_clients(&core, device)?;
+            core.only_clients(device, SIGN_IN)?;
             let kept = core.secrets.get(GITHUB);
             core.secrets.set(GITHUB, "")?;
             core.githubs.clear();

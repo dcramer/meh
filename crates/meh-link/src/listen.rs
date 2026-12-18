@@ -1,25 +1,105 @@
+mod strangers;
+
+pub use strangers::{Guest, Limits, Strangers};
+
 use crate::pretend;
 use axum::serve::Listener;
 use std::{
+    future::Future,
     io,
     net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
+    pin::Pin,
+    task::{Context, Poll},
     time::Duration,
 };
 use tokio::{
+    io::{AsyncRead, AsyncWrite, ReadBuf},
     net::{TcpListener, TcpStream},
     sync::mpsc,
+    time::Sleep,
 };
 use tokio_rustls::{TlsAcceptor, server::TlsStream};
 
 const HANDSHAKE: Duration = Duration::from_secs(10);
 
 pub struct Encrypted {
-    ready: mpsc::Receiver<(TlsStream<TcpStream>, SocketAddr)>,
+    ready: mpsc::Receiver<(Connection, SocketAddr)>,
     pub address: SocketAddr,
 }
 
+pub struct Connection {
+    stream: TlsStream<TcpStream>,
+    guest: Guest,
+    leaves: Option<Pin<Box<Sleep>>>,
+}
+
+impl Connection {
+    fn guest(&self) -> &Guest {
+        &self.guest
+    }
+
+    fn may_stay(&mut self, cx: &mut Context<'_>) -> io::Result<()> {
+        let Some(leaves) = &mut self.leaves else {
+            return Ok(());
+        };
+        if !self.guest.is_a_stranger() {
+            self.leaves = None;
+            return Ok(());
+        }
+        match leaves.as_mut().poll(cx) {
+            Poll::Ready(()) => Err(io::ErrorKind::TimedOut.into()),
+            Poll::Pending => Ok(()),
+        }
+    }
+}
+
+impl AsyncRead for Connection {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        self.may_stay(cx)?;
+        Pin::new(&mut self.stream).poll_read(cx, buffer)
+    }
+}
+
+impl AsyncWrite for Connection {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        self.may_stay(cx)?;
+        Pin::new(&mut self.stream).poll_write(cx, bytes)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.may_stay(cx)?;
+        Pin::new(&mut self.stream).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.may_stay(cx)?;
+        Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        all: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        self.may_stay(cx)?;
+        Pin::new(&mut self.stream).poll_write_vectored(cx, all)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.stream.is_write_vectored()
+    }
+}
+
 impl Listener for Encrypted {
-    type Io = TlsStream<TcpStream>;
+    type Io = Connection;
     type Addr = SocketAddr;
 
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
@@ -34,7 +114,11 @@ impl Listener for Encrypted {
     }
 }
 
-pub fn encrypt(listener: TcpListener, tls: TlsAcceptor) -> io::Result<Encrypted> {
+pub fn encrypt(
+    listener: TcpListener,
+    tls: TlsAcceptor,
+    strangers: Option<Strangers>,
+) -> io::Result<Encrypted> {
     let address = listener.local_addr()?;
     let (out, ready) = mpsc::channel(64);
     tokio::spawn(async move {
@@ -51,12 +135,23 @@ pub fn encrypt(listener: TcpListener, tls: TlsAcceptor) -> io::Result<Encrypted>
                     continue;
                 }
             };
+            let guest = strangers.as_ref().map(|all| all.let_wait(from.ip()));
+            let Some(guest) = guest.unwrap_or_else(|| Some(Guest::default())) else {
+                continue;
+            };
+            let time = strangers.as_ref().map(Strangers::time);
+            let leaves = time.map(|time| Box::pin(tokio::time::sleep(time)));
             let (tls, out) = (tls.clone(), out.clone());
             tokio::spawn(async move {
                 let _ = socket.set_nodelay(true);
                 let handshake = tokio::time::timeout(HANDSHAKE, tls.accept(socket)).await;
-                if let Ok(Ok(encrypted)) = handshake {
-                    let _ = out.send((encrypted, from)).await;
+                if let Ok(Ok(stream)) = handshake {
+                    let connection = Connection {
+                        stream,
+                        guest,
+                        leaves,
+                    };
+                    let _ = out.send((connection, from)).await;
                 }
             });
         }
@@ -127,5 +222,57 @@ mod tests {
             "{found:?}"
         );
         assert!(found.contains(&"127.0.0.1:7433".parse().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn a_stranger_has_to_leave_and_who_was_let_in_stays() {
+        use crate::tls::{GatewayCertificate, pinned};
+        use axum::{Router, extract::ConnectInfo, routing::get};
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let certificate = GatewayCertificate::generate().unwrap();
+        let tls = TlsAcceptor::from(Arc::new(certificate.server_config().unwrap()));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let time = Duration::from_secs(1);
+        let strangers = Strangers::new(Limits {
+            from_one_address: 1,
+            from_everywhere: 1,
+            time,
+        });
+        let encrypted = encrypt(listener, tls, Some(strangers)).unwrap();
+        let address = encrypted.address;
+        let let_in = |ConnectInfo(guest): ConnectInfo<Guest>| async move { guest.is_known_now() };
+        let router = Router::new()
+            .route("/in", get(let_in))
+            .route("/", get(|| async {}))
+            .into_make_service_with_connect_info::<Guest>();
+        tokio::spawn(async move { axum::serve(encrypted, router).await });
+
+        let connect = async || {
+            let config = pinned(certificate.fingerprint()).unwrap();
+            let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
+            let socket = TcpStream::connect(address).await.unwrap();
+            connector.connect(address.ip().into(), socket).await
+        };
+        let ask = async |stream: &mut tokio_rustls::client::TlsStream<TcpStream>, path: &str| {
+            let ask = format!("GET {path} HTTP/1.1\r\nhost: meh\r\n\r\n");
+            stream.write_all(ask.as_bytes()).await?;
+            let mut said = vec![];
+            while !said.ends_with(b"\r\n\r\n") {
+                said.push(stream.read_u8().await?);
+            }
+            io::Result::Ok(said.starts_with(b"HTTP/1.1 200"))
+        };
+        let mut stranger = connect().await.unwrap();
+        assert!(ask(&mut stranger, "/").await.unwrap());
+        assert!(connect().await.is_err(), "there's one place");
+        tokio::time::sleep(time * 2).await;
+        assert!(ask(&mut stranger, "/").await.is_err(), "its time is over");
+
+        let mut member = connect().await.unwrap();
+        assert!(ask(&mut member, "/in").await.unwrap());
+        assert!(connect().await.is_ok(), "it made room");
+        tokio::time::sleep(time * 2).await;
+        assert!(ask(&mut member, "/").await.unwrap());
     }
 }

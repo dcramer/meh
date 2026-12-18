@@ -54,6 +54,7 @@ use std::{
 use tokio::{sync::mpsc, task::JoinHandle, time::timeout};
 
 mod github;
+mod guarded;
 mod search;
 
 struct Echo(mpsc::UnboundedSender<Output>);

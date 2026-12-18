@@ -38,6 +38,8 @@ part of this API.
   and accept only that one afterwards. No certificate authority is involved.
 - Requests and replies are JSON in UTF-8. Bytes are standard base64. Public keys are base64url,
   without `=` at the end.
+- A connection has 30 seconds to send its first request with a token. Until then it counts as a stranger's, and the
+  gateway takes 64 of those from one address and 256 in all. More are closed.
 - IDs are ULIDs: 26 characters, in order of time. You make up the IDs of the threads, projects, profiles
   and messages you create, so sending one again after a lost reply does nothing twice. Send it unchanged, with the same
   ID.
@@ -287,7 +289,7 @@ You rarely need this. The cards in the index and the news about them keep up by 
 ## Keys and secrets
 
 You can set these, but nothing gives them back. The gateway keeps them, and lends each to the workers
-that may use it.
+that may use it. Setting a secret, signing in to a connector and importing one are for clients only.
 
 | Request | |
 | --- | --- |

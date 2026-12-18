@@ -72,7 +72,7 @@ impl Installer {
         });
         let (mut from, mut serving) = (vec![], JoinSet::new());
         for listener in listeners {
-            let encrypted: Encrypted = encrypt(listener, tls.clone())?;
+            let encrypted: Encrypted = encrypt(listener, tls.clone(), None)?;
             from.push(encrypted.address);
             let router = Router::new()
                 .route("/join/{code}", get(join_script))

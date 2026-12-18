@@ -134,7 +134,7 @@ impl Gateway {
         let mut tls = certificate.server_config().unwrap();
         tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let encrypted = encrypt(listener, TlsAcceptor::from(Arc::new(tls))).unwrap();
+        let encrypted = encrypt(listener, TlsAcceptor::from(Arc::new(tls)), None).unwrap();
         let address = encrypted.address.to_string();
         tokio::spawn(async move { axum::serve(encrypted, app).await });
         Self {

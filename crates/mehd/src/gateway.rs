@@ -1,3 +1,4 @@
+mod challenges;
 mod chatgpt;
 mod connectors;
 mod git;
@@ -20,6 +21,7 @@ use crate::{
     },
     worker::Worker,
 };
+use challenges::{Challenges, Used};
 use chatgpt::Session;
 use kept::{Held, Kept};
 use meh_link::{
@@ -64,7 +66,6 @@ use tracing::{Instrument, Span, field::Empty};
 
 const TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
 const TICKET_LIFE: Duration = Duration::from_secs(10 * 60);
-const CHALLENGE_LIFE: Duration = Duration::from_secs(60);
 const WORKER_SILENCE: Duration = Duration::from_secs(45);
 const ORDER_LIMIT: Duration = Duration::from_secs(15 * 60);
 const MODELS_LIMIT: Duration = Duration::from_secs(30);
@@ -132,6 +133,7 @@ struct Inner {
     folder: PathBuf,
     name: String,
     certificate: GatewayCertificate,
+    challenges: Challenges,
     core: Aside<Core>,
     worker: OnceLock<Worker>,
     openai: chatgpt::OpenAi,
@@ -148,7 +150,7 @@ struct Core {
     index: Index,
     offer: Option<Offer>,
     attempts: HashMap<String, Attempt>,
-    challenges: HashMap<Vec<u8>, Instant>,
+    used_challenges: Used,
     tokens: HashMap<String, (DeviceId, Instant)>,
     sessions: HashMap<DeviceId, watch::Sender<()>>,
     links: HashMap<DeviceId, Link>,
@@ -232,6 +234,15 @@ impl Core {
     fn is_worker(&self, id: DeviceId) -> bool {
         let device = self.shared.state().devices.get(&id);
         device.is_some_and(|device| device.kind == DeviceKind::Computer)
+    }
+
+    fn only_clients(&self, device: DeviceId, what: &str) -> Result<()> {
+        let device = self.shared.state().devices.get(&device);
+        if device.is_some_and(|device| device.kind != DeviceKind::Computer) {
+            return Ok(());
+        }
+        let why = format!("only a client can {what}. Open meh, then Settings");
+        Err(GatewayError::Worker(why.into()))
     }
 
     fn only_an_app(&self, id: DeviceId) -> Result<()> {
@@ -401,7 +412,7 @@ impl Gateway {
             index,
             offer: None,
             attempts: HashMap::new(),
-            challenges: HashMap::new(),
+            used_challenges: Used::default(),
             tokens: HashMap::new(),
             sessions: HashMap::new(),
             links: HashMap::new(),
@@ -422,6 +433,7 @@ impl Gateway {
             next: 0,
         };
         let (news, _) = broadcast::channel(1024);
+        let challenges = Challenges::new()?;
         let name = name.to_owned();
         let inner = Arc::new_cyclic(|gateway: &Weak<Inner>| Inner {
             own,
@@ -429,6 +441,7 @@ impl Gateway {
             folder: dir.to_owned(),
             name,
             certificate,
+            challenges,
             core: Aside::new(core),
             worker: OnceLock::new(),
             openai: chatgpt::OpenAi::new(openai),
@@ -721,19 +734,22 @@ impl Gateway {
     }
 
     pub fn offer(&self, code: Code) {
-        self.core().offer = Some(Offer::new(code, now_ms()));
+        self.only_take(Offer::new(code, now_ms()));
     }
 
     pub fn accept_code(&self, code: Code) {
-        self.core().offer = Some(Offer::from_device(code, now_ms()));
+        self.only_take(Offer::from_device(code, now_ms()));
+    }
+
+    fn only_take(&self, offer: Offer) {
+        let mut core = self.core();
+        core.offer = Some(offer);
+        core.attempts.clear();
     }
 
     fn asked_for_code(&self, device: DeviceId) -> Result<()> {
         let mut core = self.core();
-        if core.is_worker(device) {
-            let why = "only a client can add a device. Open meh, then Settings, Devices";
-            return Err(GatewayError::Worker(why.into()));
-        }
+        core.only_clients(device, "add a device")?;
         self.audit(&mut core, device, "asked to add a device", false);
         Ok(())
     }
@@ -742,7 +758,7 @@ impl Gateway {
         let code = Code::generate();
         let shown = code.reveal().to_owned();
         self.offer(code);
-        let mut core = self.core();
+        let core = self.core();
         let addresses = core
             .shared
             .state()
@@ -750,7 +766,6 @@ impl Gateway {
             .get(&self.0.own)
             .and_then(|device| device.gateway.as_ref())
             .map_or_else(Vec::new, |gateway| gateway.addresses.clone());
-        core.attempts.clear();
         let expires_ms = now_ms() + meh_link::pairing::CODE_LIFETIME_MS;
         NewCode {
             code: shown,
@@ -810,22 +825,16 @@ impl Gateway {
     }
 
     pub fn challenge(&self) -> Challenge {
-        let challenge = rand::random::<[u8; 32]>().to_vec();
-        let mut core = self.core();
-        core.challenges.retain(|_, until| *until > Instant::now());
-        core.challenges
-            .insert(challenge.clone(), Instant::now() + CHALLENGE_LIFE);
         Challenge {
-            challenge: Bytes(challenge),
+            challenge: Bytes(self.0.challenges.make()),
         }
     }
 
     pub fn sign_in(&self, sign_in: &SignIn) -> Result<Token> {
+        if !self.0.challenges.is_open(&sign_in.challenge.0) {
+            return Err(GatewayError::SignedOut);
+        }
         let mut core = self.core();
-        let until = core.challenges.remove(&sign_in.challenge.0);
-        until
-            .filter(|until| *until > Instant::now())
-            .ok_or(GatewayError::SignedOut)?;
         let device = core.shared.state().devices.get(&sign_in.device);
         let key = match (device, &core.moving) {
             (Some(device), _) => device.key,
@@ -835,6 +844,9 @@ impl Gateway {
         let proof = proof_of_key(self.0.own, &sign_in.challenge);
         key.verify(Purpose::SignIn, &proof, &sign_in.signature.0)
             .map_err(|_| GatewayError::NotPaired)?;
+        if !core.used_challenges.is_new(&sign_in.challenge.0) {
+            return Err(GatewayError::SignedOut);
+        }
         core.tokens.retain(|_, (_, until)| *until > Instant::now());
         let token = secret();
         core.tokens
@@ -845,21 +857,15 @@ impl Gateway {
         })
     }
 
-    pub fn check(&self, token: &str) -> Result<DeviceId> {
-        let core = self.core();
-        let (device, until) = core.tokens.get(token).ok_or(GatewayError::SignedOut)?;
-        if *until <= Instant::now() {
+    fn who_has(&self, token: &str) -> Result<(DeviceId, watch::Receiver<()>)> {
+        let mut core = self.core();
+        let (device, until) = *core.tokens.get(token).ok_or(GatewayError::SignedOut)?;
+        if until <= Instant::now() {
             return Err(GatewayError::SignedOut);
         }
-        Ok(*device)
-    }
-
-    fn session(&self, device: DeviceId) -> watch::Receiver<()> {
-        self.core()
-            .sessions
-            .entry(device)
-            .or_insert_with(|| watch::channel(()).0)
-            .subscribe()
+        let session = core.sessions.entry(device);
+        let session = session.or_insert_with(|| watch::channel(()).0);
+        Ok((device, session.subscribe()))
     }
 
     fn app_opened(
@@ -927,6 +933,7 @@ impl Gateway {
     fn may_send(&self, change: &Change) -> Result<()> {
         let why = match &change.op {
             Op::Device { .. } => "a device can only be added with a code",
+            Op::Gateway { .. } => "only the gateway says where it is",
             Op::DeviceGone { id } if *id == self.0.own => {
                 "that's your gateway. Make another device the gateway first"
             }
@@ -1138,6 +1145,7 @@ impl Gateway {
         value: &str,
     ) -> Result<()> {
         let mut core = self.changing()?;
+        core.only_clients(device, "set a secret")?;
         let own = secret_name(project, name);
         if value.is_empty() {
             core.new_secrets.remove(&own);
@@ -1574,14 +1582,7 @@ impl Gateway {
             let device = core.index.state.devices.get(id);
             device.is_some_and(|its| matches!(its.kind, DeviceKind::App | DeviceKind::Phone))
         };
-        let open = |id: &DeviceId| {
-            has_a_screen(id)
-                && core
-                    .sessions
-                    .get(id)
-                    .is_some_and(|s| s.receiver_count() > 0)
-        };
-        let connected = core.sessions.keys().filter(|id| open(id));
+        let connected = core.open_apps.keys().filter(|id| has_a_screen(id));
         let app = connected.max_by_key(|id| core.used.get(id));
         if let Some(app) = app {
             let _ = self
@@ -2556,8 +2557,16 @@ mod tests {
             let servers = &mut project.get_mut(&id).unwrap().servers;
             servers.insert(name.to_owned(), server);
         };
+        let app = DeviceId::made_at(2);
+        let device = Introduction {
+            id: app,
+            key: DeviceKey::generate().public(),
+            name: "laptop".into(),
+            kind: DeviceKind::App,
+        };
+        gateway.set(Op::Device { device }).unwrap();
         server("docs");
-        let set = |value| gateway.set_secret(gateway.id(), id, "TOKEN", value);
+        let set = |value| gateway.set_secret(app, id, "TOKEN", value);
         let held = || gateway.core().secrets.get(&secret_name(id, "TOKEN"));
         set("old").unwrap();
         let in_the_way = gateway.folder().join("secrets.new");

@@ -5,11 +5,13 @@ use crate::{
     ports,
 };
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     body::Bytes as Body,
-    extract::{DefaultBodyLimit, FromRequestParts, MatchedPath, Path, Query, Request, State},
+    extract::{
+        ConnectInfo, DefaultBodyLimit, FromRequestParts, MatchedPath, Path, Query, Request, State,
+    },
     http::{HeaderMap, StatusCode, Uri, Version, header, request::Parts},
-    middleware::{Next, from_fn},
+    middleware::{Next, from_fn, from_fn_with_state},
     response::{
         IntoResponse, Response,
         sse::{Event as Sent, KeepAlive, Sse},
@@ -25,7 +27,7 @@ use meh_link::{
         TakeSecrets, TurnPage, WantCode, WorkerCommand,
     },
     client::{SYSTEM, USER_AGENT},
-    listen::encrypt,
+    listen::{Guest, Limits, Strangers, encrypt},
     pairing::PairError,
     release::Version as Release,
     search::{Results, Search},
@@ -49,13 +51,18 @@ use std::{
     task::{Context, Poll},
     time::Duration,
 };
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio_rustls::TlsAcceptor;
 use tracing::{Instrument, field::Empty};
 
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
 const SMALL: usize = 16 * 1024;
 const LARGE: usize = 64 * 1024 * 1024;
+const STRANGERS: Limits = Limits {
+    from_one_address: 64,
+    from_everywhere: 256,
+    time: Duration::from_secs(30),
+};
 
 type Result<T> = std::result::Result<T, GatewayError>;
 
@@ -101,16 +108,67 @@ fn bearer(parts: &Parts) -> Option<&str> {
     header.to_str().ok()?.strip_prefix("Bearer ")
 }
 
+#[derive(Clone)]
+struct Member {
+    device: DeviceId,
+    session: watch::Receiver<()>,
+}
+
+async fn only_members(
+    State(gateway): State<Gateway>,
+    guest: Option<Extension<ConnectInfo<Guest>>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let (mut parts, body) = request.into_parts();
+    let member = match let_in(&gateway, &parts, guest) {
+        Ok(member) => member,
+        Err(error) => return error.into_response(),
+    };
+    let mut session = member.session.clone();
+    parts.extensions.insert(member);
+    tokio::select! {
+        biased;
+        _ = session.changed() => GatewayError::NotPaired.into_response(),
+        response = next.run(Request::from_parts(parts, body)) => response,
+    }
+}
+
+fn let_in(
+    gateway: &Gateway,
+    parts: &Parts,
+    guest: Option<Extension<ConnectInfo<Guest>>>,
+) -> Result<Member> {
+    let token = bearer(parts).ok_or(GatewayError::SignedOut)?;
+    let (device, session) = gateway.who_has(token)?;
+    if let Some(Extension(ConnectInfo(guest))) = guest {
+        guest.is_known_now();
+    }
+    gateway.admits(device, parts.uri.path().starts_with("/link/"))?;
+    Ok(Member { device, session })
+}
+
+fn member(parts: &Parts) -> Result<&Member> {
+    parts.extensions.get().ok_or(GatewayError::SignedOut)
+}
+
 struct Caller(DeviceId);
 
 impl FromRequestParts<Gateway> for Caller {
     type Rejection = GatewayError;
 
-    async fn from_request_parts(parts: &mut Parts, gateway: &Gateway) -> Result<Self> {
-        let token = bearer(parts).ok_or(GatewayError::SignedOut)?;
-        let device = gateway.check(token)?;
-        gateway.admits(device, parts.uri.path().starts_with("/link/"))?;
-        Ok(Self(device))
+    async fn from_request_parts(parts: &mut Parts, _: &Gateway) -> Result<Self> {
+        member(parts).map(|member| Self(member.device))
+    }
+}
+
+struct UntilRemoved(watch::Receiver<()>);
+
+impl FromRequestParts<Gateway> for UntilRemoved {
+    type Rejection = GatewayError;
+
+    async fn from_request_parts(parts: &mut Parts, _: &Gateway) -> Result<Self> {
+        member(parts).map(|member| Self(member.session.clone()))
     }
 }
 
@@ -152,7 +210,6 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/v1/gateway/out", post(move_out))
         .route("/v1/gateway/expect", post(expect))
         .route("/v1/gateway/worker", post(become_worker))
-        .route("/v1/gateway/take", post(take_in))
         .route("/v1/gateway/settle", post(settle))
         .route("/v1/chatgpt", post(begin_chatgpt))
         .route("/v1/chatgpt/finish", post(finish_chatgpt))
@@ -165,8 +222,13 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/link/reports", post(reports))
         .route("/link/git/{owner}/{repository}", get(carries))
         .route("/link/git/{owner}/{repository}/{*rest}", any(carry))
+        .layer(DefaultBodyLimit::max(LARGE))
+        .route_layer(from_fn_with_state(gateway.clone(), only_members));
+    let expected = Router::new()
+        .route("/v1/gateway/take", post(take_in))
         .layer(DefaultBodyLimit::max(LARGE));
     open.merge(members)
+        .merge(expected)
         .fallback(nothing_here)
         .layer(from_fn(traced))
         .with_state(gateway)
@@ -362,7 +424,11 @@ impl FromRequestParts<Gateway> for HasTicket {
 
     async fn from_request_parts(parts: &mut Parts, gateway: &Gateway) -> Result<Self> {
         let ticket = bearer(parts).filter(|ticket| gateway.expects(ticket));
-        ticket.map(|_| Self).ok_or(GatewayError::SignedOut)
+        ticket.ok_or(GatewayError::SignedOut)?;
+        if let Some(ConnectInfo(guest)) = parts.extensions.get::<ConnectInfo<Guest>>() {
+            guest.is_known_now();
+        }
+        Ok(Self)
     }
 }
 
@@ -641,10 +707,10 @@ fn system_of(headers: &HeaderMap) -> String {
 async fn news(
     State(gateway): State<Gateway>,
     Caller(device): Caller,
+    UntilRemoved(mut session): UntilRemoved,
     headers: HeaderMap,
 ) -> Response {
     let (out, received) = mpsc::channel(64);
-    let mut session = gateway.session(device);
     let open = gateway.app_opened(device, release_of(&headers), system_of(&headers));
     tokio::spawn(async move {
         let _open = open;
@@ -686,6 +752,7 @@ async fn news(
 async fn events(
     State(gateway): State<Gateway>,
     Caller(device): Caller,
+    UntilRemoved(mut session): UntilRemoved,
     Path(thread): Path<ThreadId>,
     Query(After { after }): Query<After>,
     Query(InBrief { brief, turns }): Query<InBrief>,
@@ -693,7 +760,6 @@ async fn events(
     gateway.worker_of(thread)?;
     let (out, received) = mpsc::channel(64);
     let (news_out, mut news) = mpsc::channel(64);
-    let mut session = gateway.session(device);
     let asked_by = meh_telemetry::here();
     let asked = Asked {
         after,
@@ -725,11 +791,11 @@ async fn events(
 async fn search(
     State(gateway): State<Gateway>,
     Caller(device): Caller,
+    UntilRemoved(mut session): UntilRemoved,
     Query(search): Query<Search>,
 ) -> Response {
     let (out, received) = mpsc::channel(16);
     let mut answers = gateway.search(Some(device), &search);
-    let mut session = gateway.session(device);
     tokio::spawn(async move {
         let pass_on = async {
             while let Some(results) = answers.recv().await {
@@ -750,12 +816,11 @@ async fn search(
 
 async fn terminal(
     State(gateway): State<Gateway>,
-    Caller(device): Caller,
+    UntilRemoved(mut session): UntilRemoved,
     Path(terminal): Path<String>,
 ) -> Response {
     let (out, received) = mpsc::channel(64);
     let mut output = gateway.terminal(&terminal);
-    let mut session = gateway.session(device);
     tokio::spawn(async move {
         loop {
             let bytes = tokio::select! {
@@ -772,9 +837,12 @@ async fn terminal(
     stream(received)
 }
 
-async fn orders(State(gateway): State<Gateway>, Caller(worker): Caller) -> Response {
+async fn orders(
+    State(gateway): State<Gateway>,
+    Caller(worker): Caller,
+    UntilRemoved(mut session): UntilRemoved,
+) -> Response {
     let (out, received) = mpsc::channel(64);
-    let mut session = gateway.session(worker);
     let (link, mut orders) = gateway.link(worker);
     tokio::spawn(async move {
         let follow = async {
@@ -832,11 +900,16 @@ pub async fn serve(gateway: Gateway, addresses: &[SocketAddr]) -> io::Result<Vec
         .map_err(io::Error::other)?;
     tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     let tls = TlsAcceptor::from(Arc::new(tls));
+    let strangers = Strangers::new(STRANGERS);
     let mut listening = vec![];
     for address in addresses {
-        let encrypted = encrypt(ports::listen(*address)?, tls.clone())?;
+        let encrypted = encrypt(
+            ports::listen(*address)?,
+            tls.clone(),
+            Some(strangers.clone()),
+        )?;
         listening.push(encrypted.address);
-        let router = router(gateway.clone());
+        let router = router(gateway.clone()).into_make_service_with_connect_info::<Guest>();
         tokio::spawn(async move { axum::serve(encrypted, router).await });
     }
     Ok(listening)
