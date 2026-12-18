@@ -695,9 +695,7 @@ mod tests {
             )
             .unwrap();
             git(&repo.repo(), ["init", "--quiet", "--initial-branch=main"]).unwrap();
-            for (key, value) in [("user.name", "Test"), ("user.email", "test@example.com")] {
-                git(&repo.repo(), ["config", key, value]).unwrap();
-            }
+            give_identity(&repo.repo());
             commit(&repo.repo(), "README.md");
             let remote = repo.dir.join("remote.git");
             git(
@@ -721,6 +719,12 @@ mod tests {
     impl Drop for Repo {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn give_identity(dir: &Path) {
+        for (key, value) in [("user.name", "Test"), ("user.email", "test@example.com")] {
+            git(dir, ["config", key, value]).unwrap();
         }
     }
 
@@ -826,9 +830,7 @@ mod tests {
         let here = Repo::new();
         let there = here.dir.join("there");
         clone(here.dir.join("remote.git").to_str().unwrap(), &there, None).unwrap();
-        for (key, value) in [("user.name", "Test"), ("user.email", "test@example.com")] {
-            git(&there, ["config", key, value]).unwrap();
-        }
+        give_identity(&there);
         let parent = here.thread("Parent");
         let nothing = pack(&parent).unwrap();
         assert!(nothing.bundle.0.is_empty());
@@ -1001,6 +1003,7 @@ mod tests {
         let inside = nested.path.join("inside");
         fs::create_dir(&inside).unwrap();
         git(&inside, ["init", "--quiet"]).unwrap();
+        give_identity(&inside);
         commit(&inside, "file");
         assert!(!can_be_saved(&nested).unwrap());
 
@@ -1084,9 +1087,7 @@ mod tests {
         );
         let other = repo.dir.join("other");
         clone(repo.dir.join("remote.git").to_str().unwrap(), &other, None).unwrap();
-        for (key, value) in [("user.name", "Test"), ("user.email", "test@example.com")] {
-            git(&other, ["config", key, value]).unwrap();
-        }
+        give_identity(&other);
         commit(&other, "theirs.txt");
         git(&other, ["push", "--quiet"]).unwrap();
         git(&repo.repo(), ["reset", "--hard", "--quiet", "origin/main"]).unwrap();
