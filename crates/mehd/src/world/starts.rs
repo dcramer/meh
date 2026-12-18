@@ -26,7 +26,7 @@ async fn is_due_with(
                     event,
                     summary,
                     ..
-                } if its == thread && wanted(&event.kind) => return summary.due,
+                } if its == thread && wanted(&event.kind) => return summary.as_stored().due,
                 _ => {}
             }
         }
@@ -35,7 +35,7 @@ async fn is_due_with(
 }
 
 fn is_due(worker: &Worker, thread: ThreadId) -> bool {
-    worker.summary(thread).unwrap().due
+    worker.summary(thread).unwrap().as_stored().due
 }
 
 async fn queue(worker: &Worker, thread: ThreadId, text: &str) -> MessageId {
@@ -160,7 +160,7 @@ async fn a_thread_that_was_cut_off_is_due_when_it_resumes() {
     world.crowd.say(thread, turn_ends(TurnEnd::Interrupted));
     let is_paused = || {
         let summary = worker.summary(thread).unwrap();
-        summary.paused_until_ms.is_some() && !summary.running
+        summary.pause().is_some() && !summary.now().is_in_a_turn()
     };
     world.until("it should pause", is_paused).await;
     assert!(!is_due(worker, thread));
@@ -186,7 +186,7 @@ async fn apps_hear_that_a_thread_was_woken_though_nothing_was_said() {
                 match reports.recv().await.unwrap() {
                     Report::Thread {
                         thread, summary, ..
-                    } if thread == woken && summary.due == wanted => return *summary,
+                    } if thread == woken && summary.as_stored().due == wanted => return *summary,
                     _ => {}
                 }
             }
@@ -196,7 +196,7 @@ async fn apps_hear_that_a_thread_was_woken_though_nothing_was_said() {
     let before = worker.summary(woken).unwrap();
     worker.wake(woken, "Checks failed.".into()).await.unwrap();
     let after = next(true).await;
-    assert_eq!((after.seq, before.due), (before.seq, false));
+    assert_eq!((after.seq, before.as_stored().due), (before.seq, false));
     worker.set_most_turns(None).unwrap();
-    assert!(next(false).await.running);
+    assert!(next(false).await.as_stored().running);
 }

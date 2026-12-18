@@ -411,7 +411,7 @@ impl Worker {
     pub fn busy_threads(&self) -> usize {
         let all = log_error("couldn't look for what's running", self.all());
         let all = all.unwrap_or_default();
-        all.values().filter(|(_, it)| it.is_busy()).count()
+        all.values().filter(|(_, it)| it.now().is_running()).count()
     }
 
     pub fn put_off_turns(&self, is_on: bool) {

@@ -96,6 +96,7 @@ These look like the gateway's job, and aren't:
 
 ## Where it isn't so yet
 
-- [What a thread is doing](https://github.com/dcramer/meh/issues/146) has more than one answer, so `meh` and the app can differ.
+- [An open conversation](https://github.com/dcramer/meh/issues/212) works out from events whether its thread is about to
+  start, so it can differ from the sidebar.
 
 The commit that fixes one takes it off this list.

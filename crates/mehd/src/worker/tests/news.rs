@@ -179,11 +179,14 @@ async fn news_an_agent_never_got_comes_back_when_the_database_was_locked() {
     bench.until(is_news).await;
     bench.say_as_a_person(thread, "two").await;
     bench.worker.settled().await;
-    assert!(!bench.worker.summary(thread).unwrap().failed, "it's locked");
+    assert!(
+        !bench.worker.summary(thread).unwrap().now().failed,
+        "it's locked"
+    );
     launcher.is_on.store(false, Ordering::SeqCst);
     *launcher.lock.lock().unwrap() = None;
     bench.writes_again().await;
-    assert!(bench.worker.summary(thread).unwrap().failed);
+    assert!(bench.worker.summary(thread).unwrap().now().failed);
     bench.say_as_a_person(thread, "three").await;
     bench.started().await;
     let heard = bench.fake.heard().pop().unwrap();
@@ -365,7 +368,7 @@ async fn an_item_that_cant_be_read_doesnt_keep_others_from_an_agent() {
     bench.started().await;
     tells_far_once(&bench.fake.heard().pop().unwrap(), false);
     bench.finish().await;
-    assert!(!bench.worker.summary(thread).unwrap().due);
+    assert!(!bench.worker.summary(thread).unwrap().as_stored().due);
     let left = "SELECT count(*) FROM inbox WHERE state = 'unreadable'";
     let left: i64 = db.query_row(left, [], |row| row.get(0)).unwrap();
     assert_eq!(left, 2);
@@ -438,7 +441,7 @@ async fn news_an_agent_refused_isnt_heard_because_more_happened_while_it_couldnt
     bench.worker.settled().await;
     *lock.lock().unwrap() = None;
     bench.writes_again().await;
-    assert!(!bench.worker.summary(thread).unwrap().running);
+    assert!(!bench.worker.summary(thread).unwrap().as_stored().running);
     bench.say_as_a_person(thread, "three").await;
     bench.started().await;
     let state = "SELECT state FROM inbox WHERE id LIKE 'over:%'";

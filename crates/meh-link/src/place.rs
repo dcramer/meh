@@ -417,6 +417,7 @@ mod tests {
         profile::Harness,
         thread::Summary,
     };
+    use meh_testing::Pretend as _;
 
     struct Bench {
         index: Index,
@@ -522,7 +523,7 @@ mod tests {
         }
 
         fn running(&mut self, worker: DeviceId, profile: ProfileId) {
-            self.thread(worker, profile, |summary| summary.running = true);
+            self.thread(worker, profile, |summary| summary.pretend("running", true));
         }
 
         fn thread(&mut self, worker: DeviceId, profile: ProfileId, change: fn(&mut Summary)) {
@@ -657,7 +658,7 @@ mod tests {
         let mut bench = Bench::new();
         let (a, b) = (bench.computer("a", &[]), bench.computer("b", &[]));
         let codex = bench.profile("Codex", None, &[a, b]);
-        bench.thread(a, codex, |summary| summary.due = true);
+        bench.thread(a, codex, |summary| summary.pretend("due", true));
         assert_eq!(bench.pick(codex, "anywhere"), Ok(b));
         bench.running(b, codex);
         bench.running(b, codex);

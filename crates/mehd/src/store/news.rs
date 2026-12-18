@@ -34,7 +34,8 @@ pub fn of(
 }
 
 pub fn is_for_you(finished: &Finished, parent: &Summary) -> bool {
-    let is_at_rest = !parent.running && !parent.waits.iter().any(|it| it.is_for(finished.thread));
+    let is_at_rest =
+        !parent.as_stored().running && !parent.waits.iter().any(|it| it.is_for(finished.thread));
     is_at_rest && !finished.waits_for_you && finished.end != SubthreadEnd::Stopped
 }
 
@@ -105,7 +106,7 @@ fn what_it_needs(
     if let Some(sign_in) = &summary.sign_in {
         return Ok(Some(format!("It's signed out. {sign_in}")));
     }
-    if summary.paused_until_ms.is_some() {
+    if summary.pause().is_some() {
         return Ok(Some(
             "It was interrupted, and goes on once someone writes to it.".to_owned(),
         ));

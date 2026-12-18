@@ -85,6 +85,7 @@ mod tests {
         pairing::DeviceKind,
         shared::Device,
     };
+    use meh_testing::Pretend as _;
 
     fn device() -> Device {
         Device {
@@ -105,8 +106,8 @@ mod tests {
     fn a_thread_thats_held_says_how_many_go_first() {
         let mut bench = Bench::new();
         bench.index.state.devices.insert(bench.worker, device());
-        let running = bench.thread("Running", |summary| summary.running = true);
-        let held = bench.thread("Held", |summary| summary.due = true);
+        let running = bench.thread("Running", |summary| summary.pretend("running", true));
+        let held = bench.thread("Held", |summary| summary.pretend("due", true));
         let index = &mut bench.index;
         let nobody = |_| false;
         assert_eq!(of(index, held, nobody), None);
@@ -130,7 +131,12 @@ mod tests {
         assert_eq!(of(index, held, nobody), Some(expected));
         assert_eq!(of(index, running, nobody), None);
         assert_eq!(of(index, held, |_| true), updating, "at once");
-        index.threads.get_mut(&running).unwrap().summary.running = false;
+        index
+            .threads
+            .get_mut(&running)
+            .unwrap()
+            .summary
+            .pretend("running", false);
         assert_eq!(of(index, held, nobody), updating, "nothing's left");
     }
 
@@ -138,8 +144,8 @@ mod tests {
     fn a_held_thread_follows_its_device_through_the_update() {
         let mut bench = Bench::new();
         bench.index.state.devices.insert(bench.worker, device());
-        bench.thread("Cut off", |summary| summary.running = true);
-        let held = bench.thread("Held", |summary| summary.due = true);
+        bench.thread("Cut off", |summary| summary.pretend("running", true));
+        let held = bench.thread("Held", |summary| summary.pretend("due", true));
         let index = &mut bench.index;
         let info = index.workers.entry(bench.worker).or_default();
         info.online = true;
@@ -165,8 +171,9 @@ mod tests {
     fn a_thread_in_line_says_how_many_start_before_it() {
         let mut bench = Bench::new();
         bench.index.state.devices.insert(bench.worker, device());
-        let running = bench.thread("Running", |summary| summary.running = true);
-        let [first, second] = ["First", "Second"].map(|it| bench.thread(it, |it| it.due = true));
+        let running = bench.thread("Running", |summary| summary.pretend("running", true));
+        let [first, second] =
+            ["First", "Second"].map(|it| bench.thread(it, |it| it.pretend("due", true)));
         let index = &mut bench.index;
         let info = index.workers.entry(bench.worker).or_default();
         info.line = Some(Line {

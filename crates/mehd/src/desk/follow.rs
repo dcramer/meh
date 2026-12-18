@@ -17,7 +17,10 @@ const TITLE_TRIES: usize = 3;
 fn is_done(kind: &EventKind, summary: &Summary) -> bool {
     match kind {
         EventKind::TurnFinished { end, .. } => *end == TurnEnd::Finished,
-        EventKind::Background { .. } => !summary.is_busy() && !summary.failed,
+        EventKind::Background { .. } => {
+            let now = summary.now();
+            !now.is_running() && !now.failed
+        }
         _ => false,
     }
 }

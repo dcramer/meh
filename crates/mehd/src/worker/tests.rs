@@ -1065,7 +1065,7 @@ async fn threads_start_a_few_turns_in_a_row_at_most() {
     assert_eq!(log.last().unwrap().kind, held());
     let summary = bench.worker.summary(thread).unwrap();
     assert_eq!(summary.mark(), Mark::Idle);
-    assert!(!summary.due && summary.unread.is_some());
+    assert!(!summary.as_stored().due && summary.unread.is_some());
     assert_eq!(bench.fake.heard().len(), TURNS_ALONE + 1);
 
     bench.say_as_a_person(thread, "go on").await;
@@ -1095,7 +1095,7 @@ async fn messages_between_busy_threads_count_too() {
     let summary = bench
         .until(|kind| matches!(kind, EventKind::Note { .. }))
         .await;
-    assert!(!summary.due && !summary.running);
+    assert!(!summary.as_stored().due && !summary.as_stored().running);
     assert_eq!(bench.fake.heard().len(), TURNS_ALONE + 1);
 
     bench.say_as_a_person(thread, "go on").await;
@@ -1167,7 +1167,7 @@ async fn news_that_comes_during_a_turn_counts_if_it_starts_another() {
     bench.worker.wake(thread, "too late".into()).await.unwrap();
     bench.fake.say(finished(TurnEnd::Finished));
     let is_note = |kind: &EventKind| matches!(kind, EventKind::Note { .. });
-    assert!(!bench.until(is_note).await.running);
+    assert!(!bench.until(is_note).await.as_stored().running);
     assert_eq!(bench.fake.heard().len(), TURNS_ALONE + 1);
 
     bench.say_as_a_person(thread, "go on").await;
@@ -1662,7 +1662,7 @@ async fn a_message_nobody_was_signed_in_to_read_waits_for_the_sign_in() {
     bench
         .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
         .await;
-    assert!(!bench.worker.summary(thread).unwrap().running);
+    assert!(!bench.worker.summary(thread).unwrap().as_stored().running);
     assert!(bench.fake.heard().is_empty());
     bench.tell(thread, "two").await;
 
@@ -1686,7 +1686,7 @@ async fn an_agent_that_steers_at_once_gets_a_message_in_the_middle_of_a_step() {
     bench.tell(thread, "two").await;
     let is_delivered = |kind: &EventKind| matches!(kind, EventKind::Delivered { .. });
     let summary = bench.until(is_delivered).await;
-    assert!(summary.running, "it's still the same turn");
+    assert!(summary.as_stored().running, "it's still the same turn");
     assert_eq!(bench.fake.heard(), ["send one", "steer two"]);
 }
 
@@ -3105,7 +3105,10 @@ async fn a_setup_script_can_be_stopped() {
     bench.started().await;
     bench.worker.interrupt(thread).await.unwrap();
     let summary = bench.worker.summary(thread).unwrap();
-    assert_eq!((summary.running, summary.mark()), (false, Mark::Idle));
+    assert_eq!(
+        (summary.as_stored().running, summary.mark()),
+        (false, Mark::Idle)
+    );
     assert_eq!(bench.fake.heard(), [""; 0]);
 
     let folder = bench.worker.local(thread).unwrap().worktree.path;
@@ -3267,7 +3270,7 @@ async fn a_full_disk_stops_the_turn_and_nothing_said_is_lost() {
     assert_eq!(sent.unwrap_err().to_string(), "the disk is full");
 
     make_room(&bench).await;
-    assert!(!bench.worker.summary(thread).unwrap().running);
+    assert!(!bench.worker.summary(thread).unwrap().as_stored().running);
     bench.until(|kind| *kind == words).await;
     let summary = bench.until(says_the_disk_is_full).await;
     assert_eq!(summary.mark(), Mark::Failed);
@@ -3287,12 +3290,12 @@ async fn a_turn_that_ended_on_a_full_disk_still_ends() {
     bench.fake.say(long_words());
     bench.fake.say(finished(TurnEnd::Finished));
     bench.is_settled().await;
-    assert!(bench.worker.summary(thread).unwrap().running);
+    assert!(bench.worker.summary(thread).unwrap().as_stored().running);
     make_room(&bench).await;
     bench
         .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
         .await;
-    assert!(!bench.worker.summary(thread).unwrap().running);
+    assert!(!bench.worker.summary(thread).unwrap().as_stored().running);
 }
 
 #[tokio::test]
@@ -3779,7 +3782,7 @@ async fn an_archived_folder_goes_only_when_nothing_is_lost_and_comes_back() {
     worker.archive(thread, Archived::ByHand).await.unwrap();
     let summary = worker.summary(thread).unwrap();
     assert_eq!(
-        (summary.archived, summary.running),
+        (summary.archived, summary.as_stored().running),
         (Some(Archived::ByHand), false)
     );
 
@@ -3875,7 +3878,7 @@ async fn an_archived_thread_doesnt_start_on_what_was_queued() {
     bench.is_settled().await;
     let summary = worker.summary(thread).unwrap();
     assert_eq!(
-        (summary.archived, summary.running),
+        (summary.archived, summary.as_stored().running),
         (Some(Archived::ByHand), false)
     );
     assert_eq!(bench.fake.heard(), ["send one"]);

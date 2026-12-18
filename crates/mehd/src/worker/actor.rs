@@ -94,7 +94,7 @@ impl Shared {
             .with(|store| Ok::<_, StoreError>((store.summary(thread)?, store.local(thread)?)))?;
         let summary = summary.ok_or(StoreError::NoThread)?;
         Ok(Actor {
-            outlived: summary.question.is_some() && !summary.running,
+            outlived: summary.question.is_some() && !summary.as_stored().running,
             shared: self.clone(),
             thread,
             summary,
@@ -407,7 +407,7 @@ impl Actor {
             return;
         }
         let queued = self.queued().ok().flatten();
-        let was_running = self.summary.running;
+        let was_running = self.summary.as_stored().running;
         let has_item = self.waiting_items().iter().any(|item| self.starts(item));
         if !was_running && queued.is_none() && self.local.nudge.is_none() && !has_item {
             return;
@@ -428,7 +428,8 @@ impl Actor {
     }
 
     fn logged(&mut self, written: Written) {
-        let is_news = written.events.is_empty() && self.summary.due != written.summary.due;
+        let is_news = written.events.is_empty()
+            && self.summary.as_stored().due != written.summary.as_stored().due;
         self.summary.clone_from(&written.summary);
         if is_news {
             self.show_summary();
@@ -524,7 +525,7 @@ impl Actor {
                 let id = id.unwrap_or_else(|| MessageId::made_at(now_ms()));
                 let has_no_turns_left = device.is_none() && self.local.wakes >= MOST_WAKES;
                 let resumes = !said.is_empty();
-                let is_busy = self.summary.running || self.waiting.is_some();
+                let is_busy = self.summary.as_stored().running || self.waiting.is_some();
                 let cant_hear_yet = is_busy || (!resumes && self.cant_hear_yet());
                 let queued = cant_hear_yet || has_no_turns_left;
                 said.push(EventKind::UserMessage {
@@ -566,12 +567,14 @@ impl Actor {
                 self.hold(queued.as_ref());
                 self.stop(TurnEnd::Interrupted).await;
             }
-            Command::Interrupt if !self.summary.running && self.summary.is_busy() => {
+            Command::Interrupt
+                if !self.summary.as_stored().running && !self.summary.background.is_empty() =>
+            {
                 self.stop_background().await;
             }
             Command::Interrupt => {
                 self.write_rest()?;
-                if !self.summary.running || self.agent.is_none() {
+                if !self.summary.as_stored().running || self.agent.is_none() {
                     return Err(WorkerError::NotRunning);
                 }
                 self.means_to_stop(true);
@@ -682,16 +685,17 @@ impl Actor {
                 self.record(EventKind::note(text));
             }
             Command::DontResume => {
-                let Some(until_ms) = self.summary.paused_until_ms else {
+                let Some(pause) = self.summary.pause() else {
                     return Err(WorkerError::NotRunning);
                 };
+                let stored = self.summary.as_stored();
                 let window = String::new();
                 self.log(EventKind::Paused {
                     window,
-                    until_ms,
+                    until_ms: pause.until_ms,
                     auto_resume: false,
-                    tries_again: self.summary.tries_again,
-                    cut_off: self.summary.cut_off,
+                    tries_again: stored.tries_again,
+                    cut_off: stored.cut_off,
                 })?;
             }
             Command::StartAnyway => {
@@ -767,7 +771,7 @@ impl Actor {
             }
             Command::Archive(why) if self.summary.archived.is_none() => {
                 let queued = self.queued()?;
-                if self.summary.paused_until_ms.is_some() {
+                if self.summary.pause().is_some() {
                     self.items_come_back(true);
                 }
                 self.hold(queued.as_ref());
@@ -796,13 +800,13 @@ impl Actor {
     }
 
     async fn stop(&mut self, end: TurnEnd) {
-        let was_running = self.summary.running;
+        let was_running = self.summary.as_stored().running;
         if was_running && end == TurnEnd::Interrupted {
             self.means_to_stop(true);
         }
         self.let_go(was_running).await;
         self.forget_what_it_left();
-        if self.summary.running {
+        if self.summary.as_stored().running {
             self.record(EventKind::TurnFinished {
                 end,
                 usage: Usage::default(),
@@ -871,8 +875,8 @@ impl Actor {
     }
 
     fn cant_hear_yet(&self) -> bool {
-        self.summary.running
-            || self.summary.paused_until_ms.is_some()
+        self.summary.as_stored().running
+            || self.summary.pause().is_some()
             || self.summary.sign_in.is_some()
             || self.waiting.is_some()
     }
@@ -886,11 +890,11 @@ impl Actor {
         if self.is_quitting {
             return;
         }
-        let working = self.summary.running && self.agent.is_some();
+        let working = self.summary.as_stored().running && self.agent.is_some();
         if self.agent_has_last_words() {
             return;
         }
-        let is_held = self.summary.paused_until_ms.is_some() || self.summary.sign_in.is_some();
+        let is_held = self.summary.pause().is_some() || self.summary.sign_in.is_some();
         let at_once = |(agent, _): &Running| agent.capabilities().steers_at_once;
         let between = between || self.agent.as_ref().is_some_and(at_once);
         let has_no_room = self.out_of_room || !self.unwritten.is_empty();
@@ -917,7 +921,7 @@ impl Actor {
             return self.set_aside(queued.as_ref(), &items);
         }
         let is_first_turn = queued.is_some() && self.local.session.is_none();
-        if !self.summary.running && !(self.account_is_ready() && self.has_slot()) {
+        if !self.summary.as_stored().running && !(self.account_is_ready() && self.has_slot()) {
             return;
         }
         if let Err(error) = self.unpack().await {
@@ -1320,7 +1324,7 @@ impl Actor {
     fn wake(&mut self, why: String, note: &str) {
         if self.summary.archived.is_some() {
             self.local.notes.push(why);
-        } else if self.summary.running || self.local.wakes < MOST_WAKES {
+        } else if self.summary.as_stored().running || self.local.wakes < MOST_WAKES {
             self.nudge(why);
         } else {
             self.local.notes.push(why);
@@ -1510,7 +1514,8 @@ impl Actor {
 
     fn finish_plan(&mut self) {
         let goes_on = self.summary.question.is_some()
-            || self.summary.goes_on_later()
+            || !self.summary.waits.is_empty()
+            || !self.summary.wake_ups.is_empty()
             || !self.summary.background.is_empty();
         if goes_on {
             return;
@@ -1534,13 +1539,13 @@ impl Actor {
     }
 
     fn resume_in(&self) -> Option<Duration> {
-        let may_resume = self.summary.auto_resume && !self.is_behind() && self.account_is_ready();
-        let until = self.summary.paused_until_ms.filter(|_| may_resume)?;
-        Some(Duration::from_millis(until.saturating_sub(now_ms())))
+        let pause = self.summary.pause().filter(|pause| pause.goes_on)?;
+        let may_resume = !self.is_behind() && self.account_is_ready();
+        may_resume.then(|| Duration::from_millis(pause.until_ms.saturating_sub(now_ms())))
     }
 
     fn why_now(&self) -> &'static str {
-        if self.summary.tries_again {
+        if self.summary.as_stored().tries_again {
             return "Your usage limit may have reset.";
         }
         "Your usage limit has reset."

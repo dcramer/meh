@@ -560,7 +560,7 @@ async fn a_thread_where_nobody_is_signed_in_waits_for_that_and_starts_by_itself(
     std::fs::write(&about_the_account, "{}").unwrap();
     let runs = |its: &Option<Summary>| {
         its.as_ref()
-            .is_some_and(|its| its.running && its.sign_in.is_none())
+            .is_some_and(|its| its.now().is_running() && its.sign_in.is_none())
     };
     meh_testing::until(thread, runs).await;
     let heard = std::fs::read_to_string(place.folder.join("home/heard")).unwrap();
@@ -892,6 +892,9 @@ async fn each_exit_code_means_one_thing() {
 
     let refused = place.run("meh device remove atlas --yes");
     let waited = place.run("meh thread follow race --until-done --deadline 1s");
+    place.done("meh thread start 'Fix the docs' --title Docs");
+    place.done("meh thread archive docs --yes");
+    place.done("meh thread follow docs --until-done --deadline 1m");
     let failed = place.run("meh thread read nobody");
     let wrong = place.run("meh thread start");
     place.stop();

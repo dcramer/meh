@@ -1,6 +1,8 @@
 mod now;
+mod stored;
 
 pub use now::{Doing, HeldBy, Later, Need, Now, Pause, PausedBy, Work};
+pub use stored::Stored;
 
 use crate::{
     event::{
@@ -32,18 +34,18 @@ pub struct Summary {
     pub profile: ProfileId,
     pub choice: ModelChoice,
     pub parent: Option<ThreadId>,
-    pub running: bool,
+    running: bool,
     pub question: Option<QuestionId>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub blocked: bool,
+    blocked: bool,
     pub waiting_since_ms: Option<u64>,
-    pub paused_until_ms: Option<u64>,
-    pub auto_resume: bool,
+    paused_until_ms: Option<u64>,
+    auto_resume: bool,
     #[serde(default)]
-    pub tries_again: bool,
+    tries_again: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cut_off: Option<CutOff>,
-    pub failed: bool,
+    cut_off: Option<CutOff>,
+    failed: bool,
     pub pr: Option<PullRequest>,
     pub usage: Usage,
     pub last_active_ms: u64,
@@ -56,9 +58,9 @@ pub struct Summary {
     #[serde(default)]
     pub restored: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub due: bool,
+    due: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub held: Option<HeldBy>,
+    held: Option<HeldBy>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waits: Vec<Wait>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -324,14 +326,6 @@ impl Summary {
                 ..task.clone()
             })
             .collect();
-    }
-
-    pub fn is_busy(&self) -> bool {
-        self.now().is_running()
-    }
-
-    pub fn goes_on_later(&self) -> bool {
-        !self.waits.is_empty() || !self.wake_ups.is_empty()
     }
 
     pub fn goes_on_at_ms(&self) -> Option<u64> {
@@ -914,9 +908,9 @@ mod tests {
         log.push(EventKind::TurnStarted);
         log.push(tasks(&["Run the tests"]));
         assert_eq!(log.push(finished(TurnEnd::Finished)), Mark::Running);
-        assert!(!log.0.running && log.0.is_busy());
+        assert!(!log.0.running && log.0.now().is_running());
         assert_eq!(log.push(tasks(&[])), Mark::Idle);
-        assert!(!log.0.is_busy());
+        assert!(!log.0.now().is_running());
         log.push(tasks(&["Run the tests"]));
         let why = Archived::ByHand;
         assert_eq!(log.push(EventKind::Archived { why }), Mark::Idle);

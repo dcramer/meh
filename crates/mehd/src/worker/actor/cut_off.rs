@@ -83,9 +83,9 @@ impl Actor {
     }
 
     fn was_working(&self) -> bool {
-        let is_held = self.summary.paused_until_ms.is_some() || self.summary.sign_in.is_some();
+        let is_held = self.summary.pause().is_some() || self.summary.sign_in.is_some();
         let is_on_its_way = self.local.unheard.is_some() && !is_held;
-        self.summary.archived.is_none() && (self.summary.running || is_on_its_way)
+        self.summary.archived.is_none() && (self.summary.as_stored().running || is_on_its_way)
     }
 
     pub(super) async fn stop_for_now(&mut self) {
@@ -94,7 +94,7 @@ impl Actor {
         if !self.was_working() {
             return;
         }
-        let was_running = self.summary.running;
+        let was_running = self.summary.as_stored().running;
         self.pause_or_stop(CutOff::Meh, Duration::ZERO);
         self.let_go(was_running).await;
         processes::stop_soon(self.thread).await;
@@ -280,8 +280,8 @@ impl Actor {
     }
 
     pub(super) fn pick_up(&mut self) -> bool {
-        let is_paused = self.summary.paused_until_ms.is_some();
-        let Some(by) = self.summary.cut_off.filter(|_| is_paused) else {
+        let is_paused = self.summary.pause().is_some();
+        let Some(by) = self.summary.as_stored().cut_off.filter(|_| is_paused) else {
             return false;
         };
         self.put_back(by);

@@ -57,6 +57,7 @@ mod tests {
     use crate::sidebar::tests::Bench;
     use meh_link::{keys::DeviceKey, pairing::DeviceKind, shared::Device};
     use meh_proto::id::{DeviceId, QuestionId};
+    use meh_testing::Pretend as _;
     use serde_json::json;
 
     #[test]
@@ -81,7 +82,7 @@ mod tests {
         let parent = bench.thread("Release", |_| {});
         let here = bench.thread("Linux", |summary| {
             summary.parent = Some(parent);
-            summary.running = true;
+            summary.pretend("running", true);
             summary.said = Some("Looking.".into());
         });
         let there = bench.thread("macOS", |summary| {

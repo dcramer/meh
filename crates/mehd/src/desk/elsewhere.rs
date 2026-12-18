@@ -1,12 +1,11 @@
 use crate::{
-    desk::Desk,
-    log_error,
+    desk::{Desk, janitor::has_family_that_goes_on},
     words::say,
     worktree::{self, Toward},
 };
 use meh_link::{
     answer::{Failure, FailureKind, Request, read},
-    api::{Ask, Commits, Listed, Report, Threads, ask, family, order},
+    api::{Ask, Commits, Listed, Report, Threads, ask, order},
 };
 use meh_proto::id::{ProjectId, ThreadId};
 use tokio::sync::oneshot;
@@ -37,10 +36,17 @@ impl Desk {
     }
 
     pub async fn project_threads(&self, project: ProjectId) -> Result<Threads, String> {
-        let elsewhere = self.ask(ask::Threads { project }).await;
-        let elsewhere = elsewhere.unwrap_or_default().into_iter();
-        let mut all: Threads = elsewhere.map(|(id, known)| (id, known.listed)).collect();
-        all.retain(|_, listed| listed.worker != self.own());
+        let elsewhere = self.threads_elsewhere(project).await;
+        self.with_own(project, elsewhere.unwrap_or_default())
+    }
+
+    async fn threads_elsewhere(&self, project: ProjectId) -> Result<Threads, Failure> {
+        let known = self.ask(ask::Threads { project }).await?.into_iter();
+        let elsewhere = known.filter(|(_, known)| known.listed.worker != self.own());
+        Ok(elsewhere.map(|(id, known)| (id, known.listed)).collect())
+    }
+
+    fn with_own(&self, project: ProjectId, mut all: Threads) -> Result<Threads, String> {
         let here = self
             .worker()
             .all()
@@ -101,14 +107,12 @@ impl Desk {
         Ok(name)
     }
 
-    pub async fn has_busy_family(&self, thread: ThreadId) -> bool {
-        let Ok(project) = self.worker().project(thread) else {
-            return false;
+    pub async fn may_have_family_that_goes_on(&self, thread: ThreadId) -> Result<bool, String> {
+        let project = self.worker().project(thread).map_err(say)?;
+        let Ok(elsewhere) = self.threads_elsewhere(project).await else {
+            return Ok(true);
         };
-        let all = log_error("couldn't list threads", self.project_threads(project).await)
-            .unwrap_or_default();
-        family(&all, thread)
-            .iter()
-            .any(|id| all[id].summary.is_busy())
+        let all = self.with_own(project, elsewhere)?;
+        Ok(has_family_that_goes_on(&all, thread))
     }
 }

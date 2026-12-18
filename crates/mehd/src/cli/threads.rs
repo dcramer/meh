@@ -412,6 +412,7 @@ mod tests {
         },
         id::{DeviceId, ProfileId, ProjectId, WaitId},
     };
+    use meh_testing::Pretend as _;
 
     #[test]
     fn a_number_is_a_choice_and_anything_else_is_your_own_words() {
@@ -463,11 +464,14 @@ mod tests {
         };
         let order = [
             with(|it| it.question = Some(QuestionId::made_at(1))),
-            with(|it| (it.failed, it.unread) = (true, Some(1))),
+            with(|it| {
+                it.pretend("failed", true);
+                it.unread = Some(1);
+            }),
             with(|it| it.unread = Some(1)),
-            with(|it| it.running = true),
-            with(|it| it.paused_until_ms = Some(1)),
-            with(|it| it.failed = true),
+            with(|it| it.pretend("running", true)),
+            with(|it| it.pretend("paused_until_ms", 1)),
+            with(|it| it.pretend("failed", true)),
         ];
         assert!(order.each_ref().map(urgency).is_sorted_by(|a, b| a < b));
         assert_eq!(state(&order[2], 0), "finished, unread");
@@ -548,9 +552,9 @@ mod tests {
             [app, meh, crate::tools::state(&summary).to_owned()].join(" / ")
         };
         let unread = |it: &mut Summary| it.unread = Some(1);
-        let failed = |it: &mut Summary| it.failed = true;
-        let due = |it: &mut Summary| it.due = true;
-        let paused = |it: &mut Summary| it.paused_until_ms = Some(1);
+        let failed = |it: &mut Summary| it.pretend("failed", true);
+        let due = |it: &mut Summary| it.pretend("due", true);
+        let paused = |it: &mut Summary| it.pretend("paused_until_ms", 1);
         let asks = |it: &mut Summary| it.question = Some(QuestionId::made_at(1));
         let signed_out = |it: &mut Summary| it.sign_in = Some("Sign in".into());
         let quiet = "Quiet \"\" / finished / finished";
@@ -560,7 +564,7 @@ mod tests {
         assert_eq!(says(&[merged]), "Quiet \"merged\" / merged / merged");
         assert_eq!(says(&[failed]), "Quiet \"failed\" / failed / failed");
         let runs = "Working \"running\" / running / running";
-        assert_eq!(says(&[|it| it.running = true, merged]), runs);
+        assert_eq!(says(&[|it| it.pretend("running", true), merged]), runs);
         assert_eq!(
             says(&[runs_behind]),
             "Working \"running in the background\" / running in the background / running something in the background"
@@ -571,8 +575,8 @@ mod tests {
         for before in befores {
             assert_eq!(says(&[before, due]), starts);
         }
-        let updates = |it: &mut Summary| it.held = Some(HeldBy::Update);
-        let in_line = |it: &mut Summary| it.held = Some(HeldBy::Limit);
+        let updates = |it: &mut Summary| it.pretend("held", HeldBy::Update);
+        let in_line = |it: &mut Summary| it.pretend("held", HeldBy::Limit);
         let held = "Later \"waiting for an update\" / waiting for its device to update / waiting for its device to update";
         assert_eq!(says(&[due, updates]), held);
         assert_eq!(says(&[failed, due, updates]), held);
@@ -599,7 +603,7 @@ mod tests {
     fn an_archived_thread_is_that_and_nothing_else() {
         let mut summary = idle();
         summary.archived = Some(Archived::Merged);
-        summary.due = true;
+        summary.pretend("due", true);
         let said = |it: &Summary| (state(it, 0), crate::tools::state(it));
         assert_eq!(said(&summary), ("archived".into(), "archived"));
         merged(&mut summary);
@@ -609,9 +613,9 @@ mod tests {
     #[test]
     fn meh_lists_one_about_to_start_with_what_runs() {
         let mut starts = idle();
-        starts.due = true;
+        starts.pretend("due", true);
         let mut runs = idle();
-        runs.running = true;
+        runs.pretend("running", true);
         assert_eq!(urgency(&starts), urgency(&runs));
     }
 }

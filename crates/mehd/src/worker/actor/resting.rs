@@ -4,7 +4,7 @@ use tokio::time::Instant;
 impl Actor {
     fn may_rest(&self) -> bool {
         let summary = &self.summary;
-        let is_at_work = summary.running
+        let is_at_work = summary.as_stored().running
             || summary.question.is_some()
             || !summary.background.is_empty()
             || !summary.wake_ups.is_empty();

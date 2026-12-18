@@ -122,6 +122,7 @@ fn what_goes(unsaved: &[UnsavedFolder]) -> String {
 mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
+    use meh_testing::Pretend as _;
 
     #[test]
     fn an_archived_thread_says_why_its_folder_or_a_subthreads_is_still_there() {
@@ -173,7 +174,13 @@ mod tests {
         let label = asks.folders.unwrap().label;
         assert_eq!(label, "Delete its subthread's worktree too");
 
-        bench.index.threads.get_mut(&race).unwrap().summary.running = true;
+        bench
+            .index
+            .threads
+            .get_mut(&race)
+            .unwrap()
+            .summary
+            .pretend("running", true);
         let asks = ask(&bench, &[]).unwrap();
         assert_eq!(asks.button, "Stop and archive");
         assert_eq!(asks.folders, None);

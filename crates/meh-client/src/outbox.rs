@@ -191,9 +191,8 @@ impl Unsent {
         let Where::Computer { id } = start.on else {
             return None;
         };
-        let mut listed = listed(start, &self.content, id, self.at_ms)?;
-        listed.summary.due = self.not_sent.is_none();
-        Some(listed)
+        let goes = self.not_sent.is_none();
+        listed(start, &self.content, id, self.at_ms, goes)
     }
 }
 
@@ -827,7 +826,13 @@ pub fn is_starting(listed: &Listed) -> bool {
     listed.summary.seq == 0
 }
 
-fn listed(start: &StartThread, content: &[Block], worker: DeviceId, now_ms: u64) -> Option<Listed> {
+fn listed(
+    start: &StartThread,
+    content: &[Block],
+    worker: DeviceId,
+    now_ms: u64,
+    goes: bool,
+) -> Option<Listed> {
     let created = Event {
         seq: 1,
         at_ms: now_ms,
@@ -838,15 +843,11 @@ fn listed(start: &StartThread, content: &[Block], worker: DeviceId, now_ms: u64)
             parent: start.parent,
         },
     };
-    let summary = Summary::start(&created).ok()?;
+    let mut summary = Summary::not_created_yet(&created, goes).ok()?;
+    summary.notes.clone_from(&start.notes);
     Some(Listed {
         worker,
         project: start.project,
-        summary: Summary {
-            seq: 0,
-            due: true,
-            notes: start.notes.clone(),
-            ..summary
-        },
+        summary,
     })
 }

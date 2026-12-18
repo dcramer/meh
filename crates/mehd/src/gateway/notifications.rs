@@ -105,7 +105,7 @@ fn newest(thread: ThreadId, summary: &Summary) -> Option<Newest> {
         let said = summary.unread_because.as_ref().or(summary.said.as_ref());
         said.cloned().unwrap_or_default()
     };
-    let what = match summary.failed || summary.unread_because.is_some() {
+    let what = match summary.now().failed || summary.unread_because.is_some() {
         true => Happened::Failed { text: text() },
         false => Happened::Finished,
     };

@@ -330,3 +330,49 @@ async fn a_subthread_on_another_device_is_unread_if_nobody_waits_for_it() {
     meh_testing::until(unread, Option::is_some).await;
     apart.hears(&apart.there, parent, &["Child"]).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_stays_until_a_subthread_on_another_device_is_known_to_be_over() {
+    let mut apart = Apart::new().await;
+    let (id, name) = (apart.project, "api".into());
+    apart.net.gateway.set(Op::Project { id, name }).unwrap();
+    apart.links().await;
+    let knows_project = async || apart.there.state().projects.contains_key(&id);
+    meh_testing::until(knows_project, |knows| *knows).await;
+    let parent = apart.starts(&apart.there, "Parent", None).await;
+    apart.knows(parent).await;
+    let child = apart.starts(&apart.here, "Child", Some(parent)).await;
+    apart.hears(&apart.there, parent, &["Child"]).await;
+    let wait = Wait {
+        until_ms: u64::MAX,
+        ..a_wait_thats_over()
+    };
+    apart.here.worker().wait(child, wait).await.unwrap();
+    let known = async || apart.net.gateway.index().threads[&child].summary.clone();
+    meh_testing::until(known, Summary::goes_on_by_itself).await;
+
+    let at_once = Archiving {
+        merged_after_ms: Some(0),
+        closed_after_ms: Some(0),
+        empty_after_ms: Some(0),
+    };
+    let there = apart.there.clone();
+    let tidied = async || {
+        let worker = there.worker();
+        settled(worker).await;
+        let upto = worker.summary(parent).unwrap().seq;
+        worker.read(parent, upto).await.unwrap();
+        there.archive_finished(&at_once).await.unwrap();
+        worker.summary(parent).unwrap().archived
+    };
+    assert_eq!(tidied().await, None, "its subthread waits");
+
+    apart.goes_away().await;
+    let worker = apart.here.worker();
+    worker.archive(child, Archived::ByHand).await.unwrap();
+    assert_eq!(tidied().await, None, "nobody can say how its subthread is");
+
+    apart.links().await;
+    let archived = meh_testing::until(tidied, Option::is_some).await;
+    assert_eq!(archived, Some(Archived::Empty));
+}

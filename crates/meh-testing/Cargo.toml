@@ -1,6 +1,6 @@
 [package]
 name = "meh-testing"
-description = "How tests wait"
+description = "How tests wait, and pretend"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,4 +10,7 @@ publish = false
 workspace = true
 
 [dependencies]
+meh-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

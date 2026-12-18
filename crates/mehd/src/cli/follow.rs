@@ -9,9 +9,13 @@ use crate::{
     problem::{Exit, Problem, Result},
     words,
 };
-use meh_link::api::ThreadNews;
+use meh_link::{
+    api::{News, ThreadNews},
+    client::{ClientError, Stream},
+};
 use meh_proto::{
     event::{CutOff, EventKind, StepKind, StepStatus, SubthreadEnd, TurnEnd, WaitEnd},
+    id::ThreadId,
     thread::{Doing, Later, Need, PausedBy, Summary},
 };
 use std::time::Duration;
@@ -55,15 +59,16 @@ async fn follow(
     };
     let tail = threads::newest_until(reach, thread, has_turn).await?;
     let turn = tail.iter().rev().find(|event| is_turn(&event.kind));
-    let mut after = turn.map_or(thread.summary().seq, |turn| turn.seq - 1);
-    let mut summary = thread.summary().clone();
+    let mut its = Its {
+        shown: turn.map_or(thread.summary().seq, |turn| turn.seq - 1),
+        ..Its::default()
+    };
     let mut last_error = None;
     let mut retries = 0;
     loop {
-        let path = format!("/v1/threads/{}/events?after={after}", thread.id);
-        let mut stream = match reach.stream::<ThreadNews>(&path).await {
-            Ok(stream) => stream,
-            Err(problem) if retries < MOST_RETRIES && after > 0 && last_error.is_some() => {
+        let (mut events, mut news) = match streams(reach, thread.id, its.shown, until_done).await {
+            Ok(streams) => streams,
+            Err(problem) if retries < MOST_RETRIES && its.shown > 0 && last_error.is_some() => {
                 retries += 1;
                 last_error = Some(problem);
                 tokio::time::sleep(Duration::from_secs(2)).await;
@@ -71,32 +76,96 @@ async fn follow(
             }
             Err(problem) => return Err(problem),
         };
-        let mut is_caught_up = false;
-        while let Ok(news) = stream.next().await {
+        its.connects();
+        loop {
+            let told = tokio::select! {
+                told = events.next() => told,
+                Some(news) = next(news.as_mut()) => match news {
+                    Ok(news) => {
+                        its.hear(thread.id, news);
+                        if let Some(summary) = its.over() {
+                            return ended(summary, name);
+                        }
+                        continue;
+                    }
+                    Err(_) => break,
+                },
+            };
+            let Ok(told) = told else { break };
             retries = 0;
-            if !matches!(news, ThreadNews::Live { .. }) {
-                out.line(&news);
+            if !matches!(told, ThreadNews::Live { .. }) {
+                out.line(&told);
             }
-            match news {
+            match told {
                 ThreadNews::Event { event } => {
-                    after = event.seq;
+                    its.shown = event.last_seq();
                     if let Some(text) = say(&event.kind, name) {
                         out.say(text);
                     }
-                    let _ = summary.apply(&event);
                 }
-                ThreadNews::CaughtUp => is_caught_up = true,
+                ThreadNews::CaughtUp => its.is_caught_up = true,
                 ThreadNews::Offline => {
                     out.say(format!("{} is offline. Waiting for it.", thread.computer));
                 }
                 ThreadNews::Gone => return Err(format!("{name} was deleted").into()),
                 ThreadNews::Live { .. } | ThreadNews::Turns { .. } => {}
             }
-            if until_done && is_caught_up && is_over(&summary) {
-                return ended(&summary, name);
+            if let Some(summary) = its.over() {
+                return ended(summary, name);
             }
         }
         last_error = Some(Problem::unreachable("lost the connection to the gateway"));
+    }
+}
+
+async fn streams(
+    reach: &Reach,
+    thread: ThreadId,
+    after: u64,
+    until_done: bool,
+) -> Result<(Stream<ThreadNews>, Option<Stream<News>>)> {
+    let path = format!("/v1/threads/{thread}/events?after={after}");
+    let events = reach.stream(&path).await?;
+    let news = match until_done {
+        true => Some(reach.stream("/v1/news").await?),
+        false => None,
+    };
+    Ok((events, news))
+}
+
+async fn next(news: Option<&mut Stream<News>>) -> Option<std::result::Result<News, ClientError>> {
+    Some(news?.next().await)
+}
+
+#[derive(Default)]
+struct Its {
+    shown: u64,
+    is_caught_up: bool,
+    summary: Option<Summary>,
+}
+
+impl Its {
+    fn connects(&mut self) {
+        self.is_caught_up = false;
+        self.summary = None;
+    }
+
+    fn hear(&mut self, thread: ThreadId, news: News) {
+        let listed = match news {
+            News::All { mut index } => index.threads.remove(&thread),
+            News::Thread {
+                thread: its,
+                listed,
+            } if its == thread => Some(*listed),
+            _ => return,
+        };
+        self.summary = listed.map(|listed| listed.summary);
+    }
+
+    fn over(&self) -> Option<&Summary> {
+        let summary = self.summary.as_ref()?;
+        let is_shown = self.is_caught_up && self.shown == summary.seq;
+        (is_shown && is_over(summary)).then_some(summary)
     }
 }
 
@@ -222,9 +291,11 @@ fn say(kind: &EventKind, name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_link::api::Listed;
+    use meh_proto::id::{DeviceId, ProjectId};
     use serde_json::{Value, json};
 
-    fn over(change: Value) -> Option<String> {
+    fn summary(change: &Value) -> Summary {
         let mut json = json!({
             "seq": 1, "title": "t", "profile": meh_proto::id::ProfileId::made_at(1),
             "choice": {"model": "m", "effort": null}, "parent": null, "running": false,
@@ -235,7 +306,11 @@ mod tests {
         for (name, value) in change.as_object().unwrap() {
             json[name] = value.clone();
         }
-        let summary: Summary = serde_json::from_value(json).unwrap();
+        serde_json::from_value(json).unwrap()
+    }
+
+    fn over(change: &Value) -> Option<String> {
+        let summary = summary(change);
         let ended = || ended(&summary, "race").map_or_else(|why| why.text, |()| "done".into());
         is_over(&summary).then(ended)
     }
@@ -253,7 +328,7 @@ mod tests {
             json!({"background": task}),
             json!({"paused_until_ms": 9, "auto_resume": true}),
         ] {
-            assert_eq!(over(goes_on.clone()), None, "{goes_on}");
+            assert_eq!(over(&goes_on), None, "{goes_on}");
         }
         for (ends, why) in [
             (json!({}), "done"),
@@ -270,7 +345,44 @@ mod tests {
                 "race was cut off",
             ),
         ] {
-            assert_eq!(over(ends.clone()).as_deref(), Some(why), "{ends}");
+            assert_eq!(over(&ends).as_deref(), Some(why), "{ends}");
         }
+    }
+
+    #[test]
+    fn what_the_gateway_keeps_decides_once_all_of_it_was_shown() {
+        let (own, another) = (ThreadId::made_at(1), ThreadId::made_at(2));
+        let tells = |thread, change: Value| News::Thread {
+            thread,
+            listed: Box::new(Listed {
+                worker: DeviceId::made_at(1),
+                project: ProjectId::made_at(1),
+                summary: summary(&change),
+            }),
+        };
+        let mut its = Its {
+            shown: 7,
+            is_caught_up: true,
+            summary: None,
+        };
+        assert!(its.over().is_none(), "nobody said how it is");
+        its.hear(own, tells(own, json!({"seq": 7, "due": true})));
+        its.hear(own, tells(another, json!({"seq": 7})));
+        assert!(its.over().is_none(), "it's in line, which no event says");
+        its.hear(own, tells(own, json!({"seq": 9})));
+        assert!(its.over().is_none(), "two events are still to come");
+        its.shown = 9;
+        assert!(its.over().is_some());
+        its.shown = 10;
+        assert!(its.over().is_none(), "what was kept is older than that");
+        its.hear(own, tells(own, json!({"seq": 10})));
+        assert!(its.over().is_some());
+        its.connects();
+        its.is_caught_up = true;
+        assert!(its.over().is_none(), "it's from before the connection");
+        its.hear(own, tells(own, json!({"seq": 10, "due": true})));
+        assert!(its.over().is_none());
+        its.hear(own, tells(own, json!({"seq": 10})));
+        assert!(its.over().is_some(), "it was held, without an event");
     }
 }

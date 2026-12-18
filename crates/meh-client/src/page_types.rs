@@ -13,8 +13,8 @@ use meh_proto::{
     },
     outline::outline,
     pr::{PrCard, Size},
-    thread::Summary,
 };
+use meh_testing::Pretend as _;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
@@ -189,35 +189,30 @@ fn events() -> Vec<Event> {
 }
 
 fn on_page() -> Vec<OnPage> {
-    let paused = Summary {
-        paused_until_ms: Some(1),
-        profile: id(1),
-        ..sidebar::tests::summary("Paused")
+    let summary = |title| {
+        let mut summary = sidebar::tests::summary(title);
+        summary.profile = id(1);
+        summary
     };
-    let waits = Summary {
-        waits: vec![Wait {
-            id: id(1),
-            what: Awaited::Checks,
-            text: "text".into(),
-            until_ms: 1,
-        }],
-        profile: id(1),
-        ..sidebar::tests::summary("Waits")
-    };
-    let asks = Summary {
-        running: true,
-        question: Some(id(1)),
-        waiting_since_ms: Some(1),
-        pr: Some(PullRequest {
-            number: 1,
-            url: "https://example.com/1".into(),
-            state: PrState::Open,
-            checks: Checks::Passing,
-            changes_requested: true,
-        }),
-        profile: id(1),
-        ..sidebar::tests::summary("Asks")
-    };
+    let mut paused = summary("Paused");
+    paused.pretend("paused_until_ms", 1);
+    let mut waits = summary("Waits");
+    waits.waits = vec![Wait {
+        id: id(1),
+        what: Awaited::Checks,
+        text: "text".into(),
+        until_ms: 1,
+    }];
+    let mut asks = summary("Asks");
+    asks.pretend("running", true);
+    (asks.question, asks.waiting_since_ms) = (Some(id(1)), Some(1));
+    asks.pr = Some(PullRequest {
+        number: 1,
+        url: "https://example.com/1".into(),
+        state: PrState::Open,
+        checks: Checks::Passing,
+        changes_requested: true,
+    });
     [asks, paused, waits].iter().map(OnPage::from).collect()
 }
 

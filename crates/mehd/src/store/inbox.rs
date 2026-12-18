@@ -94,17 +94,17 @@ pub fn over(thread: ThreadId, line: u64) -> String {
 }
 
 pub fn note_whats_coming(db: &Connection, thread: ThreadId, summary: &mut Summary) -> Result<()> {
-    let is_held = summary.paused_until_ms.is_some() || summary.sign_in.is_some();
+    let is_held = summary.pause().is_some() || summary.sign_in.is_some();
     if is_held || summary.archived.is_some() {
-        summary.due = false;
+        summary.store_due(false);
         return Ok(());
     }
-    if summary.running {
+    if summary.as_stored().running {
         return Ok(());
     }
     let local = read_local(db, thread)?;
     let is_told_something = local.nudge.is_some() || local.unheard.is_some();
-    summary.due = is_told_something || has_a_message(db, thread, &local)? || {
+    let is_due = is_told_something || has_a_message(db, thread, &local)? || {
         let mut query = db.prepare_cached(
             "SELECT EXISTS (
                  SELECT 1 FROM inbox
@@ -116,6 +116,7 @@ pub fn note_whats_coming(db: &Connection, thread: ThreadId, summary: &mut Summar
             |row| row.get(0),
         )?
     };
+    summary.store_due(is_due);
     Ok(())
 }
 

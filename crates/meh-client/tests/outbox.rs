@@ -21,6 +21,7 @@ use meh_proto::{
     event::{EventKind, ModelChoice},
     extension::Notes,
     id::{MessageId, ThreadId},
+    thread::Doing,
 };
 use serde_json::json;
 use std::path::PathBuf;
@@ -186,7 +187,7 @@ impl<'a> App<'a> {
 
     fn has_finished(&self, thread: ThreadId) -> bool {
         let listed = self.index.threads.get(&thread);
-        listed.is_some_and(|it| !is_starting(it) && !it.summary.running && !it.summary.due)
+        listed.is_some_and(|it| !is_starting(it) && it.summary.now().doing == Doing::Over)
     }
 
     fn put_away(&mut self, thread: ThreadId, command: &ThreadCommand) {
@@ -213,7 +214,7 @@ fn while_it_works(atlas: &Atlas) -> (App<'_>, ThreadId) {
     let mut app = App::new(atlas);
     let thread = app.start(TAKES_LONG);
     app.until("the agent works", |app| {
-        app.index.threads[&thread].summary.running
+        app.index.threads[&thread].summary.now().is_in_a_turn()
     });
     app.has_nothing_left();
     (app, thread)

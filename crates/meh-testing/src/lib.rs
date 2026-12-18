@@ -1,3 +1,6 @@
+mod pretend;
+
+pub use pretend::Pretend;
 use std::{fmt::Debug, panic::Location, time::Duration};
 use tokio::time::{Instant, advance, pause, resume, sleep, timeout};
 

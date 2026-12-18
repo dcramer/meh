@@ -196,7 +196,7 @@ impl Actor {
             return Ok(());
         }
         let before = self.local.clone();
-        let has_no_turns_left = !self.summary.running && self.local.wakes >= MOST_WAKES;
+        let has_no_turns_left = !self.summary.as_stored().running && self.local.wakes >= MOST_WAKES;
         let waits_for_you = !details.is_empty() && has_no_turns_left;
         if waits_for_you {
             self.local.notes.push(details.join("\n\n"));

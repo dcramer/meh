@@ -67,7 +67,11 @@ impl History {
     }
 
     fn runs(&self) -> bool {
-        self.worker.summary(self.thread).unwrap().running
+        self.worker
+            .summary(self.thread)
+            .unwrap()
+            .as_stored()
+            .running
     }
 
     fn has_agent(&self) -> bool {

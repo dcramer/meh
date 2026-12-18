@@ -469,7 +469,7 @@ fn until(
 fn settled(worker: &Worker) -> impl Future<Output = ()> {
     let busy = || {
         let all = worker.all().unwrap().into_values();
-        let all = all.filter(|(_, summary)| summary.is_busy());
+        let all = all.filter(|(_, summary)| summary.now().is_running());
         all.collect::<Vec<_>>()
     };
     meh_testing::soon_or_say(worker.settled(), busy)
@@ -1152,7 +1152,8 @@ async fn a_pinned_thread_stays_while_its_finished_subthreads_go() {
     let finished = |index: &Index| {
         all.iter().all(|id| {
             let listed = index.threads.get(id);
-            listed.is_some_and(|it| it.summary.seq > 1 && !it.summary.due && !it.summary.is_busy())
+            listed
+                .is_some_and(|it| it.summary.seq > 1 && !it.summary.now().is_working_or_about_to())
         })
     };
     until(&mut news, &mut index, finished).await;
@@ -1188,7 +1189,8 @@ async fn archiving_deletes_the_folders_you_agreed_to_and_loses_nothing_else() {
     let finished = |index: &Index| {
         [thread, below].iter().all(|id| {
             let listed = index.threads.get(id);
-            listed.is_some_and(|it| it.summary.seq > 1 && !it.summary.due && !it.summary.is_busy())
+            listed
+                .is_some_and(|it| it.summary.seq > 1 && !it.summary.now().is_working_or_about_to())
         })
     };
     until(&mut news, &mut index, finished).await;
@@ -3328,7 +3330,7 @@ impl Remote {
             is_woken.await;
             is_settled.await;
             let summary = worker.summary(thread).unwrap();
-            assert!(!summary.is_busy(), "{summary:?}");
+            assert!(!summary.now().is_running(), "{summary:?}");
             assert_eq!(woken(), wakes);
         }
     }

@@ -350,10 +350,10 @@ impl Store {
             inbox::hear(&tx, &id)?;
         }
         let mut told = None;
-        let (was_due, mut now) = (summary.due, summary);
+        let (was_due, mut now) = (summary.as_stored().due, summary);
         inbox::note_whats_coming(&tx, thread, &mut now)?;
         if events.is_empty() && !change.settles {
-            now.due |= was_due;
+            now.store_due(now.as_stored().due || was_due);
             if now.goes_on_by_itself() {
                 inbox::tell_the_parent(&tx, thread, &now, &[])?;
             }
@@ -361,7 +361,7 @@ impl Store {
             told = inbox::tell_the_parent(&tx, thread, &now, &change.events)?;
         }
         let summary = now;
-        if !events.is_empty() || summary.due != was_due {
+        if !events.is_empty() || summary.as_stored().due != was_due {
             write_summary(&tx, thread, &summary)?;
         }
         tx.commit()?;

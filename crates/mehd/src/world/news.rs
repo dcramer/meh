@@ -269,7 +269,7 @@ async fn an_archived_parent_stays_archived_and_hears_when_its_back() {
     its.ends().await;
     its.hears(1).await;
     let summary = its.worker().summary(its.parent).unwrap();
-    assert!(summary.archived.is_some() && !summary.running);
+    assert!(summary.archived.is_some() && !summary.as_stored().running);
     its.worker().restore(its.parent).await.unwrap();
     let words = its.next_words_to(its.parent).await;
     assert!(
@@ -511,7 +511,7 @@ async fn deleting_a_subthread_in_line_is_news_also_if_it_had_finished_before() {
     its.worker().set_most_turns(Some(1)).unwrap();
     let woken = its.worker().wake(its.child, "The checks failed.".into());
     woken.await.unwrap();
-    assert!(its.worker().summary(its.child).unwrap().due);
+    assert!(its.worker().summary(its.child).unwrap().as_stored().due);
     its.worker().delete(its.child).await.unwrap();
     its.worker().settled().await;
     assert_eq!(its.hears(2).await[1].0, SubthreadEnd::Stopped);
@@ -643,7 +643,7 @@ async fn a_subthread_that_cant_start_again_after_it_was_woken_failed() {
     its.world.crowd.cant_start(true);
     let woken = its.worker().wake(its.child, "The checks failed.".into());
     woken.await.unwrap();
-    let has_failed = || its.worker().summary(its.child).unwrap().failed;
+    let has_failed = || its.worker().summary(its.child).unwrap().now().failed;
     its.world.until("it should fail", has_failed).await;
     assert_eq!(its.hears(2).await[1].0, SubthreadEnd::Failed);
 }

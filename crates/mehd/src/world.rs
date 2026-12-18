@@ -388,7 +388,7 @@ impl World {
 
     async fn until_idle(&self, on: usize, thread: ThreadId) {
         let worker = self.devices[on].worker();
-        let is_idle = || !worker.summary(thread).unwrap().running;
+        let is_idle = || !worker.summary(thread).unwrap().now().is_in_a_turn();
         self.until("a turn should end", is_idle).await;
     }
 
@@ -544,7 +544,7 @@ fn is_settled(desk: &Desk) -> bool {
     let all = desk.worker().all().unwrap();
     let goes_on = all
         .values()
-        .any(|(_, summary)| summary.goes_on_by_itself() || summary.running);
+        .any(|(_, summary)| summary.goes_on_by_itself() || summary.now().is_in_a_turn());
     let open = "SELECT (SELECT count(*) FROM outbox)
              + (SELECT count(*) FROM threads WHERE owes_news)
              + (SELECT count(*) FROM inbox WHERE state = 'handed')

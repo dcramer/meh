@@ -478,6 +478,7 @@ mod tests {
         id::{DeviceId, ProjectId},
         outline::Skipped,
     };
+    use meh_testing::Pretend as _;
 
     const LIMITS: Limits = Limits {
         early: 5,
@@ -514,11 +515,10 @@ mod tests {
     }
 
     fn page(seq: u64, before: Option<u64>, turns: Vec<Vec<Event>>) -> TurnPage {
+        let mut summary = summary("Fix the login page");
+        summary.seq = seq;
         TurnPage {
-            summary: Summary {
-                seq,
-                ..summary("Fix the login page")
-            },
+            summary,
             turns: turns.into_iter().map(turn).collect(),
             before,
         }
@@ -559,12 +559,9 @@ mod tests {
         };
         index.workers.insert(worker, info);
         for &(id, seq, running) in all {
-            let summary = Summary {
-                seq,
-                running,
-                last_active_ms: id,
-                ..summary("Fix the login page")
-            };
+            let mut summary = summary("Fix the login page");
+            (summary.seq, summary.last_active_ms) = (seq, id);
+            summary.pretend("running", running);
             let listed = Listed {
                 worker,
                 project: ProjectId::made_at(1),

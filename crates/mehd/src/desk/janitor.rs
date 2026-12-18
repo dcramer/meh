@@ -6,7 +6,7 @@ use crate::{
     worktree,
 };
 use meh_link::{
-    api::{Threads, root},
+    api::{Threads, family, root},
     shared::Archiving,
 };
 use meh_proto::{
@@ -179,7 +179,11 @@ impl Desk {
                     self.is_open(id) || summary.is_ok_and(|it| keeps_its_family(&it))
                 };
                 let quiet = !busy(thread) && !self.family(thread)?.into_iter().any(busy);
-                if quiet && !self.has_busy_family(thread).await {
+                if !quiet {
+                    continue;
+                }
+                let goes_on = self.may_have_family_that_goes_on(thread).await;
+                if log_error("couldn't list threads", goes_on) == Some(false) {
                     self.archive(thread, why).await?;
                 }
             }
@@ -274,6 +278,11 @@ fn keeps_its_family(summary: &Summary) -> bool {
     now.is_running() || wakes_up || summary.goes_on_by_itself()
 }
 
+pub fn has_family_that_goes_on(all: &Threads, thread: ThreadId) -> bool {
+    let below = family(all, thread);
+    below.iter().any(|id| keeps_its_family(&all[id].summary))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,6 +291,7 @@ mod tests {
         event::{Awaited, Checks, Event, EventKind, ModelChoice, PullRequest, Wait},
         id::{DeviceId, ProfileId, ProjectId, WaitId},
     };
+    use meh_testing::Pretend as _;
 
     const HOUR: u64 = 60 * 60 * 1000;
 
@@ -378,9 +388,15 @@ mod tests {
     fn a_finished_pull_request_isnt_the_end_of_a_thread_that_goes_on() {
         let goes_on: [fn(&mut Summary); 5] = [
             |s| s.waits = vec![a_wait()],
-            |s| s.due = true,
-            |s| (s.failed, s.waits) = (true, vec![a_wait()]),
-            |s| (s.failed, s.due) = (true, true),
+            |s| s.pretend("due", true),
+            |s| {
+                s.pretend("failed", true);
+                s.waits = vec![a_wait()];
+            },
+            |s| {
+                s.pretend("failed", true);
+                s.pretend("due", true);
+            },
             |s| {
                 s.wake_ups = vec![meh_proto::event::WakeUp {
                     id: "c".into(),
@@ -399,7 +415,7 @@ mod tests {
                 assert!(!stale(&summary, 0, long), "{pr:?}, {at}");
             }
             let mut over = thread(pr);
-            over.failed = true;
+            over.pretend("failed", true);
             assert!(goes(&over).is_some(), "{pr:?}: it failed, and that's all");
         }
     }
@@ -407,7 +423,7 @@ mod tests {
     #[test]
     fn a_family_stays_while_one_of_it_runs_or_goes_on() {
         let wakes_up = |s: &mut Summary| {
-            s.failed = true;
+            s.pretend("failed", true);
             s.wake_ups = vec![meh_proto::event::WakeUp {
                 id: "c".into(),
                 text: "Look at the release".into(),
@@ -416,11 +432,17 @@ mod tests {
         };
         let stays: [fn(&mut Summary); 6] = [
             wakes_up,
-            |s| s.running = true,
-            |s| (s.running, s.blocked) = (true, true),
-            |s| s.due = true,
+            |s| s.pretend("running", true),
+            |s| {
+                s.pretend("running", true);
+                s.pretend("blocked", true);
+            },
+            |s| s.pretend("due", true),
             |s| s.waits = vec![a_wait()],
-            |s| (s.paused_until_ms, s.auto_resume) = (Some(1), true),
+            |s| {
+                s.pretend("paused_until_ms", 1);
+                s.pretend("auto_resume", true);
+            },
         ];
         for (at, change) in stays.iter().enumerate() {
             let mut summary = thread(None);
@@ -474,14 +496,14 @@ mod tests {
     fn a_subthread_goes_with_its_root_unless_that_is_pinned() {
         let [root, child, grandchild] = [1, 2, 3].map(ThreadId::made_at);
         let (worker, project) = (DeviceId::made_at(1), ProjectId::made_at(1));
-        let listed = |parent, pinned| Listed {
-            worker,
-            project,
-            summary: Summary {
-                parent,
-                pinned,
-                ..thread(None)
-            },
+        let listed = |parent, pinned| {
+            let mut summary = thread(None);
+            (summary.parent, summary.pinned) = (parent, pinned);
+            Listed {
+                worker,
+                project,
+                summary,
+            }
         };
         let by_themselves = |root_pinned, child_pinned| {
             let all = Threads::from([
@@ -499,9 +521,36 @@ mod tests {
     }
 
     #[test]
+    fn a_family_goes_on_wherever_the_one_that_does_is() {
+        let [root, child, grandchild] = [1, 2, 3].map(ThreadId::made_at);
+        let below = |change: fn(&mut Summary)| {
+            let mut all = Threads::new();
+            for (id, parent) in [(root, None), (child, Some(root)), (grandchild, Some(child))] {
+                let mut summary = thread(None);
+                summary.parent = parent;
+                if id == grandchild {
+                    change(&mut summary);
+                }
+                let worker = DeviceId::made_at(u64::from(id == grandchild));
+                let project = ProjectId::made_at(1);
+                let listed = Listed {
+                    worker,
+                    project,
+                    summary,
+                };
+                all.insert(id, listed);
+            }
+            [root, child, grandchild].map(|id| has_family_that_goes_on(&all, id))
+        };
+        assert_eq!(below(|_| {}), [false; 3]);
+        assert_eq!(below(|s| s.pretend("due", true)), [true, true, false]);
+        assert_eq!(below(|s| s.waits = vec![a_wait()]), [true, true, false]);
+    }
+
+    #[test]
     fn never_while_someone_might_still_want_it() {
         let busy: [fn(&mut Summary); 7] = [
-            |s| s.running = true,
+            |s| s.pretend("running", true),
             |s| {
                 s.background = vec![meh_proto::event::BackgroundTask {
                     id: "b1".into(),
@@ -510,7 +559,7 @@ mod tests {
                 }];
             },
             |s| s.question = Some(meh_proto::id::QuestionId::made_at(1)),
-            |s| s.paused_until_ms = Some(1),
+            |s| s.pretend("paused_until_ms", 1),
             |s| s.waits = vec![a_wait()],
             |s| s.pinned = true,
             |s| s.restored = true,

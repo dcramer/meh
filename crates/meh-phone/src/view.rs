@@ -188,6 +188,7 @@ mod tests {
     use super::*;
     use meh_link::api::Listed;
     use meh_proto::id::{ProjectId, ThreadId};
+    use meh_testing::Pretend as _;
     use std::path::Path;
 
     const ICONS: &str = "../../ios/Meh/Assets.xcassets/Icons";
@@ -245,18 +246,18 @@ mod tests {
         let goes_out = |change: fn(&mut meh_proto::thread::Summary)| {
             let (mut index, id) = (Index::default(), ThreadId::made_at(1));
             let mut listed = thread(ProjectId::made_at(1), "Fix it", None, false);
-            listed.summary.paused_until_ms = Some(9);
-            listed.summary.auto_resume = true;
+            listed.summary.pretend("paused_until_ms", 9);
+            listed.summary.pretend("auto_resume", true);
             change(&mut listed.summary);
             index.threads.insert(id, listed);
             let view = build(&index, DeviceId::made_at(9), &sidebar::Showing::default());
             view["threads"][id.to_string()]["goes_out_at_ms"].clone()
         };
         assert_eq!(goes_out(|_| {}), json!(9));
-        assert_eq!(goes_out(|s| s.auto_resume = false), json!(null));
-        assert_eq!(goes_out(|s| s.tries_again = true), json!(null));
+        assert_eq!(goes_out(|s| s.pretend("auto_resume", false)), json!(null));
+        assert_eq!(goes_out(|s| s.pretend("tries_again", true)), json!(null));
         let cut_off = |s: &mut meh_proto::thread::Summary| {
-            s.cut_off = Some(meh_proto::event::CutOff::Meh);
+            s.pretend("cut_off", meh_proto::event::CutOff::Meh);
         };
         assert_eq!(goes_out(cut_off), json!(null));
     }

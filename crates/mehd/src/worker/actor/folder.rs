@@ -95,7 +95,7 @@ impl Actor {
         let just_failed = failed.is_some_and(|(at_ms, script)| {
             cleanup == Some(script) && now_ms().saturating_sub(*at_ms) < CLEAN_AGAIN_MS
         });
-        let is_used = self.summary.archived.is_none() || self.summary.running;
+        let is_used = self.summary.archived.is_none() || self.summary.as_stored().running;
         if just_failed || is_used || self.cleaning.is_some() {
             return Ok(Some(Cleanup::Kept));
         }

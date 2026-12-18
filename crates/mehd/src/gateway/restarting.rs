@@ -1,6 +1,6 @@
 use super::{Core, Gateway, Result};
 use crate::update::trial::REACHES_WITHIN;
-use meh_link::api::{News, What};
+use meh_link::api::{Listed, News, What};
 use meh_proto::{
     id::{DeviceId, ThreadId},
     thread::HeldBy,
@@ -16,7 +16,12 @@ impl Core {
         info.is_some_and(|info| info.is_restarting)
     }
 
-    pub(super) fn held(&self, worker: DeviceId, thread: ThreadId) -> Option<HeldBy> {
+    pub(super) fn show_if_held(&self, thread: ThreadId, listed: &mut Listed) {
+        let held = self.held(listed.worker, thread);
+        listed.summary.store_held(held);
+    }
+
+    fn held(&self, worker: DeviceId, thread: ThreadId) -> Option<HeldBy> {
         self.index.workers.get(&worker)?.holds(thread)
     }
 }
@@ -25,7 +30,8 @@ impl Gateway {
     pub(super) fn show_whats_held(&self, core: &mut Core, worker: DeviceId) -> Result<()> {
         let there = core.index.threads.iter();
         let there = there.filter(|(_, listed)| listed.worker == worker);
-        let changed = there.filter(|(id, listed)| listed.summary.held != core.held(worker, **id));
+        let changed =
+            there.filter(|(id, listed)| listed.summary.as_stored().held != core.held(worker, **id));
         let changed: Vec<_> = changed.map(|(id, listed)| (*id, listed.clone())).collect();
         for (thread, listed) in changed {
             self.list(core, thread, listed)?;

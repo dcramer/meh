@@ -1658,7 +1658,7 @@ impl Gateway {
     }
 
     fn list(&self, core: &mut Core, thread: ThreadId, mut listed: Listed) -> Result<()> {
-        listed.summary.held = core.held(listed.worker, thread);
+        core.show_if_held(thread, &mut listed);
         if core.index.threads.get(&thread) == Some(&listed) {
             return Ok(());
         }

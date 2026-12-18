@@ -432,6 +432,7 @@ mod tests {
     use crate::sidebar::tests::Bench;
     use meh_link::notification::{Happened, Notification};
     use meh_proto::event::ModelChoice;
+    use meh_testing::Pretend as _;
 
     const ARCHIVE: ThreadCommand = ThreadCommand::Archive {
         drop_folders: vec![],
@@ -476,12 +477,13 @@ mod tests {
     #[test]
     fn it_shows_at_once_and_other_news_doesnt_undo_it() {
         let mut bench = Bench::new();
-        let thread = bench.thread("a", |summary| summary.running = true);
+        let thread = bench.thread("a", |summary| summary.pretend("running", true));
         let mut app = App::new(bench);
         let seq = app.sees(thread).seq;
         app.tell(thread, ARCHIVE).unwrap();
         assert!(app.sees(thread).archived.is_some());
-        assert!(!app.sees(thread).running);
+        let guess = serde_json::to_value(app.sees(thread)).unwrap();
+        assert_eq!(guess["running"], false, "its turn ends with it");
         assert_eq!(app.sees(thread).seq, seq, "the log has nothing new yet");
         app.hears(thread, |summary| summary.said = Some("still at it".into()));
         assert!(app.sees(thread).archived.is_some());
