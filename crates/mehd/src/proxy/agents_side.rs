@@ -15,7 +15,7 @@ pub fn is_passed_on(method: &str) -> bool {
     PASSED_ON.contains(&method)
 }
 
-pub fn greeting(asked: &Value, hello: &Value) -> Value {
+pub fn greeting(asked: &Value, hello: &Value, name: &str) -> Value {
     let wanted = asked["protocolVersion"].as_str();
     let version = AGENTS_MAY_SPEAK
         .into_iter()
@@ -31,13 +31,25 @@ pub fn greeting(asked: &Value, hello: &Value) -> Value {
     if can["experimental"].is_object() {
         capabilities.insert("experimental".to_owned(), can["experimental"].clone());
     }
-    let mut greeting = json!({"protocolVersion": version, "capabilities": capabilities});
-    for part in ["serverInfo", "instructions"] {
-        if !hello[part].is_null() {
-            greeting[part] = hello[part].clone();
-        }
+    let mut greeting = json!({
+        "protocolVersion": version,
+        "capabilities": capabilities,
+        "serverInfo": who_it_is(&hello["serverInfo"], name),
+    });
+    if !hello["instructions"].is_null() {
+        greeting["instructions"] = hello["instructions"].clone();
     }
     greeting
+}
+
+fn who_it_is(said: &Value, name: &str) -> Value {
+    let mut who = said.as_object().cloned().unwrap_or_default();
+    for (part, otherwise) in [("name", name), ("version", meh_link::release::VERSION)] {
+        if !who.get(part).is_some_and(Value::is_string) {
+            who.insert(part.to_owned(), json!(otherwise));
+        }
+    }
+    who.into()
 }
 
 pub fn without_its_protocol(mut params: Value) -> Value {
@@ -67,7 +79,8 @@ mod tests {
             },
             "serverInfo": {"name": "docs", "version": "1"},
         });
-        let greeted = |version: &str| greeting(&json!({"protocolVersion": version}), &hello);
+        let greeted =
+            |version: &str| greeting(&json!({"protocolVersion": version}), &hello, "Notes");
         let expected = json!({
             "protocolVersion": "2025-03-26",
             "capabilities": {"tools": {}, "resources": {}, "experimental": {"c/d": {}}},
@@ -76,6 +89,22 @@ mod tests {
         assert_eq!(greeted("2025-03-26"), expected);
         for unknown in ["2026-07-28", "1.0", ""] {
             assert_eq!(greeted(unknown)["protocolVersion"], "2025-11-25");
+        }
+    }
+
+    #[test]
+    fn an_agent_always_hears_who_it_talks_to() {
+        let version = meh_link::release::VERSION;
+        for (said, expected) in [
+            (Value::Null, json!({"name": "Notes", "version": version})),
+            (json!("docs"), json!({"name": "Notes", "version": version})),
+            (
+                json!({"name": "docs", "title": "Docs"}),
+                json!({"name": "docs", "title": "Docs", "version": version}),
+            ),
+        ] {
+            let greeted = greeting(&Value::Null, &json!({"serverInfo": said}), "Notes");
+            assert_eq!(greeted["serverInfo"], expected);
         }
     }
 

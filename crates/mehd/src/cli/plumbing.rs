@@ -80,7 +80,8 @@ fn mcp(server: Option<String>) -> Result<()> {
     let in_progress = Arc::new(InProgress::default());
     for line in io::stdin().lock().lines() {
         let line = line?;
-        let Ok(mut message) = serde_json::from_str::<Value>(&line) else {
+        let message = serde_json::from_str::<Value>(&line);
+        let Some(mut message) = message.ok().filter(Value::is_object) else {
             continue;
         };
         let id = message["id"].take();

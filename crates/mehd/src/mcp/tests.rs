@@ -291,6 +291,28 @@ async fn a_program_that_never_answers_the_question_is_greeted_the_old_way() {
 }
 
 #[tokio::test]
+async fn parameters_that_arent_an_object_are_refused() {
+    for speaks in ["old", "new"] {
+        let program = Program::that(speaks);
+        let client = program.connect(None).await;
+        for (params, what) in [
+            (json!([]), "params"),
+            (json!("text"), "params"),
+            (json!({"name": "find", "_meta": "text"}), "_meta"),
+            (json!({"name": "find", "_meta": []}), "_meta"),
+        ] {
+            let refused = client.request("tools/call", params).await.unwrap_err();
+            assert_eq!(refused.message, format!("{what} has to be an object"));
+            assert_eq!(refused.code, rpc::INVALID_PARAMS);
+        }
+        for params in [Value::Null, json!({"_meta": null})] {
+            let read = client.request("resources/read", params).await;
+            assert!(read.is_ok(), "{speaks}: {read:?}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_newer_program_may_take_its_time_to_start() {
     let program = Program::that("late");
     let client = program.connect(None).await;

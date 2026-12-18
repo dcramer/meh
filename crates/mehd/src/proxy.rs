@@ -20,6 +20,7 @@ use std::{
 use tracing::Instrument;
 
 mod agents_side;
+mod as_objects;
 
 pub use crate::mcp::same_place_only;
 
@@ -224,6 +225,7 @@ impl Proxy {
             return Ok(shown.clone());
         }
         let Learned { hello, tools, .. } = self.learned(desk, thread, name).await?;
+        let tools = tools.iter().map(as_objects::tool).collect();
         let new = Shown { hello, tools };
         let mut shown = self.shown.lock().unwrap();
         let same = shown.values().find(|other| ***other == new).cloned();
@@ -295,10 +297,11 @@ impl Proxy {
         method: &str,
         params: Value,
     ) -> Answer {
+        mcp::check(&params)?;
         match method {
             "initialize" => {
                 let shown = self.shown(desk, thread, name).await?;
-                Ok(agents_side::greeting(&params, &shown.hello))
+                Ok(agents_side::greeting(&params, &shown.hello, name))
             }
             "ping" => Ok(json!({})),
             "tools/list" => {
@@ -344,9 +347,10 @@ impl Proxy {
         })?;
         desk.connectors().count(server.serving.source);
         desk.tell_connectors();
-        let mut result = self
+        let result = self
             .request(desk, thread, name, "tools/call", params.clone())
             .await?;
+        let mut result = as_objects::result(result, &tool);
         let page = page_of(&tool).filter(|_| result["isError"] != true);
         if let Some(uri) = page {
             match show(desk, thread, name, &server, uri, &params, &result).await {
@@ -378,6 +382,7 @@ impl Proxy {
         params: Value,
         device: Option<DeviceId>,
     ) -> Result<Value, String> {
+        mcp::check(&params)?;
         let worker = desk.worker();
         let say = |error: crate::worker::WorkerError| error.to_string();
         let event = worker
@@ -399,8 +404,9 @@ impl Proxy {
         match method {
             "tools/call" => {
                 let server = self.server(desk, thread, &name).await?;
-                server.tool(desk, &params, "app").await?;
-                Ok(self.request(desk, thread, &name, method, params).await?)
+                let tool = server.tool(desk, &params, "app").await?;
+                let result = self.request(desk, thread, &name, method, params).await?;
+                Ok(as_objects::result(result, &tool))
             }
             "resources/read" => Ok(self.request(desk, thread, &name, method, params).await?),
             "ui/message" => {

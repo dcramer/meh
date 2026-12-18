@@ -145,6 +145,7 @@ impl Speaks {
         params: Value,
         tool: Option<&Value>,
     ) -> Result<Value, Trouble> {
+        super::check(&params)?;
         let params = self.with_our_protocol(params);
         let result = match link {
             Link::Program(program) => program.request(method, params).await?,
@@ -203,6 +204,9 @@ impl Speaks {
     }
 
     fn read(&self, mut result: Value) -> Result<Value, Trouble> {
+        if !result.is_object() && !result.is_null() {
+            return Err("its result isn't an object".into());
+        }
         let Some(all) = result
             .as_object_mut()
             .filter(|_| self.era == Era::Stateless)

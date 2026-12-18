@@ -89,6 +89,19 @@ impl<T: Into<Refusal>> From<T> for Trouble {
     }
 }
 
+pub fn check(params: &Value) -> Result<(), Refusal> {
+    let is_one = |part: &Value| part.is_object() || part.is_null();
+    let what = match (is_one(params), is_one(&params["_meta"])) {
+        (true, true) => return Ok(()),
+        (false, _) => "params",
+        (true, false) => "_meta",
+    };
+    Err(Refusal {
+        code: rpc::INVALID_PARAMS,
+        ..format!("{what} has to be an object").into()
+    })
+}
+
 pub enum Place {
     Program(Start),
     Web(Address),

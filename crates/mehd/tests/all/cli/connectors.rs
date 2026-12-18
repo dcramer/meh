@@ -1,7 +1,13 @@
 use super::*;
 use axum::{Json, Router, routing::post};
-use meh_link::shared::McpServer;
-use meh_proto::id::ConnectorId;
+use meh_link::{
+    api::{ForThread, for_thread},
+    shared::McpServer,
+};
+use meh_proto::{
+    event::{Event, EventKind},
+    id::ConnectorId,
+};
 use std::{
     process::{ChildStdin, ChildStdout},
     sync::{Arc, Mutex},
@@ -10,6 +16,7 @@ use std::{
 const PRETEND: &str = include_str!("../../data/mcp.sh");
 const NEW: &str = "2026-07-28";
 const NO_SUCH_METHOD: i64 = -32601;
+const INVALID_PARAMS: i64 = -32602;
 
 struct Agent {
     bridge: Child,
@@ -89,6 +96,26 @@ impl Drop for Agent {
     }
 }
 
+struct Page {
+    client: Client,
+    path: String,
+    seq: u64,
+    shows: Value,
+}
+
+impl Page {
+    async fn ask(&self, method: &str, params: Value) -> Result<Value, String> {
+        let call = ForThread::App(for_thread::App {
+            seq: self.seq,
+            index: 0,
+            method: method.into(),
+            params,
+        });
+        let answer = self.client.post::<Value>(&self.path, &call).await;
+        answer.map_err(|error| error.to_string())
+    }
+}
+
 impl Place {
     async fn with_a_thread_and(speaks: &str) -> Self {
         Self::with_a_thread_and_server(|place| {
@@ -123,6 +150,26 @@ impl Place {
         let prompt = format!("Do {title}");
         self.done(&format!("meh thread start '{prompt}' --title {title}"));
         until_heard(self, &prompt, 1).await;
+    }
+
+    async fn a_page_that_was_shown(&self) -> Page {
+        let client = client_in(&self.folder.join("furnisher"));
+        let index: Value = client.get("/v1/index").await.unwrap();
+        let (thread, _) = index["threads"].as_object().unwrap().iter().next().unwrap();
+        let path = format!("/v1/threads/{thread}");
+        let log = format!("{path}/log?after=0&limit=200");
+        let log: Vec<Event> = client.get(&log).await.unwrap();
+        let shown = log.into_iter().find_map(|event| match event.kind {
+            EventKind::Shown { content, .. } => Some((event.seq, content)),
+            _ => None,
+        });
+        let (seq, content) = shown.expect("an app is shown");
+        Page {
+            client,
+            path,
+            seq,
+            shows: serde_json::to_value(&content[0]).unwrap(),
+        }
     }
 
     fn what_it_heard(&self) -> PathBuf {
@@ -224,6 +271,66 @@ async fn a_threads_tools_stay_the_same_until_its_agent_starts_again() {
         let mut other = Agent::start(&place, "Notes");
         let after = other.tools();
         assert_eq!(after.last().unwrap(), "grown", "{speaks}: {after:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_gets_what_only_newer_versions_allow_in_a_form_it_knows() {
+    let place = Place::with_a_thread_and("odd").await;
+    let mut agent = Agent::start(&place, "Notes");
+    let greeted = agent.probe_then_greet();
+    let who = &greeted["result"]["serverInfo"];
+    assert_eq!(who["name"], "Notes", "{greeted}");
+    assert!(who["version"].is_string(), "{greeted}");
+    let listed = agent.ask("tools/list", json!({}));
+    let schema = json!({
+        "type": "object",
+        "properties": {"result": {
+            "type": "array",
+            "items": {"$ref": "#/properties/result/$defs/one"},
+            "$defs": {"one": {"type": "integer"}},
+        }},
+        "required": ["result"],
+    });
+    assert_eq!(listed["result"]["tools"][0]["outputSchema"], schema);
+    let call = json!({"name": "list", "arguments": {}});
+    let found = agent.ask("tools/call", call.clone());
+    let wrapped = json!({"result": [1, 2]});
+    assert_eq!(found["result"]["structuredContent"], wrapped, "{found}");
+
+    for (params, what) in [
+        (json!([]), "params"),
+        (json!({"name": "list", "_meta": "text"}), "_meta"),
+    ] {
+        let refused = agent.ask("tools/call", params);
+        let expected =
+            json!({"code": INVALID_PARAMS, "message": format!("{what} has to be an object")});
+        assert_eq!(refused["error"], expected, "{refused}");
+    }
+    agent.say(&json!([{"jsonrpc": "2.0", "id": 1, "method": "ping"}]));
+    let pong = agent.ask("ping", json!({}));
+    assert!(pong["result"].is_object(), "{pong}");
+
+    let shown = agent.ask("tools/call", json!({"name": "chart", "arguments": {}}));
+    assert_eq!(shown["result"]["content"][0]["text"], "[1,2]", "{shown}");
+    let page = place.a_page_that_was_shown().await;
+    assert_eq!(page.shows["result"]["structuredContent"], wrapped);
+    let called = page.ask("tools/call", call).await.unwrap();
+    assert_eq!(called["structuredContent"], wrapped, "{called}");
+    for (method, params, what) in [
+        ("tools/call", json!("text"), "params"),
+        ("tools/call", json!({"name": "list", "_meta": []}), "_meta"),
+        (
+            "resources/read",
+            json!({"uri": "a://b", "_meta": 1}),
+            "_meta",
+        ),
+    ] {
+        let refused = page.ask(method, params).await.unwrap_err();
+        assert!(
+            refused.contains(&format!("{what} has to be an object")),
+            "{refused}"
+        );
     }
 }
 

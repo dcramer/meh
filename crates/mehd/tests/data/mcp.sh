@@ -4,6 +4,14 @@ heard=$2
 tools='{"name":"find","inputSchema":{"type":"object"}},{"name":"ask","inputSchema":{"type":"object"}},{"name":"slow","inputSchema":{"type":"object"}},{"name":"grow","inputSchema":{"type":"object"}}'
 can='{"tools":{"listChanged":true},"resources":{"subscribe":true},"completions":{},"logging":{},"experimental":{"a/b":{}}}'
 listening=
+broken=
+who='"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"pretend","version":"1"}},'
+
+if [ "$speaks" = odd ]; then
+  tools='{"name":"list","inputSchema":{"type":"object"},"outputSchema":{"type":"array","items":{"$ref":"#/$defs/one"},"$defs":{"one":{"type":"integer"}}}},{"name":"chart","inputSchema":{"type":"object"},"_meta":{"ui":{"resourceUri":"ui://chart"}}}'
+  who=
+  speaks=new
+fi
 
 if [ "$speaks" = late ]; then
   sleep 6
@@ -22,13 +30,24 @@ while IFS= read -r line; do
   case $line in
     *'/protocolVersion":"2026-07-28"'*)
       era=new
-      done='"resultType":"complete","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"pretend","version":"1"}},'
+      done='"resultType":"complete",'$who
       ;;
   esac
-  case $speaks-$era-$line in
+  case $speaks$broken-$era-$line in
     *'"notifications/'*) ;;
     silent-new-*'"server/discover"'*) ;;
     exits-new-*) exit 1 ;;
+    leaves-new-*)
+      sleep 25 &
+      exit 1
+      ;;
+    hangs-new-*) broken=-for-good ;;
+    hangs-for-good-*) ;;
+    sulks-new-*)
+      broken=-for-good
+      refuse '{"code":-32600,"message":"Not initialized"}'
+      ;;
+    sulks-for-good-*) refuse '{"code":-32600,"message":"This session already failed"}' ;;
     old-new-*'"server/discover"'*) refuse '{"code":-32601,"message":"Method not found"}' ;;
     new-old-*) refuse '{"code":-32022,"message":"Unsupported protocol version","data":{"supported":["2026-07-28"]}}' ;;
     later-*) refuse '{"code":-32022,"message":"Unsupported protocol version","data":{"supported":["2030-01-01"]}}' ;;
@@ -50,7 +69,13 @@ while IFS= read -r line; do
       fi
       answer '"content":[{"type":"text","text":"grown"}]'
       ;;
+    *'"name":"hush"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"resultType":"complete"}}\n' "$listening"
+      answer '"content":[]'
+      ;;
+    *'"name":"list"'* | *'"name":"chart"'*) answer '"content":[{"type":"text","text":"[1,2]"}],"structuredContent":[1,2]' ;;
     *'"tools/call"'*) answer '"content":[{"type":"text","text":"found, the '"$era"' way"}]' ;;
+    *'"ui://chart"'*) answer '"contents":[{"uri":"ui://chart","mimeType":"text/html;profile=mcp-app","text":"<p>A chart</p>"}]' ;;
     *'"resources/read"'*) answer '"contents":[{"uri":"a://b","text":"read"}]' ;;
     *) refuse '{"code":-32601,"message":"Method not found"}' ;;
   esac
