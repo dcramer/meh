@@ -28,6 +28,7 @@ mod moving;
 mod new_projects;
 mod notifications;
 mod outside;
+mod pairing;
 mod prs;
 mod receipts;
 mod reports;
@@ -62,18 +63,16 @@ use links::Link;
 use meh_link::{
     answer::{Answer, Failure, FailureKind, answer, answer_now, fine, written},
     api::{
-        Ask, Index, Listed, Moved, NewCode, News, PairFinish, PairFinished, PairStart, PairStarted,
-        TerminalChunk, UsableProfile, What, WorkerInfo,
+        Ask, Index, Listed, Moved, News, TerminalChunk, UsableProfile, What,
         ask::{self, KnownComputer, KnownThread},
         for_worker, order,
     },
-    concern::Concern,
     keys::DeviceKey,
-    pairing::{Attempt, Code, DeviceKind, Introduction, Offer, PairError, Welcome},
+    pairing::{Attempt, DeviceKind, Introduction, PairError},
     place::{self, Computer},
     release::Version,
     search::Searched,
-    shared::{Device, Op, Refused, Shared, State},
+    shared::{Device, Op, Refused, Shared},
     tls::GatewayCertificate,
 };
 use meh_proto::{
@@ -82,6 +81,7 @@ use meh_proto::{
     profile::{Harness, Model},
 };
 use moving::{Expecting, Moving};
+use pairing::LetIn;
 use receipts::Receipts;
 pub(crate) use sign_in::random;
 use std::{
@@ -188,12 +188,6 @@ struct Inner {
     sign_ins: sign_in::SignIns,
     renewing: tokio::sync::Mutex<()>,
     news: broadcast::Sender<(Option<DeviceId>, News)>,
-}
-
-struct LetIn {
-    offer: Offer,
-    is_from_here: bool,
-    only: Option<DeviceKind>,
 }
 
 struct Core {
@@ -477,126 +471,6 @@ impl Gateway {
         let _ = self.0.news.send((None, news));
     }
 
-    pub fn offer(&self, code: Code) {
-        self.only_take(Offer::new(code, now_ms()), true, None);
-    }
-
-    pub fn accept_code(&self, device: DeviceId, code: Code) -> Result<()> {
-        self.asked_for_code(device)?;
-        self.only_take(Offer::from_device(code, now_ms()), false, None);
-        Ok(())
-    }
-
-    fn only_take(&self, offer: Offer, is_from_here: bool, only: Option<DeviceKind>) {
-        let mut core = self.core();
-        core.offer = Some(LetIn {
-            offer,
-            is_from_here,
-            only,
-        });
-        core.attempts.clear();
-    }
-
-    fn asked_for_code(&self, device: DeviceId) -> Result<()> {
-        let mut core = self.core();
-        core.only_clients(device, "add a device")?;
-        self.audit(&mut core, device, "asked to add a device", false);
-        Ok(())
-    }
-
-    pub fn new_code(&self) -> NewCode {
-        self.shown_code(true, None)
-    }
-
-    pub fn new_code_for(&self, device: DeviceId, only: Option<DeviceKind>) -> Result<NewCode> {
-        self.asked_for_code(device)?;
-        Ok(self.shown_code(false, only))
-    }
-
-    fn shown_code(&self, is_from_here: bool, only: Option<DeviceKind>) -> NewCode {
-        let code = Code::generate();
-        let shown = code.reveal().to_owned();
-        self.only_take(Offer::new(code, now_ms()), is_from_here, only);
-        let core = self.core();
-        let addresses = core
-            .shared
-            .state()
-            .devices
-            .get(&self.0.own)
-            .and_then(|device| device.gateway.as_ref())
-            .map_or_else(Vec::new, |gateway| gateway.addresses.clone());
-        let expires_ms = now_ms() + meh_link::pairing::CODE_LIFETIME_MS;
-        NewCode {
-            code: shown,
-            expires_ms,
-            addresses,
-        }
-    }
-
-    pub fn pair_start(&self, start: &PairStart) -> Result<PairStarted> {
-        let mut core = self.changing()?;
-        let let_in = core.offer.as_mut().ok_or(PairError::Expired)?;
-        let (attempt, message) = let_in
-            .offer
-            .answer(&start.message, start.own_code, now_ms())?;
-        let id = secret();
-        core.attempts.insert(id.clone(), attempt);
-        Ok(PairStarted {
-            attempt: id,
-            message,
-        })
-    }
-
-    pub fn pair_finish(&self, finish: &PairFinish) -> Result<PairFinished> {
-        let mut core = self.changing()?;
-        let attempt = core
-            .attempts
-            .remove(&finish.attempt)
-            .ok_or(PairError::Expired)?;
-        let let_in = core.offer.as_ref().ok_or(PairError::Expired)?;
-        let (is_from_here, only) = (let_in.is_from_here, let_in.only);
-        let own = self.0.certificate.fingerprint();
-        let (gateway, key) = (self.0.own, self.0.key.public());
-        let device = finish.introduction.clone();
-        let another = another_name(&core.index.state, &device);
-        let welcome = Welcome {
-            gateway,
-            key,
-            name: self.0.name.clone(),
-            you_are: another.clone(),
-        };
-        let confirmation = attempt.accept(own, &device, &finish.confirmation, &welcome)?;
-        if let Some(name) = already_there(&core.index, finish.machine.as_deref()) {
-            return Err(GatewayError::SetUpAlready(name));
-        }
-        if only.is_some_and(|only| only != device.kind) {
-            let why = "that code lets in another kind of device. Get a new one from the app";
-            return Err(GatewayError::Worker(why.into()));
-        }
-        let id = device.id;
-        let op = Op::Device { device };
-        let what = op.describe(&core.index.state);
-        let mut ops = vec![op];
-        ops.extend(another.map(|name| Op::DeviceName { id, name }));
-        let is_asked_about = !is_from_here || core.has_somebody_to_tell();
-        self.decide(&mut core, ops)?;
-        if is_asked_about {
-            self.raise(&mut core, id, Concern::Joined)?;
-        }
-        core.offer = None;
-        core.attempts.clear();
-        self.note(&core, id, &what, false);
-        Ok(PairFinished {
-            welcome,
-            confirmation,
-        })
-    }
-
-    pub fn is_known_to_nobody(&self) -> bool {
-        let own = self.id();
-        self.core().index.state.devices.keys().all(|id| *id == own)
-    }
-
     pub fn index(&self) -> Index {
         self.core().index.clone()
     }
@@ -802,34 +676,9 @@ impl Gateway {
     }
 }
 
-fn already_there(index: &Index, machine: Option<&str>) -> Option<String> {
-    let machine = machine?;
-    let same = |info: &WorkerInfo| info.online && info.machine.as_deref() == Some(machine);
-    let (id, _) = index.workers.iter().find(|(_, info)| same(info))?;
-    index
-        .state
-        .devices
-        .get(id)
-        .map(|device| device.name.clone())
-}
-
-fn another_name(state: &State, device: &Introduction) -> Option<String> {
-    let taken = |name: &str| {
-        let mut others = state.devices.iter();
-        others
-            .any(|(id, other)| *id != device.id && other.kind == device.kind && other.name == name)
-    };
-    let mut names = (2..).map(|n| format!("{} {n}", device.name));
-    taken(&device.name)
-        .then(|| names.find(|name| !taken(name)))
-        .flatten()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bench::{Bench, allow};
-    use meh_link::pairing::Joining;
 
     #[test]
     fn a_failure_means_the_same_to_apps_and_to_agents() {
@@ -853,47 +702,5 @@ mod tests {
         let gone = (StatusCode::NOT_FOUND, Exit::Failed);
         assert_eq!(means(&|| GatewayError::NoThread), gone);
         assert_eq!(worker(FailureKind::NoThread), gone);
-    }
-
-    #[test]
-    fn a_device_that_couldnt_be_saved_can_use_its_code_again() {
-        let bench = Bench::new();
-        let (gateway, before) = (&bench.gateway, bench.shown());
-        let code = || "K7Q4M2".parse::<Code>().unwrap();
-        gateway.offer(code());
-        let device = Introduction {
-            id: DeviceId::made_at(2),
-            key: DeviceKey::generate().public(),
-            name: "atlas".into(),
-            kind: DeviceKind::Computer,
-        };
-        let pair = || {
-            let (joining, message) = Joining::start(&code());
-            let own_code = false;
-            let started = gateway.pair_start(&PairStart { message, own_code })?;
-            let seen = gateway.certificate().fingerprint();
-            let (_, confirmation) = joining.prove(&started.message, seen, &device)?;
-            gateway.pair_finish(&PairFinish {
-                attempt: started.attempt,
-                introduction: device.clone(),
-                confirmation,
-                machine: None,
-            })
-        };
-        let database = bench.refuse("INSERT ON changes WHEN NEW.slot LIKE '%/name'");
-        let error = pair().unwrap_err();
-        assert!(error.to_string().contains("disk full"), "{error}");
-        allow(&database);
-        assert_eq!(bench.shown(), before);
-        assert_eq!(bench.after_a_restart(), before);
-
-        pair().unwrap();
-        let state = gateway.index().state;
-        assert_eq!(state.devices[&device.id].name, "atlas 2");
-        assert_eq!(bench.after_a_restart(), bench.shown());
-        assert!(matches!(
-            pair().unwrap_err(),
-            GatewayError::Pairing(PairError::Expired)
-        ));
     }
 }

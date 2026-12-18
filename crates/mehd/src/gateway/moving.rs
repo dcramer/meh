@@ -1,4 +1,4 @@
-use super::{Core, Gateway, GatewayError, Result, another_name, secret, store::Store};
+use super::{Core, Gateway, GatewayError, Result, pairing::another_name, secret, store::Store};
 use crate::now_ms;
 use meh_link::{
     api::{Expected, Lent, Moved, News, order},
