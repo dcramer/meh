@@ -4,7 +4,12 @@ use crate::{
     look::{SLAB, look},
     names::{self, Named as _},
     over::Line,
-    setup::{Pick, Setup, Step, online, reach::NAME_OR_LINK},
+    setup::{
+        Pick, Setup, Step,
+        let_in::{ANOTHER_WAY_IN, LetIn, place_name},
+        online,
+        reach::NAME_OR_LINK,
+    },
     shell::Shell,
     ui::{self, Ring as _, Weight, busy, field, heading, sentence, text, trouble_line},
 };
@@ -16,6 +21,7 @@ use meh_client::{
     compose,
     find::is_many,
     setup::{self, Offer},
+    standing::Standing,
     words, wsl,
 };
 use meh_link::client;
@@ -200,26 +206,42 @@ impl Shell {
         };
         let own = own_name();
         let mut rows = vec![];
+        for (at, (place, gateway)) in setup.gateways_known_here().into_iter().enumerate() {
+            let detail = match &place {
+                Pick::Here => format!("{} already runs threads for it.", place_name(&place)),
+                Pick::Wsl(system) => format!("{system} already runs threads for it."),
+            };
+            let title = format!("Connect to {}", gateway.name);
+            rows.push(
+                answer(("known", at), title, detail, setup.waiting, cx)
+                    .when(setup.waiting, |row| row.opacity(0.5))
+                    .child(chevron(cx))
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.ask_to_be_let_in(gateway.clone(), window, cx)
+                    })),
+            );
+        }
+        let mut leaves_one = vec![];
+        let mut add = |rows: &mut Vec<_>, place: Pick, at, cx: &mut Context<Self>| {
+            let row = self.place(setup, place.clone(), at, cx);
+            match setup.belongs_to(&place) {
+                Some(_) => leaves_one.push(row),
+                None => rows.push(row),
+            }
+        };
         if !wsl::is_here() {
-            let detail = "Simplest. Threads stop when it sleeps.";
-            rows.push(self.place(setup, Pick::Here, format!("This {own}"), detail, 0, cx));
+            add(&mut rows, Pick::Here, 0, cx);
         }
         let mut systems: Vec<_> = setup.systems.iter().flatten().collect();
-        systems.sort_by_key(|system| (!system.is_default, !system.gateway));
+        systems.sort_by_key(|system| (system.standing.is_none(), !system.is_default));
+        let known = systems.iter().filter(|it| it.standing.is_some()).count();
         let hidden = match setup.shows_every_system || systems.len() < MANY_SYSTEMS {
             true => 0,
-            false => systems.len() - 1,
+            false => systems.len() - known.max(1),
         };
         systems.truncate(systems.len() - hidden);
         for (at, system) in systems.into_iter().enumerate() {
-            let detail = if system.gateway {
-                "meh is already there. This app connects to it."
-            } else {
-                "Simplest. Threads stop when this PC sleeps."
-            };
-            let pick = Pick::Wsl(system.name.clone());
-            let title = format!("{}, in WSL", system.name);
-            rows.push(self.place(setup, pick, title, detail, at + 1, cx));
+            add(&mut rows, Pick::Wsl(system.name.clone()), at + 1, cx);
         }
         if hidden > 0 {
             let what = format!("{hidden} more on this PC.");
@@ -259,7 +281,7 @@ impl Shell {
         let waiting = setup.waiting;
         let this = if own == "device" { "one" } else { own };
         let reach = format!(
-            "One that stays on and this {this} can reach: a server, a desktop, a cloud machine."
+            "One that stays on and this {this} can reach, such as a server. Or one that has meh already."
         );
         rows.push(
             answer("elsewhere", "Another device", reach, waiting, cx)
@@ -269,6 +291,7 @@ impl Shell {
                     cx.listener(|shell, _, window, cx| shell.run_agents_elsewhere(window, cx)),
                 ),
         );
+        rows.extend(leaves_one);
         let mut content = vec![
             heading("Where should your agents run?").into_any_element(),
             group(rows).into_any_element(),
@@ -322,17 +345,23 @@ impl Shell {
         content
     }
 
-    fn place(
-        &self,
-        setup: &Setup,
-        pick: Pick,
-        title: String,
-        detail: &'static str,
-        at: usize,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    fn place(&self, setup: &Setup, pick: Pick, at: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         let look = look(cx);
         let is_picked = setup.picked.as_ref() == Some(&pick);
+        let name = place_name(&pick);
+        let has_a_gateway = setup.standing_of(&pick) == Some(&Standing::Gateway);
+        let (title, detail) = match setup.belongs_to(&pick) {
+            Some(gateway) => (
+                format!("{name}, without {}", gateway.name),
+                format!(
+                    "If {} is gone for good. Threads here stay here.",
+                    gateway.name
+                ),
+            ),
+            None if has_a_gateway => (name, "Has meh already. This app connects to it.".into()),
+            None if wsl::is_here() => (name, "Simplest. Threads stop when this PC sleeps.".into()),
+            None => (name, "Simplest. Threads stop when it sleeps.".into()),
+        };
         let id = ("where", at);
         match &setup.trouble {
             Some(trouble) if is_picked && !setup.waiting => {
@@ -344,7 +373,10 @@ impl Shell {
                     .child(again)
             }
             trouble if is_picked && setup.waiting => {
-                let doing = trouble.as_deref().unwrap_or("Setting it up");
+                let doing = trouble.as_deref().unwrap_or(match has_a_gateway {
+                    true => "Has meh already. Connecting to it",
+                    false => "Setting it up",
+                });
                 plain_row(id, title, doing.to_owned(), cx).child(ui::spinner("setting-up", &look))
             }
             _ => answer(id, title, detail, setup.waiting, cx)
@@ -360,7 +392,13 @@ impl Shell {
         let Some(setup) = &self.setup else {
             return vec![];
         };
-        let Step::Another { code, by_hand, .. } = &setup.step else {
+        let Step::Another {
+            code,
+            by_hand,
+            let_in,
+            ..
+        } = &setup.step
+        else {
             return vec![];
         };
         let by_hand = *by_hand;
@@ -379,7 +417,12 @@ impl Shell {
             content.push(foot.children(buttons).into_any_element());
             return content;
         }
-        let mut content = vec![heading("Set up another device").into_any_element()];
+        let title = let_in.as_ref().map(LetIn::title);
+        let title = title.unwrap_or_else(|| "Connect to another device".to_owned());
+        let mut content = vec![heading(title).into_any_element()];
+        if let Some(let_in) = let_in {
+            content.extend(self.render_let_in(let_in, code, cx));
+        }
         let typed = setup.field.read(cx).value();
         let is_link = setup::is_an_address(typed.trim());
         let read = client::read_invitation(&typed).filter(|_| is_link);
@@ -399,6 +442,7 @@ impl Shell {
         }
         let name = match by_hand {
             true => "Then paste the link it prints",
+            false if let_in.is_some() => ANOTHER_WAY_IN,
             false => NAME_OR_LINK,
         };
         content.push(field(name, &setup.field, cx));
@@ -448,7 +492,7 @@ impl Shell {
                 foot.child(self.next_button(connect, true, cx))
             })
             .child(div().flex_1())
-            .child(other)
+            .children(let_in.is_none().then_some(other))
             .into_any_element(),
         );
         content

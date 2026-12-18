@@ -1,4 +1,8 @@
-use crate::{carried::BUILT_HERE, now_ms};
+use crate::{
+    carried::BUILT_HERE,
+    now_ms,
+    standing::{self, Standing},
+};
 use meh_link::{
     api::{FoundAccount, FoundRepository},
     client::{self, ClientError, Paired},
@@ -25,7 +29,10 @@ pub fn is_an_address(typed: &str) -> bool {
     let has_port = typed
         .split_once(':')
         .is_some_and(|(host, port)| !host.contains('@') && port.parse::<u16>().is_ok());
-    typed.starts_with("https://") || has_port
+    ["https://", client::PHONE_LINK]
+        .iter()
+        .any(|start| typed.starts_with(start))
+        || has_port
 }
 
 pub async fn pair(
@@ -35,14 +42,36 @@ pub async fn pair(
     key: &DeviceKey,
     name: String,
 ) -> Result<Paired, ClientError> {
-    let introduction = Introduction {
+    let introduction = introduce(device, key, name);
+    let paired = client::pair(&client::read_address(link), code, false, introduction).await?;
+    Ok(paired.0)
+}
+
+fn introduce(device: DeviceId, key: &DeviceKey, name: String) -> Introduction {
+    Introduction {
         id: device,
         key: key.public(),
         name,
         kind: DeviceKind::App,
-    };
-    let paired = client::pair(&client::read_address(link), code, false, introduction).await?;
-    Ok(paired.0)
+    }
+}
+
+pub async fn pair_once_let_in(
+    addresses: Vec<String>,
+    code: Code,
+    device: DeviceId,
+    key: DeviceKey,
+) -> Result<Paired, ClientError> {
+    for address in &addresses {
+        if client::can_reach(std::slice::from_ref(address)).await {
+            let introduction = introduce(device, &key, own_name());
+            let paired = client::pair_once_let_in(address, &code, introduction, None).await?;
+            return Ok(paired.0);
+        }
+    }
+    Err(ClientError::Unreachable {
+        address: addresses.join(" or "),
+    })
 }
 
 pub fn port_of(link: &str) -> u16 {
@@ -219,10 +248,9 @@ fn join_with(mehd: &Path, to: &Joining, leaves: bool) -> Result<(), LocalError> 
     Err(last)
 }
 
-pub fn has_a_gateway_here() -> bool {
-    let read = |config: Vec<u8>| serde_json::from_slice::<serde_json::Value>(&config).ok();
-    let config = config_here().and_then(read);
-    config.is_some_and(|it| it["role"]["role"] == "gateway")
+pub fn standing_here() -> Option<Standing> {
+    let (_, standing) = standing::read(&config_here()?)?;
+    Some(standing)
 }
 
 pub fn start_here() -> Result<(), LocalError> {
@@ -233,6 +261,15 @@ pub fn start_here() -> Result<(), LocalError> {
     } else {
         Err(complaint(&output))
     }
+}
+
+pub(crate) const STILL_BELONGS: &str = "already belongs to";
+
+pub fn whose(said: &str) -> Option<&str> {
+    let (_, name) = said
+        .lines()
+        .find_map(|line| line.split_once("this device already belongs to "))?;
+    Some(name.split_once(". Try: ").map_or(name, |(name, _)| name))
 }
 
 pub fn set_up_here(code: &Code, leaves: bool) -> Result<String, LocalError> {
@@ -837,6 +874,7 @@ case $* in *far*) echo "error: can't reach far:1" >&2; exit 4 ;; esac
         let said =
             "this device already belongs to atlas\n  Try: meh setup reset, to leave it first";
         let read = "this device already belongs to atlas. Try: meh setup reset, to leave it first";
+        assert_eq!((whose(said), whose(read)), (Some("atlas"), Some("atlas")));
         assert_eq!(on_one_line(said), read);
     }
 
@@ -864,6 +902,7 @@ case $* in *far*) echo "error: can't reach far:1" >&2; exit 4 ;; esac
         assert!(!is_a_command("https://192.168.1.24:7433#K7Q4M2"));
         assert!(is_an_address("https://192.168.1.24:7433#K7Q4M2"));
         assert!(is_an_address("192.168.1.24:7433"));
+        assert!(is_an_address("meh://pair/192.168.1.24:7433/#K7Q4M2"));
         assert!(!is_an_address("you@192.168.1.24"));
         assert!(!is_an_address("fd7a::24"));
     }

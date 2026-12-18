@@ -16,16 +16,21 @@ use meh_client::{
     devices,
     installer::Installer,
     setup::{self, Joining, LocalError},
-    ssh, words, wsl,
+    ssh,
+    standing::Standing,
+    words, wsl,
 };
 use meh_link::{
     api::NewCode,
     client,
-    pairing::Code,
-    shared::{Op, Where},
+    pairing::{Code, DeviceKind},
+    shared::{Device, Op, Where},
 };
 use meh_proto::id::DeviceId;
-use std::{collections::BTreeSet, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 pub const COMPUTER_OR_SERVER: &str = "Another computer or server";
 const MANY: usize = 4;
@@ -47,6 +52,7 @@ pub struct NewDevice {
 pub enum View {
     Start,
     Phone,
+    App,
     Command,
     NothingYet,
     Failed(Failed),
@@ -99,7 +105,7 @@ impl NewDevice {
 
     pub fn has_joined(
         &self,
-        workers: &std::collections::BTreeMap<DeviceId, meh_link::api::WorkerInfo>,
+        workers: &BTreeMap<DeviceId, meh_link::api::WorkerInfo>,
         is_reaching: bool,
     ) -> Option<DeviceId> {
         let is_online = |id: &DeviceId| workers.get(id).is_some_and(|info| info.online);
@@ -109,7 +115,7 @@ impl NewDevice {
         let has_a_command = match &self.view {
             View::Command | View::NothingYet => true,
             View::Failed(failed) => failed.next == Next::Command,
-            View::Start | View::Systems | View::Adding | View::Phone => false,
+            View::Start | View::Systems | View::Adding | View::Phone | View::App => false,
         };
         let may_be_back = |id: &DeviceId| match self.again {
             Some(again) => again == *id,
@@ -125,8 +131,12 @@ impl NewDevice {
         self.known.contains(&device)
     }
 
-    pub fn has_paired<'a>(&self, devices: impl IntoIterator<Item = &'a DeviceId>) -> bool {
-        matches!(self.view, View::Phone) && devices.into_iter().any(|id| !self.known.contains(id))
+    pub fn has_paired(&self, devices: &BTreeMap<DeviceId, Device>) -> bool {
+        let is_waiting = matches!(self.view, View::Phone | View::App | View::NothingYet);
+        let is_an_app =
+            |device: &Device| matches!(device.kind, DeviceKind::App | DeviceKind::Phone);
+        let mut new = devices.iter().filter(|(id, _)| !self.known.contains(id));
+        is_waiting && new.any(|(_, device)| is_an_app(device))
     }
 }
 
@@ -234,7 +244,7 @@ impl Shell {
             _ => "forge, or you@192.168.1.30",
         };
         let needs_a_code = match &view {
-            View::Phone => true,
+            View::Phone | View::App => true,
             View::Command => !is_shut_in,
             View::Failed(failed) => failed.next == Next::Command,
             _ => false,
@@ -502,10 +512,11 @@ impl Shell {
         };
         let mut all = vec![];
         if !wsl::is_here() {
-            all.push((Pick::Here, setup::has_a_gateway_here(), true));
+            let is_a_gateway = setup::standing_here() == Some(Standing::Gateway);
+            all.push((Pick::Here, is_a_gateway, true));
         }
         let systems = new.systems.iter().flatten();
-        all.extend(systems.map(|it| (Pick::Wsl(it.name.clone()), it.gateway, it.is_running)));
+        all.extend(systems.map(|it| (Pick::Wsl(it.name.clone()), it.is_gateway(), it.is_running)));
         let index = &self.hub.read(cx).index;
         all.retain(|(what, ..)| {
             let device = self.device_there(what, cx);
@@ -617,6 +628,10 @@ impl Shell {
         match &new.view {
             View::Start => (title, self.render_start(cx)),
             View::Phone => ("Add a phone or iPad".into(), self.render_phone(new, cx)),
+            View::App => (
+                "Use meh on another computer".into(),
+                self.render_app_link(new, cx),
+            ),
             View::Command if self.hub.read(cx).is_shut_in() => {
                 let title = "Set up your new gateway".to_owned();
                 (title, self.render_gateway_command(new, cx))
@@ -676,7 +691,7 @@ impl Shell {
             .gap(px(8.))
             .child(div().flex_1().min_w_0().child(names::field(label, input)))
             .child(self.next_button("Set up", ready, cx));
-        let about = "What you'd type after ssh. meh asks for a password if it needs one. A link from another gateway works too.";
+        let about = "What you'd type after ssh. meh asks for a password if it needs one. A link or a code from meh works too.";
         div()
             .flex()
             .flex_col()
@@ -706,7 +721,7 @@ impl Shell {
             .is_some_and(|(_, new)| new.again.is_some());
         content.extend((!is_again).then(|| self.render_here(cx)).flatten());
         if !hub_is_shut_in && !is_again {
-            content.push(self.render_phone_row(cx));
+            content.push(self.render_only_the_app(cx));
         }
         let command = ui::button("command", "No SSH? Use a command", Weight::Quiet, cx)
             .text_color(look(cx).quiet)
@@ -717,41 +732,55 @@ impl Shell {
         content
     }
 
-    fn render_phone_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let show = ui::button("phone", "Show a code", Weight::Plain, cx)
+    fn render_only_the_app(&self, cx: &mut Context<Self>) -> AnyElement {
+        let phone = ui::button("phone", "Show a code", Weight::Plain, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.show_view(View::Phone, window, cx)));
-        let row = Row::new("iPhone or iPad").detail("It scans a code with its camera");
-        let row = row.icon("smartphone", cx).control(show).render(cx);
+        let phone = Row::new("iPhone or iPad")
+            .detail("It scans a code with its camera")
+            .icon("smartphone", cx)
+            .control(phone);
+        let app = ui::button("app", "Show a link", Weight::Plain, cx)
+            .on_click(cx.listener(|shell, _, window, cx| shell.show_view(View::App, window, cx)));
+        let app = Row::new("Another computer")
+            .detail("You paste a link into meh there")
+            .icon("laptop", cx)
+            .control(app);
         div()
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(ui::label("Phone", cx))
-            .child(group([row]))
+            .child(ui::label("Only the app", cx))
+            .child(group([phone.render(cx), app.render(cx)]))
             .into_any_element()
     }
 
-    fn render_phone(&self, new: &NewDevice, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let back = self.view_button("by-name", "Back", || View::Start, cx);
+    fn render_no_code(&self, new: &NewDevice, cx: &mut Context<Self>) -> Option<AnyElement> {
         let Some(code) = &new.code else {
-            return vec![busy("Getting a code", cx), self.foot(None, vec![back], cx)];
+            return Some(busy("Getting a code", cx));
         };
-        if code.expires_ms <= meh_client::now_ms() {
+        (code.expires_ms <= meh_client::now_ms()).then(|| {
             let fresh = ui::button("fresh", "Get a new one", Weight::Plain, cx)
                 .on_click(cx.listener(|shell, _, window, cx| shell.fresh_code(window, cx)));
             let line = div().flex().items_center().gap(px(10.));
             let line = line.child(text("That code expired.", cx)).child(fresh);
-            return vec![line.into_any_element(), self.foot(None, vec![back], cx)];
+            line.into_any_element()
+        })
+    }
+
+    fn render_phone(&self, new: &NewDevice, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let back = self.view_button("by-name", "Back", || View::Start, cx);
+        if let Some(no_code) = self.render_no_code(new, cx) {
+            return vec![no_code, self.foot(None, vec![back], cx)];
         }
+        let Some(code) = &new.code else { return vec![] };
         let link = client::phone_invitation(&code.addresses, &code.code);
         let words = "Point the phone's camera at this, or open meh on it. meh takes it from there.";
-        let waits = div()
-            .flex()
-            .flex_wrap()
-            .justify_between()
-            .gap(px(8.))
-            .child(busy("Waiting for it to pair", cx))
-            .child(ui::quiet("Works once, for 10 minutes", cx));
+        let copied = link.clone();
+        let copy = self
+            .copy_button("copy-phone-link", "Copy link", cx)
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.copy("copy-phone-link", copied.clone(), cx);
+            }));
         vec![
             text(words, cx).into_any_element(),
             div()
@@ -759,7 +788,27 @@ impl Shell {
                 .justify_center()
                 .child(scannable(&link))
                 .into_any_element(),
-            waits.into_any_element(),
+            waits_to_pair(cx),
+            self.foot(
+                Some(div().flex().child(copy).into_any_element()),
+                vec![back],
+                cx,
+            ),
+        ]
+    }
+
+    fn render_app_link(&self, new: &NewDevice, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let back = self.view_button("by-name", "Back", || View::Start, cx);
+        if let Some(no_code) = self.render_no_code(new, cx) {
+            return vec![no_code, self.foot(None, vec![back], cx)];
+        }
+        let Some(code) = &new.code else { return vec![] };
+        let link = client::invitation(&code.addresses, &code.code);
+        let words = "Open meh there, choose Another device and paste this link.";
+        vec![
+            text(words, cx).into_any_element(),
+            self.command_box(link, cx),
+            waits_to_pair(cx),
             self.foot(None, vec![back], cx),
         ]
     }
@@ -1186,6 +1235,17 @@ impl Shell {
 
 pub const LATE_WORDS: &str =
     "It joined, but it hasn't connected yet. To see why, run this there: meh status";
+
+fn waits_to_pair(cx: &App) -> AnyElement {
+    div()
+        .flex()
+        .flex_wrap()
+        .justify_between()
+        .gap(px(8.))
+        .child(busy("Waiting for it to pair", cx))
+        .child(ui::quiet("Works once, for 10 minutes", cx))
+        .into_any_element()
+}
 
 pub fn notice(title: impl Into<SharedString>, words: &str, cx: &App) -> AnyElement {
     let look = look(cx);

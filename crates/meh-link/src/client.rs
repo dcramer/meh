@@ -4,7 +4,7 @@ use crate::{
         SignIn, TakeIn, Token, proof_of_key,
     },
     keys::{DeviceKey, PublicKey, Purpose},
-    pairing::{Bytes, Code, Fingerprint, Introduction, Joining, PairError},
+    pairing::{Bytes, CODE_LIFETIME_MS, Code, Fingerprint, Introduction, Joining, PairError},
     release::Version,
     shared::State,
     tls,
@@ -418,6 +418,25 @@ pub async fn pair_machine(
         certificate: Bytes(seen.to_vec()),
     };
     Ok((paired, welcome.you_are))
+}
+
+pub async fn pair_once_let_in(
+    address: &str,
+    code: &Code,
+    introduction: Introduction,
+    machine: Option<String>,
+) -> Result<(Paired, Option<String>)> {
+    const ASKS_EVERY: Duration = Duration::from_secs(2);
+    let until = Instant::now() + Duration::from_millis(CODE_LIFETIME_MS);
+    loop {
+        let (introduction, machine) = (introduction.clone(), machine.clone());
+        match pair_machine(address, code, true, introduction, machine).await {
+            Err(ClientError::Refused {
+                status: 403 | 410, ..
+            }) if Instant::now() < until => tokio::time::sleep(ASKS_EVERY).await,
+            done => return done,
+        }
+    }
 }
 
 #[derive(Clone)]

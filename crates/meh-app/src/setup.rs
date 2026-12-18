@@ -5,6 +5,7 @@ pub mod first_run;
 mod github;
 mod handoff;
 mod installer;
+mod let_in;
 mod profile;
 mod reach;
 mod welcome;
@@ -29,7 +30,9 @@ use meh_client::{
     compose::{self, Presence},
     installer::Installer,
     setup::{self, Offer},
-    ssh, words, wsl,
+    ssh,
+    standing::Standing,
+    words, wsl,
 };
 use meh_link::{
     api::{CloneFolders, FoundAccount, FoundRepository, Index, WorkerInfo, for_worker},
@@ -46,6 +49,7 @@ use {
     add_device::NewDevice,
     bring::Bring,
     github::SigningIn,
+    let_in::LetIn,
     profile::Adding,
     reach::{Reaching, SwitchTo},
 };
@@ -68,6 +72,7 @@ pub enum Step {
         code: Code,
         by_hand: bool,
         typed: usize,
+        let_in: Option<LetIn>,
     },
     Project {
         worker: Option<DeviceId>,
@@ -114,6 +119,7 @@ pub struct Setup {
     pub step: Step,
     pub face: Option<Entity<Face>>,
     pub picked: Option<Pick>,
+    pub here: Option<Standing>,
     pub systems: Option<Vec<wsl::System>>,
     pub shares: Option<bool>,
     is_paired: bool,
@@ -169,8 +175,13 @@ impl Step {
             code: Code::generate(),
             by_hand: false,
             typed: 0,
+            let_in: None,
         }
     }
+}
+
+fn standing_here() -> Option<Standing> {
+    (!wsl::is_here()).then(setup::standing_here).flatten()
 }
 
 impl Setup {
@@ -205,6 +216,7 @@ impl Setup {
             step,
             face: None,
             picked: None,
+            here: None,
             systems: Some(vec![]),
             shares: None,
             is_paired: false,
@@ -243,17 +255,11 @@ impl Setup {
     }
 
     fn unpaired(hub: &Entity<Hub>, window: &mut Window, cx: &mut Context<Shell>) -> Self {
-        if wsl::is_here() {
-            let systems = cx.background_spawn(async { wsl::systems() });
-            cx.spawn(async move |shell, cx| {
-                let systems = systems.await;
-                let _ = shell.update(cx, |shell, cx| shell.found_systems(systems, cx));
-            })
-            .detach();
-        }
+        look_for_systems(cx);
         let answered = hub.read(cx).prefs.diagnostics.share.unwrap_or_default();
         Self {
             face: Some(cx.new(|_| Face::beside_questions())),
+            here: standing_here(),
             systems: (!wsl::is_here()).then(Vec::new),
             shares: meh_telemetry::is_built_in().then_some(answered),
             ..Self::new(Step::Choose, "https://…", window, cx)
@@ -320,10 +326,11 @@ impl Setup {
                     self.trouble = Some(why.clone());
                     Moved::No
                 }
-                Status::Connecting | Status::TooOld => Moved::No,
+                Status::TooOld => Moved::Done,
+                Status::Connecting => Moved::No,
             },
             Step::Profile(adding) if adding.has_its_agent(hub) => Moved::Installed,
-            Step::Computer(new) if new.has_paired(hub.index.state.devices.keys()) => Moved::Paired,
+            Step::Computer(new) if new.has_paired(&hub.index.state.devices) => Moved::Paired,
             Step::Computer(new) => new
                 .has_joined(&hub.index.workers, self.reaching.is_some())
                 .map_or(Moved::No, Moved::Joined),
@@ -350,6 +357,18 @@ pub fn online(hub: &Hub) -> Vec<DeviceId> {
         .filter(|(_, info)| info.online)
         .map(|(id, _)| *id)
         .collect()
+}
+
+fn look_for_systems(cx: &mut Context<Shell>) {
+    if !wsl::is_here() {
+        return;
+    }
+    let systems = cx.background_spawn(async { wsl::systems() });
+    cx.spawn(async move |shell, cx| {
+        let systems = systems.await;
+        let _ = shell.update(cx, |shell, cx| shell.found_systems(systems, cx));
+    })
+    .detach();
 }
 
 impl Shell {
@@ -582,6 +601,7 @@ impl Shell {
                 if let Some(face) = &setup.face {
                     face.update(cx, |face, cx| face.step_aside(cx));
                 }
+                self.use_the_gateway_here(cx);
             }
             Step::Choose | Step::Bring(_) => {}
             Step::Clones { .. } if typed.is_empty() => {}
@@ -649,7 +669,7 @@ impl Shell {
             Step::Project { chosen, .. } => *chosen = None,
             Step::Another { typed, .. } => {
                 let now = setup.field.read(cx).value();
-                let is_pasted = now.len() > *typed + 1 && now.contains("https://");
+                let is_pasted = now.len() > *typed + 1 && now.contains("://");
                 *typed = now.len();
                 if is_pasted {
                     self.setup_next(window, cx);
@@ -701,7 +721,8 @@ impl Shell {
 
     pub fn back_to_choose(&mut self, cx: &mut Context<Self>) {
         if let Some(setup) = self.setup.as_mut().filter(|setup| !setup.waiting) {
-            (setup.trouble, setup.step) = (None, Step::Choose);
+            (setup.trouble, setup.step, setup.picked) = (None, Step::Choose, None);
+            setup.here = standing_here();
         }
         cx.notify();
     }
@@ -710,10 +731,15 @@ impl Shell {
         if let Some(setup) = &mut self.setup {
             setup.systems = Some(systems);
         }
+        self.use_the_gateway_here(cx);
         cx.notify();
     }
 
     pub fn set_up_here(&mut self, what: Pick, cx: &mut Context<Self>) {
+        let leaves = self
+            .setup
+            .as_ref()
+            .is_some_and(|setup| setup.leaving.is_some() || setup.belongs_to(&what).is_some());
         let system = match what {
             Pick::Here => None,
             Pick::Wsl(system) => Some(system),
@@ -723,7 +749,6 @@ impl Shell {
         if let Some(setup) = &mut self.setup {
             setup.waiting = true;
         }
-        let leaves = self.setup.as_ref().is_some_and(|it| it.leaving.is_some());
         let within = system.clone();
         let started = cx.background_spawn(async move {
             match within {
@@ -740,7 +765,14 @@ impl Shell {
                     let addresses = read.map_or(vec![], |(addresses, _)| addresses);
                     shell.pair_in(system, addresses, code, cx)
                 }
-                Err(error) => shell.setup_failed(error.to_string(), cx),
+                Err(error) => {
+                    let error = error.to_string();
+                    let still = setup::whose(&error).map(|gateway| {
+                        format!("It still belongs to {gateway}. Remove it there first.")
+                    });
+                    shell.setup_failed(still.unwrap_or(error), cx);
+                    look_for_systems(cx);
+                }
             });
         })
         .detach();
@@ -819,7 +851,10 @@ impl Shell {
         cx.spawn(async move |shell, cx| {
             let paired = pairing.await.unwrap_or_else(|error| Err(error.to_string()));
             let _ = shell.update(cx, |shell, cx| match paired {
-                Ok((paired, _)) if shell.setup.as_ref().map(|setup| setup.id) != id => {
+                Ok((paired, _))
+                    if shell.setup.as_ref().map(|setup| setup.id) != id
+                        || shell.setup.as_ref().is_some_and(|setup| setup.is_paired) =>
+                {
                     shell.forget_there(paired, new_key, cx);
                 }
                 Err(_) if shell.setup.as_ref().map(|setup| setup.id) != id => {}

@@ -32,6 +32,7 @@ pub mod sidebar;
 pub mod sky;
 pub mod speech;
 pub mod ssh;
+pub mod standing;
 pub mod subthreads;
 pub mod system;
 pub mod tabs;

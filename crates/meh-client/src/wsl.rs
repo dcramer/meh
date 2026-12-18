@@ -1,6 +1,7 @@
 use crate::{
     carried,
     setup::{Joining, LocalError, complaint, link_in},
+    standing::{self, Standing},
 };
 use meh_link::{client, pairing::Code};
 use serde::{Deserialize, Serialize};
@@ -35,10 +36,16 @@ const SCRIPT: &str = concat!(include_str!("path.sh"), include_str!("wsl.sh"));
 #[derive(Clone, Debug, PartialEq)]
 pub struct System {
     pub name: String,
-    pub gateway: bool,
+    pub standing: Option<Standing>,
     pub device: Option<DeviceId>,
     pub is_running: bool,
     pub is_default: bool,
+}
+
+impl System {
+    pub fn is_gateway(&self) -> bool {
+        self.standing == Some(Standing::Gateway)
+    }
 }
 
 pub fn is_here() -> bool {
@@ -52,10 +59,10 @@ pub fn systems() -> Vec<System> {
     let known = listed(&["--list", "--quiet"]);
     let look_at = |name: &String| {
         let is_running = running.contains(name);
-        let stands = is_running.then(|| standing(name)).flatten();
+        let (device, standing) = is_running.then(|| standing(name)).flatten().unzip();
         System {
-            gateway: matches!(stands, Some((Role::Gateway, _))),
-            device: stands.map(|(_, device)| device),
+            standing,
+            device,
             is_default: default.as_ref() == Some(name),
             is_running,
             name: name.clone(),
@@ -75,32 +82,20 @@ pub fn systems() -> Vec<System> {
 pub fn devices() -> Vec<Awake> {
     let running = listed(&["--list", "--running", "--quiet"]).into_iter();
     let set_up = running.filter_map(|system| {
-        let (_, device) = standing(&system)?;
+        let (device, _) = standing(&system)?;
         Some(Awake { device, system })
     });
     set_up.collect()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Role {
-    Gateway,
-    Worker,
+fn standing(system: &str) -> Option<(DeviceId, Standing)> {
+    standing::read(&ask(system, "stands", "-").ok()?.stdout)
 }
 
-fn standing(system: &str) -> Option<(Role, DeviceId)> {
-    read_standing(&ask(system, "stands", "-").ok()?.stdout)
-}
-
-fn read_standing(said: &[u8]) -> Option<(Role, DeviceId)> {
+fn read_joined(said: &[u8]) -> Option<DeviceId> {
     let said = String::from_utf8_lossy(said);
     let last = said.lines().rev().find(|line| !line.trim().is_empty())?;
-    let (role, device) = last.trim().split_once(' ')?;
-    let role = match role {
-        "gateway" => Role::Gateway,
-        "worker" => Role::Worker,
-        _ => return None,
-    };
-    Some((role, device.parse().ok()?))
+    last.trim().strip_prefix("worker ")?.parse().ok()
 }
 
 fn read_default(listed: &[u8]) -> Option<String> {
@@ -118,8 +113,8 @@ pub fn join(system: &str, to: &Joining, is_back: bool) -> Result<Awake, LocalErr
         false => bring(system)?,
     }
     let output = ask(system, "join", &to.in_one_word())?;
-    let joined = read_standing(&output.stdout).filter(|_| output.status.success());
-    let (_, device) = joined.ok_or_else(|| complaint(&output))?;
+    let joined = read_joined(&output.stdout).filter(|_| output.status.success());
+    let device = joined.ok_or_else(|| complaint(&output))?;
     let system = system.to_owned();
     Ok(Awake { device, system })
 }
@@ -274,6 +269,8 @@ fn failed(error: std::io::Error) -> LocalError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use meh_link::{client::Paired, keys::DeviceKey, pairing::Bytes};
 
     #[test]
     fn only_systems_people_work_in_are_offered() {
@@ -324,7 +321,7 @@ echo "Joined atlas""#;
         let join = |to: &Joining| run_in(&home, "join", mehd.to_str().unwrap(), &to.in_one_word());
         let output = join(&to);
         assert!(output.status.success());
-        assert_eq!(read_standing(&output.stdout), Some((Role::Worker, device)));
+        assert_eq!(read_joined(&output.stdout), Some(device));
         let asked = || std::fs::read_to_string(home.join("asked")).unwrap();
         assert_eq!(
             asked(),
@@ -555,8 +552,8 @@ echo "Joined atlas""#;
         )
         .unwrap();
         let run = |action| run_in(&home, action, mehd.to_str().unwrap(), "-");
-        let stands = || read_standing(&run("stands").stdout);
-        let is_gateway = || matches!(stands(), Some((Role::Gateway, _)));
+        let stands = || standing::read(&run("stands").stdout);
+        let is_gateway = || matches!(stands(), Some((_, Standing::Gateway)));
 
         assert!(!is_gateway());
         let gone = complaint(&run("keep")).to_string();
@@ -568,13 +565,22 @@ echo "Joined atlas""#;
 
         let device = DeviceId::made_at(crate::now_ms());
         let paired = DeviceId::made_at(crate::now_ms());
-        let worker = format!(
-            "{{\n  \"device\": \"{device}\",\n  \"role\": {{\n    \"role\": \"worker\",\n    \"paired\": {{\n      \"device\": \"{paired}\"\n    }}\n  }}\n}}"
-        );
+        let its = Paired {
+            device: paired,
+            gateway: DeviceId::made_at(1),
+            gateway_key: DeviceKey::generate().public(),
+            gateway_name: "atlas".into(),
+            addresses: vec![],
+            certificate: Bytes(vec![]),
+        };
+        let role = serde_json::json!({"role": "worker", "paired": its});
+        let worker = serde_json::json!({"device": device, "role": role});
+        let worker = serde_json::to_string_pretty(&worker).unwrap();
         std::fs::write(&settings, worker).unwrap();
         assert!(!is_gateway());
         assert_eq!(run("keep").stdout, b"running\n", "workers stay up too");
-        assert_eq!(stands(), Some((Role::Worker, device)));
+        let is_worker = |it: &(DeviceId, Standing)| it.1.its_gateway().is_some();
+        assert_eq!(stands().filter(is_worker).map(|it| it.0), Some(device));
         let undecided = format!("{{\n  \"device\": \"{device}\"\n}}");
         std::fs::write(&settings, undecided).unwrap();
         assert_eq!(stands(), None);

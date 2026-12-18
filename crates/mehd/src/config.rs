@@ -4,7 +4,7 @@ use meh_link::{
     client::{self, Client, ClientError, Paired},
     keys::{DeviceKey, replace_private},
     listen::addresses,
-    pairing::{CODE_LIFETIME_MS, Code, DeviceKind, Introduction},
+    pairing::{Code, DeviceKind, Introduction},
 };
 use meh_proto::id::DeviceId;
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,7 @@ use std::{
     net::{IpAddr, TcpListener},
     os::unix::fs::PermissionsExt,
     path::PathBuf,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 const ANSWERS: Duration = Duration::from_secs(15);
@@ -247,29 +247,15 @@ impl Config {
             name: self.name.clone(),
             kind: DeviceKind::Computer,
         };
+        let machine = machine::id(home);
         let (paired, another_name) = match code {
             Some(code) => {
-                let machine = machine::id(home);
                 client::pair_machine(&address, code, false, introduction, machine).await?
             }
             None => {
                 let code = Code::generate();
                 show(code.reveal());
-                let until = Instant::now() + Duration::from_millis(CODE_LIFETIME_MS);
-                loop {
-                    let (introduction, machine) = (introduction.clone(), machine::id(home));
-                    let pairing =
-                        client::pair_machine(&address, &code, true, introduction, machine);
-                    match pairing.await {
-                        Ok(paired) => break paired,
-                        Err(ClientError::Refused {
-                            status: 403 | 410, ..
-                        }) if Instant::now() < until => {
-                            tokio::time::sleep(Duration::from_secs(2)).await;
-                        }
-                        Err(error) => return Err(error.into()),
-                    }
-                }
+                client::pair_once_let_in(&address, &code, introduction, machine).await?
             }
         };
         key.replace(&home.0.join("device.key"))?;

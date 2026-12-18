@@ -28,7 +28,7 @@ use tokio::{
 const SCRIPT: &str = concat!(include_str!("path.sh"), include_str!("ssh.sh"));
 const ASKS: &str = "MEH_SSH_ASKS";
 const UNREACHABLE: &str = "4";
-const HAS_ANOTHER: [&str; 2] = ["which doesn't answer", "already belongs to"];
+const HAS_ANOTHER: [&str; 2] = ["which doesn't answer", crate::setup::STILL_BELONGS];
 const LAST_WORDS: Duration = Duration::from_secs(3);
 
 #[derive(Clone)]
@@ -119,6 +119,14 @@ pub enum SshError {
     CantReach(String),
     #[error("{0}")]
     Elsewhere(String),
+    #[error(
+        "it already runs threads for {0}. Connect to {0} instead, by its name or with the link that meh setup code prints there"
+    )]
+    RunsFor(String),
+    #[error(
+        "it isn't on a private network, so nothing else can connect to it. Install Tailscale on both, then try again"
+    )]
+    ShutIn,
     #[error("{0}")]
     Said(String),
     #[error("the connection ended before it was done")]
@@ -420,6 +428,9 @@ fn read_end(status: &str, said: &str, goal: &Goal, there: &There) -> Result<Reac
         ("0", _) => {
             let link = link_in(said).ok_or_else(|| SshError::Said(complaint(said)))?;
             let own = client::read_invitation(&link).and_then(|(_, code)| code);
+            if link.starts_with("https://127.") && elsewhere(there.address.as_deref()).is_some() {
+                return Err(SshError::ShutIn);
+            }
             Ok(Reached::Gateway {
                 addresses: addresses(&link, there.address.as_deref()),
                 code: own.or_else(|| match goal {
@@ -440,14 +451,21 @@ fn read_end(status: &str, said: &str, goal: &Goal, there: &There) -> Result<Reac
         {
             Err(SshError::Elsewhere(complaint(said)))
         }
+        (_, Goal::Gateway { .. }) => Err(match crate::setup::whose(said) {
+            Some(gateway) => SshError::RunsFor(gateway.to_owned()),
+            None => SshError::Said(complaint(said)),
+        }),
         _ => Err(SshError::Said(complaint(said))),
     }
 }
 
+fn elsewhere(reached_at: Option<&str>) -> Option<&str> {
+    reached_at.filter(|at| !at.starts_with("127.") && *at != "::1")
+}
+
 fn addresses(link: &str, reached_at: Option<&str>) -> Vec<String> {
     let port = crate::setup::port_of(link);
-    let elsewhere = reached_at.filter(|at| !at.starts_with("127.") && *at != "::1");
-    let same = elsewhere.map(|at| match at.parse::<Ipv6Addr>() {
+    let same = elsewhere(reached_at).map(|at| match at.parse::<Ipv6Addr>() {
         Ok(at) => format!("[{at}]:{port}"),
         Err(_) => format!("{at}:{port}"),
     });
@@ -1025,6 +1043,33 @@ esac
         let known = ["10.0.0.2:7000", "10.0.0.3:7000"];
         assert_eq!(all("10.0.0.2"), known, "it's in the link already");
         assert_eq!(all("127.0.0.1"), known, "that's this computer");
+    }
+
+    #[test]
+    fn an_app_is_sent_to_the_gateway_of_a_device_that_has_one() {
+        let end = |status: &str, said: &str, at: &str| {
+            let line = format!("meh-there Linux x86_64 1000 - - {at} - -");
+            let there = There::read(&line).unwrap();
+            read_end(status, said, &gateway(), &there)
+        };
+        let taken = "error: this device already belongs to my atlas\n  Try: meh setup reset, to leave it first\n";
+        let refused = end("1", taken, "10.0.0.2").unwrap_err();
+        assert_eq!(refused, SshError::RunsFor("my atlas".into()));
+        let lost = "error: this device belongs to atlas, which doesn't answer\n  Try: meh setup reset, to leave it, and then this again\n";
+        let refused = end("1", lost, "10.0.0.2").unwrap_err();
+        assert!(matches!(refused, SshError::Said(_)), "{refused}");
+    }
+
+    #[test]
+    fn a_gateway_only_its_own_device_can_reach_says_so_at_once() {
+        let end = |link: &str, at: &str| {
+            let line = format!("meh-there Linux x86_64 1000 - - {at} - -");
+            read_end("0", link, &gateway(), &There::read(&line).unwrap())
+        };
+        let alone = "https://127.0.0.1:7433/#K7Q4M2";
+        assert_eq!(end(alone, "203.0.113.5").unwrap_err(), SshError::ShutIn);
+        assert!(end(alone, "127.0.0.1").is_ok());
+        assert!(end("https://10.0.0.2:7433/#K7Q4M2", "203.0.113.5").is_ok());
     }
 
     #[tokio::test]

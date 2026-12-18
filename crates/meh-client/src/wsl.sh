@@ -42,7 +42,7 @@ run() {
   own=$HOME/.local/bin/mehd
   [ "$mehd" != - ] || mehd=$own
   if [ "$what" = stands ]; then
-    [ -x "$mehd" ] && is_set_up && echo "$(own_role) $(own_device)"
+    [ -x "$mehd" ] && is_set_up && settings
     return
   fi
   case $what in

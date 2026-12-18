@@ -38,6 +38,22 @@ device [gets mehd from your app](#where-the-command-gets-mehd).
 The app and your other devices have to reach the gateway, on the same network or
 [through Tailscale](/docs/gateway/#away-from-home). It never has to reach them.
 
+## If you already have meh
+
+The app looks before it asks. If this device, or a WSL system that's running on it, is already
+
+| | |
+| --- | --- |
+| **A gateway** | The app connects to it. Its settings and threads stay as they are |
+| **Another gateway's device** | It offers to connect to that gateway. You type the code it shows into meh where you already use it, under **Settings > Devices > Add device** |
+
+If that gateway is gone for good, choose **This device, without** it. The device becomes a gateway itself. Its
+threads stay on it.
+
+To use a gateway from one more computer, without running agents there, open **Add device** where you already use meh
+and choose **Show a link**. In the new app, choose **Another device** and paste it. If you can reach the gateway with
+SSH, type its name there instead.
+
 ## On Windows
 
 The app runs on Windows, and agents run in WSL. Install that first, with `wsl --install`. The app does the

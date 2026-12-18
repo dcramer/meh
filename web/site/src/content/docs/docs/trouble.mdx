@@ -37,6 +37,8 @@ Run `meh doctor` on the device with the problem. It says what's wrong and what t
 | **“Couldn't set up atlas”** | `ssh` couldn't get in, or something is missing there | The message says what. Try `ssh atlas` in a terminal, or choose **Use a command** |
 | **The command to add a device can't connect** | That device can't reach your app, which it [gets mehd from](/docs/setup/#where-the-command-gets-mehd) | Leave the app on the page with the command, and let meh through that computer's firewall |
 | **“Another computer can't reach” your gateway** | It's in WSL, which usually only its own PC can connect to | Type the other device's name anyway. It becomes your gateway, and WSL goes on running threads |
+| **“It still belongs to atlas”** | You chose to set up a device without its gateway, and that gateway still answers | [Connect to it](/docs/setup/#if-you-already-have-meh), or remove the device there first |
+| **“It isn't on a private network”** | That gateway can't be reached from other computers | Install Tailscale on both, then try again |
 | **An account from your shell is missing**, such as Amazon Bedrock | mehd takes only `PATH` from your shell | Put variables such as `CLAUDE_CODE_USE_BEDROCK` under `env` in `~/.claude/settings.json` |
 | **“zsh didn't start within 10 s”**, or it ended first | A startup file, such as `.zshrc`, waits for something or starts another program | Skip that part [while mehd asks for `PATH`](/docs/mehd/#how-it-finds-programs). It goes away by itself within a minute |
 | **An agent can't find a program** you just installed | It was already running, and keeps the `PATH` it started with | Start a new thread. If that can't find it either, see whether a new terminal does |

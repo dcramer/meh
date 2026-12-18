@@ -382,6 +382,7 @@ impl Shell {
         };
         if !paired {
             shell.setup = Some(Setup::first(&shell.hub, window, cx));
+            shell.use_the_gateway_here(cx);
         } else if !shell.hub.read(cx).prefs.welcomed {
             shell.hub.update(cx, |hub, cx| {
                 hub.remember(cx, |prefs| prefs.welcomed = true)
