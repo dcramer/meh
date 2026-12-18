@@ -169,7 +169,8 @@ Only their makers, or the person who publishes meh, can settle these. Most impor
 4. **A Gemini API key.** [Its terms](https://aistudio.google.com/docs/terms) say, for agentic services: "You will not
    automatically bypass any requests for human confirmation." meh runs `agy` with `--dangerously-skip-permissions`,
    which is Google's own option, and says yes to what it still asks.
-5. **Titles on a ChatGPT plan.** They use a little of the plan after a turn. meh doesn't say so when you connect it.
+5. **Titles on a ChatGPT plan.** They use a little of the plan as a thread's first turn starts, and again after it if the
+   question didn't say what it's about. meh doesn't say so when you connect it.
 6. **Antigravity's switches.** `--gemini-dir` and `AGY_CLI_DISABLE_AUTO_UPDATE` aren't in Google's documentation. They
    say where its settings are and that meh updates it.
 7. **Claude subscriptions, in writing.** The [Agent SDK's page](https://code.claude.com/docs/en/agent-sdk/overview) still
