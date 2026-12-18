@@ -1197,7 +1197,7 @@ impl Shell {
             .relative()
             .flex_none()
             .when(opens, |row| {
-                row.child(self.spots.record(("opens", at).into()))
+                row.child(self.spots.record_borderless(("opens", at).into()))
             })
             .when(!line.about.is_empty(), |row| {
                 row.tooltip(ui::tip_in_list(line.about.clone(), &self.holes))

@@ -41,6 +41,14 @@ pub const MENU: Pixels = px(236.);
 
 impl Spots {
     pub fn record(&self, id: ElementId) -> impl IntoElement + use<> {
+        self.record_past(px(1.), id)
+    }
+
+    pub fn record_borderless(&self, id: ElementId) -> impl IntoElement + use<> {
+        self.record_past(px(0.), id)
+    }
+
+    fn record_past(&self, border: Pixels, id: ElementId) -> impl IntoElement + use<> {
         let spots = self.0.clone();
         canvas(
             move |bounds, _, _| {
@@ -49,7 +57,7 @@ impl Spots {
             |_, (), _, _| {},
         )
         .absolute()
-        .inset_0()
+        .inset(-border)
     }
 
     fn of(&self, id: impl Into<ElementId>) -> Bounds<Pixels> {

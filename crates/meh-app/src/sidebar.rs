@@ -539,8 +539,10 @@ impl Shell {
                 .font_features(ui::even_digits())
                 .child(row.detail.clone())
         });
-        let own = SharedString::from(format!("menu-{key}"));
-        let more = ui::more(own.clone(), &self.spots, &self.holes, cx)
+        let id = SharedString::from(format!("thread-{key}"));
+        let own = id.clone();
+        let more_id = SharedString::from(format!("menu-{key}"));
+        let more = ui::icon_button(more_id, "ellipsis", "More", &self.holes, cx)
             .size(MORE)
             .on_click(cx.listener(move |shell, _, window, cx| {
                 cx.stop_propagation();
@@ -579,7 +581,7 @@ impl Shell {
         let folded = row.is_folded.then_some("chevron-right");
         let folds = (selected && can_fold).then_some("chevron-down");
         let line = div()
-            .id(SharedString::from(format!("thread-{key}")))
+            .id(id.clone())
             .role(Role::Link)
             .named(format!("{}{within}{state}", row.title))
             .tab_index(0)
@@ -604,6 +606,7 @@ impl Shell {
             .when(has_menu && !selected, |line| line.bg(look.hover))
             .ring(look.focus)
             .children(branches)
+            .child(self.spots.record(id.into()))
             .child(
                 div().flex_1().min_w_0().child(
                     div()
