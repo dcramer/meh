@@ -4,7 +4,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    board::{self, Board, Happened, Problem},
+    board::{Board, Changed, Happened, Notice, Problem},
     cache::{Cache, Shelf, pack, unpack},
     changes::{Change, Shown},
     concerns,
@@ -13,8 +13,9 @@ use meh_client::{
     devices,
     link::{Asked, Link, Network, Told},
     notifications,
-    outbox::{self, Errand, Gone, NotSent, Notice, Outbox, Outcome, Row},
+    outbox::{self, Outbox},
     reach::Reach,
+    said::Said,
 };
 use meh_desktop::{
     prefs::{Folder, Prefs},
@@ -23,7 +24,7 @@ use meh_desktop::{
     wsl,
 };
 use meh_link::{
-    api::{Index, News, StartThread, ThreadCommand, Why},
+    api::{News, StartThread, ThreadCommand, Why},
     client::Paired,
     concern::Concern,
     keys::DeviceKey,
@@ -41,10 +42,8 @@ use std::{
     ops::Deref,
     time::{Duration, Instant},
 };
-use tracing::Instrument as _;
 
 const USED_FOR: Duration = Duration::from_secs(60);
-const LOOKS_AT_WHAT_WAITS_EVERY: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
@@ -60,7 +59,7 @@ pub enum HubEvent {
     Problem(Problem),
     Open(At),
     Moved(String),
-    Unsent(ThreadId, NotSent),
+    Unsent(ThreadId, Problem),
 }
 
 const COPIES: Limits = Limits {
@@ -84,8 +83,6 @@ pub struct Hub {
     keeping_index: Option<Task<()>>,
     pub copies: Copies,
     crowd: Option<Crowd>,
-    outbox: Outbox,
-    sending: Option<Task<()>>,
     pub status: Status,
     pub tunnels: Tunnels,
     pub updates: AppUpdates,
@@ -157,7 +154,7 @@ impl Hub {
         let updates = AppUpdates::new(Updater::new(&folder));
         let speech = cx.new(|cx| Speech::new(&folder, network.handle(), cx));
         let waiting = Outbox::open(outbox::folder(&folder.0));
-        let (board, mut happened) = Board::new();
+        let (board, mut happened) = Board::new(waiting);
         let hub = cx.new(|_| Self {
             folder,
             prefs,
@@ -171,8 +168,6 @@ impl Hub {
             keeping_index: None,
             cache,
             crowd: Crowd::pretended(),
-            outbox: waiting,
-            sending: None,
             status: Status::Connecting,
             tunnels,
             updates,
@@ -208,7 +203,6 @@ impl Hub {
             if let Some(paired) = hub.prefs.paired.clone() {
                 hub.show_kept_index();
                 hub.connect(paired, cx);
-                hub.send_what_waits(cx);
             }
             hub.keep_app_updated(cx);
             hub.keep_giving(cx);
@@ -331,7 +325,7 @@ impl Hub {
             }
         };
         let mut following = link.follow();
-        self.board.link = Some(link);
+        self.board.connects(link);
         self.following = Some(cx.spawn(async move |hub, cx| {
             while let Some(told) = following.news.recv().await {
                 if hub.update(cx, |hub, cx| hub.told(told, cx)).is_err() {
@@ -424,6 +418,9 @@ impl Hub {
     }
 
     fn told(&mut self, told: Told, cx: &mut Context<Self>) {
+        if !matches!(told, Told::News(_)) {
+            self.board.is_cut_off();
+        }
         match told {
             Told::News(News::Alert {
                 thread,
@@ -441,18 +438,13 @@ impl Hub {
                     meh_telemetry::happened("reach the gateway").tell();
                 }
                 self.status = Status::Online;
-                if is_back {
-                    self.board.is_back();
-                    self.outbox.is_back();
-                }
                 (self.start_failed, self.gone_since) = (None, None);
                 self.tried = true;
                 let crowd = &self.crowd;
-                self.board.index.beneath(|index| {
-                    index.apply(news);
-                    crowd.iter().for_each(|crowd| crowd.join(index));
-                });
-                self.send_what_waits(cx);
+                self.board.hears(news);
+                self.board
+                    .index
+                    .beneath(|index| crowd.iter().for_each(|crowd| crowd.join(index)));
                 if settings {
                     self.follow_settings(cx);
                     self.follow_concerns(cx);
@@ -477,10 +469,7 @@ impl Hub {
             Told::Refused(why) => {
                 self.status = Status::Refused(why);
                 self.forget_copies();
-                if let Some(link) = &self.board.link {
-                    self.outbox.was_refused_by(link.paired().gateway);
-                }
-                self.send_what_waits(cx);
+                self.board.was_refused();
             }
             Told::Suspended(_) if self.status == Status::Suspended => {}
             Told::Suspended(_) => {
@@ -549,24 +538,13 @@ impl Hub {
         self.cache.flush();
     }
 
-    fn tell_problem(&self, what: &str, why: &str, cx: &mut Context<Self>) {
-        cx.emit(HubEvent::Problem(Problem {
-            what: what.into(),
-            why: why.into(),
-            again: None,
-        }));
-    }
-
     pub fn say(
         &mut self,
         thread: ThreadId,
         content: Vec<Block>,
         cx: &mut Context<Self>,
     ) -> Option<Asking> {
-        let gateway = self.board.link.as_ref()?.paired().gateway;
-        let summary = &self.board.index.threads.get(&thread)?.summary;
-        let now = meh_client::now_ms();
-        let id = self.outbox.say(gateway, thread, summary, content, now);
+        let id = self.board.write(thread, content)?;
         self.send_first(id, Asking::message(thread, id), cx)
     }
 
@@ -576,9 +554,8 @@ impl Hub {
         worker: DeviceId,
         cx: &mut Context<Self>,
     ) -> Option<Asking> {
-        let gateway = self.board.link.as_ref()?.paired().gateway;
-        let (thread, now) = (start.id, meh_client::now_ms());
-        let id = self.outbox.start(gateway, start, worker, now);
+        let thread = start.id;
+        let id = self.board.start(start, worker)?;
         self.send_first(id, Asking::thread(thread), cx)
     }
 
@@ -588,106 +565,24 @@ impl Hub {
         asking: Asking,
         cx: &mut Context<Self>,
     ) -> Option<Asking> {
-        asking.within(|| self.send_what_waits(cx));
-        if self.outbox.is_going(id) {
+        asking.within(|| self.board.send_what_waits());
+        cx.notify();
+        if self.board.outbox().is_going(id) {
             return Some(asking);
         }
         asking.failed("waits");
         None
     }
 
-    pub fn change_unsent(
-        &mut self,
-        cx: &mut Context<Self>,
-        change: impl FnOnce(&mut Outbox, &Shown),
-    ) {
-        change(&mut self.outbox, &self.board.index);
-        self.send_what_waits(cx);
-    }
-
-    pub fn outbox(&self) -> &Outbox {
-        &self.outbox
-    }
-
-    pub fn unsent(&self, thread: ThreadId) -> Vec<Row> {
-        let is_online = self.status == Status::Online;
-        let gateway = self.gateway_name();
-        self.outbox
-            .rows(thread, &self.board.index, &gateway, is_online)
-    }
-
-    fn send_what_waits(&mut self, cx: &mut Context<Self>) {
-        let link = self
-            .board
-            .link
-            .clone()
-            .filter(|_| self.status == Status::Online);
-        if let Some(link) = link {
-            let (own, gateway) = (link.paired().device, link.paired().gateway);
-            let now = meh_client::now_ms();
-            let outbox = &mut self.outbox;
-            let tidy = |index: &mut Index| outbox.tidy(index, gateway, now);
-            for gone in self.board.index.beneath(tidy) {
-                let (what, why) = match gone {
-                    Gone::Thread => ("Couldn't send your message", "its thread was deleted"),
-                    Gone::Project => ("Couldn't start your thread", "its project was removed"),
-                    Gone::Gateway => ("Couldn't send your message", "it was for another gateway"),
-                };
-                self.tell_problem(what, why, cx);
-            }
-            for errand in self.outbox.next(&self.board.index, own, now) {
-                self.send_one(errand, &link, cx);
-            }
-        }
-        if let Some(error) = self.outbox.couldnt_keep() {
-            self.tell_problem("Couldn't keep your message on this device", &error, cx);
-        }
-        let outbox = &mut self.outbox;
-        self.board.index.beneath(|index| outbox.show(index));
-        if self.sending.is_none() && self.outbox.is_waiting() {
-            self.sending = Some(cx.spawn(async move |hub, cx| {
-                loop {
-                    let timer = cx.background_executor().timer(LOOKS_AT_WHAT_WAITS_EVERY);
-                    timer.await;
-                    let goes_on = hub.update(cx, |hub, cx| {
-                        if hub.outbox.is_waiting() {
-                            hub.send_what_waits(cx);
-                            return true;
-                        }
-                        hub.sending = None;
-                        false
-                    });
-                    if !goes_on.unwrap_or(false) {
-                        return;
-                    }
-                }
-            }));
-        }
+    pub fn change_unsent(&mut self, said: &Said, cx: &mut Context<Self>) -> Option<Changed> {
+        let changed = self.board.change_unsent(said)?;
         cx.notify();
+        Some(changed)
     }
 
-    fn send_one(&self, errand: Errand, link: &Link, cx: &mut Context<Self>) {
-        let id = errand.id;
-        let going = self
-            .network
-            .handle()
-            .spawn(errand.run(link.clone()).in_current_span());
-        cx.spawn(async move |hub, cx| {
-            let outcome = going.await.unwrap_or(Outcome::Unsure);
-            let _ = hub.update(cx, |hub, cx| {
-                let said = hub.outbox.went(id, outcome, meh_client::now_ms());
-                match said {
-                    Some(Notice::NotSent(thread, why)) => cx.emit(HubEvent::Unsent(thread, why)),
-                    Some(Notice::NotChanged(thread, command, why)) => {
-                        let change = Change::Thread { thread, command };
-                        hub.tell_problem(&change.didnt_happen(&hub.board.index), &why, cx);
-                    }
-                    None => {}
-                }
-                hub.send_what_waits(cx);
-            });
-        })
-        .detach();
+    pub fn went_back(&mut self, message: MessageId, cx: &mut Context<Self>) {
+        self.board.went_back(message);
+        cx.notify();
     }
 
     fn follow_settings(&mut self, cx: &mut Context<Self>) {
@@ -855,15 +750,6 @@ impl Hub {
     }
 
     pub fn tell(&mut self, thread: ThreadId, command: ThreadCommand, cx: &mut Context<Self>) {
-        let now = meh_client::now_ms();
-        let is_paired = self.board.link.is_some();
-        if is_paired
-            && self
-                .outbox
-                .put_away(thread, &command, &self.board.index, now)
-        {
-            return self.send_what_waits(cx);
-        }
         self.board.tell(thread, command);
         cx.notify();
     }
@@ -880,18 +766,16 @@ impl Hub {
     }
 
     pub fn try_again(&mut self, change: Change, cx: &mut Context<Self>) {
-        match change {
-            Change::Settings(ops) => self.change(ops, cx),
-            Change::Thread { thread, command } => self.tell(thread, command, cx),
-            Change::Notifications(change) => self.change_notifications(change, cx),
-        }
+        self.board.try_again(change);
+        cx.notify();
     }
 
     fn happened(&mut self, happened: Happened, cx: &mut Context<Self>) {
         for notice in self.board.happened(happened) {
             match notice {
-                board::Notice::Problem(problem) => cx.emit(HubEvent::Problem(problem)),
-                board::Notice::SettingsAreBack => {
+                Notice::Problem(problem) => cx.emit(HubEvent::Problem(problem)),
+                Notice::NotSent(thread, problem) => cx.emit(HubEvent::Unsent(thread, problem)),
+                Notice::SettingsAreBack => {
                     self.follow_settings(cx);
                     self.follow_concerns(cx);
                 }

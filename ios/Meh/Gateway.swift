@@ -186,6 +186,7 @@ final class Gateway {
     var invited: String?
     var open: String?
     var goTo: String?
+    var startOver: String?
 
     @ObservationIgnored var runPage: ((String) -> Void)?
     @ObservationIgnored var pageAsked: ((PageAsk) -> Void)?
@@ -319,6 +320,7 @@ final class Gateway {
         case "open_link", "copy", "save":
             if let ask = PageAsk(said) { pageAsked?(ask) }
         case "go": goTo = said["thread"] as? String
+        case "start_over": startOver = said["project"] as? String
         case "alert":
             guard let thread = said["thread"] as? String else { return }
             alerted?(

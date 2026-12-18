@@ -93,6 +93,13 @@ struct Root: View {
                 gateway.goTo = nil
             }
         }
+        .onChange(of: gateway.startOver) {
+            if let project = gateway.startOver {
+                UserDefaults.standard.set(project, forKey: "lastProject")
+                place = .newThread
+                gateway.startOver = nil
+            }
+        }
         .onChange(of: Notifications.shared.wanted) {
             if let thread = Notifications.shared.wanted {
                 place = .thread(thread)

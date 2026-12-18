@@ -5,35 +5,21 @@ use meh_client::{
     holds::Held,
     link::{Following, Link, Since},
     on_page::OnPage,
-    outbox::Row,
+    outbox::{Outbox, Row},
     said::{self, BlockRef, Heard, Said},
+    sending::Sending,
 };
 use meh_link::api::{ThreadNews, TurnPage};
 use meh_proto::{
     content::Block,
     event::{Event, EventKind, Step},
-    id::{DeviceId, MessageId, QuestionId, ThreadId},
+    id::{QuestionId, ThreadId},
     outline::Turn,
     thread::Summary,
 };
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
-
-pub fn has_message(events: &[Event], message: MessageId) -> bool {
-    events
-        .iter()
-        .rev()
-        .any(|event| matches!(&event.kind, EventKind::UserMessage { id, .. } if *id == message))
-}
 
 const FRAMES: &str = "meh-app://frame/";
-
-#[derive(serde::Serialize)]
-struct Sending {
-    #[serde(flatten)]
-    row: Row,
-    content: Vec<Block>,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Waiting {
@@ -67,8 +53,8 @@ pub struct Page {
     held: Option<(ThreadId, Option<Held>)>,
     joined: bool,
     waiting: Waiting,
-    sending: BTreeMap<ThreadId, Vec<Sending>>,
-    sent: BTreeSet<MessageId>,
+    sending: Sending,
+    starts: bool,
     pub following: Option<Following<ThreadNews>>,
 }
 
@@ -87,8 +73,8 @@ impl Page {
             held: None,
             joined: false,
             waiting: Waiting::No,
-            sending: BTreeMap::new(),
-            sent: BTreeSet::new(),
+            sending: Sending::default(),
+            starts: false,
             following: None,
         }
     }
@@ -167,13 +153,19 @@ impl Page {
         (self.ear)(said.to_string());
     }
 
-    pub fn open(&mut self, link: &Link, thread: ThreadId) {
+    pub fn open(&mut self, link: &Link, thread: ThreadId, starting: Option<Summary>) {
         if self.thread == Some(thread) {
             return;
         }
         self.close();
         self.thread = Some(thread);
         self.copy = self.copies.open(thread);
+        if let Some(summary) = starting {
+            self.starts = true;
+            self.copy = Some(Copy::starting(summary));
+            self.set_waiting(Waiting::No);
+            return self.load();
+        }
         let after = self.copy.as_ref().map_or(0, Copy::seq);
         if after > 0 {
             self.set_waiting(Waiting::No);
@@ -182,6 +174,12 @@ impl Page {
             self.set_waiting(Waiting::Loading);
         }
         self.following = Some(link.follow_thread(thread, Since::Newest(after)));
+    }
+
+    pub fn started(&mut self, link: &Link, thread: ThreadId) {
+        if self.thread == Some(thread) && std::mem::take(&mut self.starts) {
+            self.following = Some(link.follow_thread(thread, Since::Start));
+        }
     }
 
     pub fn summary(&self) -> Option<&Summary> {
@@ -204,6 +202,7 @@ impl Page {
         }
         self.asked_before = None;
         self.shown = false;
+        self.starts = false;
     }
 
     fn load(&mut self) {
@@ -224,34 +223,25 @@ impl Page {
     }
 
     fn sending_in(&self, thread: ThreadId) -> String {
-        let its = self.sending.get(&thread);
-        Self::json(&its.map_or(&[][..], Vec::as_slice))
+        Self::json(&self.sending.items(thread))
     }
 
-    fn landed(&mut self, thread: ThreadId, own: DeviceId, event: &Event) {
-        if let EventKind::UserMessage { id, device, .. } = &event.kind
-            && *device == Some(own)
-            && let Some(its) = self.sending.get_mut(&thread)
-        {
-            its.retain(|message| message.row.id != *id);
+    pub fn set_unsent(&mut self, thread: ThreadId, rows: Vec<Row>, outbox: &Outbox) {
+        let is_new = self.sending.update(thread, rows, outbox);
+        if is_new && self.shown && self.thread == Some(thread) {
+            self.call("sending", &[self.sending_in(thread)]);
         }
     }
 
-    pub fn news(&mut self, news: ThreadNews, own: DeviceId) {
+    pub fn news(&mut self, news: ThreadNews) {
         match news {
             ThreadNews::Turns { page } => {
-                let copy = Copy::from(*page);
-                if let Some(thread) = self.thread {
-                    for event in &copy.events {
-                        self.landed(thread, own, event);
-                    }
-                }
-                self.copy = Some(copy);
+                self.copy = Some(Copy::from(*page));
                 if self.shown {
                     self.load();
                 }
             }
-            ThreadNews::Event { event } => self.event(event, own),
+            ThreadNews::Event { event } => self.event(event),
             ThreadNews::Live { live } => self.call("live", &[Self::json(&live)]),
             ThreadNews::CaughtUp => {
                 self.asked_before = None;
@@ -268,16 +258,13 @@ impl Page {
         }
     }
 
-    fn event(&mut self, event: Event, own: DeviceId) {
+    fn event(&mut self, event: Event) {
         let added = match &mut self.copy {
             Some(copy) => copy.add(event.clone()),
             None => Copy::start(event.clone()).map(|copy| self.copy = Some(copy)),
         };
         if added.is_err() {
             return;
-        }
-        if let Some(thread) = self.thread {
-            self.landed(thread, own, &event);
         }
         if self.shown {
             self.call("append", &[Self::json(&event), Self::json(&self.on_page())]);
@@ -311,39 +298,8 @@ impl Page {
         self.call("turn", &[Self::json(&seq), Self::json(&whole)]);
     }
 
-    pub fn sends(&mut self, thread: ThreadId, summary: &Summary, id: MessageId, text: String) {
-        if !self.sent.insert(id) {
-            return;
-        }
-        let content = vec![Block::Text { text }];
-        let row = Row::on_its_way(id, summary, meh_client::now_ms());
-        let its = self.sending.entry(thread).or_default();
-        its.push(Sending { row, content });
-        self.tell_sending(thread);
-    }
-
-    pub fn wasnt_sent(&mut self, message: MessageId) {
-        self.sent.remove(&message);
-        for its in self.sending.values_mut() {
-            its.retain(|sending| sending.row.id != message);
-        }
-        if let Some(thread) = self.thread {
-            self.tell_sending(thread);
-        }
-    }
-
-    fn tell_sending(&self, thread: ThreadId) {
-        if self.thread == Some(thread) {
-            self.call("sending", &[self.sending_in(thread)]);
-        }
-    }
-
     pub fn is_shown(&self) -> bool {
         self.shown
-    }
-
-    pub fn has_message(&self, message: MessageId) -> bool {
-        has_message(self.events(), message)
     }
 
     pub fn has_answer(&self, to: QuestionId) -> bool {
@@ -440,71 +396,6 @@ mod tests {
         assert_eq!(told("meh.inset(0,true)"), 1);
         page.heard(json!({"call": "ready"}));
         assert_eq!(told("meh.inset(0,true)"), 1);
-    }
-
-    #[test]
-    fn the_page_shows_what_is_being_sent_until_it_arrived_or_failed() {
-        let heard = Arc::new(Mutex::new(vec![]));
-        let ear: Ear = {
-            let heard = heard.clone();
-            Arc::new(move |said| heard.lock().expect("heard").push(said))
-        };
-        let mut page = Page::new(ear, "token".into(), Copies::default());
-        page.heard(json!({"call": "ready"}));
-        let (thread, own) = (ThreadId::made_at(1), DeviceId::made_at(2));
-        page.thread = Some(thread);
-        let said = |seq, id, device| Event {
-            seq,
-            at_ms: 1,
-            kind: EventKind::UserMessage {
-                id,
-                content: vec![Block::text("Go on")],
-                device: Some(device),
-                queued: false,
-                from: None,
-            },
-        };
-        let created = EventKind::Created {
-            title: "Fix the race".into(),
-            profile: meh_proto::id::ProfileId::made_at(1),
-            choice: meh_proto::event::ModelChoice {
-                model: "opus".into(),
-                effort: None,
-            },
-            parent: None,
-        };
-        let created = Event {
-            seq: 1,
-            at_ms: 1,
-            kind: created,
-        };
-        let summary = Summary::start(&created).expect("a thread");
-        page.event(created, own);
-        let [first, second] = [1, 2].map(MessageId::made_at);
-        let sends = |page: &mut Page, id| page.sends(thread, &summary, id, "Go on".into());
-        let shows = |page: &Page| page.sending_in(thread).matches("\"busy\":true").count();
-        let calls = || {
-            let said = std::mem::take(&mut *heard.lock().expect("heard"));
-            said.iter()
-                .filter(|said| said.contains("meh.sending("))
-                .count()
-        };
-        for id in [first, first, second] {
-            sends(&mut page, id);
-        }
-        assert_eq!((shows(&page), calls()), (2, 2), "each once");
-
-        page.event(said(2, first, DeviceId::made_at(9)), own);
-        assert_eq!(shows(&page), 2, "another device's isn't ours");
-        page.event(said(3, first, own), own);
-        assert_eq!(shows(&page), 1);
-        sends(&mut page, first);
-        assert_eq!(shows(&page), 1, "it's in the thread now");
-
-        page.wasnt_sent(second);
-        assert_eq!((shows(&page), calls()), (0, 1));
-        sends(&mut page, second);
-        assert_eq!((shows(&page), calls()), (1, 1), "you sent it again");
     }
 
     #[test]

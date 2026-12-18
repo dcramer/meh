@@ -60,8 +60,8 @@ If your Tailscale network has access rules, let your devices connect to the gate
 - **A worker is offline:** the gateway refuses orders for it, and saves none for later. Only deleting a thread waits
   until it's back. [A message you send waits in the app](/docs/conversation/#while-it-works), and goes by itself for only
   10 minutes, so it can't surprise you later.
-- **The iPhone app can't reach the gateway:** it keeps trying to send a message for 10 minutes, then puts it back
-  where you wrote it. An answer isn't tried again by itself: it stays there until you send it.
+- **The iPhone app can't reach the gateway:** what you send waits in the app, as on a computer, and goes while the app
+  is open. An answer isn't tried again by itself: it stays where you wrote it until you send it.
 - **The gateway is off:** threads carry on, but you can't see or answer them until it's back. What you send
   waits in the app. Ones that use Sign in with ChatGPT stop within the hour, and a worker that restarts has no API keys.
   Nobody looks at pull requests, so a failed check wakes the agent only once it's back. Put it on a device that stays on.

@@ -4,9 +4,11 @@ mod atlas;
 use atlas::{Atlas, TAKES_LONG, until};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_client::{
+    board::{self, Board, Changed, Happened},
     link::{Following, Link, Told},
     now_ms,
-    outbox::{self, Gone, NotSent, Notice, Outbox, Outcome, is_starting},
+    outbox::{self, Before, Gone, NotSent, Notice, Outbox, Outcome, To, is_starting},
+    said::Said,
 };
 use meh_link::{
     api::{Index, News, StartThread, ThreadCommand},
@@ -22,7 +24,7 @@ use meh_proto::{
 };
 use serde_json::json;
 use std::path::PathBuf;
-use tokio::task::JoinSet;
+use tokio::{sync::mpsc::UnboundedReceiver, task::JoinSet};
 
 const LONG_ENOUGH_TO_SEND_IT_AGAIN_MS: u64 = 4_000;
 
@@ -582,4 +584,132 @@ fn an_edit_whose_own_reply_is_lost_isnt_repeated_harmfully() {
             .count(),
         1
     );
+}
+
+struct Driven {
+    board: Board,
+    happened: UnboundedReceiver<Happened>,
+    news: Following<Told>,
+    is_online: bool,
+    said: Vec<board::Notice>,
+}
+
+impl Driven {
+    fn open(link: Link, outbox: Outbox) -> Self {
+        let (mut board, happened) = Board::new(outbox);
+        let news = link.follow();
+        board.connects(link);
+        Self {
+            board,
+            happened,
+            news,
+            is_online: false,
+            said: vec![],
+        }
+    }
+
+    #[track_caller]
+    fn until(&mut self, what: &str, is_so: impl Fn(&Self) -> bool) {
+        until(what, || {
+            while let Ok(told) = self.news.news.try_recv() {
+                self.is_online = matches!(told, Told::News(_));
+                match told {
+                    Told::News(news) => self.board.hears(news),
+                    _ => self.board.is_cut_off(),
+                }
+            }
+            while let Ok(happened) = self.happened.try_recv() {
+                self.said.extend(self.board.happened(happened));
+            }
+            is_so(self)
+        });
+    }
+}
+
+#[test]
+fn a_board_sends_what_was_written_offline_and_says_what_wasnt_sent() {
+    let atlas = Atlas::new();
+    let (app, thread) = with_a_thread(&atlas);
+    let App { link, home, .. } = app;
+    let mut driven = Driven::open(link, Outbox::open(outbox::folder(&home)));
+    driven.until("it's online", |it| {
+        it.board.index.threads.contains_key(&thread)
+    });
+    atlas.cut_off();
+    driven.until("it's offline", |it| !it.is_online);
+    let write = |driven: &mut Driven, text: &str| {
+        let id = driven.board.write(thread, vec![Block::text(text)]);
+        driven.board.send_what_waits();
+        id.unwrap()
+    };
+    write(&mut driven, "Now the tests");
+    let second = write(&mut driven, "And the docs");
+    let text = "And the site".to_owned();
+    let changed = driven.board.change_unsent(&Said::EditMessage {
+        message: second,
+        text,
+    });
+    assert_eq!(changed, Some(Changed::Stays));
+    atlas.is_back();
+    driven.until("they arrive", |_| atlas.told(thread).len() == 3);
+    let all = ["First", "Now the tests", "And the site"];
+    assert_eq!(atlas.told(thread), all);
+
+    atlas.cut_off();
+    driven.until("it's offline again", |it| !it.is_online);
+    write(&mut driven, "One more");
+    atlas.tell(thread, &json!({"do": "archive"}));
+    atlas.is_back();
+    driven.until("it says so", |it| !it.said.is_empty());
+    let [board::Notice::NotSent(its, problem)] = &driven.said[..] else {
+        panic!("{:?}", driven.said);
+    };
+    assert_eq!((*its, &*problem.why), (thread, "This thread was archived."));
+    assert_eq!(problem.what, "Couldn't send your message to “First”");
+    assert_eq!(atlas.told(thread).len(), 3);
+}
+
+#[test]
+fn what_another_outbox_left_is_taken_over_and_never_sent_twice() {
+    let atlas = Atlas::new();
+    let (mut app, thread) = with_a_thread(&atlas);
+    let after = app.index.threads[&thread].summary.seq;
+    let arrived = app.say(thread, "Now the tests");
+    app.has_nothing_left();
+    let App { link, home, .. } = app;
+    let gateway = link.paired().gateway;
+    let [never_went, came_back] = [1, 2].map(|_| MessageId::made_at(now_ms()));
+    let mut outbox = Outbox::open(outbox::folder(&home));
+    for (id, text, is_yours_to_send) in [
+        (arrived, "Now the tests", false),
+        (never_went, "And the docs", false),
+        (came_back, "And the site", true),
+    ] {
+        let before = Before {
+            gateway,
+            id,
+            at_ms: now_ms(),
+            to: To::Thread {
+                thread,
+                after,
+                seen: after,
+            },
+            content: vec![Block::text(text)],
+            is_yours_to_send,
+        };
+        outbox.take_over(before, now_ms());
+    }
+    let mut driven = Driven::open(link, outbox);
+    driven.until("only one is left", |it| {
+        let rows = it.board.unsent(thread);
+        rows.iter().any(|row| row.not_sent.is_some())
+    });
+    assert_eq!(
+        atlas.told(thread),
+        ["First", "Now the tests", "And the docs"]
+    );
+    let send = Said::SendNow { message: came_back };
+    assert_eq!(driven.board.change_unsent(&send), Some(Changed::Stays));
+    driven.until("it arrives", |_| atlas.told(thread).len() == 4);
+    assert_eq!(atlas.told(thread)[3], "And the site");
 }

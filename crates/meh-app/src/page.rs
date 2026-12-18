@@ -12,8 +12,9 @@ use meh_client::{
     holds::Held,
     link::{Following, Link, Since},
     on_page::OnPage,
-    outbox::{Item, Outbox, Row},
+    outbox::{Outbox, Row},
     said::{self, BlockRef, Heard, Place, Said},
+    sending::Sending,
     subthreads,
     tabs::Things,
 };
@@ -21,7 +22,7 @@ use meh_link::api::{ThreadCommand, ThreadNews, TurnPage};
 use meh_proto::{
     content::{Block, Data},
     event::{Event, EventKind},
-    id::{BlobId, MessageId, QuestionId, ThreadId},
+    id::{BlobId, QuestionId, ThreadId},
     pr::PrCard,
     thread::Summary,
 };
@@ -39,8 +40,6 @@ use wry::{RequestAsyncResponder, http::Response};
 
 const DRAW: &str = "draw";
 
-type Lifted = BTreeMap<BlobId, (String, Vec<u8>)>;
-
 #[derive(Default)]
 struct Served {
     copies: Copies,
@@ -48,7 +47,7 @@ struct Served {
     thread: Option<ThreadId>,
     copy: Option<Copy>,
     only: Option<Event>,
-    unsent: BTreeMap<MessageId, Lifted>,
+    sending: Sending,
 }
 
 impl Served {
@@ -79,24 +78,6 @@ pub struct HeldThread {
     pub held: Option<Held>,
 }
 
-#[derive(Default)]
-struct Sending {
-    thread: Option<ThreadId>,
-    rows: Vec<Row>,
-    content: BTreeMap<MessageId, (u32, Vec<Block>)>,
-}
-
-impl Sending {
-    fn items(&self, thread: ThreadId) -> Vec<Item<'_>> {
-        let rows = self.rows.iter().filter(|_| self.thread == Some(thread));
-        rows.filter_map(|row| {
-            let (_, content) = self.content.get(&row.id)?;
-            Some(Item { row, content })
-        })
-        .collect()
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Waiting {
     No,
@@ -116,7 +97,6 @@ pub struct Page {
     finds: Option<(u64, Vec<String>)>,
     copies: Copies,
     kept: Option<(ThreadId, u64)>,
-    sending: Sending,
     starts: bool,
     following: Option<Task<()>>,
     setup: Value,
@@ -168,7 +148,6 @@ impl Page {
             finds: None,
             copies,
             kept: None,
-            sending: Sending::default(),
             starts: false,
             following: None,
             setup: Value::Null,
@@ -415,36 +394,18 @@ impl Page {
     }
 
     pub fn set_unsent(&mut self, thread: ThreadId, rows: Vec<Row>, outbox: &Outbox) {
-        if self.sending.thread == Some(thread) && self.sending.rows == rows {
-            return;
-        }
         let isnt_going = |asking: &mut Asking| rows.iter().any(|row| asking.waits_as(row));
         if let Some(asking) = self.asking.take_if(isnt_going) {
             asking.failed("not_sent");
         }
-        let mut served = self.lock();
-        served
-            .unsent
-            .retain(|id, _| rows.iter().any(|row| row.id == *id));
-        drop(served);
-        let mut before = std::mem::take(&mut self.sending.content);
-        for row in &rows {
-            let lifted = before.remove(&row.id);
-            let lifted = lifted.filter(|(version, _)| *version == row.version);
-            let lifted = lifted.or_else(|| {
-                let content = &outbox.get(row.id)?.content;
-                let (content, blobs) = lift(content, meh_client::now_ms());
-                self.lock().unsent.insert(row.id, blobs);
-                Some((row.version, content))
-            });
-            self.sending
-                .content
-                .extend(lifted.map(|lifted| (row.id, lifted)));
+        let is_new = self.lock().sending.update(thread, rows, outbox);
+        if is_new && self.shown && self.thread() == Some(thread) {
+            self.call("sending", &[&self.sending_in(thread)]);
         }
-        (self.sending.thread, self.sending.rows) = (Some(thread), rows);
-        if self.shown && self.thread() == Some(thread) {
-            self.call("sending", &[&self.sending.items(thread)]);
-        }
+    }
+
+    fn sending_in(&self, thread: ThreadId) -> erased::Ready {
+        erased::Ready(erased::Json::json(&self.lock().sending.items(thread)))
     }
 
     pub fn open_only(
@@ -550,7 +511,7 @@ impl Page {
                 &self.on_page(),
                 &erased::Ready(events),
                 &self.place,
-                &self.sending.items(thread),
+                &self.sending_in(thread),
             ],
         );
         drop(handing_over);
@@ -849,31 +810,6 @@ mod erased {
     }
 }
 
-fn lift(content: &[Block], now_ms: u64) -> (Vec<Block>, Lifted) {
-    let mut lifted = BTreeMap::new();
-    let mut content = content.to_vec();
-    for block in &mut content {
-        let (Block::Image { mime, data, .. }
-        | Block::Audio { mime, data }
-        | Block::Resource { mime, data, .. }) = block
-        else {
-            continue;
-        };
-        let Data::Base64(text) = data else { continue };
-        let Some(bytes) = decode(text) else {
-            continue;
-        };
-        let id = BlobId::made_at(now_ms);
-        *data = Data::Blob {
-            id,
-            bytes: bytes.len() as u64,
-            text: false,
-        };
-        lifted.insert(id, (mime.clone(), bytes));
-    }
-    (content, lifted)
-}
-
 async fn follow(mut following: Following<ThreadNews>, page: WeakEntity<Page>, cx: &mut AsyncApp) {
     while let Some(first) = following.news.recv().await {
         let mut news = vec![first];
@@ -970,11 +906,10 @@ fn serve_page(served: Arc<Mutex<Served>>) -> Serve {
         let blob = path
             .strip_prefix("/blob/")
             .and_then(|id| id.parse::<BlobId>().ok());
-        let unsent = served.lock().ok().and_then(|served| {
-            let blob = blob?;
-            let mut unsent = served.unsent.values();
-            unsent.find_map(|its| its.get(&blob)).cloned()
-        });
+        let unsent = served
+            .lock()
+            .ok()
+            .and_then(|served| served.sending.blob(blob?).cloned());
         if let Some((mime, bytes)) = unsent {
             return responder.respond(blob_answer(&mime, bytes));
         }
@@ -1040,26 +975,6 @@ fn serve_frame(served: Arc<Mutex<Served>>) -> Serve {
 mod tests {
     use super::*;
     use std::prelude::v1::test;
-
-    #[test]
-    fn a_picture_on_its_way_is_served_from_here() {
-        let picture = Block::Image {
-            mime: "image/png".into(),
-            data: Data::Base64("aGk=".into()),
-            name: None,
-            size: None,
-        };
-        let (content, lifted) = lift(&[Block::text("Look"), picture], 1);
-        assert_eq!(content[0], Block::text("Look"));
-        let Block::Image {
-            data: Data::Blob { id, bytes: 2, .. },
-            ..
-        } = &content[1]
-        else {
-            panic!("{content:?}");
-        };
-        assert_eq!(lifted[id], ("image/png".to_owned(), b"hi".to_vec()));
-    }
 
     #[test]
     fn it_never_leaves_its_own_page() {

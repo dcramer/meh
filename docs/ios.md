@@ -22,8 +22,8 @@ library. Swift talks to it in JSON through two C functions: `meh_phone_start` ha
 callback, and `meh_phone_ask` sends it an `Ask`. A third, `meh_phone_raise_fence`, starts the proxy described below. It answers with what it heard: `standing`, `view` for the
 sidebar, `page` for JavaScript to run in the conversation, `reply`, `alert` and `trouble`. So the phone sorts
 the sidebar, matches an answer to a choice and drives the conversation page exactly as the desktop does.
-It keeps only `paired.json`, its key, `drafts.json` and `diagnostics.json`, in a folder in Application Support that stays out of
-backups: the key is this phone's alone, and an old outbox mustn't come back with a restored phone.
+It keeps only `paired.json`, its key, `drafts.json`, `diagnostics.json` and the folder `outbox`, in a folder in Application
+Support that stays out of backups: the key is this phone's alone, and an old outbox mustn't come back with a restored phone.
 
 ## How it looks
 
@@ -83,13 +83,13 @@ The first design was made as screenshots in December 2026. These are its decisio
   keys: a thread's ID, or `new`. Swift saves what's typed 400 ms after the last key, at once before sending,
   and when the app leaves the screen. Drafts stay on the phone: they're never sent to the
   gateway, and unpairing deletes them.
-- **A message is sent once, in order, or it comes back.** Sending moves the words from the draft to an outbox on
-  disk before they go. Each thread sends one message at a time. Only a refusal from the gateway puts words back,
-  above what's typed since and with those written after them. Without an answer the message may have arrived, so
-  it stays in the outbox, looks unsent, and goes again with the same ID, which the gateway takes only once. After
-  10 minutes the app gives up (`GIVE_UP_MINUTES`). It looks for the message in the thread first, and if it can't
-  tell, it says the message may have arrived. Messages that came back keep their IDs until their words change.
-- **A new thread keeps its ID** with the draft until the gateway has answered, so trying again can't start two.
+- **What you send waits as on the desktop,** in the same outbox: `Board` in
+  [`board.rs`](../crates/meh-client/src/board.rs). It's in the conversation at once, and says what it waits for or why
+  it wasn't sent, with Send, Edit and Remove. A new thread is in the sidebar at once too. iOS stops the app soon after
+  you leave it, so what waits goes when it's open again.
+- **What an older app left waiting is taken over once.** It had an outbox of its own in `drafts.json`. `Drafts::hand_over`
+  moves it, with the same IDs, before anything is sent. The words that app had put back in the message box become a
+  message that wasn't sent.
 - **An answer is never sent later.** It stays in the composer until the gateway has taken it. A question can have
   changed by then, so it goes again only when someone sends it again.
 - **No tab bar, no sideways swipe between threads, no pull to refresh.** The sidebar is the only top

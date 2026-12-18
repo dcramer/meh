@@ -273,9 +273,9 @@ impl Shell {
                             shell.done_unseen(format!("{name} is your gateway now"), cx);
                         }
                     }
-                    HubEvent::Unsent(thread, why) => {
+                    HubEvent::Unsent(thread, problem) => {
                         if shell.is_the_last_used(window, cx) {
-                            shell.say_it_wasnt_sent(*thread, why, cx);
+                            shell.say_it_wasnt_sent(*thread, problem, cx);
                         }
                     }
                     HubEvent::Open(at) => {
@@ -1533,8 +1533,7 @@ impl Shell {
                 sentence(why)
             ),
         };
-        let gateway = hub.link.as_ref().map(|link| link.paired().gateway);
-        let waiting = match gateway.map_or(0, |id| hub.outbox().waiting(id)) {
+        let waiting = match hub.waiting() {
             0 => None,
             1 => Some("A message is waiting to be sent.".to_owned()),
             many => Some(format!("{many} messages are waiting to be sent.")),

@@ -83,7 +83,7 @@ These look like the gateway's job, and aren't:
 - **Running extensions.** They add to the app, so they run in it. [extensions.md](extensions.md#where-it-runs) says why.
 - **Speech to text,** so what you say stays on the device.
 - **Keeping a message that couldn't be sent.** The gateway never got it, so only the app can send it once it's back, or
-  say why it didn't. The desktop app's outbox is in `meh-client/src/outbox.rs`, and the iPhone app has its own.
+  say why it didn't. Both apps have the outbox of `meh-client/src/outbox.rs`, and `Board` sends what's in it.
 
 ## Where it isn't so yet
 

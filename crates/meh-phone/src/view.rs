@@ -5,7 +5,7 @@ use meh_client::{
     system::{System, device_icon},
 };
 use meh_link::api::Index;
-use meh_proto::id::{DeviceId, ThreadId};
+use meh_proto::id::DeviceId;
 use serde_json::{Value, json};
 
 pub fn state(state: sidebar::State) -> &'static str {
@@ -39,12 +39,8 @@ fn icon(index: &Index, device: DeviceId) -> &'static str {
     device_icon(index, device, System::of(index, device))
 }
 
-pub fn build(index: &Index, own: DeviceId, open: Option<ThreadId>) -> Value {
-    let showing = sidebar::Showing {
-        open,
-        ..sidebar::Showing::default()
-    };
-    let sections: Vec<Value> = sidebar::sections(index, &showing)
+pub fn build(index: &Index, own: DeviceId, showing: &sidebar::Showing) -> Value {
+    let sections: Vec<Value> = sidebar::sections(index, showing)
         .into_iter()
         .map(|section| {
             let (group, project) = match section.group {
@@ -191,7 +187,7 @@ pub fn names(index: &Index, own: DeviceId) -> Value {
 mod tests {
     use super::*;
     use meh_link::api::Listed;
-    use meh_proto::id::ProjectId;
+    use meh_proto::id::{ProjectId, ThreadId};
     use std::path::Path;
 
     const ICONS: &str = "../../ios/Meh/Assets.xcassets/Icons";
@@ -231,7 +227,11 @@ mod tests {
             .state
             .projects
             .insert(project, meh_link::shared::Project::default());
-        let view = build(&index, DeviceId::made_at(9), Some(child));
+        let showing = sidebar::Showing {
+            open: Some(child),
+            ..sidebar::Showing::default()
+        };
+        let view = build(&index, DeviceId::made_at(9), &showing);
         let rows = &view["sections"][0]["rows"];
         assert_eq!(rows[0]["branches_go_on"], json!([]));
         assert_eq!(rows[0]["working"], false);
@@ -249,7 +249,7 @@ mod tests {
             listed.summary.auto_resume = true;
             change(&mut listed.summary);
             index.threads.insert(id, listed);
-            let view = build(&index, DeviceId::made_at(9), None);
+            let view = build(&index, DeviceId::made_at(9), &sidebar::Showing::default());
             view["threads"][id.to_string()]["goes_out_at_ms"].clone()
         };
         assert_eq!(goes_out(|_| {}), json!(9));

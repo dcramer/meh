@@ -2,27 +2,44 @@ use crate::{
     changes::{Change, Shown},
     link::{Asked, Link},
     now_ms,
+    outbox::{self, Errand, Gone, Outbox, Outcome, Row, To, Unsent},
+    said::Said,
 };
 use meh_link::{
-    api::{ThreadCommand, read_with},
+    api::{News, StartThread, ThreadCommand, read_with},
     client::ClientError,
     notification::ForNotifications,
     shared::Op,
 };
-use meh_proto::id::ThreadId;
+use meh_proto::{
+    content::Block,
+    id::{DeviceId, MessageId, ProjectId, ThreadId},
+};
 use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tracing::Instrument as _;
 
 const NEWS_FOLLOWS_WITHIN: Duration = Duration::from_secs(5);
+const LOOKS_AT_WHAT_WAITS_EVERY: Duration = Duration::from_secs(1);
 
 pub struct Board {
     pub index: Shown,
     pub link: Option<Link>,
+    outbox: Outbox,
+    is_online: bool,
+    is_looking: bool,
     happens: UnboundedSender<Happened>,
     unread_again: Vec<u64>,
 }
 
-pub struct Happened(Answered);
+pub struct Happened(What);
+
+enum What {
+    Answered(Answered),
+    Went(MessageId, Outcome),
+    Looks,
+    Notice(Notice),
+}
 
 struct Answered {
     change: Change,
@@ -34,6 +51,7 @@ struct Answered {
 #[derive(Debug, PartialEq)]
 pub enum Notice {
     Problem(Problem),
+    NotSent(ThreadId, Problem),
     SettingsAreBack,
 }
 
@@ -44,12 +62,32 @@ pub struct Problem {
     pub again: Option<Change>,
 }
 
+impl Problem {
+    fn once(what: impl Into<String>, why: impl Into<String>) -> Self {
+        Self {
+            what: what.into(),
+            why: why.into(),
+            again: None,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Changed {
+    Stays,
+    NeverStarted(ProjectId),
+    GoesBack(Box<Unsent>),
+}
+
 impl Board {
-    pub fn new() -> (Self, UnboundedReceiver<Happened>) {
+    pub fn new(outbox: Outbox) -> (Self, UnboundedReceiver<Happened>) {
         let (happens, happened) = unbounded_channel();
         let board = Self {
             index: Shown::default(),
             link: None,
+            outbox,
+            is_online: false,
+            is_looking: false,
             happens,
             unread_again: vec![],
         };
@@ -83,6 +121,10 @@ impl Board {
     #[expect(clippy::disallowed_methods, reason = "this is what shows it")]
     pub fn tell(&mut self, thread: ThreadId, command: ThreadCommand) {
         if let Some(link) = self.link.clone() {
+            let outbox = &mut self.outbox;
+            if outbox.put_away(thread, &command, &self.index, now_ms()) {
+                return self.send_what_waits();
+            }
             let asked = link.tell_thread(thread, command.clone());
             self.show_early(&link, asked, Change::Thread { thread, command });
         }
@@ -108,10 +150,184 @@ impl Board {
         true
     }
 
-    pub fn is_back(&mut self) {
-        for number in std::mem::take(&mut self.unread_again) {
-            self.index.forget(number);
+    pub fn try_again(&mut self, change: Change) {
+        match change {
+            Change::Settings(ops) => self.change(ops),
+            Change::Thread { thread, command } => self.tell(thread, command),
+            Change::Notifications(change) => self.change_notifications(change),
         }
+    }
+
+    pub fn connects(&mut self, link: Link) {
+        (self.link, self.is_online) = (Some(link), false);
+        self.send_what_waits();
+    }
+
+    pub fn hears(&mut self, news: News) {
+        self.is_online = true;
+        if matches!(news, News::All { .. }) {
+            for number in std::mem::take(&mut self.unread_again) {
+                self.index.forget(number);
+            }
+            self.outbox.is_back();
+        }
+        self.index.beneath(|index| index.apply(news));
+        self.send_what_waits();
+    }
+
+    pub fn is_cut_off(&mut self) {
+        self.is_online = false;
+    }
+
+    pub fn was_refused(&mut self) {
+        self.is_online = false;
+        if let Some(link) = &self.link {
+            self.outbox.was_refused_by(link.paired().gateway);
+        }
+        self.send_what_waits();
+    }
+
+    pub fn forgets(&mut self) {
+        (self.link, self.is_online) = (None, false);
+        self.index = Shown::default();
+        self.outbox.forget_all();
+    }
+
+    pub fn write(&mut self, thread: ThreadId, content: Vec<Block>) -> Option<MessageId> {
+        let gateway = self.link.as_ref()?.paired().gateway;
+        let summary = &self.index.threads.get(&thread)?.summary;
+        let id = self.outbox.say(gateway, thread, summary, content, now_ms());
+        Some(id)
+    }
+
+    pub fn start(&mut self, start: StartThread, worker: DeviceId) -> Option<MessageId> {
+        let gateway = self.link.as_ref()?.paired().gateway;
+        Some(self.outbox.start(gateway, start, worker, now_ms()))
+    }
+
+    pub fn waiting(&self) -> usize {
+        let gateway = self.link.as_ref().map(|link| link.paired().gateway);
+        gateway.map_or(0, |gateway| self.outbox.waiting(gateway))
+    }
+
+    pub fn unsent(&self, thread: ThreadId) -> Vec<Row> {
+        let gateway = self.gateway_name();
+        self.outbox
+            .rows(thread, &self.index, &gateway, self.is_online)
+    }
+
+    pub fn outbox(&self) -> &Outbox {
+        &self.outbox
+    }
+
+    pub fn change_unsent(&mut self, said: &Said) -> Option<Changed> {
+        let id = match said {
+            Said::EditMessage { message, .. }
+            | Said::RemoveMessage { message }
+            | Said::SendNow { message }
+            | Said::TakeBack { message } => *message,
+            _ => return None,
+        };
+        let outbox = &mut self.outbox;
+        let changes_words = matches!(said, Said::EditMessage { .. } | Said::RemoveMessage { .. });
+        let is_its_to_do = outbox.is_unsent(id) || (changes_words && outbox.holds(id));
+        let unsent = outbox.get(id).filter(|_| is_its_to_do)?;
+        let starts_in = match &unsent.to {
+            To::NewThread(start) => Some(start.project),
+            To::Thread { .. } => None,
+        };
+        let now = now_ms();
+        match said {
+            Said::TakeBack { .. } => {
+                let back = starts_in.filter(|_| !outbox.is_going(id));
+                return Some(match back.and_then(|_| outbox.get(id)) {
+                    Some(unsent) => Changed::GoesBack(Box::new(unsent.clone())),
+                    None => Changed::Stays,
+                });
+            }
+            Said::EditMessage { text, .. } => outbox.reword(id, text, now),
+            Said::SendNow { .. } => outbox.send_now(id, &self.index, now),
+            _ => outbox.remove(id, now),
+        }
+        self.send_what_waits();
+        let is_gone = !self.outbox.holds(id);
+        let never_started = starts_in.filter(|_| is_gone);
+        Some(never_started.map_or(Changed::Stays, Changed::NeverStarted))
+    }
+
+    pub fn went_back(&mut self, message: MessageId) {
+        self.outbox.remove(message, now_ms());
+        self.send_what_waits();
+    }
+
+    fn notice(&self, notice: Notice) {
+        let _ = self.happens.send(Happened(What::Notice(notice)));
+    }
+
+    pub fn send_what_waits(&mut self) {
+        if let Some(link) = self.link.clone().filter(|_| self.is_online) {
+            let (own, gateway) = (link.paired().device, link.paired().gateway);
+            let now = now_ms();
+            let outbox = &mut self.outbox;
+            for gone in self.index.beneath(|index| outbox.tidy(index, gateway, now)) {
+                let (what, why) = match gone {
+                    Gone::Thread => ("Couldn't send your message", "its thread was deleted"),
+                    Gone::Project => ("Couldn't start your thread", "its project was removed"),
+                    Gone::Gateway => ("Couldn't send your message", "it was for another gateway"),
+                };
+                self.notice(Notice::Problem(Problem::once(what, why)));
+            }
+            for errand in self.outbox.next(&self.index, own, now) {
+                self.send_one(errand, &link);
+            }
+            self.look_again_soon(&link);
+        }
+        if let Some(error) = self.outbox.couldnt_keep() {
+            let what = "Couldn't keep your message on this device";
+            self.notice(Notice::Problem(Problem::once(what, error)));
+        }
+        let outbox = &mut self.outbox;
+        self.index.beneath(|index| outbox.show(index));
+    }
+
+    fn send_one(&self, errand: Errand, link: &Link) {
+        let (id, happens) = (errand.id, self.happens.clone());
+        let unsure = Unsure(Some((id, happens)));
+        let going = errand.run(link.clone());
+        let going = async move { unsure.is(going.await) };
+        link.spawn(going.in_current_span());
+    }
+
+    fn look_again_soon(&mut self, link: &Link) {
+        if self.is_looking || !self.outbox.is_waiting() {
+            return;
+        }
+        self.is_looking = true;
+        let happens = self.happens.clone();
+        link.spawn(async move {
+            tokio::time::sleep(LOOKS_AT_WHAT_WAITS_EVERY).await;
+            let _ = happens.send(Happened(What::Looks));
+        });
+    }
+
+    fn went(&mut self, id: MessageId, outcome: Outcome) -> Vec<Notice> {
+        let notice = match self.outbox.went(id, outcome, now_ms()) {
+            Some(outbox::Notice::NotSent(thread, why)) => {
+                let title = match crate::path(&self.index, thread) {
+                    Some((_, title)) => format!("“{title}”"),
+                    None => "a thread".to_owned(),
+                };
+                let what = format!("Couldn't send your message to {title}");
+                Some(Notice::NotSent(thread, Problem::once(what, why.why())))
+            }
+            Some(outbox::Notice::NotChanged(thread, command, why)) => {
+                let what = Change::Thread { thread, command }.didnt_happen(&self.index);
+                Some(Notice::Problem(Problem::once(what, why)))
+            }
+            None => None,
+        };
+        self.send_what_waits();
+        notice.into_iter().collect()
     }
 
     fn show_early<T: Send + 'static>(&mut self, link: &Link, asked: Asked<T>, change: Change) {
@@ -123,16 +339,29 @@ impl Board {
             if answer.is_ok() && shown.is_some() {
                 tokio::time::sleep(NEWS_FOLLOWS_WITHIN).await;
             }
-            let _ = happens.send(Happened(Answered {
+            let _ = happens.send(Happened(What::Answered(Answered {
                 change,
                 failed,
                 shown,
                 answer,
-            }));
+            })));
         });
     }
 
-    pub fn happened(&mut self, Happened(answered): Happened) -> Vec<Notice> {
+    pub fn happened(&mut self, Happened(what): Happened) -> Vec<Notice> {
+        match what {
+            What::Answered(answered) => self.answered(answered),
+            What::Went(id, outcome) => self.went(id, outcome),
+            What::Notice(notice) => vec![notice],
+            What::Looks => {
+                self.is_looking = false;
+                self.send_what_waits();
+                vec![]
+            }
+        }
+    }
+
+    fn answered(&mut self, answered: Answered) -> Vec<Notice> {
         let Answered {
             change,
             failed,
@@ -170,6 +399,26 @@ impl Board {
     }
 }
 
+struct Unsure(Option<(MessageId, UnboundedSender<Happened>)>);
+
+impl Unsure {
+    fn is(mut self, outcome: Outcome) {
+        self.tell(outcome);
+    }
+
+    fn tell(&mut self, outcome: Outcome) {
+        if let Some((id, happens)) = self.0.take() {
+            let _ = happens.send(Happened(What::Went(id, outcome)));
+        }
+    }
+}
+
+impl Drop for Unsure {
+    fn drop(&mut self) {
+        self.tell(Outcome::Unsure);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,7 +443,8 @@ mod tests {
     }
 
     fn board(bench: Bench) -> (Board, UnboundedReceiver<Happened>) {
-        let (mut board, happened) = Board::new();
+        let nowhere = std::env::temp_dir().join("meh-board-writes-nothing-here");
+        let (mut board, happened) = Board::new(Outbox::open(nowhere));
         board.index.beneath(|index| *index = bench.index);
         board.link = Some(link());
         (board, happened)
@@ -241,7 +491,10 @@ mod tests {
         assert!(!board.read(thread), "it's read");
         assert_eq!(board.happened(happened.recv().await.unwrap()), []);
         assert_eq!(board.index.threads[&thread].summary.unread, None);
-        board.is_back();
+        let index = board.index.beneath(|index| index.clone());
+        board.hears(News::All {
+            index: Box::new(index),
+        });
         assert!(board.read(thread), "it can go again");
     }
 

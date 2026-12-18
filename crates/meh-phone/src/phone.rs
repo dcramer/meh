@@ -1,37 +1,39 @@
 use crate::{
-    drafts::{self, Drafts, GIVE_UP_MINUTES, Outgoing},
-    page::{Page, has_message},
+    drafts::{self, Drafts},
+    page::Page,
     view,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_client::{
     blocks,
-    board::{Board, Happened, Notice, Problem},
+    board::{Board, Changed, Happened, Notice, Problem},
     changes::Shown,
     compose,
     copies::{Copies, Copy, Limits, OLDER_TURNS},
     fence::Fence,
     frames, holds,
     link::{Following, Link, Network, Told, forget_this_app},
-    now_ms, read_link,
+    now_ms,
+    outbox::{self, Outbox, Unsent, is_starting},
+    read_link,
     said::{self, BlockRef, Opens, Said},
     sidebar,
+    words::sentence,
 };
 use meh_link::{
     api::{News, StartThread, ThreadCommand, TurnPage, Why, for_thread},
     client::{self, ClientError, Paired},
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction},
-    reporting,
+    place, reporting,
     shared::{Op, Where},
 };
 use meh_proto::{
     content::{Block, Data},
     event::Step,
     extension::Notes,
-    id::{BlobId, DeviceId, MessageId, ProjectId, QuestionId, ThreadId},
+    id::{BlobId, DeviceId, ProjectId, QuestionId, ThreadId},
     outline::Turn,
-    thread::Summary,
 };
 use rand::RngExt as _;
 use serde::Deserialize;
@@ -55,7 +57,6 @@ const COPIES: Limits = Limits {
     pictures: 0,
 };
 
-const TRY_AGAIN: Duration = Duration::from_secs(5);
 const SAY_ITS_USED: Duration = Duration::from_secs(60);
 
 pub type Ear = Arc<dyn Fn(String) + Send + Sync>;
@@ -138,9 +139,6 @@ enum Ask {
 
 enum Done {
     Paired(Result<Box<(Paired, DeviceKey)>, String>, Option<u64>),
-    Sent(ThreadId, MessageId, Result<(), ClientError>),
-    Looked(ThreadId, Option<Box<Copy>>),
-    Started(Option<u64>, ThreadId, Result<(), ClientError>),
     Answered(Answer, Result<(), ClientError>),
     Forgot(Option<u64>),
     Step(ThreadId, u64, Option<Step>),
@@ -167,10 +165,11 @@ impl Phone {
         let (asks, heard) = unbounded_channel();
         let (done, finished) = unbounded_channel();
         let token = format!("{:032x}", rand::rng().random::<u128>());
-        let drafts = Drafts::load(&drafts::file(&home));
+        let mut outbox = Outbox::open(outbox::folder(&home));
+        let drafts = drafts_of(&home, &mut outbox);
         let copies = Copies::new(COPIES);
         let fence = Arc::new(Mutex::new(Fence::raise()));
-        let (board, happened) = Board::new();
+        let (board, happened) = Board::new(outbox);
         let actor = Actor {
             drafts,
             fence: fence.clone(),
@@ -183,7 +182,6 @@ impl Phone {
             page: Page::new(ear.clone(), token, copies.clone()),
             copies,
             done,
-            going: BTreeMap::new(),
             answering: BTreeMap::new(),
             dirty: false,
             in_front: false,
@@ -231,7 +229,6 @@ struct Actor {
     page: Page,
     copies: Copies,
     done: UnboundedSender<Done>,
-    going: BTreeMap<ThreadId, MessageId>,
     answering: BTreeMap<ThreadId, Answering>,
     dirty: bool,
     in_front: bool,
@@ -261,6 +258,23 @@ async fn next<T>(following: Option<&mut Following<T>>) -> Option<T> {
         Some(following) => following.news.recv().await,
         None => std::future::pending().await,
     }
+}
+
+fn drafts_of(home: &Path, outbox: &mut Outbox) -> Drafts {
+    let file = drafts::file(home);
+    let mut drafts = Drafts::load(&file);
+    let gateway = paired_with(home).map(|paired| paired.gateway);
+    if gateway.is_some_and(|gateway| drafts.hand_over(outbox, gateway, now_ms()))
+        && let Err(error) = drafts.save(&file)
+    {
+        meh_telemetry::report!(error, "couldn't move what waited to the outbox");
+    }
+    drafts
+}
+
+fn paired_with(home: &Path) -> Option<Paired> {
+    let kept = std::fs::read(paired_file(home)).ok()?;
+    serde_json::from_slice(&kept).ok()
 }
 
 fn paired_file(home: &Path) -> PathBuf {
@@ -360,9 +374,6 @@ impl Actor {
             }
             self.standing = standing;
             self.tell_standing();
-            if online {
-                self.send_next();
-            }
         }
     }
 
@@ -380,141 +391,6 @@ impl Actor {
 
     fn tell_draft(&self, key: &str, text: &str) {
         self.tell(json!({"heard": "draft", "key": key, "text": text}));
-    }
-
-    fn put_back(&mut self, thread: ThreadId, why: &str) {
-        let Some(back) = self.drafts.put_back(thread) else {
-            return;
-        };
-        self.keep_drafts();
-        for message in back.messages {
-            self.page.wasnt_sent(message);
-        }
-        self.tell_draft(&back.key, &back.text);
-        self.tell(json!({"heard": "trouble", "text": why}));
-    }
-
-    fn gave_up(&self, thread: ThreadId, may_have_arrived: bool) -> String {
-        let title = self.summary_of(thread).map(|summary| summary.title);
-        let place = title.map_or_else(
-            || "Your message".into(),
-            |it| format!("Your message in “{it}”"),
-        );
-        match may_have_arrived {
-            true => format!(
-                "{place} got no answer for {GIVE_UP_MINUTES} minutes, so it's back in the composer. It may have arrived, so look before you change it and send it again"
-            ),
-            false => format!(
-                "{place} didn't get through for {GIVE_UP_MINUTES} minutes, so it's back in the composer"
-            ),
-        }
-    }
-
-    fn give_up_late(&mut self) {
-        for outgoing in self.drafts.first_of_each() {
-            let thread = outgoing.thread;
-            if !outgoing.is_late(now_ms()) || self.going.contains_key(&thread) {
-                continue;
-            }
-            match (&self.standing, &self.board.link) {
-                (Standing::Connecting, _) => {}
-                (Standing::Online, Some(link)) => {
-                    self.going.insert(thread, outgoing.message);
-                    let (asked, done) = (link.turns(thread, None, OLDER_TURNS), self.done.clone());
-                    self.runtime.spawn(async move {
-                        let _ = done.send(Done::Looked(
-                            thread,
-                            asked.await.ok().map(|page| Box::new(page.into())),
-                        ));
-                    });
-                }
-                _ => self.put_back(thread, &self.gave_up(thread, true)),
-            }
-        }
-    }
-
-    fn looked(&mut self, thread: ThreadId, log: Option<Box<Copy>>) {
-        self.going.remove(&thread);
-        if let Some(log) = &log {
-            let left = self
-                .drafts
-                .landed(thread, |id| has_message(&log.events, id));
-            self.keep_drafts();
-            if let Some(left) = left {
-                self.tell_draft(&thread.to_string(), &left);
-            }
-        }
-        let first = self.drafts.first_of_each();
-        let first = first.into_iter().find(|it| it.thread == thread);
-        if let Some(first) = first.filter(|it| it.is_late(now_ms())) {
-            let reaches = |log: &Copy| {
-                log.events
-                    .first()
-                    .is_some_and(|it| it.seq <= first.after + 1)
-            };
-            let saw_it_all = log.is_some_and(|log| log.before().is_none() || reaches(&log));
-            self.put_back(thread, &self.gave_up(thread, !saw_it_all));
-        }
-        self.send_next();
-    }
-
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the page shows the message while it's sent"
-    )]
-    fn send_next(&mut self) {
-        self.give_up_late();
-        let Some(link) = self.board.link.clone() else {
-            return;
-        };
-        for outgoing in self.drafts.first_of_each() {
-            let Outgoing {
-                thread,
-                message,
-                text,
-                ..
-            } = outgoing.clone();
-            if outgoing.is_late(now_ms()) || self.going.contains_key(&thread) {
-                continue;
-            }
-            self.going.insert(thread, message);
-            let asked = link.tell_thread(
-                thread,
-                ThreadCommand::Send {
-                    id: Some(message),
-                    content: vec![Block::Text { text }],
-                    from: None,
-                },
-            );
-            let done = self.done.clone();
-            self.runtime.spawn(async move {
-                let _ = done.send(Done::Sent(thread, message, asked.await.map(drop)));
-            });
-        }
-    }
-
-    fn sent(&mut self, thread: ThreadId, message: MessageId, answer: Result<(), ClientError>) {
-        if self.going.get(&thread) != Some(&message) {
-            return;
-        }
-        self.going.remove(&thread);
-        match answer {
-            Ok(()) => {
-                self.drafts.sent(message);
-                self.keep_drafts();
-                self.send_next();
-            }
-            Err(error @ ClientError::Refused { .. }) => self.put_back(thread, &words(&error)),
-            Err(_) => {}
-        }
-    }
-
-    fn started(&mut self) {
-        let threads = &self.board.index.threads;
-        if self.drafts.started(|thread| threads.contains_key(&thread)) {
-            self.keep_drafts();
-            self.tell_draft(drafts::NEW, "");
-        }
     }
 
     #[expect(
@@ -541,7 +417,8 @@ impl Actor {
     }
 
     fn keep_words(&mut self, thread: ThreadId, words: String) {
-        let (key, text) = self.drafts.above(thread, words);
+        let key = thread.to_string();
+        let text = self.drafts.above(&key, words);
         self.keep_drafts();
         self.tell_draft(&key, &text);
     }
@@ -601,6 +478,10 @@ impl Actor {
                 Notice::Problem(Problem { what, why, .. }) => {
                     self.tell(json!({"heard": "trouble", "text": format!("{what}: {why}")}));
                 }
+                Notice::NotSent(thread, _) if self.page.thread == Some(thread) => {}
+                Notice::NotSent(_, Problem { what, why, .. }) => {
+                    self.tell(json!({"heard": "trouble", "text": format!("{what}. {why}")}));
+                }
                 Notice::SettingsAreBack => {}
             }
         }
@@ -615,26 +496,6 @@ impl Actor {
         if answered.is_some_and(|question| self.page.has_answer(question)) {
             self.answer_taken(thread, None);
         }
-        if !self.drafts.waits_for(thread) {
-            return;
-        }
-        let was = self.drafts.clone();
-        if let Some(left) = self.drafts.landed(thread, |id| self.page.has_message(id)) {
-            self.tell_draft(&thread.to_string(), &left);
-        }
-        if was != self.drafts {
-            self.keep_drafts();
-        }
-        if self.page.is_shown()
-            && let Some(summary) = self.page.summary().cloned()
-        {
-            for outgoing in &self.drafts.outbox {
-                if outgoing.thread == thread {
-                    let (message, text) = (outgoing.message, outgoing.text.clone());
-                    self.page.sends(thread, &summary, message, text);
-                }
-            }
-        }
     }
 
     async fn run(
@@ -647,8 +508,6 @@ impl Actor {
         self.resume();
         self.tell_standing();
         let mut tick = tokio::time::interval(Duration::from_millis(80));
-        let mut again = tokio::time::interval(TRY_AGAIN);
-        again.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut used = tokio::time::interval(SAY_ITS_USED);
         used.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
@@ -661,17 +520,9 @@ impl Actor {
                 Some(it) = happened.recv() => self.happened(it),
                 Some(told) = next(self.news.as_mut()) => self.told(told),
                 Some(news) = next(self.page.following.as_mut()) => {
-                    if let Some(own) = self.own() {
-                        self.page.news(news, own);
-                        self.page_changed();
-                        self.bring_older();
-                    }
-                }
-                _ = again.tick(), if !self.drafts.outbox.is_empty() => {
-                    self.give_up_late();
-                    if self.standing == Standing::Online {
-                        self.send_next();
-                    }
+                    self.page.news(news);
+                    self.page_changed();
+                    self.bring_older();
                 }
                 _ = tick.tick(), if self.dirty => self.flush(),
                 _ = used.tick(), if self.in_front => self.say_its_used(),
@@ -701,12 +552,30 @@ impl Actor {
         self.dirty = false;
         let Some(own) = self.own() else { return };
         self.read_open();
-        self.tell(view::build(&self.board.index, own, self.page.thread));
+        let showing = sidebar::Showing {
+            open: self.page.thread,
+            unsent: self.board.outbox().not_sent(),
+            ..sidebar::Showing::default()
+        };
+        self.tell(view::build(&self.board.index, own, &showing));
         self.page
             .set_up(&self.theme, view::names(&self.board.index, own));
         let thread = self.page.thread;
         let held = |thread| (thread, holds::of(&self.board.index, thread, now_ms()));
         self.page.set_held(thread.map(held));
+        self.show_unsent();
+    }
+
+    fn show_unsent(&mut self) {
+        let (Some(thread), Some(link)) = (self.page.thread, &self.board.link) else {
+            return;
+        };
+        let rows = self.board.unsent(thread);
+        self.page.set_unsent(thread, rows, self.board.outbox());
+        let listed = self.board.index.threads.get(&thread);
+        if listed.is_some_and(|listed| !is_starting(listed)) {
+            self.page.started(link, thread);
+        }
     }
 
     fn read_open(&mut self) {
@@ -724,10 +593,7 @@ impl Actor {
     }
 
     fn resume(&mut self) {
-        let paired = std::fs::read(paired_file(&self.home))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Paired>(&bytes).ok());
-        if let Some(paired) = paired.filter(|_| key_file(&self.home).exists()) {
+        if let Some(paired) = paired_with(&self.home).filter(|_| key_file(&self.home).exists()) {
             self.connect(paired);
         }
     }
@@ -756,7 +622,7 @@ impl Actor {
         match Link::new(paired, key, self.runtime.clone()) {
             Ok(link) => {
                 self.news = Some(link.follow());
-                self.board.link = Some(link);
+                self.board.connects(link);
                 self.set_standing(Standing::Connecting);
             }
             Err(error) => self.set_standing(Standing::Offline(words(&error))),
@@ -764,10 +630,12 @@ impl Actor {
     }
 
     fn told(&mut self, told: Told) {
+        if !matches!(told, Told::News(_)) {
+            self.board.is_cut_off();
+        }
         match told {
             Told::News(news) => {
                 match &news {
-                    News::All { .. } if self.standing == Standing::Online => self.send_next(),
                     News::All { .. } => self.set_standing(Standing::Online),
                     News::Alert {
                         thread, why, text, ..
@@ -811,13 +679,11 @@ impl Actor {
                 }
                 let learns = matches!(news, News::All { .. } | News::State { .. });
                 let is_back = matches!(news, News::All { .. });
-                self.board.index.beneath(|index| index.apply(news));
+                self.board.hears(news);
                 if learns {
                     self.follow_diagnostics();
                 }
-                self.started();
                 if is_back {
-                    self.board.is_back();
                     self.copies.is_back(&self.board.index);
                 }
                 if let Some(link) = &self.board.link {
@@ -834,7 +700,10 @@ impl Actor {
                 self.dirty = true;
             }
             Told::Offline(why) => self.set_standing(Standing::Offline(why)),
-            Told::Refused(why) => self.set_standing(Standing::Removed(why)),
+            Told::Refused(why) => {
+                self.board.was_refused();
+                self.set_standing(Standing::Removed(why));
+            }
             Told::Suspended(why) => self.set_standing(Standing::Offline(why)),
             Told::TooOld => self.set_standing(Standing::TooOld),
             Told::Moved(paired) => {
@@ -858,31 +727,6 @@ impl Actor {
                 self.reply(id, Ok(json!({"gateway": paired.gateway_name})));
             }
             Done::Paired(Err(error), id) => self.reply(id, Err(error)),
-            Done::Sent(thread, message, answer) => self.sent(thread, message, answer),
-            Done::Looked(thread, log) => self.looked(thread, log),
-            Done::Started(id, thread, answer) => {
-                let is_there = self.board.index.threads.contains_key(&thread);
-                let answer = match answer {
-                    Err(error) if !is_there => {
-                        let why = words(&error);
-                        if is_certain(&error) {
-                            self.drafts.didnt_start(thread);
-                            self.keep_drafts();
-                            Err(why)
-                        } else {
-                            Err(format!(
-                                "{why} It may have started. Sending the same words again won't start another"
-                            ))
-                        }
-                    }
-                    _ => {
-                        self.drafts.started(|started| started == thread);
-                        self.keep_drafts();
-                        Ok(json!(thread))
-                    }
-                };
-                self.reply(id, answer);
-            }
             Done::Answered(answer, taken) => self.answered(answer, taken),
             Done::Step(thread, seq, step) => self.page.step(thread, seq, step.as_ref()),
             Done::Turn(thread, seq, turn) => self.page.turn(thread, seq, turn),
@@ -893,12 +737,10 @@ impl Actor {
             Done::AppCalled(thread, call, reply) => self.page.app_reply(thread, call, &reply),
             Done::Forgot(id) => {
                 self.news = None;
-                self.board.link = None;
+                self.board.forgets();
                 self.page.close();
-                self.board.index = Shown::default();
                 self.copies.forget();
                 self.drafts = Drafts::default();
-                self.going.clear();
                 self.answering.clear();
                 let _ = std::fs::remove_file(drafts::file(&self.home));
                 self.tell_drafts();
@@ -999,7 +841,10 @@ impl Actor {
                 });
             }
             Ask::Open { thread } => {
-                self.page.open(&link, thread);
+                let listed = self.board.index.threads.get(&thread);
+                let starting = listed.filter(|listed| is_starting(listed));
+                let starting = starting.map(|listed| listed.summary.clone());
+                self.page.open(&link, thread, starting);
                 self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
@@ -1013,7 +858,7 @@ impl Actor {
                 self.reply(id, Ok(Value::Null));
             }
             Ask::Say { thread, text } => self.say(id, thread, text),
-            Ask::Start { project, text } => self.start(&link, id, project, text),
+            Ask::Start { project, text } => self.start(id, project, &text),
             Ask::Answer { thread, text } => {
                 let question = self
                     .board
@@ -1134,6 +979,9 @@ impl Actor {
         let Some(link) = self.board.link.clone() else {
             return;
         };
+        if let Some(changed) = self.board.change_unsent(&said) {
+            return self.changed_unsent(changed);
+        }
         match said {
             Said::Answer { question, text } => {
                 let answer = Answer {
@@ -1159,12 +1007,7 @@ impl Actor {
             }
             Said::Resume | Said::AskToFix { .. } => {
                 if let Some(content) = said.message(self.page.events()) {
-                    let command = ThreadCommand::Send {
-                        id: Some(MessageId::made_at(now_ms())),
-                        content,
-                        from: None,
-                    };
-                    self.show(|board| board.tell(thread, command));
+                    self.write(thread, content);
                 }
             }
             Said::OpenLink { url } => match read_link(&url) {
@@ -1276,23 +1119,57 @@ impl Actor {
         });
     }
 
-    fn summary_of(&self, thread: ThreadId) -> Option<Summary> {
-        if self.page.thread == Some(thread)
-            && let Some(summary) = self.page.summary()
-        {
-            return Some(summary.clone());
+    fn changed_unsent(&mut self, changed: Changed) {
+        match changed {
+            Changed::Stays => {}
+            Changed::NeverStarted(project) => self.start_over(project),
+            Changed::GoesBack(unsent) => self.takes_back(*unsent),
         }
-        self.board
-            .index
-            .threads
-            .get(&thread)
-            .map(|listed| listed.summary.clone())
+        self.flush();
+    }
+
+    fn start_over(&self, project: ProjectId) {
+        self.tell(json!({"heard": "start_over", "project": project}));
+    }
+
+    fn takes_back(&mut self, unsent: Unsent) {
+        let outbox::To::NewThread(start) = &unsent.to else {
+            return;
+        };
+        let texts = unsent.content.iter().filter_map(|block| match block {
+            Block::Text { text } => Some(&**text),
+            _ => None,
+        });
+        let words = texts.collect::<Vec<_>>().join("\n\n");
+        let typed = self.drafts.above(drafts::NEW, words);
+        self.keep_drafts();
+        self.tell_draft(drafts::NEW, &typed);
+        self.start_over(start.project);
+        self.board.went_back(unsent.id);
+    }
+
+    fn write(&mut self, thread: ThreadId, content: Vec<Block>) -> bool {
+        let is_kept = self.board.write(thread, content).is_some();
+        self.board.send_what_waits();
+        self.flush();
+        is_kept
+    }
+
+    fn sent_from(&mut self, key: &str) {
+        self.drafts.type_in(key.to_owned(), String::new());
+        self.keep_drafts();
+        self.tell_draft(key, "");
     }
 
     fn say(&mut self, id: Option<u64>, thread: ThreadId, text: String) {
         let text = text.trim().to_owned();
         if text.is_empty() {
             return self.reply(id, Ok(Value::Null));
+        }
+        let listed = self.board.index.threads.get(&thread);
+        if listed.is_some_and(is_starting) {
+            let why = "This thread hasn't started yet. Give it a second";
+            return self.reply(id, Err(why.into()));
         }
         if self.page.has_question(thread) {
             if self.answering.get(&thread).is_some_and(|it| it.on_its_way) {
@@ -1313,56 +1190,47 @@ impl Actor {
             self.page.reply(&text);
             return self.reply(id, Ok(json!({"answered": true})));
         }
-        let Some(summary) = self.summary_of(thread) else {
+        if !self.write(thread, vec![Block::Text { text }]) {
             return self.reply(id, Err("That thread isn't there any more".into()));
-        };
-        let sending = self.drafts.sending(thread, text, summary.seq, now_ms());
-        self.keep_drafts();
-        self.tell_draft(&thread.to_string(), "");
-        for outgoing in sending {
-            self.page
-                .sends(thread, &summary, outgoing.message, outgoing.text);
         }
-        self.send_next();
+        self.sent_from(&thread.to_string());
         self.reply(id, Ok(json!({"answered": false})));
     }
 
-    fn start(&mut self, link: &Link, id: Option<u64>, project: ProjectId, text: String) {
-        let text = text.trim().to_owned();
+    fn start(&mut self, id: Option<u64>, project: ProjectId, text: &str) {
+        let text = text.trim();
         if text.is_empty() {
             return self.reply(id, Err("Say what it should do first".into()));
         }
         let index = &self.board.index;
-        let new = || {
-            let usual = compose::Start::usual(index, project, None);
-            let profile = usual.profile?;
-            Some(StartThread {
-                id: ThreadId::made_at(now_ms()),
-                on: usual.on.unwrap_or(Where::Anywhere),
-                project,
-                profile,
-                choice: compose::choice(index, project, profile, &[]),
-                content: vec![Block::Text { text: text.clone() }],
-                parent: None,
-                sender: None,
-                title: None,
-                notes: Notes::new(),
-            })
+        let usual = compose::Start::usual(index, project, None);
+        let Some(profile) = usual.profile else {
+            let why = "No profile can start threads in this project. Add one on your computer";
+            return self.reply(id, Err(why.into()));
         };
-        let Some(start) = self.drafts.starts(project, &text, new) else {
-            return self.reply(
-                id,
-                Err(
-                    "No profile can start threads in this project. Add one on your computer".into(),
-                ),
-            );
+        let on = usual.on.unwrap_or(Where::Anywhere);
+        let worker = match place::pick(index, project, profile, &on) {
+            Ok(worker) => worker,
+            Err(why) => return self.reply(id, Err(sentence(&why))),
         };
-        self.keep_drafts();
+        let start = StartThread {
+            id: ThreadId::made_at(now_ms()),
+            on,
+            project,
+            profile,
+            choice: compose::choice(index, project, profile, &[]),
+            content: vec![Block::text(text)],
+            parent: None,
+            sender: None,
+            title: None,
+            notes: Notes::new(),
+        };
         let thread = start.id;
-        let (asked, done) = (link.start_thread(start), self.done.clone());
-        self.runtime.spawn(async move {
-            let _ = done.send(Done::Started(id, thread, asked.await.map(drop)));
-        });
+        self.board.start(start, worker);
+        self.board.send_what_waits();
+        self.sent_from(drafts::NEW);
+        self.flush();
+        self.reply(id, Ok(json!(thread)));
     }
 
     fn pair(&mut self, id: Option<u64>, link: &str, code: &str, name: String) {
@@ -1416,11 +1284,8 @@ impl Actor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::{
-        api::{ErrorCode, ThreadNews},
-        tls::GatewayCertificate,
-    };
-    use meh_proto::event::Event;
+    use meh_link::{api::ThreadNews, tls::GatewayCertificate};
+    use meh_proto::{event::Event, id::MessageId};
     use meh_telemetry::Uuid;
     use std::sync::mpsc::{Receiver, channel};
 
@@ -1572,8 +1437,11 @@ mod tests {
         .expect("paired");
         let link = Link::new(paired, key, runtime.handle().clone()).expect("a link");
         let copies = Copies::new(COPIES);
-        let (mut board, happened) = Board::new();
-        board.link = Some(link);
+        let (mut board, happened) = Board::new(Outbox::open(outbox::folder(&home)));
+        board.connects(link);
+        board.hears(News::All {
+            index: Box::default(),
+        });
         let actor = Actor {
             fence: Arc::new(Mutex::new(Fence::raise())),
             drafts: Drafts::default(),
@@ -1586,7 +1454,6 @@ mod tests {
             page: Page::new(ear, "token".into(), copies.clone()),
             copies,
             done,
-            going: BTreeMap::new(),
             answering: BTreeMap::new(),
             dirty: false,
             in_front: false,
@@ -1600,13 +1467,6 @@ mod tests {
             heard,
             home,
             _runtime: runtime,
-        }
-    }
-
-    fn refused(code: ErrorCode) -> ClientError {
-        ClientError::Refused {
-            code,
-            message: "the worker is offline".into(),
         }
     }
 
@@ -1647,13 +1507,12 @@ mod tests {
 
         fn show(&mut self, thread: ThreadId) {
             let link = self.actor.board.link.clone().expect("a link");
-            self.actor.page.open(&link, thread);
+            self.actor.page.open(&link, thread, None);
             self.actor.page.set_up("dark", json!({}));
             self.actor.page.heard(json!({"call": "ready"}));
             let page = Box::new(self.page_of(thread, vec![]));
-            let own = self.actor.own().expect("paired");
-            self.actor.page.news(ThreadNews::Turns { page }, own);
-            self.actor.page.news(ThreadNews::CaughtUp, own);
+            self.actor.page.news(ThreadNews::Turns { page });
+            self.actor.page.news(ThreadNews::CaughtUp);
             self.heard();
         }
 
@@ -1686,10 +1545,41 @@ mod tests {
             self.ask(json!({"ask": "say", "thread": thread, "text": text}));
         }
 
-        fn make_late(&mut self) {
-            for outgoing in &mut self.actor.drafts.outbox {
-                outgoing.since_ms = Some(1);
-            }
+        fn last_call(&self, method: &str) -> String {
+            let heard = self.heard().into_iter();
+            let mut js = heard.filter_map(|said| said["js"].as_str().map(str::to_owned));
+            js.rfind(|js| js.starts_with(method)).expect("a call")
+        }
+
+        fn gateway(&self) -> DeviceId {
+            let link = self.actor.board.link.as_ref();
+            link.expect("a link").paired().gateway
+        }
+
+        fn can_start(&mut self) -> ProjectId {
+            let (own, project) = (self.gateway(), ProjectId::made_at(1));
+            let profile = meh_proto::id::ProfileId::made_at(1);
+            let info = json!({"online": true, "projects": [project], "profiles": [profile]});
+            let shared = json!({
+                "name": "Claude", "harness": "claude_code",
+                "account": {"type": "subscription", "email": null, "plan": null},
+            });
+            let device =
+                json!({"name": "atlas", "kind": "computer", "key": DeviceKey::generate().public()});
+            self.actor.board.index.beneath(|index| {
+                let worker = serde_json::from_value(info).expect("a worker");
+                index.workers.insert(own, worker);
+                let state = &mut index.state;
+                let named = serde_json::from_value(json!({
+                    "name": "api", "remote": null, "setup": {}, "limits": {}, "servers": {},
+                }));
+                state.projects.insert(project, named.expect("a project"));
+                let shared = serde_json::from_value(shared).expect("a profile");
+                state.profiles.insert(profile, shared);
+                let device = serde_json::from_value(device).expect("a device");
+                state.devices.insert(own, device);
+            });
+            project
         }
 
         fn trouble(&self) -> String {
@@ -1700,14 +1590,6 @@ mod tests {
                 .expect("words")
                 .into()
         }
-    }
-
-    fn landed(bench: &Bench, id: MessageId) -> Event {
-        serde_json::from_value(json!({
-            "seq": 1, "at_ms": 1, "kind": "user_message", "id": id,
-            "content": [Block::text("One")], "device": bench.actor.own(),
-        }))
-        .expect("an event")
     }
 
     #[test]
@@ -1726,10 +1608,9 @@ mod tests {
         };
         bench.show(thread);
         let newest = Box::new(page(&bench, 8..=9, Some(8)));
-        let own = bench.actor.own().expect("paired");
         let news = ThreadNews::Turns { page: newest };
-        bench.actor.page.news(news, own);
-        bench.actor.page.news(ThreadNews::CaughtUp, own);
+        bench.actor.page.news(news);
+        bench.actor.page.news(ThreadNews::CaughtUp);
         let calls = |bench: &Bench, what: &str| -> Vec<String> {
             let heard = bench.heard().into_iter();
             let js = heard.filter_map(|said| said["js"].as_str().map(str::to_owned));
@@ -1750,144 +1631,80 @@ mod tests {
     }
 
     #[test]
-    fn a_message_without_an_answer_stays_in_the_outbox() {
+    fn what_you_send_is_on_the_page_at_once_and_waits_without_an_answer() {
         let mut bench = bench();
         let thread = bench.thread(None);
+        bench.show(thread);
         bench.say(thread, "One");
-        let message = bench.actor.drafts.outbox[0].message;
-        bench.finishes();
-        assert_eq!(bench.actor.drafts.outbox.len(), 1);
-        assert_eq!(bench.actor.drafts.outbox[0].message, message);
         assert_eq!(bench.typed(&thread.to_string()), None);
+        let sending = bench.last_call("meh.sending(");
+        assert!(sending.contains("One") && sending.contains(r#""not_sent":null"#));
+        bench.happens();
         assert!(!bench.heard().iter().any(|said| said["heard"] == "trouble"));
+        let outbox = Outbox::open(outbox::folder(&bench.home));
+        assert_eq!(outbox.waiting(bench.gateway()), 1, "it's on disk");
+        assert_eq!(bench.actor.board.waiting(), 1);
     }
 
     #[test]
-    fn a_new_thread_without_an_answer_is_tried_again_as_the_same_one() {
+    fn a_new_thread_is_there_at_once_and_its_words_come_back() {
         let mut bench = bench();
-        let project = ProjectId::made_at(1);
-        let start: StartThread = serde_json::from_value(json!({
-            "id": ThreadId::made_at(1), "on": Where::Anywhere, "project": project,
-            "profile": meh_proto::id::ProfileId::made_at(1),
-            "choice": {"model": "opus", "effort": null},
-            "content": [{"type": "text", "text": "Fix it"}],
-        }))
-        .expect("a start");
-        let id = start.id;
+        let project = bench.can_start();
         bench.ask(json!({"ask": "draft", "key": "new", "text": "Fix it"}));
-        bench.actor.drafts.starts(project, "Fix it", || Some(start));
-        let again = json!({"ask": "start", "project": project, "text": "Fix it"});
-        bench.ask(again.clone());
-        bench.finishes();
-        assert_eq!(bench.typed("new"), Some("Fix it"));
-        let drafts = &mut bench.actor.drafts;
-        assert_eq!(drafts.starts(project, "Fix it", || None).unwrap().id, id);
-
-        bench.ask(again);
-        bench.actor.finished(Done::Started(
-            Some(1),
-            id,
-            Err(refused(ErrorCode::ChangeRefused)),
-        ));
-        let drafts = &mut bench.actor.drafts;
-        assert_eq!(drafts.starts(project, "Fix it", || None), None);
-        assert_eq!(bench.typed("new"), Some("Fix it"));
-    }
-
-    #[test]
-    fn a_thread_that_started_without_an_answer_leaves_the_composer_once_it_shows_up() {
-        let mut bench = bench();
-        let thread = bench.thread(None);
-        let project = ProjectId::made_at(1);
-        let start: StartThread = serde_json::from_value(json!({
-            "id": thread, "on": Where::Anywhere, "project": project,
-            "profile": meh_proto::id::ProfileId::made_at(1),
-            "choice": {"model": "opus", "effort": null},
-            "content": [{"type": "text", "text": "Fix it"}],
-        }))
-        .expect("a start");
-        bench.ask(json!({"ask": "draft", "key": "new", "text": "Fix it"}));
-        bench.actor.drafts.starts(project, "Fix it", || Some(start));
-        bench.actor.started();
+        bench.ask(json!({"ask": "start", "project": project, "text": "Fix it"}));
+        let heard = bench.heard();
+        let reply = heard.iter().find(|said| said["heard"] == "reply");
         assert_eq!(bench.typed("new"), None);
+        let thread = heard.last().expect("a reply")["ok"].clone();
+        assert!(reply.is_some() && thread.is_string(), "{heard:?}");
+        let view = heard.iter().rfind(|said| said["heard"] == "view");
+        let title = &view.expect("a view")["threads"][thread.as_str().expect("an ID")]["title"];
+        assert_eq!(title, "Fix it");
+
+        let thread: ThreadId = serde_json::from_value(thread).expect("a thread");
+        bench.actor.page.heard(json!({"call": "ready"}));
+        bench.ask(json!({"ask": "open", "thread": thread}));
+        bench.actor.flush();
+        let sending = bench.last_call("meh.sending(");
+        assert!(sending.contains(r#""starts":true"#), "{sending}");
+        let message = bench.actor.board.unsent(thread)[0].id;
+        bench.happens();
+        says(
+            &mut bench,
+            thread,
+            json!({"call": "takeBack", "message": message}),
+        );
+        assert_eq!(bench.typed("new"), Some("Fix it"));
+        let over = json!({"heard": "start_over", "project": project});
+        assert!(bench.heard().contains(&over));
+        assert!(!bench.actor.board.index.threads.contains_key(&thread));
     }
 
     #[test]
-    fn messages_go_one_at_a_time_in_each_thread() {
-        let mut bench = bench();
-        let (thread, other) = (bench.thread(None), bench.thread(None));
-        for (thread, text) in [(thread, "One"), (thread, "Two"), (other, "Elsewhere")] {
-            bench.say(thread, text);
-        }
-        let of = |bench: &Bench, at: usize| bench.actor.drafts.outbox[at].message;
-        let (one, two, elsewhere) = (of(&bench, 0), of(&bench, 1), of(&bench, 2));
-        let going = BTreeMap::from([(thread, one), (other, elsewhere)]);
-        assert_eq!(bench.actor.going, going);
-        bench.actor.finished(Done::Sent(thread, one, Ok(())));
-        assert_eq!(bench.actor.going[&thread], two);
-    }
-
-    #[test]
-    fn a_refused_message_comes_back_with_those_after_it_and_keeps_its_id_alone() {
-        let mut bench = bench();
-        let thread = bench.thread(None);
-        let key = thread.to_string();
-        bench.say(thread, "One");
-        let one = bench.actor.drafts.outbox[0].message;
-        let refuse = Done::Sent(thread, one, Err(refused(ErrorCode::Offline)));
-        bench.actor.finished(refuse);
-        assert_eq!(bench.typed(&key), Some("One"));
-        assert_eq!(bench.trouble(), "The worker is offline");
-        bench.say(thread, "One");
-        assert_eq!(bench.actor.drafts.outbox[0].message, one);
-        bench.say(thread, "Two");
-        let refuse = Done::Sent(thread, one, Err(refused(ErrorCode::Refused)));
-        bench.actor.finished(refuse);
-        assert_eq!(bench.typed(&key), Some("One\n\nTwo"));
-        assert!(bench.actor.drafts.outbox.is_empty());
-    }
-
-    #[test]
-    fn a_late_message_offline_comes_back_and_may_have_arrived() {
+    fn what_an_older_app_left_waiting_is_taken_over_once() {
         let mut bench = bench();
         let thread = bench.thread(None);
-        bench.say(thread, "One");
-        bench.finishes();
-        bench.make_late();
-        bench.actor.standing = Standing::Connecting;
-        bench.actor.give_up_late();
-        assert_eq!(bench.actor.drafts.outbox.len(), 1);
-        bench.actor.standing = Standing::Offline("gone".into());
-        bench.actor.give_up_late();
-        assert_eq!(bench.typed(&thread.to_string()), Some("One"));
-        let trouble = bench.trouble();
-        assert!(trouble.contains("“Fix the login”"), "{trouble}");
-        assert!(trouble.contains("It may have arrived"), "{trouble}");
-    }
-
-    #[test]
-    fn a_late_message_is_looked_for_before_it_comes_back() {
-        let late = |arrived: bool| {
-            let mut bench = bench();
-            let thread = bench.thread(None);
-            bench.say(thread, "One");
-            bench.finishes();
-            bench.make_late();
-            let message = bench.actor.drafts.outbox[0].message;
-            let events = arrived.then(|| landed(&bench, message));
-            let log = Copy::from(bench.page_of(thread, events.into_iter().collect()));
-            bench
-                .actor
-                .finished(Done::Looked(thread, Some(Box::new(log))));
-            assert!(bench.actor.drafts.outbox.is_empty());
-            (bench, thread.to_string())
+        let gateway = bench.gateway();
+        let outgoing = json!({"thread": thread, "message": MessageId::made_at(5), "text": "One"});
+        let old = json!({"typed": {"new": "Then this"}, "outbox": [outgoing]});
+        let file = drafts::file(&bench.home);
+        std::fs::write(&file, old.to_string()).expect("the old file");
+        let unpaired = |drafts: &Drafts| drafts.typed.len();
+        let folder = outbox::folder(&bench.home);
+        let waits = |home: &Path| {
+            let mut outbox = Outbox::open(folder.clone());
+            let drafts = drafts_of(home, &mut outbox);
+            assert_eq!(unpaired(&drafts), 1);
+            outbox.waiting(gateway)
         };
-        let (bench, key) = late(true);
-        assert_eq!(bench.typed(&key), None);
-        let (bench, key) = late(false);
-        assert_eq!(bench.typed(&key), Some("One"));
-        let trouble = bench.trouble();
-        assert!(trouble.contains("didn't get through"), "{trouble}");
+        assert_eq!(waits(&bench.home), 0, "it doesn't say for which gateway");
+        let link = bench.actor.board.link.clone().expect("a link");
+        bench.actor.save(link.paired());
+        assert_eq!(waits(&bench.home), 1);
+        let left = std::fs::read_to_string(&file).expect("the new file");
+        assert_eq!(left, r#"{"typed":{"new":"Then this"}}"#);
+        Outbox::open(folder.clone()).forget_all();
+        assert_eq!(waits(&bench.home), 0, "it's taken over only once");
     }
 
     #[test]
@@ -2001,8 +1818,7 @@ mod tests {
             "content": content, "device": bench.actor.own(),
         }));
         let page = Box::new(bench.page_of(thread, vec![event.expect("an event")]));
-        let own = bench.actor.own().expect("paired");
-        bench.actor.page.news(ThreadNews::Turns { page }, own);
+        bench.actor.page.news(ThreadNews::Turns { page });
         bench.heard();
         thread
     }

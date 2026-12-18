@@ -83,7 +83,7 @@ pub enum Owed {
     Delete,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Now {
     is_new: bool,
     queued: bool,
@@ -99,7 +99,7 @@ struct Now {
     cant_since_ms: Option<u64>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Unsent {
     pub id: MessageId,
     gateway: DeviceId,
@@ -254,6 +254,15 @@ pub enum Gone {
     Gateway,
 }
 
+pub struct Before {
+    pub gateway: DeviceId,
+    pub id: MessageId,
+    pub at_ms: u64,
+    pub to: To,
+    pub content: Vec<Block>,
+    pub is_yours_to_send: bool,
+}
+
 pub struct Outbox {
     shelf: Shelf,
     all: Vec<Unsent>,
@@ -308,6 +317,38 @@ impl Outbox {
         let chosen = std::mem::replace(&mut start.on, Where::Computer { id: worker });
         let to = To::NewThread(Box::new(start));
         self.add(gateway, to, Some(chosen), content, false, now_ms)
+    }
+
+    pub fn take_over(&mut self, before: Before, now_ms: u64) {
+        let too_late = now_ms.saturating_sub(GOES_BY_ITSELF_FOR_MS + 1);
+        let at_ms = match before.is_yours_to_send {
+            true => before.at_ms.min(too_late),
+            false => before.at_ms,
+        };
+        let mut unsent = Unsent {
+            id: before.id,
+            gateway: before.gateway,
+            at_ms,
+            to: before.to,
+            content: before.content,
+            chosen: None,
+            not_sent: None,
+            owed: None,
+            now: Now {
+                may_be_there: true,
+                ..Now::default()
+            },
+        };
+        let starts = |unsent: &Unsent| unsent.starts().map(|start| start.id);
+        let is_known = |known: &Unsent| {
+            let is_same_start = starts(known).is_some() && starts(known) == starts(&unsent);
+            known.id == unsent.id || is_same_start
+        };
+        if self.all.iter().any(is_known) {
+            return;
+        }
+        keep(&self.shelf, &mut unsent);
+        self.all.push(unsent);
     }
 
     fn add(
@@ -748,6 +789,11 @@ impl Outbox {
 
     pub fn was_refused_by(&mut self, gateway: DeviceId) {
         self.all.retain(|unsent| unsent.gateway != gateway);
+        self.shelf.forget_all_but(&self.all);
+    }
+
+    pub fn forget_all(&mut self) {
+        self.all.clear();
         self.shelf.forget_all_but(&self.all);
     }
 }
