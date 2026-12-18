@@ -482,8 +482,8 @@ impl Page {
         self.serve(link, thread, copy);
         self.waiting = Waiting::Loading;
         self.place = place;
-        self.opens(Screen::Thread);
-        if let Some(opening) = &self.opening {
+        self.opens(Opening::of_thread(thread));
+        if let Some(opening) = &mut self.opening {
             opening.was_here(after > 0);
         }
         if after > 0 {
@@ -603,12 +603,11 @@ impl Page {
         self.lock().only = Some(event);
         self.serve(link, thread, None);
         self.only = Some((at, block));
-        self.opens(Screen::Block);
+        self.opens(Opening::of(Screen::Block));
         self.load();
     }
 
-    fn opens(&mut self, screen: Screen) {
-        let opening = Opening::of(screen);
+    fn opens(&mut self, opening: Opening) {
         self.starting_web = (!self.ready).then(|| opening.step("start web view"));
         self.opening = Some(opening);
     }

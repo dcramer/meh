@@ -201,8 +201,6 @@ impl Actor {
             return false;
         };
         self.put_back(by);
-        let turn = self.local.traced_turn.take();
-        self.traced.goes_on_from(turn);
         self.save();
         true
     }

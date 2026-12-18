@@ -14,6 +14,7 @@ pub struct Asking {
     thread: ThreadId,
     message: Option<MessageId>,
     is_over: bool,
+    is_queued: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -49,6 +50,7 @@ impl Asking {
             thread,
             message,
             is_over: false,
+            is_queued: false,
         }
     }
 
@@ -114,6 +116,7 @@ impl Asking {
             _ if self.is_over => {}
             Sign::Arrived { queued } => {
                 self.span.record("meh.queued", queued);
+                self.is_queued = *queued;
                 if *queued {
                     return self.end(None);
                 }
@@ -144,6 +147,12 @@ impl Asking {
         if let Some(error) = error {
             meh_telemetry::failed(&self.span, error);
         }
+        meh_telemetry::happened(self.what)
+            .took(self.began.elapsed())
+            .in_thread(self.thread)
+            .with("meh.queued", self.is_queued)
+            .with("error.type", error)
+            .tell();
     }
 }
 
@@ -163,7 +172,7 @@ mod tests {
         event::{Event, Step, StepKind, StepStatus, Usage},
         id::DeviceId,
     };
-    use meh_telemetry::testing::{Recorded, spans};
+    use meh_telemetry::testing::{Recorded, happenings, spans};
     use std::prelude::v1::test;
 
     fn said(id: MessageId, queued: bool) -> EventKind {
@@ -241,6 +250,30 @@ mod tests {
         assert!(!is_waiting);
         assert_eq!(spans.len(), 1);
         assert_eq!(spans[0].data["meh.queued"], true);
+    }
+
+    #[test]
+    fn sending_it_is_told_once() {
+        let thread = ThreadId::made_at(1);
+        let own = MessageId::made_at(2);
+        let told = happenings(|| {
+            let event = Event {
+                seq: 1,
+                at_ms: 1,
+                kind: said(own, true),
+            };
+            let asking = Asking::message(thread, own);
+            assert!(asking.hears(&ThreadNews::Event { event }).is_none());
+            Asking::thread(thread).failed("refused");
+        });
+        let [sent, started] = &told[..] else {
+            panic!("{told:#?}");
+        };
+        assert_eq!(sent["event.name"], "send message");
+        assert_eq!(sent["meh.thread"], thread.to_string());
+        assert_eq!(sent["meh.queued"], true);
+        assert_eq!(started["event.name"], "start thread");
+        assert_eq!(started["error.type"], "refused");
     }
 
     #[test]

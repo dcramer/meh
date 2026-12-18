@@ -141,16 +141,17 @@ pub(crate) fn repacked(
         let mut head: Value = serde_json::from_str(head).ok()?;
         let mut body: Value = serde_json::from_str(body).ok()?;
         let kind = head["type"].as_str()?.to_owned();
-        if kind == "transaction" {
-            shape::complete(&mut body);
-            if reader == Reader::Anybody && !shape::is_worth_telling(&mut body) {
-                continue;
-            }
+        shape::complete(&kind, &mut body);
+        let is_told = reader == Reader::Developer
+            || match kind.as_str() {
+                "transaction" => shape::is_worth_telling(&mut body),
+                "log" => shape::only_what_happened(&mut body),
+                _ => true,
+            };
+        if !is_told {
+            continue;
         }
         let body = if receiver.is_full() {
-            if kind == "log" && reader == Reader::Anybody {
-                continue;
-            }
             let mut body = body;
             let without = match reader {
                 Reader::Anybody => clean::without_keys,
@@ -169,8 +170,12 @@ pub(crate) fn repacked(
             match kind.as_str() {
                 "event" | "transaction" => body["user"] = json!({ "id": install }),
                 "session" => body["did"] = json!(install),
+                "log" => shape::whose(&mut body, install),
                 _ => {}
             }
+        }
+        if let Some(items) = body["items"].as_array().filter(|_| kind == "log") {
+            head["item_count"] = items.len().into();
         }
         let body = body.to_string();
         if head.get("length").is_some() {
@@ -246,7 +251,10 @@ pub(crate) fn began() -> SystemTime {
 mod tests {
     use super::*;
     use crate::Uuid;
-    use sentry::protocol::{Breadcrumb, Event};
+    use sentry::{
+        ClientOptions,
+        protocol::{Breadcrumb, Event},
+    };
 
     fn sent(receiver: &Receiver) -> String {
         let event = Event {
@@ -332,6 +340,66 @@ mod tests {
         let sent =
             String::from_utf8(repacked(&envelope, &own, Reader::Developer).unwrap()).unwrap();
         assert!(sent.contains("claude: [key]"), "{sent}");
+    }
+
+    #[test]
+    fn what_sentry_itself_wrote_is_left_out_when_it_was_quick() {
+        let is_told = |own_ms: u64, inside_ms: u64| {
+            let start = SystemTime::now();
+            let at = |ms| start + Duration::from_millis(ms);
+            let sent = sentry::test::with_captured_envelopes_options(
+                || {
+                    let about = sentry::TransactionContext::new("open thread", "ui.load");
+                    let whole = sentry::start_transaction_with_timestamp(about, start);
+                    let inside =
+                        whole.start_child_with_details("step", "draw", <_>::default(), start);
+                    inside.finish_with_timestamp(at(inside_ms));
+                    whole.finish_with_timestamp(at(own_ms));
+                },
+                ClientOptions::new().traces_sample_rate(1.0),
+            );
+            repacked(&sent[0], &receiver(false), Reader::Anybody).is_some()
+        };
+        assert!(!is_told(100, 90));
+        assert!(is_told(900, 90));
+        assert!(is_told(100, 900));
+    }
+
+    #[test]
+    fn what_happened_is_told_with_whose_run_and_thread_it_was_and_nothing_else() {
+        let (thread, slow) = ("01MA3TW8BC297NJKRKYEXWXT25", Duration::from_millis(420));
+        let told = crate::testing::happenings(|| {
+            let open = || crate::happened("open thread").took(slow);
+            open()
+                .in_thread(thread)
+                .with("meh.was_here", true)
+                .with("name", "secret-plan")
+                .tell();
+            open()
+                .in_thread("secret plan")
+                .with("error.type", "cancelled")
+                .tell();
+            crate::happened("lose the gateway")
+                .with("error.type", "timeout")
+                .tell();
+        });
+        let [opened, left, lost] = &told[..] else {
+            panic!("{told:#?}");
+        };
+        assert_eq!(opened["event.name"], "open thread");
+        assert_eq!(opened["meh.thread"], thread);
+        assert_eq!(opened["meh.took_ms"], 420.0);
+        assert_eq!(opened["meh.was_here"], true);
+        assert_eq!(opened["user.id"], Uuid::from_u128(7).to_string());
+        assert_eq!(opened["session.id"], lost["session.id"]);
+        assert_eq!(opened["session.id"].as_str().map(str::len), Some(32));
+        assert_eq!(
+            (&opened["level"], &left["level"]),
+            (&"info".into(), &"info".into())
+        );
+        assert_eq!(lost["level"], "warn");
+        assert!(left["meh.thread"].is_null());
+        assert!(!format!("{told:?}").contains("secret"));
     }
 
     #[test]

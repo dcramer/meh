@@ -385,6 +385,9 @@ impl Hub {
             Told::News(news) => {
                 let settings = matches!(news, News::All { .. } | News::State { .. });
                 let is_back = matches!(news, News::All { .. });
+                if self.status != Status::Online {
+                    meh_telemetry::happened("reach the gateway").tell();
+                }
                 self.status = Status::Online;
                 (self.start_failed, self.gone_since) = (None, None);
                 self.tried = true;
@@ -408,6 +411,9 @@ impl Hub {
             Told::Offline(_) if self.starting => {}
             Told::Offline(why) => {
                 self.gone_since.get_or_insert_with(Instant::now);
+                if self.status == Status::Online {
+                    meh_telemetry::happened("lose the gateway").tell();
+                }
                 self.status = Status::Offline(why);
                 self.keep_index();
                 self.start_here(cx);

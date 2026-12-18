@@ -148,9 +148,9 @@ impl Shell {
             })
             .collect::<Vec<_>>();
         let what = if now.is_full() && chosen == Reports::MyOwn {
-            "Crash reports, errors and traces, with full details."
+            "Crashes, errors, what you open and how long it takes, with full details."
         } else {
-            "Crash reports, errors and traces, anonymized."
+            "Crashes, errors, what you open and how long it takes, anonymized."
         };
         let mut rows = vec![
             Row::new("Share diagnostics")

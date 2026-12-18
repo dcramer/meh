@@ -71,7 +71,7 @@ take it away, but can't give one to a copy that was built without.
 
 meh ignores `SENTRY_DSN` and `SENTRY_SPOTLIGHT`, which belong to whatever project your terminal is
 in. Nothing is sampled: what a script says in `traceparent` about its own trace doesn't change whether
-meh sends its part. Only [routine work](#routine-work) that went well stays out.
+meh sends its part. What's left out is [what went well](#only-what-was-slow-or-failed).
 
 ## Lines of code in a crash
 
@@ -92,8 +92,50 @@ scripts/upload-symbols.sh target/symbols --no-upload
 
 ## What there is
 
-**A trace is one wait.** It begins with what somebody did, and ends when they stop waiting for it. The app stays
-open for days and a thread goes on for weeks, so neither is a trace. A thread is many of them.
+| To know | Look at |
+| --- | --- |
+| What somebody did, in order, and what led up to an error | **Logs**, by `session.id` |
+| How a conversation went | **Its trace**, one for each thread |
+| Why one thing was slow or failed, and on which device | **A trace** of just that |
+| How fast something usually is | **Metrics** |
+
+These tie them together:
+
+- `session.id` is one run of the app or of mehd. It's random, made when the program starts, and on everything it sends.
+- `user.id` is the install, the same on all its devices.
+- `gen_ai.conversation.id` is the thread. Sentry leaves that name out of logs, so there it's `meh.thread`.
+
+### What happened
+
+An app stays open for days, and what people do in it isn't one piece of work, so it's no trace. Each thing is a log line,
+with how long it took in `meh.took_ms` and how it ended in `error.type`:
+
+`open app`, `open thread`, `open panel`, `open page`, `open block`, `open search`, `send message`, `start thread`,
+`reach the gateway`, `lose the gateway`, `start mehd`, `update mehd` and `stop mehd`.
+
+`meh_telemetry::happened("open thread").took(…).tell()` writes one. The name has to be in `EVENTS` in
+[`happened.rs`](../crates/meh-telemetry/src/happened.rs), and nothing else that's logged is ever sent.
+
+### A conversation
+
+A thread is one trace, however long it goes on. Its ID is the thread's own, written as a trace ID. Each turn is a branch of it:
+
+```
+gen_ai.invoke_agent    invoke_agent Codex             model, tokens, how it ended
+  gen_ai.chat          chat gpt-6                     the agent thinks, and may say something
+  gen_ai.execute_tool  execute_tool Bash              what it did
+  mcp.server           tools/call ask_user            what it asked of meh
+  gen_ai.chat          chat gpt-6                     the last one has the turn's tokens
+```
+
+meh doesn't see the agent's calls to its model, so a `chat` is the time between two tools. A helper's tools are under the
+turn too. Sentry shows a conversation from these, with what was said only in full details.
+
+Each step is sent when it's done, and the turn when it's over. So a turn that's still going has steps without a turn
+above them. When mehd stops during one, it ends as `restarted`. `cancelled` is only for what a person stopped.
+The first turn after a message links to the message's trace with `sentry.previous_trace`.
+
+### One thing somebody waited for
 
 Sending a message is a wait for the agent's first sign of life, across devices:
 
@@ -106,19 +148,6 @@ ui.action            send message                     the app. Also `start threa
 ```
 
 A message that has to wait its turn ends there, with `meh.queued`.
-
-What the agent does next can take an hour, and people do other things meanwhile. So the turn is a trace of its own:
-
-```
-gen_ai.invoke_agent    invoke_agent Codex             model, tokens, how it ended
-  gen_ai.execute_tool  execute_tool Bash              what the agent did
-  mcp.server           tools/call ask_user            what it asked of meh
-```
-
-It links to the message's trace with `sentry.previous_trace`, and Sentry shows the way back. `./dev trace` says
-`after` and the other's ID. When mehd stops during a turn, that turn ends as `restarted`, and the one that goes on
-after it links to it. `cancelled` is only for what a person stopped. A turn is sent once it's over, so one that's
-still going isn't in Sentry yet.
 
 Opening something in the app lasts from the click until it's on screen:
 
@@ -161,19 +190,22 @@ The metrics are `gen_ai.client.invoke_agent.duration`, `gen_ai.execute_tool.dura
 Errors have a type, a message and a stack, and those of the conversation page have the
 page's own stack.
 
-### Routine work
+### Only what was slow or failed
 
-What nobody waits for, such as a panel that looks for changes every few seconds, would bury the rest. `ROUTINE` in
-[`shape.rs`](../crates/meh-telemetry/src/shape.rs) lists it, and it's only sent when it fails or takes over 500 ms.
-Sending a build to a device is one span, `send build`, plus the parts that failed. `./dev trace` still gets all of it,
-and lists it when you ask for it by name.
+A conversation is always sent. Any other trace only goes when something in it failed or took over 500 ms, because the
+log line and the metrics already tell the rest. `LIMITS` in [`shape.rs`](../crates/meh-telemetry/src/shape.rs) has what may
+take longer, such as a window opening or waiting for an agent. Each device decides about its own part, so a slow trace can
+miss a quick part that ran elsewhere. `meh.gateway_ms` says how long the gateway took of a request, from its `server-timing`.
+
+Trying again while the gateway is away isn't sent either: `lose the gateway` says it once. `./dev trace` still gets
+everything, and lists routine requests when you ask for them by name.
 
 ## What's private
 
 meh sees people's code and conversations, so:
 
 - **What people and agents write is left out**: messages, commands and results. So are
-  names, addresses, paths and threads' IDs. Full details turn that off, and only ever go to
+  names, addresses and paths. Full details turn that off, and only ever go to
   a Sentry of somebody's own.
 - Keys and tokens are taken out even then.
 - **An error's text stays on the device**, because it's often another program's output. What goes is its
@@ -184,8 +216,10 @@ meh sees people's code and conversations, so:
   the settings. In Sentry it's the user (`user.id`, and a session's `did`), so "users" there counts installs.
   Each device saves it in `diagnostics.json`, for reports from before it finds the gateway. A device that has
   never found one sends none.
+- A thread's ID is sent. It's random, and says nothing about what the thread is or whose. An ID anywhere else, such as in
+  an error, is taken out.
 - A title is sent, so it's always the same words. A name, a path or an ID goes in a field.
 - What meh says when it crashes is sent up to the first thing it quotes, because Rust quotes the text it was
   working on.
 - What agents and MCP servers print goes in mehd's log and is never sent. Neither is the
-  log itself, except to `sentry local` while working on meh.
+  log itself, except to `sentry local` while working on meh. Only [what happened](#what-happened) is.

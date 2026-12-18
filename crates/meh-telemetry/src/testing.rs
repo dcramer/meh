@@ -1,5 +1,5 @@
 use crate::{
-    Setting, exception,
+    Setting, Uuid, exception,
     outbox::{Reader, repacked},
 };
 use sentry::{
@@ -53,7 +53,9 @@ pub fn spans(content: bool, run: impl FnOnce()) -> Vec<Recorded> {
             op: own.op.clone().unwrap_or_default(),
             trace: own.trace_id,
             id: own.span_id,
-            parent: own.parent_span_id,
+            parent: own.parent_span_id.filter(|parent| {
+                parent.to_string() != crate::trace::nobody_in(&own.trace_id.to_string())
+            }),
             data: own.data.clone().into_iter().collect(),
         });
         all.extend(sent.spans.iter().map(|span| Recorded {
@@ -64,6 +66,39 @@ pub fn spans(content: bool, run: impl FnOnce()) -> Vec<Recorded> {
             parent: span.parent_span_id,
             data: span.data.clone().into_iter().collect(),
         }));
+    }
+    all
+}
+
+pub fn happenings(run: impl FnOnce()) -> Vec<Value> {
+    let envelopes = sentry::test::with_captured_envelopes(run);
+    let setting = Setting {
+        share: true,
+        dsn: Some("https://key@example.com/7".to_owned()),
+        full: false,
+        install: Some(Uuid::from_u128(7)),
+    };
+    let receiver = setting.receiver().unwrap();
+    let mut all = vec![];
+    for envelope in &envelopes {
+        let Some(bytes) = repacked(envelope, &receiver, Reader::Anybody) else {
+            continue;
+        };
+        let text = String::from_utf8(bytes).unwrap();
+        let mut lines = text.lines().skip(1);
+        if !lines.next().unwrap().contains(r#""type":"log""#) {
+            continue;
+        }
+        let sent: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+        for item in sent["items"].as_array().unwrap() {
+            let attributes = item["attributes"].as_object().unwrap().iter();
+            let mut about: Value = attributes
+                .map(|(name, it)| (name.clone(), it["value"].clone()))
+                .collect();
+            assert_eq!(item["body"], about["event.name"]);
+            about["level"] = item["level"].clone();
+            all.push(about);
+        }
     }
     all
 }

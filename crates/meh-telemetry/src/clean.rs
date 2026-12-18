@@ -5,13 +5,15 @@ use std::sync::{LazyLock, RwLock};
 
 const LONGEST: usize = 400;
 
-const FACTS: [&str; 47] = [
+const FACTS: [&str; 53] = [
     "code.file.path",
     "code.function.name",
     "code.line.number",
     "code.module.name",
     "error.type",
+    "event.name",
     "gen_ai.agent.name",
+    "gen_ai.conversation.id",
     "gen_ai.operation.name",
     "gen_ai.provider.name",
     "gen_ai.request.model",
@@ -30,10 +32,13 @@ const FACTS: [&str; 47] = [
     "meh.bytes",
     "meh.effort",
     "meh.events",
+    "meh.gateway_ms",
     "meh.panel",
     "meh.queued",
     "meh.screen",
     "meh.script_ms",
+    "meh.thread",
+    "meh.took_ms",
     "meh.was_here",
     "meh.way",
     "network.protocol.version",
@@ -51,9 +56,12 @@ const FACTS: [&str; 47] = [
     "sentry.sdk.name",
     "sentry.sdk.version",
     "service.name",
+    "session.id",
     "url.scheme",
     "url.template",
 ];
+
+const IDS: [&str; 3] = ["gen_ai.conversation.id", "meh.thread", "session.id"];
 
 static NAMES: RwLock<Vec<String>> = RwLock::new(vec![]);
 
@@ -322,9 +330,34 @@ pub fn item(kind: &str, value: Value) -> Option<Value> {
                     facts(attributes);
                 }
             }),
+        "log" => all
+            .get_mut("items")?
+            .as_array_mut()?
+            .iter_mut()
+            .for_each(happened),
         _ => return None,
     }
     Some(Value::Object(all))
+}
+
+fn happened(log: &mut Value) {
+    let Some(log) = log.as_object_mut() else {
+        return;
+    };
+    let keys = ["attributes", "body", "level", "timestamp", "trace_id"];
+    keep(log, &keys);
+    if let Some(attributes) = object(log, "attributes") {
+        facts(attributes);
+        let name = attributes
+            .get("event.name")
+            .map(|name| name["value"].clone());
+        log.insert("body".into(), name.unwrap_or_default());
+    }
+}
+
+fn is_an_id(id: &Value) -> bool {
+    let id = id.get("value").unwrap_or(id).as_str().unwrap_or_default();
+    [26, 32].contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 fn event(all: &mut Map<String, Value>) {
@@ -482,7 +515,10 @@ fn is_built_in(tool: &str) -> bool {
 }
 
 fn facts(data: &mut Map<String, Value>) {
-    data.retain(|name, _| FACTS.contains(&name.as_str()));
+    data.retain(|name, value| {
+        let name = name.as_str();
+        FACTS.contains(&name) && (!IDS.contains(&name) || is_an_id(value))
+    });
     for (name, value) in data {
         let value = if value.is_object() {
             &mut value["value"]
@@ -491,8 +527,10 @@ fn facts(data: &mut Map<String, Value>) {
         };
         let Value::String(said) = value else { continue };
         *said = match name.as_str() {
+            name if IDS.contains(&name) => continue,
             "gen_ai.tool.name" if !is_built_in(said) => "mcp".to_owned(),
             "gen_ai.tool.name"
+            | "event.name"
             | "http.route"
             | "mcp.method.name"
             | "meh.panel"
@@ -541,7 +579,10 @@ fn contexts(all: &mut Map<String, Value>) {
 
 fn tags(all: &mut Map<String, Value>) {
     if let Some(tags) = object(all, "tags") {
-        keep(tags, &["service.name", "service.version"]);
+        tags.retain(|name, value| match name.as_str() {
+            "service.name" | "service.version" => true,
+            name => IDS.contains(&name) && is_an_id(value),
+        });
     }
 }
 
@@ -802,11 +843,6 @@ mod tests {
         assert_eq!(frames[2]["filename"], "~/…");
         assert_eq!(frames[3]["filename"], "meh://page/");
         assert_eq!(sent["debug_meta"]["images"][0]["name"], "mehd");
-        assert_eq!(
-            item("log", json!({"items": []})),
-            None,
-            "logs are never sent"
-        );
         assert_eq!(item("attachment", json!({})), None);
     }
 

@@ -150,8 +150,6 @@ pub struct Local {
     #[serde(default)]
     pub starts_over: bool,
     #[serde(default)]
-    pub traced_turn: Option<String>,
-    #[serde(default)]
     pub counted: Usage,
 }
 

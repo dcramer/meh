@@ -200,7 +200,17 @@ fn add(repo: &Path, root: &Path, title: &str, from: &str) -> Result<Worktree> {
 }
 
 fn mainline(dir: &Path) -> Option<String> {
-    let remote = git(dir, ["rev-parse", "--abbrev-ref", "origin/HEAD"]).ok()?;
+    let remote = git(
+        dir,
+        [
+            "rev-parse",
+            "--abbrev-ref",
+            "--verify",
+            "--quiet",
+            "origin/HEAD",
+        ],
+    )
+    .ok()?;
     let local = remote.trim_start_matches("origin/").to_owned();
     let ahead = is_ancestor(dir, &remote, &format!("refs/heads/{local}"));
     Some(if ahead { local } else { remote })

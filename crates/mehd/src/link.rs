@@ -98,6 +98,9 @@ pub async fn stay_linked(
             tracing::warn!("exception.message" = %error, "lost the gateway, trying again");
             last_error = error;
         }
+        if linked {
+            meh_telemetry::happened("lose the gateway").tell();
+        }
         tokio::time::sleep(wait.mul_f32(rand::random_range(0.5..1.0))).await;
         wait = (wait * 2).min(SLOWEST_RETRY);
     }
@@ -116,6 +119,7 @@ async fn link(
     *linked = true;
     updates.reached_gateway();
     tracing::info!("linked to the gateway");
+    meh_telemetry::happened("reach the gateway").tell();
     let (session, mut reports) = desk.open();
     let report = async {
         while let Some(reports) = batch(&mut reports).await {

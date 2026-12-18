@@ -51,7 +51,7 @@ use std::{
     pin::Pin,
     sync::Arc,
     task::{Context, Poll},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio_rustls::TlsAcceptor;
@@ -266,7 +266,12 @@ async fn traced(request: Request, next: Next) -> Response {
             _ => "1.1",
         },
     );
-    let response = next.run(request).instrument(span.clone()).await;
+    let began = Instant::now();
+    let mut response = next.run(request).instrument(span.clone()).await;
+    let took = format!("meh;dur={:.1}", began.elapsed().as_secs_f64() * 1000.0);
+    if let Ok(took) = took.parse() {
+        response.headers_mut().insert("server-timing", took);
+    }
     let status = response.status();
     span.record("http.response.status_code", status.as_u16());
     if status.is_server_error() {

@@ -1,6 +1,7 @@
 mod clean;
 mod developing;
 mod exception;
+mod happened;
 mod kind;
 mod outbox;
 mod receiver;
@@ -10,11 +11,14 @@ pub mod testing;
 mod trace;
 
 pub use clean::{set_names, without_keys};
+pub use happened::{Happened, happened};
 pub use kind::kind_of;
 pub use outbox::{content, follow, follow_ours, is_on, test};
 pub use receiver::{Ours, Receiver, Setting, is_built_in, is_dsn};
 pub use shape::reaches_its_gateway_by;
-pub use trace::{answered, blocking, exited, failed, here, process, resume, timed};
+pub use trace::{
+    answered, apart, blocking, conversation, exited, failed, here, process, resume, timed,
+};
 pub use tracing_subscriber::fmt::MakeWriter;
 pub use uuid::Uuid;
 

@@ -343,7 +343,7 @@ impl Shell {
                             )
                             .child(
                                 text(
-                                    "Crashes, errors and timings. Never your messages, code or commands.",
+                                    "Crashes, errors, what you open and how long it takes. Never your messages, code or commands.",
                                     cx,
                                 )
                                 .text_size(px(13.)),

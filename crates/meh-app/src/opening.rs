@@ -1,4 +1,6 @@
 use gpui_kit::Window;
+use meh_proto::id::ThreadId;
+use meh_telemetry::happened;
 use std::time::{Duration, Instant};
 use tracing::{Span, field::Empty, info_span};
 
@@ -26,16 +28,30 @@ impl Screen {
             Self::Search => "search",
         }
     }
+
+    fn opens(self) -> &'static str {
+        match self {
+            Self::App => "open app",
+            Self::Thread => "open thread",
+            Self::Panel => "open panel",
+            Self::Page => "open page",
+            Self::Block => "open block",
+            Self::Search => "open search",
+        }
+    }
 }
 
 pub struct Opening {
     span: Span,
     began: Instant,
+    opens: &'static str,
     screen: &'static str,
     panel: String,
     is_first: bool,
     is_over: bool,
     slow: Duration,
+    thread: Option<ThreadId>,
+    was_here: Option<bool>,
 }
 
 impl Opening {
@@ -52,7 +68,7 @@ impl Opening {
             Screen::App => SLOW_START,
             _ => SLOW,
         };
-        let screen = screen.name();
+        let (screen, opens) = (screen.name(), screen.opens());
         let does = if is_first { "open" } else { "update" };
         let span = info_span!(
             "open",
@@ -68,12 +84,21 @@ impl Opening {
         Self {
             span,
             began: Instant::now(),
+            opens,
             screen,
             panel,
             is_first,
             is_over: false,
             slow,
+            thread: None,
+            was_here: None,
         }
+    }
+
+    pub fn of_thread(thread: ThreadId) -> Self {
+        let mut opening = Self::of(Screen::Thread);
+        opening.thread = Some(thread);
+        opening
     }
 
     pub fn within<T>(&self, work: impl FnOnce() -> T) -> T {
@@ -92,7 +117,8 @@ impl Opening {
         })
     }
 
-    pub fn was_here(&self, was_here: bool) {
+    pub fn was_here(&mut self, was_here: bool) {
+        self.was_here = Some(was_here);
         self.span.record("meh.was_here", was_here);
     }
 
@@ -101,8 +127,8 @@ impl Opening {
     }
 
     pub fn shown(mut self) {
-        self.is_over = true;
         let took = self.began.elapsed();
+        self.is_over(None);
         self.within(|| {
             if self.is_first {
                 let about = [
@@ -127,15 +153,34 @@ impl Opening {
     }
 
     pub fn failed(mut self, why: &str) {
+        self.is_over(Some(why));
+    }
+
+    fn is_over(&mut self, error: Option<&str>) {
         self.is_over = true;
-        meh_telemetry::failed(&self.span, why);
+        if let Some(error) = error {
+            meh_telemetry::failed(&self.span, error);
+        }
+        if !self.is_first {
+            return;
+        }
+        let happened = happened(self.opens)
+            .took(self.began.elapsed())
+            .with("meh.panel", self.panel.as_str())
+            .with("meh.was_here", self.was_here)
+            .with("error.type", error);
+        match self.thread {
+            Some(thread) => happened.in_thread(thread),
+            None => happened,
+        }
+        .tell();
     }
 }
 
 impl Drop for Opening {
     fn drop(&mut self) {
         if !self.is_over {
-            meh_telemetry::failed(&self.span, "cancelled");
+            self.is_over(Some("cancelled"));
         }
     }
 }
@@ -187,7 +232,7 @@ impl Launching {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_telemetry::testing::spans;
+    use meh_telemetry::testing::{happenings, spans};
     use std::prelude::v1::test;
 
     #[test]
@@ -237,6 +282,29 @@ mod tests {
         let names: Vec<_> = spans.iter().map(|span| span.name.as_str()).collect();
         assert_eq!(names, ["open panel", "update panel"]);
         assert!(spans.iter().all(|span| span.data["meh.panel"] == "files"));
+    }
+
+    #[test]
+    fn what_somebody_opened_is_told_once_and_an_update_isnt() {
+        let thread = ThreadId::made_at(1);
+        let told = happenings(|| {
+            let mut opening = Opening::of_thread(thread);
+            opening.was_here(true);
+            opening.shown();
+            Opening::of_panel("files", true).failed("refused");
+            Opening::of_panel("files", false).shown();
+            drop(Opening::of(Screen::Search));
+        });
+        let [opened, panel, left] = &told[..] else {
+            panic!("{told:#?}");
+        };
+        assert_eq!(opened["event.name"], "open thread");
+        assert_eq!(opened["meh.thread"], thread.to_string());
+        assert_eq!(opened["meh.was_here"], true);
+        assert_eq!(panel["meh.panel"], "files");
+        assert_eq!(panel["error.type"], "refused");
+        assert_eq!(left["event.name"], "open search");
+        assert_eq!(left["error.type"], "cancelled");
     }
 
     #[test]

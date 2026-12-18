@@ -45,6 +45,10 @@ macro_rules! ids {
             pub fn created_ms(self) -> u64 {
                 (self.0 >> 80) as u64
             }
+
+            pub fn as_u128(self) -> u128 {
+                self.0
+            }
         }
 
         impl fmt::Display for $name {

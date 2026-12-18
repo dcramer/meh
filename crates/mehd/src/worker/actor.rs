@@ -799,6 +799,7 @@ impl Actor {
                 .map_or_else(Vec::new, |queued| queued.content.clone());
             content.extend(self.local.nudge.as_deref().map(note));
             if agent.capabilities().steer && agent.steer(&content).await.is_ok() {
+                self.traced.told(&content);
                 let nudge = self.local.nudge.take();
                 self.is_being_told(nudge);
                 self.local.next_turn_is_free = false;
@@ -921,12 +922,7 @@ impl Actor {
         let harness = self.shared.launcher.harness(self.summary.profile);
         let choice = &self.summary.choice;
         self.traced.begin(self.thread, harness, choice, content);
-        let turn = self.traced.here();
-        self.shared.trace(self.thread, turn.clone());
-        if turn.is_some() {
-            self.local.traced_turn = turn;
-            self.save();
-        }
+        self.shared.trace(self.thread, self.traced.here());
     }
 
     async fn start_turn(&mut self, content: &[Block], queued: Option<Queued>) {

@@ -5840,6 +5840,7 @@ dependencies = [
 name = "meh-telemetry"
 version = "0.1.0"
 dependencies = [
+ "jiff 1.1.1",
  "meh-version",
  "regex",
  "reqwest 0.13.5",

@@ -96,6 +96,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         gateway.offer(code);
     }
     tracing::info!("ready");
+    meh_telemetry::happened("start mehd").tell();
     let updates = update::can_replace(&own);
     enum Next {
         Stop,
@@ -114,6 +115,15 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         did = daemon.proven(trial.as_ref()) => Next::GoBack(did),
     };
     tracing::info!("stopping");
+    meh_telemetry::happened(match &next {
+        Next::Update(_) => "update mehd",
+        _ => "stop mehd",
+    })
+    .with(
+        "error.type",
+        matches!(next, Next::Broken).then_some("crashed"),
+    )
+    .tell();
     daemon.stop().await;
     if let (Next::Stop | Next::Again, Some(trial)) = (&next, &trial) {
         trial.was_stopped(&home);

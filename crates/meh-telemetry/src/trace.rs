@@ -1,5 +1,5 @@
-use sentry::{metrics, protocol::SpanStatus};
-use std::time::Duration;
+use sentry::{Hub, metrics, protocol::SpanStatus};
+use std::{sync::Arc, time::Duration};
 use tokio::task::{JoinHandle, spawn_blocking};
 use tracing::{Span, field::Empty};
 
@@ -22,6 +22,21 @@ pub fn resume(traceparent: Option<&str>) -> String {
     };
     let sampled = u8::from_str_radix(flags, 16).is_ok_and(|flags| flags & 1 == 1);
     format!("{trace}-{span}-{}", u8::from(sampled))
+}
+
+pub fn conversation(id: u128) -> String {
+    let trace = format!("{id:032x}");
+    format!("{trace}-{}-1", nobody_in(&trace))
+}
+
+pub(crate) fn nobody_in(trace: &str) -> &str {
+    trace.get(16..).unwrap_or_default()
+}
+
+pub fn apart<T>(make: impl FnOnce() -> T) -> T {
+    let hub = Arc::new(Hub::new_from_top(Hub::current()));
+    hub.configure_scope(|scope| scope.set_span(None));
+    Hub::run(hub, make)
 }
 
 pub fn process(program: &str, verb: &str) -> Span {

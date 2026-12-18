@@ -254,6 +254,7 @@ async fn send(
         server.address = host,
         server.port = port.parse::<u16>().ok(),
         url.template = template,
+        meh.gateway_ms = Empty,
     );
     let send = async {
         let request = match meh_telemetry::here() {
@@ -267,16 +268,22 @@ async fn send(
         Ok(response) => {
             let status = response.status();
             span.record("http.response.status_code", status.as_u16());
+            span.record("meh.gateway_ms", gateway_took(response.headers()));
             if status.is_client_error() || status.is_server_error() {
                 meh_telemetry::failed(&span, status.as_str());
             }
         }
-        Err(error) if error.is_timeout() => meh_telemetry::failed(&span, "timeout"),
         Err(error) if error.is_connect() => meh_telemetry::failed(&span, "connection_error"),
+        Err(error) if error.is_timeout() => meh_telemetry::failed(&span, "timeout"),
         Err(_) => meh_telemetry::failed(&span, "_OTHER"),
     }
     let response = result.map_err(|error| failed(&error, address))?;
     Ok(Answer { response, span })
+}
+
+fn gateway_took(headers: &HeaderMap) -> Option<f64> {
+    let timing = headers.get("server-timing")?.to_str().ok()?;
+    timing.strip_prefix("meh;dur=")?.parse().ok()
 }
 
 fn template(path: &str) -> String {
@@ -608,7 +615,13 @@ impl Client {
         };
         let mut is_second = false;
         loop {
-            let way = self.0.ways.get().await?;
+            let way = self.0.ways.get().await.inspect_err(|_| {
+                tracing::debug!(
+                    url.template = template(path),
+                    rpc.method = does,
+                    "no way to the gateway"
+                );
+            })?;
             let asked = self.request_on(&way, &method, path, body.as_deref(), does);
             let error = match timeout(slowest, asked).await {
                 Ok(Ok(answer)) => return Ok((answer, way)),

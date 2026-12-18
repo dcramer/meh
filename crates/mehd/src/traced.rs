@@ -5,10 +5,7 @@ use meh_proto::{
     profile::Harness,
 };
 use serde_json::{Value, json};
-use std::{
-    collections::HashMap,
-    time::{Duration, Instant},
-};
+use std::{collections::HashMap, time::Instant};
 use tracing::{Span, field::Empty, info_span};
 
 const LONGEST: usize = 16 * 1024;
@@ -25,17 +22,28 @@ struct Turn {
     agent: &'static str,
     provider: &'static str,
     thread: String,
-    tools: HashMap<String, (Span, Instant, String)>,
+    model: String,
+    tools: HashMap<String, Tool>,
+    chat: Option<Chat>,
+    unheard: Option<String>,
     said: Option<String>,
+}
+
+struct Tool {
+    span: Span,
+    began: Instant,
+    name: String,
+    is_helpers: bool,
+}
+
+struct Chat {
+    span: Span,
+    has_answered: bool,
 }
 
 impl Traced {
     pub fn asked_by(&mut self, traceparent: Option<String>) {
         self.asked_by = traceparent.or(self.asked_by.take());
-    }
-
-    pub fn goes_on_from(&mut self, cut_off: Option<String>) {
-        self.asked_by = self.asked_by.take().or(cut_off);
     }
 
     pub fn span(&self) -> Span {
@@ -60,41 +68,60 @@ impl Traced {
             return;
         }
         let (agent, provider) = harness.map_or(("", ""), |h| (h.name(), h.provider()));
+        let conversation = meh_telemetry::conversation(thread.as_u128());
         let thread = thread.to_string();
         let asked_by = meh_telemetry::resume(self.asked_by.take().as_deref());
-        let span = info_span!(
-            "invoke_agent",
-            sentry.op = "gen_ai.invoke_agent",
-            sentry.name = format!("invoke_agent {agent}").trim_end(),
-            sentry.previous_trace = (!asked_by.is_empty()).then_some(asked_by),
-            otel.kind = "client",
-            otel.status_code = Empty,
-            "error.type" = Empty,
-            gen_ai.operation.name = "invoke_agent",
-            gen_ai.provider.name = provider,
-            gen_ai.agent.name = agent,
-            gen_ai.conversation.id = thread,
-            gen_ai.request.model = choice.model,
-            meh.effort = choice.effort,
-            gen_ai.usage.input_tokens = Empty,
-            gen_ai.usage.output_tokens = Empty,
-            gen_ai.usage.cache_read.input_tokens = Empty,
-            gen_ai.usage.cache_write.input_tokens = Empty,
-            gen_ai.input.messages = Empty,
-            gen_ai.output.messages = Empty,
-        );
+        let is_elsewhere = asked_by.split('-').next() != conversation.split('-').next();
+        let asked_by = Some(asked_by).filter(|by| is_elsewhere && !by.is_empty());
+        let begin = || {
+            info_span!(
+                parent: None,
+                "invoke_agent",
+                sentry.op = "gen_ai.invoke_agent",
+                sentry.name = format!("invoke_agent {agent}").trim_end(),
+                sentry.trace = conversation,
+                sentry.previous_trace = asked_by,
+                otel.kind = "client",
+                otel.status_code = Empty,
+                "error.type" = Empty,
+                gen_ai.operation.name = "invoke_agent",
+                gen_ai.provider.name = provider,
+                gen_ai.agent.name = agent,
+                gen_ai.conversation.id = thread,
+                gen_ai.request.model = choice.model,
+                meh.effort = choice.effort,
+                gen_ai.usage.input_tokens = Empty,
+                gen_ai.usage.output_tokens = Empty,
+                gen_ai.usage.cache_read.input_tokens = Empty,
+                gen_ai.usage.cache_write.input_tokens = Empty,
+                gen_ai.input.messages = Empty,
+                gen_ai.output.messages = Empty,
+            )
+        };
+        let span = meh_telemetry::apart(begin);
         if meh_telemetry::content() && !content.is_empty() {
             span.record("gen_ai.input.messages", message("user", &text(content)));
         }
-        self.turn = Some(Turn {
+        let mut turn = Turn {
             span,
             began: Instant::now(),
             agent,
             provider,
             thread,
+            model: choice.model.clone(),
             tools: HashMap::new(),
+            chat: None,
+            unheard: None,
             said: None,
-        });
+        };
+        turn.told(content);
+        self.turn = Some(turn);
+    }
+
+    pub fn told(&mut self, content: &[Block]) {
+        if let Some(turn) = &mut self.turn {
+            turn.told(content);
+        }
     }
 
     pub fn saw(&mut self, kind: &EventKind) {
@@ -116,15 +143,82 @@ impl Traced {
         let Some(turn) = &mut self.turn else { return };
         match kind {
             EventKind::Step(step) => turn.step(step),
-            EventKind::AgentMessage { content, .. } if meh_telemetry::content() => {
-                turn.said = Some(text(content));
-            }
+            EventKind::AgentMessage { content, .. } => turn.says(content),
             _ => {}
         }
     }
 }
 
 impl Turn {
+    fn apart(&self, make: impl FnOnce(String) -> Span) -> Span {
+        let here = self.span.in_scope(meh_telemetry::here);
+        meh_telemetry::apart(|| make(meh_telemetry::resume(here.as_deref())))
+    }
+
+    fn told(&mut self, content: &[Block]) {
+        if meh_telemetry::content() && !content.is_empty() {
+            self.unheard = Some(text(content));
+        }
+        if !self.is_using_a_tool() {
+            self.chat = None;
+            self.chat();
+        }
+    }
+
+    fn says(&mut self, content: &[Block]) {
+        if self.chat.as_ref().is_some_and(|chat| chat.has_answered) {
+            self.chat = None;
+        }
+        let chat = self.chat();
+        chat.has_answered = true;
+        if meh_telemetry::content() {
+            let said = text(content);
+            let message = message("assistant", &said);
+            chat.span.record("gen_ai.output.messages", message);
+            self.said = Some(said);
+        }
+    }
+
+    fn is_using_a_tool(&self) -> bool {
+        self.tools.values().any(|tool| !tool.is_helpers)
+    }
+
+    fn chat(&mut self) -> &mut Chat {
+        let chat = self.chat.take().unwrap_or_else(|| {
+            let span = self.apart(|turn| {
+                info_span!(
+                    parent: None,
+                    "chat",
+                    sentry.op = "gen_ai.chat",
+                    sentry.name = format!("chat {}", self.model).trim_end(),
+                    sentry.trace = turn,
+                    otel.kind = "client",
+                    otel.status_code = Empty,
+                    "error.type" = Empty,
+                    gen_ai.operation.name = "chat",
+                    gen_ai.provider.name = self.provider,
+                    gen_ai.agent.name = self.agent,
+                    gen_ai.conversation.id = self.thread,
+                    gen_ai.request.model = self.model,
+                    gen_ai.usage.input_tokens = Empty,
+                    gen_ai.usage.output_tokens = Empty,
+                    gen_ai.usage.cache_read.input_tokens = Empty,
+                    gen_ai.usage.cache_write.input_tokens = Empty,
+                    gen_ai.input.messages = Empty,
+                    gen_ai.output.messages = Empty,
+                )
+            });
+            if let Some(said) = self.unheard.take() {
+                span.record("gen_ai.input.messages", message("user", &said));
+            }
+            Chat {
+                span,
+                has_answered: false,
+            }
+        });
+        self.chat.insert(chat)
+    }
+
     fn step(&mut self, step: &Step) {
         let name = step.tool.as_deref().unwrap_or(match step.kind {
             StepKind::Read => "read",
@@ -133,12 +227,18 @@ impl Turn {
             StepKind::Search => "search",
             StepKind::Other => "other",
         });
-        let (span, began, name) = self.tools.remove(&step.id).unwrap_or_else(|| {
-            let span = self.span.in_scope(|| {
+        let is_helpers = step.helper.is_some();
+        if !is_helpers {
+            self.chat = None;
+        }
+        let tool = self.tools.remove(&step.id).unwrap_or_else(|| {
+            let span = self.apart(|turn| {
                 info_span!(
+                    parent: None,
                     "execute_tool",
                     sentry.op = "gen_ai.execute_tool",
                     sentry.name = format!("execute_tool {name}"),
+                    sentry.trace = turn,
                     otel.kind = "internal",
                     otel.status_code = Empty,
                     "error.type" = Empty,
@@ -153,29 +253,41 @@ impl Turn {
                     gen_ai.tool.call.result = Empty,
                 )
             });
-            (span, Instant::now(), name.to_owned())
+            Tool {
+                span,
+                began: Instant::now(),
+                name: name.to_owned(),
+                is_helpers,
+            }
         });
         if meh_telemetry::content() {
-            span.record("gen_ai.tool.call.arguments", step.subject.as_str());
+            tool.span
+                .record("gen_ai.tool.call.arguments", step.subject.as_str());
         }
         if step.status == StepStatus::Running {
-            self.tools.insert(step.id.clone(), (span, began, name));
+            self.tools.insert(step.id.clone(), tool);
             return;
         }
         if meh_telemetry::content() && !step.result.is_empty() {
-            span.record("gen_ai.tool.call.result", text(&step.result));
+            tool.span
+                .record("gen_ai.tool.call.result", text(&step.result));
         }
         let error = (step.status == StepStatus::Failed).then_some("tool_failed");
-        self.finish_tool(&span, began.elapsed(), &name, error);
+        self.finish_tool(&tool, error);
+        drop(tool);
+        if !is_helpers && !self.is_using_a_tool() {
+            self.chat();
+        }
     }
 
-    fn finish_tool(&self, span: &Span, took: Duration, name: &str, error: Option<&str>) {
+    fn finish_tool(&self, tool: &Tool, error: Option<&str>) {
+        let (span, took) = (&tool.span, tool.began.elapsed());
         if let Some(error) = error {
             meh_telemetry::failed(span, error);
         }
         let about = [
             ("gen_ai.operation.name", "execute_tool"),
-            ("gen_ai.tool.name", name),
+            ("gen_ai.tool.name", tool.name.as_str()),
             ("gen_ai.agent.name", self.agent),
             ("error.type", error.unwrap_or_default()),
         ];
@@ -189,7 +301,8 @@ impl Turn {
         }));
     }
 
-    fn finish(self, end: &TurnEnd, usage: &Usage) {
+    fn finish(mut self, end: &TurnEnd, usage: &Usage) {
+        let last = self.chat().span.clone();
         let span = &self.span;
         let input = usage.input + usage.cache_read + usage.cache_write;
         for (field, tokens) in [
@@ -200,6 +313,7 @@ impl Turn {
         ] {
             if tokens > 0 {
                 span.record(field, tokens);
+                last.record(field, tokens);
             }
         }
         if let TurnEnd::Failed { error } = end {
@@ -212,6 +326,7 @@ impl Turn {
                 );
             });
         }
+        drop(last);
         self.end(match end {
             TurnEnd::Finished => None,
             TurnEnd::Interrupted => Some("cancelled"),
@@ -220,8 +335,11 @@ impl Turn {
     }
 
     fn end(mut self, error: Option<&str>) {
-        for (_, (span, began, name)) in std::mem::take(&mut self.tools) {
-            self.finish_tool(&span, began.elapsed(), &name, error.or(Some("cancelled")));
+        for tool in std::mem::take(&mut self.tools).values() {
+            self.finish_tool(tool, error.or(Some("cancelled")));
+        }
+        if let (Some(chat), Some(error)) = (self.chat.take(), error) {
+            meh_telemetry::failed(&chat.span, error);
         }
         let span = &self.span;
         if let Some(said) = &self.said {
@@ -287,6 +405,7 @@ pub fn tool_in<'a>(method: &str, params: &'a Value) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_proto::id::MessageId;
     use meh_telemetry::testing::{Recorded, spans};
 
     fn step(status: StepStatus) -> EventKind {
@@ -346,6 +465,15 @@ mod tests {
                 .next()
                 .unwrap_or_else(|| panic!("no {name} in {spans:#?}"))
         };
+        let names: Vec<_> = spans.iter().map(|span| span.name.as_str()).collect();
+        let expected = [
+            "chat gpt-6-luna",
+            "tools/call ask_user",
+            "execute_tool commandExecution",
+            "chat gpt-6-luna",
+            "invoke_agent Codex",
+        ];
+        assert_eq!(names, expected, "each is sent once it's done");
         let turn = named("invoke_agent Codex");
         assert_ne!(turn.trace.to_string(), "0af7651916cd43dd8448eb211c80319c");
         assert_eq!(turn.parent, None);
@@ -353,15 +481,82 @@ mod tests {
             turn.data["sentry.previous_trace"],
             "0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-1"
         );
-        for inside in ["execute_tool commandExecution", "tools/call ask_user"] {
-            let span = named(inside);
+        for span in &spans[..4] {
             assert_eq!((span.trace, span.parent), (turn.trace, Some(turn.id)));
         }
-        let data = &turn.data;
-        assert_eq!(data["gen_ai.provider.name"], "openai");
-        assert_eq!(data["gen_ai.request.model"], "gpt-6-luna");
-        assert_eq!(data["gen_ai.usage.input_tokens"], 1000);
-        assert_eq!(data["gen_ai.usage.cache_read.input_tokens"], 900);
+        for data in [&turn.data, &spans[3].data] {
+            assert_eq!(data["gen_ai.provider.name"], "openai");
+            assert_eq!(data["gen_ai.request.model"], "gpt-6-luna");
+            assert_eq!(data["gen_ai.usage.input_tokens"], 1000);
+            assert_eq!(data["gen_ai.usage.cache_read.input_tokens"], 900);
+        }
+        let counted = spans[0].data.contains_key("gen_ai.usage.input_tokens");
+        assert!(!counted, "only the last one has the turn's tokens");
+    }
+
+    #[test]
+    fn a_transcript_has_every_message_in_order() {
+        let block = |text: &str| [Block::text(text)];
+        let says = |text: &str| EventKind::AgentMessage {
+            id: MessageId::made_at(1),
+            content: block(text).into(),
+        };
+        let spans = spans(true, || {
+            let mut traced = Traced::default();
+            let choice = ModelChoice {
+                model: "gpt-6-luna".into(),
+                effort: None,
+            };
+            let asked = block("Fix it");
+            traced.begin(ThreadId::made_at(1), Some(Harness::Codex), &choice, &asked);
+            traced.saw(&says("Looking"));
+            traced.saw(&says("Found it"));
+            traced.saw(&step(StepStatus::Running));
+            traced.told(&block("Hurry"));
+            traced.saw(&step(StepStatus::Done));
+            traced.saw(&says("Done"));
+            traced.saw(&EventKind::TurnFinished {
+                end: TurnEnd::Finished,
+                usage: Usage::default(),
+            });
+        });
+        let said = |span: &Recorded, key: &str| {
+            let messages = span.data.get(key)?.as_str()?;
+            let messages: Value = serde_json::from_str(messages).ok()?;
+            Some(messages[0]["parts"][0]["content"].as_str()?.to_owned())
+        };
+        let chats = spans.iter().filter(|span| span.op == "gen_ai.chat");
+        let both =
+            |span| ["gen_ai.input.messages", "gen_ai.output.messages"].map(|key| said(span, key));
+        let told: Vec<_> = chats.map(both).collect();
+        let is = |text: &str| Some(text.to_owned());
+        let expected = [
+            [is("Fix it"), is("Looking")],
+            [None, is("Found it")],
+            [is("Hurry"), is("Done")],
+        ];
+        assert_eq!(told, expected);
+    }
+
+    #[test]
+    fn a_helpers_tools_dont_interrupt_what_the_agent_is_saying() {
+        let spans = spans(false, || {
+            let mut traced = Traced::default();
+            begin(&mut traced);
+            for status in [StepStatus::Running, StepStatus::Done] {
+                let EventKind::Step(mut step) = step(status) else {
+                    continue;
+                };
+                step.helper = Some("call-0".into());
+                traced.saw(&EventKind::Step(step));
+            }
+            traced.saw(&EventKind::TurnFinished {
+                end: TurnEnd::Finished,
+                usage: Usage::default(),
+            });
+        });
+        let chats = spans.iter().filter(|span| span.op == "gen_ai.chat");
+        assert_eq!(chats.count(), 1);
     }
 
     fn begin(traced: &mut Traced) {
@@ -400,24 +595,40 @@ mod tests {
             (stopped, "cancelled"),
         ] {
             let spans = ended_by(&kind);
-            assert_eq!(spans.len(), 2, "{spans:#?}");
-            assert!(spans.iter().all(|it| it.data["error.type"] == outcome));
+            let outcomes = spans.iter().map(|it| it.data.get("error.type"));
+            let outcome = Value::from(outcome);
+            let mut told: Vec<_> = outcomes.flatten().collect();
+            told.dedup();
+            assert_eq!(told, [&outcome], "{spans:#?}");
         }
     }
 
     #[test]
-    fn a_turn_that_goes_on_follows_the_one_that_was_cut_off_unless_somebody_asked() {
-        let before = |last: u8| Some(format!("00-{:032x}-{:016x}-01", 7, last));
-        for (asked, span) in [(None, 1), (before(2), 2)] {
-            let spans = spans(false, || {
+    fn every_turn_of_a_thread_is_in_one_trace_and_each_begins_its_own_branch() {
+        let thread = ThreadId::made_at(1);
+        let trace = format!("{:032x}", thread.as_u128());
+        let from = |trace: &str| Some(format!("00-{trace}-b7ad6b7169203331-01"));
+        let elsewhere = "0af7651916cd43dd8448eb211c80319c";
+        let spans = spans(false, || {
+            for asked_by in [None, from(elsewhere), from(&trace)] {
                 let mut traced = Traced::default();
-                traced.asked_by(asked);
-                traced.goes_on_from(before(1));
-                begin(&mut traced);
-            });
-            let previous = &spans[0].data["sentry.previous_trace"];
-            assert_eq!(previous, &format!("{:032x}-{span:016x}-1", 7));
-        }
+                traced.asked_by(asked_by);
+                let choice = ModelChoice {
+                    model: "gpt-6-luna".into(),
+                    effort: None,
+                };
+                traced.begin(thread, Some(Harness::Codex), &choice, &[]);
+            }
+        });
+        assert!(spans.iter().all(|span| span.trace.to_string() == trace));
+        let turns = spans.iter().filter(|span| span.op == "gen_ai.invoke_agent");
+        let turns: Vec<_> = turns.collect();
+        assert!(turns.iter().all(|turn| turn.parent.is_none()));
+        let previous = turns
+            .iter()
+            .map(|turn| turn.data.get("sentry.previous_trace"));
+        let asked = Value::from(format!("{elsewhere}-b7ad6b7169203331-1"));
+        assert_eq!(previous.collect::<Vec<_>>(), [None, Some(&asked), None]);
     }
 
     #[test]
