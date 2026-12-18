@@ -191,8 +191,9 @@ mehd looks again at what was read, every second, or less often when looking take
 looked, and longer the more it watches. It compares, and says so when something is different. So an edit from a terminal
 or an editor shows too, and nothing has to watch a whole folder. Only the thread that's open is looked at.
 
-**A closed panel asks for nothing,** and asks again when it's opened. What's left is what you still see: "2 files" beside
-the button that opens it, from the extension that opens changes, and one you're trying, since the agent waits for that.
+**A closed panel asks for nothing,** and asks again when it's opened. "2 files" beside the button that opens it is counted
+when you open the thread and each time its agent stops working, not all the while. So it can be behind during a turn, or
+after an edit of your own. Only one you're trying is still looked at, since the agent waits for that.
 
 "Open this" is a line in the manifest, `"opens": "file"`. The panel is then drawn with `{ file: "src/a.ts" }`.
 A link in a message can also have a line, start with `./`, or be a full path, also one from Windows. The app asks the

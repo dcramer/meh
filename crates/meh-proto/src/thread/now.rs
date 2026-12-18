@@ -85,8 +85,15 @@ impl Now {
         matches!(self.doing, Doing::Working(Work::Turn | Work::HeldUp))
     }
 
+    pub fn work(self) -> Option<Work> {
+        match self.doing {
+            Doing::Working(work) => Some(work),
+            _ => None,
+        }
+    }
+
     pub fn is_running(self) -> bool {
-        matches!(self.doing, Doing::Working(_))
+        self.work().is_some()
     }
 
     pub fn is_working(self) -> bool {

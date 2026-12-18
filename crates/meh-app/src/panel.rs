@@ -62,6 +62,7 @@ use meh_proto::{
     extension::is_own,
     folder::Watched,
     id::ThreadId,
+    thread::Work,
     ui::{Button, Does, Icon, Row, Shown, Tab as Plugin, View},
 };
 use serde_json::{Value, json};
@@ -106,6 +107,7 @@ pub struct Side {
     drawn_for: Option<DrawnFor>,
     pub trial: Trial,
     seen: u64,
+    working: Option<Work>,
     there: Option<bool>,
     quiet: bool,
     asking: Option<Task<()>>,
@@ -299,7 +301,7 @@ impl Shell {
                 shell.arrange(plugins, |id| {
                     !is_an_extension(id) || !for_open && !new.iter().any(|new| new == id)
                 });
-                shell.side.glanced = watched;
+                shell.side.glanced = if for_open { watched } else { vec![] };
                 shell.watch_folder(window, cx);
             }
         });
@@ -458,17 +460,18 @@ impl Shell {
             }
             self.draw_extensions_again(window, cx);
         }
-        let Some(seq) = self
-            .hub
-            .read(cx)
-            .index
-            .threads
-            .get(&thread)
-            .map(|listed| listed.summary.seq)
-        else {
+        let Some(listed) = self.hub.read(cx).index.threads.get(&thread) else {
             return;
         };
-        if !self.is_side_open() || seq == self.side.seen || self.side.asking.is_some() {
+        let (seq, working) = (listed.summary.seq, listed.summary.now().work());
+        let was_working = std::mem::replace(&mut self.side.working, working);
+        if !self.is_side_open() {
+            if was_working.is_some() && was_working != working {
+                self.ask_glances(window, cx);
+            }
+            return;
+        }
+        if seq == self.side.seen || self.side.asking.is_some() {
             return;
         }
         self.side.seen = seq;
